@@ -1,5 +1,5 @@
 import i18n from "i18next";
-import { fileLineLabel, formatFileInsert } from "@pi-desktop/shared";
+import { fileLineLabel, formatFileInsert, serializeInlineComposerFileReferences } from "@pi-desktop/shared";
 import type {
   AgentQueueChangedEvent,
   AgentPromptAttachment,
@@ -8,7 +8,11 @@ import type {
   QueuedTurnSummary,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
-import { pendingRevisionPlan } from "../../lib/plan-mode-state";
+import { isDraftAttachmentPath } from "../../lib/composer-draft-cache";
+import { expertsApi } from "../../features/experts/experts-api";
+import { useExpertsStore } from "../../features/experts/experts-store";
+import { refreshSessionGoal } from "../../features/goals/goals-sync";
+import { isSessionInPlanDrafting, pendingRevisionPlan } from "../../lib/plan-mode-state";
 import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety";
 import {
   enqueueQueuedPrompt,
@@ -54,6 +58,14 @@ export type QueueSliceDependencies = StoreAccess & {
   materializeDraftSession: (intent?: number) => Promise<string | null>;
   flushPendingSessionConfiguration: (sessionId: string) => Promise<void>;
 };
+
+function errorCodeFromUnknown(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const value = error as { errorCode?: unknown; code?: unknown };
+  if (typeof value.errorCode === "string" && value.errorCode) return value.errorCode;
+  if (typeof value.code === "string" && value.code) return value.code;
+  return undefined;
+}
 
 export function createQueueSlice({
   get,
@@ -114,6 +126,7 @@ export function createQueueSlice({
         }),
       },
       createdAt: Date.parse(entry.createdAt) || Date.now(),
+      ...(entry.deliveryUncertain ? { deliveryUncertain: true } : {}),
       // The Host owns ordering and priority: entries arrive in delivery order.
       ...(entry.priority === undefined ? {} : { priority: entry.priority }),
     };
@@ -325,16 +338,24 @@ export function createQueueSlice({
         await api.prioritizeQueuedPrompt(promptId);
       } catch (error) {
         await get().refreshQueuedPrompts(sessionId);
-        const detail = error instanceof Error ? error.message : String(error);
+        const code = errorCodeFromUnknown(error);
+        const detail =
+          code === "EXPERT_CONFIRMATION_PENDING"
+            ? i18n.t("errors.EXPERT_CONFIRMATION_PENDING")
+            : error instanceof Error
+              ? error.message
+              : String(error);
         get().showToast(detail, { variant: "error" });
       }
     },
 
     refreshQueuedPrompts: async (sessionId) => {
+      const activeSession = get();
+      const attach = activeSession.page === "chat" && sessionId === activeSession.activeSessionId;
       const request = {};
       queueRefreshes.set(sessionId, request);
       try {
-        const { entries } = await api.listQueuedPrompts(sessionId);
+        const { entries } = await api.listQueuedPrompts(sessionId, attach);
         if (queueRefreshes.get(sessionId) !== request) return;
         applyQueueEntries(sessionId, entries);
       } catch {
@@ -353,6 +374,10 @@ export function createQueueSlice({
       const state = get();
       const sessionId = state.activeSessionId;
       if (!sessionAllows(state.sessions.find((session) => session.id === sessionId), "canSteer")) return false;
+      if (sessionId && useExpertsStore.getState().hasPendingConfirmation(sessionId)) {
+        get().showToast(i18n.t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+        return false;
+      }
       const expectedTurnId = sessionId ? state.agentStatuses[sessionId]?.currentTurnId : undefined;
       if (
         !sessionId || !expectedTurnId || !state.runningSessions[sessionId] ||
@@ -375,10 +400,15 @@ export function createQueueSlice({
       } catch (error) {
         runtime.retractOptimisticUserMessage(sessionId, message);
         const failure = messageErrorFromUnknown(error);
+        const code = errorCodeFromUnknown(error) ?? failure.code;
         get().showToast(
-          failure.code === "TURN_NOT_FOUND"
+          code === "TURN_NOT_FOUND"
             ? i18n.t("chat.steeringUnavailable")
-            : failure.message,
+            : code === "EXPERT_CONFIRMATION_PENDING"
+              ? i18n.t("errors.EXPERT_CONFIRMATION_PENDING")
+              : failure.code === "SKILL_SOURCE_CHANGED"
+                ? i18n.t("chat.steeringSkillChanged")
+              : failure.message,
           { variant: "error" },
         );
         return false;
@@ -399,7 +429,7 @@ export function createQueueSlice({
         // A concurrent approval can win the shared resolution request.
         if (result.proposal.status !== "rejected" || result.state !== "planning") return false;
         if (get().runningSessions[sessionId] || get().planCheckpoints[sessionId]?.id !== id ||
-            get().sessions.find((row) => row.id === sessionId)?.mode !== "plan") return false;
+            !isSessionInPlanDrafting(get().sessions.find((row) => row.id === sessionId))) return false;
         return await get().sendPrompt(content, draft, sessionId);
       } catch (error) {
         get().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
@@ -412,8 +442,10 @@ export function createQueueSlice({
     sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
+      const leadingTask = draft?.fileReferences.find((reference) => reference.kind === "task")?.path;
+      const nonTaskReferences = draft?.fileReferences.filter((reference) => reference.kind !== "task") ?? [];
       if (!sessionAllows(target, "canPrompt")) return false;
-      if (draft?.fileReferences.length && !sessionAllows(target, "canAttach")) return false;
+      if (nonTaskReferences.length && !sessionAllows(target, "canAttach")) return false;
       if (isRemoteSession(target) && sessionId && get().runningSessions[sessionId]) return false;
       const submissionKey = sessionId ? `session:${sessionId}` : "draft";
       if (pendingSubmissions.has(submissionKey)) return false;
@@ -434,6 +466,34 @@ export function createQueueSlice({
         }
         if (!sessionId) throw new Error(i18n.t("errors.noActiveSession"));
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
+        const staged = [...new Set(nonTaskReferences.filter(item => !item.plugin && isDraftAttachmentPath(item.path)).map(item => item.path))];
+        if (draft && staged.length) {
+          const { files } = await api.adoptDraftFiles(sessionId, staged);
+          const saved = new Map(staged.map((path, index) => [path, files[index]]));
+          draft.fileReferences = draft.fileReferences.map(item => !item.plugin && saved.has(item.path) ? { ...item, ...saved.get(item.path) } : item);
+          content = serializeInlineComposerFileReferences(draft.text, draft.fileReferences);
+          if (get().activeSessionId !== sessionId || get().pendingPlans[sessionId]?.status === "pending") return false;
+        }
+        if (leadingTask && get().runningSessions[sessionId]) {
+          get().showToast(i18n.t("experts.taskSlotBusyHint"), { variant: "info" });
+          return false;
+        }
+        if (leadingTask === "plan") {
+          try {
+            await expertsApi.enterPlan(sessionId);
+            void get().refreshSessions().catch(() => undefined);
+          } catch (error) {
+            const errorCode = errorCodeFromUnknown(error);
+            const detail =
+              errorCode === "TASK_SLOT_OCCUPIED"
+                ? i18n.t("errors.TASK_SLOT_OCCUPIED")
+                : error instanceof Error
+                  ? error.message
+                  : String(error);
+            get().showToast(detail, { variant: "error" });
+            return false;
+          }
+        }
         if (get().runningSessions[sessionId]) {
           // Native Pi children have no Desktop prompt queue. Reject the send
           // here so the caller restores the draft instead of round-tripping a
@@ -450,7 +510,10 @@ export function createQueueSlice({
           return accepted;
         }
         const startedIn = sessionId;
-        const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
+        useExpertsStore.getState().clearInterruptedForSession(startedIn);
+        const startGoal =
+          leadingTask === "goal" ||
+          get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
         const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
         const messageCountBeforeSend =
           startedIn === get().activeSessionId
@@ -537,7 +600,11 @@ export function createQueueSlice({
           if (current?.source !== "pi-native" && current?.source !== "remote") {
             get().rememberModel(current ?? {});
           }
-          if (startGoal) resetAcceptedGoalInput(startedIn, selection);
+          if (startGoal) {
+            resetAcceptedGoalInput(startedIn, selection);
+            void refreshSessionGoal(startedIn).catch(() => undefined);
+            void get().refreshSessions().catch(() => undefined);
+          }
           onAccepted?.(startedIn);
           return true;
         } catch (error) {
@@ -568,8 +635,21 @@ export function createQueueSlice({
           return false;
         }
       } catch (error) {
-        // Keep sendPrompt's Promise<boolean> contract so the composer can
-        // restore a draft cleared before submission, even on unexpected setup errors.
+        // Surface setup/materialization errors (e.g. EXPERT_UNSUPPORTED_SURFACE)
+        // while keeping sendPrompt's Promise<boolean> contract so the composer
+        // restores a draft cleared before submission.
+        const code = errorCodeFromUnknown(error);
+        const detail =
+          code === "EXPERT_UNSUPPORTED_SURFACE"
+            ? i18n.t("errors.EXPERT_UNSUPPORTED_SURFACE")
+            : code === "TASK_SLOT_OCCUPIED"
+              ? i18n.t("errors.TASK_SLOT_OCCUPIED")
+              : code === "EXPERT_UNAVAILABLE"
+                ? i18n.t("errors.EXPERT_UNAVAILABLE")
+                : error instanceof Error
+                  ? error.message
+                  : String(error);
+        get().showToast(detail, { variant: "error" });
         return false;
       } finally {
         pendingSubmissions.delete(submissionKey);

@@ -268,6 +268,7 @@ export type ComputerActionKind =
   | "click"
   | "double_click"
   | "right_click"
+  | "long_press"
   | "set_value"
   | "press_keys"
   | "scroll"
@@ -339,6 +340,13 @@ export type ComputerRunResult = {
   errorCode?: string;
 };
 
+type ComputerCursorPoint = {
+  grantId: string;
+  x: number;
+  y: number;
+  overlayOrigin?: { x: number; y: number };
+};
+
 /**
  * Draw commands for the cursor overlay. The overlay is a click-through window
  * that visualizes where the agent is acting; it carries no authority, so these
@@ -346,9 +354,9 @@ export type ComputerRunResult = {
  */
 export type ComputerCursorEvent =
   | { kind: "show"; grantId: string; bounds: ComputerRect }
-  | { kind: "move"; grantId: string; x: number; y: number; label?: string }
-  | { kind: "press"; grantId: string; x: number; y: number; action: ComputerActionKind }
-  | { kind: "type"; grantId: string; x: number; y: number; chars: number }
+  | (ComputerCursorPoint & { kind: "move"; label?: string; action?: ComputerActionKind })
+  | (ComputerCursorPoint & { kind: "press"; action: ComputerActionKind })
+  | (ComputerCursorPoint & { kind: "type"; chars: number })
   | { kind: "hide"; grantId: string };
 
 /** Agent-facing `Computer` tool arguments. No target, no uid, no coordinate. */

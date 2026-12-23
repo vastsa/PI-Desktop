@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
 import { IconChevronDown, IconChevronRight, IconCircleAlert, IconShield } from "../../components/icons";
@@ -16,9 +16,13 @@ import { useAppStore } from "../../stores/app-store";
 export type CollaborationRowParts = {
   attention?: CollaborationAttention;
   hasRunningWorker?: boolean;
-  counts?: ReactNode;
-  disclosure?: ReactNode;
 };
+
+const CreatorControls = createContext<{ counts: ReactNode; disclosure: ReactNode } | null>(null);
+
+export function CreatorControl({ slot }: { slot: "counts" | "disclosure" }) {
+  return useContext(CreatorControls)?.[slot] ?? null;
+}
 
 type RowProps = {
   activeId: string | null;
@@ -194,7 +198,9 @@ function CollaborationGroup({
 
   return (
     <div className="sidebar-collaboration-group" data-collaboration-group={parent.id}>
-      {renderRow(parent, { counts, disclosure, hasRunningWorker })}
+      <CreatorControls.Provider value={{ counts, disclosure }}>
+        {renderRow(parent, { hasRunningWorker })}
+      </CreatorControls.Provider>
       <div ref={listRef} id={bodyId} className="sidebar-collaboration-workers" role="group" aria-label={groupName} hidden={!expanded}>
         {expanded && children.map(({ worker, attention }) => renderRow(worker, { attention }))}
       </div>

@@ -19,7 +19,7 @@ mod ffi;
 use ffi::*;
 
 use super::backend::{
-    Desktop, DesktopError, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
+    Desktop, DesktopError, Dispatch, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
 use super::uid::{identity_digest, make_uid, parse_uid};
 use super::{
@@ -560,12 +560,15 @@ impl Desktop for MacDesktop {
         target: &TargetRef,
         uid: Option<&str>,
         action: &Action,
-    ) -> Result<Dispatched, DesktopError> {
+    ) -> Result<Dispatch, DesktopError> {
         let kind = action.kind.ok_or(DesktopError::NotActionable)?;
+        if kind == ActionKind::LongPress {
+            return Err(DesktopError::NotActionable);
+        }
         if kind == ActionKind::PressKeys {
             let keys = action.keys.as_ref().ok_or(DesktopError::NotActionable)?;
             self.press_keys(target.pid, keys)?;
-            return Ok(Dispatched::WindowEvent);
+            return Ok(Dispatch::Complete(Dispatched::WindowEvent));
         }
         let window = self.window_element(target)?;
         let uid = uid.ok_or(DesktopError::ElementNotFound)?;
@@ -593,9 +596,9 @@ impl Desktop for MacDesktop {
                 };
                 self.perform_ax_action(element, name)?;
             }
-            ActionKind::PressKeys => unreachable!("handled above"),
+            ActionKind::PressKeys | ActionKind::LongPress => unreachable!("handled above"),
         }
-        Ok(Dispatched::AccessibilityAction)
+        Ok(Dispatch::Complete(Dispatched::AccessibilityAction))
     }
 }
 
@@ -629,6 +632,7 @@ mod tests {
         let actions = supported_actions(&names);
         assert!(actions.contains(&ActionKind::Click));
         assert!(actions.contains(&ActionKind::RightClick));
+        assert!(!actions.contains(&ActionKind::LongPress));
         assert!(
             !actions.contains(&ActionKind::SetValue),
             "value comes from AXValue, not an action"

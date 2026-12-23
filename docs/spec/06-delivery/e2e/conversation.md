@@ -1,5 +1,24 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-1177: Malformed Markdown stays local
+
+- **Preconditions**: A session contains a completed Task and a stored checkpoint.
+- **Steps**: Open the delegate from the session context card. Its reply contains
+  `<summary>` and `<changes>` lines, a backtick-wrapped command with `<input.json>`
+  and `<output-directory>`, then a checked task. Replace the reply with deeply
+  nested raw HTML that exceeds the parser stack, then with valid bold Markdown.
+  Open the checkpoint containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and
+  `<source.wav>` followed by text.
+- **Expected**: The command retains its arguments and only the real task has a
+  disabled checkbox. A failed reply shows the full source as text and a localized
+  notice without losing the task prompt or panel. Rich formatting returns on the
+  next source change. The checkpoint keeps the following text with no active media.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.7, `05-security/01-security.md`.
+- **Acceptance criterion**: C / Quality. **Milestone**: M6+.
+- **Status**: Automated in `apps/desktop/test/session-context-user-path.test.mjs`
+  and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
+  `apps/desktop/test/markdown-void-elements.test.mjs`.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -231,7 +250,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   every canonical image, detail field and original JSON text spelling.
 - Build a second history whose unique image bytes alone exceed 64 MiB through
   individually legal appends. Exercise bounded ID operations and retained-image
-  restoration, revision/fork, missing anchors and duplicate operation retries.
+  restoration, fork, missing anchors and duplicate operation retries.
 - Unit/process gates also cover old-format files/outbox, corrupted references,
   failed conversion/drain, late callbacks and real sidecar restore errors.
 - The original Windows incident did not identify the failed RPC method; this
@@ -302,6 +321,17 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   settlement, snapshots arriving during a drain, failure recovery and throttling.
 - **Specs:** `03-runtime/04-data-storage.md` §4.7, ADR 0153.
 
+## E2E-AGENT-background-handoff
+
+- **Run:** `pnpm test:e2e:background-continuation` with built packages, a real
+  Host and a local deterministic provider. Run both the daemon and finite cases.
+- **Expected:** An ordinary Bash command yields with `delivery=on_settle`. The
+  provider asks for `BashOutput` twice while the process is held open. The
+  source turn ends without a third query or any user input. Release the process:
+  exactly one later turn receives the same job's exit code and final output.
+  A daemon advertises `on_failure`; disabling continuation changes observations
+  and new launches to `none` without killing the existing process.
+
 ## E2E-QUEUE-send-now-wakes-subagents
 
 - **Preconditions:** Dedicated request worktree with built workspace packages,
@@ -310,28 +340,86 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Host and agent sidecar are used; no installed app or real account is used.
   The fixture requires Linux/macOS HOME isolation and refuses Windows before
   Host startup because known-folder lookup does not honor that isolation.
-- **Steps:** Start two background delegates and let the parent enter TaskWait.
-  Submit ordinary FIFO input and a correction, then choose Send now on the
-  correction. Hold both delegate responses until the parent answers the
-  correction. Release both responses and observe report delivery and FIFO drain.
-- **Expected:** The correction reaches the same durable turn, TaskWait returns
-  interrupted, and neither delegate is aborted. The correction appears once
-  in history and leaves the durable queue only after acceptance. Ordinary
-  input remains queued until parent settlement. Both reports reach the parent
-  and the remaining FIFO input runs once. No graceful stop is requested.
-  In rendered Electron, expand the earlier process after the steering reply:
-  both delegate nodes remain running with Stop controls, then become completed
-  after their reports arrive; the ordinary queued row remains until settlement.
-- **Coverage:** `pnpm test:e2e:send-now-subagents` runs the headless process
-  journey; append `-- --auto` to repeat with the session in auto mode.
+- **Steps:** Start two background delegates in a turn that ends without a
+  blocking `TaskWait` tool (historical `TaskWait` rows remain read-only
+  renderable), and hold the parent's first post-delegation model request open
+  so the turn stays active. Submit ordinary FIFO input and a correction, then
+  choose Send now on the correction. Hold the transcript append confirmation,
+  verify the correction remains in both queues, then release it. Release the
+  parent's model request and observe the correction answered in the same turn.
+  Hold both delegate responses until the parent turn and the ordinary FIFO
+  follow-up settle, then release both and observe automatic batched `TaskReport`
+  delivery in one continuation turn.
+- **Expected:** The correction reaches the same durable turn and neither
+  delegate is aborted. The correction appears once in history and leaves the
+  in-memory and durable queues only after its transcript append is confirmed.
+  Ordinary input remains queued until parent settlement. Both reports are
+  automatically delivered as structured
+  `TaskReport` tool data (merged within the ~350ms batch window) and the
+  remaining FIFO input runs once. No graceful stop is requested.
+  In rendered Electron, both delegate nodes remain running with Stop controls
+  (including cross-turn after the parent ends), then become completed after
+  their reports arrive; the ordinary queued row remains until settlement.
+  The parent turn's `completed` settlement creates no durable task notification
+  while a delegate is still running, and the first `completed` turn after both
+  delegates settle notifies normally; a `failed` turn and a running delegate in
+  another session never suppress it.
+- **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
+  Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
+  deterministic provider: it starts two non-blocking delegates, requests
+  `TaskList` twice, verifies normal parent settlement with both delegates still
+  running, releases both reports, and verifies one batched automatic `TaskReport`
+  continuation persisted to session history. It also asserts the sidecar
+  acknowledgement routes through the dispatch layer with
+  `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
+  Composer **Stop all** while delegates are running to confirm abort and
+  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` exercises
+  the production Composer queue, Main IPC, AgentHost, Rust Host and sidecar
+  with a local SSE provider and a held steering transcript append. It checks
+  durable queue retention until acknowledgement and automatic `TaskReport`
+  delivery without the removed `TaskWait` tool.
   `queue-pending-actions.test.mjs` covers normal send followed by Send
   now through the production renderer service. AgentHost tests cover click
   order, concurrent delivery/cancellation, stale targets, and permission-mode
-  preservation; runtime tests cover input before/during TaskWait and existing
-  stop/dispose behavior. `send-now-subagent-rendering.test.mjs` covers the
-  steering transcript path, parent settlement, ordinary-turn boundaries,
-  compaction, and terminal Task snapshots through the real React rendering.
-  The headless command does not replace the rendered Electron check above.
+  preservation; `subagent-scheduler.test.ts` and
+  `async-scheduling-coordinators.test.mjs` cover cross-turn delivery, batching,
+  acknowledgement retries and stop/dispose behavior. `send-now-subagent-rendering.test.mjs`
+  covers the steering transcript path, parent settlement, ordinary-turn
+  boundaries, compaction, and terminal Task snapshots through the real React
+  rendering. The Electron E2E does not replace the rendered Send now check above.
+  `queued-turn-finalization.test.mjs` drives the real background-subagent
+  registry through the real `finishTurn` and asserts the `session.endTurn`
+  `createNotification` flag for the cross-turn-running, settled, failed,
+  explicitly-overridden, and other-session cases.
+
+## E2E-CHAT-subagent-terminal-delivery
+
+- **Steps:** With the local deterministic provider, issue one prompt. Release
+  40 successive batches only after the parent yields, two workers together in
+  batch nine and one otherwise. Start the next batch from the report itself.
+- **Expected:** 41 distinct completed Task snapshots, 40 automatic tool rows
+  and one user message. Each report is present once in the actual model input
+  and matches the transcript. All 41 findings reach the final answer. No
+  confirmation, settings change or manual follow-up is required. All ACKs drain.
+- **Failure paths:** Complete a test run with failing assertions, then fail a
+  separate chain three times for the same classified reason. Deliver all four
+  results. Only another resume of that chain asks; decline launches nothing,
+  approval covers one attempt. Inspect a failure without child rows and a
+  partial report in the work panel. Verify the diagnosis belongs to that run.
+- **Composer retry gate:** In `test:e2e:async-scheduling`, respond with a
+  provider length stop for each worker. Resume via the oldest ID. Approve
+  attempt four and decline attempt five in the composer. Expect four unique
+  partial reports matching the four settled Task rows, one synchronous
+  refusal, one user message, no fifth worker and no outstanding delivery.
+  A new steering instruction may reopen the question only after consumption;
+  the instruction itself is not consent.
+- **Recovery:** Fail dispatch of `[A,B]`, then settle `C`. Keep the written
+  batch intact and deliver `C` separately. Drop an ACK and verify no second
+  prompt. Distinguish worker exit from transport loss; refresh the list to see
+  unresolved outcomes. Stop all during recovery and verify no later restart.
+- **Coverage:** `pnpm test:e2e:async-scheduling` covers the 40-batch path and
+  Stop all. Runtime delegation tests, Desktop component tests and
+  `subagent-handoff.test.mjs` cover failure, confirmation and handoff edges.
 
 ## E2E-CHAT-fork-completed-reply-while-running
 
@@ -352,9 +440,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 ## E2E-CHAT-transcript-rewrite-late-events
 
 - **Preconditions:** Isolated session with at least one completed turn and a
-  persistence callback from that turn held until transcript replacement or
-  revision activation begins.
-- **Steps:** Start either transcript replacement or revision activation. Deliver
+  persistence callback from that turn held until a transcript rewrite begins.
+- **Steps:** Start transcript replacement or a bounded mutation. Deliver
   the held old-turn event after the persistence outbox has drained but before
   the Host rewrite completes. Complete the rewrite, then start a new turn and
   persist one event. Repeat with the Host rewrite returning an error.
@@ -391,11 +478,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bottom with a draft, plugin slot or media in an older row, then with a
   selection spanning the window boundary. Keep a card inside the trailing
   window, and click the jump-to-latest button. Expand again and scroll back
-  to the bottom manually.
+  to the bottom manually. Expand again while reading, hide the pane, reveal
+  it, then return to the bottom. Expand again, return to the bottom, and hide
+  the pane while it is pinned.
 - **Expected:** Keep selected and edited history and retain the expanded rows
   during native motion. Once follow settles without a protected older row,
   mount 60 history entries and the same tail. Keep the card and the complete
-  300-message data set. Earlier rows can be mounted again.
+  300-message data set. Earlier rows can be mounted again. A hidden pane that
+  was reading keeps its mounted history and its revealed reading position; a
+  pane hidden while pinned releases to the 60-entry window without geometry and
+  stays at the live tail when revealed.
 - **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
@@ -933,8 +1025,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   lossless. Reaching the top loads older pages incrementally and preserves the
   viewport position; the final page reports no older history. Reopening a long
   session reuses the bounded cache and does not synchronously construct every
-  historical row before the latest messages become usable. Edit, delete,
-  revision, and Stop operations rehydrate the full transcript before any
+  historical row before the latest messages become usable. Edit, delete, and
+  Stop operations rehydrate the full transcript before any
   rewrite, so older messages are never lost because only a window was visible.
   The isolated Host journey returns every message once and in order after the
   middle rewrite, legacy-cache rejection and restart; the Task result is
@@ -1111,6 +1203,12 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
+- **Multi-root regression**: Create A before promoting another member folder
+  to primary, then create B under the new primary. Sending A’s link in B still
+  includes the excerpt. Detach A’s folder and send the link in a fresh chat
+  under B’s folder; the new request must contain no excerpt from A.
+  Repeat with mixed Windows separators in the Host root records before
+  detachment. Two chats without a project must never exchange excerpts.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream
@@ -1177,6 +1275,29 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`app-store-sidebar.test.mjs`, `composer-send-state.test.mjs`,
   `session-create.test.mjs`, `session-project-scope.test.mjs`); full UI
   scenario Draft
+
+## E2E-011h: An unsent New Task follows a project switch
+
+- **Preconditions**: Two projects are open plus the Temporary group; the active
+  New Task has not sent a message yet.
+- **Steps**: 1) Start a New Task in the first project and type text into the
+  composer without sending. 2) Switch projects from the sidebar project row,
+  then from the empty-home switcher, then leave for Temporary, then return to
+  the first project. 3) Send the message. 4) After the reply, switch projects
+  again.
+- **Expected**: Every switch in step 2 keeps the same session id visible with
+  its draft text intact while the session row regroups into the opened project
+  (or Temporary), and no second empty row is created. Sending posts that one
+  session in the project it was last moved to. In step 4 the sent conversation
+  stays in its project and the target group's empty slot is resolved as usual.
+  Session selection and forking never move an unsent draft.
+- **Specs linked**: `04-ux/01-ui-ia.md` (§5), `04-ux/09-interaction-patterns.md`
+  (§7.2), ADR 0113, ADR 0351
+- **Acceptance**: C (session lifecycle), F (persistence)
+- **Milestone**: M2
+- **Status**: Source-level regression covered
+  (`unsent-draft-project-switch.test.mjs`, `session-project-scope.test.mjs`);
+  full UI scenario Draft
 
 ## E2E-011f2: A conversation leaves or joins a project from its crumb
 
@@ -1274,15 +1395,23 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`⌥/Alt+Enter`): verify the first row is promoted, press it again to promote
   the second, then repeat with only a saving row present. 14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
-  both rows waiting.
+  both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
+  transcript append confirmation, and restart the Host. Reopen A and verify the
+  promoted row shows "Check before resending" and the queue stays paused; attach
+  after the server-minted steering message id appears in the transcript and
+  observe reconciliation, then remove an unresolved row and observe the
+  remaining row continue.
+  16) Repeat Send now during a turn that has already ended and observe the
+  refusal clear to a boundary delivery.
 - **Expected**: The single submit slot contains exactly one button in every
   state: disabled Send while idle and empty, enabled Send while running with
   content (which queues the prompt), and Stop while running with an empty
   draft. A's two prompts appear in FIFO order, the removed row never sends,
   and B's queue remains independent. Send now delivers promoted input in click
-  order into the current turn without requesting a stop. An active TaskWait
-  yields to the input while delegates keep running. Refused input or input
-  with a different permission mode remains queued for a later turn.
+  order into the current turn without requesting a stop. An active steering
+  delivery reaches the current turn while background delegates keep running.
+  Refused input or input with a different permission mode remains queued for a
+  later turn.
   A promoted row locks move/edit and Send now, but permits removal; promotion is
   one-way. Move up/down swaps only waiting rows, never crosses the promoted
   block, and persists. Edit is refused with a visible message while the input
@@ -1303,51 +1432,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   the rejected composer draft; retry can queue normally. With an empty composer
   the steering shortcut promotes the first waiting row exactly as its Send now
   action does, skipping rows that are saving or already promoted; with a draft
-  present it steers the draft and leaves the queue untouched.
+  present it steers the draft and leaves the queue untouched. A Send now row
+  stays visible in both queues until its transcript append is confirmed. After
+  a restart with an unconfirmed append, the row restores as "Check before
+  resending" and keeps the queue paused across attach; a matching transcript
+  message reconciles it, explicit removal resumes remaining rows, and a refused
+  steering attempt clears the marker so the row runs at the boundary.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11),
   `04-ux/09-interaction-patterns.md` (§3.4), ADR 0118, ADR 0213, ADR 0265
 - **Acceptance**: C (chat, stream, and session isolation), Quality
 - **Milestone**: M6+
-- **Status**: Source-level regression and deterministic desktop finalization /
-  Agent Host integration covered (`queued-turn-finalization.test.mjs`);
-  promotion, reorder, and edit contracts covered at source level
-  (`composer-send-state.test.mjs`); the empty-composer send-now shortcut is
-  covered by `composer-queued-send-now-shortcut.test.mjs`; full UI scenario Draft
 
 ## E2E-QUEUE-promote-orders-delivery-by-click: Two Send now clicks deliver in click order
 
 - **Preconditions**: Provider configured; session A is running a turn with at
-  least one completed tool batch; three prompts are queued behind it.
-  the first queued row. 3) Confirm the promoted block orders third → first, that
-  both rows lock their move/edit actions, and that the remaining row is
-  still editable. 4) Observe steering delivery at the next model request.
-- **Expected**: The first click is delivered first and the second second — the
-  click order is the delivery order, not "last click wins" and not the original
-  queue order. Both rows appear as user messages in the same active turn;
-  the queue no longer lists either accepted promoted row. Both
-  promoted rows show as waiting and cannot be edited or reordered. Removal
-  remains available until delivery. Refused steering retains the row for the
-  next turn and leaves it cancelable. If cancellation wins admission,
-  the input never executes; if delivery wins, cancellation reports that it
-  already started. The row disappears only after Host acknowledgement.
-  A stalled steering delivery does not block admission or cancellation of other
-  queued inputs. Failed durable removal after acceptance reports an error and
-  rejects cancellation; a subsequent drain retries cleanup without re-executing
-  the accepted input in the live Host. The waiting row keeps its actions and is not delivered before
-  either promoted row.
+  least one completed tool batch; prompts A, B, and C are queued behind it.
+- **Steps**: 1) Choose Send now for B. 2) Choose Send now for A. 3) Confirm
+  the promoted block orders B then A, both rows lock their move/edit actions,
+  and C remains editable. 4) Observe steering delivery at the next model
+  request.
+- **Expected**: Both rows appear as user messages in the active turn in B then
+  A order. C remains queued until both promoted rows are delivered. Promoted
+  rows lock move/edit and show Waiting to send; Remove remains available until
+  the Host confirms delivery, and a lost cancellation race reports that the
+  message has already started.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11), ADR 0265
 - **Acceptance**: C (chat, stream)
 - **Milestone**: M6+
-- **Status**: Draft; ordering and the adjacent delivery are covered by
-  `turn_queue`, `turn-queue`, and `agent-host` unit tests
-- **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
-  `04-ux/08-component-spec.md` (§11), ADR 0265
-- **Acceptance**: C (chat, stream)
-- **Milestone**: M6+
-- **Status**: Draft; underlying ordering covered by `turn_queue`,
-  `turn-queue`, and `agent-host` unit tests
 
 ## E2E-QUEUE-reorder-moves-plain-neighbours: Move up/down reorders the waiting queue
 
@@ -1454,8 +1567,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (46px), bg-primary surface, and bottom border; Windows/Linux reserve the
   same 120px native-control band at the right. On the chat route the
   conversation top bar renders with its title and actions only; it has no model
-  or Agent|Plan|Goal mode control. The
-  left-of-input Composer chip owns the active session's Agent/Plan/Goal switch,
+  or Agent|PTC|Plan|Goal mode control. The
+  left-of-input Composer chip owns the active session's Agent/PTC/Plan/Goal switch,
   and the Composer-right combined chip owns model and reasoning selection. The
   task title is the only visible title text and uses the available width,
   with an ellipsis only on overflow. Check an English title longer than 10
@@ -1503,24 +1616,56 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`apps/desktop/test/plugins-page-style.test.mjs`,
   `apps/desktop/test/route-scroll.test.mjs`); full UI scenario Draft
 
-## E2E-088: Composer Agent/Plan/Goal chip updates the session
+## E2E-088: Composer Agent/PTC/Plan/Goal chip updates the session
 
-- **Preconditions**: Chat route active; a session selected.
-- **Steps**: 1) Click the left-of-input Composer mode chip to enter Plan. 2)
-  Send a prompt that would normally require Write/Edit and observe behavior. 3)
-  Click the same Composer chip to return to Agent. 4) Begin a turn and try to
-  toggle mode mid-run or while a pending Plan approval is visible.
-- **Expected**: The Composer chip updates the active session `mode` (Plan and
-  Goal hard-deny Write/Edit and plugin tools while Bash follows the selected
-  permission mode; Agent allows its normal tools per permission settings). The
-  chip is disabled while a turn or active pending approval exists and re-enables
-  after the session returns idle/planning. No top-bar mode control is rendered.
-- **Specs linked**: `04-ux/08-component-spec.md` (§2, §11),
-  `03-runtime/03-tools-and-permissions.md` (§10),
-  `03-runtime/04-data-storage.md` (§8)
+- **Preconditions**: Select an idle local Agent session in a test workspace.
+  Use an offline provider fixture that records declarations and can pause a turn.
+- **Steps**:
+  1. Open the Composer mode chip, choose PTC and read back the session. Send a
+     file-read prompt. Inspect the provider request and the expanded script.
+     While the script is running, try Plan in the picker and submit
+     `/agent-mode read notes`. Stop the turn and retry the draft.
+  2. During the Agent reply, select Plan in the command palette, then reopen
+     the palette (which refreshes the session list) and try PTC.
+     Finish the reply and wait for the configuration to settle.
+  3. Request a change in Plan. While the proposal is pending, try the picker
+     and the PTC palette command. `SubmitPlan` ends its turn; also exercise
+     the overlap before the terminal event in the store test. Reject the
+     proposal, then choose Goal and send an objective.
+- **Expected**:
+  1. **Automated (Host, sidecar and component tests):** The saved mode is `ptc`.
+     The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read is
+     nested under the script. A busy switch cannot configure or queue a prompt.
+     The slash draft survives; after Stop it sends once under Agent, which again
+     offers direct Read. **Desktop check:** Select PTC in the picker, compare the
+     chip with the saved mode, expand the read, and verify the stop-or-wait notice
+     and unchanged chip during both busy attempts. No top-bar picker appears.
+  2. **Automated (palette and store):** Selecting Plan during the Agent reply
+     stages it without changing the active turn. Session and provider refreshes
+     preserve the staged Plan. PTC is rejected; only Plan is persisted at turn
+     end. **Desktop check:** Verify the staged chip and the
+     rejection notice while the same reply streams.
+  3. **Automated (Host, palette and store):** Plan denies Write/Edit. A rejected
+     PTC command leaves the pending proposal intact and writes no configuration.
+     Sending a Goal requests a staged run and resets only the input to Agent.
+     **Desktop check:** Confirm the picker remains disabled until the proposal
+     is resolved, reject it, then verify Goal starts without a proposal, the
+     input returns to Agent and the staged run retains its controls.
+- **Specs linked**: [Composer, §11](../../04-ux/08-component-spec.md),
+  [tool routing, §2.3 and §10](../../03-runtime/03-tools-and-permissions.md),
+  [storage](../../03-runtime/04-data-storage.md),
+  [E2E-1178: routing and approval](tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution)
 - **Acceptance**: C, E
 - **Milestone**: M2
-- **Status**: Draft
+- **Status**: Partially automated. `pnpm test:e2e:ptc` covers Host refusal,
+  Stop and the idle switch; `pnpm test:e2e:plan` covers Plan policy.
+  Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
+  for the menu contract, draft retry, palette and deferred configuration.
+  Desktop pass (2026-12-18, macOS arm64, isolated Electron, local streaming
+  fixture): checked the picker, expanded Read, busy notices during a nested
+  Bash call, Stop and single draft retry, staged Plan through palette reopen,
+  pending proposal lock and rejection, and Goal controls with Agent input.
+  This was a separate desktop run, not part of the headless commands above.
 
 ## E2E-088a: Composer configuration controls survive project/session initialization
 
@@ -1568,7 +1713,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected**: Empty home and idle conversations cycle through the launcher
   shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
   window leaves the cadence intact. The slash menu still contains `/new`,
-  `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
+  `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
   and native undo restores it. The node serializes to `/skill:<id>` without an attachment; sending
@@ -1879,10 +2024,10 @@ tree left on disk and verify that the Host resumes its cleanup.
 - **Preconditions**: App running with developer mode enabled, at least one configured provider, one retained project, and one archived project.
 - **Steps**:
   1. Open Settings and inspect the complete settings rail.
-  2. Open General and change the theme in its Appearance card using the
-     searchable theme picker.
-  3. Open AI and inspect the Permissions and Defaults cards, including the
-     Command shell row; confirm Context management has no settings card.
+  2. Open Appearance and change the theme using the searchable theme picker.
+  3. Inspect Behavior → Session defaults, including Command shell. In
+     Conversation → Context management, confirm there is one global
+     Compression strategy selector and no session override.
   4. Open Shortcuts and inspect the Keyboard shortcuts card.
   5. Open Instructions and save global instructions.
   6. Open Models and inspect the provider studio and inline import action.
@@ -1898,7 +2043,7 @@ tree left on disk and verify that the Host resumes its cleanup.
   14. Restore the archived project, then activate it.
   15. Archive one project session, open it from Projects, and return to Projects.
   16. Return to the app shell and open Plugins.
-- **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Context management has no settings card; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
+- **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Conversation → Context management offers a single global Compression strategy selector; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
   Cloud sync and Remote Hosts appear in packaged Settings with Experimental
   badges on their navigation rows and page titles; see `04-ux/06-settings-ia.md`.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md`, `03-runtime/11-provider-model-system.md`
@@ -2337,7 +2482,7 @@ this does not claim an installed full-app settings journey.
   (ADR 0268). The surface is a viewport-fixed body-level layer and does
   not resize the transcript. During editing, Copy uses the selected draft text
   or the full draft with a collapsed caret; Select message text selects the
-  draft. Edit, Delete, and revision actions are absent until editing ends.
+  draft. Edit and Delete actions are absent until editing ends.
   Cancel preserves the original message. Automated Chromium component check:
   `node scripts/e2e-message-edit-copy.mjs`.
 - **Specs linked**: `04-ux/08-component-spec.md` §8.3 / §8.5,
@@ -2349,55 +2494,15 @@ this does not claim an installed full-app settings journey.
   `chat-context-menu-items.test.mjs`, `chat-context-menu-surface.test.mjs`);
   full UI scenario Draft
 
-## E2E-CHAT-radial-background-menu: Radial menu on the empty transcript background
+## E2E-CHAT-background-menu: Conversation menu on the empty transcript background
 
-- **Preconditions**: Settings → Appearance → Radial context menu is available. A
-  session has a completed user prompt, a completed assistant answer, and enough
-  history to scroll.
-- **Steps**: 1) With the switch off, right-click empty space below the last
-  turn and confirm the vertical conversation menu. 2) Turn the switch on and
-  right-click the same space; inspect the four sectors and their at-rest
-  icon-and-label stacks. 3) Move the pointer through each sector and click
-  Copy conversation; reopen, press the right button over a sector and release
-  it there, and confirm the action runs. 4) Set Up to Copy last
-  answer and Right to Leave empty, then reopen the ring. 5) Click the hub
-  without moving, then reopen and press Escape; repeat with an outside click,
-  a scroll, and a window resize; reopen and right-press on a sector, then
-  release over the hub and confirm nothing runs. 6) Reopen with Shift+F10, walk
-  the sectors with the arrow keys, and run one with Enter. 7) Restart the app,
-  confirm the switch and the four directions persist, then write an unknown
-  action for one direction into the settings file and confirm that direction
-  resolves to its default.
-- **Expected**: With the switch off the vertical menu opens unchanged. With it
-  on, a four-sector ring centred on the pointer replaces it and stays fully
-  inside the window near an edge. Every sector shows its action's icon and
-  label before any hover; the sector under the pointer highlights as a filled
-  sector, with no focus rectangle over it. Clicking runs that action, closes
-  the ring, and shows the usual toast where the action copies. A right-press
-  started while the ring is open runs the sector it is released on; releasing
-  over the hub dismisses without running, and the release trailing the
-  right-click that opened the ring runs nothing. A **Leave empty** direction renders a disabled sector and
-  runs nothing; Copy last answer is disabled until an answer exists.
-  Open browser reveals the work panel on a blank browser tab, the work panel
-  direction toggles — it reads Open work panel while the panel is collapsed and
-  Close work panel while it is open, and the second click closes it — and Open
-  project folder opens the session's project in the OS file manager and is
-  disabled for a session without one. A click on
-  the hub, an outside press, Escape, Tab, scroll, and resize all dismiss the
-  ring without running anything. Arrow keys move the highlight and Enter runs
-  the highlighted action. The switch and the four directions survive a restart,
-  and an unknown stored action falls back to that direction's default. Message
-  rows, links, file references, the sidebar, and the work panel keep their
-  vertical menus.
-- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.11,
-  `04-ux/06-settings-ia.md`
-- **Acceptance**: C (chat stream), Quality
-- **Milestone**: M5
-- **Status**: Chromium component check (`node scripts/e2e-radial-menu.mjs`:
-  at-rest sector labels, pointer highlight, click/hub/disabled/Escape paths,
-  the right-press marking release paths, arrow-key focus, and viewport
-  clamping) plus unit coverage (`radial-menu.test.mjs`,
-  `settings-roundtrip.test.mjs`); full desktop journey Draft
+- **Steps:** Right-click the empty transcript, a message, a link and a file
+  reference, including after loading settings from a version with a custom menu.
+- **Expected:** The background opens the vertical menu with copy conversation,
+  select text, scroll to top and return to latest. Other targets retain their
+  own menus. No alternate menu or menu settings are offered.
+- **Coverage:** `pnpm test:e2e:transcript`, `chat-context-menu-items.test.mjs`,
+  `chat-context-menu-surface.test.mjs` and `scheduled-settings.test.mjs`.
 
 ## E2E-CHAT-delete-turn-preserves-other-live-outputs
 
@@ -2411,7 +2516,7 @@ this does not claim an installed full-app settings journey.
   after reload. A pending append cannot run after transcript replacement and
   restore the deleted turn.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
-  `03-runtime/06-host-rpc-protocol.md`, ADR 0060
+  `03-runtime/06-host-rpc-protocol.md`, ADR: remove-answer-revisions
 - **Acceptance**: C (chat stream), F (persistence), Quality
 - **Milestone**: M6+
 - **Status**: Unit-covered (`delete-message-preserves-transcript.test.mjs`,
@@ -2522,28 +2627,44 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 ## E2E-060d: Assistant meta chips, compact context summary, and retry action
 
 - **Preconditions**: A completed visual turn includes modelId and token usage
-  across more than one assistant message; another completed assistant message
-  has content but no usage. The selected model has a published 1m-class context
+  across more than one assistant message, at least one of them a reasoning-only
+  intermediate reply with no prose (it renders as an activity row); another
+  completed visual turn has only activity rows (reasoning or hosted search)
+  and no prose, with usage; another completed assistant message has content
+  but no usage. The selected model has
+  a published 1m-class context
   window, while its provider binding still contains the legacy 128k generic
   seed.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
   badge and no context inspector under the answer. Confirm the turn usage
   capsule follows the badge with its average speed and compact total, then
-  hover or keyboard-focus it and inspect the cache-read/input/output exact
-  counts, the turn total, and cache write only when non-zero. Move the pointer
-  into the popover and confirm it stays open, then dismiss it with Escape and
+  pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
+  Inspect exact input, cache and output including reported zeroes. Cross the
+  gap, hover the call row and confirm it stays collapsed, then click it and
+  check the bottom edge stays anchored during expansion; click again to
+  collapse. Check observed time, speed, first token and stop reasons
+  before and after reload. Check narrow panes, reduced motion and missing data.
+  On touch, tap the capsule and then the call row to inspect the same details.
+  Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  unboxed turn/speed values, total session duration, and three timing rows for
-  network/provider wait, streamed model response (including thinking and
-  answer), and tool execution, each with its share of session duration. Confirm
+  turn/speed values, total session duration (with its 100% share), and four
+  timing rows: network/provider wait, streamed model response (including
+  thinking and answer), tool execution, and the remaining other session time,
+  each with its share of session duration; the shares add up to 100%. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
-  are excluded, and one inline provider-usage summary plus one aggregate
-  tool-usage summary remain. There is no doubled heading rule or inner section
-  hairline. For a transcript with more than one loaded page, wait for earlier
-  timing metadata to finish loading and confirm the cumulative values include
-  it. 5) Scroll the transcript and resize the window while the
+  are excluded, and switch between request, turn and session. Check the
+  aggregate tool summary. There is no doubled heading rule or inner section
+  hairline. With multiple history pages, check the localized loading state and
+  confirm the other-time row is absent and the session total shows no `100%`
+  while a page is pending; after the last page resolves, confirm four timing
+  rows whose shares add up to 100% and a total ending in `· 100%`, then verify
+  that replayed operations count once across page boundaries. On a session
+  with no timing signal (zero elapsed time, or no timed wait, response, or
+  tool row), confirm no other-time row and no `100%` total appear.
+  Switch sessions during a pending read and verify the old response neither
+  starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
   remains open. 6) Move the pointer away from the panel, then dismiss it by
   clicking the trigger again, clicking outside it, and pressing Escape from
@@ -2556,13 +2677,20 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   the inspector and the capsule popover; send another prompt with the
   inspector open; switch sessions; repeat on a subscription (OAuth) account.
 - **Expected**: Model badge appears under completed assistant answers when a
-  model id exists, followed immediately by the turn usage capsule when that
-  turn has usage. The capsule's speed is summed output tokens over summed
+  model id exists, followed immediately by the turn usage capsule whenever
+  that turn has usage. A completed turn with only activity rows or only
+  filtered-out assistant replies carrying usage or timing and no prose still
+  shows the meta row: its model badge and usage capsule follow any rendered
+  rows. The
+  capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
-  across the visual turn, counting reasoning inside output and excluding
-  subagent spend. Its popover stays open while the pointer is over it, closes
-  on pointer leave after a grace delay unless the trigger retains keyboard
-  focus, on Escape, or on an outside press; it portals to the body, clamps to
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted
+  once), counting reasoning inside output and excluding subagent spend. Its
+  popover stays open while the pointer is over it, closes on pointer leave
+  after a grace delay unless the trigger retains keyboard focus, on Escape,
+  or on an outside press; it portals to the body, clamps to
   the conversation pane, and is absent on streaming turns. A priced
   pay-as-you-go turn shows its cost after the capsule total (`≈` for a catalog
   estimate) and in a popover cost row with a one-line explanation; the
@@ -2584,15 +2712,18 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   running). Network request wait ends at the first model response event; model
   response includes streamed thinking and answer, and tool time excludes nested
   delegates and unions overlapping top-level calls. Each cumulative timing
-  percentage is relative to that wall-time span. Earlier transcript pages load
+  percentage is relative to that wall-time span; the shares are apportioned by
+  largest remainder so they add up to 100%, and the session total carries
+  `100%` only once earlier history has loaded and the rows close the split.
+  While a page is pending, or when the span has no timing signal (zero elapsed
+  time, or no timed wait, response, or tool row), neither an other-time row
+  nor a `100%` total is rendered. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
-  aggregate total, and no per-tool list, source badge, progress bar, or
-  explanatory estimate paragraph is rendered. Occupancy, turn total, and
-  provider cache/input/output/reasoning/hit-rate are the last usage-bearing
-  assistant message, not the summed tool-loop, so cache read stays on the
-  same scale as the context window; this last-request value remains distinct
-  from the capsule's visual-turn aggregate. The cache hit rate is omitted
+  aggregate total, and no per-tool list or source badge is rendered.
+  Capacity always uses the latest request or newer compaction. The turn
+  matches the capsule. The session includes earlier pages without duplicating
+  operations or nested calls. Changing scopes never changes capacity. The cache hit rate is omitted
   when cache-read metadata is absent rather than inferred. A published 1m-class
   limit (for example `gpt-5.6-luna` at 1,050,000 tokens) is shown instead of
   128k, the same effective window is used by the agent runtime, and a non-default
@@ -2608,8 +2739,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (chat stream), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`transcript-style.test.mjs`,
-  `context-usage.test.mjs`, `latest-turn-context.test.mjs`, runtime
-  usage mapping); full scenario Draft
+  `context-usage.test.mjs`, `latest-turn-context.test.mjs`,
+  `transcript-summary.test.mjs`, `session-timing.test.mjs`, runtime usage
+  mapping, `usage-cost-user-path.test.mjs`); full scenario Draft
 
 ## E2E-061a: Regenerate replaces the current turn in place
 
@@ -2626,23 +2758,25 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M5
 - **Status**: Unit-covered (store/main truncate wiring tests); full scenario Draft
 
-## E2E-062: Regenerate history pager restores prior variants
+## E2E-062: Regenerate and resend confirm before discarding the answer
 
-- **Preconditions**: A session where an assistant answer was regenerated at least once.
-- **Steps**: 1) Click Retry/Regenerate on a completed assistant turn. 2)
-  Observe the visible root user bubble while the replacement turn starts and
-  after it completes. 3) Switch to a previous variant. 4) Switch forward
-  again. 5) Reload the session.
-- **Expected**: The root user bubble remains visible and shows the
-  `current / total` pager inside its action toolbar once the row is hovered or
-  focused; the toolbar, including the pager, is hidden by default. Retry does
-  not move or detach the selector from that bubble. Switching restores the
-  archived assistant/tool branch in place. Reload preserves the active variant
-  and the full revision set.
+- **Preconditions**: A session with at least one completed assistant turn and
+  retained artifacts attached to that turn.
+- **Steps**: 1) Click Retry/Regenerate on a completed assistant turn. 2) Cancel
+  the confirmation. 3) Trigger it again and confirm Remove and continue. 4)
+  Edit and resend a user prompt, cancel once, then confirm. 5) Reload the
+  session.
+- **Expected**: Every destructive trigger opens a modal confirmation naming
+  that the current answer, following messages, and retained artifacts will be
+  permanently removed and cannot be restored. Cancel leaves the transcript,
+  edit draft, and artifacts untouched. Confirm rewrites the transcript tail
+  once; no answer-version pager, revision metadata, or archive is written and
+  the discarded answer cannot be restored after reload.
 - **Specs linked**: `04-ux/08-component-spec.md`, `03-runtime/04-data-storage.md`
 - **Acceptance**: C (chat stream), F (persistence)
 - **Milestone**: M5
-- **Status**: Unit-covered (`sessions::tests::save_and_activate_message_revision`, schema v4 migration); full scenario Draft
+- **Status**: Component/source covered (`chat-context-menu-items.test.mjs`,
+  `transcript-style.test.mjs`); full UI scenario Draft
 
 ## E2E-094: Active turns keep the lower transcript surface clear
 
@@ -2686,10 +2820,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Expected**: A localized branch title appears in the same project group and
   is activated with composer focus. Its visible active transcript and durable
   project/provider/model/mode/thinking/permission configuration match the
-  source snapshot, but regenerate pager history is absent. Child messages and
+  source snapshot; no answer-version history is copied. Child messages and
   later configuration changes do not affect the source; both survive restart.
   The running source action is disabled. No turns, notifications, artifacts,
-  permission grants, revisions, or scratch files are copied.
+  permission grants, or scratch files are copied.
   The marker resolves under the child's inherited project; the Temporary child
   remains path-less and returns `WORKSPACE_REQUIRED`.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
@@ -2815,13 +2949,13 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: A session long enough that opening it loads only a bounded
   window, with several completed exchanges above that window.
 - **Steps**: 1) Open the session and page older history until an earlier user
-  turn is visible. 2) Regenerate that turn (or edit and resend it). 3) Wait for
-  the new answer. 4) Walk the revision pager back to the original. 5) Reopen the
+  turn is visible. 2) Regenerate that turn (or edit and resend it) and confirm
+  the destructive-resend dialog. 3) Wait for the new answer. 4) Reopen the
   session.
 - **Expected**: Exactly the selected turn and its answer tail are replaced; no
-  unrelated earlier or later exchange is truncated or archived. The pager
-  restores the original tail. After reopening, the transcript matches what was
-  shown, with no missing messages.
+  unrelated earlier or later exchange is truncated. The old answer is gone for
+  good. After reopening, the transcript matches what was shown, with no
+  missing messages.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`, `03-runtime/04-data-storage.md`
 - **Acceptance**: C (chat stream), F (persistence), Quality
 - **Milestone**: M5
@@ -2932,15 +3066,21 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: PI-Desktop is open on chat (empty home or a transcript)
   at a viewport wider than 760px. Reduced motion off.
 - **Steps**: 1) Confirm no divider is visible at rest. 2) Hover the left
-  content edge and confirm a short faint capsule, then the right edge. 3) Drag
-  the right handle outward and confirm both edges move, the composer matches,
-  and both capsules lengthen slightly while dragging. 4) Open the work panel or
-  expand the sidebar until the pane is narrower than the new preference; the band
-  compresses without a horizontal scroll. 5) Close the panel / collapse the
-  sidebar and confirm the preference returns. 6) Double-click a handle to
-  restore 760px. 7) Repeat with Arrow keys on a focused handle.
-- **Expected**: Default 760px. Drag floor 560px (or the pane if smaller).
-  User bubbles stay compact. Handles stay keyboard-accessible
+  content edge: confirm a dashed column track appears along the band edge with
+  a small three-dot grip capsule at its midpoint, then hover the right edge and
+  confirm the same treatment (distinct from the short seam capsule of the
+  sidebar / work-panel handles). 3) Drag the right handle outward and confirm
+  both edges move, the composer matches, the grip and track take the accent,
+  and a width hint pill appears on the dragged side only. 4) Open the work panel
+  or expand the sidebar until the pane is narrower than the new preference; the
+  band compresses without a horizontal scroll and the handles stay at least
+  24px inside the pane, never overlapping the seam handles. 5) Close the panel /
+  collapse the sidebar and confirm the preference returns. 6) Double-click a
+  handle to restore 760px. 7) Repeat with Arrow keys on a focused handle.
+- **Expected**: Default 760px. Drag floor 560px (or the pane minus the gutter if
+  smaller). The band is `min(pane - 2 × 24px gutter, preferred)`. Message
+  handles never share a hit zone with the sidebar / work-panel handles at any
+  pane width. User bubbles stay compact. Handles stay keyboard-accessible
   (`role="separator"`). Preference persists as `chatContentMaxWidth`.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md`,
   ADR 0277, D439
@@ -3100,8 +3240,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - Send a user message before any assistant output: retain the original user
   action row and spacing (52px bubble-to-status in the default text fixture).
 - At wide and narrow transcript widths, Copy remains focusable and pointer
-  reachable; edit/delete/revision controls retain their disabled running state.
-  Status and action hit targets never overlap, including revision pagers.
+  reachable; edit/delete controls retain their disabled running state.
+  Status and action hit targets never overlap.
 - Right-click the status/background for the conversation menu and the message
   for its own menu. Change runtime phase, receive first output, or stop before
   output: exactly one status follows the active turn and terminal actions return.
@@ -3301,79 +3441,74 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6
 - **Status**: Draft
 
-## E2E-118: A regenerated turn keeps its final answer after the branch archive
+## E2E-118: A regenerated turn keeps its final answer and discards the old one
 
 - **Preconditions**: A project-bound Agent session whose transcript already has
   one completed exchange, a provider that streams a multi-tool turn long enough
   for the final assistant message to land through the persistence outbox, and
-  read access to `<data_dir>/sessions/<id>.jsonl`,
-  `<id>.revisions.jsonl`, and the `messages` index.
-- **Steps**: 1) Regenerate the assistant answer so the root user turn carries
-  `revisionCount` / `activeRevision` and revision 1 is archived. 2) Let the
-  re-run finish a turn that ends with tool calls followed by a final assistant
-  message. 3) Immediately after `agent_end`, inspect the transcript file, the
-  `messages` rows, and the archived revision payload. 4) Reload the session.
-  5) Page the root bubble back to revision 1 and forward again.
-- **Expected**: The final assistant message is present in the transcript file,
-  in the index, and as the last message of the archived branch. Every message of
-  the turn keeps its owning `turn_id`. The root carries `revisionCount = 2` and
-  `activeRevision = 2`, reload shows the complete turn, and paging restores each
-  branch whole. No `session.replaceMessages` call is made on the
-  turn-completion path.
-- **Specs linked**: `03-runtime/04-data-storage.md` §4.9/§7,
-  `03-runtime/06-host-rpc-protocol.md` §4, ADR 0041, ADR 0060
+  read access to `<data_dir>/sessions/<id>.jsonl` and the `messages` index.
+- **Steps**: 1) Regenerate the answer and confirm the destructive-resend
+  dialog. 2) Let the re-run finish a turn that ends with tool calls followed by
+  a final assistant message. 3) Immediately after `agent_end`, inspect the
+  transcript file, the `messages` rows, and the legacy revisions path. 4)
+  Reload the session.
+- **Expected**: The final assistant message is present in the transcript file
+  and index, and every message of the turn keeps its owning `turn_id`. The
+  discarded answer is absent from the transcript, the index, and any archive;
+  no `.revisions.jsonl` is created, and a legacy file remains byte-for-byte
+  untouched. Reload shows the complete regenerated turn only. No
+  `session.replaceMessages` call is made on the turn-completion path.
+- **Specs linked**: `03-runtime/04-data-storage.md` §2.1/§4.9,
+  `03-runtime/06-host-rpc-protocol.md`, ADR 0041,
+  ADR: remove-answer-revisions
 - **Acceptance**: C (conversation), F (persistence), H (diagnostics), Quality
 - **Milestone**: M6
-- **Status**: Covered by host-core unit tests (2026-08-06):
-  `save_active_branch_revision_keeps_a_message_appended_after_its_read` archives
-  with a message appended after the read and asserts the transcript, the
-  archived payload, and the index `(seq, turn_id)` rows;
-  `replace_messages_preserves_owning_turn_ids` covers the remaining rewrite
-  callers. UI paging remains manual.
+- **Status**: Covered by host-core unit tests:
+  `replace_messages_preserves_owning_turn_ids`,
+  `truncate_from_drops_the_tail_and_aborts_the_running_turn`, and
+  `remove_is_idempotent_and_leaves_legacy_revision_files_untouched`.
 
 - **Bounded-history regression (#1870)**: Regenerate an older prompt, then
   continue until the root is outside the newest 100-message page. Complete
   another turn while viewing that page, then repeat after switching to another
-  session. The archive must not append the older user root after the latest
-  answer in the active transcript, retained pane, or session cache. If the root
-  is loaded, its pager updates in place using its current message identity,
-  which can differ from the stable family key. A root removed during the
-  archive RPC stays absent. Previous variants remain available after restart.
-  With neither a cached nor retained background transcript, the acknowledgement
-  must leave the cache absent and allow the next prefetch to read the Host.
-  Automated event-to-projection coverage:
-  `apps/desktop/test/regenerate-root-projection.test.mjs`.
+  session. The turn-completion path must not append or rewrite any historical
+  user root into the active transcript, retained pane, or session cache; the
+  older discarded answer stays gone and the current turn persists in place.
+  With neither a cached nor retained background transcript, the next prefetch
+  reads the Host. Automated coverage:
   `node scripts/e2e-regenerate-root.mjs` exercises the real Host process,
   production main persistence and renderer projections with an isolated
-  3,484-message transcript, three follow-up turns, restart, and a revision
-  round trip. Set `PI_DESKTOP_HOST_BIN` to a host built from the candidate.
+  3,484-message transcript, three follow-up turns, restart, and a regenerate
+  discard. Set `PI_DESKTOP_HOST_BIN` to a host built from the candidate.
 
 ## E2E-246: Retrying a large session truncates without a whole-transcript RPC
 
 - **Preconditions**: An Agent session whose live transcript is thousands of
   messages (large enough that a `session.replaceMessages` JSON-RPC line would
   exceed tens of megabytes), with a completed or failed last user turn.
-- **Steps**: 1) Retry or regenerate the last user prompt. 2) Inspect host RPC
-  traffic, `turns.status`, the live jsonl, and `message_revisions`. 3) Retry
-  again immediately if the first attempt is still on screen as running.
+- **Steps**: 1) Retry or regenerate the last user prompt and confirm the
+  destructive-resend dialog. 2) Inspect host RPC traffic, `turns.status`, and
+  the live jsonl. 3) Retry again immediately while a cut is in flight.
 - **Expected**: Electron main calls `session.truncateFrom` with
-  `fromMessageId` only — no `session.replaceMessages` and no
-  `session.saveRevision` of the discarded array. The kept prefix never appears
-  in an NDJSON request. The leftover running turn is `aborted` before
-  `beginTurn`. The discarded tail is archived (refresh of the stamped variant,
-  or a new inactive variant). A second retry while a cut is in flight does not
-  ship another full transcript. The UI error is not
+  `fromMessageId` only — no `session.replaceMessages` of the discarded array
+  and no revision metadata in the response. The kept prefix never appears in an
+  NDJSON request. The leftover running turn is `aborted` before `beginTurn`.
+  The discarded tail is removed, not archived, and the kept messages are not
+  re-encoded or re-indexed. A second retry while a cut is in
+  flight does not ship another full transcript. The UI error is not
   `host RPC timeout: session.replaceMessages`.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/04-data-storage.md` §4.9/§7,
-  `03-runtime/06-host-rpc-protocol.md` §4, ADR 0216, D390
+  `03-runtime/06-host-rpc-protocol.md`, ADR 0216, D390, D695
 - **Acceptance**: C (conversation), F (persistence), Quality
 - **Milestone**: M6
-- **Status**: Covered by host-core unit tests (2026-09-10):
-  `truncate_from_drops_the_tail_and_archives_the_discarded_branch`,
+- **Status**: Covered by host-core unit tests:
+  `truncate_from_drops_the_tail_and_aborts_the_running_turn`,
   `truncate_from_rejects_an_unknown_message`,
-  `truncate_from_refreshes_the_stamped_revision`,
-  `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`. Desktop journey
+  `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`, and
+  `crates/host-core/src/sessions/truncate/tests.rs`, which compares a cut at
+  every message with a full rewrite and checks that the kept bytes and index
+  rows are untouched. Desktop journey
   remains Draft.
 
 ## E2E-146: A turn that produces no visible text re-runs once
@@ -3745,6 +3880,14 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `node scripts/e2e-transcript-prose-state.mjs` opens a table preview and Mermaid
   source view, moves their prose offscreen and back, and verifies both states
   survive while ordinary prose still recycles.
+  `apps/desktop/test/transcript-content-recycling-user-path.test.mjs` uses the
+  production row and hidden-pane containment: far rows release at their
+  measured height, traversal does not accumulate rendered rows, a selection
+  holds prose until it collapses, a hidden pane changes nothing while a
+  selection collapses or the pane narrows, a width change while hidden does not
+  render released rows once shown, prose added to a skipped long turn
+  is released once the turn is laid out, and 300 composer selection changes
+  read no prose geometry.
   A separate variant includes a 1,600-paragraph final answer. `--manual-smoke` drives the
   manual toolbar through two 100-message pages and reset, sending 24 native
   wheel events in each direction per pending page; directional movement,
@@ -3838,9 +3981,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   3. Trigger compaction during task D after tool results cross the 90% trigger
      while remaining below the hard limit; capture the follow-up provider
      request and confirm it uses the checkpoint.
-  4. Force summary plus retained-tail recovery to fail once below `hardLimit`
-     and once at/above it; the soft failure may proceed unchanged, while the
-     hard-boundary failure must not send the provider request.
+  4. Force summary generation to fail once below `hardLimit` and once at/above
+     it. Neither may append a recovery checkpoint or dispatch the next request.
   5. Start an approved plan execution with the estimate at 91% of `hardLimit`;
      capture the first request and confirm preflight compaction runs before
      `continue()` while retaining the internal approved-plan instruction.
@@ -3852,8 +3994,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `floor(hardLimit * 0.9)` for prompt, approved-plan, and in-run turn
    preflights; the estimate includes serialized messages, the active system
    prompt, and tool schemas. A request is never issued at or above `hardLimit`.
-   A failed soft-trigger summary may proceed only while below the hard budget,
-   and hard-limit failure remains fail-closed. A completed-turn checkpoint has
+   Failed summaries stop the turn at both thresholds. With pi-desktop
+   compression, a completed-turn checkpoint has
    an empty retained tail; the next request contains its summary plus task C
    and no bare A/B prompts. An approved-plan checkpoint uses active-turn
    retention so the instruction survives before `continue()`. An active
@@ -3862,10 +4004,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `retainedTailMode`, and legacy multi-user tails normalize to the latest user
    message. During recoverable overflow compaction, the existing assistant
    bubble stays streaming without an error card; a successful retry completes
-   that same bubble once. A failed retry surfaces its terminal error. If
-   automatic summary generation fails at the hard boundary, the
-   fallback retains a bounded recent user tail. The visible transcript remains
-   complete and checkpoint rows remain.
+   that same bubble once. A failed retry surfaces its terminal error. With
+   Codex style, recent user text precedes the summary in chronological order
+   after restart. Neither policy rewrites the visible transcript.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136
@@ -4014,11 +4155,18 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   example `[readme.md](<C:\workspace with spaces\readme.md>)`. 3) Click a
   relative path whose middle directory contains a space, then a first-segment
   spaced path using an explicit `@"..."` reference. 4) Click the outside
-  absolute path.
+  absolute path. 5) In a Windows temporary session, open a Markdown link to
+  `C:\Users\Alice\.pi-desktop\scratch\demo\report.md:12:3` using the fixture's
+  actual user and session ID. Repeat with an image in the same directory,
+  a reference definition and a bare path. Put `Alice.pi-desktop` and
+  `Alice\.pi-desktop` variants side by side and check Copy full path.
 - **Expected**: Every allowed reference opens the exact file in the existing
   side file view; no path is truncated to its suffix or redirected to the
   same-name file. The Windows Markdown link keeps a valid sanitized address
-  and reaches the existing file opener with the original drive path. The outside
+  and reaches the existing file opener with the original drive path. Scratch
+  links preserve the separator before `.pi-desktop` and any line and column;
+  the image loads through the contained reader. Each bare path shows and
+  targets its own file. A missing path reports the original name. The outside
   path opens that exact file in the host file view (ADR 0339), dotfile folders
   such as `.ssh` included, while a missing file reports that no file matches.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` § fs,
@@ -4026,7 +4174,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (conversation & stream), D (workspace), Quality
 - **Milestone**: M5
 - **Status**: Unit/component-covered (`chat-links.test.mjs`,
-  `chat-ref-resolve.test.mjs`, `tool-row-file-refs.test.mjs`); full UI journey Draft.
+  `chat-ref-resolve.test.mjs`, `markdown-image-paths.test.mjs`,
+  `tool-row-file-refs.test.mjs`); `scripts/e2e-file-ref-line-scroll.mjs`
+  checks the Windows scratch link through the renderer with a fixture host;
+  full Windows filesystem journey Draft.
 
 ## E2E-CHAT-file-ref-opens-the-surface-that-owns-it
 
@@ -4185,17 +4336,23 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 - **Preconditions**: A plugin that contributes a Composer transform is
   installed, enabled, and granted `composer.transform`. An Agent session has a
-  draft with ordinary prompt text and inline file and image chips.
+  draft with ordinary prompt text and inline file and image chips, and its
+  transcript holds a running tool call so the shared spinner is visible in a
+  tool row.
 - **Steps**: 1) Add file and image chips to the draft. 2) Invoke the plugin's
-  Composer action. 3) Observe the plugin request and updated draft. 4) Undo the
-  transform and confirm the draft and chips return.
+  Composer action. 3) Observe the action while the request is pending, and the
+  running tool row's spinner. 4) Observe the plugin request and updated draft.
+  5) Undo the transform and confirm the draft and chips return.
 - **Expected**: The plugin action is visible only while its plugin is loaded and
   its permission is granted. The transform callback receives the visible draft
   text and optional model key, but no image bytes, attachment metadata, file
-  reference token, session id, or conversation history. The file and image
-  chips remain in place and removable through the transform and its one-step
-  undo. The transform does not create a transcript row. Without the plugin, no
-  prompt-enhancement action appears.
+  reference token, session id, or conversation history. While the request is
+  pending the action keeps its square footprint and shows the shared spinner
+  centred inside it, and it stays disabled until the transform completes or is
+  invalidated; the running tool row keeps its right-aligned spinner (#2966). The
+  file and image chips remain in place and removable through the transform and
+  its one-step undo. The transform does not create a transcript row. Without the
+  plugin, no prompt-enhancement action appears.
 - **Specs linked**: `04-ux/12-prompt-enhancement.md`,
   `07-plugins/02-plugin-manifest-schema.md`,
   `07-plugins/03-plugin-api.md`,
@@ -4204,8 +4361,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6+
 - **Status**: Covered by `test:e2e:plugin-ui-slots` for plugin-process dispatch,
   draft-only update, inline file/image chip preservation, one-step undo, and no
-  transcript row. Attachment sending is covered by the separate Composer send
-  E2E.
+  transcript row. The pending spinner's centring is covered by
+  `composer-transform-spinner.test.mjs` and was captured in Electron against
+  both revisions of #2971. Attachment sending is covered by the separate
+  Composer send E2E.
 
 ## E2E-SESSION-independent-top-level-communication: SessionTask discovers and communicates with existing sessions
 
@@ -4430,8 +4589,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
      tooltip on macOS (`⌥+Enter`) and Windows/Linux (`Alt+Enter`).
   5. Race steering against turn completion, Stop, and a pending plan approval;
      switch sessions while a rejected request is pending.
-  6. Change the next-turn model while running, then steer. Verify the active
-     model and permission configuration remain unchanged.
+  6. Change the model while running, then steer. Verify the current request
+     and its retries keep the original binding, the next normal request uses
+     the accepted selection, and the permission ceiling stays fixed. See
+     [E2E-MODEL-active-request-switch](providers-and-models.md#e2e-model-active-request-switch).
   7. Steer while the parent waits for background delegates; leave them running
      and verify the parent receives the correction before their reports finish.
   8. Reload after completion and simulate a crash after a streaming reply was
@@ -4497,8 +4658,8 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   chip directory after a long prefix; verify the corresponding visible element
   is highlighted. Interrupt layout correction with a wheel/key gesture.
   Page ordinary history while output streams, then interrupt a pending page with
-  search, another result, a new turn, and return to latest. Change a revision
-  without changing its message ID. Edit/retry a visible but display-capped
+  search, another result, a new turn, and return to latest. Append a message
+  without changing an existing message ID. Edit/retry a visible but display-capped
   message and verify that the canonical full text becomes the action input.
   Search a running conversation and return to its live stream, then switch
   conversations. Use arrows, Enter, Escape, Tab, and CJK IME confirmation, and
@@ -4720,7 +4881,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Preconditions:** A turn with progress paragraph A, multiple searches plus
   thinking, progress paragraph B, multiple commands plus thinking, and a final
   answer; the `Show thinking` preference on and off; the `Transcript display`
-  preference at Flat, Commands first, and Fully folded; a restart with saved
+  preference at Commands first and Fully folded; a restart with saved
   settings; legacy message-level transcript search targets.
 - **Steps:** In Commands first and Fully folded, start with an expanded current
   group. Advance past a progress paragraph into another group while the turn is
@@ -4732,8 +4893,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   and finished reasoning row starts folded, and that each header names the actions
   it contains plus the call count
   (`搜索并读取文件 · 12 次操作`). Confirm tool and search payloads stay closed.
-  Turn `Auto-fold finished groups` off and confirm every settled group opens
-  whatever its size, then turn it back on; turn `Auto-fold finished thinking`
+  Turn `Auto-fold finished thinking`
   off and confirm every reasoning row opens, then turn it back on. On a second
   turn, explicitly
   open a completed group and confirm the choice survives subsequent updates; then
@@ -4743,11 +4903,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   splits a group. In Commands first, confirm `Bash`/run rows render as standalone
   rows beside the groups, that a normal assistant progress message or a command
   ends the current group, adjacent calls stay separate, and only the reasoning
-  row the turn is still streaming is expanded. In Flat, confirm no nested
-  activity group renders, that `Auto-fold finished groups` is absent from AI
-  settings, and the outer
-  disclosure lists tools, commands, thinking and progress in transcript order,
-  and tool details stay collapsed. In every mode confirm the turn renders exactly
+  row the turn is still streaming is expanded. In both modes confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
   rows under it. Stream one partial reasoning block, then finish it and send
   several more blocks inside the same 100 ms window. Inspect the header at the
@@ -4769,16 +4925,17 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   singleton segment, literal-final-item leaf selection, failure/denial/recovery,
   retained-pane remounts, run rows keeping their details closed until opened, and
   a legacy search reveal.
-  In AI settings, check the display selector in English and Simplified Chinese
+  In Conversation settings, check the display selector in English and Simplified Chinese
   at 800px, 1000px, and 1440px window widths with 100% and 150% font scales.
-  Select all three values and verify each remains visibly selected and saved.
+  Select both values and verify each remains visibly selected and saved.
 - **Expected:** A turn renders exactly one process disclosure containing every
   pre-answer row, leaving the final answer, assistant errors, stopped trailing
   text and pending actions outside it; when no final answer text exists, the
   process header and those error or pending-action surfaces remain. An untouched
-  process closes at completion. In Flat there are no nested activity groups, and
-  active tools, commands, thinking and progress rows follow transcript order with
-  tool details collapsed. In Commands first, `Bash`/run rows are standalone
+  process closes at completion. A closed process, activity group, or tool
+  activity keeps its header and an empty body container while mounting no child
+  rows; opening mounts its rows again and closing removes them without losing
+  descendant choices. In Commands first, `Bash`/run rows are standalone
   beside the groups, adjacent calls stay separate, and a normal assistant
   progress message or a command ends a group, so the middle progress paragraph
   and each command start a new group. In Fully folded (the default), run rows
@@ -4791,7 +4948,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   live turn is still streaming starts
   expanded when `Show thinking` is on, and a group does not inherit open state
   from the reasoning inside it, so folding a group hides expanded reasoning.
-  Turning off `Auto-fold finished groups` opens every settled group; turning off
+  Turning off
   `Auto-fold finished thinking` opens every rendered reasoning row. A settled
   group's header names the actions it contains, capped at three with "and more",
   and appends the operation count as its own non-truncating token; reasoning is
@@ -4824,11 +4981,11 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   group that own the named message once per request; item-level targeting is not
   part of this change, and reasoning hidden by the preference stays hidden until
   the user turns `Show thinking` on. A saved `transcriptDisplayMode` survives
-  restart and an absent or unknown value resolves to Fully folded; saved
+  restart and a missing, retired `flat` or unknown value resolves to Fully folded; saved
   `showThinking` survives restart, and an absent value falls back to the legacy
   `thinkingDisplayMode` (`compact` hides, `detailed`/unknown/absent shows).
-  The Settings selector grows to its labels beyond the standard 240px field
-  cap. Option labels remain single-line and unclipped; the control and whole
+  Stream a reply with and without reduced motion. Only the latter releases
+  text progressively; both show the full answer on completion. Option labels remain single-line and unclipped; the control and whole
   options wrap only as needed, preserving the title/help space and preventing
   horizontal row overflow. Wide windows keep the title and control inline.
 - **Validation scope for the 2026-09-20 change:** Nested disclosure and activity
@@ -4849,6 +5006,9 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   status/duration/tool-count composition and the absence of issue counts,
   `apps/desktop/test/turn-process-header-style.test.mjs` covers its hairline and
   text-only hover,
+  `apps/desktop/test/process-disclosure-mount.test.mjs` covers folded process,
+  activity group and topology disclosures mounting no child rows while their
+  headers keep status and counts,
   `apps/desktop/test/transcript-display-mode-settings.test.mjs` covers the
   Settings row and search indexing, and
   `apps/desktop/test/settings-roundtrip.test.mjs` covers normalization, write
@@ -4947,6 +5107,72 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   `context-usage-compaction.test.ts` also cover restored sessions and compaction
   between a tool result and the next request.
 - **Specs:** `03-runtime/02-agent-runtime.md` §5.1.
+
+## E2E-CONTEXT-compaction-convergence
+
+- **Companion request checks:** Preserve a standalone quoted Expert header and
+  the constraints after it, with and without a recorded host reminder. A 265k
+  delegate window must carry a 225k-token prompt without reducing a short tool result.
+
+- **Preconditions:** A production sidecar, an isolated in-memory Host fixture
+  that persists checkpoints and restores sessions, and a loopback Chat
+  Completions gateway. The model mirrors issue #3099: 265,000-token window,
+  128,000 max output, reasoning on (hardLimit 198,750, automatic threshold
+  178,875, summary cap 8,192). No real provider or credentials.
+- **Steps and expected results** (one isolated sidecar per scenario):
+  0. *Replay with mock data* (`scripts/e2e/compaction-session-fixture.mjs`):
+     five generations, each four tool rounds of Write/Read batches plus a
+     120 KB delegate test log, a new batch of 24 edited and 16 read paths per
+     generation, Chinese user constraints, and a model that copies the whole
+     previous summary forward. Every summary stays within the cap (on the
+     pre-fix build the same replay grows 3k → 7k → 11k → 16k → 21k tokens),
+     the post-compaction baseline stays flat, compaction comes every five model
+     requests in every generation, each request asks for a bounded output, one
+     correction is used when the copy crosses the cap, the user constraints
+     survive every rewrite, and details keep all 120 modified paths while the
+     appendix stays within its cap, newest edits first.
+  1. *Long turn:* three tool rounds in one turn each report usage over the
+     threshold while the gateway's summaries grow with every generation. Three
+     checkpoints land inside the turn; every summary request sends `low`
+     reasoning and at most 8,192 + 4,096 output tokens (not 53,000); later
+     generations pass only the previous body (no `<read-files>`) under the
+     rewrite prompt; the oversized third summary is rejected, corrected once,
+     and every stored summary stays within the cap with `contextTokens` below
+     the threshold. Details keep the complete file list.
+  2. *Checkpoint restore:* a 13k-token summary quotes a standalone Expert
+     header and a literal terminal XML payload. Without offsets, preserve all
+     text, including ambiguous file tags. With recorded boundaries, remove only
+     the 500-path host appendix and appended reminder. Both checkpoints shrink.
+     Companion admission tests allow provider overflow recovery between the
+     automatic threshold and the hard limit, but never at the hard limit.
+  3. *Truncated summary:* a reply cut at the output limit is asked for once
+     more with a correction note; the truncated text is never stored.
+  4. *Rejected twice:* two oversized replies fail the compaction with
+     `CONTEXT_COMPACTION_FAILED` and a `summary_rejected` diagnostic, with no
+     third request and no checkpoint; the next compaction still covers the
+     earlier history.
+  5. *Rapid refill:* five refilling tool rounds produce four checkpoints; the
+     fifth automatic compaction is paused unsent (`rapid_refill`), and a new
+     prompt gets one more attempt.
+  6. *Restart:* a fresh process restored from a checkpoint whose streak is 3
+     compacts once and then pauses; the same restore from a legacy checkpoint
+     without a streak compacts normally.
+  7. *Repeated failures:* three automatic failures pause the fourth attempt
+     unsent; a manual `agent.compact` succeeds and requests flow again.
+  8. *Stop during summary:* aborting while the summary request is in flight
+     sends no correction, stores no checkpoint, reports `TURN_ABORTED`, and the
+     session answers the next prompt.
+- **Automation:** CI runs `pnpm test:e2e:compaction-convergence`
+  (`node scripts/e2e-compaction-convergence.mjs`) after building shared and the
+  production sidecar bundle. Unit and real-loop coverage:
+  `compaction-summary-budget.test.ts`, `compaction-summary-text.test.ts`,
+  `compaction-admission.test.ts`, `compaction-summary-plan.test.ts`,
+  `compaction-convergence.test.ts`, and the delegate case in
+  `subagent-context.test.ts`.
+- **Specs:** `03-runtime/02-agent-runtime.md` §5.1, ADR
+  `compaction-summary-convergence`.
+- **Limits:** native-pi sessions receive the rewritten prompts through the
+  pi-coding-agent patch; that path is not exercised here.
 
 ## E2E-IMAGE-generation-and-editing
 
@@ -5065,12 +5291,13 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - **Preconditions**: Built agent runtime and a loopback provider fixture; real
   Agent, SDK transport, Task/TaskStop and delegate history. Host Read is a fixture.
 - **Steps**: Spawn two delegates, let each finish a Read, then leave both provider
-  streams active. Fail the parent request, send a later prompt with both resume
-  ids, and inspect the resumed requests. Repeat with user Stop and TaskStop.
-- **Expected**: Parent failure returns the session to idle; both delegates settle
-  failed with SUBAGENT_PARENT_FAILED and resume with their own prior Read context.
-  Explicit Stop/TaskStop produce aborted/stopped; both resume attempts are rejected
-  without starting another delegate. No automatic restart occurs.
+  streams active. Fail or abort only the parent request, then release the two
+  streams. Inspect the reports and resume both delegates. Repeat with model
+  TaskStop and direct desktop cancellation instead of parent failure.
+- **Expected**: The parent returns to idle without terminating the workers.
+  Both complete, deliver their own reports and resume with their own Read
+  context. Direct cancellation delivers stopped reports; model TaskStop returns
+  them synchronously without duplicate delivery. Neither permits a resume.
 - **Specs linked**: 03-runtime/02-agent-runtime.md §5f; ADR 0279.
 - **Acceptance**: C, E, Quality. **Milestone**: Maintenance.
 - **Status**: Automated headless runtime/provider integration via
@@ -5082,28 +5309,30 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - Environment: isolated Desktop profile, real Main/sidecar/Host and a local
   streaming provider fixture; no real API account or user data.
 - Start two delegates, open A's detail panel and stop A. Verify B and the parent
-  remain active, A's partial output remains readable, and no model request was
-  needed. Stop all from the group header; B stops and the parent remains active.
+  remain active, A's partial output remains readable, and A's single-item stop
+  queues a `stopped` report automatically for the main AI. Stop all subagents
+  from the topology group header: B stops while the parent turn remains active.
+  Trigger Composer **Stop** (`scope: "turn"`): only the main turn stops while
+  running subagents, background Bash, and subagent permission prompts survive.
+  Trigger Composer **Stop all** (`scope: "all"`): the main turn aborts, all
+  running subagents and background Bash tasks for the session stop, and all
+  pending auto-deliveries are suppressed.
 - Terminal cards remove their Stop controls and persisted Task snapshots record
   `stopped`. An empty explicit ID list is rejected rather than stopping all.
-- Run `node scripts/e2e-subagent-stop.mjs`. Runtime tests additionally cover
-  cross-session isolation and uncooperative cancellation remaining pending;
-  `e2e-subagent-parent-error.mjs` covers explicit cancellation/resume semantics.
+- **Automated E2E coverage:** `node scripts/e2e-subagent-stop.mjs` covers two delegates, detail/header single-item and session-wide subagent stops, parent/turn preservation, partial output, persisted `stopped` snapshots, and an immediate follow-up prompt. `pnpm test:e2e:async-scheduling` exercises Composer **Stop all** (`scope: "all"`) against the real built Desktop/Main/sidecar/Host while delegates run, verifying delegate aborts, no automatic `TaskReport` continuation and suppression of pending deliveries; it also covers current cross-turn automatic delivery and sidecar acknowledgement. Background Bash stopping/suppression is not part of the Electron E2E scripts.
+- **Renderer/runtime coverage for the remaining steps:** Composer Stop (`scope: "turn"`) vs Stop all renderer click wiring is covered by `taskdock-and-context-ui.test.mjs` (renderer interaction with mocked IPC/abort). Background Bash stop/suppression and continuation cancellation are covered by host-core Rust tests and `background-continuations.test.mjs` / `async-scheduling-coordinators.test.mjs`. Uncooperative cancellation remaining pending, lease reclaim, and in-flight requeue suppression are covered by `subagent-scheduler.test.ts` and `async-scheduling-coordinators.test.mjs`.
 
-## Regenerate archival during quit
+## Regenerate confirmation during quit
 
-- Regenerate a completed answer and quit as soon as the terminal event arrives.
-  Restart the isolated profile: both revisions and their final messages remain
-  readable, and no `host-core disposed` archival failure appears in the logs.
-- Hold the archive RPC while requesting quit. Host disposal waits for successful
-  archival; storage errors are logged. An unresponsive archive warns and allows
-  quit after the existing two-second bounded wait.
-- Automated coverage: `shutdown-regenerate-persistence.test.mjs` and
-  `node scripts/e2e-regenerate-quit.mjs` (built Desktop, sidecar and host required;
-  Playwright can be supplied through `PI_TEST_PLAYWRIGHT`). Only the model server
-  is simulated in the Electron flow. The fixture profile and screenshots stay
-  under `.artifacts/` for inspection; no user profile or paid model is used.
-
+- Regenerate a completed answer, confirm the destructive-resend dialog, and quit
+  as soon as the terminal event arrives. Restart the isolated profile: only the
+  regenerated answer remains; the discarded answer is gone and no
+  `host-core disposed` persistence failure appears in the logs.
+- Automated coverage: `node scripts/e2e-regenerate-quit.mjs` (built Desktop,
+  sidecar and host required; Playwright can be supplied through
+  `PI_TEST_PLAYWRIGHT`). Only the model server is simulated in the Electron
+  flow. The fixture profile and screenshots stay under `.artifacts/` for
+  inspection; no user profile or paid model is used.
 ## E2E-COMPOSER-configured-context-window
 
 - **Steps:** Save a 500K user context limit for a model whose catalog publishes 1M. Open the Composer model list, then send a short message and inspect context usage. Repeat with a catalog-owned limit and with discovery unavailable.
@@ -5319,15 +5548,15 @@ Build two actual runtimes with identical configuration and different scratch dir
   TTFT, one-second TPS sampling and lifecycle clearing. Source checks remain
   in `composer-placeholder-context.test.mjs`.
 
-## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
+## E2E-CHAT-macos-scroll-anchor-caching: macOS scrolling without per-scroll reflows
 
 - **Non-text rows**: Hold a tool-only or image-only row in view and scroll
   by one pixel in alternating directions. After initial row capture, verify
   text anchor capture skips viewport rectangle reads. Insert prose into the
   same row and check that scrolling can anchor it when it enters the viewport.
 - **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
-- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
-- **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
+- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
+- **Expected**: Steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
 - **Specs linked**: `docs/spec/03-runtime/07-process-model.md`, `docs/spec/04-ux/09-interaction-patterns.md`
 - **Acceptance criterion**: E (conversation scrolling and performance)
 - **Status**: Documented (covered by `chromium-switches.test.mjs`, `transcript-reading-anchor.test.mjs`, and `transcript-style.test.mjs`; Electron E2E harness not run in this checkout without installed dependencies)

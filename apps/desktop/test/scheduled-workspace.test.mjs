@@ -465,6 +465,106 @@ test("the task form owns the Scheduled page while it is open", async () => {
   const source = await readFile(new URL("../src/pages/ScheduledPage.tsx", import.meta.url), "utf8");
   assert.match(source, /loaded && tasks\.length > 0 && !editor \?/);
   assert.match(source, /className="scheduled-editor-slot"/);
+  // The card row is gated by one helper (tested below), and the editor is
+  // remounted per template so its prefilled values follow the clicked card.
+  assert.ok(source.includes("<ScheduledTemplates onUse={useTemplate} />"));
+  assert.ok(source.includes("scheduledTemplatesVisible({"));
+  assert.ok(source.includes("scheduledTemplateDraft(t, template)"));
+  assert.ok(source.includes('template?.id ?? ""'));
+  // Opening a template only sets state and loads project options; it never
+  // saves, updates or deletes a task.
+  const handler = source.slice(source.indexOf("const useTemplate"), source.indexOf("// Remember where"));
+  assert.ok(handler.includes("setTemplate(picked)") && handler.includes('setEditor("new")'));
+  assert.doesNotMatch(handler, /saveTask|createScheduled|updateScheduled|deleteTask|runTaskNow/);
+});
+
+test("empty-state templates show only for a loaded, empty, error-free list with no open editor", async () => {
+  await withVite(async (server) => {
+    const templates = await server.ssrLoadModule("/src/features/scheduled/scheduled-templates.ts");
+    const visible = templates.scheduledTemplatesVisible;
+    assert.equal(visible({ loaded: true, taskCount: 0, editorOpen: false, error: "" }), true);
+    const hidden = [
+      { loaded: false, taskCount: 0, editorOpen: false, error: "" },
+      { loaded: true, taskCount: 1, editorOpen: false, error: "" },
+      { loaded: true, taskCount: 0, editorOpen: true, error: "" },
+      { loaded: true, taskCount: 0, editorOpen: false, error: "read failed" },
+    ];
+    for (const state of hidden) {
+      assert.equal(visible(state), false, JSON.stringify(state));
+    }
+  });
+});
+
+test("empty-state templates prefill the create form without saving", async () => {
+  await withVite(async (server) => {
+    const templates = await server.ssrLoadModule("/src/features/scheduled/scheduled-templates.ts");
+    const t = englishLookup();
+    assert.deepEqual(
+      templates.SCHEDULED_TEMPLATES.map((template) => template.id),
+      ["worktree", "weekly-report", "github"],
+    );
+    const [worktree, weekly, github] = templates.SCHEDULED_TEMPLATES;
+    // Monday = 0: Sunday is 6, Friday is 4.
+    assert.deepEqual(worktree.schedule, { hour: 22, minute: 0, weekday: 6, weekdays: [6] });
+    assert.deepEqual(weekly.schedule, { hour: 19, minute: 0, weekday: 4, weekdays: [4] });
+    assert.deepEqual(github.schedule, { hour: 9, minute: 0, weekday: 0 });
+    assert.equal(templates.scheduledTemplateCadence(t, worktree), "Weekly · 22:00");
+    assert.equal(templates.scheduledTemplateCadence(t, weekly), "Weekly · 19:00");
+    assert.equal(templates.scheduledTemplateCadence(t, github), "Daily · 09:00");
+
+    const cards = await render(server, "/src/features/scheduled/ScheduledTemplates.tsx", "ScheduledTemplates", {
+      onUse() {},
+    });
+    assert.match(cards, /Start from a template/);
+    assert.equal((cards.match(/<button[^>]*class="scheduled-template-card"/g) ?? []).length, 3);
+    assert.match(cards, /Clean up worktrees weekly/);
+    assert.match(cards, /Weekly · 22:00/);
+    assert.match(cards, /Weekly · 19:00/);
+    assert.match(cards, /Daily · 09:00/);
+    assert.match(cards, /Use →/);
+    assert.match(cards, /<section class="scheduled-templates" aria-labelledby="scheduled-templates-title">/);
+    assert.match(cards, /<h3[^>]*id="scheduled-templates-title"[^>]*>Start from a template<\/h3>/);
+    assert.equal((cards.match(/<button type="button" class="scheduled-template-card"/g) ?? []).length, 3,
+      "every card is a plain type=button, not a form submit");
+    assert.match(cards, /Lists this repository/, "the worktree description comes from the catalog");
+    assert.match(cards, /Collects this week/, "the weekly report description comes from the catalog");
+    assert.match(cards, /Summarizes new issues/, "the GitHub description comes from the catalog");
+
+    const draft = templates.scheduledTemplateDraft(t, worktree);
+    assert.equal(draft.title, "Clean up worktrees weekly");
+    assert.equal(draft.cadence, "weekly");
+    assert.match(draft.prompt, /git worktree remove/);
+    assert.equal("workspacePath" in draft, false, "a template never decides the project");
+    assert.equal("permissionMode" in draft, false, "a template never decides permission");
+    assert.equal("modelId" in draft, false, "a template never decides the model");
+    assert.equal("sessionMode" in draft, false, "a template never decides the conversation mode");
+    const draftCopy = templates.scheduledTemplateDraft(t, worktree);
+    draftCopy.schedule.weekdays.push(0);
+    assert.notEqual(draftCopy.schedule, worktree.schedule, "the draft does not alias the template schedule");
+    assert.deepEqual(worktree.schedule.weekdays, [6], "mutating a draft never corrupts the template table");
+
+    const editor = await render(server, "/src/features/scheduled/ScheduledEditor.tsx", "ScheduledEditor", {
+      initial: draft,
+      projects: [],
+      currentWorkspacePath: "/Users/dev/project",
+      busy: false,
+      save: async () => {},
+      cancel() {},
+    });
+    assert.match(editor, /value="Clean up worktrees weekly"/);
+    assert.match(editor, /22:00/);
+    assert.match(editor, /git worktree remove/);
+    assert.match(editor, /Create task/, "a template opens the create form, not the edit form");
+    assert.doesNotMatch(editor, /Edit task/);
+    assert.match(editor, /autofocus/i, "the title takes focus when the form opens");
+    // Skipped fields keep the editor defaults: current project (its basename
+    // labels the picker), ask-every-time permission, app default model, and a
+    // fresh conversation per run.
+    assert.match(editor, /title="project"/, "the project keeps the current default");
+    assert.match(editor, /Ask every time/, "permission keeps the ask default");
+    assert.match(editor, /Default model/, "model keeps the app default");
+    assert.match(editor, /New conversation per run/, "conversation mode keeps the per-run default");
+  });
 });
 
 test("the task column reads one newest run per task, not a global window", async () => {
@@ -509,5 +609,191 @@ test("every session list the user can enter drops a run's transcript", async () 
       "utf8",
     );
     assert.match(tray, /trayVisibleSessions\(listed\.sessions\)/);
+  });
+});
+
+test("template cards keep the responsive grid, clamp, and reduced-motion contract", async () => {
+  const css = await readFile(
+    new URL("../src/features/scheduled/scheduled-workspace.css", import.meta.url),
+    "utf8",
+  );
+  const rule = (selector) => {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, `${selector} rule is missing`);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  assert.match(rule(".scheduled-templates-grid"), /grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(rule(".scheduled-templates-grid"), /align-items:\s*stretch/);
+  assert.match(rule(".scheduled-template-card"), /height:\s*100%/);
+  assert.match(rule(".scheduled-template-card"), /cursor:\s*pointer/);
+  assert.match(rule(".scheduled-template-desc"), /-webkit-line-clamp:\s*3/);
+  assert.match(rule(".scheduled-template-card:focus-visible"), /outline:\s*2px solid var\(--ds-focus\)/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 720px)"));
+  assert.match(narrow.slice(0, narrow.indexOf("\n}")), /\.scheduled-templates-grid\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\)/);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(reduced, /\.scheduled-template-card,\s*\.scheduled-task,/);
+});
+
+test("target session candidates filter by workspace, drop automation transcripts, and sort newest first", async () => {
+  await withVite(async (server) => {
+    const helper = await server.ssrLoadModule("/src/features/scheduled/scheduled-target-session.ts");
+    const sessions = [
+      { id: "older", title: "Older chat", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-01T10:00:00Z", scheduledRun: false },
+      { id: "newer", title: "Active chat", mode: "agent", projectPath: "/Users/dev/project/", updatedAt: "2026-01-02T10:00:00Z", scheduledRun: false },
+      { id: "plan-chat", title: "Plan chat", mode: "plan", projectPath: "/Users/dev/project", updatedAt: "2026-01-05T10:00:00Z", scheduledRun: false },
+      { id: "other-ws", title: "Other project", mode: "agent", projectPath: "/Users/dev/other", updatedAt: "2026-01-03T10:00:00Z", scheduledRun: false },
+      { id: "sched", title: "Scheduler owned", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-04T10:00:00Z", scheduledRun: true },
+    ];
+    assert.deepEqual(
+      helper.targetSessionCandidates(sessions, "/Users/dev/project", "plan").map((s) => s.id),
+      ["plan-chat"],
+    );
+    assert.deepEqual(
+      helper.targetSessionCandidates(sessions, "/Users/dev/project").map((s) => s.id),
+      ["newer", "older"],
+    );
+
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay({ workspacePath: "/Users/dev/project" }, sessions, true),
+      { kind: "auto" },
+    );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "newer" },
+        sessions,
+        true,
+      ),
+      { kind: "matched", sessionId: "newer", title: "Active chat" },
+    );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "other-ws" },
+        sessions,
+        true,
+      ),
+      { kind: "wrongWorkspace", sessionId: "other-ws", title: "Other project" },
+    );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "deleted-id" },
+        sessions,
+        true,
+      ),
+      { kind: "missing", sessionId: "deleted-id" },
+    );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "plan-chat", mode: "agent" },
+        sessions,
+        true,
+      ),
+      { kind: "fallback", sessionId: "plan-chat", title: "Plan chat" },
+    );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "sched", mode: "agent" },
+        sessions,
+        true,
+      ),
+      { kind: "fallback", sessionId: "sched", title: "Scheduler owned" },
+    );
+  });
+});
+
+test("workspace path comparison folds case only for Windows drive paths", async () => {
+  await withVite(async (server) => {
+    const helper = await server.ssrLoadModule("/src/features/scheduled/scheduled-target-session.ts");
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/Foo" }, "/Users/dev/foo"), false);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/Foo/" }, "/USERS/DEV/FOO"), false);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/project/" }, "/Users/dev/project"), true);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "C:\\Dev\\Project\\" }, "c:/dev/project"), true);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/a\\b" }, "/Users/dev/a/b"), false);
+    assert.deepEqual(
+      helper.targetSessionCandidates(
+        [{ id: "same", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-01T10:00:00Z" },
+         { id: "different-case", mode: "agent", projectPath: "/Users/dev/Project", updatedAt: "2026-01-02T10:00:00Z" }],
+        "/Users/dev/project",
+      ).map((s) => s.id),
+      ["same"],
+    );
+  });
+});
+
+test("editor and task detail render target session selection, auto fallback, and missing diagnostics", async () => {
+  await withVite(async (server) => {
+    const sessions = [
+      { id: "sess-1", title: "Working chat", projectPath: "/Users/dev/project", updatedAt: "2026-01-02T10:00:00Z", scheduledRun: false },
+      { id: "sess-other", title: "Other chat", projectPath: "/Users/dev/other", updatedAt: "2026-01-03T10:00:00Z", scheduledRun: false },
+    ];
+    const detailBase = {
+      runs: [RUN_COMPLETED],
+      selectedRunId: RUN_COMPLETED.id,
+      running: false,
+      busy: false,
+      now: NOW,
+      locale: "en",
+      onSelectRun() {},
+      onOpenSession() {},
+      onRunNow() {},
+      onEdit() {},
+      onToggleEnabled() {},
+      onDelete() {},
+      providerName: "Fixture provider",
+      sessions,
+      sessionsLoaded: true,
+    };
+
+    const perRunHtml = await render(server, "/src/features/scheduled/ScheduledTaskDetail.tsx", "ScheduledTaskDetail", {
+      ...detailBase,
+      task: { ...TASK_A, sessionMode: "perRun" },
+    });
+    assert.doesNotMatch(perRunHtml, /Target session/);
+
+    const autoHtml = await render(server, "/src/features/scheduled/ScheduledTaskDetail.tsx", "ScheduledTaskDetail", {
+      ...detailBase,
+      task: { ...TASK_A, sessionMode: "reuse" },
+    });
+    assert.match(autoHtml, /Target session[\s\S]*?Auto \(host default\)/);
+
+    const targetedHtml = await render(server, "/src/features/scheduled/ScheduledTaskDetail.tsx", "ScheduledTaskDetail", {
+      ...detailBase,
+      task: { ...TASK_A, sessionMode: "reuse", targetSessionId: "sess-1" },
+    });
+    assert.match(targetedHtml, /Target session[\s\S]*?Working chat/);
+
+    const missingHtml = await render(server, "/src/features/scheduled/ScheduledTaskDetail.tsx", "ScheduledTaskDetail", {
+      ...detailBase,
+      task: { ...TASK_A, sessionMode: "reuse", targetSessionId: "deleted-session" },
+    });
+    assert.match(missingHtml, /Target session[\s\S]*?Unavailable \(falls back to Auto\)/);
+
+    const wrongWsHtml = await render(server, "/src/features/scheduled/ScheduledTaskDetail.tsx", "ScheduledTaskDetail", {
+      ...detailBase,
+      task: { ...TASK_A, sessionMode: "reuse", targetSessionId: "sess-other" },
+    });
+    assert.match(wrongWsHtml, /Target session[\s\S]*?Different project \(falls back to Auto\)/);
+
+    const editorPerRun = await render(server, "/src/features/scheduled/ScheduledEditor.tsx", "ScheduledEditor", {
+      task: { ...TASK_A, sessionMode: "perRun" },
+      projects: [{ id: "p1", path: "/Users/dev/project", name: "project" }],
+      sessions,
+      currentWorkspacePath: "/Users/dev/project",
+      busy: false,
+      save: async () => {},
+      cancel() {},
+    });
+    assert.doesNotMatch(editorPerRun, /Target session/);
+
+    const editorReuse = await render(server, "/src/features/scheduled/ScheduledEditor.tsx", "ScheduledEditor", {
+      task: { ...TASK_A, sessionMode: "reuse", targetSessionId: "sess-1" },
+      projects: [{ id: "p1", path: "/Users/dev/project", name: "project" }],
+      sessions,
+      currentWorkspacePath: "/Users/dev/project",
+      busy: false,
+      save: async () => {},
+      cancel() {},
+    });
+    assert.match(editorReuse, /Target session/);
+    assert.match(editorReuse, /Working chat/);
   });
 });

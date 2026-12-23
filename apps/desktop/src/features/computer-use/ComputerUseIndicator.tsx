@@ -32,22 +32,25 @@ export function ComputerUseIndicator({
   const [grant, setGrant] = useState<ComputerGrantView | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => computerUseApi.onGrantChanged(setGrant), []);
-
   useEffect(() => {
     if (!enabled) {
       setGrant(null);
       return;
     }
-    let cancelled = false;
+    let initialReadPending = true;
+    const unsubscribe = computerUseApi.onGrantChanged((next) => {
+      initialReadPending = false;
+      setGrant(next);
+    });
     void computerUseApi
       .grant()
       .then((result) => {
-        if (!cancelled) setGrant(result.grant);
+        if (initialReadPending) setGrant(result.grant);
       })
       .catch(() => undefined);
     return () => {
-      cancelled = true;
+      initialReadPending = false;
+      unsubscribe();
     };
   }, [enabled]);
 
@@ -68,16 +71,18 @@ export function ComputerUseIndicator({
 
   return (
     <div className="computer-use-indicator" role="status">
-      <IconMonitor size={14} aria-hidden="true" />
-      <span className="computer-use-indicator-target">{grant.targetLabel}</span>
-      <Badge tone={grant.capture === "a11y-and-pixels" ? "warning" : "neutral"}>
-        {grant.capture === "a11y-and-pixels"
-          ? t("computerUse.captureWithPixels")
-          : t("computerUse.captureA11yOnly")}
-      </Badge>
-      <span className="computer-use-indicator-budget">
-        {t("computerUse.stepsLeft", { count: grant.remainingBudget })}
-      </span>
+      <div className="computer-use-indicator-details">
+        <IconMonitor size={14} aria-hidden="true" />
+        <span className="computer-use-indicator-target">{grant.targetLabel}</span>
+        <Badge tone={grant.capture === "a11y-and-pixels" ? "warning" : "neutral"}>
+          {grant.capture === "a11y-and-pixels"
+            ? t("computerUse.captureWithPixels")
+            : t("computerUse.captureA11yOnly")}
+        </Badge>
+        <span className="computer-use-indicator-budget">
+          {t("computerUse.stepsLeft", { count: grant.remainingBudget })}
+        </span>
+      </div>
       <Button size="sm" variant="primary" onClick={() => void stop()} disabled={busy}>
         {t("computerUse.stop")}
       </Button>

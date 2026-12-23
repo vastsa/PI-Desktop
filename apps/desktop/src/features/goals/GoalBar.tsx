@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isModeRunOpen, type ModeRun, type SessionGoal } from "@pi-desktop/shared";
+import { isModeRunOpen, isSessionGoalClosed, type ModeRun, type SessionGoal } from "@pi-desktop/shared";
 import { Badge, Button, TooltipButton } from "../../components/ui";
 import { useAppStore } from "../../stores/app-store";
 import { ModeRunElapsed } from "../modes/ModeRunElapsed";
@@ -69,7 +69,8 @@ export function GoalBarPanel({ goal, run, defaultExpanded = false }: { goal: Ses
   const inFlight = useRef(false);
   const detailsId = useId();
   const controls = goalControls(goal);
-  const activeRun = run?.modeId === "goal" && isModeRunOpen(run.state) ? run : null;
+  // A closed Goal is final; a leftover open run must not re-expose run controls.
+  const activeRun = !isSessionGoalClosed(goal.status) && run?.modeId === "goal" && isModeRunOpen(run.state) ? run : null;
   const runControls = activeRun ? modeRunControls(activeRun) : null;
   const runState = activeRun ? modeRunStateKey(activeRun) : null;
   const runRounds = activeRun ? modeRunRounds(activeRun) : null;

@@ -18,16 +18,17 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
+import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 
 const root = repositoryRoot();
 const harness = join(root, "apps", "desktop", "test", "e2e", "trusted-extensions");
 const configuredRoot = process.env.E2E_ROOT?.trim();
-const runRoot = configuredRoot ? resolve(configuredRoot) : mkdtempSync(join(tmpdir(), "pi-ext-e2e-"));
+const runRoot = configuredRoot ? resolve(configuredRoot) : realpathSync(mkdtempSync(join(tmpdir(), "pi-ext-e2e-")));
 const ownsRoot = !configuredRoot;
 const dataDir = join(runRoot, "data");
 const homeDir = join(runRoot, "home");
@@ -278,7 +279,7 @@ async function main() {
   const electron = spawnChild(
     "trusted-extension-electron",
     electronBin,
-    [`--user-data-dir=${join(runRoot, "profile")}`, `--remote-debugging-port=${cdpPort}`, "."],
+    pluginWindowArgs(join(runRoot, "profile"), cdpPort),
     {
       cwd: join(root, "apps", "desktop"),
       env: isolatedEnv({

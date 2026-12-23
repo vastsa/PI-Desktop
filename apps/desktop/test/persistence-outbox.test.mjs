@@ -139,6 +139,63 @@ test("duplicate message id does not stall later outbox entries (D444)", async ()
   );
 });
 
+test("a steering append without its inserted receipt is not acknowledged as persisted", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-"));
+  const logs = [];
+  const outbox = new PersistenceOutbox(dir, (level, message, data) => {
+    logs.push({ level, message, data });
+  });
+  let calls = 0;
+  const host = mockHost(async () => {
+    calls += 1;
+    return { insertedUserMessageId: null };
+  });
+  const getHost = () => host;
+  await assert.rejects(
+    outbox.enqueueAndConfirm(
+      {
+        key: "message:s1:steer-1",
+        sessionId: "s1",
+        message: { id: "steer-1", role: "user", steering: true },
+      },
+      getHost,
+    ),
+    /UNIQUE constraint failed: messages\.id/,
+  );
+  await outbox.flush(getHost);
+  assert.equal(calls, 1);
+  assert.equal(outbox.size(), 0);
+  assert.ok(
+    logs.some((row) => row.message === "session persistence steering append not confirmed"),
+  );
+});
+
+test("a replayed steering duplicate wakes queue attachment reconciliation", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-steering-replay-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const entry = {
+    key: "message:s1:steer-1",
+    sessionId: "s1",
+    message: { id: "steer-1", role: "user", steering: true },
+  };
+  await new PersistenceOutbox(dir, silent).enqueue(entry, () => null);
+
+  const settledSessions = [];
+  const recovered = new PersistenceOutbox(dir, silent, {
+    onSteeringAppendSettled: (sessionId) => settledSessions.push(sessionId),
+  });
+  const host = mockHost(async () => {
+    throw new Error("UNIQUE constraint failed: messages.id");
+  });
+
+  assert.equal(await recovered.hasPendingAppend("s1", "steer-1"), true);
+  await recovered.flush(() => host);
+
+  assert.equal(recovered.size(), 0);
+  assert.equal(await recovered.hasPendingAppend("s1", "steer-1"), false);
+  assert.deepEqual(settledSessions, ["s1"]);
+});
+
 test("a full outbox rejects an entry instead of reporting it enqueued", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-full-"));
   const path = join(dir, "session-message-outbox.json");
@@ -486,7 +543,10 @@ test("an unclassifiable head failure drains later entries instead of stalling th
 test("a failing head waits out its backoff before the host is called again (#1560)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-"));
   const now = { value: 0 };
-  const outbox = new PersistenceOutbox(dir, silent, { now: () => now.value });
+  const outbox = new PersistenceOutbox(dir, silent, {
+    now: () => now.value,
+    scheduleRetry: () => () => {},
+  });
   const calls = [];
   const host = mockHost(async (_method, params) => {
     calls.push(params);

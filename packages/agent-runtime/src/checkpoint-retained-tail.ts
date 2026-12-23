@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { isRecord } from "./agent-messages.js";
-import { COMPACTION_RETAINED_TAIL_SHAPE, replayRetainedTail } from "./compaction-tail.js";
+import { CODEX_USER_TAIL_SHAPE, COMPACTION_RETAINED_TAIL_SHAPE, replayRetainedTail } from "./compaction-tail.js";
 type CompactionRetentionMode = "active_turn" | "completed_turn";
 
 function compactionRetentionMode(details: unknown): CompactionRetentionMode {
@@ -13,23 +13,16 @@ function compactionRetentionMode(details: unknown): CompactionRetentionMode {
     : "active_turn";
 }
 
-/**
- * The messages a stored checkpoint replays as real context after its summary.
- *
- * A checkpoint that recorded {@link COMPACTION_RETAINED_TAIL_SHAPE} keeps the
- * whole window it stored: it is a failed compaction's only record of the range
- * behind it, so narrowing the tail back to one user message would reinstate
- * exactly the amnesia the window fixes (#827). Records written before that
- * marker existed — and every successful checkpoint — keep the older
- * normalization: at most the latest user message, and none at all once the turn
- * is complete, so a restart cannot restore a sequence of executable-looking old
- * requests.
- */
 export function retainedTailForContext(
   value: unknown,
   details?: unknown,
 ): AgentMessage[] | undefined {
   if (!Array.isArray(value)) return undefined;
+  if (isRecord(details) && details.retainedTailShape === CODEX_USER_TAIL_SHAPE) {
+    return value.flatMap((message): AgentMessage[] => isRecord(message) && message.role === "user" &&
+      typeof message.content === "string" && typeof message.timestamp === "number" && Number.isFinite(message.timestamp)
+      ? [{ role: "user", content: message.content, timestamp: message.timestamp }] : []);
+  }
   if (
     isRecord(details) &&
     details.retainedTailShape === COMPACTION_RETAINED_TAIL_SHAPE

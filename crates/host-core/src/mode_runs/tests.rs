@@ -104,6 +104,7 @@ pub(super) fn start_run(fx: &Fixture, sid: &str, turn: &str) -> ClaimResult {
             session_id: sid.into(),
             input: "ship it".into(),
             turn_id: turn.into(),
+            bind_existing_goal: false,
         },
     )
     .unwrap()
@@ -544,7 +545,8 @@ fn configure_while_a_run_is_open() {
             StartParams {
                 session_id: sid.clone(),
                 input: String::new(),
-                turn_id: "t2".into()
+                turn_id: "t2".into(),
+                bind_existing_goal: false,
             }
         )
         .unwrap_err()
@@ -559,7 +561,8 @@ fn configure_while_a_run_is_open() {
             StartParams {
                 session_id: sid.clone(),
                 input: String::new(),
-                turn_id: "t2".into()
+                turn_id: "t2".into(),
+                bind_existing_goal: false,
             }
         )
         .unwrap_err()
@@ -575,10 +578,109 @@ fn configure_while_a_run_is_open() {
 }
 
 #[test]
+fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi.sqlite");
+    let db = Database::open(&path).unwrap();
+    let old = snapshot::validate(
+        &json!({"version":1,"id":"ptc","permission":"contract"}),
+        "ptc",
+    )
+    .unwrap();
+    snapshot::store(db.conn(), &old).unwrap();
+    let other = snapshot::validate(&flow(), "flow").unwrap();
+    snapshot::store(db.conn(), &other).unwrap();
+    let mut staged = flow();
+    staged["id"] = json!("ptc");
+    let staged = snapshot::validate(&staged, "ptc").unwrap();
+    snapshot::store(db.conn(), &staged).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO sessions(id,title,mode,mode_snapshot_hash,created_at,updated_at) VALUES
+             ('unresolved','Original','ptc',NULL,1,2), ('custom','Custom','ptc',?1,1,2),
+             ('staged','Staged','ptc',NULL,1,2), ('mismatch','Mismatch','ptc',?2,1,2),
+             ('dangling','Dangling','ptc','missing',1,2), ('other','Other','agent',NULL,1,2)",
+            [&old.hash, &other.hash],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO mode_runs(id,session_id,mode_id,snapshot_hash,input,stage_id,
+               state,artifact_paths,created_at,updated_at)
+             VALUES ('run','staged','ptc',?1,'go','draft','paused','{}',1,1)",
+            [&staged.hash],
+        )
+        .unwrap();
+    db.conn().pragma_update(None, "user_version", 39).unwrap();
+    drop(db);
+
+    let db = Database::open(&path).unwrap();
+    // Verify the v39->v40 PTC migration backup preserved fail-closed transitions,
+    // and v40->v41 Epoch 2 cleanly normalized legacy sessions to `agent` with
+    // custom snapshots cleared (never granting built-in PTC to legacy custom `ptc`).
+    let backup40 = rusqlite::Connection::open(path.with_extension("sqlite.v40.bak")).unwrap();
+    let v40_mode = |id: &str| -> (String, Option<String>) {
+        backup40
+            .query_row(
+                "SELECT mode, mode_snapshot_hash FROM sessions WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(v40_mode("unresolved"), ("plan".into(), None));
+    assert_eq!(v40_mode("mismatch"), ("plan".into(), None));
+    assert_eq!(v40_mode("staged"), ("ptc".into(), Some(staged.hash)));
+    for id in ["unresolved", "dangling", "mismatch", "custom", "staged"] {
+        assert_eq!(mode_row(&db, id), ("agent".into(), None), "{id}");
+    }
+    assert!(ptc_session_snapshot(&db, "unresolved").is_err());
+    configure(&db, "custom", "ptc", None).unwrap();
+    assert_eq!(
+        authorization(&db, "custom").unwrap().unwrap().plugin_mode(),
+        "ptc"
+    );
+    assert_eq!(mode_row(&db, "custom"), ("ptc".into(), None));
+    assert_eq!(mode_row(&db, "other"), ("agent".into(), None));
+    let backup = rusqlite::Connection::open(crate::db::migration_backup_path(&path, 39)).unwrap();
+    let original: String = backup
+        .query_row(
+            "SELECT mode FROM sessions WHERE id='unresolved'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(original, "ptc");
+    configure(&db, "unresolved", "ptc", None).unwrap();
+    drop(db);
+    let reopened = Database::open(&path).unwrap();
+    assert_eq!(mode_row(&reopened, "unresolved"), ("ptc".into(), None));
+    assert!(allows_builtin_agent_tools(&reopened, "unresolved").unwrap());
+    assert!(ptc_session_snapshot(&reopened, "unresolved")
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        tool_policy(&reopened, "unresolved").unwrap(),
+        Some(ToolPolicy::Agent)
+    );
+    assert_eq!(
+        tool_policy(&reopened, "dangling").unwrap(),
+        Some(ToolPolicy::Agent)
+    );
+    assert_eq!(mode_row(&reopened, "dangling"), ("agent".into(), None));
+    assert_eq!(
+        tool_policy(&reopened, "custom").unwrap(),
+        Some(ToolPolicy::Agent)
+    );
+    assert!(ptc_session_snapshot(&reopened, "custom").unwrap().is_none());
+}
+
+#[test]
 fn tool_policy_resolution_order() {
     let fx = fixture();
     for (mode, expected) in [
         ("agent", ToolPolicy::Agent),
+        ("ptc", ToolPolicy::Agent),
         ("plan", ToolPolicy::Contract),
         ("goal", ToolPolicy::Contract),
         ("unknown-custom", ToolPolicy::Contract),

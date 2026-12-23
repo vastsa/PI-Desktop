@@ -35,6 +35,7 @@
 | 会话上下文卡片 | 为当前本地会话提供由宿主渲染的文本条目 | `contributes.contextCards`、`ui.contextCards` |
 | 系统快捷键 | 应用未聚焦时也能调用插件命令 | `contributes.globalShortcuts`、`pi.keyboard`、`keyboard.globalShortcut` |
 | 受信任 Agent 扩展 | pi ExtensionAPI 的 Hook、工具、命令和自定义 Agent | `contributes.agentExtensions`、`agent.extension` |
+| 会话专家 | 多版本、会话级专精运行时，含私有工具/MCP/技能、角色授权、`beforeTurnFinish` 检查、`requestConfirmation` 卡片与 `ctx.state` | `contributes.experts`、`agent.expert`、`defineExpert` |
 | 实时连接 | 由宿主管理并施加资源上限的 WebSocket | `pi.net.websocket`、`net.websocket` |
 | 浏览器与桌面控制 | 经过审核的浏览器或应用操作 | `pi.browser`、`browser.cdp`；`pi.desktop`、`desktop.control` |
 | 语音适配器 | 添加由插件进程处理的语音协议 | `pi.speech`、`speech.adapter.register` |
@@ -897,7 +898,29 @@ export function onLoad(pi) {
 
 `examples/plugins/ui-slots-lab` 在每个插槽上都挂了一个样例。
 `packages/plugin-sdk/src/renderer.ts` 里有类型和各插槽的 props，manifest 侧见
-[规格 07-plugins/02 §3.2](/spec/07-plugins/02-plugin-manifest-schema)。
+[规格 07-plugins/02 §3.2–3.3](/spec/07-plugins/02-plugin-manifest-schema)。
+
+#### 按需要加载插槽
+
+从「插件 → 加载开发插件」选择 `examples/plugins/code-review`，无需安装依赖。先点
+**Review help**：宿主根据 `contributes.uiSlots` 绘制按钮，主入口执行本插件的命令，
+此时还未加载渲染器。只需文字、徽标、命令按钮或菜单时，可以完全省去渲染器和
+`renderer.extension` 权限。命令须同时在 `contributes.commands` 声明并在主入口注册。
+
+在本地会话输入 `/review`，首个 `/` 就会触发 `contributes.rendererActivation`，
+同一次查询即可选中 **Review code** 加入提示词。声明不会预占键；演示时请避开已占用
+`/` 的插件。还可以按自有工具名或代码块语言激活。省略该字段仍按原方式立即加载，
+它不影响主入口启动。
+
+示例用 `pi.slots.batch` 一次注册候选和 `entryExtra`，以 `when: { hasCode: true }`
+筛选带围栏的回复。`visibility: "visible"` 让组件在视口附近才挂载。点击
+**Insert review prompt** 只向草稿插入文字，不会读取草稿或发送消息。
+`load(signal)` 的结果由一次注册共享，异步导入后应检查取消信号。滚出视口或切换会话
+会卸载组件，局部状态可能丢失。为每次挂载创建 `pi.slots.createScope()`，用
+`scope.add` 登记清理函数，并在 effect 清理时调用 `scope.dispose`。
+注册返回的句柄可调用 `handle.update({ order: 10 })` 调整顺序，调用 `handle()`
+提前注销。兼容旧宿主时要先检测新方法，按需降级为同步 `component`。
+详见[插槽选项和生命周期](/spec/07-plugins/03-plugin-api)。
 
 ### 6.13 模型 Provider 与 OAuth
 
@@ -1098,6 +1121,440 @@ CDP 使用允许列表，Cookie、存储、目标管理、网络拦截仍拒绝�
 会话协作的 `spawn` / `send` 还要求有效的插件 Agent 工具调用，来源会话与轮次由宿主注入。
 在创建、发消息、取消或删除会话前，请读[桌面控制契约](/spec/07-plugins/03-plugin-api)。
 
+### 6.19 会话专家
+
+会话专家允许插件交付带版本、绑定到单个会话的专精运行时，集成指令、私有工具、私有 MCP 服务器、私有技能、本地子智能体、会话级持久化状态（`ctx.state`）、完成前质量闸门（`beforeTurnFinish`）以及声明式用户确认卡片（`requestConfirmation`）。
+
+#### 心智模型
+
+PI-Desktop 在会话维度保持三个概念完全正交：
+
+| 概念 | 职责 | 作用范围 |
+|---|---|---|
+| **基础模式**（`agent` \| `ptc`） | 普通轮次如何执行工具（直接调用 vs QuickJS PTC 沙箱） | 按会话配置，可在轮次间切换（在专家允许范围内） |
+| **独占任务**（`plan` \| `goal`） | 占据会话唯一任务槽位的宿主托管结构化流程 | 持续到 Plan 结束或 Goal 完成/终止 |
+| **会话专家** | 首次发消息时绑定到会话的带版本插件专家 | 锁定为会话的 `pluginId`、`expertId` 与 `boundVersion` |
+
+所有专家贡献都必须在 `manifest.permissions` 中声明 `"agent.expert"`。如果任一版本声明了远程 HTTP/HTTPS `privateMcpServers`，还需声明 `"net": { "domains": [...] }`（端点由用户配置时使用 `"net.anyHost"`）。专家私有 MCP 服务器**不需要**插件级 `mcp.server.local` / `mcp.server.remote` 权限，因为它们严格限定在绑定专家的会话内，并受角色授权与 `netGrant` 约束。
+
+#### 完整可运行教程
+
+按如下目录结构创建插件（仓库内置完整示例位于 `apps/desktop/resources/plugins/pi.expert-rust-auditor`）：
+
+```text
+local.release-guard/
+├── manifest.json
+├── main.js
+├── assets/
+│   └── avatar.svg
+├── skills/
+│   └── release-checklist.md
+└── experts/
+    └── v2.mjs
+```
+
+**`manifest.json`**
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "local.release-guard",
+  "name": "Release Guard",
+  "version": "2.0.0",
+  "description": "Session Expert guarding code reviews and release plans.",
+  "main": "main.js",
+  "permissions": ["agent.expert"],
+  "engines": { "piDesktop": ">=0.25.0-beta.5" },
+  "activationEvents": ["onStartup"],
+  "net": {
+    "domains": ["mcp.example.com"]
+  },
+  "contributes": {
+    "settings": [
+      { "key": "registryToken", "title": "Registry Token", "type": "string", "secret": true }
+    ],
+    "experts": [
+      {
+        "id": "release-guard",
+        "label": "Release Guard",
+        "description": "Reviews diffs and release plans before completion.",
+        "avatar": "assets/avatar.svg",
+        "latest": "2.0.0",
+        "versions": {
+          "2.0.0": {
+            "entry": "experts/v2.mjs",
+            "prompt": "Verify changelog notes, rollback steps, and test evidence before finishing.",
+            "baseModes": {
+              "allowed": ["agent", "ptc"],
+              "preferred": "ptc"
+            },
+            "skills": ["skills/release-checklist.md"],
+            "privateTools": [
+              {
+                "name": "check_notes",
+                "description": "Check release notes and record audit count in ctx.state.",
+                "risk": "low",
+                "planSafeActions": ["preview"],
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "action": { "type": "string", "enum": ["preview", "stamp"] },
+                    "target": { "type": "string" }
+                  },
+                  "required": ["action"]
+                }
+              },
+              {
+                "name": "inspect_signing",
+                "description": "Inspect signing status (granted only to release-auditor).",
+                "risk": "medium",
+                "schema": {
+                  "type": "object",
+                  "properties": { "artifact": { "type": "string" } },
+                  "required": ["artifact"]
+                }
+              }
+            ],
+            "privateMcpServers": [
+              {
+                "id": "local_index",
+                "label": "Local Index",
+                "transport": "stdio",
+                "command": "./mcp/index-server.mjs"
+              }
+            ],
+            "subagents": {
+              "inheritGlobal": true,
+              "local": [
+                {
+                  "name": "release-auditor",
+                  "description": "Checks signing metadata and release checklist.",
+                  "prompt": "Audit signing metadata using inspect_signing and report facts only.",
+                  "builtinTools": ["Read", "Grep", "Glob"],
+                  "tools": ["inspect_signing"],
+                  "skills": ["skills/release-checklist.md"]
+                }
+              ]
+            },
+            "roles": {
+              "main": {
+                "tools": ["check_notes"],
+                "mcp": ["local_index"],
+                "skills": ["skills/release-checklist.md"]
+              },
+              "release-auditor": {
+                "tools": ["inspect_signing"],
+                "skills": ["skills/release-checklist.md"]
+              }
+            },
+            "checks": [
+              {
+                "id": "release-gate",
+                "appliesTo": ["delivery", "planDraft", "goalStage"],
+                "required": true,
+                "timeoutMs": 20000
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+**`main.js`**
+
+```js
+module.exports = {
+  async onLoad() {},
+  async onUnload() {},
+};
+```
+
+**`experts/v2.mjs`**
+
+```js
+import { defineExpert } from "@pi-desktop/plugin-sdk";
+
+export default defineExpert({
+  async onActivate(ctx) {
+    await ctx.state.set("activatedVersion", ctx.version);
+  },
+
+  async onDeactivate(_ctx) {
+    // Release any module-local caches here.
+  },
+
+  tools: {
+    async check_notes(args, ctx) {
+      const action = String(args.action ?? "preview");
+      const count = Number((await ctx.state.get("checkCount")) ?? 0) + 1;
+      await ctx.state.set("checkCount", count);
+      await ctx.state.writeFile(
+        "last-check.json",
+        JSON.stringify({ action, count, version: ctx.version }, null, 2),
+      );
+      const body = args.target && ctx.readWorkspaceFile
+        ? await ctx.readWorkspaceFile(String(args.target))
+        : undefined;
+      return { ok: true, action, count, bytesRead: body?.length ?? 0 };
+    },
+
+    async inspect_signing(args, ctx) {
+      const artifact = String(args.artifact ?? "");
+      await ctx.state.set("lastArtifact", artifact);
+      return { artifact, status: "needs_review" };
+    },
+  },
+
+  checks: {
+    async "release-gate"(input, ctx) {
+      if (input.surface === "planDraft") {
+        const md = input.candidate.planMarkdown ?? "";
+        if (!/rollback/i.test(md)) {
+          return {
+            action: "revise",
+            reason: "missing_rollback",
+            message: "Add a Rollback section before submitting the plan.",
+          };
+        }
+        return { action: "accept", summary: "Plan includes rollback steps" };
+      }
+
+      if (input.surface === "goalStage") {
+        if (!input.candidate.stageSummary?.trim()) {
+          return {
+            action: "revise",
+            reason: "missing_stage_summary",
+            message: "Summarize completed verification evidence for this Goal stage.",
+          };
+        }
+        return { action: "accept", summary: "Goal stage evidence recorded" };
+      }
+
+      const text = input.candidate.assistantText ?? "";
+      if (text.includes("NEEDS-RELEASE-CONFIRM")) {
+        if (!input.confirmationReply) {
+          return {
+            action: "requestConfirmation",
+            confirmation: {
+              title: "Confirm release waiver?",
+              summary: "The final response asks to proceed with a waiver. Confirm how to continue.",
+              actions: [
+                { id: "approve", label: "Approve waiver", variant: "primary" },
+                { id: "revise", label: "Require fix", variant: "secondary", allowNote: true },
+              ],
+            },
+          };
+        }
+        if (input.confirmationReply.actionId === "approve") {
+          await ctx.state.set("waiverApproved", true);
+          return { action: "accept", summary: "User approved release waiver" };
+        }
+        const note = input.confirmationReply.note?.trim();
+        return {
+          action: "revise",
+          reason: "waiver_rejected",
+          message: `User rejected the waiver.${note ? ` Guidance: ${note}` : ""}`,
+        };
+      }
+
+      if (!text.includes("VERIFIED")) {
+        return {
+          action: "revise",
+          reason: "missing_verified_marker",
+          message: "Include VERIFIED after running check_notes.",
+        };
+      }
+      return { action: "accept", summary: "Release checks passed" };
+    },
+  },
+});
+```
+
+**`assets/avatar.svg`**
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#1e293b"/>
+  <path d="M20 44L32 18l12 26H20z" fill="#38bdf8"/>
+</svg>
+```
+
+> **提示：** 运行时专家入口模块在专用的插件专家宿主中执行，除非自行预打包，否则不会打包第三方依赖。对于未安装 `@pi-desktop/plugin-sdk` 的独立 JS/MJS 插件，可省略 `import { defineExpert }`，直接 `export default { onActivate, tools, checks }`——`defineExpert` 仅是用于 TypeScript 类型推导的恒等函数。
+
+#### Manifest 字段逐项参考
+
+**顶层 `contributes.experts[]` 条目**
+
+| 字段 | 类型 | 必填 / 默认 | 校验与限制 |
+|---|---|---|---|
+| `id` | `string` | 必填 | `^[a-z][a-z0-9._-]{0,63}$`；插件内唯一；禁止原型键（`__proto__`、`constructor`、`prototype`）；每个插件最多 **16** 个专家 |
+| `label` | `string` | 必填 | 非空显示名称，用于 `+` 菜单和悬浮卡片（工具栏标签紧凑显示 5 个字符；窗口 `<= 560px` 仅显示头像） |
+| `description` | `string` | 可选 | 悬浮卡片和选择器提示中显示的简短说明 |
+| `avatar` | `string` | 可选 | 安全的插件内相对路径，后缀为 `.png`、`.jpg`、`.jpeg`、`.webp`、`.gif` 或 `.svg`，最大 **256 KiB**（`262144` 字节）。禁止远程 URL、绝对路径、`..` 和逃逸符号链接；宿主校验魔数并拦截脚本/外部引用 SVG，缺失或非法时自动回退为首字母徽标 |
+| `latest` | `string` | 必填 | 必须是 `versions` 的自有键；新会话仅可见 `latest` |
+| `versions` | `Record<string, Version>` | 必填 | 1..**16** 项；版本键匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；禁止原型键 |
+
+**`versions.<ver>` 条目**
+
+| 字段 | 类型 | 必填 / 默认 | 校验与限制 |
+|---|---|---|---|
+| `entry` | `string` | 可选 | 安全的插件内相对路径，指向导出 `ExpertModule` 的 JS/MJS 模块 |
+| `prompt` | `string` | 可选 | 绑定该版本的会话追加的内联系统提示词 |
+| `promptFile` | `string` | 可选 | 安全的插件内相对路径，指向 Markdown/文本提示词文件 |
+| `baseModes` | `{ allowed?, preferred? }` | 可选 / `["agent", "ptc"]` | `allowed` 为 `["agent", "ptc"]` 的非空子集；若设置 `preferred`，必须包含在 `allowed` 中 |
+| `subagents` | `{ inheritGlobal?, local? }` | 可选 / `inheritGlobal: true` | `local` 最多 **16** 个角色（`name` 匹配 `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`，不能为 `"main"`，不可重复） |
+| `skills` | `string[]` | 可选 | 安全的插件内相对路径列表，限定为该专家版本可见的私有技能 |
+| `privateTools` | `PrivateTool[]` | 可选 | 最多 **32** 项；`name` 匹配 `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$` 且线上归一化（`[^A-Za-z0-9_]` -> `_`）后仍须唯一；必填 `description`；`risk` 默认 `"medium"`（`"low" \| "medium" \| "high"`）；可选 `planSafeActions` 与 JSON `schema` |
+| `privateMcpServers` | `PrivateMcp[]` | 可选 | 最多 **8** 项；经 `validateMcpServer` 校验；`id` 唯一；`transport` 为 `"stdio"` 或 `"http"`；禁止 NUL 字节和 URL 内嵌凭据（`user:pass@`） |
+| `roles` | `Record<string, RoleGrant>` | 可选 | 键必须为 `"main"` 或已声明的 `subagents.local[].name`；每项授权可列出已声明的 `tools`、`mcp`、`skills` |
+| `checks` | `Check[]` | 可选 | 最多 **16** 项；`id` 唯一（`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`）；`appliesTo` 为 `["delivery", "planDraft", "goalStage"]` 的非空子集；`required` 默认 `true`；可选 `timeoutMs` |
+
+#### `privateTools` 与 `privateMcpServers` 详解
+
+**私有 JS 工具（`privateTools`）**
+
+- 仅对绑定该专家版本的会话注册，不会泄漏到全局工具目录。
+- 线上工具名格式：`expert_<norm(pluginId)>_<norm(expertId)>_<norm(toolName)>`（所有非 `[A-Za-z0-9_]` 字符替换为 `_`），保证零冲突且可直接作为 QuickJS PTC 中的合法 JS 标识符（`tools.*`）。
+- 自动通过 Host Core `PermissionManager` 审批，风险等级取声明的 `risk`（`"low"`、默认 `"medium"` 或 `"high"`）。
+- 在 Plan/Goal 中默认隐藏并拒绝，仅当 `planSafeActions` 明确列出了允许的 `args.action` 枚举值时放行。
+- 自动投影到 QuickJS PTC 沙箱，并绑定实例代际令牌 `ptcBinding`，防止过期脚本调用已替换版本的工具。
+
+**私有 MCP 服务器（`privateMcpServers`）—— 全部 4 种形态**
+
+所有私有 MCP 工具统一使用线上名 `expert_mcp_<norm(pluginId)>_<norm(expertId)>_<norm(serverId)>_<norm(toolName)>`。它们**始终**判定为 `Risk::Medium`，**始终**在 Plan 草案阶段被拒绝（`planSafeActions` 不适用于 MCP），并自动绑定代际 `ptcBinding` 投影到 QuickJS PTC。
+
+1. **本地 stdio — `PATH` 中的裸命令**
+
+```json
+{
+  "id": "sqlite_helper",
+  "label": "SQLite Helper",
+  "transport": "stdio",
+  "command": "node",
+  "args": ["-e", "require('./server.js')"],
+  "env": {
+    "LOG_LEVEL": "info"
+  }
+}
+```
+
+2. **本地 stdio — 插件内相对路径可执行文件（经 `realpathSync` 限制在根目录内）**
+
+```json
+{
+  "id": "local_index",
+  "label": "Local Index",
+  "transport": "stdio",
+  "command": "./mcp/index-server.mjs",
+  "args": ["--readonly"],
+  "env": {
+    "API_KEY": { "setting": "registryToken" }
+  }
+}
+```
+
+包含 `/` 或 `\` 的相对命令会先经过 `realpathSync` 解析，逃逸出插件根目录时直接拒绝。
+
+3. **本地回环 HTTP / 旧版 SSE**
+
+```json
+{
+  "id": "loopback_analyzer",
+  "label": "Loopback Analyzer",
+  "transport": "http",
+  "url": "http://127.0.0.1:8931/mcp"
+}
+```
+
+4. **远程 HTTPS（配合 `net.domains` 与 `{ setting }` 请求头引用）**
+
+```json
+{
+  "id": "remote_docs",
+  "label": "Remote Docs",
+  "transport": "http",
+  "url": "https://mcp.example.com/mcp",
+  "headers": {
+    "Authorization": { "setting": "registryToken" }
+  }
+}
+```
+
+远程 URL（含重定向目标）都会接受插件 `netGrant`（`manifest.net.domains` 或 `net.anyHost`）校验。云元数据地址与 URL 内嵌凭据（`https://user:pass@...`）始终被拦截。
+
+#### 基于角色的能力授权（`roles`）与本地子智能体
+
+- **省略 `roles` 时：** 所有声明的 `privateTools`、`privateMcpServers` 与 `skills` 默认全部授权给 `"main"`。
+- **存在 `roles` 时：** 改为**显式授权**。`"main"` 仅获得 `roles.main` 列出的能力（若未写 `roles.main` 则不获得任何私有能力）。
+- **本地子智能体（`subagents.local`）：** 可内联声明 `tools`、`mcp`、`skills`（与 `roles[name]` 合并），并支持配置 `builtinTools` 白名单、`prompt` / `promptFile`、`model` 与 `thinkingLevel`。
+- **全局子智能体（`subagents.inheritGlobal`）：** 默认 `true`。允许委托给全局/工作区子智能体，但它们与专家私有能力**严格隔离**（`scopeDelegateTools` 在发现和调用两侧都会剥离未授权的私有工具、私有 MCP 与私有技能）。
+
+#### `beforeTurnFinish` 与 `requestConfirmation` 详解
+
+检查在**同一个 `turnId`** 内运行（注入隐藏反馈消息，不会生成伪造的用户气泡），覆盖三个不可逆提交面：
+
+1. `delivery`：普通回复最终 `agent_end` / `finishTurn` 提交前。
+2. `planDraft`：`SubmitPlan` 调用 `plans.submit` 前。
+3. `goalStage`：`CompleteStage` 调用 `modes.completeStage` 前。
+
+处理器返回以下四种决策之一：
+
+| 决策 | 必填字段 | 运行时行为 |
+|---|---|---|
+| `accept` | `action: "accept"`（可选 `summary`、`evidence`） | 放行该提交面 |
+| `revise` | `action: "revise"`、`message`（可选 `reason`、`evidence`） | 注入隐藏专家反馈并在同一轮要求模型修订 |
+| `requestConfirmation` | `action: "requestConfirmation"`、`confirmation: { title, summary, actions, previewFilePath? }` | 将卡片持久化到 Host SQLite（`expert_confirmations`），暂停轮次等待用户操作后携带 `context.confirmationReply` 重新进入检查 |
+| `blocked` | `action: "blocked"`、`reason`（可选 `details`） | 立即以 `EXPERT_CHECK_BLOCKED` 阻断该提交面 |
+
+运行时不变量与上限：
+
+- **默认失败关闭：** `required` 默认为 `true`。抛出异常、超时或返回非法决策结构时阻断完成，而不是静默放行。
+- **确认卡片上限：** `title` <= 256 字符、`summary` <= 8,192 字符、`actions` 1..8 项（`id` <= 64 字符、`label` <= 128 字符、JSON 总长 <= 16,384 字节）、可选 `note` <= 4,096 字节、`previewFilePath` 必须为不含 `..` 与控制字符的相对路径。
+- **8 轮确认上限：** 单次检查评估最多触发 **8** 轮 `requestConfirmation`（`MAX_EXPERT_CONFIRMATION_ROUNDS = 8`）。
+- **256 轮修订循环保护：** 正常修订次数由专家自行决定；当连续修订达到 **256** 的整数倍时，宿主弹出 `revision_loop_guard` 确认卡片，防止无人值守场景下出现死循环。
+- **去重与历史：** `candidate.candidateDigest` 提供候选内容的 SHA-256 摘要用于去重；`context.history` 最多保留 **32** 条最近尝试摘要（每个文本字段截断到 **512** 字符）。
+- **阻止 Steer：** 确认卡片待处理期间，用户 Steer 会被同步拒绝并返回 `EXPERT_CONFIRMATION_PENDING`。
+- **重启恢复：** 待处理确认卡片持久化在 SQLite 中，应用重启后自动标记为 `interrupted`（置灰不可点击）。
+
+#### `ctx.state` 持久化指南
+
+每个专家实例拥有独立于工作区的会话级状态存储，由 Host Core 托管（SQLite 表 `session_expert_kv` + 扁平文件目录 `<dataDir>/session-experts/<sessionId>/state/files/`）：
+
+| 方法 | 签名 | 行为 |
+|---|---|---|
+| `get` | `get<T = unknown>(key: string): Promise<T \| undefined>` | 按键读取可 JSON 序列化值 |
+| `set` | `set(key: string, value: unknown): Promise<void>` | 持久化可 JSON 序列化值 |
+| `delete` | `delete(key: string): Promise<void>` | 删除指定键（不存在时为空操作） |
+| `list` | `list(): Promise<string[]>` | 列出当前会话的全部键名 |
+| `readFile` | `readFile(name: string): Promise<string \| undefined>` | 读取 UTF-8 扁平文件 |
+| `writeFile` | `writeFile(name: string, content: string): Promise<void>` | 写入 UTF-8 扁平文件 |
+| `deleteFile` | `deleteFile(name: string): Promise<void>` | 删除 UTF-8 扁平文件 |
+
+限制与生命周期：
+
+- **仅支持扁平文件名：** `name` 不能包含 `/` 或路径穿越片段（直接保存在 `state/files/<name>`）。
+- **配额上限：** 最多 **512** 个 KV 键（键名 <= **128** 字符）、最多 **256** 个文件、KV 与文件合计上限 **10 MiB**；单条超过 10 MiB 的载荷会被拒绝。
+- **会话生命周期：** Fork 会话时会复制专家绑定与 `ctx.state` 快照到新会话（同时重置进行中的 Plan/Goal 任务）；删除会话时清理对应 KV 行与状态目录。
+- **安全红线：** 绝不要把 API Key、Token、Cookie 等密钥写入 `ctx.state`。密钥应存入插件设置（`"secret": true`），并通过 `{ "setting": "<key>" }` 引用传递给私有 MCP 服务器。
+
+#### 多版本演进手册
+
+- **平滑升级（默认）：** 替换版本键（例如仅保留 `"2.0.0"` 并设 `"latest": "2.0.0"`）。绑定 `"1.0.0"` 的历史会话会在下次发送消息时自动懒升级，并在悬浮卡片展示升级提示。
+- **破坏性升级（版本共存）：** 在 `versions` 中同时保留 `"1.0.0"` 与 `"2.0.0"`，并将 `"latest"` 设为 `"2.0.0"`。新会话在 `+` 菜单中只看到 `"2.0.0"`，历史会话继续运行 `"1.0.0"` 的原始提示词、工具和检查。
+- **禁用或卸载：** 已绑定该专家的历史会话显示不可用状态（`EXPERT_UNAVAILABLE`），不会静默退化为普通会话或其他专家。重新启用或重装插件后会话立即恢复。
+
+#### 开发加载、测试与排查清单
+
+1. 通过 **插件 → 加载本地插件** 加载目录（或运行 `PluginCheck` / `pi-plugin check`）。
+2. 确认已授予 `"agent.expert"`，且在本地**新任务草稿**的输入框左下角 **`+` → 召唤专家** 子菜单中可见（v1 远程工作区中隐藏）。
+3. 验证 `baseModes`：当专家的 `allowed` 不包含当前草稿基础模式时，会自动切换到 `preferred`（或第一个允许的模式）。
+4. 验证 **PTC 模式**：确认 `expert_*` 与 `expert_mcp_*` 可在脚本内调用，并在版本切换后拒绝旧令牌。
+5. 验证 **Plan 模式**：确认未声明 `planSafeActions` 的私有工具与全部私有 MCP 工具在 Plan 草案阶段被拒绝，且 `beforeTurnFinish` 会在 `planDraft` 触发。
+6. 按 `pluginId` 过滤日志，检查是否存在 `expert.mcp.skipped` 告警（命令逃逸、缺失 `{ setting }`、重定向被拦或缺少 `net.domains`）。
+
 ## 7. 权限设计
 
 权限均在 `manifest.json` 中声明并由用户授予。
@@ -1107,7 +1564,7 @@ CDP 使用允许列表，Cookie、存储、目标管理、网络拦截仍拒绝�
 |---|---|
 | 低 | `ui.panel`, `ui.view`, `ui.theme`, `ui.settings`, `ui.window.appearance`, `notify` |
 | 中等 | `ui.microphone`, `clipboard.read`, `clipboard.write`, `fs.read`, `composer.transform`, `composer.suggest`, `models.list`, `session.read.own`, `session.update.own`, `usage.read`, `shell.openExternal`, `background.service`, `bus.publish`, `bus.subscribe`, `audio.playback.background`, `keyboard.globalShortcut` |
-| 高 | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.extension`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
+| 高 | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
 
 `keyboard.globalShortcut` 与 `net.websocket` 已实现。`pi.audio.*` 已经存在并且
 可以调用，其方法仍由权限把关，但当前宿主还没有设备后端：获得授权的调用会以
@@ -1266,6 +1723,12 @@ SHA-256 并发布该版本，再把目录与安装包同步到
 | 包安装拒绝压缩 | 存档是使用通用 ZIP 工具制作的 | 使用 `pi-plugin pack` 重建它 |
 | MCP 服务器未启动 | 传输字段、命令、URL、设置或权限无效 | 运行 `pi-plugin check`，然后通过插件 ID 检查日志 |
 | 服务反复重启 | `start` 抛出异常或插件进程退出 | 使 `start` 幂等，在 `stop` 中进行清理，并检查重新启动日志 |
+| 专家未出现在 `+` 菜单中 | 缺少 `agent.expert`、处于已有会话或远程工作区 | 授予 `agent.expert`，打开本地新任务草稿，并确保 `latest` 存在于 `versions` |
+| 专家头像回退为首字母徽标 | 路径非法、文件超过 256 KiB、魔数不匹配或含活动 SVG | 使用安全相对路径 `.png/.jpg/.jpeg/.webp/.gif/.svg`（<= 256 KiB），移除脚本与外部引用 |
+| `main` 或子智能体缺少私有工具/MCP | 声明了 `roles` 但未给该角色授权 | 在 `roles.main` 或对应本地子智能体的 `tools`/`mcp`/`skills` 中显式授权 |
+| 日志出现 `expert.mcp.skipped` | stdio 路径逃逸、缺少 `{ setting }`、访问元数据地址或缺少 `net.domains` | 将相对命令限制在插件根目录内，填写密钥设置，并在 `manifest.net.domains` 声明远程域名 |
+| Steer 提示 `EXPERT_CONFIRMATION_PENDING` | 当前有待用户处理的声明式确认卡片 | 先处理确认卡片或停止当前轮次后再使用 Steer |
+| 历史会话提示 `EXPERT_UNAVAILABLE` | 提供专家的插件被禁用/卸载或专家 ID 已移除 | 重新启用或重装插件即可恢复该会话 |
 
 ## 12. 参考索引
 
@@ -1278,6 +1741,8 @@ SHA-256 并发布该版本，再把目录与安装包同步到
 - [开发者体验](/spec/07-plugins/10-plugin-devex)
 - [权限](/spec/07-plugins/13-plugin-permissions-matrix)
 - [Hello 参考插件](https://github.com/vastsa/PI-Desktop/tree/main/examples/plugins/hello)
+- [Rust Auditor 会话专家参考插件](https://github.com/vastsa/PI-Desktop/tree/main/apps/desktop/resources/plugins/pi.expert-rust-auditor)
+- [会话专家用户指南](/zh-CN/guide/session-experts)
 
 ## 13. 完整 SDK 接口与源码索引
 
@@ -1316,21 +1781,25 @@ SHA-256 并发布该版本，再把目录与安装包同步到
 | `pi.events` | `on`, `off` |
 
 渲染器模块的 `pi` 是另一套接口：`plugin.id` / `version`、`slots.register`、
-`ui.injectStyle`、`ui.openLayer`、`composer.subscribeDraft`、`dispatch`。
+`slots.batch`、`slots.createScope`、`ui.injectStyle`、`ui.openLayer`、`composer.subscribeDraft`、`dispatch`。
 订阅草稿需要在 `rendererActions` 声明 `composer.readDraft`；替换草稿需使用捕获的
 `generation` 作为 `expectedGeneration` 防止过时写入，要求用户输入事件、Composer 未聚焦，并保留全部宿主 chip。应查阅 `renderer-composer.ts`，不要直接写入宿主 store 状态。
 没有用于直接发送消息的 renderer action。
 
 | 代码 / 测试 | 核对内容 |
 |---|---|
-| `packages/plugin-sdk/src/index.ts`、`renderer.ts`、`renderer-composer.ts` | 公开类型、贡献点、权限词表、渲染器动作 |
+| `packages/plugin-sdk/src/index.ts`、`experts.ts`、`renderer.ts`、`renderer-composer.ts` | 公开类型、贡献点、会话专家契约（`defineExpert` 与校验器）、权限词表、渲染器动作 |
+| `packages/shared/src/session-experts.ts` | 正交基础模式、任务槽位、专家线上名称、循环保护与确认类型 |
+| `apps/desktop/electron/main/experts/*` | 专家注册表、头像加载器、私有 MCP 管理器、实例管理器、确认代理 |
+| `crates/host-core/src/session_experts.rs`、`session_experts_confirmations.rs` | SQLite 绑定、`ctx.state` KV/文件配额与持久化确认卡片 |
+| `apps/desktop/resources/plugins/pi.expert-rust-auditor` | 多版本会话专家参考插件（`v1`/`v2` 共存与平滑升级） |
 | `packages/plugin-sdk/src/{fs-policy,net-policy,theme-css,theme-variables,mcp-config}.ts` | 范围、出网、CSS、变量及 MCP 校验 |
 | `packages/plugin-devkit/src/{templates,check,walk,pack,publish,cli}.ts` | 模板文件、检查、排除项、归档格式、提交准备 |
 | `crates/host-core/src/plugins/{manifest,validation,install,registry}.rs` | 实际安装、持久化、兼容性与卸载规则 |
 | `apps/desktop/electron/main/plugin-runtime.ts`、`plugin-host-process.mjs` | 代理分发、进程回调、生命周期、事件、审计及限制 |
 | `apps/desktop/electron/preload/plugin-panel.ts` | 实际面板桥与页面自有的窗口装饰 |
 | `apps/desktop/test/plugin-*.test.mjs` | 宿主 API、生命周期、调用上下文与代表性插件路径 |
-| `examples/plugins/hello`、`ui-slots-lab`、`fetch-redirect`、`roundtable` | 可运行的贡献示例与针对性验证 |
+| `examples/plugins/hello`、`ui-slots-lab`、`code-review`、`fetch-redirect`、`roundtable` | 可运行的贡献示例与针对性验证 |
 
 `docs/plugin-plan` 包含评审材料和规划中的运行时钩子，draft 页面不是已实现的 SDK 导出。
 判断能力是否存在时，以 SDK 与实际运行时为准。应用内置开发说明位于

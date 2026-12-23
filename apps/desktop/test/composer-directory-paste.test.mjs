@@ -43,6 +43,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   };
   let sequence = 0;
   const environment = {
+    copied: { current: null },
     module: { exports: {} }, Array, TextEncoder, crypto, FILE_LINES_CLIPBOARD_TYPE,
     context: () => context, ...context, draft: context, isInputBlocked: false,
     setPasting() {}, readEditorValue: editor => editor.textContent,
@@ -76,6 +77,8 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     materializeDraftSession: async () => { created.push(workspacePath); activeSessionId = "created"; return "created"; },
   };
   const code = ["clipboardFiles", "preferClipboardText", "normalizeClipboardLineEndings"].map(name => extract(editor, name)).join("\n")
+    + "\n" + extract(read("../src/lib/composer-draft-cache.ts"), "isDraftAttachmentPath")
+    + "\n" + extract(hook, "retainedDraftFiles")
     + "\nmodule.exports = " + extract(hook, "pasteClipboardFiles");
   vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, environment);
   return {
@@ -197,11 +200,22 @@ for (const navigate of ["switchSession", "switchProject"]) {
   });
 }
 
-test("home folder paste materializes only its original unchanged workspace", async () => {
+test("home folder paste stays owned by the original in-memory draft", async () => {
   const run = harness({ items: [folder], token: null }, { sourceSessionId: null });
   await run.paste();
-  assert.deepEqual(run.created, ["/synthetic/project"]);
-  assert.equal(run.drafts[0].references[0].sessionId, "created");
+  assert.deepEqual(run.created, []);
+  assert.equal(run.drafts[0].references[0].sessionId, "");
+  assert.equal(run.writes[0].key, "home");
+});
+
+test("home screenshots and large text stay in the draft until submit", async () => {
+  for (const input of [{ files: [new File(["png"], "image.png", { type: "image/png" })] }, { text: "x".repeat(1100) }]) {
+    const run = harness(null, { sourceSessionId: null, ...input });
+    await run.paste();
+    assert.deepEqual(run.created, []);
+    assert.equal(run.drafts[0].references[0].sessionId, "");
+    assert.equal(run.writes[0].key, "home");
+  }
 });
 
 test("Word text plus a generated image keeps text paste without a native file read", async () => {

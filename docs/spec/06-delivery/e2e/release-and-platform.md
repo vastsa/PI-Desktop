@@ -11,6 +11,20 @@
   Request a follow-up in a PR comment. Exercise an untrusted PR and a
   non-writer mention. Deliver successful, pending, failed, repeated and
   superseded PR workflow runs. Include a docs-only PR and a binary change.
+  Replay a 64-file PR like #2965. Inspect a file beyond the initial patch
+  budget, a caller outside the diff, and both revisions of the implementation.
+  Try traversal, symlinks, untracked files, credential paths and arbitrary refs. Repeat with a
+  stage that only lists changes. Send a long Markdown report with headings,
+  bullets, inline code, a mention and an image, then exceed one comment.
+  Interrupt publication after two parts and retry with a shorter review.
+  Replay a large change like #2732. Use scoped searches and short line
+  windows. With a local provider fixture, keep requesting tools until the
+  budget closes, then return a final answer. Simulate a stalled provider,
+  a truncated response and a run with no valid reports. Retry a failed job
+  on the same head, then change the base or workflow run ID.
+  Replay the subscription-only changes in #2953 and the Code font addition
+  in Appearance. Add adjacent rows below the fold, then try a hidden row,
+  an unsupported dialog, identical captures and artifacts for an older base.
   Try `@pi help` in a new issue, an issue or PR comment, an inline comment
   and a submitted review. Rerun the same request; repeat as a non-writer
   and a bot. Try `@pi review:`, `@pi analyze:` and `@pi refine：` on comments and
@@ -19,6 +33,10 @@
   where a user can start a task but cannot resume it with two accounts enabled.
   Review a proposed fix that must still reject a different account. Compare
   the automatic summary, then repeat with no usable scenario evidence.
+  Trigger an English review request on a Chinese PR and a Chinese request on
+  a French PR. Use bilingual form headings, a quoted log in a third language
+  and an English commit title. Repeat with a Japanese issue, a title-only
+  issue, a failed summary and a Chinese UI PR with incomplete evidence.
   Review a fork with a green historical base
   check but a newer main revision, one passing browser test and one skipped
   Node test. Repeat with missing logs, a pending retry and a changed head.
@@ -29,14 +47,45 @@
 - **Expected** — Questions, forks and non-writers produce no code changes.
   A successful issue change links to a new PR, and a trusted topic PR gets an
   additional commit. Only a current green head receives a single report on
-  security, data safety and documentation, with incomplete coverage disclosed.
-  Check the three parallel reports and AI summary, simulate one failed review
+  correctness, security, data safety and documentation, with gaps disclosed.
+  The only inspection tool reads pinned Git data, including unchanged callers;
+  no untracked content, followed links or arbitrary revisions are available.
+  Credential filenames remain visible, but their patches and contents do not.
+  A list-only stage is unavailable. Headings, bullets and code render as
+  Markdown without active images, mentions or leaked event data. Long reports
+  survive synthesis and fallback; oversized comments continue in order.
+  A shorter retry leaves no stale parts and preserves other authors and heads.
+  At the exploration boundary, the next model request has no tools and can
+  still submit Markdown. A budget-limited report is marked as such. A timed
+  out stage preserves only known usage and reports the reason, not a clean
+  verdict. No reports means no synthesis call. A successful same-run retry
+  reuses the other reports and updates the partial comment in place; another
+  run or a changed base cannot overwrite it.
+  Check the four parallel reports and AI summary, simulate one failed review
   and missing usage, and verify a single comment with a measured subtotal.
-  For a desktop UI PR, open the offline demo and compare both preview PNGs
-  with the separate base and head Electron artifacts and revision records.
+  The folded usage section credits pi-agent-action and shows USD estimates
+  from the configured rates; missing usage or an unknown price leaves the
+  amount empty and marks the total partial.
+  #2953 produces no capture jobs, UI section or demo usage. For Code font,
+  open the linked offline comparison and verify Settings → Appearance on both
+  sides, not the workspace. Only the new side shows the extra picker. Compare
+  the raw PNGs byte-for-byte with the selected Electron frames and check both
+  revision IDs. Switch views and hide the measured highlights. A scrolled
+  addition shows the same neighboring rows; adjacent controls can share one
+  comparison. Hidden, unsupported, stale or identical evidence never supplies
+  a substitute image or fails a completed text review. An idle composer is
+  not evidence of #2965's active suggestion controls. No scene is invented.
   AI review does not execute PR code, inspect pixels or decide on a merge.
   Help posts one localized guide per authorized run, with no model selection,
   PR inspection or code changes. Unauthorized help requests post nothing.
+  The original post controls the reply language, not the trigger or form.
+  Chinese posts get a single Chinese answer. For other posts, model replies
+  give Chinese followed by the author's language, not always English. Both
+  versions agree on the story, evidence, uncertainty and next action. The
+  automatic summary and its fallback preserve the same language choice.
+  Chinese review notices, coverage gaps and usage labels remain readable
+  with intact artifact links. The static guide uses Chinese plus Japanese
+  or Korean for kana or Hangul, with English as the other-language fallback.
   Punctuated commands get no shell, editing or PR creation. Read-only answers
   lead with a concise conclusion, respect the requested example count and
   link evidence at the correct revision. Analysis, review and the automatic
@@ -178,6 +227,19 @@
   The separate Linux RSS measurement verifies that `TranscribeModel.dispose()`
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
+
+## E2E-POWER-macos-lid-reopen-keeps-painting
+
+- **Preconditions:** macOS laptop running a packaged build with a running agent
+  turn in the focused main window.
+- **Steps:** Close the lid for a few seconds, reopen it and unlock. Repeat with
+  display sleep (`pmset displaysleepnow`).
+- **Expected:** The main window keeps presenting new frames: streaming output
+  advances and input responds without reloading, minimizing or restarting the
+  app. The GPU process command line does not enable `CADisplayLinkInBrowser` or
+  `CADisplayLinkInGpu`.
+- **Status:** Manual on hardware (lid close cannot be automated). The switch
+  contract is covered by `apps/desktop/test/chromium-switches.test.mjs`.
 
 ## E2E-POWER-keep-awake-setting
 
@@ -1024,6 +1086,18 @@
   8. Hold an in-flight manual sync, navigate away from Settings and return.
      Verify Host still reports `syncing`, duplicate actions stay disabled, and
      releasing the fixture completes the operation and refreshes Host state.
+  9. Sync a PTC default alongside a disjoint language edit. Switch to Plan,
+     restore the earlier revision and restart the receiving Host. Repeat with
+     a local-only backup restore. Both restores must retain the explicit PTC
+     choice. With a pre-v40 fixture, import a bare `defaultMode: "ptc"` by
+     sync and restore: expect Agent, including when choosing the remote side
+     of a conflict. Legacy tasks export Agent and arrive disabled. New PTC
+     tasks retain PTC on import without inheriting execution ownership.
+  10. Map two roots with identical instructions to different folders on a
+      second Host. Promote the second root, edit its instructions, then delete
+      that file and sync each change. Only the second target may change. On
+      upgrade, neither old slot may become a synthetic delete. Require a new
+      explicit mapping for each legacy change, including a subsequent delete.
 - **Expected:** Only S3 is supported, with mandatory conditional writes and
   encrypted vault contents. Identical/disjoint edits converge; conflicts and
   tombstones preserve changes; excluded categories do not imply deletion.

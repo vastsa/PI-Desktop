@@ -8,16 +8,18 @@ import { readMainSource } from "./helpers/main-source.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-const [composer, api, main, attachments, saver, protocol, history, picker] = await Promise.all([
-  readComposerSource(),
-  read("../src/lib/api.ts"),
-  readMainSource(),
-  read("../electron/main/prompt-attachments.ts"),
-  read("../electron/main/composer-paste.ts"),
-  read("../../../packages/shared/src/protocol.ts"),
-  read("../../../packages/agent-runtime/src/attachment-history.ts"),
-  read("../electron/main/composer-picker.ts"),
-]);
+const [composer, api, main, attachments, saver, protocol, history, picker, nodeKind] =
+  await Promise.all([
+    readComposerSource(),
+    read("../src/lib/api.ts"),
+    readMainSource(),
+    read("../electron/main/prompt-attachments.ts"),
+    read("../electron/main/composer-paste.ts"),
+    read("../../../packages/shared/src/protocol.ts"),
+    read("../../../packages/agent-runtime/src/attachment-history.ts"),
+    read("../electron/main/composer-picker.ts"),
+    read("../src/lib/chat-node-kind.ts"),
+  ]);
 
 test("composer converts oversized text paste and materializes clipboard files", () => {
   assert.match(composer, /onPaste=\{pasteClipboardFiles\}/);
@@ -33,7 +35,7 @@ test("composer converts oversized text paste and materializes clipboard files", 
   // @token that later edits could corrupt or silently drop.
   assert.doesNotMatch(composer, /const token = `@\$\{displayName\}`/);
   assert.match(composer, /sourceValue\.slice\(0, selectionStart\) \+/);
-  assert.match(composer, /writeComposerDraft\(sessionId, \{/);
+  assert.match(composer, /writeComposerDraft\(sourceDraftKey, \{/);
   assert.match(composer, /if \(isLargeTextPaste \|\| files\.length \|\| nativeFilePaste\) \{/);
   assert.match(composer, /file\.arrayBuffer\(\)/);
   assert.match(
@@ -52,7 +54,6 @@ test("composer converts oversized text paste and materializes clipboard files", 
   assert.match(composer, /function setEditorCaret\(/);
   assert.doesNotMatch(composer, /<textarea/);
   assert.doesNotMatch(composer, /setSelectionRange\(/);
-  assert.match(composer, /await materializeDraftSession\(\)/);
 });
 
 test("expanding a pasted text chip preserves it when the bounded read fails", () => {
@@ -99,15 +100,15 @@ test("paste IPC is a typed renderer-to-main bridge", () => {
   assert.match(protocol, /composerPasteFiles: "pi-desktop\/composer\/pasteFiles"/);
   assert.match(protocol, /clipboardRecordPaste: "pi-desktop\/clipboard\/recordPaste"/);
   assert.match(protocol, /composerImportFiles: "pi-desktop\/composer\/importFiles"/);
-  assert.match(api, /pasteFiles: \(sessionId: string, files: ComposerPasteFile\[\]\)/);
+  assert.match(api, /pasteFiles: \(sessionId: string, files: ComposerPasteFile\[\], retain\?/);
   assert.match(api, /pickFiles: \(\) =>[\s\S]*token: string \| null/);
-  assert.match(api, /importFiles: \(sessionId: string, token: string, reference = false\)/);
+  assert.match(api, /importFiles: \(sessionId: string, token: string, reference = false, retain\?/);
   assert.match(api, /IPC\.invoke\.composerPasteFiles/);
   assert.match(api, /recordClipboardPaste: \(text: string\)/);
   assert.match(api, /IPC\.invoke\.clipboardRecordPaste/);
   assert.match(api, /IPC\.invoke\.composerImportFiles/);
   // The session check needs metadata only; an unbounded read loads the whole transcript.
-  assert.equal(main.match(/host\.call\("session\.get", \{ id: sessionId, messageLimit: 1 \}\)/g)?.length, 2);
+  assert.match(main, /const attachmentOwner[\s\S]*?"session\.get", \{ id: sessionId, messageLimit: 1 \}/);
   assert.doesNotMatch(main, /host\.call\("session\.get", \{ id: sessionId \}\)/);
   assert.match(main, /saveComposerPasteFiles\(dataDir, sessionId, files\)/);
   assert.match(main, /recordPastedClipboardFiles\(files\)/);
@@ -122,12 +123,8 @@ test("paste IPC is a typed renderer-to-main bridge", () => {
   assert.doesNotMatch(api, /importFiles: \(sessionId: string, paths: string\[\]\)/);
 });
 
-test("picker attachments materialize a session before importing paths", () => {
-  assert.match(
-    composer,
-    /const sessionId = sourceSessionId \?\? \(await materializeDraftSession\(\)\)/,
-  );
-  assert.match(composer, /api\.importFiles\(\s*sessionId,\s*result\.token\s*\)/);
+test("picker attachments use the in-memory owner before first send", () => {
+  assert.match(composer, /api\.importFiles\(sessionId, result\.token, false, retainedDraftFiles/);
   assert.match(
     composer,
     /createFileReference\(file\.path, file\.name, sessionId, \{[\s\S]*kind: file\.kind/,
@@ -138,16 +135,16 @@ test("picker attachments materialize a session before importing paths", () => {
   );
 });
 
-test("composer opens one unified file picker directly from the plus button", () => {
+test("composer plus menu precedes the mode picker and wires unified file upload", () => {
   const leftStart = composer.indexOf('<div className="composer-left">');
-  const plusIndex = composer.indexOf('tooltip={t("chat.addFiles")}', leftStart);
+  const plusIndex = composer.indexOf("<ComposerPlusMenu", leftStart);
   const modeIndex = composer.indexOf("<ComposerModePicker", leftStart);
   assert.ok(leftStart >= 0 && plusIndex > leftStart && modeIndex > leftStart);
-  assert.ok(plusIndex < modeIndex, "upload must precede the agent mode chip");
-  assert.match(composer, /void pickAndAttach\(\);/);
+  assert.ok(plusIndex < modeIndex, "plus menu must precede the agent mode chip");
+  assert.match(composer, /onUploadFiles=\{pickAndAttach\}/);
   assert.match(composer, /const pickAndAttach = async \(\) =>/);
   assert.match(composer, /const result = await api\.pickFiles\(\);/);
-  assert.doesNotMatch(composer, /plusOpen|plusRef|composer-plus-menu|pickAndAttach\("photos"\)/);
+  assert.doesNotMatch(composer, /pickAndAttach\("photos"\)/);
 });
 
 test("composer ignores repeated picker clicks while selection is in flight", () => {
@@ -349,7 +346,10 @@ test("a pasted session link becomes an inline chip with the link as its text", (
   );
   assert.match(composer, /return `\$\{t\("chat\.sessionReference"\)\} · \$\{title \|\| id\.slice\(0, 8\)\}`;/);
   // The chip opens its conversation, and its token serializes back to the link.
-  assert.match(composer, /if \(reference\.kind === "session"\) return "session";/);
+  // Classification lives in the shared node-kind module so the transcript
+  // colours the same reference identically.
+  assert.match(nodeKind, /if \(kind === "session"\) return "session";/);
+  assert.match(composer, /return chatNodeKind\(\{/);
   assert.match(composer, /chip\.dataset\.action = editableText[\s\S]*?"open-session-reference"/);
   assert.match(composer, /selectSession\(reference\.path\)/);
 });

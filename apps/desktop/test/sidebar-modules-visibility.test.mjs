@@ -151,10 +151,12 @@ test("settings sidebar modules hide and restore each sidebar module", async () =
     // Recent still lists project sessions, so they stay reachable.
     assert.deepEqual(rows(noProjects).filter((id) => id === "project-row"), ["project-row"]);
 
-    // Scheduled stays off while scheduled tasks are disabled, and its switch says so.
-    const scheduledOff = { scheduledTasksEnabled: false };
-    assert.ok(!renderSidebar(scheduledOff).includes(markers.scheduled));
-    assert.match(toggle(renderSettings(scheduledOff), label("scheduled")), /disabled=""/);
+    const legacy = { scheduledTasksEnabled: false, sidebarRecentSessionsFoldable: false };
+    const upgraded = renderSidebar(legacy);
+    assert.ok(upgraded.includes(markers.scheduled));
+    assert.doesNotMatch(toggle(renderSettings(legacy), label("scheduled")), /disabled/);
+    assert.match(upgraded, /data-action="toggle-recent-sessions-collapse"[^>]+aria-expanded="true"/);
+    assert.ok(rows(upgraded).includes("loose-row"));
   } finally {
     await server.close();
     globalThis.document = previousDocument;

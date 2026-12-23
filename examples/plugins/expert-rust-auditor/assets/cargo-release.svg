@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="cargoBg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#92400e"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#cargoBg)"/>
+  <path d="M32 13L49 22.5V41.5L32 51L15 41.5V22.5L32 13Z" stroke="#fffbeb" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M15 22.5L32 32L49 22.5M32 32V51" stroke="#fde68a" stroke-width="3" stroke-linejoin="round"/>
+</svg>

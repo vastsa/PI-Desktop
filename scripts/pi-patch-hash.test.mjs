@@ -20,7 +20,7 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-ai",
-    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After"],
+    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator"],
     extra: [
       "diff --git a/dist/index.d.ts b/dist/index.d.ts",
       "diff --git a/dist/types.d.ts b/dist/types.d.ts",
@@ -33,7 +33,7 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "SUMMARIZATION_HANDOFF_RULES"],
     extra: "+export declare function estimateProjectedContextTokens(",
   },
 ];

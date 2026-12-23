@@ -8,7 +8,8 @@
 
 use std::time::{Duration, Instant};
 
-use super::backend::{Desktop, Measured, RawTarget};
+use super::backend::{Desktop, Dispatch, Measured, RawTarget};
+use super::long_press::LongPress;
 use super::{
     ActResult, Action, ActionKind, Basis, CaptureMode, ComputerResult, Grant, GrantScope,
     GrantState, InputPolicy, Inspection, Node, Rect, Refusal, Target, TargetRefusal,
@@ -494,6 +495,19 @@ pub fn validate_action(
             return Err(Refusal::ActionRejected("malformed element id".into()));
         }
     }
+    if kind == ActionKind::LongPress
+        && (action.uid.is_none()
+            || action.point.is_some()
+            || action.basis.is_some()
+            || action.text.is_some()
+            || action.keys.is_some()
+            || action.scroll.is_some()
+            || action.option.is_some())
+    {
+        return Err(Refusal::ActionRejected(
+            "long_press accepts only an element id".into(),
+        ));
+    }
     if let Some(point) = action.point {
         let basis = action
             .basis
@@ -549,7 +563,10 @@ pub fn validate_action(
                 return Err(Refusal::ActionRejected("non-finite scroll delta".into()));
             }
         }
-        ActionKind::Click | ActionKind::DoubleClick | ActionKind::RightClick => {}
+        ActionKind::Click
+        | ActionKind::DoubleClick
+        | ActionKind::RightClick
+        | ActionKind::LongPress => {}
     }
     Ok(kind)
 }
@@ -579,7 +596,7 @@ pub fn act(
     expected_revision: Option<u32>,
     action: &Action,
     now: Instant,
-) -> ComputerResult<ActResult> {
+) -> ComputerResult<(ActResult, Option<LongPress>)> {
     if desktop.secure_input_active() {
         return Err(Refusal::SecureInputRefused);
     }
@@ -591,15 +608,23 @@ pub fn act(
         return Err(Refusal::StaleRevision);
     }
     let measured = refreshed.measured;
+    if action.kind == Some(ActionKind::LongPress) && expected_revision.is_none() {
+        return Err(Refusal::StaleRevision);
+    }
     if let Some(expected) = expected_revision {
         if expected != grant.revision {
             return Err(Refusal::StaleRevision);
         }
     }
     let kind = validate_action(grant, action, &measured.bounds)?;
-    let dispatched = desktop
+    let dispatch = desktop
         .perform(&grant.target, action.uid.as_deref(), action)
         .map_err(Refusal::from)?;
+    let (dispatched, hold) = match dispatch {
+        Dispatch::Complete(via) => (via, None),
+        #[cfg(any(windows, test))]
+        Dispatch::Holding(press) => (super::Dispatched::PhysicalInput, Some(press)),
+    };
     // The budget is spent on a dispatch that happened, not on an attempt that
     // was refused: a window that rejects every action must not silently burn
     // the grant, but a dispatched action always costs one.
@@ -610,12 +635,15 @@ pub fn act(
     if grant.remaining_budget == 0 {
         grant.state = GrantState::Expired;
     }
-    Ok(ActResult {
-        grant_id: grant.grant_id.clone(),
-        revision: grant.revision,
-        remaining_budget: grant.remaining_budget,
-        dispatched,
-    })
+    Ok((
+        ActResult {
+            grant_id: grant.grant_id.clone(),
+            revision: grant.revision,
+            remaining_budget: grant.remaining_budget,
+            dispatched,
+        },
+        hold,
+    ))
 }
 
 pub fn revoke(grant: &mut Grant, expired: bool) {

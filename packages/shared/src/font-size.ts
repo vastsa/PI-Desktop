@@ -72,19 +72,35 @@ export function resolveFontScaleUi(settings: {
 }
 
 /**
- * Reply type scale — assistant prose and the prompt bubble only.
+ * Typography axes version written into every settings document this build
+ * persists. `2` records that the reply scale is an independent axis, so
+ * `normalizeSettings` pins a legacy reply scale only into documents that lack
+ * this marker: a restored backup or a partial Host write from this build is
+ * never mistaken for pre-split data.
+ */
+export const TYPOGRAPHY_AXES_VERSION = 2;
+
+/**
+ * Reply type scale — assistant prose, the prompt bubble, and the code inside
+ * them. Absent means the default: the reply axis is independent, so changing
+ * the interface scale never resizes the transcript.
  *
- * Absent inherits the interface scale, so an installation that only ever
- * stored `fontScale` keeps exactly the transcript size it had before the two
- * axes were split. That inheritance is the migration.
+ * An installation that stored only the interface scale predates the split
+ * (its document has no `typographyAxesVersion`) and used to render its
+ * transcript at that scale; `normalizeSettings` pins the same value into
+ * `fontScaleReply` once on read, which keeps the size that installation
+ * already showed without re-coupling the two axes.
+ *
+ * `fontScale` and `fontSize` are in the parameter shape only so a whole
+ * settings object can be passed; they are deliberately never read here.
  */
 export function resolveFontScaleReply(settings: {
+  fontScaleReply?: unknown;
   fontScale?: unknown;
   fontSize?: unknown;
-  fontScaleReply?: unknown;
 }): number {
   if (settings.fontScaleReply !== undefined) {
     return normalizeFontScale(settings.fontScaleReply);
   }
-  return resolveFontScale(settings);
+  return DEFAULT_FONT_SCALE;
 }

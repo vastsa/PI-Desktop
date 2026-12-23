@@ -11,13 +11,10 @@ const turnProcessSource = await readFile(
   "utf8",
 );
 
-test("flat mode renders one outer process and no activity-group wrapper", () => {
+test("both layouts use process segmentation without a flat rendering bypass", () => {
   assert.match(assistantTurnSource, /resolveTranscriptDisplayMode/);
   assert.match(assistantTurnSource, /segmentTurnProcess\(process, displayMode\)/);
-  assert.match(activityGroupSource, /displayMode === "flat"/);
-  assert.match(activityGroupSource, /return <>\{renderedItems\}<\/>/);
-  assert.match(turnProcessSource, /mode === "flat"/);
-  assert.match(turnProcessSource, /parts: \[\.\.\.parts\]/);
+  assert.doesNotMatch(activityGroupSource + turnProcessSource, /=== "flat"/);
 });
 
 test("command-first and fully-folded use distinct process segmentation", () => {

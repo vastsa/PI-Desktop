@@ -35,16 +35,11 @@ function translator(catalog) {
 
 const buckets = (...pairs) => pairs.map(([id, count]) => ({ id, count }));
 
-test("a settled group follows the switch regardless of its turn or size", () => {
-  assert.equal(activityGroupStartsOpen({ groupActive: false, collapseSettled: true }), false);
-  assert.equal(activityGroupStartsOpen({ groupActive: false, collapseSettled: false }), true);
+test("only groups with live work stay open by default", () => {
+  assert.equal(activityGroupStartsOpen({ live: true, runningOperation: false }), true);
+  assert.equal(activityGroupStartsOpen({ live: false, runningOperation: true }), true);
+  assert.equal(activityGroupStartsOpen({ live: false, runningOperation: false }), false);
   assert.equal(ACTIVITY_LABEL_MAX_BUCKETS, 3);
-});
-
-test("a group that still owns live work stays open", () => {
-  for (const collapseSettled of [true, false]) {
-    assert.equal(activityGroupStartsOpen({ groupActive: true, collapseSettled }), true);
-  }
 });
 
 test("reasoning stays open only while the live turn is generating it", () => {
@@ -146,10 +141,9 @@ test("the group header states composition and count and drops the issue badge", 
   // The count token is the part that never truncates.
   assert.match(styles, /\.tool-activity-count\.tool-activity-ops\s*\{[^}]*flex:\s*none;/);
   assert.match(styles, /\.tool-activity-label\s*\{[^}]*text-overflow:\s*ellipsis;/);
-  // Both nested levels read their own switch; neither inherits the other.
   assert.match(
     activityGroup,
-    /activityGroupStartsOpen\(\{\s*groupActive: live \|\| runningOperation,\s*collapseSettled: collapseSettledGroups,\s*\}\)/,
+    /activityGroupStartsOpen\(\{ live, runningOperation \}\)/,
   );
   assert.match(items, /autoOpen=\{thinkingRowStartsOpen\(\{ streaming, collapseSettled: collapseThinking \}\)\}/);
 });

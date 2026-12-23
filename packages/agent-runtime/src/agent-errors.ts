@@ -741,3 +741,35 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   }
   return result("PROVIDER_ERROR", true);
 }
+
+/** Preserve already classified runtime failures at the sidecar event boundary. */
+export function classifiedRuntimeError(err: unknown) {
+  const candidate = err as {
+    code?: unknown;
+    message?: unknown;
+    retriable?: unknown;
+    details?: unknown;
+    errorCode?: unknown;
+  };
+  if (
+    typeof candidate?.code === "string" &&
+    typeof candidate.message === "string" &&
+    typeof candidate.retriable === "boolean"
+  ) {
+    return {
+      code: candidate.code,
+      message: candidate.message,
+      retriable: candidate.retriable,
+      ...(candidate.details !== undefined ? { details: candidate.details } : {}),
+    };
+  }
+  const errorCode = candidate?.errorCode;
+  if (typeof errorCode === "string") {
+    return {
+      code: errorCode,
+      message: err instanceof Error ? err.message : String(err),
+      retriable: false,
+    };
+  }
+  return classifyAgentError(err);
+}

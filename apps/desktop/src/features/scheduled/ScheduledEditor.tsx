@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   GlobalPermissionMode,
@@ -6,6 +6,7 @@ import type {
   ScheduledSessionMode,
   ScheduledTask,
   ScheduledTaskSchedule,
+  SessionSummary,
 } from "@pi-desktop/shared";
 import { Button, Field, Input, Textarea } from "../../components/ui";
 import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
@@ -15,6 +16,10 @@ import {
   ScheduledExecutionSettings,
   type ScheduledModelSelection,
 } from "./ScheduledExecutionSettings";
+import {
+  sessionMatchesWorkspace,
+  targetSessionCandidates,
+} from "./scheduled-target-session";
 import { useAppStore } from "../../stores/app-store";
 import "./scheduled-editor.css";
 
@@ -25,18 +30,24 @@ export type ScheduledDraft = Pick<ScheduledTask, "title" | "prompt" | "cadence" 
   modelId?: string | null;
   thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
   sessionMode?: ScheduledSessionMode;
+  targetSessionId?: string | null;
 };
 
 export function ScheduledEditor({
   task,
+  initial,
   projects,
+  sessions = [],
   currentWorkspacePath,
   busy,
   save,
   cancel,
 }: {
   task?: ScheduledTask;
+  /** A template's prefilled title/prompt/cadence/schedule for a new task. */
+  initial?: Pick<ScheduledTask, "title" | "prompt" | "cadence" | "schedule">;
   projects: readonly ProjectRecord[];
+  sessions?: readonly SessionSummary[];
   currentWorkspacePath: string;
   busy: boolean;
   save: (draft: ScheduledDraft) => Promise<void>;
@@ -44,13 +55,14 @@ export function ScheduledEditor({
 }) {
   const { t } = useTranslation();
   const settings = useAppStore((state) => state.settings);
-  const [title, setTitle] = useState(task?.title ?? "");
-  const [prompt, setPrompt] = useState(task?.prompt ?? "");
-  const [cadence, setCadence] = useState<ScheduledTask["cadence"]>(task?.cadence ?? "manual");
-  const [hour, setHour] = useState(String(task?.schedule?.hour ?? 9).padStart(2, "0"));
-  const [minute, setMinute] = useState(String(task?.schedule?.minute ?? 0).padStart(2, "0"));
-  const [weekdays, setWeekdays] = useState<number[]>(
-    task?.schedule?.weekdays ?? [task?.schedule?.weekday ?? 0],
+  const source = task ?? initial;
+  const [title, setTitle] = useState(source?.title ?? "");
+  const [prompt, setPrompt] = useState(source?.prompt ?? "");
+  const [cadence, setCadence] = useState<ScheduledTask["cadence"]>(source?.cadence ?? "manual");
+  const [hour, setHour] = useState(String(source?.schedule?.hour ?? 9).padStart(2, "0"));
+  const [minute, setMinute] = useState(String(source?.schedule?.minute ?? 0).padStart(2, "0"));
+  const [weekdays, setWeekdays] = useState<number[]>(() =>
+    [...(source?.schedule?.weekdays ?? [source?.schedule?.weekday ?? 0])],
   );
   const [workspacePath, setWorkspacePath] = useState(
     task?.workspacePath || currentWorkspacePath || projects[0]?.path || "",
@@ -64,6 +76,23 @@ export function ScheduledEditor({
   const [sessionMode, setSessionMode] = useState<ScheduledSessionMode>(
     task?.sessionMode ?? "perRun",
   );
+  const [targetSessionId, setTargetSessionId] = useState<string>(task?.targetSessionId ?? "");
+  const targetSessionOptions = useMemo(() => {
+    const candidates = targetSessionCandidates(sessions, workspacePath, task?.mode ?? "agent");
+    const options: Array<{ id: string; label: string }> = [
+      { id: "", label: t("scheduled.targetSessionAuto") },
+    ];
+    if (targetSessionId && !candidates.some((session) => session.id === targetSessionId)) {
+      options.push({ id: targetSessionId, label: t("scheduled.targetSessionMissing") });
+    }
+    for (const session of candidates) {
+      options.push({
+        id: session.id,
+        label: session.title?.trim() || t("scheduled.targetSessionUntitled"),
+      });
+    }
+    return options;
+  }, [sessions, targetSessionId, workspacePath, task?.mode, t]);
 
   // An interval is one number plus the unit it reads in. The stored value is
   // always minutes, which is what the host arms and what the rail reports.
@@ -157,7 +186,13 @@ export function ScheduledEditor({
         if (busy || !valid) return;
         const executionSettings: Pick<
           ScheduledDraft,
-          "workspacePath" | "permissionMode" | "providerId" | "modelId" | "thinkingLevel" | "sessionMode"
+          | "workspacePath"
+          | "permissionMode"
+          | "providerId"
+          | "modelId"
+          | "thinkingLevel"
+          | "sessionMode"
+          | "targetSessionId"
         > = {};
         if (!task || task.workspacePath || workspaceTouched) {
           if (workspacePath) executionSettings.workspacePath = workspacePath;
@@ -174,6 +209,12 @@ export function ScheduledEditor({
         }
         // The mode always has a value, so it is saved with every draft.
         executionSettings.sessionMode = sessionMode;
+        if (sessionMode === "reuse") {
+          if (targetSessionId) executionSettings.targetSessionId = targetSessionId;
+          else if (task?.targetSessionId) executionSettings.targetSessionId = null;
+        } else if (task?.targetSessionId) {
+          executionSettings.targetSessionId = null;
+        }
         void save({
           title: title.trim(),
           prompt: prompt.trim(),
@@ -215,6 +256,12 @@ export function ScheduledEditor({
             onWorkspaceChange={(path) => {
               setWorkspacePath(path);
               setWorkspaceTouched(true);
+              if (targetSessionId) {
+                const picked = sessions.find((session) => session.id === targetSessionId);
+                if (!picked || !sessionMatchesWorkspace(picked, path)) {
+                  setTargetSessionId("");
+                }
+              }
             }}
             onPermissionChange={(mode) => {
               setPermissionMode(mode);
@@ -235,9 +282,20 @@ export function ScheduledEditor({
       )}
 
       {sessionMode === "reuse" && (
-        <p className="dest-row-meta" role="status">
-          {t("scheduled.sessionModeHint")}
-        </p>
+        <>
+          <Field label={t("scheduled.targetSession")}>
+            <SettingsMenuSelect
+              label={t("scheduled.targetSession")}
+              value={targetSessionId}
+              disabled={busy}
+              options={targetSessionOptions}
+              onChange={setTargetSessionId}
+            />
+          </Field>
+          <p className="dest-row-meta" role="status">
+            {t(targetSessionId ? "scheduled.targetSessionHint" : "scheduled.sessionModeHint")}
+          </p>
+        </>
       )}
       <div className="scheduled-fields">
         <Field label={t("scheduled.cadence")}>

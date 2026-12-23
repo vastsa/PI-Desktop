@@ -669,13 +669,16 @@ at the `v1` tag for mentions and review. Triage pins the action and its
 configuration checker to the same revision; update both together.
 Change provider, model and thinking level independently for
 each stage in `.github/pi-models.json`. The endpoint and API style are shared.
+`pricing` lists USD per million tokens per model id from public models.dev
+list prices; it feeds the usage estimate only.
 The checkout that supplies the model configuration is always trusted.
 
 | Stage | Default model | Thinking |
 |---|---|---|
 | Issue triage and duplicate detection, requirement refinement | HY4 Flash | high |
-| Analysis, implementation, security, data safety, demo and summary | DeepSeek V4.1 Flash | max |
-| Documentation | HY4 Flash | max |
+| Implementation, correctness, security and data safety | DeepSeek V4.1 Flash | max |
+| Analysis, shard, verify, delta and summary | DeepSeek V4.1 Flash | high |
+| Documentation | DeepSeek V4.1 Flash | low |
 
 - `pi.yml` accepts `@pi <request>` from a human with repository write access.
   Questions and reviews receive a tracking comment. Mentions in a new issue
@@ -691,16 +694,26 @@ The checkout that supplies the model configuration is always trusted.
   Use `@pi help` to post a short command guide in the issue or PR conversation.
   The trusted step checks the human author and write access, skips duplicate
   replies on reruns, and uses the workflow token without invoking the model
-  action. The guide is Chinese when the request or title contains Han text,
-  otherwise English. Opening an issue can still trigger independent triage.
+  action. The static guide uses the original post, not the triggering comment.
+  Chinese posts get Chinese only. Other posts get Chinese followed by a
+  Japanese or Korean guide when kana or Hangul is present, otherwise English.
+  Opening an issue can still trigger independent triage.
   Use `@pi refine` for a proposed rewrite in a reply, preserving the issue,
   or `@pi analyze` and `@pi review` for read-only analysis. A command followed
   by punctuation, including `:` or `：`, retains its read-only tools and cannot
   create a PR. Other comments use the implementation profile. Changes require
   an explicit request.
-- Read-only replies lead with the answer in the request language. Prompt
-  defaults target at most 400 Chinese characters or 150 English words in
-  the visible body, with revision-pinned links and optional technical detail
+- Model-written public replies, including implementation updates, follow the
+  language of the original issue or PR. Use the author's main prose, then
+  the title, ignoring bilingual form text, code, logs, quotes, linked issues
+  and later comments. Chinese posts get Chinese only. For other languages,
+  put Chinese first and then the original language in two labeled sections
+  with equivalent conclusions, examples, evidence, caveats and next steps.
+  Use Chinese and English when the source language cannot be determined.
+  This affects replies only, not the language of code or commits.
+- Read-only replies lead with the answer in each language. Prompt defaults
+  target at most 400 Chinese characters or 150 English words or equivalent
+  per visible version, with revision-pinned links and optional technical detail
   folded away. Explicit scope and example counts take precedence. Refinement
   separates observable acceptance checks from proposed implementations;
   analysis contrasts the working and failing paths and gives a counterexample;
@@ -729,33 +742,98 @@ The checkout that supplies the model configuration is always trusted.
   PR base must be present. Markdown and docs-only changes may skip CI.
   Before inference and again before publishing, require a complete file list
   and successful Docs check and Windows native snap acceptance runs whenever
-  their paths match, including the original paths of renamed files. Missing
-  patch text is a coverage gap, not a missing filename.
+  their paths match, including the original paths of renamed files. List
+  changed paths before patch excerpts. Excerpts are navigation hints, not
+  the review boundary. Disclose incomplete or withheld patches separately.
+  List common credential paths by name only, including in directory queries.
   The review uses trusted policy and spec excerpts. It treats PR text, patches
   and up to three explicitly linked local issues as untrusted data. It checks
   [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
-  context and UI evidence. Separate jobs review security, data safety and
-  documentation in parallel. The documentation report supplies usage context
-  separately from findings when available. A fourth model call uses only the
-  reports to produce a single advisory reply per PR head. A failed stage is
-  identified in the comment and fails the run. If synthesis fails, the available individual
-  findings appear together. The publisher rechecks the head, base, CI and
-  prior comments. No review job executes PR code or gives the model tools.
+  context and UI evidence. On PRs with up to 30 changed code files, full
+  reviews run functional correctness, security, data safety and documentation in
+  parallel; on larger full reviews, `scripts/pi-review-shards.cjs` partitions
+  changed code into up to six subsystem shards plus documentation so each shard
+  gets a dedicated prompt and budget. Once a full baseline completes,
+  `scripts/pi-review-state.cjs` reads the latest bot-authored Review Ledger
+  comment, compares Git blob SHAs to isolate newly changed files across rebases
+  and `main` merges, and runs targeted `verify` and `delta` (or `docs`) follow-up
+  stages instead of re-sampling the whole PR. Follow-up runs enforce convergence:
+  only `high` and `medium` issues become tracked findings (`F-xx`), unchanged
+  already-read files escalate only on `high`-severity findings, and maintainers
+  with write access can override via `@pi full-review` or `@pi dismiss F-xx`.
+  PR-branch concurrency cancels superseded runs when newer commits arrive.
+  See [stateful sharded PR review](../../adr/stateful-sharded-pr-review.md). Each
+  stage has just one
+  [read-only repository tool](../../adr/ci-review-git-objects.md): inspect
+  the pinned head and base as Git objects, check changes against surrounding
+  implementations, unchanged callers, tests and specs. A report without a
+  successful file read is unavailable, not a clean review. The documentation
+  report supplies usage context separately from findings when available.
+  Scoped searches and numbered read windows support targeted verification;
+  an inspector should stop as soon as the main risks have been checked.
+  The gate classifies up to 10 files and 500 changed lines as small, up to
+  60 files and 4,000 changed lines as medium, and larger changes as large, sizing
+  each shard or follow-up stage from its own file scope. Allow 16/32/64
+  exploration turns respectively, half for documentation and at most 32 for
+  `verify`. At a turn boundary reaching that limit, three times as many tool
+  calls, or 40 minutes, remove the tools and request a final report with gaps.
+  The action has two extra turns as a backstop and a 50-minute step limit
+  inside a 60-minute job. These are ceilings, not response length targets.
+  A tool-free synthesis call uses only `pi-review-plan.json` and the available
+  stage reports to produce one advisory review per PR head. Each text report
+  follows the same language rule so the summary can retain the second
+  language without receiving raw PR text. If synthesis fails, the available
+  reports appear together. Skip synthesis if no inspection produced evidence.
+  Distinguish a budget-limited final report from a failed stage. Identify
+  failures in the comment and fail the affected job. While the one-day input
+  and successful reports remain available, **Re-run failed jobs** can reuse
+  them. Only a completed retry from the same workflow run, PR head and base
+  may replace its partial comment, after the usual CI recheck. An incomplete
+  retry preserves that comment. Fixed review notices and usage labels use Chinese for
+  Chinese posts and English otherwise. The publisher rechecks the head, base, CI and
+  prior comments. Review jobs never check out or execute PR code. Render
+  the final assistant Markdown, not tool output, thinking or a code block.
+  Lead with the conclusion and story, distinguish evidence and uncertainty,
+  and keep usage folded. Do not impose a model response character quota;
+  split only when a GitHub comment cannot hold the complete response.
+  After an interrupted publication, reuse matching bot parts and remove
+  surplus parts for that head before writing the final completion marker.
   Only a human decides whether to accept or merge a PR.
 - The report shows measured per-stage token usage and totals for this review,
-  including synthesis and the optional demo. Cache reads and writes are shown
+  including synthesis. UI comparisons do not use a model. Cache reads and writes are shown
   separately and already included in total tokens. Missing usage produces a
-  known subtotal. Separate mentions and triage have their own run accounting.
-- Desktop UI paths selected by `scripts/pi-ui-paths.cjs` also trigger an
-  independent text-only demo job. Chrome renders a validated scene pair into
-  offline `demo.html`, `before.png` and `after.png`, with a comparison PNG
-  when available. These illustrate the expected change. In regular PR CI,
-  separate read-only jobs build the actual base and head without provider
-  credentials and capture the workspace and settings overview in Electron.
-  The comment links to 30-day artifacts. Check the recorded revision and the
-  changed surface manually. Deeper navigation may need additional captures.
-  Attach relevant screenshots to the PR body under #2137. Artifacts do not
-  satisfy the attachment requirement by themselves. No vision model runs.
+  known subtotal. Estimated USD follows the trusted `pricing` rates per million
+  tokens; cache writes without a separate catalog price use the input rate.
+  An unpriced stage shows no amount and the total includes priced stages only.
+  The folded usage section credits
+  [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/) and states
+  no separate price disclaimer. Checkpoint only aggregate turns, calls, budget status,
+  literal read paths and measured usage, never intermediate prose, file contents or raw events. Prefer the action's
+  final usage over the checkpoint; a recovered subtotal is marked incomplete.
+  Separate mentions and triage have their own run accounting.
+- `scripts/pi-ui-paths.cjs` selects candidate controls from changed patch
+  lines, not PR prose or renderer paths alone. Subscription-only edits such
+  as #2953 do not request UI evidence. For a supported control, read-only PR
+  CI builds the actual base and head separately, without provider credentials.
+  Each Electron run uses an isolated profile, the same synthetic project and
+  that revision's English labels. The driver checks the active Settings tab
+  and heading, scrolls to the row and records its visible bounds. Supported
+  destinations are Appearance, Conversation, Behavior and System, plus the
+  visible workspace sidebar and composer. Never substitute an overview or
+  a reconstructed screen for a missing destination.
+- A separate read-only CI job matches the revisions, destination and control.
+  A new or removed row needs a nearby shared visible label on the other side.
+  An existing row needs a changed rendered state. Identical images, mismatched
+  viewports, ambiguous controls and missing evidence do not produce a demo.
+  Each matched destination gets one representative pair: untouched Electron
+  `before.png` and `after.png`, revision IDs, a script-free offline `demo.html`
+  with optional highlights, and `comparison.png` when Chrome is available.
+  Intermediate frames expire after one day. The privileged publisher reads
+  artifact metadata only and links matching 30-day comparisons from the current
+  CI run for the exact base and head. Uncaptured changes (including unsupported
+  routes, unanchored styles or interaction-only states) require manual review;
+  no missing comparison is evidence of visual parity. Attach relevant captures
+  to the PR body under #2137. CI artifacts do not replace that requirement.
 - `pi-triage.yml` — a newly opened issue gets a type label and a priority, and
   when it duplicates an earlier issue the two are linked in both directions.
   This one is silent: it posts no comment unless it finds a duplicate.
@@ -764,9 +842,15 @@ The checkout that supplies the model configuration is always trusted.
 .github/pi-triage.yml             label vocabulary and comment templates
 .github/workflows/pi.yml          mention-triggered answers and edits
 scripts/pi-mention.cjs            read-only reply formats and PR snapshot
+scripts/pi-reply-language.cjs     public reply language and static locale selection
 scripts/pi-mention-evidence.cjs   bounded Node test log observations
 .github/workflows/pi-pr-review.yml   automatic review of green PRs
 scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
+scripts/pi-review-state.cjs       bot-owned review ledger, blob-SHA delta and reconciliation
+scripts/pi-review-shards.cjs      subsystem sharding and follow-up stage planner
+scripts/pi-review-repository.mjs  restricted head/base Git object queries
+scripts/pi-review-budget.mjs      inspection limits and safe turn checkpoints
+scripts/pi-review-report.cjs      per-stage evidence, ledger blocks and Markdown output
 .github/workflows/pi-triage.yml   configuration validation and live triage
 scripts/pi-triage.cjs             manual write authorization and target check
 ```

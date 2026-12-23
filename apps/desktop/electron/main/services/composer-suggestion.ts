@@ -36,6 +36,7 @@ export type ComposerSuggestionRelayDependencies = {
     activeTurn?: { turnId: string } | null;
   } | null;
   answerTimeoutMs?: number;
+  regenerate?: (pluginId: string, request: { sessionId: string; turnId: string; requestId: string }) => void;
   now?: () => number;
   log?: (message: string, data?: Record<string, unknown>) => void;
 };
@@ -49,13 +50,13 @@ const MAX_ID_CHARS = 128;
 const MAX_CANDIDATES = 3;
 
 const UNSHOWN: ComposerSuggestionOutcome = { shown: false, reason: "unsupported" };
-type Owner = { pluginId: string; sessionId: string };
+type Owner = { pluginId: string; sessionId: string; retainForSession?: boolean };
 type Target = Owner & { turnId: string; revision: string; expiresAt: number };
 type PendingReply<T> = Owner & {
   settle: (result: T) => void;
   timer: ReturnType<typeof setTimeout>;
 };
-type PendingOffer = PendingReply<ComposerSuggestionOutcome> & { requestId: string };
+type PendingOffer = PendingReply<ComposerSuggestionOutcome> & { requestId: string; refreshTurn?: string };
 type OfferFields = Omit<Extract<ComposerSuggestionMessage, { kind: "offer" }>, "kind" | "requestId" | "expiresAt"> & (
   | { text: string }
   | { candidates: readonly string[]; revision: string; validUntil: number }
@@ -114,6 +115,7 @@ export type ComposerSuggestionRelay = ReturnType<typeof createComposerSuggestion
 export function createComposerSuggestionRelay({
   sendToRenderer,
   getActiveSession,
+  regenerate,
   answerTimeoutMs = DEFAULT_ANSWER_TIMEOUT_MS,
   now = Date.now,
   log,
@@ -122,6 +124,8 @@ export function createComposerSuggestionRelay({
   const probes = new Map<string, PendingReply<string | null>>();
   const targets = new Map<string, Target>();
   const latestTurns = new Map<string, string>();
+  const projects = new Map<string, string | null>();
+  const refreshable = new Map<string, Owner & { requestId: string; turnId: string }>();
   let activeSessionId: string | null = null;
   let activeProjectPath: string | null = null;
 
@@ -158,10 +162,19 @@ export function createComposerSuggestionRelay({
     const previousSession = activeSessionId;
     activeSessionId = nextSession;
     activeProjectPath = nextProject;
-    invalidateTargets(() => true);
+    invalidateTargets((owner) => !owner.retainForSession);
     if (previousSession) {
-      finish(pending, previousSession, { shown: false, reason: "session-not-visible" });
-      send({ kind: "clear", sessionId: previousSession });
+      if (!pending.get(previousSession)?.retainForSession) {
+        finish(pending, previousSession, { shown: false, reason: "session-not-visible" });
+      }
+      send({ kind: "clear", sessionId: previousSession, preserveRetained: true });
+    }
+    if (nextSession && projects.has(nextSession) && projects.get(nextSession) !== nextProject) {
+      invalidateTargets((owner) => owner.sessionId === nextSession);
+      finish(pending, nextSession, UNSHOWN);
+      projects.delete(nextSession);
+      refreshable.delete(nextSession);
+      send({ kind: "clear", sessionId: nextSession });
     }
   };
 
@@ -177,7 +190,8 @@ export function createComposerSuggestionRelay({
     return new Promise((settle) => {
       const timer = setTimeout(() => finish(pending, sessionId, UNSHOWN), answerTimeoutMs);
       (timer as { unref?: () => void }).unref?.();
-      pending.set(sessionId, { requestId, pluginId, sessionId, settle, timer });
+      pending.set(sessionId, { requestId, pluginId, sessionId, settle, timer,
+        retainForSession: offer.retainForSession, refreshTurn: offer.controls?.regenerate ? offer.turnId : undefined });
       send({ kind: "offer", requestId, ...offer });
     });
   }
@@ -188,6 +202,7 @@ export function createComposerSuggestionRelay({
     const session = sessionId?.trim();
     const matches = (owner: Owner) => owner.pluginId === id && (!session || owner.sessionId === session);
     invalidateTargets(matches);
+    for (const [key, owner] of refreshable) if (matches(owner)) refreshable.delete(key);
     for (const [key, offer] of pending) {
       if (matches(offer)) finish(pending, key, UNSHOWN);
     }
@@ -224,14 +239,26 @@ export function createComposerSuggestionRelay({
       }
       noteActiveSessionChanged();
       if (activeSessionId !== sessionId || probes.size >= MAX_PENDING_PROBES) return null;
+      if (raw.retainForSession !== undefined && typeof raw.retainForSession !== "boolean") return invalid("Invalid retention flag");
+      const retainForSession = raw.retainForSession === true;
+      const replaceRequestId = raw.replaceRequestId;
+      if (replaceRequestId !== undefined) {
+        const previous = refreshable.get(sessionId);
+        if (!retainForSession || previous?.pluginId !== pluginId || previous.requestId !== replaceRequestId) return null;
+      }
       const turnId = turnFor(sessionId);
       if (turnId !== requestedTurn) return null;
+      if (retainForSession) {
+        projects.delete(sessionId);
+        projects.set(sessionId, activeProjectPath);
+        enforceBound(projects, MAX_TRACKED_SESSIONS);
+      }
       const requestId = randomUUID();
       // Finish inside the probe's reply callback so a clear/unload cannot land
       // between removing the probe and storing its issued token.
       return new Promise((resolve) => {
         const settle = (revision: string | null) => {
-          if (!revision || activeSessionId !== sessionId || turnFor(sessionId) !== turnId) {
+          if (!revision || (!retainForSession && activeSessionId !== sessionId) || turnFor(sessionId) !== turnId) {
             resolve(null);
             return;
           }
@@ -240,14 +267,15 @@ export function createComposerSuggestionRelay({
             if (target.expiresAt <= issuedAt) targets.delete(token);
           }
           const token = randomUUID();
-          targets.set(token, { pluginId, sessionId, turnId, revision, expiresAt: issuedAt + TARGET_TTL_MS });
+          targets.set(token, { pluginId, sessionId, turnId, revision, retainForSession, expiresAt: issuedAt + TARGET_TTL_MS });
           enforceBound(targets, MAX_TARGETS);
           resolve(token);
         };
         const timer = setTimeout(() => finish(probes, requestId, null), answerTimeoutMs);
         (timer as { unref?: () => void }).unref?.();
-        probes.set(requestId, { pluginId, sessionId, settle, timer });
-        send({ kind: "target", requestId, sessionId });
+        probes.set(requestId, { pluginId, sessionId, settle, timer, retainForSession });
+        send({ kind: "target", requestId, sessionId, ...(retainForSession ? { pluginId, retainForSession,
+          ...(typeof replaceRequestId === "string" ? { replaceRequestId } : {}) } : {}) });
       });
     },
 
@@ -268,9 +296,16 @@ export function createComposerSuggestionRelay({
         targets.delete(raw.target);
         return { shown: false, reason: "stale-turn" };
       }
-      if (activeSessionId !== sessionId) return { shown: false, reason: "session-not-visible" };
+      if (!target.retainForSession && activeSessionId !== sessionId) return { shown: false, reason: "session-not-visible" };
+      const controls = record(raw.controls);
+      if (raw.controls !== undefined && (controls !== raw.controls || Object.entries(controls).some(([key, value]) =>
+        !["navigate", "regenerate"].includes(key) || typeof value !== "boolean"))) return invalid("Invalid suggestion controls");
+      if (target.retainForSession) targets.delete(raw.target);
       return offerToRenderer({
         pluginId, sessionId, turnId, candidates, revision,
+        ...(target.retainForSession ? { retainForSession: true, controls: {
+          navigate: controls.navigate === true, regenerate: controls.regenerate === true,
+        } } : {}),
         expiresAt: Math.min(expiresAt, offeredAt + ttlMs),
         validUntil: Math.min(expiresAt, offeredAt + answerTimeoutMs),
       });
@@ -278,12 +313,26 @@ export function createComposerSuggestionRelay({
 
     settle(reply: ComposerSuggestionAnswer): boolean {
       noteActiveSessionChanged();
+      if (reply.action === "regenerate") {
+        const owner = activeSessionId && refreshable.get(activeSessionId);
+        if (!owner || !regenerate || owner.requestId !== reply.requestId || turnFor(owner.sessionId) !== owner.turnId) return false;
+        regenerate(owner.pluginId, { sessionId: owner.sessionId, turnId: owner.turnId, requestId: owner.requestId });
+        return true;
+      }
       if (probes.has(reply.requestId)) {
         finish(probes, reply.requestId, reply.shown ? reply.revision || null : null);
         return true;
       }
       const offer = [...pending.values()].find((entry) => entry.requestId === reply.requestId);
       if (!offer) return false;
+      if (reply.shown || (reply.retained && offer.retainForSession)) {
+        refreshable.delete(offer.sessionId);
+        if (offer.refreshTurn) {
+          refreshable.set(offer.sessionId, { pluginId: offer.pluginId, sessionId: offer.sessionId,
+            turnId: offer.refreshTurn, requestId: offer.requestId });
+          enforceBound(refreshable, MAX_TRACKED_SESSIONS);
+        }
+      }
       finish(pending, offer.sessionId, reply.shown ? { shown: true } : {
         shown: false, reason: reply.reason ?? "unsupported",
       });
@@ -297,6 +346,8 @@ export function createComposerSuggestionRelay({
       // Refresh insertion order so recent sessions retain their known turn.
       latestTurns.delete(id);
       latestTurns.set(id, turn);
+      refreshable.delete(id);
+      projects.delete(id);
       enforceBound(latestTurns, MAX_TRACKED_SESSIONS);
       invalidateTargets((owner) => owner.sessionId === id);
       finish(pending, id, { shown: false, reason: "stale-turn" });
@@ -313,6 +364,8 @@ export function createComposerSuggestionRelay({
       for (const sessionId of pending.keys()) finish(pending, sessionId, UNSHOWN);
       invalidateTargets(() => true);
       latestTurns.clear();
+      projects.clear();
+      refreshable.clear();
       activeSessionId = null;
       activeProjectPath = null;
     },

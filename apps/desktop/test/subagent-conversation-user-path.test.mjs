@@ -23,6 +23,7 @@ import { SubagentTranscriptTab } from "./components/workpanel/SubagentTranscript
 import { SlotSessionProvider } from "./plugins/renderer-slots/use-slots";
 import { buildTranscriptEntries } from "./lib/assistant-turns";
 import { useAppStore } from "./stores/app-store";
+import { useLiveSubagentsStore } from "./features/chat/subagents/live-subagents-store";
 import { TranscriptSearchContext } from "./lib/transcript-search-context";
 import "./styles/globals.css";
 
@@ -64,7 +65,7 @@ window.piDesktop = { invoke: async (channel, args) => {
   return { ok: true, data: { pending: args.delegationIds } };
 } };
 const settings = { transcriptDisplayMode: "fully-folded", showThinking: true,
-  autoCollapseSettledGroups: true, autoCollapseThinking: true };
+  autoCollapseThinking: true };
 useAppStore.setState({ activeSessionId: sessionId, retainedSessionIds: [sessionId],
   sessions: [session], settings, messages, runningSessions: { [sessionId]: true } });
 
@@ -95,7 +96,7 @@ function Harness() {
 
 window.probe = async () => {
   const i18n = createInstance();
-  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  await i18n.init({ lng: "en", interpolation: { escapeValue: false }, resources: { en: { translation: en } } });
   flushSync(() => createRoot(document.getElementById("root")).render(
     <I18nextProvider i18n={i18n}><Harness /></I18nextProvider>,
   ));
@@ -133,6 +134,20 @@ window.probe = async () => {
   check(!open(longToggle) && Math.abs(height(preview) - collapsedHeight) < 1, "collapse should restore the six-line preview");
   unfold(q("#main .turn-process > button"));
   const node = (id) => q('#main [data-message-id="' + id + '"] .subagent-topology-node-header');
+  const update = (status, issue) => flushSync(() => useLiveSubagentsStore.getState().setSessionSubagents(sessionId, [{
+    sessionId, delegationId: "delegate-other", agentName: "explorer", status, issue,
+    ...(issue === "delivery_rejected" ? { deliveryErrorCode: "FORBIDDEN" } : {}),
+    ...(status === "completed" ? { report: "Recovered result", reportKind: "final" } : {}),
+  }]));
+  update("running", "outcome_unconfirmed");
+  check(node("task-other").textContent.includes("could not be confirmed") && !node("task-other").querySelector(".tool-spinner"),
+    "the default topology still shows a running delegate after runtime loss");
+  update("completed", "delivery_unconfirmed");
+  check(node("task-other").textContent.includes("saved") && node("task-other").textContent.includes("Completed"),
+    "missing delivery notice on the default topology");
+  update("completed", "delivery_rejected");
+  check(node("task-other").textContent.includes("FORBIDDEN"), "topology lost the delivery refusal code");
+  flushSync(() => useLiveSubagentsStore.getState().setSessionSubagents(sessionId, []));
   click(node("task-first"));
   check(q("#panel").textContent.includes("Initial inspection") && q("#panel").textContent.includes("Follow-up inspection"), "resume chain did not open as two prompts");
   check(!open(process()) && visible('#panel [data-message-id="answer"]'), "settled process must be closed while the answer stays visible");
@@ -161,14 +176,12 @@ window.probe = async () => {
   check(list.scrollWidth <= list.clientWidth + 1, "narrow messages overflowed their transcript column");
   unfold(process());
   check(!open(group()), "settled group must default to folded");
-  click(toggle("Fold finished groups"));
-  check(open(group()), "disabling automatic group folding did not open a settled group");
+  check(!toggle("Fold finished groups") && !toggle("Smooth streaming"), "obsolete switches remain");
+  unfold(group());
   click(toggle("Fold finished thinking"));
   check(open(reasoning()), "disabling automatic thinking folding did not open settled reasoning");
   click(toggle("Fold finished thinking"));
-  click(toggle("Fold finished groups"));
-  check(!open(group()), "re-enabling automatic group folding did not close the group");
-  unfold(group());
+  check(open(group()), "thinking choices must not close a manually opened group");
   check(!open(reasoning()), "settled reasoning must default to folded");
   unfold(reasoning());
   click(process());
@@ -180,8 +193,7 @@ window.probe = async () => {
   click(node("task-first"));
   check(open(process()) && open(group()), "returning to the tab lost its manual choices");
 
-  click(radio("Flat"));
-  check(!q("#main .process-activity-group.grouped") && !group() && process(), "Flat did not remove inner groups from both transcripts");
+  check(!radio("Flat"), "obsolete display mode remains");
   click(radio("Commands first"));
   check(q("#main .turn-run-row") && q("#panel .turn-run-row"), "Commands first did not lift commands in both transcripts");
   click(radio("Fully folded"));
@@ -212,6 +224,16 @@ window.probe = async () => {
 
   // Single rows: every delegation is one card in the transcript, the delegate's
   // own rows open in the Work panel, and nothing is pinned above the composer.
+  const strategy = () => q('[aria-haspopup="listbox"][aria-label="Compression strategy"]');
+  check(strategy().textContent.includes("pi-desktop compression"), "existing profiles should use pi-desktop");
+  useAppStore.setState({ settings: { ...useAppStore.getState().settings, contextStrategy: "plugin:missing/notes" } });
+  await until(() => strategy().textContent.includes("Unavailable: plugin:missing/notes"), "missing strategy is not identified");
+  click(strategy());
+  check([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.includes("plugin:missing/notes"))?.disabled,
+    "the missing strategy itself must not be selectable");
+  click([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.includes("Codex-style")));
+  await until(() => strategy().textContent.includes("Codex-style"), "Codex-style compression did not become active");
+  check(useAppStore.getState().settings.contextStrategy === "codex", "compression must be saved globally");
   const styleSelect = q('[aria-haspopup="listbox"][aria-label="Subagent style"]');
   click(styleSelect);
   const styleOptions = [...document.querySelectorAll('[role="option"]')];
@@ -237,6 +259,22 @@ window.probe = async () => {
     && card("task-other").querySelector(".subagent-row-card-main").getAttribute("aria-expanded") === "true",
     "a card opens its delegate in the side panel");
   check(!q("#main .subagent-row-card .tool-row-body") && !q("#main .subagent-row-card .subagent-run"), "a card never expands inline");
+
+  update("running", "outcome_unconfirmed");
+  check(card("task-other").textContent.includes("could not be confirmed") && !card("task-other").querySelector(".subagent-stop-button"),
+    "a stale running snapshot must not look live after runtime loss");
+  check(card("task-latest").dataset.status === "running", "lost sibling must not stop a different run");
+  update("completed", "delivery_unconfirmed");
+  check(card("task-other").textContent.includes("saved") && card("task-other").dataset.status === "completed",
+    "delivery uncertainty should not change the runtime outcome");
+  check(panel.textContent.includes("Recovered result") && !panel.querySelector(".stop-btn"), "missing recovered report");
+  update("completed", "delivery_rejected");
+  check(card("task-other").textContent.includes("FORBIDDEN") && panel.textContent.includes("FORBIDDEN"),
+    "card and panel must agree on the delivery refusal");
+  update("completed");
+  check(!card("task-other").textContent.includes("saved"), "settlement did not clear the delivery warning");
+  check(!card("task-other").textContent.includes("FORBIDDEN") && !panel.textContent.includes("FORBIDDEN"),
+    "stale refusal code after recovery");
 };
 `;
 

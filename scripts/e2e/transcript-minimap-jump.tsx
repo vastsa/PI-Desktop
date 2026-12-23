@@ -83,7 +83,9 @@ function sessionSummary(messageCount: number): SessionSummary {
 }
 
 /** Exercise the same scroller with a fully loaded, expandable session (#2903). */
-async function checkFollowedHistory(host: HTMLElement, messages: UiMessage[]) {
+async function checkFollowedHistory(
+  host: HTMLElement, messages: UiMessage[], setVisible: (visible: boolean) => void,
+) {
   const el = host.querySelector<HTMLElement>(".thread-scroll")!;
   const rows = () => el.querySelectorAll("[data-message-id]").length;
   const bottom = () => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 2;
@@ -145,6 +147,25 @@ async function checkFollowedHistory(host: HTMLElement, messages: UiMessage[]) {
   assert(el.querySelector('[data-message-id="u0"]'), "earliest cached message was lost");
   move(false);
   await until(() => bottom() && rows() === initial && !jump(), "manual follow did not release the window");
+  // A pane hidden while the reader was away keeps its grown window so the
+  // reveal restores the same rows around the reading position.
+  await expand();
+  setVisible(false);
+  for (let n = 0; n < 8; n++) await frame();
+  assert(rows() === messages.length, "hidden reader lost its mounted history");
+  setVisible(true);
+  await until(() => !!jump(), "revealed reader did not keep its reading position");
+  move(false);
+  await until(() => bottom() && rows() === initial && !jump(), "manual follow after reveal did not release");
+  // A pane hidden while pinned to the newest row has no geometry to measure,
+  // so its grown window must still release without waiting for a reveal.
+  await expand();
+  move(false);
+  setVisible(false);
+  await until(() => rows() === initial, "hidden pinned pane did not release the expanded window",
+    () => ({ rows: rows() }));
+  setVisible(true);
+  await until(() => bottom() && rows() === initial && !jump(), "revealed pane did not stay at the live tail");
   return { initial, loaded: messages.length, latest: rows() };
 }
 
@@ -215,20 +236,25 @@ export async function transcriptMinimapJumpProbe() {
         theme: "dark",
         enterToSend: true,
         onboardingDismissed: true,
-        smoothStreaming: false,
       },
       activeSessionId: SESSION_ID,
       messages,
     });
-    const render = () => flushSync(() =>
+    const render = (paneVisible = true) => flushSync(() =>
       root.render(
         <I18nextProvider i18n={i18n}>
-          <div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
+          <div
+            style={{
+              position: "relative", display: "flex", flex: 1, minHeight: 0,
+              contentVisibility: paneVisible ? "visible" : "hidden",
+            }}
+          >
             <ChatTranscript
               key={messages.length}
               sessionId={SESSION_ID}
               messages={messages}
               isRunning={false}
+              paneVisible={paneVisible}
             />
           </div>
         </I18nextProvider>,
@@ -341,7 +367,7 @@ export async function transcriptMinimapJumpProbe() {
     messages = transcriptMessages(150);
     useAppStore.setState({ messages, sessions: [sessionSummary(messages.length)] });
     render();
-    const history = await checkFollowedHistory(host, messages);
+    const history = await checkFollowedHistory(host, messages, (visible) => render(visible));
     assert(errors.length === 0, `render errors: ${errors.map(String)}`);
     return { ok: true, dashes: dashes.length, nativeLatest: { calls, intermediateFrames }, ...nativeResult, history };
   } catch (error) {

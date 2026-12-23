@@ -9,13 +9,17 @@ export type FileManagerOpenOptions = {
   mimeType?: string;
 };
 
-/** Only the documented Desktop release line is known to implement this protocol. */
+/** Only documented Desktop release lines are known to implement this protocol. */
+const POSITION_CONTRACTS = [
+  { core: "0.14.0", revision: 2 },
+  { core: "0.16.0", revision: 1 },
+] as const;
+
 export function supportsFileManagerPosition(version: string): boolean {
   const match = /^(\d+\.\d+\.\d+)-pi\.(0|[1-9]\d*)(?:\+[\w.-]+)?$/.exec(version);
-  const [core, revision] = FILE_MANAGER_POSITION_VERSION.split("-pi.");
-  // A newer upstream release can still lack this Desktop-specific contract.
-  return Boolean(match && match[1] === core && Number.isSafeInteger(Number(match[2])) &&
-    Number(match[2]) >= Number(revision));
+  if (!match) return false;
+  return POSITION_CONTRACTS.some(({ core, revision }) =>
+    match[1] === core && Number.isSafeInteger(Number(match[2])) && Number(match[2]) >= revision);
 }
 
 function validPosition(value: number | undefined): boolean {

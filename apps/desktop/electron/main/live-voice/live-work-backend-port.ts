@@ -23,7 +23,7 @@ export type LiveWorkSessionRecord = {
   hostLabel?: string;
   providerId?: string;
   modelId?: string;
-  mode: "agent" | "plan" | "goal";
+  mode: "agent" | "ptc" | "plan" | "goal";
   permissionMode?: string;
   activeTurnId?: string;
   status?: string;
@@ -74,7 +74,7 @@ export async function listLiveWorkSessions(input: {
       ...(typeof session.projectPath === "string" ? { projectPath: session.projectPath } : {}),
       ...(typeof session.providerId === "string" ? { providerId: session.providerId } : {}),
       ...(typeof session.modelId === "string" ? { modelId: session.modelId } : {}),
-      mode: session.mode === "plan" || session.mode === "goal" ? session.mode : "agent",
+      mode: session.mode === "ptc" || session.mode === "plan" || session.mode === "goal" ? session.mode : "agent",
       ...(typeof session.permissionMode === "string" ? { permissionMode: session.permissionMode } : {}),
     }];
   });
