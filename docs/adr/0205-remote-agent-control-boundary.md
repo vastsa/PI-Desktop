@@ -38,6 +38,10 @@ public backend.
 8. The withdrawn subagent A2A/Peer mechanism is not reused; A2A is a reference for
    binding separation only.
 
+The [opt-in Public WebUI](public-webui-reverse-proxy.md) is a separate
+direct-to-Desktop companion profile, not a RACP Gateway. Only the operator's
+TLS proxy is public; Main listens on loopback and host-core stays on stdio.
+
 ## Consequences
 
 - Local security boundaries stay intact and a running agent is independent of any

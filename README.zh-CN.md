@@ -235,12 +235,12 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 ---
 
-## 三种工作方式
+## 工作方式
 
 <table>
 <tr>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Agent
 
@@ -252,7 +252,19 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
+
+### PTC
+
+**工具脚本**
+
+PTC 通过沙盒脚本调用任务工具，每次调用仍遵循智能体的权限与审批规则。
+
+[`/ptc-mode` (English)](docs/guide/ptc.md)
+
+</td>
+
+<td width="25%" valign="top">
 
 ### Plan
 
@@ -264,7 +276,7 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Goal
 
@@ -392,9 +404,41 @@ PI-Desktop 围绕：
 * 为下一轮切换模型，回答 Agent 的普通提问
 * 随时移除已配对设备或关闭服务
 
-配对后的浏览器遵循桌面端会话的权限模式，桌面设为「全自动」时，浏览器也按相同规则执行。需要审批时，浏览器可对自己发起的任务中的 Bash、Write、Edit 请求选择 **仅本次允许** 或 **拒绝**。可在 **设置 → 系统 → 局域网 WebUI → 设备** 中关闭单台设备的工具审批。Plan / Goal 审批仍在桌面端处理，WebUI 不会切换桌面端当前打开的 Project 或 Session。
+[PTC 会话](docs/guide/ptc.md)在局域网 WebUI 中**只读**。发送消息、审批工具或切换模型，请使用桌面端。
 
-> **仅限局域网。** 流量在本地网络以明文 HTTP 传输；PI-Desktop 不会自动打开路由器端口或建立隧道。
+在可交互的 Agent 会话中，配对后的浏览器遵循桌面端会话的权限模式，桌面设为「全自动」时，浏览器也按相同规则执行。需要审批时，浏览器可对自己发起的任务中的 Bash、Write、Edit 请求选择 **仅本次允许** 或 **拒绝**。可在 **设置 → 系统 → 局域网 WebUI → 设备** 中关闭单台设备的工具审批。Plan / Goal 审批仍在桌面端处理，WebUI 不会切换桌面端当前打开的 Project 或 Session。
+
+> **仅限可信网络。** 局域网 WebUI 使用明文 HTTP，请勿通过反向代理或端口转发将它暴露到公网。PI-Desktop 不会自动打开路由器端口或建立隧道。
+
+**出门后怎么访问？** 将电脑和手机接入同一私有 VPN，在 **设置 → 系统 → 局域网 WebUI** 中选择电脑的 VPN IPv4 地址后开启服务。用手机直接打开显示的完整地址，保留 `http://` 和端口。如果需要关闭服务才能切换网络，所有设备都会退出，重新开启后需要再次配对。
+
+`FORBIDDEN_ORIGIN` 表示请求的 `Host` 或浏览器发送的 `Origin` 与上述地址不符。使用反代域名时，可能打不开首页，也可能到配对时才报错。请直接使用设置中显示的地址，不要改写这些请求头。
+
+### 通过 HTTPS 反向代理从公网访问
+
+1. 在 **设置 → 系统 → 公网 WebUI** 开启 **允许公网访问**，设置至少 15 个字符的独立密码。默认关闭，不需要同时开启局域网 WebUI。
+2. 在**同一台电脑**上，把独立 HTTPS 站点的根路径代理到设置中显示的本机地址，不要使用局域网端口。域名或 IP 均可，证书须有效，地址变化也不需要到桌面端登记。
+3. 打开自己的 HTTPS 网址，直接输入密码登录，无需配对码。换地址后需重新登录。PI-Desktop 不会分配公网地址、签发证书或建立隧道。
+
+以默认端口为例，将以下配置放在 Nginx **仅监听 HTTPS 的站点**中。保留浏览器原始的 `Origin` 和 `Host`（含端口），由终止 TLS 的代理覆盖转发协议，并把真实客户端地址追加到 `X-Forwarded-For`：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:37181;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 90s;
+    client_max_body_size 21m;
+}
+```
+
+监听端按客户端地址限制密码重试：同一地址在一分钟滚动窗口内输错 5 次后，只对该地址返回 `LOGIN_LIMIT`（429），登录成功即清零。它只读取代理追加的 `X-Forwarded-For` 最右侧有效地址；缺少该请求头时所有请求都回落到回环地址、共用一个计数，被拦的客户端会拖累其他客户端。计数只存在内存中，有容量上限，重启或改密后清零。
+
+**请妥善保管密码。** 知道密码的人可以访问和修改本机项目、会话（含临时会话），并按桌面权限运行任务。浏览器工具审批默认关闭，不影响「全自动」模式。建议同时在代理上限制登录频率，不记录密码和 Cookie。公网会话在 12 小时后或桌面重启时失效。改密会让所有公网设备退出，单独移除设备不能阻止对方用原密码重新登录。关闭公网访问会移除密码；不再使用时请同时撤下反代配置。
 
 ---
 
@@ -572,7 +616,7 @@ Execution
 
 **开始工作**
 
-Agent / Plan / Goal
+Agent / PTC / Plan / Goal
 
 </td>
 

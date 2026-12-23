@@ -112,12 +112,15 @@ function firstPositiveInteger(row: Record<string, unknown> | null | undefined, k
 
 /** Context capacity the service itself stated on the row, or nothing. */
 function reportedContextWindow(row: Record<string, unknown> | null): number | undefined {
-  return firstPositiveInteger(row, [
+  const direct = firstPositiveInteger(row, [
+    "max_model_len",
     "context_window",
     "context_length",
     "inputTokenLimit",
     "contextWindow",
   ]);
+  if (direct) return direct;
+  return firstPositiveInteger(asRecord(row?.meta), ["n_ctx"]);
 }
 
 /** Output capacity the service itself stated on the row, or nothing. */

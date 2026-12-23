@@ -9,10 +9,24 @@ import type {
   RetryCallbacks,
   RetryPolicy,
   SimpleStreamOptions,
+  StopReason,
   Usage,
 } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { addSummaryUsage } from "./compaction-summary-input.js";
+import {
+  estimateSummaryTokens,
+  rejectSummaryText,
+  summaryBodyBudget,
+  summaryRequestPlan,
+  summaryThinkingLevel,
+  type SummaryRejection,
+  type SummaryRequestBudget,
+} from "./compaction-summary-budget.js";
+import {
+  checkpointFileLists,
+  formatFileAppendix,
+} from "./compaction-summary-text.js";
 import { convertToLlm, serializeConversation, textFromContent } from "./pi-runtime-messages.js";
 import type {
   CompactResult,
@@ -26,26 +40,23 @@ const SUMMARY_SYSTEM_PROMPT = `You are a context summarization assistant. Your t
 
 Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.`;
 
-const NEW_SUMMARY_PROMPT = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
-
-Use this EXACT format:
+const SUMMARY_FORMAT = `Use this EXACT format:
 
 ## Goal
-[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
+[What the user is trying to accomplish now. Several items only if the session covers different tasks.]
 
 ## Constraints & Preferences
-- [Any constraints, preferences, or requirements mentioned by user]
-- [Or "(none)" if none were mentioned]
+- [Every user constraint, preference, or requirement still in force]
 
 ## Progress
 ### Done
-- [x] [Completed tasks/changes]
+- [x] [One line per outcome]
 
 ### In Progress
 - [ ] [Current work]
 
 ### Blocked
-- [Issues preventing progress, if any]
+- [Open blockers only]
 
 ## Key Decisions
 - **[Decision]**: [Brief rationale]
@@ -54,51 +65,48 @@ Use this EXACT format:
 1. [Ordered list of next steps]
 
 ## Critical Context
-- [Any data, examples, or references needed to continue]
-- [Or "(none)" if not applicable]
+- [Data, examples, or references needed to continue]`;
 
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
+/**
+ * Rules shared by the first and every later checkpoint (issue #3099). The
+ * summary is a handoff, rewritten in full each time and sized against a
+ * target, so it converges instead of accreting every earlier generation.
+ */
+function handoffRules(target: number): string {
+  return `Write a handoff, not a log:
+- Record outcomes and the current state, not the sequence of attempts. Completed work is one line per result.
+- Keep every user constraint and preference that still applies, and every unfinished task.
+- Preserve exact file paths, function names, commands, and error messages the next step needs.
+- Drop resolved errors, answered questions, abandoned approaches, superseded plans, and raw tool output.
+- Do not list the files read or modified; the host appends that list itself.
+- Write "(none)" under any section that has nothing to say.
+- Aim for about ${target} tokens in total.`;
+}
 
-const UPDATE_SUMMARY_PROMPT = `The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
+function newSummaryPrompt(target: number): string {
+  return `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
 
-Update the existing structured summary with new information. RULES:
-- PRESERVE all existing information from the previous summary
-- ADD new progress, decisions, and context from the new messages
-- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
-- UPDATE "Next Steps" based on what was accomplished
-- PRESERVE exact file paths, function names, and error messages
-- If something is no longer relevant, you may remove it
+${handoffRules(target)}
 
-Use this EXACT format:
+${SUMMARY_FORMAT}`;
+}
 
-## Goal
-[Preserve existing goals, add new ones if the task expanded]
+function updateSummaryPrompt(target: number): string {
+  return `The messages above are NEW conversation messages. The <previous-summary> tags hold the checkpoint written before them.
 
-## Constraints & Preferences
-- [Preserve existing, add new ones discovered]
+Create a structured context checkpoint summary that another LLM will use to continue the work. Rewrite it from scratch as one current handoff; the previous summary is reference material, not text to preserve:
+- The new messages and the user's latest direction take precedence over the previous summary.
+- Carry forward only what still matters: active goals, constraints and preferences still in force, unfinished work, decisions that still constrain the next step, and context needed to continue.
+- Merge duplicates. Move finished work to Done as a single outcome line.
+- Do not reproduce the <previous-summary> tags, file lists, or any other wrapper text.
 
-## Progress
-### Done
-- [x] [Include previously done items AND newly completed items]
+${handoffRules(target)}
 
-### In Progress
-- [ ] [Current work - update based on progress]
+${SUMMARY_FORMAT}`;
+}
 
-### Blocked
-- [Current blockers - remove if resolved]
-
-## Key Decisions
-- **[Decision]**: [Brief rationale] (preserve all previous, add new)
-
-## Next Steps
-1. [Update based on current state]
-
-## Critical Context
-- [Preserve important context, add new if needed]
-
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
-
-const TURN_PREFIX_PROMPT = `This is the PREFIX of a turn that was too large to keep. The SUFFIX (recent work) is retained.
+function turnPrefixPrompt(target: number): string {
+  return `This is the PREFIX of a turn that was too large to keep. The SUFFIX (recent work) is retained.
 
 Summarize the prefix to provide context for the retained suffix:
 
@@ -111,43 +119,45 @@ Summarize the prefix to provide context for the retained suffix:
 ## Context for Suffix
 - [Information needed to understand the retained recent work]
 
-Be concise. Focus on what's needed to understand the kept suffix.`;
+Be concise: aim for about ${target} tokens. Focus on what's needed to understand the kept suffix.`;
+}
 
-const MAX_SUMMARY_TOKENS = 0.8;
+const REJECTION_TEXT: Record<SummaryRejection, string> = {
+  empty: "it contained no summary text",
+  truncated: "it was cut off at the output limit",
+  oversized: "it was longer than the allowed size",
+};
 
-async function requestSummary(
-  messages: AgentMessage[],
+function correctionNote(kind: SummaryRejection, target: number): string {
+  return `\n\nYour previous attempt at this summary was rejected because ${REJECTION_TEXT[kind]}. Write the complete summary again in at most ${target} tokens, keeping only what the next step needs.`;
+}
+
+type SummaryRequestOptions = {
+  previousSummary?: string;
+  customInstructions?: string;
+  errorLabel?: string;
+  thinkingLevel?: RuntimeThinkingLevel;
+  signal?: AbortSignal;
+  retry?: RetryPolicy;
+  callbacks?: RetryCallbacks;
+  /** Overrides the new/update prompt; receives the target token count. */
+  prompt?: (target: number) => string;
+};
+
+type SummaryResponse = {
+  text: string;
+  usage: Usage;
+  stopReason: StopReason;
+};
+
+async function sendSummaryRequest(
+  promptText: string,
   model: Model<Api>,
-  reserveTokens: number,
-  options: {
-    previousSummary?: string;
-    customInstructions?: string;
-    errorLabel?: string;
-    thinkingLevel?: RuntimeThinkingLevel;
-    signal?: AbortSignal;
-    retry?: RetryPolicy;
-    callbacks?: RetryCallbacks;
-    prompt?: string;
-    outputRatio?: number;
-  },
+  maxTokens: number,
+  reasoning: "minimal" | "low" | undefined,
+  options: SummaryRequestOptions,
   models: Models,
-): Promise<Result<{ text: string; usage: Usage }>> {
-  const maxTokens = Math.min(
-    Math.floor((options.outputRatio ?? MAX_SUMMARY_TOKENS) * reserveTokens),
-    model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY,
-  );
-  const basePrompt = options.prompt ?? (options.previousSummary
-    ? UPDATE_SUMMARY_PROMPT
-    : NEW_SUMMARY_PROMPT);
-  const summaryPrompt = options.customInstructions
-    ? `${basePrompt}\n\nAdditional focus: ${options.customInstructions}`
-    : basePrompt;
-  const conversation = serializeConversation(convertToLlm(messages));
-  let promptText = `<conversation>\n${conversation}\n</conversation>\n\n`;
-  if (options.previousSummary) {
-    promptText += `<previous-summary>\n${options.previousSummary}\n</previous-summary>\n\n`;
-  }
-  promptText += summaryPrompt;
+): Promise<Result<SummaryResponse>> {
   const context: Context = {
     systemPrompt: SUMMARY_SYSTEM_PROMPT,
     messages: [{
@@ -158,9 +168,7 @@ async function requestSummary(
   };
   const requestOptions: SimpleStreamOptions = {
     maxTokens,
-    ...(model.reasoning && options.thinkingLevel && options.thinkingLevel !== "off"
-      ? { reasoning: options.thinkingLevel }
-      : {}),
+    ...(reasoning ? { reasoning } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     cacheRetention: "none",
     sessionId: randomUUID(),
@@ -192,7 +200,7 @@ async function requestSummary(
       ),
     };
   }
-  if (response.stopReason === "aborted") {
+  if (response.stopReason === "aborted" || options.signal?.aborted) {
     return {
       ok: false,
       error: new CompactionError("aborted", response.errorMessage || `${errorLabel} aborted`),
@@ -207,31 +215,89 @@ async function requestSummary(
       ),
     };
   }
-  // Thinking-only / output-limited replies extract to "" via textFromContent
-  // (thinking blocks are excluded). An empty checkpoint would look like a
-  // successful compaction while silently discarding working context.
-  const text = textFromContent(response.content);
-  if (!text.trim()) {
-    const limited =
-      response.stopReason === "length"
-        ? " (output limited before any summary text)"
-        : "";
-    return {
-      ok: false,
-      error: new CompactionError(
-        "summarization_failed",
-        `${errorLabel} failed: empty summary text${limited}`,
-      ),
-    };
+  // Thinking blocks are excluded, so a thinking-only reply extracts to "".
+  return {
+    ok: true,
+    value: {
+      text: textFromContent(response.content),
+      usage: response.usage,
+      stopReason: response.stopReason,
+    },
+  };
+}
+
+/**
+ * One summary within `bodyCap` visible tokens. The reply is accepted only
+ * when it has text, was not cut at the output limit, and fits the cap; one
+ * rejection per logical compaction is asked again, shorter, through the
+ * shared correction allowance. A cancelled request is never retried.
+ */
+async function requestSummary(
+  messages: AgentMessage[],
+  model: Model<Api>,
+  budget: SummaryRequestBudget,
+  bodyCap: number,
+  options: SummaryRequestOptions,
+  models: Models,
+): Promise<Result<{ text: string; usage: Usage }>> {
+  let plan = summaryRequestPlan(
+    model, summaryThinkingLevel(model, options.thinkingLevel), bodyCap, budget.limits.legacyOutput,
+  );
+  const { target } = summaryBodyBudget({ ...budget.limits, summaryCap: plan.bodyCap }, 0);
+  const previousSummary = options.previousSummary;
+  const prompt = options.prompt ?? (previousSummary ? updateSummaryPrompt : newSummaryPrompt);
+  const instructions = (requested: number) => options.customInstructions
+    ? `${prompt(requested)}\n\nAdditional focus: ${options.customInstructions}`
+    : prompt(requested);
+  const conversation = serializeConversation(convertToLlm(messages));
+  let head = `<conversation>\n${conversation}\n</conversation>\n\n`;
+  if (previousSummary) {
+    head += `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n`;
   }
-  return { ok: true, value: { text, usage: response.usage } };
+  const errorLabel = options.errorLabel ?? "Summarization";
+  let usage: Usage | undefined;
+  let promptText = head + instructions(target);
+  for (;;) {
+    const sent = await sendSummaryRequest(promptText, model, plan.maxTokens, plan.thinking, options, models);
+    if (!sent.ok) return sent;
+    usage = addSummaryUsage(usage, sent.value.usage);
+    const rejection = rejectSummaryText(sent.value.text, sent.value.stopReason, plan.bodyCap);
+    if (!rejection) return { ok: true, value: { text: sent.value.text, usage: usage ?? sent.value.usage } };
+    if (options.signal?.aborted) {
+      return { ok: false, error: new CompactionError("aborted", `${errorLabel} aborted`) };
+    }
+    if (!budget.correction.take()) {
+      return {
+        ok: false,
+        error: new CompactionError(
+          "summary_rejected",
+          `${errorLabel} failed: ${rejectionMessage(rejection.kind, rejection.tokens, plan.bodyCap)}`,
+        ),
+      };
+    }
+    // A reply that ran out of room — empty or cut off — may have spent the
+    // ceiling on reasoning; the correction is asked for without it.
+    if (rejection.kind !== "oversized" && plan.thinking) {
+      plan = summaryRequestPlan(model, undefined, plan.bodyCap, budget.limits.legacyOutput);
+    }
+    const corrected = Math.max(1, Math.floor(target / 2));
+    promptText = head + instructions(corrected) + correctionNote(rejection.kind, corrected);
+  }
+}
+
+function rejectionMessage(kind: SummaryRejection, tokens: number, cap: number): string {
+  switch (kind) {
+    case "empty": return "empty summary text";
+    case "truncated": return "summary was cut off at the output limit";
+    case "oversized": return `summary of ~${tokens} tokens exceeds the ${cap}-token limit`;
+  }
 }
 
 export async function generateSummaryWithUsage(
   currentMessages: AgentMessage[],
   models: Models,
   model: Model<Api>,
-  reserveTokens: number,
+  budget: SummaryRequestBudget,
   customInstructions: string | undefined,
   previousSummary: string | undefined,
   thinkingLevel: RuntimeThinkingLevel | undefined,
@@ -239,7 +305,7 @@ export async function generateSummaryWithUsage(
   callbacks: RetryCallbacks | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Result<{ text: string; usage: Usage }>> {
-  return requestSummary(currentMessages, model, reserveTokens, {
+  return requestSummary(currentMessages, model, budget, budget.limits.summaryCap, {
     ...(customInstructions ? { customInstructions } : {}),
     ...(previousSummary ? { previousSummary } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
@@ -249,106 +315,79 @@ export async function generateSummaryWithUsage(
   }, models);
 }
 
-function compactFileOperations(fileOps: CompactionPreparation["fileOps"]): {
-  readFiles: string[];
-  modifiedFiles: string[];
-} {
-  const modified = new Set([...fileOps.edited, ...fileOps.written]);
-  return {
-    readFiles: [...fileOps.read].filter((path) => !modified.has(path)).sort(),
-    modifiedFiles: [...modified].sort(),
-  };
-}
-
-function formatFileOperations(readFiles: string[], modifiedFiles: string[]): string {
-  const sections = [
-    ...(readFiles.length ? [`<read-files>\n${readFiles.join("\n")}\n</read-files>`] : []),
-    ...(modifiedFiles.length ? [`<modified-files>\n${modifiedFiles.join("\n")}\n</modified-files>`] : []),
-  ];
-  return sections.length ? `\n\n${sections.join("\n\n")}` : "";
-}
+const SPLIT_TURN_SEPARATOR = "\n\n---\n\n**Turn Context (split turn):**\n\n";
 
 export async function compact(
   preparation: CompactionPreparation,
   models: Models,
   model: Model<Api>,
+  budget: SummaryRequestBudget,
   customInstructions: string | undefined,
   thinkingLevel: RuntimeThinkingLevel | undefined,
   retry: RetryPolicy | undefined,
   callbacks: RetryCallbacks | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Result<CompactResult>> {
+  const lists = checkpointFileLists(preparation.fileOps);
+  const appendix = formatFileAppendix(lists, preparation.recentFileOps, budget.limits.fileCap);
+  const { bodyCap } = summaryBodyBudget(budget.limits, estimateSummaryTokens(appendix));
+  const shared = {
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(retry ? { retry } : {}),
+    ...(callbacks ? { callbacks } : {}),
+    ...(signal ? { signal } : {}),
+  };
+  const history = {
+    ...(preparation.previousSummary ? { previousSummary: preparation.previousSummary } : {}),
+    ...(customInstructions ? { customInstructions } : {}),
+    ...shared,
+  };
   let summary: string;
   let usage: Usage | undefined;
   if (preparation.isSplitTurn && preparation.turnPrefixMessages.length > 0) {
-    let history = "No prior history.";
+    // Both halves share the one body cap.
+    const prefixCap = Math.max(
+      1,
+      Math.floor(bodyCap * 0.4) - estimateSummaryTokens(SPLIT_TURN_SEPARATOR),
+    );
+    const historyCap = Math.max(1, bodyCap - Math.floor(bodyCap * 0.4));
+    let historyText = "No prior history.";
     let historyUsage: Usage | undefined;
     if (preparation.messagesToSummarize.length > 0) {
       const result = await requestSummary(
-        preparation.messagesToSummarize,
-        model,
-        preparation.settings.reserveTokens,
-        {
-          ...(preparation.previousSummary ? { previousSummary: preparation.previousSummary } : {}),
-          ...(customInstructions ? { customInstructions } : {}),
-          ...(thinkingLevel ? { thinkingLevel } : {}),
-          ...(retry ? { retry } : {}),
-          ...(callbacks ? { callbacks } : {}),
-          ...(signal ? { signal } : {}),
-        },
-        models,
+        preparation.messagesToSummarize, model, budget, historyCap, history, models,
       );
       if (!result.ok) return result;
-      history = result.value.text;
+      historyText = result.value.text;
       historyUsage = result.value.usage;
     }
     const prefix = await requestSummary(
       preparation.turnPrefixMessages,
       model,
-      preparation.settings.reserveTokens,
-      {
-        prompt: TURN_PREFIX_PROMPT,
-        errorLabel: "Turn prefix summarization",
-        outputRatio: 0.5,
-        ...(thinkingLevel ? { thinkingLevel } : {}),
-        ...(retry ? { retry } : {}),
-        ...(callbacks ? { callbacks } : {}),
-        ...(signal ? { signal } : {}),
-      },
+      budget,
+      prefixCap,
+      { prompt: turnPrefixPrompt, errorLabel: "Turn prefix summarization", ...shared },
       models,
     );
     if (!prefix.ok) return prefix;
-    summary = `${history}\n\n---\n\n**Turn Context (split turn):**\n\n${prefix.value.text}`;
+    summary = `${historyText}${SPLIT_TURN_SEPARATOR}${prefix.value.text}`;
     usage = addSummaryUsage(historyUsage, prefix.value.usage);
   } else {
     const result = await requestSummary(
-      preparation.messagesToSummarize,
-      model,
-      preparation.settings.reserveTokens,
-      {
-        ...(preparation.previousSummary ? { previousSummary: preparation.previousSummary } : {}),
-        ...(customInstructions ? { customInstructions } : {}),
-        ...(thinkingLevel ? { thinkingLevel } : {}),
-        ...(retry ? { retry } : {}),
-        ...(callbacks ? { callbacks } : {}),
-        ...(signal ? { signal } : {}),
-      },
-      models,
+      preparation.messagesToSummarize, model, budget, bodyCap, history, models,
     );
     if (!result.ok) return result;
     summary = result.value.text;
     usage = result.value.usage;
   }
-  const { readFiles, modifiedFiles } = compactFileOperations(preparation.fileOps);
-  summary += formatFileOperations(readFiles, modifiedFiles);
   return {
     ok: true,
     value: {
-      summary,
+      summary: summary + appendix,
       tokensBefore: preparation.tokensBefore,
       ...(usage ? { usage } : {}),
       retainedTail: preparation.retainedTail,
-      details: { readFiles, modifiedFiles },
+      details: appendix ? { ...lists, fileAppendixOffset: summary.length } : lists,
     },
   };
 }

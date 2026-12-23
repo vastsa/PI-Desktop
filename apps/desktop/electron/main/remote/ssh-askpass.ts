@@ -10,10 +10,8 @@
  *
  * Two properties matter, and both are structural rather than conventional:
  *
- * - The secret is not an argument and not an environment variable. It lives in
- *   a `0600` file inside a `0700` directory, and the helper reads it by path, so
- *   a process listing (`ps`) never shows it and neither does a crash dump of
- *   the argv.
+ * - The secret is not an argument and not an environment variable. The POSIX
+ *   helper reads a private file; the Windows helper uses a named pipe.
  * - The material is created lazily, only when an `ssh` child is about to
  *   authenticate, and deleted again as soon as that child is done with it —
  *   for a forward, that is the moment the port is up. Nothing keeps the file
@@ -27,6 +25,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ErrorCodes } from "@pi-desktop/shared";
+import { createWindowsAskpass } from "./ssh-windows-askpass.js";
 
 /** Environment variable naming the file the helper reads the secret from. */
 export const ASKPASS_SECRET_ENV = "PI_SSH_ASKPASS_SECRET";
@@ -76,11 +75,9 @@ export function assertSshPassword(value: unknown, field = "password"): string {
   return value;
 }
 
-/** On-disk credential material handed to one `ssh` child at a time. */
 export type SshAskpassMaterial = {
   /** Variables to merge over `process.env` for the `ssh` spawn. */
   env: NodeJS.ProcessEnv;
-  /** Delete the secret and the helper. Idempotent. */
   dispose(): Promise<void>;
 };
 
@@ -91,15 +88,6 @@ export type SshAskpassOptions = {
   platform?: NodeJS.Platform;
 };
 
-/**
- * Write the secret and the helper to a throwaway directory.
- *
- * Windows is refused rather than half-supported: its OpenSSH build cannot
- * execute a shell-script askpass helper, and shipping a helper executable is a
- * project of its own. The caller surfaces this as a bootstrap failure naming
- * the remedy (use a key or the agent), which is better than an authentication
- * error the user cannot act on.
- */
 export async function createSshAskpass(
   secret: unknown,
   options: SshAskpassOptions = {},
@@ -107,11 +95,7 @@ export async function createSshAskpass(
   const password = assertSshPassword(secret);
   const platform = options.platform ?? process.platform;
   if (platform === "win32") {
-    throw fail(
-      "password authentication is not supported by OpenSSH on Windows; use an SSH key or agent",
-      ErrorCodes.HOST_BOOTSTRAP_FAILED,
-      { platform },
-    );
+    return createWindowsAskpass(password);
   }
 
   // `mkdtemp` already creates the directory `0700`; the explicit chmod

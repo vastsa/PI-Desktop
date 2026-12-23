@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "example.code-review",
+  "name": "Code Review",
+  "version": "0.1.0",
+  "description": "Insert a review prompt from a slash completion or a visible reply with fenced code.",
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "renderer": "renderer.mjs",
+  "rendererActions": ["composer.insertText"],
+  "permissions": ["renderer.extension"],
+  "engines": { "piDesktop": ">=0.25.0-beta.4" },
+  "contributes": {
+    "commands": [{ "id": "example.code-review.help", "title": "How to review code" }],
+    "uiSlots": [{ "id": "help", "slot": "composerControl", "position": "right", "title": "Review help", "command": "example.code-review.help" }],
+    "rendererActivation": [{ "slot": "composerTrigger", "key": "/" }]
+  }
+}

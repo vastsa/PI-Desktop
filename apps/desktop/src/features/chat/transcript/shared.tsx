@@ -12,6 +12,7 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import {
+  fileLineLabel,
   formatCompactTokenCount,
   isCertificateVerificationError,
 } from "@pi-desktop/shared";
@@ -26,6 +27,7 @@ import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-dat
 import { useTranscriptImageEntry } from "./transcript-image-gallery";
 import { useVerifiedChatText } from "../../../hooks/use-verified-chat-text";
 import { isHtmlFilePath } from "../../../lib/chat-links";
+import { chatNodeKind, chatNodeMonogram, localFileLabel, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { SourcePositionProps } from "../../../lib/markdown-source";
 import type { ToolAction } from "../../../lib/tool-display";
 import {
@@ -172,6 +174,7 @@ export function MessageMeta({
   const throughput = calculateTokenRate(
     responseOutputTokens ?? usage?.outputTokens ?? 0,
     responseDurationMs,
+    responseOutputEstimated ? undefined : usage,
   );
   // Completed turns with usage replace the legacy estimated-throughput chip
   // with the full turn capsule; only usage-less turns keep the estimate.
@@ -428,27 +431,30 @@ export function ToolActionIcon({ action }: { action: ToolAction }) {
 /** Actions whose path/url argument makes sense to preview in the panel. */
 export const PREVIEWABLE_ACTIONS = new Set<ToolAction>(["read", "write", "edit", "fetch"]);
 
-export function fileChipIcon(name: string, kind?: "image" | "file") {
-  if (kind === "image" || /\.(avif|bmp|gif|heic|jpe?g|png|tiff?|webp)$/i.test(name)) {
-    return IconImage;
+/** The glyph a file family falls back to when it has no extension monogram. */
+function fileChipGlyph(kind: ChatNodeKind) {
+  switch (kind) {
+    case "image":
+      return IconImage;
+    case "code":
+      return IconCode;
+    case "archive":
+      return IconArchive;
+    case "sheet":
+      return IconSheet;
+    case "audio":
+      return IconAudio;
+    case "video":
+      return IconVideo;
+    default:
+      return IconFileText;
   }
-  if (
-    /\.(cjs|css|go|html?|java|js|json|jsx|kt|mjs|php|py|rb|rs|sh|sql|svelte|swift|toml|ts|tsx|vue|ya?ml)$/i.test(
-      name,
-    )
-  ) {
-    return IconCode;
-  }
-  if (/\.(7z|bz2|gz|jar|rar|tar|zip)$/i.test(name)) return IconArchive;
-  if (/\.(csv|ods|xls|xlsx)$/i.test(name)) return IconSheet;
-  if (/\.(flac|m4a|mp3|ogg|wav)$/i.test(name)) return IconAudio;
-  if (/\.(avi|mkv|m4v|mov|mp4|webm)$/i.test(name)) return IconVideo;
-  return IconFileText;
 }
 
 /** Compact leaf-name chip matching the composer file node (D320). */
 export function FileRefChip({
   name,
+  attachment,
   path,
   kind,
   mimeType,
@@ -458,6 +464,7 @@ export function FileRefChip({
   ...position
 }: {
   name: string;
+  attachment?: MessageAttachment;
   path: string;
   kind?: "image" | "file";
   mimeType?: string;
@@ -471,7 +478,12 @@ export function FileRefChip({
   column?: number;
 } & SourcePositionProps) {
   const { t } = useTranslation();
-  const Icon = fileChipIcon(name, kind);
+  const family = chatNodeKind({ kind, name, mimeType });
+  const label = attachment?.localReference && attachment.size !== undefined
+    ? localFileLabel(name, attachment.size) : name;
+  const suffix = attachment?.lineRange ? fileLineLabel(name, attachment.lineRange).slice(name.length) : "";
+  const monogram = chatNodeMonogram(family, name);
+  const Icon = fileChipGlyph(family);
   const { fileMenu, openFileMenu, closeFileMenu } = useChatFileMenu();
   const html = isHtmlFilePath(path) || isHtmlFilePath(name);
   return (
@@ -480,15 +492,20 @@ export function FileRefChip({
         type="button"
         className="composer-chip chat-file-chip"
         {...position}
+        data-kind={family}
         title={`${html ? t("chat.previewUrl") : t("chat.openFile")} — ${path}`}
-        aria-label={`${name} — ${path}`}
+        aria-label={`${label}${suffix} — ${path}`}
         onClick={() => onOpen(path, undefined, mimeType, { line, column })}
         onContextMenu={(event) => openFileMenu(event, { path })}
       >
-        <span className="composer-chip-icon" aria-hidden>
-          <Icon size={13} />
+        <span
+          className="composer-chip-icon"
+          data-mono={monogram ?? undefined}
+          aria-hidden
+        >
+          {monogram ? null : <Icon size={13} />}
         </span>
-        <span className="composer-chip-name">{name}</span>
+        <span className="composer-chip-name">{label}{suffix && <span className="composer-chip-extra">{suffix}</span>}</span>
       </button>
       <ContextMenu state={fileMenu} onClose={closeFileMenu} />
     </>
@@ -530,6 +547,7 @@ function SessionChip({ sessionId, fallbackName, ...position }: {
       className="composer-chip chat-file-chip"
       {...position}
       data-action="open-session-reference"
+      data-kind="session"
       data-session-id={sessionId}
       title={t("chat.sessionReferenceOpen", { title: name })}
       aria-label={label}

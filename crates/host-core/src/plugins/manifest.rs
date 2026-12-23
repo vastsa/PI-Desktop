@@ -44,6 +44,25 @@ pub struct PluginManifest {
     pub enabled_by_default: Option<bool>,
 }
 
+impl PluginManifest {
+    pub(super) fn provides_session_context(&self) -> bool {
+        self.contributes
+            .as_ref()
+            .is_some_and(|value| value["sessionContext"] == true)
+    }
+
+    pub(super) fn context_strategy_ids(&self) -> Vec<String> {
+        self.contributes
+            .as_ref()
+            .and_then(|value| value["contextStrategies"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["apiVersion"].as_u64() == Some(1))
+            .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
+            .collect()
+    }
+}
+
 impl PluginManager {
     pub(crate) fn read_manifest(path: &Path) -> Result<PluginManifest> {
         let manifest_path = path.join("manifest.json");

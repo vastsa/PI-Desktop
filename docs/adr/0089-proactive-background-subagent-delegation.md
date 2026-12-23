@@ -1,7 +1,11 @@
 # ADR 0089: Proactive Background Subagent Delegation
 
-- Status: Accepted for implementation (resumable delegations amended by
-  ADR 0279)
+- Status: Superseded in part by
+  [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md)
+  (within-turn subagent lifetime, `TaskWait`, and shared Bash wait controls
+  replaced; proactive prompt guidance, builtin `explorer`/`fixer`, permission
+  scope, and concurrency cap 10 remain in effect; resumable delegations amended
+  by ADR 0279)
 - Date: 2026-08-16
 - Related: D201, D202, ADR 0062, ADR 0063, ADR 0048, ADR 0100, ADR 0279,
   E2E-142

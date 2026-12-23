@@ -64,7 +64,7 @@ the page underneath keeps its state.
   and a subject that belongs to none of them is a missing destination rather
   than an extra card on an unrelated page:
   1. **Appearance / 外观** — Lucide `Palette` (theme, language, type, chrome)
-  2. **Conversation / 对话** — Lucide `MessageSquare` (transcript presentation and composer input)
+  2. **Conversation / 对话** — Lucide `MessageSquare` (transcript presentation, context management and composer input)
   3. **Shortcuts / 快捷键** — Lucide `Keyboard` (keyboard shortcuts)
   4. **Voice / 语音** — Lucide `Mic` (Live Voice enablement and provider bindings)
   5. **Behavior / 行为** — Lucide `SlidersHorizontal` (session defaults, execution, computer use)
@@ -115,6 +115,13 @@ the page underneath keeps its state.
   settings-search hits are available in every build, and both the row and page
   title carry `settings.configSync.experimental`. Developer mode does not gate
   it; sync behavior itself is unchanged.
+- **Skills** lists remote project documents in a read-only section under the
+  selected project name and remote directory. Loading and retry are independent
+  of the local global list. An unsupported Host prompts an upgrade, not an
+  empty directory. No project file editing, importing, moving, deleting,
+  enable switch or local reveal is offered for this section; a listed remote
+  document is always active.
+
 - **Remote Hosts / 远程主机** is an Experimental destination in all builds,
   independent of developer mode. The rail, page and search hits remain available.
   The row and title carry `settings.remoteHosts.experimental`. After pairing,
@@ -145,7 +152,7 @@ the page underneath keeps its state.
 ### Appearance
 
 How the product looks and the chrome around a conversation, in four cards:
-**Interface**, **Sidebar**, **Radial context menu**, **Startup**. Nothing here
+**Interface**, **Sidebar**, **Sidebar modules**, **Startup**. Nothing here
 changes what the agent does, and the machine-level cards this page used to
 carry — network, storage, power, close behavior — belong to **System** since
 D684.
@@ -168,25 +175,46 @@ D684.
     and English name for search and sort. Selection updates `settings.language`.
     Adding a locale is a catalog plus a registry row; the picker does not
     hard-code the option list.
-  - **Font**: a searchable picker row (trigger shows the current family rendered
-    in that face) offering the System default and installed system families
-    enumerated by Electron main; the app ships no fonts of its own (ADR 0298),
-    so there is no bundled group and no license badge, and a stack saved while
-    a removed family existed still appears under Saved; selection
-    persists as `AppSettings.fontFamily` and applies to the global UI stack
-    (`--font-sans`) without a reload; System default clears the override;
-    every stack ends in the system-only CJK fallback tier (`PingFang SC`,
-    `Hiragino Sans GB`, `Microsoft YaHei`, `sans-serif`);
-    long system lists are windowed so only the visible slice is in the DOM
-    (bounded font loading) and opening the picker never blocks input
-  - **Font size**: Starbucks-style cup presets (Tall / Grande / Venti /
-    Trenta) plus a
-    percentage slider (80%–150%). Cup labels stay on one line. Selection persists as
-    `AppSettings.fontScale` (`1` = product ramp; absent means 1). The
-    renderer sets `--font-scale` on the root so every `--text-*` step and
-    shared Lucide icon scales in proportion without a reload. Window Zoom
-    In/Out/Reset stays independent. The UI never asks for a px value
-    (D343 / ADR 0180)
+  - **Font**: three searchable picker rows — **Font** (interface),
+    **Reply font** (AI replies and prompt bubbles), and **Code font** (code
+    blocks, paths, diffs, terminal). Each trigger shows the current family
+    rendered in that face and offers the System default plus the installed
+    system families enumerated by Electron main; the app ships no fonts of its
+    own (ADR 0298), so there is no bundled group and no license badge, and a
+    stack saved while a removed family existed still appears under Saved.
+    Selection persists as `AppSettings.fontFamily`, `replyFontFamily`, or
+    `codeFontFamily` and overrides `--font-sans`, `--font-reply`, or
+    `--font-mono` without a reload; System default clears the override. Each
+    picker reaches only its own surface: an interface font never restyles the
+    transcript, and a reply font never moves a button. Interface and reply
+    stacks end in the system-only CJK fallback tier (`PingFang SC`,
+    `Hiragino Sans GB`, `Microsoft YaHei`, `sans-serif`); the code stack ends in
+    the platform monospace tier so a missing glyph stays narrow. Long system
+    lists are windowed so only the visible slice is in the DOM (bounded font
+    loading) and opening the picker never blocks input
+  - **Font size**: two rows sharing one control — **Interface text size** and
+    **Reply text size** — each with Starbucks-style cup presets (Tall / Grande
+    / Venti / Trenta) plus a percentage slider (80%–150%). Cup labels stay on
+    one line. Interface selection persists as `AppSettings.fontScale` (`1` =
+    product ramp; absent means 1) and the renderer sets `--font-scale` on the
+    root so every interface `--text-*` step and shared Lucide icon scales in
+    proportion without a reload. Reply selection persists as
+    `AppSettings.fontScaleReply` (`--font-scale-reply`) and reaches only the
+    reply surface — assistant prose, the prompt bubble, and the code inside
+    them; absent means 1 (Grande), so the interface slider never resizes the
+    transcript. Every write from this build records `typographyAxesVersion` (2)
+    and an explicit reply scale; portable config sync carries
+    `replyFontFamily`, `fontScaleReply`, and the marker with the interface
+    typography fields. Only a document without the marker that stored just
+    `fontScale` (or the retired px field) predates the split: it reads with
+    its reply scale pinned to that value once, keeping the transcript size it
+    already showed, so a restored backup or partial Host write from this build
+    is never mistaken for legacy data. The reply scope re-declares the
+    `--text-*` ramp in `styles/tokens.css`, because a custom property
+    substitutes its `var()` references on the element that declares it, so
+    rebinding `--font-scale` on a descendant would not re-resolve the ramp.
+    Window Zoom In/Out/Reset stays independent. The UI never asks for a px
+    value (D343 / ADR 0180)
   - **Translucent window** (macOS only): one switch for the native window
     surface (ADR 0332). On — and absent — keeps the shipped `sidebar` vibrancy
     material behind a transparent backing; off paints the opaque surface that
@@ -201,17 +229,12 @@ D684.
   - native select triggers and their opened option lists use the active theme's
     readable foreground/background pairing on macOS, Windows, and Linux; the
     shared native-select contract applies to every app surface
-- **Sidebar** card: one master switch for project running activity
-  (`AppSettings.sidebarRunningIndicators`) plus independently gated
-  **Count badge** and **Activity rail** switches
-  (`sidebarRunningBadge`, `sidebarRunningRail`). When unset, the master and
-  Count badge resolve on while Activity rail resolves off; explicit saved
-  values remain authoritative. The two gated switches render as indented
-  sub-rows of the master, so the dependency is visible without a sentence
-  explaining it. They are disabled while the master switch is off and keep
-  their stored value, so re-enabling the master restores the previous choice
-  instead of resetting it. The affordances themselves are described in
-  [01-ui-ia.md §3.2](01-ui-ia.md#32-sidebar-project-groups).
+- **Sidebar** card: **Show running activity on projects** (`sidebarRunningIndicators`)
+  gates the nested **Count badge** (`sidebarRunningBadge`). Both default on.
+  Disabling the master preserves the badge choice; disabling only the badge
+  substitutes compact counts on local and remote project headers. Session time
+  remains independent. Recent sessions has no page-size setting; its height and
+  fold are dragged and toggled in the sidebar and remembered per device.
 - **Sidebar modules** card: one switch per hideable sidebar module, in sidebar
   order — **New task**, **Scheduled**, **Plugin marketplace**, **Pinned
   sessions**, **Sessions** (nested: **Sort button**, **New session button**),
@@ -219,21 +242,10 @@ D684.
   and **Version**. Stored as `AppSettings.sidebarModules`, a map from module id
   to boolean; an absent object or key means shown, so existing installs keep
   the released layout without migration. Nested switches are disabled while
-  their section is off and keep their stored value. **Scheduled** is disabled
-  while scheduled tasks are turned off. **Settings** has no switch: it is the
+  their section is off and keep their stored value. **Scheduled** controls only
+  the sidebar entry and the page result in global search, not execution. **Settings** has no switch: it is the
   visible way back. Both Electron Main and the renderer reject a non-object
   value or a non-boolean entry; unknown keys are dropped on read.
-- **Radial context menu** card: one switch (**Enable on the transcript
-  background**) and four direction pickers (**Up**, **Right**, **Down**,
-  **Left**). The switch is off when `AppSettings.radialMenu.enabled` is absent
-  or false, which keeps the vertical background menu. Each picker stores one
-  `RadialMenuAction`: copy conversation, select conversation text, copy the
-  last answer, scroll to top, jump to latest, open the built-in browser, toggle
-  the work panel, open the project folder, or **Leave empty**. The work panel
-  direction follows the panel's state: it reads **Open work panel** while
-  collapsed and **Close work panel** while open. Pickers are disabled while the
-  switch is off and keep their stored directions for when it is turned back on.
-  Settings search indexes the card and its rows.
 - **Startup** card — **Startup animation** (D679 / ADR 0338): one switch, plus
   an **End early when ready** sub-switch gated by it. The animation itself is a
   file, not a value, so the row's other job is making the folder findable: its
@@ -381,16 +393,15 @@ application-window behavior rather than agent behavior.
 
 ### Conversation (`chat` tab)
 
-How a transcript is presented and how the composer takes input. Two cards:
-**Display** then **Input & links**. Nothing on this page changes what the model
-does or what it is allowed to do, and the Display card's caption says so once
-so no row repeats it.
+Three cards: **Display**, **Context management**, then **Input & links**.
+Display preferences affect presentation only. Context management changes the
+model's input, not its permissions.
 
 - **Display** card, in rendered order: the **Show thinking** toggle with its
   **Auto-fold finished thinking** sub-row, the **Transcript display** segmented
-  control with its **Auto-fold finished groups** sub-row, **Context usage
+  control, **Context usage
   display** (remaining or used), **Open the session context card by default**
-  (on; manual open/close does not change the preference), **Smooth streaming**, **Inline
+  (on; manual open/close does not change the preference), **Inline
   visualizations**, and **Subagent style**. Context usage display controls whether
   the composer toolbar context ring and its popover lead with the remaining or
   the used capacity figure; the default is remaining.
@@ -401,6 +412,14 @@ so no row repeats it.
   settings. Neither style adds a bar above the composer. Both preserve lifecycle
   rows and the delegate's Work panel record; clicking a single row opens that
   record, and its Stop action is available while the delegate is stoppable.
+- **Context management** has one searchable global **Compression strategy**
+  picker. It lists pi-desktop compression (default), Codex-style compression
+  and available trusted plugin strategies with their owner names. A missing
+  saved choice remains visible as unavailable; it is never reset on refresh.
+  There is no session or project override and protection cannot be disabled.
+  Manual `/compact` remains available from the command palette for an idle
+  session; the transcript shows where each compaction happened and the context
+  usage inspector shows whether a checkpoint is installed.
 - **Input & links** card: the **Enter-to-send** control, the large text paste
   threshold, and the **Link open destination**. The threshold controls when a
   text-only paste becomes a temporary session-scratch file; it defaults to 600
@@ -443,14 +462,13 @@ so no row repeats it.
   back with the parent. Settings search indexes both the row and its description.
 - **Transcript display** is a segmented control in Display immediately after the
   **Show thinking** pair. It persists the optional `transcriptDisplayMode` field as
-  `flat`, `command-first`, or `fully-folded`, with the labels **Flat**,
-  **Commands first**, and **Fully folded**; an absent or unknown value resolves
-  to **Fully folded**, the layout released in v0.20.0. **Flat** renders one
-  outer process disclosure with no nested activity groups. **Commands first**
+  `command-first` or `fully-folded`, labelled **Commands first** and
+  **Fully folded**. Absent, legacy `flat` and unknown values resolve to
+  **Fully folded**. **Commands first**
   keeps activity groups but lifts `Bash`/run rows into standalone rows, and a
   normal assistant progress message or a command ends a group. **Fully folded**
   keeps commands inside their groups and lets only ordinary progress text split
-  them. All three render exactly one process disclosure, change presentation
+  them. Both render exactly one process disclosure, change presentation
   only, and are read at render time, so switching repaints the transcript
   immediately. The deprecated `keepCommandsExpanded` boolean is no longer
   exposed and is not read for rendering. Settings search indexes the row.
@@ -458,45 +476,51 @@ so no row repeats it.
   standard 240px field-column cap. Labels stay on one line; when space is
   insufficient, the control moves below the title and whole options wrap
   within the available pane width without horizontal overflow.
-- **Auto-fold finished groups** is an indented sub-row directly under
-  **Transcript display**, and appears only for **Commands first** and **Fully
-  folded**; **Flat** renders no activity groups, so the row is hidden there and
-  has no effect. It persists the optional `autoCollapseSettledGroups` boolean,
-  absent and `true` both meaning fold: a group closes as soon as it is no
-  longer current and has no live work. The current group and groups still
-  running a tool, search, or delegation stay open by default. Turning it off
-  leaves every group open by default - there is no size tier. Hiding the sub-row
-  by switching to **Flat** never writes a value, so the choice survives.
-  Settings search indexes both the row and its description.
+- Untouched activity groups fold as soon as they are no longer current and
+  have no running tool, search or delegation. Manual choices and reading
+  protection still apply. Streaming text is released progressively except
+  under the system reduced-motion preference.
 
 ### Agent behavior (`behavior` tab)
 
-What a new conversation starts with, and what the agent may do while it runs.
-Card order is **Session defaults → Execution → Computer use**.
+Conversation defaults and lifecycle, and what the agent may do while it runs.
+Card order is **Session defaults → Sessions → Execution → Computer use**.
 
 - **Session defaults** card: the host-backed default operating mode (Agent /
-  Plan / Goal), the global permission mode (ask / accept-edits / auto) that
+  PTC / Plan / Goal), the global permission mode (ask / accept-edits / auto) that
   governs how autonomously the agent acts, and the command shell selection.
   These are one card because they are the same decision asked three ways: what
   a run begins with. The permission control is a menu select on the shared
   anchored-menu surface rather than a platform-drawn `<select>` popup, so every
   Settings picker opens the same way. The closed trigger sizes to the current
   label, capped by the settings control column.
-- **Execution** card: the background-job continuation switch, the
-  **Codemode scripts** switch, the infinite provider retry switch and the
-  app-wide **Scheduled tasks** switch. The Codemode switch persists as optional
-  `AppSettings.codemodeEnabled`, off when absent; it offers the Agent-mode
-  `codemode` tool and states that every nested call still uses the permission
-  mode and approvals (ADR codemode-sandbox-boundary). The retry switch is off by default and explains
+- **Sessions** card: **Auto-archive after** offers Off (the default), 7, 14,
+  or 30 days. Settings search indexes the card, row and description. Invalid
+  or absent `AppSettings.sessionAutoArchiveDays` reads as Off; selecting Off
+  writes `null` to clear the previous value through the host's merge write.
+  Turning it off or increasing the interval never restores existing archives.
+  The renderer scans on successful startup and on a fresh session list after
+  a deadline change; other list refreshes scan at most once per ten minutes.
+  No background job runs while the app is closed.
+  - Archive only nonempty conversations with valid activity strictly earlier
+    than `now - days × 24 hours`. Use host `updatedAt`, not the title or the
+    time the user opened the session. Skip scheduled runs, archived, pinned,
+    active, opening or running sessions, pending approvals, questions and
+    queued prompts. Protect both live state and the incoming running snapshot.
+  - Persist the usual renderer-local archive flag and internal origin together.
+    **Show archived**, restore and typed search behave as for manual archives;
+    no origin badge is shown. Restoring an automatic archive protects it until
+    its activity advances beyond the restored timestamp or the user archives
+    it manually. This exemption survives reloads and renames.
+- **Execution** card: the foreground cache warming, background-job
+  continuation and infinite provider retry switches. Select
+  PTC as a mode instead of toggling Codemode. The optional legacy boolean
+  `AppSettings.codemodeEnabled` remains valid for Agent and Agent-level user
+  modes and stages; never opt the user into PTC. Only a strict `true` shows **Disable Agent scripts** with
+  an explanation. It saves only `codemodeEnabled: false` and disappears;
+  there is no enable switch. The retry switch is off by default and explains
   that network/transient provider failures keep retrying until success; Stop
   still cancels the turn and the setting may continue API usage while enabled.
-  The scheduled-tasks switch persists as optional
-  `AppSettings.scheduledTasksEnabled`, on when absent or true. Off hides the
-  footer clock and global-search page entry, leaves the route if already open,
-  withholds scheduled Agent tools, and blocks new manual/automatic runs and task
-  edits at the Host. Existing task enable states, schedules, and history remain
-  unchanged; active runs can finish. Re-enabling restores access and resumes
-  normal due-time admission without replaying missed occurrences.
 - **Computer use** card: last on the page. It omits card/row explanatory copy
   and the static scope note; controls, platform and permission status, errors,
   and the missing-model hint remain unchanged.
@@ -511,14 +535,7 @@ Card order is **Session defaults → Execution → Computer use**.
   the default, fallback, and no-effective-shell cases. A Bash turn verifies its
   pinned ID/dialect before execution. The row renders the same menu select as
   the permission mode beside it and the Appearance pickers.
-- Context management has **no card and no controls** (D200 / ADR 0061, kept by
-  D203 / ADR 0064). Automatic protection is always on and its budgets and
-  retention limits are derived from the active model's window, so there is
-  nothing a user could tune from here — the reference implementation does not
-  expose these values either. Settings search indexes no compaction keys.
-  Manual `/compact` remains available from the command palette for an idle
-  session; the transcript shows where each compaction happened and the context
-  usage inspector shows whether a checkpoint is installed.
+
 Speech bindings (`AppSettings.speech`) are **not a Settings surface** (ADR
 0291). The host keeps the speech capability and the `speech/*` IPC for plugins
 and for bindings that are already stored, but nothing here picks a
@@ -768,12 +785,15 @@ a usage tab.
     keys are written to the host secret store; subscription/OAuth logins are
     not imported. Re-importing an equivalent provider is skipped.
 
-The permission-mode selector remains available in the composer while the
-session is in Agent, Plan, or Goal. In Plan and Goal it controls Bash
-confirmation only: Ask and Accept edits prompt, while Auto may run a mutating
-Bash command without confirmation. The Session defaults card must describe that
-both contract modes are intent boundaries, not strict read-only security
-profiles.
+The Composer offers the effective permission choice in Agent, PTC and Plan.
+PTC checks each script call separately. In Plan, Ask and Accept edits prompt
+for Bash, while Auto may run a mutating command without confirmation. Session
+defaults must not describe Plan as a read-only security profile.
+
+Goal shows a disabled Auto chip, not a permission menu. Sending starts a
+staged run, not a proposal. The Host applies the stage policy and the
+session's effective permission; the chip does not grant Auto. Only Plan
+accepts new proposals. Stored Goal approvals are legacy records.
 
 ### Jev classifier
 
@@ -1019,8 +1039,9 @@ system while preserving their different data ownership:
 - Add project opens the Create project dialog. The user supplies a display name
   and can select multiple local folders in one native picker; the first folder
   is the primary root of one logical project, and the remaining folders are
-  retained as roots of that same project rather than separate project tabs.
-  Chats, project instructions, and project memory are shared by the group.
+  retained as additional roots of that project. A shared root contributes to
+  search and counts in every project that registers it. Its primary owner shows
+  its chats and supplies their project instructions and memory.
 - The destination is one workbench (D267), revised by D455 into a one-column
   list with an in-row inspector, and revised again into an inset grouped index
   in the iOS sense: the selected row is the header of its own card, so the
@@ -1152,7 +1173,7 @@ system while preserving their different data ownership:
    load, enable, disable, and uninstall
 6. Appearance shows the host-backed Interface card; Conversation shows Display
    and Input & links; Behavior shows Session defaults — including the
-   permission mode and the Command shell row — then Execution and Computer use;
+   permission mode and the Command shell row — then Sessions, Execution and Computer use;
    the Shortcuts destination shows the Keyboard shortcuts card; Info shows the
    Developer card. Plugin-contributed destinations, when present, appear after
    every core group under Extensions. Each destination is a renderer-composited
@@ -1199,10 +1220,10 @@ system while preserving their different data ownership:
 17. Developer tools remain unavailable by default; enabling developer mode
     unlocks the localized Settings action and platform shortcuts, persists
     across restart, and disabling it closes an open console
-18. Context management exposes no settings at all; protection is always on and
-    its budgets scale with the active model's context window, so no persisted
-    value can leave a small-window model uncompactable or the guard disabled
-19. The default operating-mode selector contains Agent, Plan, and Goal; legacy
+18. Context management changes only `AppSettings.contextStrategy`. Both native
+    policies work without plugins. An unavailable selection blocks the request;
+    changing the global selection takes effect on the next runtime acquisition.
+19. The default operating-mode selector contains Agent, PTC, Plan, and Goal; legacy
     Chat values migrate to Plan and do not reappear as a selectable option
 20. Command shell selection persists a platform-valid catalog ID, exposes
     status only when it adds information (default, unavailable, fallback, or no

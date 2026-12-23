@@ -56,11 +56,8 @@ export function ContextCostKpis({
     refreshKey,
     ...(loadSessionCost ? { load: loadSessionCost } : {}),
   });
-  const turn = usageCostText(
-    usageCostView(summarizeUsageCost(turnProviderCosts(turnUsage), subscriptions)),
-    t,
-    i18n.language,
-  );
+  const turnView = usageCostView(summarizeUsageCost(turnProviderCosts(turnUsage), subscriptions));
+  const turn = turnView.kind === "unknown" ? undefined : usageCostText(turnView, t, i18n.language);
   const total = sessionCostValue(session, subscriptions, t, i18n.language);
   if (!turn && !total) return null;
   return (
@@ -78,7 +75,7 @@ function sessionCostValue(
   locale: string,
 ): UsageCostText | string | undefined {
   if (!state) return undefined;
-  if (state.status === "loading") return "…";
+  if (state.status === "loading") return t("common.loading");
   if (state.status === "error") {
     return { text: t("chat.usageCostUnknown"), help: t("chat.usageCostSessionError") };
   }

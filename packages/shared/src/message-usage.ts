@@ -81,20 +81,31 @@ function sumCosts(values: MessageUsage[]): Pick<MessageUsage, "cost" | "costStat
 export function addUsage(total: MessageUsage | undefined, next: MessageUsage | undefined): MessageUsage | undefined {
   if (!next) return total;
   if (!total) return next;
-  const left = atomicRecords(total);
-  const right = atomicRecords(next);
-  const legacy = [unattributed(total, left), unattributed(next, right)].filter(
-    (value): value is MessageUsage => value !== undefined,
-  );
+  return aggregateUsage([total, next]);
+}
+
+export function aggregateUsage(rows: readonly MessageUsage[]): MessageUsage | undefined {
+  if (rows.length <= 1) return rows[0];
+  const legacy: MessageUsage[] = [];
   const operations = new Map<string, UsageOperation>();
-  for (const record of [...left, ...right]) {
-    const previous = operations.get(record.operationId);
-    // A late partial snapshot must not replace an already-complete report.
-    if (!previous || record.totalTokens > previous.totalTokens ||
-      (record.totalTokens === previous.totalTokens && (
-        !hasKnownCost(previous) ||
-        (hasKnownCost(record) && record.costStatus === "reported")
-      ))) operations.set(record.operationId, record);
+  for (const row of rows) {
+    const records = atomicRecords(row);
+    const remaining = unattributed(row, records);
+    if (remaining) legacy.push(remaining);
+    for (const record of records) {
+      const previous = operations.get(record.operationId);
+      if (!previous) {
+        operations.set(record.operationId, record);
+        continue;
+      }
+      const replace = record.totalTokens > previous.totalTokens ||
+        (record.totalTokens === previous.totalTokens && (
+          !hasKnownCost(previous) || (hasKnownCost(record) && record.costStatus === "reported")
+        ));
+      const preferred = replace ? record : previous;
+      const modelCall = preferred.modelCall ?? previous.modelCall ?? record.modelCall;
+      operations.set(record.operationId, modelCall && !preferred.modelCall ? { ...preferred, modelCall } : preferred);
+    }
   }
   const values = [...legacy, ...operations.values()];
   const counts = sumCounts(values);

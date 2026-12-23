@@ -242,6 +242,8 @@ impl ModeRun {
 #[serde(rename_all = "camelCase")]
 pub struct SessionParams {
     pub session_id: String,
+    #[serde(default)]
+    pub include_ptc_snapshot: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -250,6 +252,9 @@ pub struct StartParams {
     pub session_id: String,
     pub input: String,
     pub turn_id: String,
+    /// Bind the new run to the session's existing Goal instead of replacing it.
+    #[serde(default)]
+    pub bind_existing_goal: bool,
 }
 
 #[derive(Debug, Deserialize)]

@@ -14,38 +14,52 @@
   }
 }
 
-/*
-  Composer controls share one row, but the model chip is the first surface to
-  give up descriptive text as the chat column gets narrower. Keep the action
-  buttons at their normal hit target and let the combined model/reasoning
-  trigger carry the full selection in its menu and accessible name.
-*/
-.composer-left,
-.composer-right {
-  min-width: 0;
-}
+@container composer-stack (max-width: 560px) or (max-width: 36em) {
+  .mode-chip {
+    padding-inline: 4px !important;
+  }
 
-.composer-left,
-.composer-right,
-.composer-model-thinking {
-  flex: 0 1 auto;
-}
+  .composer-mode-chip {
+    width: calc(20px + 64px * var(--font-scale, 1));
+  }
 
-.composer-right {
-  justify-content: flex-end;
-}
+  .composer-model-thinking {
+    width: 6em;
+  }
 
-.composer-model-thinking {
-  min-width: 0;
-}
-
-@container composer-stack (max-width: 560px) {
-  .composer-model-thinking-level {
+  .composer-model-thinking-chip .composer-model-thinking-level,
+  .composer-right .context-inspector-ring-value {
     display: none;
+  }
+
+  .composer-right .context-inspector-trigger {
+    gap: 0;
+    padding-inline: 3px;
   }
 
   .composer-model-thinking-model {
     max-width: 136px;
+  }
+
+  .composer-expert-chip {
+    gap: 0;
+    padding: 0 5px;
+  }
+
+  .composer-expert-chip-name {
+    display: none;
+  }
+
+  .composer-expert-chip-remove {
+    margin-left: 0;
+  }
+
+  .composer-expert-chip.is-removable:hover .composer-expert-chip-remove,
+  .composer-expert-chip.is-removable:focus-within .composer-expert-chip-remove {
+    width: 16px;
+    margin-left: 3px;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 
@@ -55,7 +69,12 @@
   }
 }
 
-@container composer-stack (max-width: 450px) {
+@container composer-stack (max-width: 450px) or (max-width: 28em) {
+  .composer-model-thinking {
+    flex: 0 0 32px;
+    width: 32px;
+  }
+
   .composer-right .composer-model-thinking-chip {
     width: 32px;
     max-width: 32px;
@@ -70,20 +89,15 @@
     display: inline-flex;
   }
 
+  .composer-model-thinking-chip:has(.composer-model-thinking-fast) svg {
+    max-width: 16px;
+    max-height: 16px;
+  }
+
   .composer-model-thinking-model,
   .composer-model-thinking-chevron {
     display: none;
   }
-
-  .composer-right .context-inspector-trigger {
-    gap: 0;
-    padding-inline: 3px;
-  }
-
-  .composer-right .context-inspector-ring-value {
-    display: none;
-  }
-
 }
 
 @media (prefers-reduced-motion: reduce) {

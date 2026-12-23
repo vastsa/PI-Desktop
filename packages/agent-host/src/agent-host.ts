@@ -1,30 +1,10 @@
 import type {
-  AgentEvent,
-  AgentEventEnvelope,
-  AgentPromptAttachment,
-  AgentStatus,
-  AskToolRequest,
-  PlanningStateEvent,
-  RacpApprovalRequest,
-  RacpApprovalResponse,
-  RacpApprovalResult,
-  RacpCursor,
-  RacpInputRequest,
-  RacpInputResponse,
-  RacpItemSummary,
-  RacpItemType,
-  RacpLimits,
-  RacpOperation,
-  RacpPermissionMode,
-  RacpPolicy,
-  RacpRequestContext,
-  RacpRole,
-  RacpSession,
-  RacpSessionSnapshot,
-  RacpTurn,
-  RacpTurnAdmission,
-  UiMessage,
-  VoiceOrigin,
+  AgentEvent, AgentEventEnvelope, AgentPromptAttachment, AgentStatus, AskToolRequest,
+  PlanningStateEvent, RacpApprovalRequest, RacpApprovalResponse, RacpApprovalResult,
+  RacpCursor, RacpInputRequest, RacpInputResponse, RacpItemSummary, RacpItemType,
+  RacpLimits, RacpOperation, RacpPermissionMode, RacpPolicy, RacpRequestContext,
+  RacpRole, RacpSession, RacpSessionSnapshot, RacpTurn, RacpTurnAdmission,
+  UiMessage, VoiceOrigin,
 } from "@pi-desktop/shared";
 import {
   RACP_DEFAULT_LIMITS,
@@ -62,7 +42,6 @@ import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
 import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
-
 export type AgentHostOptions = {
   runtime: RuntimePort;
   sessions: SessionPort;
@@ -78,6 +57,8 @@ export type AgentHostOptions = {
   allowRemoteSessionGrants?: boolean;
   /** Bound on the transcript page in a snapshot. */
   snapshotItems?: number;
+  /** Optional Desktop outbox lookup, used to hold pending appends during restore. */
+  hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   /** Called after any change to a session's queue, with the new entries. */
   onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
 };
@@ -88,10 +69,24 @@ export type QueueEntryView = {
   content: string;
   sessionMessageId?: string;
   userMessageId?: string;
+  deliveryUncertain?: boolean;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   /** Set only for promoted entries; entries are already in delivery order. */
   priority?: number;
+};
+
+type TranscriptMessageReservation = {
+  messageId: string;
+  release: () => void;
+  retainForTurn: (turnId: string) => void;
+};
+
+type TranscriptMessageReservationRecord = {
+  owner: "admission" | "runtime";
+  turnId?: string;
+  started: boolean;
+  release: () => void;
 };
 
 export type StartTurnParams = {
@@ -120,7 +115,7 @@ export type StartTurnResult = { accepted: true; turn: RacpTurn; cursor: RacpCurs
 
 export type AgentWorkSnapshot = {
   sessionId: string;
-  mode: "agent" | "plan" | "goal";
+  mode: RacpSession["mode"];
   state: "idle" | "running" | "waiting-permission" | "waiting-input" | "finalizing";
   activeTurnId?: string;
   activeTurnStatus?: RacpTurn["status"];
@@ -153,6 +148,7 @@ type IdempotencyEntry = {
 
 const MAX_IDEMPOTENCY_ENTRIES = 2000;
 const MAX_TURNS_PER_SESSION = 200;
+const USER_MESSAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The headless Agent Host module (rollout R1, D374/D375). It owns session
@@ -175,10 +171,14 @@ export class AgentHost {
   private readonly localApprovalLifetimeMs: number;
   private readonly allowRemoteSessionGrants: boolean;
   private readonly snapshotItems: number;
+  private readonly hasPendingTranscriptMessage?: AgentHostOptions["hasPendingTranscriptMessage"];
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
   private readonly states = new Map<string, SessionState>();
+  private readonly pendingQueueAttachments = new Set<string>();
   private readonly turnIndex = new Map<string, string>();
   private readonly runtimeAliases = new Map<string, string>();
+  private readonly transcriptMessageReservations = new Map<string, TranscriptMessageReservationRecord>();
+  private startPromise: Promise<void> | undefined;
   /** The dequeued turn whose runtime prompt acknowledgement is still pending. */
   private readonly startingQueuedTurns = new Map<string, TurnRecord>();
   private readonly idempotency = new Map<string, IdempotencyEntry>();
@@ -197,6 +197,7 @@ export class AgentHost {
     this.localApprovalLifetimeMs = options.localApprovalLifetimeMs ?? 120_000;
     this.allowRemoteSessionGrants = options.allowRemoteSessionGrants ?? false;
     this.snapshotItems = options.snapshotItems ?? 50;
+    this.hasPendingTranscriptMessage = options.hasPendingTranscriptMessage;
     this.onQueueChange = options.onQueueChange;
     this.hub = new EventHub({ clock: this.clock, ids: this.ids, limits: this.limits });
     this.queue = new TurnQueue(options.queueStore ?? new MemoryQueueStore(), this.limits.maxQueuedTurnsPerSession);
@@ -204,13 +205,22 @@ export class AgentHost {
   }
 
   /** Restore persisted queue records; every restored session starts held. */
-  async start(): Promise<void> {
-    await this.queue.restore();
-    this.hub.startExpiring();
+  start(): Promise<void> {
+    if (!this.startPromise) {
+      this.startPromise = this.queue.restore().then(() => {
+        this.hub.startExpiring();
+      }).catch((error: unknown) => {
+        this.startPromise = undefined;
+        throw error;
+      });
+    }
+    return this.startPromise;
   }
 
   dispose(): void {
     this.hub.dispose();
+    this.transcriptMessageReservations.clear();
+    this.pendingQueueAttachments.clear();
   }
 
   /**
@@ -219,6 +229,7 @@ export class AgentHost {
    */
   forgetSession(sessionId: string): void {
     this.hub.forget(sessionId);
+    this.pendingQueueAttachments.delete(sessionId);
     const state = this.states.get(sessionId);
     if (!state) return;
     this.states.delete(sessionId);
@@ -256,6 +267,9 @@ export class AgentHost {
         state.activeTurnId = turn.id;
         state.status = "running";
         this.emit(state, mapping.kind, { event }, { ...meta2, turnId: turn.id });
+        if (!envelope.parentToolCallId && !envelope.nestedParentToolCallId) {
+          void this.retryPromotedDelivery(state);
+        }
         return;
       }
       case "agent_end":
@@ -285,7 +299,18 @@ export class AgentHost {
         });
         return;
       }
-      case "message_start":
+      case "message_start": {
+        const item = this.itemFromEvent(event, envelope, turnId, "streaming", mapping.itemType!);
+        state.activeItems.set(item.id, item);
+        if (event.message.role === "user") {
+          this.observeTranscriptMessageStart(state.id, event.message.id);
+        }
+        this.emit(state, mapping.kind, { itemType: mapping.itemType, itemId: item.id, event }, meta2);
+        if (event.message.role === "user" && event.message.steering) {
+          this.reservePromotedDelivery(state, event.message.id, turnId);
+        }
+        return;
+      }
       case "tool_start":
       case "compaction_start": {
         const item = this.itemFromEvent(event, envelope, turnId, "streaming", mapping.itemType!);
@@ -307,6 +332,13 @@ export class AgentHost {
         return;
       }
       case "user_message_persisted": {
+        if (
+          event.message.role === "user" &&
+          event.message.steering &&
+          event.optimisticMessageId === event.message.id
+        ) {
+          void this.acknowledgePromotedDelivery(state, event.optimisticMessageId, turnId);
+        }
         const optimistic = state.activeItems.get(event.optimisticMessageId);
         if (!optimistic || optimistic.turnId !== turnId ||
             (optimistic.content as UiMessage)?.role !== "user" || event.message.role !== "user") return;
@@ -320,6 +352,16 @@ export class AgentHost {
         const item = this.itemFromEvent(event, envelope, turnId, "completed", mapping.itemType!);
         state.activeItems.delete(item.id);
         this.emit(state, mapping.kind, { itemType: mapping.itemType, itemId: item.id, event }, meta2);
+        if (event.type === "message_end" && event.message.role === "user" && event.message.steering) {
+          this.finishPromotedDelivery(state, event.message.id, turnId);
+        }
+        if (
+          !envelope.parentToolCallId &&
+          !envelope.nestedParentToolCallId &&
+          (event.type === "message_end" || event.type === "tool_end")
+        ) {
+          void this.retryPromotedDelivery(state);
+        }
         // A manual compaction occupies the runtime without a turn; let the
         // queue run once it ends.
         if (event.type === "compaction_end") void this.drain(state.id);
@@ -330,10 +372,8 @@ export class AgentHost {
         if (turn) turn.status = "waiting_approval";
         state.status = "waiting_permission";
         const approval = this.approvals.fromToolPermission(event.request, {
-          turnId: turn?.id ?? turnId ?? "",
-          revision: state.revision + 1,
-          lifetimeMs: this.approvalLifetime(state),
-          allowSession: this.allowRemoteSessionGrants,
+          turnId: turn?.id ?? turnId ?? "", revision: state.revision + 1,
+          lifetimeMs: this.approvalLifetime(state), allowSession: this.allowRemoteSessionGrants,
         });
         this.emit(state, "approval.requested", approval, meta2);
         return;
@@ -344,6 +384,16 @@ export class AgentHost {
         const request = this.inputFromAsktool(event.request, state, turn?.id ?? turnId ?? "", envelope);
         state.pendingInputs.set(request.id, { request, original: event.request });
         this.emit(state, "input.requested", request, meta2);
+        return;
+      }
+      case "expert_confirmation_request": {
+        // Session Experts are local-only in v1; never leak raw Expert confirmation
+        // payloads onto RACP `input.requested` (which strictly uses `RacpInputRequestSchema`).
+        return;
+      }
+      case "expert_confirmation_resolved":
+      case "session_task_changed": {
+        this.emit(state, "session.changed", { event }, meta2);
         return;
       }
       case "planning_state": {
@@ -366,6 +416,7 @@ export class AgentHost {
         return;
       }
       case "usage":
+      case "subagent_usage":
       case "turn_start":
       case "turn_end":
         this.emit(state, "turn.activity", { event }, meta2);
@@ -412,16 +463,22 @@ export class AgentHost {
   async attach(principal: Principal, params: AttachParams): Promise<AttachResult> {
     this.requireRole(principal, "session/attach");
     const summary = await this.requireSession(params.sessionId);
+    await this.start();
     const state = this.state(summary.id);
     state.permissionMode = summary.permissionMode;
     await this.syncPendingApprovals(state);
     const role = params.role ?? highestRole(principal.roles);
-    if (!principal.roles.includes(role) && !principal.roles.includes("owner")) {
+    // Viewer is the least-privileged attach: any authenticated principal may
+    // request it, and it never resumes a restored queue.
+    if (role !== "viewer" && !principal.roles.includes(role) && !principal.roles.includes("owner")) {
       throw racpError("FORBIDDEN", `principal does not hold the ${role} role`);
     }
     if (role === "controller" || role === "owner") {
-      this.queue.resume(state.id);
-      void this.drain(state.id);
+      this.pendingQueueAttachments.add(state.id);
+      if (!(await this.resumeQueueAfterAttach(state))) {
+        throw racpError("AGENT_UNAVAILABLE", "promoted transcript append is still pending", { retriable: true });
+      }
+      this.pendingQueueAttachments.delete(state.id);
     }
     const decision = this.hub.stream(state.id).replay(params.after);
     const replayComplete = decision.status !== "resync";
@@ -433,6 +490,172 @@ export class AgentHost {
     };
     if (params.includeSnapshot !== false) result.snapshot = await this.snapshot(state.id, summary);
     return result;
+  }
+
+  async retryPendingQueueAttachment(sessionId: string): Promise<void> {
+    if (!this.pendingQueueAttachments.has(sessionId)) return;
+    const state = this.states.get(sessionId);
+    if (!state) return;
+    if (await this.resumeQueueAfterAttach(state)) this.pendingQueueAttachments.delete(sessionId);
+  }
+
+  private async resumeQueueAfterAttach(state: SessionState): Promise<boolean> {
+    if (!(await this.reconcilePromotedDeliveries(state))) return false;
+    if (this.hasUncertainPromotedDelivery(state.id)) this.queue.hold(state.id);
+    else {
+      this.queue.resume(state.id);
+      void this.drain(state.id);
+    }
+    return true;
+  }
+
+  /** Reconcile remaining promoted rows before releasing a queue after removal
+   * or acknowledgement; a pending append must keep the session held. */
+  private async resumeQueueAfterResolution(state: SessionState): Promise<void> {
+    if (!(await this.resumeQueueAfterAttach(state))) {
+      this.pendingQueueAttachments.add(state.id);
+      return;
+    }
+    this.pendingQueueAttachments.delete(state.id);
+    if (!this.hasUncertainPromotedDelivery(state.id)) {
+      void this.retryPromotedDelivery(state);
+    }
+  }
+
+  reserveTranscriptMessageId(
+    sessionId: string,
+    messageId: string,
+    turnId?: string,
+    options?: { steeringDelivery?: boolean; reuseAdmission?: boolean },
+  ): (() => void) | undefined {
+    return this.claimTranscriptMessageId(sessionId, messageId, "runtime", turnId, options)?.release;
+  }
+
+  private claimTranscriptMessageId(
+    sessionId: string,
+    messageId: string,
+    owner: "admission" | "runtime",
+    turnId?: string,
+    options?: { steeringDelivery?: boolean; reuseAdmission?: boolean },
+  ): TranscriptMessageReservation | undefined {
+    const state = this.states.get(sessionId);
+    const key = JSON.stringify([sessionId, messageId]);
+    if (
+      state?.activeItems.has(messageId) ||
+      this.queue.list(sessionId).some((record) =>
+        record.userMessageId === messageId ||
+        (!options?.steeringDelivery && record.steeringMessageId === messageId)
+      )
+    ) return undefined;
+    const existing = this.transcriptMessageReservations.get(key);
+    if (existing) {
+      if (options?.reuseAdmission && existing.owner === "admission") {
+        // The immediate admission holds this reservation through its own
+        // runtime.prompt call; the prompt handler must not release it early.
+        return { messageId, release: () => {}, retainForTurn: () => {} };
+      }
+      return undefined;
+    }
+
+    const reservation: TranscriptMessageReservationRecord = {
+      owner,
+      started: false,
+      release: () => {},
+    };
+    if (turnId) reservation.turnId = state ? this.resolveTurnId(state, turnId) : turnId;
+    reservation.release = () => {
+      if (this.transcriptMessageReservations.get(key) === reservation) {
+        this.transcriptMessageReservations.delete(key);
+      }
+    };
+    this.transcriptMessageReservations.set(key, reservation);
+    return {
+      messageId,
+      release: reservation.release,
+      retainForTurn: (activeTurnId) => {
+        if (reservation.started) {
+          reservation.release();
+          return;
+        }
+        reservation.owner = "runtime";
+        reservation.turnId = state ? this.resolveTurnId(state, activeTurnId) : activeTurnId;
+      },
+    };
+  }
+
+  private observeTranscriptMessageStart(sessionId: string, messageId: string): void {
+    const key = JSON.stringify([sessionId, messageId]);
+    const reservation = this.transcriptMessageReservations.get(key);
+    if (!reservation) return;
+    if (reservation.owner === "admission") reservation.started = true;
+    else reservation.release();
+  }
+
+  private releaseAdmissionReservation(sessionId: string, messageId: string): void {
+    const reservation = this.transcriptMessageReservations.get(JSON.stringify([sessionId, messageId]));
+    if (reservation?.owner === "admission") reservation.release();
+  }
+
+  private async reconcilePromotedDeliveries(state: SessionState): Promise<boolean> {
+    const promoted = this.queue.list(state.id).filter((record) =>
+      record.priority !== undefined &&
+      record.steerAttempted !== false &&
+      !record.startGoal &&
+      !record.sessionMessageId,
+    );
+    if (!promoted.length) return true;
+
+    const persistedIds = new Set<string>();
+    let queueChanged = false;
+    for (const record of promoted) {
+      // New steering deliveries reconcile by their server-minted transcript
+      // message id; pre-v41 rows remain uncertain below.
+      const messageId = record.steeringMessageId ?? (
+        record.steerAttempted === undefined &&
+        record.userMessageId && USER_MESSAGE_ID_PATTERN.test(record.userMessageId)
+          ? record.userMessageId
+          : record.id
+      );
+      const turn = state.turns.get(record.id);
+      if (
+        await this.hasPendingTranscriptMessage?.(state.id, messageId) &&
+        !turn?.deliveryPending &&
+        !turn?.deliveredIntoTurnId
+      ) {
+        return false;
+      }
+      const persisted = await this.sessions.containsMessage(state.id, messageId);
+      // Pre-v41 rows lack a server-minted identity. A client id that now exists
+      // in the transcript cannot prove it belongs to this steering attempt, so
+      // keep those rows for manual confirmation instead of auto-removing them.
+      const legacy = record.steerAttempted === undefined;
+      if (persisted && !legacy) persistedIds.add(record.id);
+      if ((!persisted || legacy) && !turn?.priorityPrincipal && !record.deliveryUncertain) {
+        record.deliveryUncertain = true;
+        queueChanged = true;
+      }
+    }
+    if (queueChanged) this.notifyQueue(state.id);
+
+    for (const record of promoted) {
+      if (!persistedIds.has(record.id)) continue;
+      await this.withAdmission(state.id, async () => {
+        if (!this.queue.find(record.id)) return;
+        this.ensureTurn(state, record.id);
+        this.markDeliveredIntoAnotherTurn(state, record.id, record.id);
+        await this.removeDeliveredInput(state, record.id);
+      });
+    }
+    return true;
+  }
+
+  private async requirePromotedDeliveriesReconciled(state: SessionState): Promise<void> {
+    if (await this.reconcilePromotedDeliveries(state)) return;
+    throw racpError("AGENT_UNAVAILABLE", "promoted transcript append is still pending", { retriable: true });
+  }
+
+  private hasUncertainPromotedDelivery(sessionId: string): boolean {
+    return this.queue.list(sessionId).some((record) => record.deliveryUncertain);
   }
 
   subscribe(principal: Principal, params: SubscribeParams, sink: SubscriptionSink): SubscribeResult {
@@ -466,20 +689,39 @@ export class AgentHost {
 
   async startTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
-    return this.withAdmission(params.sessionId, () => this.startTurnAdmitted(principal, params));
+    await this.start();
+    const requestedMessageId = params.input.userMessageId;
+    const reservation = requestedMessageId && USER_MESSAGE_ID_PATTERN.test(requestedMessageId)
+      ? this.claimTranscriptMessageId(params.sessionId, requestedMessageId, "admission")
+      : undefined;
+    try {
+      return await this.withAdmission(params.sessionId, () =>
+        this.startTurnAdmitted(principal, params, false, undefined, reservation));
+    } finally {
+      if (reservation) this.releaseAdmissionReservation(params.sessionId, reservation.messageId);
+    }
   }
 
   /** Append to the shared Host queue even when no turn is currently running. */
   async enqueueTurn(principal: Principal, params: StartTurnParams, onAccepted?: () => Promise<void>): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
-    const result = await this.withAdmission(params.sessionId, () =>
-      this.startTurnAdmitted(principal, params, true, onAccepted));
-    await this.drain(params.sessionId);
-    return {
-      ...result,
-      turn: this.getTurn(result.turn.id),
-      cursor: this.hub.stream(params.sessionId).cursor(),
-    };
+    await this.start();
+    const requestedMessageId = params.input.userMessageId;
+    const reservation = requestedMessageId && USER_MESSAGE_ID_PATTERN.test(requestedMessageId)
+      ? this.claimTranscriptMessageId(params.sessionId, requestedMessageId, "admission")
+      : undefined;
+    try {
+      const result = await this.withAdmission(params.sessionId, () =>
+        this.startTurnAdmitted(principal, params, true, onAccepted, reservation));
+      await this.drain(params.sessionId);
+      return {
+        ...result,
+        turn: this.getTurn(result.turn.id),
+        cursor: this.hub.stream(params.sessionId).cursor(),
+      };
+    } finally {
+      if (reservation) this.releaseAdmissionReservation(params.sessionId, reservation.messageId);
+    }
   }
 
   private async startTurnAdmitted(
@@ -487,6 +729,7 @@ export class AgentHost {
     params: StartTurnParams,
     forceQueue = false,
     onQueued?: () => Promise<void>,
+    messageIdReservation?: TranscriptMessageReservation,
   ): Promise<StartTurnResult> {
     const summary = await this.requireSession(params.sessionId);
     if (
@@ -532,23 +775,42 @@ export class AgentHost {
       if (admission === "reject_if_busy") {
         throw racpError("AGENT_BUSY", "the session already has an active turn");
       }
+      const requestedMessageId = messageIdReservation?.messageId;
+      const rawMessageId = params.input.userMessageId?.length ? params.input.userMessageId : undefined;
+      const messageIdInUse = requestedMessageId !== undefined && (
+        this.queue.list(state.id).some((entry) => entry.userMessageId === requestedMessageId) ||
+        await this.sessions.containsMessage(state.id, requestedMessageId) ||
+        await this.hasPendingTranscriptMessage?.(state.id, requestedMessageId)
+      );
+      const recordId = this.ids.next("turn");
+      let queuedMessageId = requestedMessageId ??
+        (rawMessageId && !USER_MESSAGE_ID_PATTERN.test(rawMessageId) ? rawMessageId : undefined);
+      if (messageIdInUse) {
+        // Voice queue metadata requires a nonempty user_message_id. Give it
+        // the queue identity so a reused transcript id cannot trap the push.
+        queuedMessageId = params.input.voiceOrigin ? recordId : undefined;
+      }
       const record: QueuedTurnRecord = {
-        id: this.ids.next("turn"),
+        id: recordId,
         sessionId: state.id,
         principalSubject: principal.subject,
         content: params.input.text,
         startGoal: params.input.startGoal === true,
         ...(params.input.sessionMessageId ? { sessionMessageId: params.input.sessionMessageId } : {}),
-        ...(params.input.userMessageId ? { userMessageId: params.input.userMessageId } : {}),
+        ...(queuedMessageId ? { userMessageId: queuedMessageId } : {}),
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
         ...(params.input.attachments ? { attachments: params.input.attachments } : {}),
         effectivePermissionMode,
         ...(permissionCeiling ? { permissionCeiling } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
         inputHash,
+        steerAttempted: false,
         createdAt: this.clock.now(),
       };
       const position = await this.queue.push(record);
+      if (messageIdReservation) {
+        this.releaseAdmissionReservation(state.id, messageIdReservation.messageId);
+      }
       turn = this.ensureTurn(state, record.id);
       turn.status = "queued";
       turn.admission = "queue";
@@ -562,6 +824,18 @@ export class AgentHost {
       // Only a newly durable entry triggers acceptance side effects, never a retry.
       await onQueued?.();
     } else {
+      let userMessageId = messageIdReservation?.messageId;
+      if (userMessageId && (
+        await this.sessions.containsMessage(state.id, userMessageId) ||
+        await this.hasPendingTranscriptMessage?.(state.id, userMessageId)
+      )) {
+        messageIdReservation?.release();
+        userMessageId = undefined;
+      }
+      if (!messageIdReservation && params.input.userMessageId?.length &&
+          !USER_MESSAGE_ID_PATTERN.test(params.input.userMessageId)) {
+        userMessageId = params.input.userMessageId;
+      }
       const started = await this.runtime.prompt({
         ...(modeOrigin ? { [TRUSTED_MODE_ORIGIN]: modeOrigin } : {}),
         ...(backgroundContinuation ? { [TRUSTED_BACKGROUND_CONTINUATION]: backgroundContinuation } : {}),
@@ -569,7 +843,7 @@ export class AgentHost {
         content: params.input.text,
         ...(params.input.startGoal === undefined ? {} : { startGoal: params.input.startGoal }),
         ...(params.input.sessionMessageId ? { sessionMessageId: params.input.sessionMessageId } : {}),
-        ...(params.input.userMessageId ? { userMessageId: params.input.userMessageId } : {}),
+        ...(userMessageId ? { userMessageId } : {}),
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
         ...(params.input.attachments ? { attachments: params.input.attachments } : {}),
         effectivePermissionMode,
@@ -586,6 +860,7 @@ export class AgentHost {
       turn.principalSubject = principal.subject;
       state.activeTurnId = turn.id;
       state.status = "running";
+      if (userMessageId) messageIdReservation?.retainForTurn(turn.id);
     }
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
@@ -622,7 +897,7 @@ export class AgentHost {
       remembered.voiceOrigin.operationId === voiceOrigin.operationId;
     const queued = this.queue.list(sessionId).find((record) =>
       record.idempotencyKey === idempotencyKey &&
-      record.userMessageId === userMessageId &&
+      (record.userMessageId === userMessageId || record.userMessageId === record.id) &&
       record.voiceOrigin?.callId === voiceOrigin.callId &&
       record.voiceOrigin.operationId === voiceOrigin.operationId,
     );
@@ -697,7 +972,10 @@ export class AgentHost {
   async cancelTurn(principal: Principal, turnId: string): Promise<RacpTurn> {
     this.requireRole(principal, "turn/cancel");
     const state = this.stateForTurn(turnId);
-    return this.withAdmission(state.id, async () => {
+    const hadUncertainDelivery = this.hasUncertainPromotedDelivery(state.id);
+    const record = this.queue.find(turnId);
+    if (!record?.deliveryUncertain) await this.requirePromotedDeliveriesReconciled(state);
+    const canceled = await this.withAdmission(state.id, async () => {
       const turn = state.turns.get(turnId)!;
       if (turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
         if (turn.status === "canceled" && !turn.deliveryPending && !turn.deliveredIntoTurnId) return this.toRacpTurn(state, turn);
@@ -705,6 +983,8 @@ export class AgentHost {
       }
       return this.cancelQueued(state, turn);
     });
+    if (hadUncertainDelivery) await this.resumeQueueAfterResolution(state);
+    return canceled;
   }
 
   /** Remove a collaboration delivery from both the live and durable queue. */
@@ -733,7 +1013,8 @@ export class AgentHost {
   async prioritizeTurn(principal: Principal, turnId: string): Promise<RacpTurn> {
     this.requireRole(principal, "turn/prioritize");
     const state = this.stateForTurn(turnId);
-    const runtimeTurnId = await this.withAdmission(state.id, async () => {
+    await this.requirePromotedDeliveriesReconciled(state);
+    await this.withAdmission(state.id, async () => {
       const turn = state.turns.get(turnId)!;
       if (turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
         throw racpError("CONFLICT", "only a queued turn can be prioritized");
@@ -741,13 +1022,101 @@ export class AgentHost {
       if (!(await this.queue.promote(state.id, turn.id))) {
         throw racpError("CONFLICT", "the turn is already prioritized");
       }
+      turn.priorityPrincipal = { subject: principal.subject, pairedDevice: principal.pairedDevice };
       this.afterQueueMove(state, turn.id);
-      return this.activeRuntimeTurnId(state.id);
     });
     // Runtime delivery stays outside admission so slow steering cannot block
     // cancellation or admission of other inputs.
-    if (runtimeTurnId) await this.deliverPromotedBlock(state, runtimeTurnId, principal);
+    await this.retryPromotedDelivery(state);
     return this.toRacpTurn(state, this.ensureTurn(state, turnId));
+  }
+
+  /** A Send now may race the first runtime event or be refused at a turn boundary. */
+  private retryPromotedDelivery(state: SessionState): Promise<void> | undefined {
+    const runtimeTurnId = this.activeRuntimeTurnId(state.id);
+    const head = this.queue.peek(state.id);
+    if (head?.deliveryUncertain) return;
+    const principal = head && state.turns.get(head.id)?.priorityPrincipal;
+    if (!runtimeTurnId || head?.priority === undefined || !principal) return;
+    return this.deliverPromotedBlock(state, runtimeTurnId, principal);
+  }
+
+  private reservePromotedDelivery(state: SessionState, deliveryId: string, turnId?: string): void {
+    const record = this.findPromotedDelivery(state.id, deliveryId);
+    if (!record) return;
+    const turn = this.ensureTurn(state, record.id);
+    if (turn.deliveredIntoTurnId || turn.deliveryTurnId !== turnId) return;
+    turn.deliveryPending = true;
+    turn.deliveryObserved = true;
+    turn.deliveryTurnId = turnId;
+  }
+
+  private finishPromotedDelivery(state: SessionState, deliveryId: string, turnId?: string): void {
+    const record = this.findPromotedDelivery(state.id, deliveryId);
+    if (!record) return;
+    const turn = this.ensureTurn(state, record.id);
+    if (!turn.deliveryObserved || turn.deliveredIntoTurnId) return;
+    turn.deliveryFinished = true;
+    turn.deliveryTurnId = turnId;
+  }
+
+  async failPromotedDeliveryPersistence(sessionId: string, deliveryId: string): Promise<void> {
+    const state = this.states.get(sessionId);
+    if (!state) return;
+    const uncertain = await this.withAdmission(sessionId, async () => {
+      // A concurrent reconciliation or removal may have settled this row while
+      // the callback waited for admission; never hold a detached queue entry.
+      const record = this.findPromotedDelivery(sessionId, deliveryId);
+      if (!record) return false;
+      const turn = this.ensureTurn(state, record.id);
+      if (!turn.deliveryObserved || turn.deliveredIntoTurnId) return false;
+      record.deliveryUncertain = true;
+      turn.deliveryPending = false;
+      turn.deliveryObserved = false;
+      turn.deliveryFinished = false;
+      turn.deliveryTurnId = undefined;
+      this.queue.hold(sessionId);
+      return true;
+    });
+    if (uncertain) this.notifyQueue(sessionId);
+  }
+
+  private async acknowledgePromotedDelivery(
+    state: SessionState,
+    deliveryId: string,
+    turnId?: string,
+  ): Promise<void> {
+    const record = this.findPromotedDelivery(state.id, deliveryId);
+    if (!record) return;
+    const removed = await this.withAdmission(state.id, async () => {
+      const turn = this.ensureTurn(state, record.id);
+      if (turn.deliveredIntoTurnId) {
+        return this.removeDeliveredInput(state, record.id);
+      }
+      if (record.deliveryUncertain) {
+        this.markDeliveredIntoAnotherTurn(state, record.id, turn.deliveryTurnId ?? turnId ?? "");
+        return this.removeDeliveredInput(state, record.id);
+      }
+      if (!turn.deliveryPending && !turn.deliveryObserved) return undefined;
+      if (!turn.deliveryFinished) return undefined;
+      this.markDeliveredIntoAnotherTurn(
+        state,
+        record.id,
+        turn.deliveryTurnId ?? turnId ?? "",
+      );
+      return this.removeDeliveredInput(state, record.id);
+    });
+    if (removed !== undefined) await this.resumeQueueAfterResolution(state);
+  }
+
+  private findPromotedDelivery(sessionId: string, messageId: string): QueuedTurnRecord | undefined {
+    return this.queue.list(sessionId).find((record) => {
+      if (record.priority === undefined) return false;
+      if (record.steeringMessageId !== undefined) return record.steeringMessageId === messageId;
+      // Marked rows without a minted steering id reconcile by queue id.
+      // Pre-v41 rows stay uncertain and require explicit removal.
+      return record.steerAttempted === true && record.id === messageId;
+    });
   }
 
   /** The runtime id of a live turn, optionally limited to its admitting principal. */
@@ -769,6 +1138,7 @@ export class AgentHost {
   ): Promise<{ moved: boolean }> {
     this.requireRole(principal, "turn/prioritize");
     const state = this.stateForTurn(turnId);
+    await this.requirePromotedDeliveriesReconciled(state);
     return this.withAdmission(state.id, async () => {
       const turn = state.turns.get(turnId)!;
       if (turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
@@ -786,8 +1156,10 @@ export class AgentHost {
     const turn = state.turns.get(turnId);
     if (turn) this.emit(state, "turn.queued", { turn: this.toRacpTurn(state, turn) }, { turnId });
     this.notifyQueue(state.id);
-    this.queue.resume(state.id);
-    void this.drain(state.id);
+    if (!this.hasUncertainPromotedDelivery(state.id)) {
+      this.queue.resume(state.id);
+      void this.drain(state.id);
+    }
   }
 
   async respondApproval(principal: Principal, response: RacpApprovalResponse): Promise<RacpApprovalResult> {
@@ -901,6 +1273,7 @@ export class AgentHost {
       content: record.content,
       ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
       ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
+      ...(record.deliveryUncertain ? { deliveryUncertain: true } : {}),
       ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
       ...(record.attachments ? { attachments: record.attachments } : {}),
       ...(record.priority !== undefined ? { priority: record.priority } : {}),
@@ -965,6 +1338,34 @@ export class AgentHost {
       meta: { turnId?: string; parentToolCallId?: string; nestedParentToolCallId?: string; agentName?: string };
     },
   ): void {
+    let queueChanged = false;
+    if (turn) {
+      for (const record of this.queue.list(state.id)) {
+        const delivery = state.turns.get(record.id);
+        if (
+          record.priority !== undefined &&
+          delivery?.deliveryObserved &&
+          !delivery.deliveryFinished &&
+          delivery.deliveryTurnId === turn.id
+        ) {
+          record.deliveryUncertain = true;
+          delivery.deliveryPending = false;
+          delivery.deliveryObserved = false;
+          delivery.deliveryTurnId = undefined;
+          this.queue.hold(state.id);
+          queueChanged = true;
+        }
+      }
+    }
+    const endedTurnId = turn?.id ?? outcome.meta.turnId;
+    if (endedTurnId) {
+      for (const reservation of this.transcriptMessageReservations.values()) {
+        if (
+          reservation.owner === "runtime" &&
+          (reservation.turnId === endedTurnId || reservation.turnId === turn?.runtimeTurnId)
+        ) reservation.release();
+      }
+    }
     if (turn) {
       turn.status = outcome.status;
       turn.endedAt = outcome.endedAt;
@@ -984,6 +1385,7 @@ export class AgentHost {
     }
     this.emit(state, outcome.kind, outcome.payload, outcome.meta);
     this.emitSessionChanged(state);
+    if (queueChanged) this.notifyQueue(state.id);
     void this.drain(state.id);
   }
 
@@ -1039,7 +1441,9 @@ export class AgentHost {
           // The rest of the promoted block joins this turn as user input, so the
           // messages stay adjacent instead of waiting for their own turns
           // (ADR 0265). A runtime without steering keeps the previous behavior.
-          void this.deliverPromotedBlock(state, started.turnId);
+          if (turn.priorityPrincipal) {
+            void this.deliverPromotedBlock(state, started.turnId, turn.priorityPrincipal);
+          }
           return;
         } catch (error) {
           turn.status = "failed";
@@ -1084,7 +1488,11 @@ export class AgentHost {
    * Runtime refusals are retried within a bounded budget; undelivered input
    * remains queued for its own turn at the next boundary.
    */
-  private async deliverPromotedBlock(state: SessionState, runtimeTurnId: string, principal?: Principal): Promise<void> {
+  private async deliverPromotedBlock(
+    state: SessionState,
+    runtimeTurnId: string,
+    principal: Pick<Principal, "subject" | "pairedDevice">,
+  ): Promise<void> {
     const steer = this.runtime.steer?.bind(this.runtime);
     if (!steer) return;
     for (let attempt = 0; attempt < PROMOTED_DELIVERY_ATTEMPTS; attempt += 1) {
@@ -1093,13 +1501,15 @@ export class AgentHost {
         // Receipt ledger inputs are immutable until their atomic Host claim;
         // never steer a preview into a turn that may still own a previous value.
         if (!record || record.priority === undefined || record.startGoal || record.sessionMessageId) return undefined;
+        // Only rows promoted with a server-minted transcript identity can steer;
+        // pre-v41 rows restore uncertain and need explicit removal.
+        if (!record.steeringMessageId) return undefined;
         if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
         const active = state.turns.get(state.activeTurnId!);
         const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;
         // Immediate delivery accepts only the paired caller's own input.
-        if (principal && (!principal.pairedDevice || record.principalSubject !== principal.subject)) return undefined;
-        // Desktop turns require a caller because they have no module admission ceiling.
-        if (externalDesktopTurn && !principal) return undefined;
+        if (!principal.pairedDevice || record.principalSubject !== principal.subject) return undefined;
+        if (!externalDesktopTurn && active?.principalSubject !== principal.subject) return undefined;
         // Steering preserves grants: Desktop turns use the session mode;
         // module-admitted turns use their principal-specific ceiling.
         const activePermissionMode = externalDesktopTurn
@@ -1110,37 +1520,103 @@ export class AgentHost {
         if (active?.permissionCeiling !== record.permissionCeiling) return undefined;
         const turn = this.ensureTurn(state, record.id);
         if (turn.deliveryPending || turn.deliveredIntoTurnId) return undefined;
+        if (record.steerAttempted !== true) {
+          try {
+            await this.queue.markSteering(state.id, record.id, true);
+          } catch {
+            // Without a durable attempt marker a restart could not tell this
+            // steering delivery from a boundary row; leave it queued instead.
+            return undefined;
+          }
+        }
         turn.deliveryPending = true;
+        turn.deliveryObserved = false;
+        turn.deliveryFinished = false;
+        turn.deliveryTurnId = this.resolveTurnId(state, runtimeTurnId);
         return record;
       });
       if (!head) return;
       let accepted = false;
+      let refused = false;
+      let transportFailed = false;
       try {
-        ({ accepted } = await steer({
+        const result = await steer({
           sessionId: state.id,
           turnId: runtimeTurnId,
+          deliveryId: head.steeringMessageId!,
           content: head.content,
           ...(head.userMessageId ? { userMessageId: head.userMessageId } : {}),
           ...(head.voiceOrigin ? { voiceOrigin: head.voiceOrigin } : {}),
           ...(head.attachments ? { attachments: head.attachments } : {}),
           principal: { subject: head.principalSubject, roles: ["controller"] },
-        }));
-      } catch {
-        // The runtime adapter reports transport failures; leave refused input queued.
-        accepted = false;
+        });
+        accepted = result.accepted;
+        refused = !accepted;
+      } catch (error) {
+        const candidate = error as {
+          code?: unknown;
+          errorCode?: unknown;
+          data?: { errorCode?: unknown };
+        } | null;
+        const code = candidate?.data?.errorCode ?? candidate?.errorCode ?? candidate?.code;
+        if (code === "TURN_NOT_FOUND" || code === "AGENT_BUSY") {
+          // The runtime refused before accepting steering; keep the row for
+          // the next turn boundary instead of treating it as uncertain.
+          accepted = false;
+          refused = true;
+        } else {
+          // A lost response may still have reached the runtime. Keep the attempt
+          // marker and treat the outcome as uncertain instead of retrying or
+          // letting a boundary delivery send the same input again.
+          accepted = false;
+          transportFailed = true;
+        }
       }
-      const cleaned = await this.withAdmission(state.id, async () => {
+      let deliveryBecameUncertain = false;
+      const continueDelivery = await this.withAdmission(state.id, async () => {
         const turn = this.ensureTurn(state, head.id);
-        turn.deliveryPending = false;
-        if (!accepted) return true;
-        // Record acceptance before persistence: failed cleanup is never cancellation.
-        this.markDeliveredIntoAnotherTurn(state, head.id, runtimeTurnId);
-        return this.removeDeliveredInput(state, head.id);
+        if (turn.deliveredIntoTurnId) return true;
+        if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) {
+          turn.deliveryPending = false;
+          if (accepted || turn.deliveryObserved || transportFailed) {
+            head.deliveryUncertain = true;
+            this.queue.hold(state.id);
+            deliveryBecameUncertain = true;
+            return false;
+          }
+          if (refused) await this.clearSteeringAttempt(state, head.id);
+          turn.deliveryTurnId = undefined;
+          return true;
+        }
+        if (!accepted && !turn.deliveryObserved) {
+          turn.deliveryPending = false;
+          if (transportFailed) {
+            head.deliveryUncertain = true;
+            this.queue.hold(state.id);
+            deliveryBecameUncertain = true;
+            return false;
+          }
+          if (refused) await this.clearSteeringAttempt(state, head.id);
+          return true;
+        }
+        turn.deliveryPending = true;
+        turn.deliveryObserved = true;
+        turn.deliveryTurnId = state.activeTurnId ?? runtimeTurnId;
+        return accepted;
       });
-      // Completion may have tried to drain while this input was reserved.
+      if (deliveryBecameUncertain) this.notifyQueue(state.id);
       void this.drain(state.id);
-      if (!cleaned) return;
+      if (!continueDelivery || transportFailed) return;
       if (!accepted) await delay(PROMOTED_DELIVERY_RETRY_MS);
+    }
+  }
+
+  /** A refused steering attempt leaves the row an ordinary boundary delivery. */
+  private async clearSteeringAttempt(state: SessionState, id: string): Promise<void> {
+    try {
+      await this.queue.markSteering(state.id, id, false);
+    } catch {
+      // The persisted attempt stays set, so restart recovery remains cautious.
     }
   }
 
@@ -1180,6 +1656,10 @@ export class AgentHost {
     if (!turn || isTerminal(turn.status)) return;
     turn.deliveredIntoTurnId = runtimeTurnId;
     turn.status = "canceled";
+    turn.deliveryPending = false;
+    turn.deliveryObserved = false;
+    turn.deliveryFinished = false;
+    turn.deliveryTurnId = undefined;
     turn.queuePosition = undefined;
     turn.endedAt = new Date(this.clock.now()).toISOString();
     this.emit(state, "turn.canceled", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });

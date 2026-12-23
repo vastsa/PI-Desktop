@@ -80,12 +80,32 @@ pub(super) async fn handle(
         "modes.get" => {
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
-            return Ok(json!({ "run": run_value(run.as_ref()) }));
+            let mut result = json!({ "run": run_value(run.as_ref()) });
+            if p.include_ptc_snapshot {
+                if let Some(snapshot) =
+                    mode_runs::ptc_session_snapshot(&st.db, &p.session_id).map_err(error)?
+                {
+                    result["ptcSnapshot"] = snapshot;
+                }
+            }
+            return Ok(result);
         }
         "modes.start" | "modes.startGoal" => {
             let p: mode_runs::StartParams = parse(params.clone())?;
             let workspace = local_workspace(st, &p.session_id)?;
             let result = if method == "modes.startGoal" {
+                if !p.bind_existing_goal
+                    && !matches!(
+                        crate::task_slot::read_slot(st.db.conn(), &p.session_id).map_err(error)?,
+                        crate::session_experts::SessionTaskSlot::None
+                    )
+                {
+                    return Err(rpc_err(
+                        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+                        "Task slot is occupied",
+                        crate::task_slot::TASK_SLOT_OCCUPIED_CODE,
+                    ));
+                }
                 let value = params
                     .get("modeSnapshot")
                     .ok_or_else(|| error(crate::mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?;

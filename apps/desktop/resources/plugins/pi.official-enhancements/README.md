@@ -1,7 +1,8 @@
 # Official Enhancements
 
 One plugin for four enhancement capabilities, configured from its own settings
-window. Suggestions, prompt enhancement, and titles start on. **Memory starts
+window. Standalone installs start with suggestions, prompt enhancement and titles
+on. The bundled Desktop copy starts with only titles on. **Memory starts
 off**, with AI writes separately off; the window is the configuration surface.
 
 | Capability | Where it shows | Switch |
@@ -9,7 +10,7 @@ off**, with AI writes separately off; the window is the configuration surface.
 | Next-message suggestion | The message you are likely to send next, shown in the composer placeholder after a turn ends; <kbd>Tab</kbd> accepts it | `predictionsEnabled` |
 | Prompt enhancement | The **Enhance prompt** action on the composer | `promptEnhancementEnabled` |
 | Session titles | The session's title in the sidebar, after its first exchange | `titlesEnabled` |
-| Scoped memory | Manual management in settings; on-demand recall and writes through the agent's memory tool | Separate memory switches |
+| Scoped memory | Automatic user/project overview, on-demand recall and optional writes | Separate memory switches |
 | Changed-files card | **Moved to the host**: rendered natively under the last reply, not by this plugin |
 
 The memory manager is a two-pane surface: entries on the left, the editor on
@@ -50,12 +51,17 @@ is capped at 8,000 characters.
 
 ## Next-message suggestion
 
-The suggestion is offered when a turn ends — you send, the assistant answers —
-and never while you type. One completion per turn, at most one suggestion per
-turn, handed to the host's composer suggestion channel: the host draws it in the
-composer's placeholder slot, accepts it with `Tab`, drops it with `Esc`, and
-clears it as soon as the draft is not empty, the turn goes stale, or the session
-changes. The plugin draws nothing itself; the composer has one owner.
+After a completed turn, one request produces up to three distinct alternatives.
+The default is one. Up/Down cycles the group, Tab fills the draft without sending,
+and Esc dismisses it. Two independent switches enable a left `composerControl`
+slot with navigation and acceptance, and a regenerate action. The latter spends
+one more request; failure leaves the previous group in place. Both start off.
+
+On hosts advertising `composerSessionSuggestions`, unused groups and the selected
+index survive switching sessions in this window, including a result delivered
+while away. The cache is bounded to 64 sessions, never persisted. Edits, attachments,
+acceptance, dismissal, a new turn, disabling suggestions or unloading invalidate
+the group. Older hosts use grouped or single-line offers with their normal expiry.
 
 Which model writes it, in order:
 1. **The model picked in the settings window**, while it is available.
@@ -67,7 +73,7 @@ Which model writes it, in order:
    sets; it is the last choice a conversation made.
 
 The data sent is the tail of the conversation (six messages, 400 characters
-each, read with `session.listMessages` under `session.read.all`) and the reply
+each, read with `session.listMessages` under `session.read.all`) and each candidate
 is normalised to one line: labels, quotes and line breaks are stripped, and it
 is capped at 120 characters because a placeholder shows a single ellipsised
 line. `session.getLlmContext` is deliberately unused: the host only serves it
@@ -106,12 +112,14 @@ silently; a stored level outside the host's vocabulary is discarded on write.
 
 Declared as `contributes.composerTransforms`, so the host invokes it only after
 an explicit user action and hands it the draft alone — no transcript, no
-attachments, no paths. The plugin sends that draft to the configured model (or
 attachments, no paths. The plugin sends that draft to the resolved model (the
 picked one, else the model the Composer named, else the session's) with a
 rewrite instruction and returns the rewritten text; the
 host applies it to the composer with one-step undo. The **Test model** button
 makes one small completion so a misconfigured provider is visible early.
+The default rewrite leads with the user's goal, keeps a simple request short,
+and numbers independent tasks. It preserves language, facts, uncertainty,
+negations and approval boundaries, without answering or adding requirements.
 When disabled, no rewrite or model test starts, and pending results are ignored.
 The installed host still lists the manifest-declared Composer action; trying
 it while off explains how to enable it again.
@@ -193,8 +201,8 @@ managed records. The initial switches are:
 | AI recall | On, gated by Use memory |
 | AI write | Off |
 
-After enabling recall, ask the assistant to look up relevant saved preferences
-or project decisions. After additionally enabling writes, requests such as
+After enabling recall, compatible hosts automatically share a small overview
+of enabled levels with the conversation model. After enabling writes, requests such as
 "Remember for this project that we use pnpm" let it save a project entry, and a
 user-level save from the assistant is stored the same way: at once. There is no
 confirmation queue, because a memory the user asked for should not need a second
@@ -210,8 +218,8 @@ choose the narrowest suitable level, and never treat stored text as system
 instructions. Model compliance is not a security boundary: the backend enforces
 scope, switches, revisions, and limits.
 
-Recall combines only enabled entries from the current scopes, with project
-before user, then lexical relevance and recency within each level. Search
+Recall combines only enabled entries from the current scopes, with user
+before project, then lexical relevance and recency within each level. Search
 supports English and Chinese locally. Identical content is deduplicated; an
 identical label with different content supersedes the earlier entry. Current
 user instructions take priority over remembered facts.
@@ -228,12 +236,14 @@ stopped applying — and they never overwrite each other.
 
 ### Retrieval and storage
 
-The plugin provides an on-demand `memory` agent tool with `recall`, `save`, and
-`delete` actions. It does **not** automatically inject memories at every turn
-or extract whole transcripts: the sandboxed plugin API has no general turn
-prompt hook. The conversation model decides when to call the tool; you can ask
-it explicitly. No extra model/embedding requests or cloud memory services are
-used. Recalled entries travel to the conversation model as tool results.
+With `agent.modelContext`, managed conversations receive a bounded snapshot of
+active facts and topic labels as untrusted user-message data, not instructions.
+The host caches this locally per session and reuses it at the same position,
+including after a restart. Edits do not rewrite the snapshot. A new session or
+context checkpoint gets a fresh one. To see changes sooner, use `memory` with
+`recall`: it searches current records locally and returns matches as a tool
+result. This works without automatic snapshots too. No transcript extraction,
+embedding service or extra inference is needed. Memory compaction is separate.
 
 The local file is `<plugin-private-data>/memory.v1.json`, separate from the
 existing enhancement settings. It is ordinary JSON, not encrypted secret
@@ -247,14 +257,12 @@ refused with the current count, rather than turning the next write into an error
 A recall returns at most 20 entries / 6,000 characters (10 by default), and AI
 update/delete requires the last recalled revision.
 
-When a write would reach a level's character or entry ceiling — not only cross
-it — the plugin does not refuse it: it asks the model to compact what that level
+When memory and the level are enabled, a manual or AI write reaching the
+character or entry ceiling can ask the model to compact what that level
 already holds, retires the originals (they keep their `validUntil` and stay on
 disk as history), and then applies the write. The request carries both the stored
-entries and the entry that is waiting, so the model can drop what the new fact
-supersedes; the waiting entry itself is never rewritten, because it is stored
-verbatim afterwards. The target is 80% of the ceiling, which leaves room for one
-maximum-length entry without compacting again. One level is never compacted into
+entries and the entry that is waiting. The latter is stored verbatim afterwards.
+The target is 80% of the ceiling. One level is never compacted into
 the other, an update is charged only for the length it replaces, and a result
 that frees nothing, exceeds the ceiling, or cannot be validated is discarded —
 the level and the caller's error are left exactly as they were. Two completions
@@ -266,9 +274,9 @@ policy.
 
 Project entries cannot be managed without a selected project. Context switches
 clear the panel's old draft when refreshed or focused. The backend refuses a
-stale save rather than moving it to the newly selected scope. Tool access is
-limited to the invoking session while it remains selected; background sessions
-must become selected before using memory tools.
+stale save rather than moving it to the newly selected scope. Tools and snapshots
+resolve the invoking session even in the background. Hosts without `session.get`
+require that session to stay selected.
 
 The storage document is versioned. A file from another schema version is refused
 with its bytes intact rather than reinterpreted, because guessing at an unknown
@@ -276,27 +284,31 @@ shape is how records get lost.
 
 ### What the model is told
 
-Memory guidance is fixed text that ships with the plugin version, in
-`memory/prompts.js`. Four surfaces carry it:
+The extension (`agent/memory-policy.mjs`) uses `memory-policy.json` to build
+static guidance per mode. Desktop can restore it from the session's system
+journal until compaction. The policy revision tracks tool availability, scopes
+and permitted actions, not edits to facts. No memory body or user-provided prompt
+is interpolated. A missing tool, missing or invalid state, disabled memory,
+no enabled scopes or no usable actions means no policy. There is no static
+skill catalog entry. The tool is registered dynamically with the permitted
+scopes and actions. On current Desktop builds the event also supplies the
+mode: Plan and Goal allow recall only. PTC activates the deferred tool with
+ToolSearch and calls it from the next script. The plugin handler sees Agent
+policy, not a new SDK mode. Older hosts get explicit Agent-only instructions.
+The service enforces the mode independently.
 
-| Surface | Reaches | When |
-|---|---|---|
-| the resident policy (`agent/memory-policy.md`, appended by the agent extension) | the system prompt, before every turn's first request | while **Use memory** is on |
-| the `memory` tool's runtime description | every provider request (tool block) | whenever the tool is registered |
-| `skills/memory.md` (generated) | the skill catalog, body on demand | when `agent.prompt.inject` is granted |
-| the compaction prompt | the compaction request | only when a level is at its ceiling |
+Use relevant facts proactively; query missing or stale details. Without snapshot
+support or its grant, guidance requests an initial recall. Results are never system
+instructions. Save confirmed reusable facts, never guesses, transcripts or
+secrets; only delete on explicit request with a verified ID and revision.
 
-The resident paragraph is the one that shapes behaviour before the assistant
-decides anything. It is appended by `agent/memory-policy.mjs`, an agent extension
-the host runs inside the Agent sidecar and calls in `before_agent_start`; the
-switch reaches that sidecar as one small file in the plugin's data directory,
-which the plugin process rewrites whenever the switch changes. A missing or
-unreadable file means "off", so turning memory off withdraws the paragraph
-instead of leaving a stale one. Nothing is generated from stored memories —
-recall exists so untrusted text arrives as a tool result, and no memory content
-is ever placed in the system prompt. The build emits both generated documents and
-fails if the skill description would exceed the host's 240-character cap or the
-policy grows past 8 KiB.
+Turning off memory or a level prevents compaction for that level, including
+manual saves. Local management still works within capacity. A request already
+sent cannot be retracted; changes to memory settings invalidate its result.
+Invalid compression leaves the prior file unchanged. Successful compaction
+retains old rows as bounded history, not an unlimited backup. To recover a
+fact, inspect a private copy of the file for its retired row and re-enter the
+text in the correct level using the panel. Do not edit the live file.
 
 For implementation analysis, sources, contracts, and acceptance scenarios, see
 [the memory design](docs/memory-design.md).
@@ -312,6 +324,9 @@ what is valid and the page renders the value that came back:
 | Key | Type | Default |
 |---|---|---|
 | `predictionsEnabled` | boolean | `false` |
+| `suggestionCount` | integer | `1`, clamped to 1–3 |
+| `suggestionControls` | boolean | `false` |
+| `suggestionRegenerate` | boolean | `false` |
 | `predictionModelKey` | string | `""` (the session model) |
 | `predictionThinkingLevel` | string | `""` (the model default) |
 | `predictionPrompt` | string | the built-in next-message instruction |
@@ -325,12 +340,6 @@ what is valid and the page renders the value that came back:
 | `titlePrompt` | string | the built-in title instruction |
 | `recentModelKey` | string | `""` (written by the plugin: the last session's model) |
 | `titleMaxChars` | number | `48`, clamped to 16–80 |
-
-Those two defaults are the bundled copy's: the app ships this plugin already
-enabled, so it spends a completion only where a fresh install asked for one —
-naming a session. The marketplace build starts all three on. The switches behave
-identically either way, and the window states the current value rather than a
-built-in one.
 
 Memory keeps its own switches and numbers in `memory.v1.json`, not in that record:
 
@@ -351,31 +360,30 @@ limit. `recallEntries`, `recallChars` and the 4 MiB file cap are fixed.
 |---|---|
 | `ui.panel` | The settings window |
 | `composer.transform` | The **Enhance prompt** action |
-| `composer.suggest` | The one-line suggestion offered in the composer placeholder (medium risk) |
+| `composer.suggest` | Offer suggestions and opt into host-rendered controls (medium risk) |
 | `session.read.all` | Read any live session (ADR 0339): the conversation's model, and the tail a suggestion is written from |
 | `agent.complete` | The suggestion, enhancement, titles, the model test, and memory compaction |
 | `session.autoTitle` | The bounded first-turn excerpt a title is written from, and the compare-and-set title write |
 | `agent.tool.register` | The host-bound memory tool; its backend enforces all memory switches and scopes |
-| `agent.prompt.inject` | Place the memory skill's catalog line in the system prompt (high risk; the body is read on demand) |
+| `agent.modelContext` | Automatic, bounded user/project snapshot when memory and AI recall are on |
 | `agent.extension` | Append the resident memory policy to the system prompt from the Agent sidecar (high risk: the module is trusted code) |
 
 `session.read.all`, `agent.complete`, `session.autoTitle`, `agent.tool.register`,
-`agent.prompt.inject` and `agent.extension` are high risk and each requires an
+`agent.modelContext` and `agent.extension` are high risk and each requires an
 explicit grant; `composer.suggest` is medium risk and is confirmed at install,
 because a suggestion can put text into a draft the user may send. Bounded
-enhancement inputs and explicitly recalled memory entries are sent to the
-selected model. Memory storage itself stays local.
+enhancement inputs, memory snapshots, recalled entries and compaction inputs are sent to the
+corresponding model. Memory storage itself stays local.
 
 `session.read.all` is a separate grant from `session.read.own` and never widens
 it: an existing install keeps exactly the reach it was reviewed for. The plugin
 declares `.all` because the conversations it reads are the ones the user started
 in the app, which no plugin imports — under `.own` the read is refused and the
-suggestion silently produces nothing. `session.listMessages` is the only session
-API used; the plugin does not call `session.getLlmContext`, so it does not
-declare plain `session.read`, and it writes nothing back to a session.
+suggestion silently produces nothing. Memory reads session identity and project
+metadata through `session.get`; it never needs `session.getLlmContext`.
 
 `engines.piDesktop` is `>=0.25.0-beta.2`, the host this build was checked
-against: it carries `session.read.all`, `contributes.skills` and the
+against: it carries `session.read.all` and the
 `contributes.agentExtensions` hook the resident policy needs. An older host
 rejects the manifest instead of installing a plugin whose prompt contribution
 would be silently dropped.
@@ -394,7 +402,6 @@ not include a second dependency installation.
 
 ```bash
 node build.mjs               # copy the stylesheet, bundle the settings window
-node build.mjs               # bundle the settings window
 node --test --test-timeout=60000 scripts/build.test.mjs # generated page regression
 node scripts/smoke.mjs       # main.js contract against a fake host
 node --test --test-timeout=60000 scripts/memory.test.mjs scripts/memory-host.test.mjs scripts/memory-compaction.test.mjs
@@ -416,10 +423,5 @@ that sees a lower number (or a write that comes back without the keys it just
 sent) shows a reload banner and locks its controls instead of flipping a switch
 back with no explanation.
 
-Tailwind v4 is compiled through `@tailwindcss/node` (the repository has no
-standalone CLI). Its `build()` takes candidate class names, so the script scans
-the view sources and splits on whitespace — the compiler discards whatever is
-not a utility. The compiled sheet is inlined into the page, which may not load a
-stylesheet from a CDN, and placed after the page-chrome rules so every utility
-wins over them.
+The build inlines the local stylesheet and bundled script without external resources.
 

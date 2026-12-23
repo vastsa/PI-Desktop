@@ -31,6 +31,7 @@ impl Database {
                ON messages(session_id, created_at DESC, seq DESC, id ASC)",
             [],
         );
+        super::epoch_migration::ensure_boot_schema(&self.conn);
 
         // The write path asks one question about a message over and over: does
         // the last copy of this id still sit in the transcript as a provisional,
@@ -55,6 +56,18 @@ impl Database {
             let _ = self
                 .conn
                 .execute_batch("ALTER TABLE messages ADD COLUMN streaming INTEGER");
+        }
+        // NULL means a row written before targeted existing sessions existed
+        // (treated as scheduler-owned = 1); 0 marks a run targeting a user-owned
+        // session so sidebar and search keep showing that conversation.
+        let has_owns_session: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_runs') WHERE name = 'owns_session')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_owns_session {
+            self.conn
+                .execute_batch("ALTER TABLE task_runs ADD COLUMN owns_session INTEGER")?;
         }
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
@@ -122,7 +135,17 @@ impl Database {
             execution_state,
         } in plan_work
         {
-            if status == "pending" {
+            let was_pending = status == "pending";
+            let was_executing =
+                matches!(execution_state.as_deref(), Some("queued") | Some("running"));
+            super::epoch_migration::reset_interrupted_plan_session(
+                &tx,
+                now,
+                &session_id,
+                was_pending,
+                was_executing,
+            )?;
+            if was_pending {
                 crate::audit::append_tx(
                     &tx,
                     "plan_approval_interrupted",
@@ -138,7 +161,7 @@ impl Database {
                     }),
                 )?;
             }
-            if matches!(execution_state.as_deref(), Some("queued") | Some("running")) {
+            if was_executing {
                 crate::audit::append_tx(
                     &tx,
                     "plan_execution_interrupted",
@@ -267,15 +290,15 @@ pub(crate) fn migrate_and_validate_top_level_mode(
     let Some(item) = object.get_mut(key) else {
         return Ok(());
     };
-    let mode = item
-        .as_str()
-        .ok_or_else(|| anyhow!("{context}.{key} must be the string 'agent', 'plan' or 'goal'"))?;
+    let mode = item.as_str().ok_or_else(|| {
+        anyhow!("{context}.{key} must be the string 'agent', 'ptc', 'plan' or 'goal'")
+    })?;
     match mode {
         "chat" => *item = Value::String("plan".into()),
-        "agent" | "plan" | "goal" => {}
+        value if crate::sessions::is_builtin_mode(value) => {}
         other => {
             return Err(anyhow!(
-                "{context}.{key} has invalid mode '{other}'; expected 'agent', 'plan' or 'goal'"
+                "{context}.{key} has invalid mode '{other}'; expected 'agent', 'ptc', 'plan' or 'goal'"
             ));
         }
     }
@@ -286,7 +309,7 @@ pub(crate) fn validate_session_modes(tx: &rusqlite::Transaction<'_>) -> Result<(
     let invalid: Option<(String, String)> = tx
         .query_row(
             "SELECT id, mode FROM sessions
-             WHERE mode NOT IN ('agent', 'plan', 'goal')
+             WHERE mode NOT IN ('agent', 'ptc', 'plan', 'goal')
              LIMIT 1",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -294,7 +317,7 @@ pub(crate) fn validate_session_modes(tx: &rusqlite::Transaction<'_>) -> Result<(
         .optional()?;
     if let Some((id, mode)) = invalid {
         return Err(anyhow!(
-            "session '{id}' has invalid mode '{mode}'; expected 'agent', 'plan' or 'goal'"
+            "session '{id}' has invalid mode '{mode}'; expected 'agent', 'ptc', 'plan' or 'goal'"
         ));
     }
     Ok(())
@@ -619,90 +642,7 @@ pub(crate) fn migrate_v17_to_v18_tx(tx: &rusqlite::Transaction<'_>) -> Result<()
     Ok(())
 }
 
-pub(crate) fn migration_backup_path(path: &Path, version: i64) -> PathBuf {
-    path.with_extension(format!("sqlite.v{version}.bak"))
-}
-
-fn verify_migration_backup(path: &Path, expected_version: i64) -> Result<()> {
-    let backup = Connection::open(path)
-        .with_context(|| format!("open migration backup {}", path.display()))?;
-    let version: i64 = backup
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .with_context(|| format!("read migration backup version {}", path.display()))?;
-    if version != expected_version {
-        return Err(anyhow!(
-            "migration backup {} has schema version {version}, expected {expected_version}",
-            path.display()
-        ));
-    }
-    let integrity: String = backup
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .with_context(|| format!("check migration backup integrity {}", path.display()))?;
-    if integrity != "ok" {
-        return Err(anyhow!(
-            "migration backup {} failed integrity check: {integrity}",
-            path.display()
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn create_migration_backup(
-    conn: &Connection,
-    path: &Path,
-    version: i64,
-) -> Result<PathBuf> {
-    let checkpoint: (i64, i64, i64) = conn
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .with_context(|| format!("checkpoint database before v{version} backup"))?;
-    if checkpoint.0 != 0 {
-        return Err(anyhow!(
-            "database WAL is busy; cannot create v{version} migration backup"
-        ));
-    }
-
-    let backup = migration_backup_path(path, version);
-    let backup_name = backup
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow!("migration backup path is not valid UTF-8"))?;
-    let temporary = backup.with_file_name(format!("{backup_name}.tmp"));
-    if temporary.exists() {
-        std::fs::remove_file(&temporary)
-            .with_context(|| format!("remove stale migration backup {}", temporary.display()))?;
-    }
-    if let Err(error) = std::fs::copy(path, &temporary) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error).with_context(|| {
-            format!(
-                "copy schema v{version} database {} to temporary backup {}",
-                path.display(),
-                temporary.display()
-            )
-        });
-    }
-    if let Err(error) = verify_migration_backup(&temporary, version) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    if backup.exists() {
-        std::fs::remove_file(&backup)
-            .with_context(|| format!("replace existing migration backup {}", backup.display()))?;
-    }
-    if let Err(error) = std::fs::rename(&temporary, &backup) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error).with_context(|| {
-            format!(
-                "install migration backup {} from {}",
-                backup.display(),
-                temporary.display()
-            )
-        });
-    }
-    Ok(backup)
-}
+pub(crate) use super::backup::{create_migration_backup, migration_backup_path};
 
 pub(crate) fn migrate_v8_to_v15(conn: &Connection, path: &Path) -> Result<()> {
     let backup = create_migration_backup(conn, path, 8)?;

@@ -88,6 +88,7 @@ export type PluginComposerTriggerRegistration = {
   readonly trigger: string;
   readonly items: (
     query: PluginTriggerQuery,
+    signal?: AbortSignal,
   ) => readonly PluginTriggerItem[] | Promise<readonly PluginTriggerItem[]>;
 };
 

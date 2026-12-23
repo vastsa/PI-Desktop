@@ -763,12 +763,6 @@
   user-select: none;
 }
 
-/* Without the fold permission the caption keeps the label typography but is
-   not a control: no chevron, no hover, no focus ring. */
-.sidebar-list-disclosure.is-static {
-  cursor: default;
-}
-
 .sidebar-list-disclosure:hover .sidebar-list-label,
 .sidebar-list-disclosure:focus-visible .sidebar-list-label {
   color: var(--ds-text-primary);
@@ -782,6 +776,21 @@
 .sidebar-list-disclosure svg {
   flex: 0 0 auto;
   color: var(--ds-text-muted);
+}
+
+/* The label leads so every section caption shares one left edge; the chevron
+   trails it and shows on hover, on focus, or while the section is folded. */
+.sidebar-list-disclosure .sidebar-disclosure-icon {
+  opacity: 0;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-out),
+    transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.sidebar-list-toolbar:hover .sidebar-list-disclosure .sidebar-disclosure-icon,
+.sidebar-list-disclosure:focus-visible .sidebar-disclosure-icon,
+.sidebar-list-disclosure .sidebar-disclosure-icon.collapsed {
+  opacity: 1;
 }
 
 /* CJK has no case and wide tracking splits glyphs unnaturally. */

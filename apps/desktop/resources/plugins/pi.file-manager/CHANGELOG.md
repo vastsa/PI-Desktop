@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.16.0-pi.2
+
+- Fix project folder switching in existing sessions after another folder
+  becomes primary (#3091).
+
+## 0.16.0-pi.1
+
+- Re-vendor upstream commit `14bdb838647c3b5821b4d3d85e376579d4f117b4` (upstream 0.16.0): Session artifacts workbench with tree/list layouts and expand/collapse all, session directory routing, tab menus and moves, large-list windowing, Git branch graph, and stale-workspace refresh fixes.
+- Replay Desktop runtime and position-location patches on the new upstream: trailing-dot filename rejection, immediate Git timeout handling, positioned host opens, MIME hints, draft preservation, external documents without a project, and superseded root-write repair.
+- Refresh bundled provenance checksums and Desktop regression coverage.
+
+## 0.16.0
+
+- Add a tree/list layout switch for Session artifacts beside the sidebar refresh button. List layout keeps flat file paths, A/M status, version selection and previews.
+- Add an expand-all/collapse-all toggle to the Session artifacts sidebar header in tree layout; it coordinates root folders, nested folders and turn groups, and disables when nothing can collapse. Cover both layouts and the tree-only control in the Electron session-artifact E2E.
+
+## 0.15.0
+
+- Add Session artifacts: per-conversation history, recent turns, snapshot previews, comparison, reveal and Save As.
+- Present Session artifacts inside the workbench layout: a folder tree with Git-style A/M status, root headers only when artifacts live outside the current directory, shared sidebar collapse and the file manager's viewers.
+- Refresh the file tree silently when a chat switch races an in-flight read or listing, instead of leaving the stale "workspace changed" error in the panel. Update the Electron session-routing and session-artifact checks for the new workbench layout.
+- Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Unsaved session edits stay in the open panel when switching chats; return to the original chat to save them. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
+- Right-click document and Git tabs to manage open views, save a background draft or copy its path or commit ID. Bulk close checks affected drafts before closing any tabs.
+- Drag document tabs or tree rows into folders, hover to expand a destination, or use Cut and Paste here. Folder menus also support expanding, collapsing and refreshing the selected folder.
+- Browse large directories, search results, Git changes and local branches without fixed result-count cutoffs. Large lists render only the visible window and nearby rows.
+- Explore the local branch graph and older commits, filter all eligible files in a commit, and read long text patches in pages without reloading the file list.
+
+## 0.14.0-pi.5
+
+- Add Session artifacts with per-conversation version history, recent turns,
+  comparison, reveal and Save As. Declare the two selection-bound grants.
+
+## 0.14.0-pi.4
+
+- Re-vendor upstream commit `ffabf503ebcde305da8c89a5dee89d15edceddeb`
+  (includes host interface type-scale support, context-card workspace sync and
+  history caching, left/right sidebar docking with compact bottom activity bar,
+  and upstream `react-markdown` + `remark-gfm` Markdown previews).
+- Replay Desktop runtime and position-location patches; drop the separate
+  Markdown GFM patch now that it is upstreamed.
+
 ## 0.14.0-pi.3
 
 - Render Markdown with CommonMark and GitHub Flavored Markdown, including
@@ -23,7 +64,7 @@
   their optional request ID while keeping consecutive-path deduplication for
   older hosts and preserving unsaved drafts.
 - Keep PI-Desktop's directory locations, trailing-dot filename rejection and
-  immediate Git deadlines on top of the upstream release.
+  immediate Git timeout handling.
 
 ## 0.13.0
 
@@ -63,6 +104,23 @@
   track external additions and removals without a manual refresh.
 - Manage local Git changes in the panel: inspect diffs, stage or unstage a file,
   and commit staged changes without running a terminal command.
+- Follow the Host's Appearance font scale in the preview area. Preview text now
+  comes from a `--fm-type-*` ramp instead of hard-coded sizes, and the ramp picks
+  one of four discrete tiers from `fontScale` (Markdown body 13 / 14 / 15px).
+  The Host already zooms the docked page by `fontScale × windowZoom`, so the
+  plugin never multiplies `fontScale` again; a Host without the field keeps the
+  current sizes. Fixes #2014.
+- Render Markdown previews with `react-markdown` and GitHub Flavored Markdown.
+  Bare `http(s)://` and `www.` URLs, bare emails, angle-bracket autolinks,
+  reference links and link targets with balanced parentheses open through the
+  existing Host link gate; four-space indented code blocks now render as code.
+  URLs in code stay literal, raw HTML stays text, unsafe schemes stay blocked,
+  and images still use the scoped project reader. Toggling the palette no
+  longer re-reads preview images or re-highlights code blocks.
+- Dock the sidebar on the left or right (persisted as `sidebarPosition`,
+  default left) and move the activity rail into a compact bottom bar aligned
+  with the sidebar side, returning 46px of width to the content. Pointer and
+  arrow-key resizing follow the docked side.
 
 - The editor's find / replace panel and the "Go to line" dialog (Ctrl/Cmd+Alt+G)
   follow the plugin palette: fields, placeholders, carets and buttons stay

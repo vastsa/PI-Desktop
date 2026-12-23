@@ -18,19 +18,23 @@
 
 use std::time::Duration;
 
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE,
+    GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
     MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
-    VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LBUTTON,
+    VK_LEFT, VK_LWIN, VK_MBUTTON, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WHEEL_DELTA,
+    GetCursorPos, GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
 };
+
+use super::super::long_press::{LeftButton, LongPress};
+use super::{foreground_is, secure_desktop_active, window_at, DesktopError};
 
 /// Which pointer button an event belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +66,60 @@ pub(super) fn move_pointer(x: f64, y: f64) -> Result<(), String> {
         return Err("the pointer could not be moved to the target".into());
     }
     Ok(())
+}
+
+#[derive(Debug)]
+struct HoldTarget {
+    window: isize,
+    left: f64,
+    top: f64,
+}
+
+pub(super) fn long_press(window: HWND, left: f64, top: f64) -> Result<LongPress, DesktopError> {
+    LongPress::begin(HoldTarget {
+        window: window.0 as isize,
+        left,
+        top,
+    })
+}
+
+fn button_down() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 })
+}
+
+impl LeftButton for HoldTarget {
+    fn press(&self) -> Result<(), DesktopError> {
+        if button_down() || secure_desktop_active() || !foreground_is(HWND(self.window as _)) {
+            return Err(DesktopError::NotActionable);
+        }
+        move_pointer(self.left, self.top).map_err(DesktopError::Failed)?;
+        if !self.on_target() || button_down() {
+            return Err(DesktopError::NotActionable);
+        }
+        send(&[mouse_event(MOUSEEVENTF_LEFTDOWN)]).map_err(DesktopError::Failed)
+    }
+
+    fn on_target(&self) -> bool {
+        let mut cursor = POINT::default();
+        let window = HWND(self.window as _);
+        foreground_is(window)
+            && unsafe { GetCursorPos(&mut cursor) }.is_ok()
+            && cursor.x == self.left.round() as i32
+            && cursor.y == self.top.round() as i32
+            && window_at(self.left, self.top) == Some(window)
+    }
+
+    fn release(&self) -> Result<(), DesktopError> {
+        send(&[mouse_event(MOUSEEVENTF_LEFTUP)]).map_err(DesktopError::Failed)
+    }
+
+    fn is_up(&self) -> bool {
+        !secure_desktop_active()
+            && unsafe { GetCursorPos(&mut POINT::default()) }.is_ok()
+            && unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) >= 0 }
+    }
 }
 
 /// Press and release one button at the pointer's current position.
@@ -234,37 +292,88 @@ fn mouse_event(flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Press a sequence of chords, each written `ctrl+shift+a`.
+/// Pause between consecutive chords in a multi-chord sequence so the target
+/// window's UI thread processes focus transitions (such as `tab` into a
+/// password field) before the next pre-chord check runs.
+const INTER_CHORD_SETTLE: Duration = Duration::from_millis(20);
+
+/// Parse every chord before any key is sent, so an unsupported trailing chord
+/// never leaves a partial sequence typed into the target.
+fn parse_chords(chords: &[String]) -> Result<Vec<(Vec<u16>, u16)>, String> {
+    chords
+        .iter()
+        .map(|chord| parse_chord(chord).ok_or_else(|| format!("unsupported key chord: {chord}")))
+        .collect()
+}
+
+/// Build the key-down and key-up event sequence for one parsed chord.
+fn chord_events(modifiers: &[u16], key: u16) -> Vec<INPUT> {
+    let mut events = Vec::new();
+    for modifier in modifiers {
+        events.push(keyboard_event(*modifier, 0, KEYBD_EVENT_FLAGS(0)));
+    }
+    // The navigation cluster shares its virtual-key codes with the numeric
+    // keypad; only the extended flag distinguishes them, and without it an
+    // arrow key arrives as a keypad digit in applications that read the flag.
+    let flags = if is_extended(key) {
+        KEYEVENTF_EXTENDEDKEY
+    } else {
+        KEYBD_EVENT_FLAGS(0)
+    };
+    events.push(keyboard_event(key, 0, flags));
+    events.push(keyboard_event(key, 0, flags | KEYEVENTF_KEYUP));
+    // Modifiers release in reverse order, which is what a user's hands do and
+    // what applications that watch modifier state expect.
+    for modifier in modifiers.iter().rev() {
+        events.push(keyboard_event(*modifier, 0, KEYEVENTF_KEYUP));
+    }
+    events
+}
+
+/// Dispatch parsed chords with a guard before each chord.
+///
+/// Split from [`press_chords_checked`] so unit tests can verify that a failing
+/// guard (such as focus moving into a password box after `tab`) stops the
+/// sequence before any later chord is sent.
+fn dispatch_chords<E>(
+    chords: &[String],
+    mut before_each: impl FnMut(usize) -> Result<(), E>,
+    mut send_chord: impl FnMut(&[u16], u16) -> Result<(), E>,
+    map_parse_error: impl Fn(String) -> E,
+) -> Result<(), E> {
+    let parsed = parse_chords(chords).map_err(map_parse_error)?;
+    for (index, (modifiers, key)) in parsed.into_iter().enumerate() {
+        before_each(index)?;
+        send_chord(&modifiers, key)?;
+    }
+    Ok(())
+}
+
+/// Press a sequence of chords, each written `ctrl+shift+a`, running
+/// `before_each` right before every chord is sent.
 ///
 /// The accepted vocabulary is deliberately closed: a key the table does not name
 /// is a refusal, so a model cannot reach an arbitrary system shortcut by
 /// spelling it, which is the same rule the macOS backend applies.
-pub(super) fn press_chords(chords: &[String]) -> Result<(), String> {
-    for chord in chords {
-        let (modifiers, key) =
-            parse_chord(chord).ok_or_else(|| format!("unsupported key chord: {chord}"))?;
-        let mut events = Vec::new();
-        for modifier in &modifiers {
-            events.push(keyboard_event(*modifier, 0, KEYBD_EVENT_FLAGS(0)));
-        }
-        // The navigation cluster shares its virtual-key codes with the numeric
-        // keypad; only the extended flag distinguishes them, and without it an
-        // arrow key arrives as a keypad digit in applications that read the flag.
-        let flags = if is_extended(key) {
-            KEYEVENTF_EXTENDEDKEY
-        } else {
-            KEYBD_EVENT_FLAGS(0)
-        };
-        events.push(keyboard_event(key, 0, flags));
-        events.push(keyboard_event(key, 0, flags | KEYEVENTF_KEYUP));
-        // Modifiers release in reverse order, which is what a user's hands do and
-        // what applications that watch modifier state expect.
-        for modifier in modifiers.iter().rev() {
-            events.push(keyboard_event(*modifier, 0, KEYEVENTF_KEYUP));
-        }
-        send(&events)?;
-    }
-    Ok(())
+pub(super) fn press_chords_checked<E>(
+    chords: &[String],
+    mut before_each: impl FnMut() -> Result<(), E>,
+    map_error: impl Fn(String) -> E,
+) -> Result<(), E> {
+    dispatch_chords(
+        chords,
+        |index| {
+            if index > 0 {
+                std::thread::sleep(INTER_CHORD_SETTLE);
+            }
+            before_each()
+        },
+        |modifiers, key| {
+            let events = chord_events(modifiers, key);
+            send(&events).map_err(&map_error)
+        },
+        &map_error,
+    )
 }
 
 fn keyboard_event(key: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -463,6 +572,51 @@ mod tests {
         let (modifiers, key) = parse_chord("ctrl+control+a").expect("parse");
         assert_eq!(modifiers.len(), 1);
         assert_eq!(key, 0x41);
+    }
+
+    #[test]
+    fn an_invalid_trailing_chord_rejects_the_whole_batch_before_sending() {
+        let chords = vec!["tab".to_string(), "power".to_string()];
+        let mut sent = 0usize;
+        let result = dispatch_chords(
+            &chords,
+            |_| Ok(()),
+            |_, _| {
+                sent += 1;
+                Ok(())
+            },
+            |message| message,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            sent, 0,
+            "no chord may be sent when a later chord is invalid"
+        );
+    }
+
+    #[test]
+    fn a_failing_pre_chord_guard_stops_multi_chord_sequences() {
+        // Simulates `["tab", "a", "b"]` where `tab` moves focus into a password
+        // box: the guard allows chord 0 and refuses before chord 1 is sent.
+        let chords = vec!["tab".to_string(), "a".to_string(), "b".to_string()];
+        let mut sent_keys = Vec::new();
+        let result: Result<(), &'static str> = dispatch_chords(
+            &chords,
+            |index| {
+                if index == 0 {
+                    Ok(())
+                } else {
+                    Err("secure-input")
+                }
+            },
+            |_, key| {
+                sent_keys.push(key);
+                Ok(())
+            },
+            |_| "parse-error",
+        );
+        assert_eq!(result, Err("secure-input"));
+        assert_eq!(sent_keys, vec![VK_TAB.0]);
     }
 
     #[test]
