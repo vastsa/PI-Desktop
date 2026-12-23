@@ -1,15 +1,15 @@
 diff --git a/dist/api/anthropic-messages.js b/dist/api/anthropic-messages.js
-index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006fc045bc2e 100644
+index 0f5d98748707a9fe51ea8639402fadef431c376b..7d23192fc1d941806f76bf5c12570b39d050de44 100644
 --- a/dist/api/anthropic-messages.js
 +++ b/dist/api/anthropic-messages.js
 @@ -1,3 +1,6 @@
 +import { hostedSearchReplayProjection, validateHostedSearchMessages } from "../utils/hosted-search.js";
 +import { asLocalRequestError, localRequestErrorDetails } from "../utils/local-request-error.js";
 +import { withLocalRequestErrors } from "../utils/local-request-stream.js";
- import Anthropic, {} from "@anthropic-ai/sdk";
+ import Anthropic from "@anthropic-ai/sdk";
  import { ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, ANTHROPIC_ORGANIZATION_ID_ENV, ANTHROPIC_SERVICE_ACCOUNT_ID_ENV, ANTHROPIC_WORKSPACE_ID_ENV, } from "../env-api-keys.js";
  import { calculateCost } from "../models.js";
-@@ -462,8 +465,6 @@ async function* iterateAnthropicEvents(response, signal) {
+@@ -467,8 +470,6 @@ const SCHEMA_ENFORCEMENT_FAILED = "schema_enforcement_failed";
  export const stream = (model, context, options) => {
      const stream = new AssistantMessageEventStream();
      const compat = getAnthropicCompat(model);
@@ -18,7 +18,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
      (async () => {
          const output = {
              role: "assistant",
-@@ -482,7 +483,11 @@ export const stream = (model, context, options) => {
+@@ -487,7 +488,11 @@ export const stream = (model, context, options) => {
              stopReason: "pending",
              timestamp: Date.now(),
          };
@@ -30,7 +30,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
              let client;
              let isOAuth;
              let usageModel = model;
-@@ -532,6 +537,7 @@ export const stream = (model, context, options) => {
+@@ -538,6 +543,7 @@ export const stream = (model, context, options) => {
              // The thread request that produced the response; undefined when no `thread` was sent.
              let thread;
              for (;;) {
@@ -38,7 +38,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
                  options?.signal?.throwIfAborted();
                  const built = buildParams(model, normalizedContext, isOAuth, options, {
                      disablePreferredStrictTools,
-@@ -547,6 +553,8 @@ export const stream = (model, context, options) => {
+@@ -554,6 +560,8 @@ export const stream = (model, context, options) => {
                  const prepared = threadSessionId !== undefined && options?.disableContinuation !== true
                      ? prepareThreadRequest(model, threadSessionId, params)
                      : undefined;
@@ -47,7 +47,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
                  try {
                      const sent = prepared
                          ? await sendThreadRequest(prepared, params, send, output, options?.signal)
-@@ -656,38 +664,83 @@ export const stream = (model, context, options) => {
+@@ -665,38 +673,83 @@ export const stream = (model, context, options) => {
                          });
                          stream.push({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
                      }
@@ -137,7 +137,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
                                  partial: output,
                              });
                          }
-@@ -695,7 +748,19 @@ export const stream = (model, context, options) => {
+@@ -704,7 +757,19 @@ export const stream = (model, context, options) => {
                      else if (event.delta.type === "signature_delta") {
                          if (open?.block.type === "thinking") {
                              open.block.thinkingSignature = open.block.thinkingSignature || "";
@@ -158,7 +158,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
                          }
                      }
                  }
-@@ -809,8 +874,13 @@ export const stream = (model, context, options) => {
+@@ -828,8 +893,13 @@ export const stream = (model, context, options) => {
              stream.end();
          }
          catch (error) {
@@ -173,7 +173,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
              stream.push({ type: "error", reason: output.stopReason, error: output });
              stream.end();
          }
-@@ -847,6 +917,9 @@ export function anthropicMessagesStreams(settings) {
+@@ -866,6 +936,9 @@ export function anthropicMessagesStreams(settings) {
      };
  }
  function streamSimpleWith(model, context, settings, options) {
@@ -183,7 +183,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
      if (!getAnthropicFederation(model, options?.apiKey, options?.headers, options?.env)) {
          assertRequestAuth(model.provider, options?.apiKey, options?.headers);
      }
-@@ -1081,6 +1154,15 @@ function buildParams(model, context, isOAuthToken, options, flags) {
+@@ -1100,6 +1173,15 @@ function buildParams(model, context, isOAuthToken, options, flags) {
              params.tools = convertToolDefinitions(tools, toolCacheControl);
          }
      }
@@ -199,7 +199,7 @@ index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006f
      if (thinkingDisabled) {
          // No effort is sent, so the model default applies. Anthropic rejects `block_binding`
          // with disabled thinking.
-@@ -1289,6 +1371,15 @@ convertToolDefinitions) {
+@@ -1308,6 +1390,15 @@ convertToolDefinitions) {
                          input: block.arguments ?? {},
                      });
                  }
@@ -311,10 +311,10 @@ index 295c45fd089ca274a8bc3ad63b87fdc8e5d3b60e..33a3c9048fe0253199a232c9da341a25
      const samplingParams = resolveSamplingParams(model, reasoningEffort ?? "off", options?.samplingParams);
      if (samplingParams) {
 diff --git a/dist/api/google-shared.js b/dist/api/google-shared.js
-index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..3ed512d82989ef642dfdf0deb6eab75e01be04b5 100644
+index 18ace8abc86f2b1ea028f42bc2cbbcf7e94fac85..b275755b81ddb1822bdd67a6ca9af851ce5917ef 100644
 --- a/dist/api/google-shared.js
 +++ b/dist/api/google-shared.js
-@@ -144,12 +144,16 @@ export function retainThoughtSignature(existing, incoming) {
+@@ -136,12 +136,16 @@ export function retainThoughtSignature(existing, incoming) {
          return incoming;
      return existing;
  }
@@ -331,9 +331,9 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..3ed512d82989ef642dfdf0deb6eab75e
      if (signature.length % 4 !== 0)
          return false;
      return base64SignaturePattern.test(signature);
-@@ -176,6 +180,20 @@ function getGeminiMajorVersion(modelId) {
-         return undefined;
-     return Number.parseInt(match[1], 10);
+@@ -159,6 +163,20 @@ export function requiresToolCallId(model) {
+     return (model.compat?.requiresToolCallId ??
+         (model.id.startsWith("claude-") || model.id.startsWith("gpt-oss-") || isGemini3OrLaterById(model.id)));
  }
 +/**
 + * Whether this Gemini model enforces `thoughtSignature` validation on `functionCall` parts
@@ -352,7 +352,7 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..3ed512d82989ef642dfdf0deb6eab75e
  function supportsMultimodalFunctionResponse(modelId) {
      const geminiMajorVersion = getGeminiMajorVersion(modelId);
      if (geminiMajorVersion !== undefined) {
-@@ -230,6 +248,8 @@ export function convertMessages(model, context) {
+@@ -213,6 +231,8 @@ export function convertMessages(model, context) {
              const parts = [];
              // Check if message is from same provider and model - only then keep thinking blocks
              const isSameProviderAndModel = msg.provider === model.provider && msg.model === model.id;
@@ -361,7 +361,7 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..3ed512d82989ef642dfdf0deb6eab75e
              for (const block of msg.content) {
                  if (block.type === "text") {
                      const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.textSignature);
-@@ -269,7 +289,13 @@ export function convertMessages(model, context) {
+@@ -252,7 +272,13 @@ export function convertMessages(model, context) {
                      }
                  }
                  else if (block.type === "toolCall") {
@@ -839,7 +839,7 @@ index a119bf912008e77ec051af6d9701e24c9f2b468b..0bed45d53b0eec8821165a76d6d406b0
          onProviderStreamEvent: options?.onProviderStreamEvent,
          timeoutMs: options?.timeoutMs,
 diff --git a/dist/auth/oauth/anthropic.js b/dist/auth/oauth/anthropic.js
-index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ffaf343676 100644
+index 6eb0739b217ca0b0b3d85ee31606adf2add5a208..6fd6bcc3e06d68b7845f4b04845618f4740ca24c 100644
 --- a/dist/auth/oauth/anthropic.js
 +++ b/dist/auth/oauth/anthropic.js
 @@ -4,6 +4,7 @@
@@ -850,7 +850,7 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
  import { getProviderEnvValue } from "../../utils/provider-env.js";
  import { startOAuthCallbackServer, waitForCallbackOrManualInput } from "./callback-server.js";
  import { generatePKCE } from "./pkce.js";
-@@ -66,21 +67,95 @@ function formatErrorDetails(error) {
+@@ -66,21 +67,96 @@ function formatErrorDetails(error) {
      }
      return String(error);
  }
@@ -927,8 +927,9 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
 +                // Always identify the client. Electron's main-process fetch
 +                // (net.fetch) otherwise sends Chromium's browser User-Agent,
 +                // and the token endpoint answers browser or claude-code/ UAs
-+                // with a permanent 429 rate_limit_error (issue #1337).
-+                "User-Agent": formatUserAgent(),
++                // with a permanent 429 rate_limit_error (issue #1337). No client
++                // token: pi-ai 1.11 names one only for pi.dev requests.
++                "User-Agent": formatUserAgent({ client: "" }),
 +            },
 +            body: serialized,
 +            signal: requestSignal,
@@ -959,7 +960,7 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
  }
  async function exchangeAuthorizationCode(code, state, verifier, redirectUri, signal) {
      let responseBody;
-@@ -95,6 +170,8 @@ async function exchangeAuthorizationCode(code, state, verifier, redirectUri, sig
+@@ -95,6 +171,8 @@ async function exchangeAuthorizationCode(code, state, verifier, redirectUri, sig
          }, signal);
      }
      catch (error) {
@@ -968,7 +969,7 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
          throw new Error(`Token exchange request failed. url=${TOKEN_URL}; redirect_uri=${redirectUri}; response_type=authorization_code; details=${formatErrorDetails(error)}`);
      }
      let tokenData;
-@@ -102,7 +179,7 @@ async function exchangeAuthorizationCode(code, state, verifier, redirectUri, sig
+@@ -102,7 +180,7 @@ async function exchangeAuthorizationCode(code, state, verifier, redirectUri, sig
          tokenData = JSON.parse(responseBody);
      }
      catch (error) {
@@ -977,7 +978,7 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
      }
      return {
          type: "oauth",
-@@ -213,6 +290,8 @@ async function refreshAnthropicToken(refreshToken, signal) {
+@@ -213,6 +291,8 @@ async function refreshAnthropicToken(refreshToken, signal) {
          }, signal);
      }
      catch (error) {
@@ -986,7 +987,7 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
          throw new Error(`Anthropic token refresh request failed. url=${TOKEN_URL}; details=${formatErrorDetails(error)}`);
      }
      let data;
-@@ -220,7 +299,7 @@ async function refreshAnthropicToken(refreshToken, signal) {
+@@ -220,7 +300,7 @@ async function refreshAnthropicToken(refreshToken, signal) {
          data = JSON.parse(responseBody);
      }
      catch (error) {
@@ -1023,7 +1024,7 @@ index a45b61643634b192fb41453b8869e1be3eaab658..19867491db5facf83b034f967e3d8192
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/dist/providers/compat-schema.d.ts b/dist/providers/compat-schema.d.ts
-index f02f19adfeabb3da3362031164849a1d4e1e80c1..7c26e9928374923a997dffd68d3dcae7c604e29e 100644
+index 87128ea63e2fd023caca20285caa5133e61f3c04..50e7adc831d2f40d5530d8159a0696489ea9e99b 100644
 --- a/dist/providers/compat-schema.d.ts
 +++ b/dist/providers/compat-schema.d.ts
 @@ -74,6 +74,7 @@ export declare const OpenAICompletionsCompatSchema: import("@earendil-works/pi-s
@@ -1034,7 +1035,7 @@ index f02f19adfeabb3da3362031164849a1d4e1e80c1..7c26e9928374923a997dffd68d3dcae7
      thinkingFormat?: "ant-ling" | "baseten" | "chat-template" | "deepseek" | "openai" | "openrouter" | "qwen" | "qwen-chat-template" | "string-thinking" | "together" | "zai" | undefined;
      chatTemplateKwargs?: Record<string, string | number | boolean | {
          $var: "thinking.budget" | "thinking.effort" | "thinking.enabled";
-@@ -212,6 +213,7 @@ export declare const CompatSchemasByApi: {
+@@ -214,6 +215,7 @@ export declare const CompatSchemasByApi: {
          requiresToolsWithToolHistory?: boolean | undefined;
          requiresThinkingAsText?: boolean | undefined;
          requiresReasoningContentOnAssistantMessages?: boolean | undefined;
@@ -1042,7 +1043,7 @@ index f02f19adfeabb3da3362031164849a1d4e1e80c1..7c26e9928374923a997dffd68d3dcae7
          thinkingFormat?: "ant-ling" | "baseten" | "chat-template" | "deepseek" | "openai" | "openrouter" | "qwen" | "qwen-chat-template" | "string-thinking" | "together" | "zai" | undefined;
          chatTemplateKwargs?: Record<string, string | number | boolean | {
              $var: "thinking.budget" | "thinking.effort" | "thinking.enabled";
-@@ -383,6 +385,7 @@ export declare const ProviderCompatSchema: import("@earendil-works/pi-schema").S
+@@ -389,6 +391,7 @@ export declare const ProviderCompatSchema: import("@earendil-works/pi-schema").S
      requiresToolsWithToolHistory?: boolean | undefined;
      requiresThinkingAsText?: boolean | undefined;
      requiresReasoningContentOnAssistantMessages?: boolean | undefined;
@@ -1051,7 +1052,7 @@ index f02f19adfeabb3da3362031164849a1d4e1e80c1..7c26e9928374923a997dffd68d3dcae7
      chatTemplateKwargs?: Record<string, string | number | boolean | {
          $var: "thinking.budget" | "thinking.effort" | "thinking.enabled";
 diff --git a/dist/providers/compat-schema.js b/dist/providers/compat-schema.js
-index 83a0c47cd4e3a5335d8e1f968397e225f9d2b3d7..53e73d7ab63dc3f315249cb9f73ddbe89c1e1147 100644
+index 968e61fb28392d0f2bca4dba3bd10873dd992643..4fc9b95ad40eafa8a33f80268e7ca913e5820651 100644
 --- a/dist/providers/compat-schema.js
 +++ b/dist/providers/compat-schema.js
 @@ -114,6 +114,9 @@ function optionalPromptCacheKeyMode(options) {
