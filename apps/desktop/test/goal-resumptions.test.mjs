@@ -161,30 +161,33 @@ test("a replaced host stops the loop before it dispatches", async () => {
   assert.deepEqual(hostStub.calls, []);
 });
 
-test("a failed deadline clear keeps the goal due after dispatch", async () => {
-  const continued = [];
-  const reported = [];
-  const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1" }] },
-    "goals.setNextDue": new Error("host unavailable"),
-    "modes.get": goalRun(),
-  });
-  const runner = createGoalResumptions({
-    getHost: () => hostStub,
-    startContinuation: async (sessionId) => { continued.push(sessionId); },
-    report: (error) => reported.push(error),
-    isQuitting: () => false,
-  });
-  await runner.tick();
+for (const errorCode of ["INTERNAL", "HOST_UNAVAILABLE", undefined]) {
+  test(`a failed deadline clear after dispatch does not pause or reschedule the goal (${errorCode ?? "uncoded"})`, async () => {
+    const continued = [];
+    const reported = [];
+    const clearError = new Error("deadline clear failed");
+    if (errorCode) clearError.data = { errorCode };
+    const hostStub = host({
+      "goals.due": { goals: [{ sessionId: "s1", revision: 3 }] },
+      "modes.get": goalRun(),
+      "goals.setNextDue": ({ nextDueAt }) => nextDueAt === null ? clearError : {},
+    });
+    const runner = createGoalResumptions({
+      getHost: () => hostStub,
+      startContinuation: async (sessionId) => { continued.push(sessionId); },
+      report: (error) => reported.push(error),
+      isQuitting: () => false,
+    });
+    await runner.tick();
 
-  assert.deepEqual(continued, ["s1"], "the goal was dispatched before the clear failed");
-  assert.equal(reported.length, 1);
-  assert.deepEqual(
-    hostStub.calls.filter((call) => call.method === "goals.setNextDue").map((call) => call.params.nextDueAt),
-    [null],
-    "no successful clear happened, so the goal remains due"
-  );
-});
+    assert.deepEqual(continued, ["s1"]);
+    assert.deepEqual(reported, [clearError]);
+    assert.deepEqual(
+      hostStub.calls.filter(({ method }) => method === "goals.setNextDue" || method === "goals.setStatus"),
+      [{ method: "goals.setNextDue", params: { sessionId: "s1", nextDueAt: null } }],
+    );
+  });
+}
 
 test("a failed dispatch keeps the deadline and the next tick retries", async () => {
   let nextDueAt = 1;
