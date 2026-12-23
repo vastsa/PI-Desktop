@@ -959,10 +959,11 @@ runtimeLifecycle = createRuntimeLifecycle({
 const { bootHostStatus, bootBackends } = runtimeLifecycle;
 
 let voiceServiceReference: ReturnType<typeof createVoiceService> | null = null;
-const microphoneLeases = new MicrophoneLeaseRegistry(() => {
+function isDictating(): boolean {
   const phase = voiceServiceReference?.getState().phase;
   return phase === "preparing" || phase === "starting" || phase === "listening" || phase === "transcribing" || phase === "cancelling";
-});
+}
+const microphoneLeases = new MicrophoneLeaseRegistry(isDictating);
 const voiceService = createVoiceService(
   dataDir + "/voice-models",
   getMainWindow,
@@ -1260,6 +1261,20 @@ registerApplicationStartup({
 registerShutdownHandlers({
   hasSingleInstanceLock,
   state: shutdownState,
+  requiresQuitConfirmationForFocus: () => {
+    if (process.platform !== "win32") return false;
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && focused !== getMainWindow();
+  },
+  hasActiveSessionWork: () =>
+    activeTurns.size > 0 ||
+    sessionCoordination.turnFinalizations.size > 0 ||
+    sessionCoordination.sessionOperationTails.size > 0 ||
+    isDictating() ||
+    liveCallService.hasActiveCall() ||
+    scheduledRunsBySession.size > 0 ||
+    claimedExecutionSessions.size > 0 ||
+    subagentContinuations.hasOutstandingWork(),
   getHost,
   getSidecar,
   getMcpControl: () => mainState.mcpControl,
