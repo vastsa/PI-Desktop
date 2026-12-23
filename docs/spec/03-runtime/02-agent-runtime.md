@@ -787,9 +787,15 @@ non-retryable `CONTEXT_COMPACTION_FAILED` on both ordinary and manual requests.
 The message directs the user to Conversation settings, never exposing plugin
 exceptions. Plugin strategies do not invoke native overflow recovery. The
 hard-limit guard thrown when automatic compaction is disabled
-(`CONTEXT_TOO_LARGE: …`) is classified the same way: terminal and local, so the
-transient retry budget cannot re-send a prompt that cannot shrink (issue
-#2879).
+(`CONTEXT_TOO_LARGE: …`) reaches the runtime on three request surfaces: the
+first-prompt preflight, the approved-plan first-request preflight, and the
+in-loop preparation of a follow-up request after tool results. All three
+classify it as terminal and local, so the transient retry budget cannot
+re-send a prompt that cannot shrink (issue #2879). Local origin comes from
+the thrown `LocalContextLimitError` marker, captured at the throw site for
+the in-loop path because pi-agent-core forwards only the error message text;
+message wording never grants it, so provider text that repeats the guard
+message stays a provider failure.
 
 For the native strategies, provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow

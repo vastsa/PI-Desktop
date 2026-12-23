@@ -8,6 +8,7 @@ import {
   classifyProviderError,
   isTransientProviderRetryCode,
 } from "./provider-retry.js";
+import { LocalContextLimitError } from "./model-request-context.js";
 
 describe("classifyAgentError", () => {
   it.each(["context-validation", "context-estimation", "request-preparation"])(
@@ -1086,18 +1087,25 @@ describe("classifyAgentError", () => {
   // #2879: the hard-limit guard thrown with automatic compaction disabled
   // must not land in the retryable PROVIDER_ERROR bucket.
   it("keeps the thrown local context hard-limit failure terminal", () => {
-    expect(
-      classifyAgentError(
-        new Error(
-          "CONTEXT_TOO_LARGE: context exceeds the safe model budget while automatic compaction is disabled",
-        ),
-      ),
-    ).toMatchObject({
+    expect(classifyAgentError(new LocalContextLimitError())).toMatchObject({
       code: "CONTEXT_TOO_LARGE",
       retriable: false,
       details: { origin: "local" },
     });
     expect(isTransientProviderRetryCode("CONTEXT_TOO_LARGE")).toBe(false);
+  });
+
+  it("never grants local origin to provider text that copies the guard wording", () => {
+    const copied = classifyAgentError(
+      "CONTEXT_TOO_LARGE: remote rejected the payload",
+    );
+    expect(copied).toMatchObject({ code: "PROVIDER_ERROR", retriable: true });
+    expect(copied.details?.origin).toBeUndefined();
+    const overflow = classifyAgentError(
+      "CONTEXT_TOO_LARGE: context exceeds the model context window while automatic compaction is disabled",
+    );
+    expect(overflow).toMatchObject({ code: "CONTEXT_TOO_LARGE", retriable: false });
+    expect(overflow.details?.origin).toBeUndefined();
   });
 
   it("classifies network failures via the cause chain", () => {
