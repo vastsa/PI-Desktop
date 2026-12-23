@@ -109,10 +109,11 @@ See [ordered preparation](../../adr/parallel-read-batches.md) and
 |---|---|
 | Default mode | Agent |
 | Agent tools | Read / Glob / Grep / Write / Edit / Bash + Computer under an active scope grant + registered plugin tools + optional Jev classifier + optional `codemode` |
+| PTC tools | Agent permissions; ordinary tasks run only through the `codemode` SDK (§2.3) |
 | Plan tools | Read / Glob / Grep / BrowserPreview / Bash / SubmitPlan + plugin tools that declare plan-safe actions |
-| Goal tools | Read / Glob / Grep / BrowserPreview / Bash / SubmitGoal + plugin tools that declare plan-safe actions |
-| Plan and Goal hard deny | Write / Edit / Computer / plugin tools without `planSafeActions` / unknown tools / the other kind's submit tool |
-| Plugin `planSafeActions` | Non-empty array of `action` strings; runtime hides plugin tools without one in Plan/Goal, host admits listed tools, plugin-runtime rejects any action outside the list (ADR 0211) |
+| Goal tools | Current stage policy plus run controls; the shipped `work` stage uses `agent`. No new Goal proposals. |
+| Contract policy hard deny | Write / Edit / Computer / plugin tools without `planSafeActions` / unknown tools |
+| Plugin `planSafeActions` | Non-empty array of `action` strings; under `contract` the runtime hides plugins without one, Host admits listed tools, plugin-runtime rejects any action outside the list (ADR 0211) |
 | Local permission approval | No automatic deadline; explicit decision or cancellation required |
 | allow-session scope | toolName |
 | Bash style | non-interactive; selected host catalog shell with streamed output |
@@ -132,10 +133,9 @@ Let the agent get things done, but stay under control by default.
 | `Glob` | low | List files by pattern |
 | `Grep` | low | Content search; uses system `rg` when installed, else in-process; mints a per-file `tag` |
 | `BrowserPreview` | low | Open a workspace-relative preview in the bundled Browser plugin (fails if `pi.browser` is disabled) |
-| `EnterPlanMode` | low | Move the same Agent from Agent to Plan after host validation |
+| `EnterPlanMode` | low | Move the same Agent from Agent or PTC to Plan after host validation |
 | `SubmitPlan` | low | Preserve exact Markdown bytes in a new `.pi/plan/*.md` artifact and request approval |
-| `EnterGoalMode` | low | Move the same Agent from Agent to Goal after host validation |
-| `SubmitGoal` | low | Preserve exact Markdown bytes in a new `.pi/goal/*.md` artifact and request approval |
+| `CompleteStage` | run control | Report a claimed stage's outcome and submit declared artifacts to Host gates (§10.1) |
 | `Write` | high | Create/overwrite files; returns the post-write `tag` |
 | `Edit` | high | Modify files through line-anchored ops against a verified `tag` ([18](18-line-anchored-edit-contract.md)) |
 | `Bash` | high | Execute commands |
@@ -150,24 +150,27 @@ Let the agent get things done, but stay under control by default.
 The first Agent request includes `Read`, `Bash`, `Edit`, `Write`, `Glob`, and
 `Grep`. Keeping workspace listing and content search in the initial schema
 avoids a discovery round trip for routine project exploration (the amendment
-to ADR 0048 records this change). Plan and Goal keep their read/inspection core.
+to ADR 0048 records this change). Contract stages keep their inspection core.
 `Skill` is deliberately not deferred: a `/skill:<skill-id>` invocation instructs the
 model to call it, and a tool absent from the schema cannot be called at all, so
 it ships with the first request whenever the skill catalog is non-empty (D404,
 ADR 0230). The runtime still registers optional capabilities without sending
 their full schemas up front:
 
-- `BrowserPreview`
+- `BrowserPreview` (deferred in Agent; a direct control in PTC)
 - `PluginCheck`, `PluginScaffold`, and `PluginPack`
 - plugin-declared agent tools
 - `JevClassify` when the user enables Jev and saves a TypeSafe API key
 
 These tools appear in a bounded `# On-demand tools` catalog with compact
 descriptions. The model calls the local `ToolSearch` tool with an exact name or
-capability query; the matching schemas become available on the next model turn.
-At the beginning of every new user prompt, the sidecar clears the in-memory
-deferred set and restores only successful activation evidence from the effective
-session context: canonical `details.addedToolNames` on successful `ToolSearch`
+capability query; activated tools become callable in the next PTC script or,
+outside PTC, on the next model turn.
+Within one runtime, activation survives subsequent prompts; a catalog rebuild
+prunes removed tools. PTC restores activation only for a matched declaration
+snapshot, never from a previous Agent tool list or a nested audit row. Legacy
+on-demand sessions can also restore successful activation evidence from the
+effective session context: canonical `details.addedToolNames` on successful `ToolSearch`
 results and the names of successful deferred-tool results. For compatibility,
 historical `details.activated` and top-level `addedToolNames` markers are
 accepted as well. Failed rows, interrupted or missing-result placeholders, and
@@ -177,13 +180,13 @@ workspace/scratch containment, timeout, and audit rules do not change when a
 tool is loaded. `ToolSearch` itself never executes a workspace operation and
 never bypasses host-core policy.
 
-`JevClassify` is offered only in Agent mode, only when explicitly enabled in
+`JevClassify` is available in Agent and through the PTC SDK, only when explicitly enabled in
 Settings → Models, and only while its TypeSafe key is available. It is a
 structured classifier call, not a chat model or workspace operation. The Agent
 must supply its JSON state and typed questions; those values go directly to
 TypeSafe when the tool is called. The tool validates JSON shape and bounds the
 payload to 24 KiB, uses the pi-ai `jev-latest` classifier with a 45-second
-timeout, and returns only structured answers and reported usage. Plan and Goal
+timeout, and returns only structured answers and reported usage. Contract stages
 never receive the tool. The settings disclosure warns users not to pass secrets
 or personal information.
 
@@ -196,6 +199,7 @@ selected server. Unknown, differently owned or mode-denied requested tools fail;
 there is no fallback to whole-server activation. Steering activates only
 when the queued user message is consumed, before the next provider dispatch.
 Unknown servers and selections with no mode-allowed tools fail explicitly.
+In PTC, selection changes the next script's SDK, not the provider declarations.
 Activation preserves other tools, follows existing session restoration, and
 never bypasses execution permissions. Missing selection fields retain normal
 on-demand discovery. Main rejects a selected MCP command without task text or
@@ -204,16 +208,20 @@ an attachment before opening or persisting a turn. See
 
 ### 2.2 Codemode (ADR codemode-sandbox-boundary)
 
-`codemode` is offered only in Agent mode and only when Settings → Agent
-behavior → Execution enables it (`AppSettings.codemodeEnabled`, off when
-absent). When enabled it is declared with the first request. Its `code` runs
+PTC always declares `codemode`. Agent and custom modes or stages with Agent
+permission honor the strictly boolean `AppSettings.codemodeEnabled` (off when
+absent). The flag never enables scripts in Plan, Goal, Contract stages or a
+saved legacy `ptc` definition. There is no longer a settings
+switch for this legacy preference. Upgraded users with the flag set to `true`
+can disable it once without changing the chosen mode. When enabled it is
+declared with the first request. Its `code` runs
 as the body of an async function in a QuickJS-WASI worker with no Node,
 filesystem, network, timer, or module access.
 
 - `tools.<name>(args)` reaches only the session's currently active tools: core
   tools plus tools activated through `ToolSearch`, allowed in the current mode.
-  `ToolSearch`, `asktool`, mode/stage control, `new_context`, `Task`,
-  `TaskWait`, `TaskList`, `TaskStop`, and `codemode` are never callable.
+  `ToolSearch`, `Skill`, `asktool`, mode/stage control, `new_context`, `Task`,
+  `TaskWait`, `TaskList`, `TaskSend`, `TaskStop`, and `codemode` are never callable.
 - `api(name, ...)` renders signatures for tools in that same set.
   `api({ query })` searches those tools. `ALL_TOOLS`, `searchTools()` and
   `describeTool()` remain available to scripts written for earlier versions.
@@ -227,7 +235,10 @@ filesystem, network, timer, or module access.
   read does. A failed nested call always rejects inside the script.
 - Stop aborts the script and sends `tools.abort` for an in-flight nested Host
   call. A failed script lists the nested calls that already ran; their side
-  effects are not undone.
+  effects are not undone. In both Agent scripts and PTC, nested denials carry
+  `details.denied` and aborted errors carry `details.errorKind: "aborted"`.
+  A stopped script with an unfinished child also requires outcome verification;
+  neither case is an ordinary tool failure.
 - Limits: 256 MiB VM heap, 64 KiB source, 120 s default and 600 s maximum
   deadline, 256 nested calls, 10 000 output tokens by default and 50 000 at
   most (`// @options:` first line), two sandbox workers per sidecar.
@@ -238,6 +249,50 @@ filesystem, network, timer, or module access.
 - Nested calls are recorded as `<callId>/<n>` with `nestedParentToolCallId`;
   they never set `parentToolCallId` and never re-enter the model context.
   Delegates never inherit `codemode`.
+
+### 2.3 PTC routing (ADR ptc-mode)
+
+| Capability | Provider function | Script SDK |
+|---|---|---|
+| `codemode` | Always | Never |
+| Read, Glob, Grep, Write, Edit, Bash | Never | Active from start |
+| Other task tools, plugin registrations, both forms of MCP | Never | When activated |
+| Skill, ToolSearch, asktool, new_context, delegation lifecycle and mode control | When applicable | Never |
+| BrowserPreview, Computer and scheduled tasks | Under their existing gates | Never |
+
+The model cannot invoke a hidden task function even by guessing its name. A
+script cannot activate new tools. ToolSearch adds a bounded signature to its
+result; the next script takes the current active snapshot. Recheck the original
+registration immediately before dispatch, including after hooks and permission
+waits. Both PTC and opt-in Agent-level scripts require the binding for plugin
+and MCP calls. A missing binding blocks the nested call in the runtime;
+ordinary direct Agent calls retain their existing dispatch path.
+The internal `ptcBinding` travels with `tools.execute` and `plugins.execute`,
+not in tool arguments, schemas or script metadata. A changed project, removed
+registration or replaced MCP configuration invalidates the old binding. Keep
+`pi.agent.registerTool`, the plan-safe gate, the plugin's Agent policy view,
+and the host's actual permission, scope and audit checks. No blanket approval.
+
+For a missing or stale registration Main returns `TOOL_NOT_FOUND`. If a bound
+plugin or MCP request arrives after its turn loses ownership, Main returns
+`TOOL_TURN_CANCELLED` on the original execution id without dispatch. Recheck
+the turn and project after MCP connection or recovery waits and immediately
+before dispatch, not only when the request arrives. If the
+turn loses ownership during execution, wait for the handler to settle and
+return the same cancellation instead of forwarding its late result or error.
+The runtime stops the matching turn even if the script catches the error, marks the child
+cancelled and leaves a later turn alone. This applies to both script modes.
+
+Changing the runtime mode or its definition cancels an active script and its
+pending Host or model calls. Switching back does not revive it. A next-turn
+Composer selection is not a runtime mode change. Desktop refuses to stage
+switches into or out of PTC until the session is idle.
+
+In both PTC and legacy Agent scripts, awaiting foreground `tools.Bash` waits
+for completion or failure. The Host must not automatically turn that call into
+a background job: later script steps may depend on its output. Explicit
+`runInBackground` and the final direct Bash call in an Agent response keep
+their normal behavior.
 
 ## 3. Common Tool Constraints
 
@@ -356,6 +411,32 @@ low-risk auto-allow decision:
 The exception applies only to the explicit path argument. It does not expand
 the workspace root, Bash's working directory, or any implicit directory walk.
 
+## Session artifacts: managed command outputs
+
+For a local session turn, Bash exports `PI_OUTPUT_DIR` in the active shell's
+path spelling. Each execution gets an independent directory under
+`<data>/session-artifacts/<session>/outputs/<turn>/<execution>/`. It does not
+replace the working directory, `PI_SCRATCH_DIR`, or any tool grant. Use it for
+final non-project deliveries when the user did not request another path.
+Remote workspaces, setup commands and mode gates do not receive this binding.
+Failure to prepare storage does not prevent the command from running.
+
+Collect regular, single-link files at actual process settlement, not when a
+job ID is returned. The same owner follows an explicit background job or a
+foreground command that yields. Preserve partial files as `failed` or `stopped`.
+Do not follow symlinks, accept sensitive paths, or infer ownership from command
+text, arbitrary workspace events or stdout. The walk is bounded to depth 12,
+2,048 entries and 256 eligible files. Native changes use the existing authorized
+Review path and postimage digest. No-op writes do not create another version.
+For a requested command deliverable at another authorized local path, use
+`Read({path, present:true})`. This opt-in operation captures text or binary
+content instead of returning a text window. It returns `{presented:true,path}`
+on registration, or `ARTIFACT_UNAVAILABLE` when unavailable. It uses the same
+tool admission and path roots as Read, rejects automatic workspace-only
+reads and protected material, and does not claim the caller created the file.
+Ordinary reads never register a file. Scratch is not scanned.
+See [storage limits](04-data-storage.md#410a-session-artifact-history).
+
 ## 4b. Session scratch directory (D114)
 
 After durable session deletion, the Host detaches the session's scratch directory
@@ -398,16 +479,24 @@ as binary content.
   native path spelling. In a temporary session, that same scratch directory is
   the session workspace root, so relative Read/Glob/Grep/Write/Edit/Bash paths
   work there without inheriting a project.
-- **Containment.** `resolve_tool_path` tries the workspace root first, then
-  the scratch root, applying the identical two-layer defense (lexical `..`
-  normalization + canonicalized-ancestor symlink check) to each. A symlink
-  planted inside scratch cannot reach the workspace or anywhere else.
+- **Containment.** `resolve_tool_path` checks an absolute path claimed by a
+  contained root before the workspace, applying lexical `..` normalization
+  and canonicalized-ancestor checks. A symlink planted inside scratch cannot
+  reach the workspace or anywhere else.
+- **Scoped delegation.** A local project `Task` may name an absolute scratch
+  file or directory in `scope.write` ([ADR 0349](../../adr/0349-explicit-delegated-scratch-writes.md)).
+  Workspace entries do not grant scratch access. A permitted creation can
+  initialize the host-owned base and session directories, but not missing
+  intermediate parents outside the grant. For example, authorize the `reports`
+  directory to create `reports/out.md` when `reports` does not exist. An
+  exact file grant is enough if its parent is the session root or already
+  exists. A scoped `MV` requires both paths in scope and in the same root.
 - **Permissions.** `Write`/`Edit` whose `path` is lexically inside the
   session's scratch root auto-allow without a permission card — they cannot
   touch the project. The lexical check only skips the prompt; execution still
-  goes through the full resolver, so it is not an escape vector. Plan and Goal do
-  not expose Write/Edit, so the scratch auto-allow rule cannot make those tools
-  available in either. A contract-mode Bash call may still create or mutate
+  goes through the full resolver, so it is not an escape vector. The scratch
+  auto-allow rule cannot override a contract denial of Write/Edit.
+  A contract-mode Bash call may still create or mutate
   scratch data when its permission mode allows it.
 - **Artifacts.** Successful scratch writes are not recorded in the
   `artifacts` table; artifact-driven file tabs represent workspace
@@ -467,8 +556,8 @@ visualization lives as long as its session:
   `.html`; anything else in this root fails with a tool error. `Read` is
   allowed.
 - **Permissions.** `Write`/`Edit` inside the root auto-allow without a card,
-  under the same conditions as scratch. Plan and Goal expose no Write/Edit, so
-  contract modes cannot write here. Results carry `root: "visualization"`, are
+  under the same conditions as scratch. Contract policy still denies Write/Edit
+  here. Results carry `root: "visualization"`, are
   not recorded as artifacts. Successful Write/Edit operations retain bounded
   review evidence without granting rollback access outside the workspace.
 - **Lifecycle.** Created lazily on the first write. Deleted with
@@ -684,18 +773,26 @@ Host execution baseline:
 - Background output is drained before a terminal state is published, including
   output queued when the process exits or is stopped. UTF-8 characters split
   across pipe reads remain intact. Shutdown signals do not acquire output locks.
-- **Todo and background tasks share one container** in the Composer, above the
-  Plan/Ask decision surfaces and the input. The container has a single header
-  carrying the todo progress summary, the running-task count, the tab list, and
-  the disclosure control; collapsing hides only the panels, so the tabs stay
-  reachable while collapsed. Only the selected tab renders its panel; Todo never
-  includes background-task rows or logs, and Background tasks never includes the
-  checklist. Switching tabs does not stop processes or clear an open log.
-  Tabs appear only when both sides have content: with
-  one side populated, that panel renders on its own and the tab list is not
-  rendered at all, and a container with nothing to show renders nothing. The
-  panel scrolls within `min(200px, 24vh)` so additional rows do not displace the
-  decision surfaces. Existing approval and Ask input gating is unchanged.
+- **Todo, Subagents, and Background tasks share one flat 3-tab TaskDock** in
+  the Composer, above the Plan/Ask decision surfaces and the input. The dock
+  has a single header carrying progress summary, aggregated running count, the
+  inline tab list (`Todo`, `Subagents`, `Tasks`), and the disclosure control;
+  collapsing hides the panels (`hidden={collapsed}`) while keeping the tabs
+  reachable. Keyboard navigation supports `ArrowLeft`, `ArrowRight`, `Home`, and
+  `End` across tabs. Only the selected tab renders its panel, with zero nested
+  cards. Tabs appear when at least two sides have content; a container with
+  nothing to show renders nothing. `Todo` uses the shared monochrome vertical
+  `TodoTimeline` (also synced in a collapsible `SessionContextCard` group
+  without triggering `hasNewContext` auto-reveal), a flush progress bar, and a
+  Hide completed toggle. `Subagents` lists live and settled subagents from the
+  sidecar `SubagentScheduler`, opens/focuses the right-side WorkPanel tab on
+  click, and offers Stop only for running items. `Tasks` expands one inline
+  `184px` auto-scrolling output viewport (`role="log"`, pause-on-scroll-up with
+  floating `Follow latest` button) reading incremental `stdoutOffset` /
+  `stderrOffset` deltas with independent `stdoutReset` / `stderrReset` tracking.
+  No manual handoff ("send to AI") or "cancel continuation" controls exist;
+  users only stop items or stop everything. Existing approval and Ask input
+  gating is unchanged.
 - **The displayed tab is per-session view state.** It remembers the user's own
   choice; a tab the container picked on its own never overwrites that choice. A
   remembered tab whose side has become empty falls back to the other side. The
@@ -721,6 +818,10 @@ Host execution baseline:
   read opened there is a visible read that survives the task ending. A task
   that had already finished when the renderer first loaded is registry history
   and never appears.
+- Background task rows are ordered newest-first by actual start time across
+  all states, never by running state or random task IDs, so a newly started
+  task appears at the top; the `Subagents` list and its newest-first start time
+  order remain unchanged.
 - **Removal is a view action with a live-task guard.** Only a terminal task
   (`exited`, `failed`, `stopped`) can be removed — in practice the expanded row
   of a task that just ended, the only ended row the container still shows; a
@@ -736,10 +837,12 @@ Host execution baseline:
   A deleted session's stopped tasks appear in no container, because the session
   that would have showed them is gone.
 - Only one output preview is open at a time. While its task runs, the Renderer
-  refreshes that preview at one-second intervals after the previous read settles;
-  collapsed outputs are not fetched. The preview shows at most 8,000 stdout
-  characters and 4,000 stderr characters. Late reads from a previous selection
-  are ignored. Read/stop/remove failures are visible and stopping can be retried.
+  refreshes incremental offsets at 500ms intervals (`OUTPUT_REFRESH_MS`) after
+  the previous read settles; settling to a terminal state triggers one final
+  incremental read without clearing or flashing accumulated output. Each stream
+  retains up to 128 KiB locally; collapsed outputs are not fetched. Late reads
+  from a previous selection are ignored. Read/stop/remove failures are visible
+  and stopping can be retried.
 
 Shell catalog (D190) exposes the stable IDs `windows-powershell`, `windows-pwsh`,
 `cmd`, `git-bash`, and `bash` where supported by the platform. The host persists
@@ -811,8 +914,8 @@ self-declared by an MCP server is not trusted, unlike the risk in a plugin
 manifest the user accepted. Under `ask` and `accept-edits` an MCP tool call
 shows an approval card with reason "MCP server tool requires approval"; an
 `allow-session` grant suppresses further prompts for that tool name in that
-session (grants are in-memory only). `auto` auto-allows it, and the Plan/Goal
-contract-mode hard deny still applies (D640, ADR `mcp-tool-approval-risk`).
+session (grants are in-memory only). `auto` auto-allows it under Agent policy;
+the contract hard deny still applies (D640, ADR `mcp-tool-approval-risk`).
 
 ### Decision Types
 
@@ -866,12 +969,11 @@ Rules:
   auto-allows and input follows the grant's `confirm-each` (the only policy
   under `ask`) or `autonomous-in-scope` policy. Plan and Goal deny the tool
   outright ([computer-use](computer-use.md)).
-- UI: Settings → segmented global default; composer shows a per-session chip in
-  Agent, Plan, and Goal whose menu offers the three effective modes without a
-  separate global-default/inherit entry. The chip and selected menu item
-  display the effective mode; choosing an item stores that explicit session
-  override. Existing inherited sessions continue to resolve through the
-  global setting until the user chooses a mode.
+- UI: Settings → Behavior → Session defaults sets the global policy. In Agent,
+  PTC and Plan the Composer chip offers the three effective modes without an
+  inherit entry. Choosing one stores an explicit session override. Inherited
+  sessions resolve through the global setting until then. Goal shows a
+  disabled Auto label, not a policy override; see §10 for claimed turns.
 - Enforcement lives in host-core only; the sidecar/model is never told the
   mode and cannot influence it.
 
@@ -933,7 +1035,7 @@ mode the runtime claims:
 | `agent` | allow | allow | permission policy | permission policy | registered risk policy |
 | `contract` | allow | allow | deny | `ask`/`accept-edits`: confirm; `auto`: allow | plan-safe actions only |
 
-Builtins: Agent uses `agent`; Plan uses `contract`; Goal is a staged run whose
+Builtins: Agent and PTC use `agent`; Plan uses `contract`; Goal is a staged run whose
 `work` stage uses `agent`. A legacy Goal session without a snapshot, and any
 mode id the Host cannot resolve, falls back to `contract` (fail closed).
 
@@ -942,8 +1044,8 @@ its persisted snapshot without consulting the current catalog. Editing, removing
 or making the catalog definition simple does not change an existing run.
 Without a claim, simple custom modes carry the current catalog definition to the
 runtime. An unavailable mode closes the admission turn without persisting a user
-message or invoking the sidecar. Plan-state projection may rename only Agent/Plan
-sessions; an inactive projection preserves Goal and custom-mode identity unless
+message or invoking the sidecar. Entering Plan is available from Agent or PTC;
+an inactive projection preserves PTC, Goal and custom-mode identity unless
 a legacy Goal proposal was approved. Live approval and restoration of a pending
 legacy proposal then show Agent; unrelated historical approvals do not rename
 a newly selected staged Goal.
@@ -960,7 +1062,7 @@ an orphan snapshot. Legacy callers without a snapshot keep their existing behavi
 - `contract` Bash may mutate workspace or scratch state when the user selected Auto;
   the UI must make that tradeoff visible.
 - `Computer` and scheduled-task tools are available only in the builtin Agent
-  mode, never in a user-defined mode.
+  and PTC modes, never in a user-defined mode.
 - Builtin Goal retains the session permission on its first and subsequent
   claimed turns, including Host continuation; `auto` is not downgraded.
   Other Host-started staged turns (loop continuation, `onFail.goto`) continue
@@ -982,7 +1084,7 @@ own once the hard budget is reached (see
 Plan and must be the only tool call in its assistant batch. It preserves the
 exact Markdown bytes in a new unique artifact under `.pi/plan/*.md` through
 host-core before creating one pending approval. `EnterPlanMode` is available
-only in Agent and must be the only tool call in its batch. The host validates
+only in Agent or PTC and must be the only tool call in its batch. The host validates
 the durable mode, the proposal kind, and the active-turn/configuration boundary
 before any transition; the visible tool list is guidance, not the security
 boundary.
@@ -1000,9 +1102,10 @@ Host rejects a gate call whose command, run, gate index or claim does not match.
 
 ### 10.2 Delegation and subagent tool scope (D201, ADR 0062)
 
-`Task` is available in Agent mode only, and only when the session has at least
-one subagent definition. Plan and Goal are read-only contract negotiations, so a
-delegate with `Bash`, `Edit` or `Write` would drive straight through them.
+`Task` and `TaskSend` require an agent-level turn and at least one subagent
+definition. `TaskWait`, `TaskList` and `TaskStop` also manage jobs without
+a catalog. PTC keeps all five as direct controls. Delegates use their own tool policy and do
+not inherit the parent's script routing. Contract turns cannot delegate.
 
 A definition declares the tools its delegate may call. By default those names
 are drawn only from the seven working tools `Read`, `Glob`, `Grep`,
@@ -1015,7 +1118,7 @@ A document may opt into the parent session's live tool catalog with
 `tools: inherit` or `tools: [inherit, Bash]` (ADR 0246 / D415). At `Task` spawn
 the runtime unions `toolCatalog` keys (including deferred plugin/MCP tools)
 with any assignable extras, then drops `Task` / `TaskWait` / `TaskList` /
-`TaskStop`, `EnterPlanMode` / `EnterGoalMode`, `asktool`, `new_context`, and
+`TaskStop` / `TaskSend`, `EnterPlanMode`, `asktool`, `new_context`, `codemode`, and
 `ToolSearch`. Builtins do not opt in. `inherit` is visible in the Markdown and
 in Settings; host-core keeps the token so an inherit-only document still
 loads. Plugin tools, `Skill`, and MCP tools are therefore available to a
@@ -1066,8 +1169,9 @@ session's root unchanged.
 
 ## 11. Plugin Tools
 
-Plugins can contribute tools via `agentTools`. Agent mode sees every registered
-plugin tool. Plan and Goal see only tools whose `planSafeActions` list is
+Plugins can contribute tools via `agentTools`. Agent and PTC can discover
+registered plugin tools. PTC invokes them through the SDK, not as provider
+functions. Contract turns see only tools whose `planSafeActions` list is
 non-empty (ADR 0211 / D384):
 
 1. manifest declaration
@@ -1075,9 +1179,8 @@ non-empty (ADR 0211 / D384):
 3. PluginManager registers them into the ToolHost
 4. execution goes through the unified permission/audit/timeout wrapper
 
-A plugin tool without `planSafeActions` is hidden from the model in Plan and
-Goal. A direct attempt returns `PLUGIN_DISABLED_IN_PLAN` — the `_IN_PLAN` codes
-are shared by both contract modes rather than duplicated per kind — and is
+A plugin tool without `planSafeActions` is hidden under contract policy.
+A direct attempt returns `PLUGIN_DISABLED_IN_PLAN` and is
 audited as a contract-mode policy denial. When the list is present, host-core
 admits the tool and the plugin-runtime rejects any `action` outside the list
 with `PERMISSION_DENIED`. Missing or invalid plugin risk defaults to `medium`

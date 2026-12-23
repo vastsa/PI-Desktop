@@ -22,7 +22,7 @@ import type { IpcRegistrar } from "./types";
 export type GoalsIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
-  /** Starts the next turn of a goal run the Host just resumed; `GoalSetStatusResult` says when. */
+  /** Starts the next turn of a Goal run resumed by the Host. */
   continueRun?: (sessionId: string) => void;
 };
 
@@ -126,7 +126,7 @@ export function goalSetStatusArg(value: unknown): GoalSetStatusRequest {
 }
 
 export function registerGoalsIpc({ registrar, getHost, continueRun }: GoalsIpcDependencies): void {
-  const callHost = (method: string, params?: unknown) => {
+  const callHost = <T = unknown>(method: string, params?: unknown): Promise<T> => {
     const host = getHost();
     if (!host) throw Object.assign(new Error("host unavailable"), { errorCode: "HOST_UNAVAILABLE" });
     return params === undefined ? host.call(method) : host.call(method, params);
@@ -139,9 +139,7 @@ export function registerGoalsIpc({ registrar, getHost, continueRun }: GoalsIpcDe
   registrar.handle(IPC.invoke.goalsUpdate, async (value: unknown) => callHost("goals.update", goalUpdateArg(value)));
   registrar.handle(IPC.invoke.goalsSetStatus, async (value: unknown) => {
     const request = goalSetStatusArg(value);
-    const result = (await callHost("goals.setStatus", request)) as GoalSetStatusResult;
-    // The Host resumed a run that no turn holds. Nothing else continues it:
-    // the same change cleared the goal's deadline, so the due tick skips it.
+    const result = await callHost<GoalSetStatusResult>("goals.setStatus", request);
     if (result.continue) continueRun?.(request.sessionId);
     return result;
   });

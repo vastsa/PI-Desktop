@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ProjectRecord, ScheduledTask, ScheduledTaskRun } from "@pi-desktop/shared";
+import type {
+  ProjectRecord,
+  ScheduledTask,
+  ScheduledTaskRun,
+  SessionSummary,
+} from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { latestRunByTask, resolveSelectedTaskId, runsForTask, taskIsRunning } from "./scheduled-runs";
 import type { ScheduledDraft } from "./ScheduledEditor";
@@ -17,6 +22,8 @@ const TASK_RUN_LIMIT = 200;
 export type ScheduledWorkspace = {
   tasks: ScheduledTask[];
   projects: ProjectRecord[];
+  sessions: SessionSummary[];
+  sessionsLoaded: boolean;
   selectedTask: ScheduledTask | null;
   selectedTaskId: string | null;
   /** The selected task's own runs, newest first. */
@@ -69,6 +76,8 @@ export function useScheduledWorkspace(
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectsError, setProjectsError] = useState("");
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(restored?.runId ?? (snapshot.selection?.taskId === initialTaskId ? snapshot.selection.runId : null));
   const [busy, setBusy] = useState(false);
@@ -114,6 +123,19 @@ export function useScheduledWorkspace(
       }).catch((failure) => {
         if (current()) setLatestRunsError(failure instanceof Error ? failure.message : String(failure));
       }),
+      ...(typeof api.listSessions === "function"
+        ? [
+            api.listSessions().then((result) => {
+              if (!current()) return;
+              setSessions(result.sessions);
+              setSessionsLoaded(true);
+            }).catch(() => {
+              // Non-fatal: task list and run history stay usable even if session list fails.
+              // Still mark loaded so the detail view stops showing "loading".
+              if (current()) setSessionsLoaded(true);
+            }),
+          ]
+        : []),
     ]);
   }, []);
 
@@ -286,6 +308,8 @@ export function useScheduledWorkspace(
   return {
     tasks,
     projects,
+    sessions,
+    sessionsLoaded,
     selectedTask,
     selectedTaskId,
     runs,

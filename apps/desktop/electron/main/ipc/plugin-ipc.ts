@@ -134,6 +134,10 @@ export function registerPluginIpc({
         const loaded = plugin?.id ? plugins.getLoaded(plugin.id) : undefined;
         const withComposerTransforms = plugin?.id ? {
           ...withRenderer,
+          contextStrategies: extensionIds.length && plugin.enabled && loaded?.ready && !loaded.disposing
+            ? loaded.manifest.contributes?.contextStrategies : undefined,
+          uiSlots: plugin.enabled && plugin.status === "ready" && loaded?.ready && !loaded.disposing
+            ? loaded.manifest.contributes?.uiSlots : undefined,
           composerTransforms: plugins.getComposerTransforms(plugin.id),
           ...(plugin.enabled && plugin.status === "ready" && loaded?.ready && !loaded.disposing &&
             loaded.manifest.contributes?.sessionCollaborationSidebar === true ? { sessionCollaborationSidebar: true } : {}),
@@ -154,12 +158,12 @@ export function registerPluginIpc({
   // so no other window may relay into a plugin's headless entry.
   registrar.handleWithEvent(
     IPC.invoke.pluginRendererCall,
-    async (event, pluginId: unknown, method: unknown, args: unknown) => {
+    async (event, pluginId: unknown, method: unknown, args: unknown, userGesture: unknown) => {
       registrar.assertMainWindowSender(event);
       if (typeof pluginId !== "string" || !pluginId || typeof method !== "string" || !method) {
         throw rendererCallError("INVALID_ARGUMENT", "pluginId and method are required");
       }
-      return plugins.callRenderer(pluginId, method, args);
+      return plugins.callRenderer(pluginId, method, args, userGesture === true);
     },
   );
 

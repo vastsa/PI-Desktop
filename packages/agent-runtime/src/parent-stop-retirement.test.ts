@@ -86,63 +86,62 @@ async function promptly<T>(promise: Promise<T>): Promise<T> {
   }
 }
 
-describe("Parent Stop waits for every delegate", () => {
-  it.each(["waiting-model", "waiting-subagents"] as const)(
-    "aborts every child and waits for their retirement while the parent is %s",
-    async (phase) => {
-      const streams = new Map<string, { signal?: AbortSignal; finish: () => void }>();
-      const { runtime, internal } = fixture();
-      let parentRequests = 0;
-      transport.mockImplementation((_model, context, options) => {
-        const isParent = context.messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes("Start both workers."));
-        if (isParent) {
-          if (++parentRequests === 1) return response(["A", "B"].map((id) => ({
-            type: "toolCall" as const, id: `task-${id}`, name: "Task",
-            arguments: { agent: "inherited", task: `Worker ${id}` },
-          })), "toolUse");
-          if (phase === "waiting-subagents") return finalResponse();
-        }
-        const stream = createAssistantMessageEventStream();
-        const key = isParent
-          ? "parent" : JSON.stringify(context.messages.at(-1)?.content);
-        const finish = () => {
-          const aborted = message([], "aborted");
-          stream.push({ type: "error", reason: "aborted", error: aborted });
-          stream.end(aborted);
-        };
-        streams.set(key, { signal: options?.signal, finish });
-        return stream;
-      });
-      const running = runtime.prompt("Start both workers.");
-      let stopping: Promise<void> | undefined;
-      try {
-        await vi.waitFor(() => {
-          expect(parentRequests).toBe(2);
-          expect(streams.size).toBe(phase === "waiting-model" ? 3 : 2);
-        });
-        let acknowledged = false;
-        const cancellation = runtime.abort();
-        expect(runtime.abort()).toBe(cancellation);
-        stopping = cancellation.then(() => { acknowledged = true; });
-        expect([...streams.values()].every((stream) => stream.signal?.aborted)).toBe(true);
-        streams.get("parent")?.finish();
-        const children = [...streams.entries()].filter(([key]) => key !== "parent").map(([, stream]) => stream);
-        children[0].finish();
-        await vi.waitFor(() => expect(internal.runningDelegations()).toHaveLength(1));
-        expect(runtime.getStatus().isRunning).toBe(true);
-        expect(acknowledged).toBe(false);
-        await expect(runtime.prompt("Too soon.")).rejects.toMatchObject({ errorCode: "AGENT_BUSY" });
-        children[1].finish();
-        await promptly(Promise.all([running, stopping]));
-        expect(runtime.getStatus().isRunning).toBe(false);
-        expect(internal.runningDelegations()).toHaveLength(0);
-        expect(parentRequests).toBe(2);
-        transport.mockImplementation(finalResponse);
-        await promptly(runtime.prompt("Safe follow-up."));
-      } finally {
-        for (const stream of streams.values()) stream.finish();
-        await promptly(Promise.allSettled([running, stopping ?? runtime.abort()]));
+describe("Parent Stop preserves background delegates while explicit stop retires them", () => {
+  it("aborts only the parent turn on runtime.abort() and retires delegates on stopSubagents()", async () => {
+    const streams = new Map<string, { signal?: AbortSignal; finish: () => void }>();
+    const { runtime, internal } = fixture();
+    let parentRequests = 0;
+    transport.mockImplementation((_model, context, options) => {
+      const isParent = context.messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes("Start both workers."));
+      if (isParent && ++parentRequests === 1) {
+        return response(["A", "B"].map((id) => ({
+          type: "toolCall" as const, id: `task-${id}`, name: "Task",
+          arguments: { agent: "inherited", task: `Worker ${id}` },
+        })), "toolUse");
       }
-    },
-  );
+      const stream = createAssistantMessageEventStream();
+      const key = isParent
+        ? "parent" : JSON.stringify(context.messages.at(-1)?.content);
+      const finish = () => {
+        const aborted = message([], "aborted");
+        stream.push({ type: "error", reason: "aborted", error: aborted });
+        stream.end(aborted);
+      };
+      streams.set(key, { signal: options?.signal, finish });
+      return stream;
+    });
+    const running = runtime.prompt("Start both workers.");
+    try {
+      await vi.waitFor(() => {
+        expect(parentRequests).toBe(2);
+        expect(streams.size).toBe(3);
+      });
+      const cancellation = runtime.abort();
+      expect(runtime.abort()).toBe(cancellation);
+      expect(streams.get("parent")?.signal?.aborted).toBe(true);
+      const children = [...streams.entries()].filter(([key]) => key !== "parent").map(([, stream]) => stream);
+      // Turn-scoped abort must leave running delegates untouched.
+      expect(children.every((stream) => !stream.signal?.aborted)).toBe(true);
+      streams.get("parent")?.finish();
+      await promptly(Promise.all([running, cancellation]));
+      expect(runtime.getStatus().isRunning).toBe(false);
+      expect(runtime.getStatus().activeSubagentCount).toBe(2);
+      expect(internal.runningDelegations()).toHaveLength(2);
+
+      // Explicit stopSubagents aborts every child and waits for their retirement.
+      const stoppingChildren = runtime.stopSubagents();
+      expect(children.every((stream) => stream.signal?.aborted)).toBe(true);
+      children[0].finish();
+      await vi.waitFor(() => expect(internal.runningDelegations()).toHaveLength(1));
+      children[1].finish();
+      await promptly(stoppingChildren);
+      expect(internal.runningDelegations()).toHaveLength(0);
+      expect(runtime.getStatus().activeSubagentCount).toBe(0);
+      transport.mockImplementation(finalResponse);
+      await promptly(runtime.prompt("Safe follow-up."));
+    } finally {
+      for (const stream of streams.values()) stream.finish();
+      await promptly(Promise.allSettled([running, runtime.stopSubagents()]));
+    }
+  });
 });

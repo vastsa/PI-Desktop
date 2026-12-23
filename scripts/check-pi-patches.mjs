@@ -37,13 +37,13 @@ const entries = [
     name: "@earendil-works/pi-ai",
     patch: `patches/@earendil-works__pi-ai@${targetVersion}.patch`,
     packagePath: "packages/agent-runtime/node_modules/@earendil-works/pi-ai",
-    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After"],
+    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator"],
   },
   {
     name: "@earendil-works/pi-coding-agent",
     patch: `patches/@earendil-works__pi-coding-agent@${targetVersion}.patch`,
     packagePath: "packages/agent-runtime/node_modules/@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "SUMMARIZATION_HANDOFF_RULES"],
   },
 ];
 const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");

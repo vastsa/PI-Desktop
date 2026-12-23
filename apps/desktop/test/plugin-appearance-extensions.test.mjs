@@ -7,14 +7,14 @@ const read = (path) => readFileSync(new URL(path, root), "utf8");
 
 test("theme variables remain host-generated and plugin-scoped", () => {
   const runtime = read("electron/main/plugin-runtime.ts");
-  const shell = read("src/features/app/useAppShellRuntime.tsx");
+  const palette = read("src/lib/renderer-palette.ts");
   assert.match(runtime, /themes\.setVariables/);
   assert.match(runtime, /validatePluginThemeVariables/);
   assert.match(runtime, /formatPluginThemeVariables/);
   assert.match(runtime, /THEME_VARIABLES_SETTINGS_KEY/);
   assert.match(runtime, /delete stored\[THEME_VARIABLES_SETTINGS_KEY\]/);
   assert.match(runtime, /Read the raw private record/);
-  assert.match(shell, /pluginTheme\.variablesCss/);
+  assert.match(palette, /pluginTheme\.variablesCss/);
 });
 
 test("scenic settings destinations are permission-gated and host-rendered", () => {

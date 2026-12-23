@@ -51,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::backend::{
-    Desktop, DesktopError, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
+    Desktop, DesktopError, Dispatch, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
 use super::uid::{identity_digest, make_uid, parse_uid};
 use super::{Action, ActionKind, Capabilities, Fidelity, Node, PermissionState, Rect, MAX_NODES};
@@ -101,21 +101,10 @@ impl WindowsDesktop {
     /// The element for one bound window, or the reason it cannot be opened.
     fn window_element(&self, target: &TargetRef) -> Result<IUIAutomationElement, DesktopError> {
         let automation = self.automation()?;
-        let hwnd = hwnd_for(target)?;
-        // Re-reading the process id is what turns a recycled handle into a
-        // refusal: Windows reuses handles, so the same number can belong to a
-        // different application by the time an action arrives.
-        let mut pid: u32 = 0;
-        // SAFETY: the handle was validated by the caller's grant and the out
-        // pointer is sized; a destroyed window leaves pid at zero.
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if pid == 0 || pid as i32 != target.pid {
-            return Err(DesktopError::TargetGone);
-        }
+        let (hwnd, _) = verified_target_hwnd(target)?;
         // SAFETY: `hwnd` names a live window and the automation object lives
         // for the duration of this call.
-        let element = unsafe { automation.ElementFromHandle(hwnd) }.map_err(map_error)?;
-        Ok(element)
+        unsafe { automation.ElementFromHandle(hwnd) }.map_err(map_error)
     }
 
     /// Walk one window's control view into the node list policy will serve.
@@ -140,12 +129,17 @@ impl WindowsDesktop {
         let label = element_label(root);
         // A password field is described by its presence, never by its value:
         // the value is the thing the refusal exists to protect.
-        let password = is_password(root);
+        let password = is_password(root).ok();
         let enabled = element_bool(root, |element| unsafe { element.CurrentIsEnabled() });
         let focused = element_bool(root, |element| unsafe { element.CurrentHasKeyboardFocus() });
         let bounds = element_bounds(root);
-        let has_value = !password && has_settable_value(root);
-        let actions = available_actions(root, has_value, bounds.is_some());
+        let has_value = password == Some(false) && has_settable_value(root);
+        let actions = available_actions(
+            root,
+            has_value,
+            bounds.is_some(),
+            enabled && password == Some(false),
+        );
         let index = nodes.len();
         nodes.push(Node {
             uid: make_uid(path, &role, label.as_deref()),
@@ -300,7 +294,7 @@ impl Desktop for WindowsDesktop {
                 app_name,
                 title: window.title,
                 bounds: rect,
-                elevated: window.elevated,
+                elevated: integrity::elevated_refusal(integrity::verdict(window.pid)),
             });
         }
         Ok(targets)
@@ -372,30 +366,21 @@ impl Desktop for WindowsDesktop {
         target: &TargetRef,
         uid: Option<&str>,
         action: &Action,
-    ) -> Result<Dispatched, DesktopError> {
+    ) -> Result<Dispatch, DesktopError> {
         let kind = action.kind.ok_or(DesktopError::NotActionable)?;
+        // Verify that the bound handle still belongs to the granted process
+        // before querying its token, so a closed window reports `TargetGone`
+        // rather than an unreadable or recycled PID's integrity verdict.
+        let (target_hwnd, target_pid) = verified_target_hwnd(target)?;
         // An action into a higher-integrity window is refused before anything
         // else is attempted — including opening the element — because UIPI would
-        // drop the input silently and `SendInput` would still report it sent. The
-        // check has to come first so the reason is the integrity gap rather than
-        // whatever generic error the blocked call happened to produce.
-        match integrity::verdict(target.pid as u32) {
-            integrity::Verdict::Blocked(_, _) => return Err(DesktopError::Elevated),
-            // The level could not be read. Pending an answer is not the same as
-            // "safe": UIPI drops input to a higher target without telling us, so
-            // an unverified target is refused rather than guessed at.
-            integrity::Verdict::Unknown => {
-                return Err(DesktopError::Failed(
-                    "the target's integrity level could not be read".into(),
-                ))
-            }
-            integrity::Verdict::Allowed => {}
-        }
+        // drop the input silently and `SendInput` would still report it sent.
+        integrity::ensure_allowed(target_pid, "the target")?;
         let window = self.window_element(target)?;
         // A window whose UI thread has stopped pumping makes every later call pay
         // the full connection timeout, and an action re-walks its path to resolve
         // the element; refuse now instead of after a minute of waiting.
-        if window_is_hung(hwnd_for(target)?) {
+        if window_is_hung(target_hwnd) {
             return Err(DesktopError::Timeout);
         }
         // A key chord targets the granted window as a whole, so it needs no
@@ -404,24 +389,13 @@ impl Desktop for WindowsDesktop {
         if kind == ActionKind::PressKeys {
             let keys = action.keys.as_deref().ok_or(DesktopError::NotActionable)?;
             focus_window(&window)?;
-            // The chord goes to the foreground window, so focusing has to have
-            // worked; otherwise it would be typed into whatever was in front.
-            if !foreground_is(hwnd_for(target)?) {
-                return Err(DesktopError::NotActionable);
-            }
-            if let Some(pid) = foreground_process_id() {
-                match integrity::verdict(pid) {
-                    integrity::Verdict::Blocked(_, _) => return Err(DesktopError::Elevated),
-                    integrity::Verdict::Unknown => {
-                        return Err(DesktopError::Failed(
-                            "the integrity level of the foreground window could not be read".into(),
-                        ))
-                    }
-                    integrity::Verdict::Allowed => {}
-                }
-            }
-            input::press_chords(keys).map_err(DesktopError::Failed)?;
-            return Ok(Dispatched::PhysicalInput);
+            let automation = self.automation()?;
+            input::press_chords_checked(
+                keys,
+                || verify_press_keys_ready(&automation, target_hwnd),
+                DesktopError::Failed,
+            )?;
+            return Ok(Dispatch::Complete(Dispatched::PhysicalInput));
         }
         let uid = uid.ok_or(DesktopError::ElementNotFound)?;
         let automation = self.automation()?;
@@ -441,6 +415,22 @@ impl Desktop for WindowsDesktop {
             // No pattern expresses "secondary click" or "two clicks": both are
             // pointer concepts, so they go straight to real input.
             ActionKind::DoubleClick => click_for_real(&element, &window, 2),
+            ActionKind::LongPress => {
+                if is_password_with_retry(&element)? {
+                    return Err(DesktopError::SecureInput);
+                }
+                let enabled = element_bool(&element, |node| unsafe { node.CurrentIsEnabled() });
+                if !enabled {
+                    return Err(DesktopError::NotActionable);
+                }
+                let (left, top) = focus_and_locate(&element, &window)?;
+                let bounds = element_bounds(&element).ok_or(DesktopError::NotActionable)?;
+                if !bounds.contains(left - bounds.x, top - bounds.y) {
+                    return Err(DesktopError::NotActionable);
+                }
+                ensure_point_is_granted(&window, left, top)?;
+                return input::long_press(target_hwnd, left, top).map(Dispatch::Holding);
+            }
             ActionKind::RightClick => {
                 let (x, y) = focus_and_locate(&element, &window)?;
                 ensure_point_is_granted(&window, x, y)?;
@@ -450,6 +440,12 @@ impl Desktop for WindowsDesktop {
             }
             ActionKind::SetValue => {
                 let text = action.text.as_deref().ok_or(DesktopError::NotActionable)?;
+                // The advertised action set withholds SetValue from a password
+                // field: a uid alone must not turn the refused request into a
+                // delivered one.
+                if is_password_with_retry(&element)? {
+                    return Err(DesktopError::SecureInput);
+                }
                 actions::set_value(&element, text)
             }
             ActionKind::Select => actions::select(&element),
@@ -473,6 +469,7 @@ impl Desktop for WindowsDesktop {
             }
             ActionKind::PressKeys => unreachable!("handled above"),
         }
+        .map(Dispatch::Complete)
     }
 }
 
@@ -501,6 +498,49 @@ fn focus_window(window: &IUIAutomationElement) -> Result<(), DesktopError> {
     Ok(())
 }
 
+/// Confirm a bound target's handle is still live and owned by the same process.
+fn verified_target_hwnd(target: &TargetRef) -> Result<(HWND, u32), DesktopError> {
+    let hwnd = hwnd_for(target)?;
+    // Re-reading the process id is what turns a recycled handle into a refusal:
+    // Windows reuses handles, so the same number can belong to a different
+    // application by the time an action arrives.
+    let mut pid: u32 = 0;
+    // SAFETY: the handle was validated by the caller's grant and the out
+    // pointer is sized; a destroyed window leaves pid at zero.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 || pid as i32 != target.pid {
+        return Err(DesktopError::TargetGone);
+    }
+    Ok((hwnd, pid))
+}
+
+/// Re-verify foreground ownership, UIPI reachability, and password-field safety
+/// immediately before each key chord is sent.
+fn verify_press_keys_ready(
+    automation: &IUIAutomation,
+    target_hwnd: HWND,
+) -> Result<(), DesktopError> {
+    let pid = foreground_target_pid(target_hwnd).ok_or(DesktopError::NotActionable)?;
+    integrity::ensure_allowed(pid, "the foreground window")?;
+    // A key chord is typing, and typing into a password field is the input this
+    // capability never synthesises. Windows has no secure-input flag to consult,
+    // so the focused element is asked before every chord.
+    let focused =
+        ffi::with_retry(|| unsafe { automation.GetFocusedElement() }).map_err(|error| {
+            match map_error(error) {
+                DesktopError::ElementNotFound => DesktopError::NotActionable,
+                other => other,
+            }
+        })?;
+    if is_password_with_retry(&focused)? {
+        return Err(DesktopError::SecureInput);
+    }
+    // Re-verify foreground ownership and integrity after the cross-process COM
+    // round-trip so a focus change during inspection cannot redirect input.
+    let pid = foreground_target_pid(target_hwnd).ok_or(DesktopError::NotActionable)?;
+    integrity::ensure_allowed(pid, "the foreground window")
+}
+
 /// Whether the foreground window is the granted target's window.
 ///
 /// A key chord and a real click are delivered to the foreground window, not to
@@ -508,22 +548,23 @@ fn focus_window(window: &IUIAutomationElement) -> Result<(), DesktopError> {
 /// somewhere the grant does not cover — possibly a window that silently discards
 /// it — so the caller is refused instead.
 fn foreground_is(hwnd: HWND) -> bool {
-    // SAFETY: both calls take handles and read no caller memory.
-    unsafe {
-        let foreground = GetForegroundWindow();
-        if foreground.0.is_null() {
-            return false;
-        }
-        GetAncestor(foreground, GA_ROOT).0 == GetAncestor(hwnd, GA_ROOT).0
-    }
+    foreground_target_pid(hwnd).is_some()
 }
 
-/// The pid of the process that owns the foreground window.
-fn foreground_process_id() -> Option<u32> {
+/// The pid of the foreground window when it is the granted target's window.
+///
+/// Both the window check and the pid read inspect the same foreground handle so
+/// a focus change between them cannot slip past the integrity check.
+fn foreground_target_pid(expected: HWND) -> Option<u32> {
     // SAFETY: both calls take handles and read no caller memory.
     unsafe {
         let foreground = GetForegroundWindow();
         if foreground.0.is_null() {
+            return None;
+        }
+        // A destroyed handle has no root; two null roots must not compare equal.
+        let root = GetAncestor(foreground, GA_ROOT);
+        if root.0.is_null() || root.0 != GetAncestor(expected, GA_ROOT).0 {
             return None;
         }
         let mut pid: u32 = 0;
@@ -640,19 +681,10 @@ fn ensure_point_is_granted(
     let mut pid: u32 = 0;
     // SAFETY: `actual` is a live top-level window handle.
     unsafe { GetWindowThreadProcessId(actual, Some(&mut pid)) };
-    if pid != 0 {
-        match integrity::verdict(pid) {
-            integrity::Verdict::Blocked(_, _) => return Err(DesktopError::Elevated),
-            integrity::Verdict::Unknown => {
-                return Err(DesktopError::Failed(
-                    "the integrity level of the window under the click point could not be read"
-                        .into(),
-                ))
-            }
-            integrity::Verdict::Allowed => {}
-        }
+    if pid == 0 {
+        return Err(DesktopError::TargetGone);
     }
-    Ok(())
+    integrity::ensure_allowed(pid, "the window under the click point")
 }
 
 /// Whether a point's window is the same window the element belongs to.
@@ -789,8 +821,16 @@ fn element_label(element: &IUIAutomationElement) -> Option<String> {
     Some(trimmed.chars().take(MAX_NAME_CHARS).collect())
 }
 
-fn is_password(element: &IUIAutomationElement) -> bool {
-    element_bool(element, |element| unsafe { element.CurrentIsPassword() })
+fn is_password(element: &IUIAutomationElement) -> Result<bool, DesktopError> {
+    unsafe { element.CurrentIsPassword() }
+        .map(|value| value.as_bool())
+        .map_err(map_error)
+}
+
+fn is_password_with_retry(element: &IUIAutomationElement) -> Result<bool, DesktopError> {
+    ffi::with_retry(|| unsafe { element.CurrentIsPassword() })
+        .map(|value| value.as_bool())
+        .map_err(map_error)
 }
 
 fn element_bool(
@@ -834,15 +874,12 @@ fn has_settable_value(element: &IUIAutomationElement) -> bool {
 /// The actions this element can actually perform.
 ///
 /// Only patterns that are really present are advertised: a model that is told a
-/// pane is clickable, and then refused, spends a step learning nothing. The two
-/// pointer actions are the exception the platform forces: no UI Automation
-/// pattern expresses a secondary or a double click, and a provider without an
-/// invoke pattern has no click either, so an element with a rectangle to point
-/// at advertises the physical fallbacks `perform` implements.
+/// pane is clickable, and then refused, spends a step learning nothing.
 fn available_actions(
     element: &IUIAutomationElement,
     has_value: bool,
     has_bounds: bool,
+    allow_hold: bool,
 ) -> Vec<ActionKind> {
     // SAFETY: the element is live for the duration of the call.
     let can_invoke = unsafe {
@@ -872,7 +909,7 @@ fn available_actions(
                 .is_ok()
     };
     action_set(
-        can_invoke, can_legacy, has_value, can_select, can_scroll, has_bounds,
+        can_invoke, can_legacy, has_value, can_select, can_scroll, has_bounds, allow_hold,
     )
 }
 
@@ -884,17 +921,18 @@ fn action_set(
     can_select: bool,
     can_scroll: bool,
     has_bounds: bool,
+    allow_hold: bool,
 ) -> Vec<ActionKind> {
     let mut actions = Vec::new();
     if can_invoke || can_legacy || has_bounds {
         actions.push(ActionKind::Click);
     }
     if has_bounds {
-        // No pattern exists for either action, so the physical fallback is the
-        // only implementation; withholding them would make the capability
-        // unreachable through the answer gate rather than safer.
         actions.push(ActionKind::RightClick);
         actions.push(ActionKind::DoubleClick);
+        if allow_hold {
+            actions.push(ActionKind::LongPress);
+        }
     }
     if has_value {
         actions.push(ActionKind::SetValue);
@@ -922,11 +960,6 @@ fn target_identity(exe_name: Option<&str>, class_name: &str) -> (String, String)
     (name.to_ascii_lowercase(), name.to_string())
 }
 
-/// Map a UI Automation failure onto the contract's refusals.
-///
-/// The distinction that matters is timeout versus everything else: a provider
-/// that did not answer must not read as "that element is gone", because the
-/// caller would then re-inspect a window that is still perfectly fine.
 /// Map a UI Automation failure onto the contract's refusals.
 ///
 /// The distinction that matters is what the caller should do next: a provider

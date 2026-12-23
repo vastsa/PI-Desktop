@@ -15,7 +15,7 @@ const { IPC } = await import("@pi-desktop/shared");
 
 const SESSION = "session-1";
 
-function makeRelay({ activeSession = SESSION, answerTimeoutMs = 50, now } = {}) {
+function makeRelay({ activeSession = SESSION, answerTimeoutMs = 50, now, regenerate } = {}) {
   const sent = [];
   const relay = createComposerSuggestionRelay({
     sendToRenderer: (channel, payload) => {
@@ -24,6 +24,7 @@ function makeRelay({ activeSession = SESSION, answerTimeoutMs = 50, now } = {}) 
     },
     getActiveSession: () => (activeSession ? { sessionId: activeSession } : null),
     answerTimeoutMs,
+    regenerate,
     now,
   });
   return { relay, sent, select(sessionId) { activeSession = sessionId; relay.noteActiveSessionChanged(); } };
@@ -167,6 +168,33 @@ async function getTarget(relay, sent, pluginId = OWNER) {
   assert.notEqual(target, REVISION);
   return target;
 }
+
+test("session targets survive a switch once; only a live owner gets a refresh", async () => {
+  const refreshes = [];
+  const { relay, sent, select } = makeRelay({ regenerate: (...args) => refreshes.push(args) });
+  relay.noteTurnStarted(SESSION, "turn-1");
+  const probe = relay.getTarget(OWNER, { ...TARGET_INPUT, retainForSession: true });
+  assert.equal(sent.at(-1).pluginId, OWNER);
+  relay.settle({ requestId: sent.at(-1).requestId, shown: true, revision: REVISION });
+  const target = await probe;
+  select("other");
+  const input = { target, candidates: ["first", "second"], controls: { navigate: true, regenerate: true } };
+  const pending = relay.offerCandidates(OWNER, input);
+  const offer = sent.at(-1);
+  assert.equal(offer.retainForSession, true);
+  assert.deepEqual(offer.controls, input.controls);
+  const { requestId } = offer;
+  relay.settle({ requestId, shown: false, retained: true, reason: "session-not-visible" });
+  assert.equal((await pending).shown, false);
+  assert.equal((await relay.offerCandidates(OWNER, input)).shown, false);
+  const refresh = { requestId, shown: true, action: "regenerate" };
+  assert.equal(relay.settle(refresh), false);
+  select(SESSION);
+  assert.equal(relay.settle(refresh), true);
+  assert.deepEqual(refreshes, [[OWNER, { ...TARGET_INPUT, requestId }]]);
+  relay.clearPlugin(OWNER);
+  assert.equal(relay.settle(refresh), false);
+});
 
 test("target probes require a visible session and a known matching turn before reaching the renderer", async () => {
   const { relay, sent } = makeRelay();

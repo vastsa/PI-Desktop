@@ -66,6 +66,13 @@ pub enum Dispatched {
     PhysicalInput,
 }
 
+#[derive(Debug)]
+pub enum Dispatch {
+    Complete(Dispatched),
+    #[cfg(any(windows, test))]
+    Holding(super::long_press::LongPress),
+}
+
 /// Variants a given platform may never produce — `Elevated` is Windows-only,
 /// `Unsupported` comes from the fallback — are kept so the contract is the
 /// same everywhere and a port does not have to widen the enum.
@@ -77,6 +84,8 @@ pub enum DesktopError {
     PermissionMissing,
     TargetGone,
     Elevated,
+    /// Secure input is active or a password field holds focus / is targeted.
+    SecureInput,
     ElementNotFound,
     NotActionable,
     Timeout,
@@ -134,7 +143,7 @@ pub trait Desktop: Send + Sync {
         target: &TargetRef,
         uid: Option<&str>,
         action: &Action,
-    ) -> Result<Dispatched, DesktopError>;
+    ) -> Result<Dispatch, DesktopError>;
 
     /// Process ids that belong to this application, so policy can refuse our
     /// own windows without trusting a name comparison.
@@ -219,7 +228,7 @@ impl Desktop for UnsupportedDesktop {
         _target: &TargetRef,
         _uid: Option<&str>,
         _action: &Action,
-    ) -> Result<Dispatched, DesktopError> {
+    ) -> Result<Dispatch, DesktopError> {
         Err(DesktopError::Unsupported)
     }
 }

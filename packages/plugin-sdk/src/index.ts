@@ -1,26 +1,26 @@
+import type { PluginComposerSuggestInput, PluginComposerSuggestResult, PluginComposerClearSuggestionInput, PluginComposerSuggestCandidatesInput, PluginComposerSuggestionTargetInput } from "./composer-suggestions.js";
+export * from "./composer-suggestions.js";
+export type * from "./session-artifacts.js";
+import type { PluginActiveSession } from "./session-selection.js";
+export type * from "./session-selection.js";
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
 import { manifestEntryError, relativePathError } from "./manifest-entry.js";
 import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
 import type { PluginLocalizedString } from "./localized-string.js";
+import { validateUiSlots, type PluginUiSlot, type PluginRendererActivation } from "./ui-slots.js";
+export type { PluginUiSlot, PluginRendererActivation } from "./ui-slots.js";
 export * from "./context-cards.js";
+import { validateAgentContributions, type ContextStrategyContribution } from "./context-strategies.js";
+export type * from "./context-strategies.js";
+export { MAX_AGENT_EXTENSIONS_PER_PLUGIN } from "./context-strategies.js";
+import { validateExpertContributions, type PluginExpertContrib } from "./experts.js";
+export * from "./experts.js";
 export * from "./localized-string.js";
-import {
-  parseFsPolicy,
-  resolveFsAccess,
-  PLUGIN_FS_MODES,
-  type PluginFsPolicy,
-} from "./fs-policy.js";
+import { parseFsPolicy, resolveFsAccess, PLUGIN_FS_MODES, type PluginFsPolicy } from "./fs-policy.js";
 import { validateMcpServer } from "./mcp-config.js";
 import { parseNetDomains, type PluginNetDomain } from "./net-policy.js";
-import {
-  isThemeAssetPath,
-  normalizeThemeAssetPath,
-  THEME_ASSET_EXTENSIONS,
-} from "./theme-css.js";
-import {
-  validatePluginThemeVariableDeclaration,
-  type PluginThemeVariableContrib,
-} from "./theme-variables.js";
+import { isThemeAssetPath, normalizeThemeAssetPath, THEME_ASSET_EXTENSIONS } from "./theme-css.js";
+import { validatePluginThemeVariableDeclaration, type PluginThemeVariableContrib } from "./theme-variables.js";
 
 /** Host-mediated HTTP request; redirect defaults to the legacy follow policy. */
 export type PluginNetFetchInput = {
@@ -146,6 +146,8 @@ export type PluginManifest = {
     resizable?: boolean;
   };
   contributes?: {
+    uiSlots?: PluginUiSlot[];
+    rendererActivation?: PluginRendererActivation[];
     commands?: Array<{
       id: string;
       title: string;
@@ -175,6 +177,9 @@ export type PluginManifest = {
      * the plugin directory (spec 07-plugins/16).
      */
     agentExtensions?: string[];
+    contextStrategies?: ContextStrategyContribution[];
+    /** Multi-version Session Experts contributed by this plugin. */
+    experts?: PluginExpertContrib[];
     /**
      * Providers this plugin adds to Settings' provider list. Requires the
      * `provider.register` permission; each row is read-only for the user and
@@ -209,6 +214,7 @@ export type PluginManifest = {
     composerTransforms?: PluginComposerTransformContrib[];
     /** Opt into the process-only `onModelContext` hook (`agent.modelContext`). */
     modelContext?: true;
+    sessionContext?: true;
     /** Opt in to a native worker hierarchy; no session data is sent to the plugin. */
     sessionCollaborationSidebar?: true;
     /**
@@ -263,75 +269,6 @@ export type PluginComposerTransformInput = {
   modelKey?: string;
 };
 
-/**
- * Longest suggestion text the host keeps, in characters. Longer text is cut;
- * the composer draws it in one line with an ellipsis either way.
- */
-export const PLUGIN_COMPOSER_SUGGESTION_MAX_CHARS = 200;
-/** Lifetime of one suggestion when `ttlMs` is omitted, in milliseconds. */
-export const PLUGIN_COMPOSER_SUGGESTION_TTL_MS = 120_000;
-/** Shortest and longest lifetime a caller may ask for, in milliseconds. */
-export const PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS = 1_000;
-export const PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS = 600_000;
-
-/**
- * `pi.composer.suggest`: one dismissible line the composer shows in its
- * placeholder layer while the draft is empty (`composer.suggest`).
- *
- * `sessionId` and `turnId` are the ones the plugin learned from
- * `session:turnEnded`. The host shows the text only while that session is
- * still the one on screen, no newer turn has started, and the draft is empty,
- * so an answer that took a model request to produce cannot surface in a place
- * the user already left. `text` is one line: the host folds line breaks and
- * runs of whitespace into single spaces and cuts the result at
- * `PLUGIN_COMPOSER_SUGGESTION_MAX_CHARS`. `ttlMs` defaults to
- * `PLUGIN_COMPOSER_SUGGESTION_TTL_MS` and is clamped into
- * `PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS`..`PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS`.
- */
-export type PluginComposerSuggestInput = {
-  readonly sessionId: string;
-  /** The turn the suggestion belongs to; a older turn that already ran is stale. */
-  readonly turnId?: string;
-  readonly text: string;
-  readonly ttlMs?: number;
-};
-
-/**
- * Why a suggestion is not on screen.
- * - `session-not-visible`: that session is not the one the user is looking at.
- * - `draft-not-empty`: the composer already holds text or an attachment.
- * - `stale-turn`: the session has run a newer turn since `turnId`, so the
- *   suggestion would arrive about a moment that is already over.
- * - `replaced`: a newer suggestion took the slot before this one was answered.
- * - `unsupported`: nothing could take it — no window, no composer mounted, or
- *   the shell did not answer in time.
- */
-export const PLUGIN_COMPOSER_SUGGESTION_REFUSALS = [
-  "session-not-visible",
-  "draft-not-empty",
-  "stale-turn",
-  "replaced",
-  "unsupported",
-] as const;
-
-export type PluginComposerSuggestionRefusal =
-  (typeof PLUGIN_COMPOSER_SUGGESTION_REFUSALS)[number];
-
-/**
- * `pi.composer.suggest` answer. A place that will not show the text is not an
- * error: `shown: false` and a `reason` let a plugin log the miss and decide
- * whether to spend another completion. Only malformed input throws —
- * `INVALID_PARAMS`, like every other host API.
- */
-export type PluginComposerSuggestResult =
-  | { readonly shown: true }
-  | { readonly shown: false; readonly reason: PluginComposerSuggestionRefusal };
-
-/**
- * `pi.composer.clearSuggestion`: drop this plugin's suggestion. `sessionId`
- * defaults to the session the user is looking at.
- */
-export type PluginComposerClearSuggestionInput = { readonly sessionId?: string };
 
 export type PluginSessionMessage =
   | { role: "user"; content: string; createdAt: string }
@@ -476,6 +413,10 @@ export type PluginUsageTurn = {
   sessionId: string;
   sessionTitle: string | null;
   projectId: number | null;
+  /**
+   * Model the turn was admitted with. Counters cover the whole turn, which may
+   * include requests after a mid-turn model switch or subagents on other models.
+   */
   providerId: string | null;
   modelId: string | null;
   startedAt: number;
@@ -996,7 +937,6 @@ export type PluginTool = {
 export type PluginToolExecContext = {
   sessionId?: string;
   turnId?: string;
-  /** Durable session operating mode. Host-core is authoritative (ADR 0211). */
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
   modelKey?: string;
@@ -1035,30 +975,9 @@ export type PluginLlmContext = {
   truncated: boolean;
 };
 
-/**
- * The host turn one session is running right now (spec 07-plugins/03 §session).
- *
- * `turnId` is the durable identity the host opened for that turn, so a plugin
- * can scope its own work by turn instead of guessing from the previous turn's
- * end event or from draft changes. `startedAt` is the host's clock in epoch ms.
- */
-export type PluginActiveTurn = {
-  readonly turnId: string;
-  readonly startedAt: number;
-};
 
-/**
- * The session the user is looking at, as the host shows it.
- *
- * `projectPath` is the working directory of the session's project (`null` for a
- * session without one). `activeTurn` is `null` while the session is idle. The
- * snapshot is a value, not a handle: the session can change or stop between two
- * calls, so a plugin must compare `sessionId` instead of assuming it held.
- */
-export type PluginActiveSession = {
-  readonly sessionId: string;
-  readonly projectPath: string | null;
-  readonly activeTurn: PluginActiveTurn | null;
+export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "projectPath"> & {
+  readonly path: string;
 };
 
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
@@ -1345,14 +1264,11 @@ export type PluginThemeSummary = {
 export type PluginAppCapabilities = {
   sessionUserMessagePersisted?: boolean;
   composerSuggestionCandidates?: boolean;
+  composerSessionSuggestions?: boolean;
+  /** Host brings the main window forward for a click-originated `session/open`. */
+  sessionOpenActivatesWindow?: boolean;
 };
 
-export type PluginComposerSuggestionTargetInput = { sessionId: string; turnId: string };
-export type PluginComposerSuggestCandidatesInput = {
-  target: string;
-  candidates: readonly string[];
-  ttlMs?: number;
-};
 
 export type PluginSessionTurnStarted = { sessionId: string; turnId: string };
 export type PluginSessionUserMessagePersisted = PluginSessionTurnStarted & { messageId: string };
@@ -1361,6 +1277,8 @@ export type PluginModelContextInput = PluginSessionTurnStarted & { projectId?: s
 export type PluginModelContextResult = { text: string };
 
 type PluginObservedSessionEvents = {
+  "session:artifactsChanged": import("./session-artifacts.js").PluginArtifactsChanged;
+  "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
   "session:turnStarted": PluginSessionTurnStarted;
   "session:userMessagePersisted": PluginSessionUserMessagePersisted;
 };
@@ -1552,6 +1470,7 @@ export type PluginHostApi = {
   };
   agent: {
     registerTool: (tool: PluginTool) => Promise<void>;
+    setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
   };
@@ -1560,15 +1479,11 @@ export type PluginHostApi = {
   };
   session: {
     getLlmContext: () => Promise<PluginLlmContext>;
-    /**
-     * The session the user is looking at, or `null` at home and while no chat
-     * session is selected. This is the snapshot the `session:activated` event
-     * carries, so a plugin that subscribes does not need to poll.
-     *
-     * It takes no session id: the host reports the selection instead of letting
-     * a plugin address a session the user is not looking at.
-     */
+    /** The `session:activated` snapshot, or null without a selection. Neither method accepts a session id. */
     getActive: () => Promise<PluginActiveSession | null>;
+    /** Local scratch location only. Requires workspace fs.read; does not extend the plugin's file grants. */
+    getActiveDirectory?: () => Promise<PluginSessionDirectory | null>;
+    artifacts?: import("./session-artifacts.js").PluginSessionArtifacts;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {
       sessionId: string;
@@ -1743,15 +1658,12 @@ export type PluginModule = PluginContextCardHooks & {
   onComposerTransform?: (
     input: PluginComposerTransformInput,
   ) => Promise<string> | string;
-  /** Return optional lower-trust text for one managed session turn. */
-  onModelContext?: (
-    input: PluginModelContextInput,
-    context: { signal: AbortSignal },
-  ) => Promise<PluginModelContextResult | void> | PluginModelContextResult | void;
+  onModelContext?: ContextHook<PluginModelContextInput>;
+  onSessionContext?: ContextHook<PluginModelContextInput & { reason: "initial" | "after_compaction" }>;
 };
 
-/** Upper bound on ExtensionAPI modules one plugin may contribute. */
-export const MAX_AGENT_EXTENSIONS_PER_PLUGIN = 8;
+type ContextHook<Input> = (input: Input, context: { signal: AbortSignal }) => PluginModelContextResult | void | Promise<PluginModelContextResult | void>;
+
 /** Upper bound on system-wide accelerators one plugin may declare. */
 export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
 
@@ -1779,6 +1691,7 @@ export const PLUGIN_PERMISSIONS = [
   // (`composer.transform`) rather than with the display-only grants.
   "composer.suggest",
   "agent.extension",
+  "agent.expert",
   // Renderer slots (`docs/plugin-plan/ui/`): the entry module loads into the
   // host renderer's own document, so the surface it can touch is the
   // renderer itself. One umbrella permission, like `agent.extension`.
@@ -1789,6 +1702,8 @@ export const PLUGIN_PERMISSIONS = [
   "models.list",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
   "session.observe",
   "session.import",
   "session.read.own",
@@ -1917,17 +1832,20 @@ export function validateManifest(raw: unknown): {
     }
   }
   const contributesError = validateContributions(m.contributes);
+  if (!contributesError) {
+    const slotsError = validateUiSlots(m);
+    if (slotsError) return { ok: false, error: slotsError };
+  }
   if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
     return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
   }
-  if (m.contributes?.modelContext !== undefined && m.contributes.modelContext !== true) {
-    return { ok: false, error: "contributes.modelContext must be true" };
-  }
-  if (m.contributes?.modelContext === true && !Array.isArray(m.permissions)) {
-    return { ok: false, error: "contributes.modelContext requires the agent.modelContext permission" };
-  }
-  if (m.contributes?.modelContext === true && !m.permissions?.includes("agent.modelContext")) {
-    return { ok: false, error: "contributes.modelContext requires the agent.modelContext permission" };
+  for (const name of ["modelContext", "sessionContext"] as const) {
+    const value = m.contributes?.[name];
+    if (value === undefined) continue;
+    if (value !== true) return { ok: false, error: `contributes.${name} must be true` };
+    if (!Array.isArray(m.permissions) || !m.permissions.includes("agent.modelContext")) {
+      return { ok: false, error: `contributes.${name} requires the agent.modelContext permission` };
+    }
   }
   if (
     !contributesError &&
@@ -1935,6 +1853,9 @@ export function validateManifest(raw: unknown): {
     !(m.permissions ?? []).includes("agent.extension")
   ) {
     return { ok: false, error: "contributes.agentExtensions requires the agent.extension permission" };
+  }
+  if (!contributesError && m.contributes?.experts?.length && !(Array.isArray(m.permissions) && m.permissions.includes("agent.expert"))) {
+    return { ok: false, error: "contributes.experts requires the agent.expert permission" };
   }
   if (
     !contributesError &&
@@ -2024,6 +1945,8 @@ export function validateContributions(
   }
   const cardsError = validateContextCardDeclarations(contributes.contextCards);
   if (cardsError) return cardsError;
+  const expertsError = validateExpertContributions(contributes.experts);
+  if (expertsError) return expertsError;
 
   if (contributes.sessionCollaborationSidebar !== undefined && contributes.sessionCollaborationSidebar !== true) {
     return "contributes.sessionCollaborationSidebar must be true when present";
@@ -2187,21 +2110,8 @@ export function validateContributions(
     if (pathError) return pathError;
   }
 
-  const agentExtensions = contributes.agentExtensions ?? [];
-  if (!Array.isArray(agentExtensions)) return "contributes.agentExtensions must be an array";
-  if (agentExtensions.length > MAX_AGENT_EXTENSIONS_PER_PLUGIN) {
-    return `contributes.agentExtensions allows at most ${MAX_AGENT_EXTENSIONS_PER_PLUGIN} entries`;
-  }
-  for (const entry of agentExtensions) {
-    if (typeof entry !== "string" || !entry.trim()) {
-      return "contributes.agentExtensions entries must be paths";
-    }
-    const pathError = relativePathError(entry, "contributes.agentExtensions path");
-    if (pathError) return pathError;
-    if (!/\.(ts|mts|js|mjs)$/.test(entry)) {
-      return "contributes.agentExtensions entries must be .ts or .js files";
-    }
-  }
+  const agentError = validateAgentContributions(contributes.agentExtensions ?? [], contributes.contextStrategies, relativePathError);
+  if (agentError) return agentError;
 
   const declaredProviders = contributes.providers ?? [];
   if (!Array.isArray(declaredProviders)) return "contributes.providers must be an array";
@@ -2819,44 +2729,7 @@ export {
   type ResolvedFsAccess,
 } from "./fs-policy.js";
 
-export {
-  PLUGIN_RENDERER_SCHEME,
-  PLUGIN_RENDERER_SLOTS,
-  PLUGIN_SLOT_POSITIONS,
-  PLUGIN_RENDERER_ACTIONS,
-  PLUGIN_INSERT_TEXT_MAX_BYTES,
-  blockRendererLanguageKey,
-  slotRegistrationRefusal,
-  type PiRendererApi,
-  type PiRendererModule,
-  type PluginRendererSlot,
-  type PluginSlotPosition,
-  type PluginSlotMessage,
-  type PluginActionSlotProps,
-  type PluginEntryExtraSlotProps,
-  type PluginToolCardStatus,
-  type PluginToolCardSlotProps,
-  type PluginBlockRendererSlotProps,
-  type PluginComposerControlSlotProps,
-  type PluginSlotComponent,
-  type PluginActionSlotRegistration,
-  type PluginEntryExtraSlotRegistration,
-  type PluginToolCardSlotRegistration,
-  type PluginBlockRendererSlotRegistration,
-  type PluginComposerControlSlotRegistration,
-  type PluginSlotRegistration,
-  type PluginDisposer,
-  type PluginLayer,
-  type PluginRendererActionName,
-  type PluginRendererActionMap,
-  type PluginRendererDispatch,
-  type PluginCallPayload,
-  type PluginInsertTextPayload,
-  type PluginSlotErrorCode,
-  type PluginRendererErrorCode,
-  type PluginSlotRefusal,
-  type PluginComponentSlot,
-} from "./renderer.js";
+export * from "./renderer.js";
 
 export {
   PLUGIN_COMPOSER_TRIGGERS,

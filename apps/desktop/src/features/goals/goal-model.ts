@@ -21,7 +21,7 @@ export const GOAL_STATUS_LABEL_KEYS: Record<SessionGoalStatus, string> = {
 };
 
 /** Goal budget ranges: the Host's own bounds, so the form cannot send a value it refuses. */
-export const GOAL_BUDGET_LIMITS = { maxTurns: 10_000, maxTokens: Number.MAX_SAFE_INTEGER } as const;
+export const GOAL_BUDGET_LIMITS = { maxTurns: 10_000, minTokens: 0, maxTokens: Number.MAX_SAFE_INTEGER } as const;
 
 /**
  * One budget field as typed: empty is unlimited (`null`), a whole number in
@@ -34,7 +34,7 @@ export function parseGoalBudgetField(text: string, field: "maxTurns" | "maxToken
   const number = Number(value);
   if (!Number.isSafeInteger(number)) return undefined;
   if (field === "maxTurns") return number >= 1 && number <= GOAL_BUDGET_LIMITS.maxTurns ? number : undefined;
-  return number <= GOAL_BUDGET_LIMITS.maxTokens ? number : undefined;
+  return number >= GOAL_BUDGET_LIMITS.minTokens && number <= GOAL_BUDGET_LIMITS.maxTokens ? number : undefined;
 }
 
 export function goalBudgetFieldText(value: number | null | undefined): string {

@@ -20,6 +20,7 @@ function extract(source, name) {
 
 function harness(native, { files = [], text = "", items = [], paused, sourceSessionId = "source",
   attachmentsAllowed = true, insertSucceeds = true, references = [], selection = { start: 7, end: 7 },
+  largePasteAsFile = true, types = ["Files"],
 } = {}) {
   const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
   const editor = read("../src/features/chat/composer/editor.ts");
@@ -32,7 +33,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   const element = { textContent: "before after" };
   const context = {
     inputBlocked: false, attachmentsAllowed, activeSessionId, fileReferencesRef: { current: references },
-    draftKey: sourceSessionId ?? "home", largePasteThreshold: 1000,
+    draftKey: sourceSessionId ?? "home", largePasteThreshold: 1000, largePasteAsFile,
     ref: { current: element }, valueRef: { current: element.textContent },
     previousWorkspacePathRef: { current: "/synthetic/project" },
     snapshotReferences: () => [], invalidateComposerTransforms() {},
@@ -42,6 +43,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   };
   let sequence = 0;
   const environment = {
+    copied: { current: null },
     module: { exports: {} }, Array, TextEncoder, crypto, FILE_LINES_CLIPBOARD_TYPE,
     context: () => context, ...context, draft: context, isInputBlocked: false,
     setPasting() {}, readEditorValue: editor => editor.textContent,
@@ -75,6 +77,8 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     materializeDraftSession: async () => { created.push(workspacePath); activeSessionId = "created"; return "created"; },
   };
   const code = ["clipboardFiles", "preferClipboardText", "normalizeClipboardLineEndings"].map(name => extract(editor, name)).join("\n")
+    + "\n" + extract(read("../src/lib/composer-draft-cache.ts"), "isDraftAttachmentPath")
+    + "\n" + extract(hook, "retainedDraftFiles")
     + "\nmodule.exports = " + extract(hook, "pasteClipboardFiles");
   vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, environment);
   return {
@@ -85,7 +89,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     paste: () => environment.module.exports({
       currentTarget: element,
       preventDefault() {},
-      clipboardData: { files, items, types: ["Files"], getData: (type) => type === "text/plain" ? text : "" },
+      clipboardData: { files, items, types, getData: (type) => type === "text/plain" ? text : "" },
     }),
   };
 }
@@ -196,11 +200,22 @@ for (const navigate of ["switchSession", "switchProject"]) {
   });
 }
 
-test("home folder paste materializes only its original unchanged workspace", async () => {
+test("home folder paste stays owned by the original in-memory draft", async () => {
   const run = harness({ items: [folder], token: null }, { sourceSessionId: null });
   await run.paste();
-  assert.deepEqual(run.created, ["/synthetic/project"]);
-  assert.equal(run.drafts[0].references[0].sessionId, "created");
+  assert.deepEqual(run.created, []);
+  assert.equal(run.drafts[0].references[0].sessionId, "");
+  assert.equal(run.writes[0].key, "home");
+});
+
+test("home screenshots and large text stay in the draft until submit", async () => {
+  for (const input of [{ files: [new File(["png"], "image.png", { type: "image/png" })] }, { text: "x".repeat(1100) }]) {
+    const run = harness(null, { sourceSessionId: null, ...input });
+    await run.paste();
+    assert.deepEqual(run.created, []);
+    assert.equal(run.drafts[0].references[0].sessionId, "");
+    assert.equal(run.writes[0].key, "home");
+  }
 });
 
 test("Word text plus a generated image keeps text paste without a native file read", async () => {
@@ -219,4 +234,39 @@ test("screenshot-only paste transfers image bytes without waiting for native dir
   assert.deepEqual(run.nativeReads, []);
   assert.equal(run.transfers.length, 1);
   assert.equal(new TextDecoder().decode(run.transfers[0][0].data), "screenshot bytes");
+});
+
+test("oversized text paste spills into a session scratch text file by default", async () => {
+  const text = "x".repeat(1001);
+  const run = harness(null, { text, types: ["text/plain"] });
+  await run.paste();
+  assert.equal(run.transfers.length, 1);
+  assert.match(run.transfers[0][0].name, /^pasted-text-[0-9a-f]{8}\.txt$/);
+  assert.equal(new TextDecoder().decode(run.transfers[0][0].data), text);
+  assert.deepEqual(run.textInsertions, []);
+});
+
+test("oversized text paste stays inline when the agent cannot read local scratch", async () => {
+  const text = "remote\r\n".repeat(200);
+  const run = harness(null, { text, largePasteAsFile: false, types: ["text/plain"] });
+  await run.paste();
+  assert.deepEqual(run.transfers, []);
+  assert.deepEqual(run.nativeReads, []);
+  assert.deepEqual(run.created, []);
+  assert.deepEqual(run.textInsertions, [text]);
+  assert.deepEqual(run.errors, []);
+});
+
+test("inline oversized text paste still materializes nothing from a home draft", async () => {
+  const run = harness(null, { text: "y".repeat(5000), largePasteAsFile: false, sourceSessionId: null, types: ["text/plain"] });
+  await run.paste();
+  assert.deepEqual(run.created, []);
+  assert.deepEqual(run.transfers, []);
+  assert.equal(run.textInsertions.length, 1);
+});
+
+test("remote-workspace clipboard files keep their existing attachment flow", async () => {
+  const run = harness(null, { files: [new File(["notes"], "notes.txt", { type: "text/plain" })], largePasteAsFile: false });
+  await run.paste();
+  assert.equal(run.transfers.length, 1);
 });

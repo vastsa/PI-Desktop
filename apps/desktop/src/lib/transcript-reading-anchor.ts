@@ -68,8 +68,12 @@ export function isTranscriptTextAnchorInViewport(
 }
 
 export function captureTranscriptTextAnchor(scroller: HTMLElement, row: HTMLElement | null): TranscriptTextAnchor | undefined {
+  // Tool and image rows may have no text. Check again on the next scroll so
+  // late prose can become an anchor without measuring an empty row each frame.
+  const blocks = row?.querySelectorAll<HTMLElement>(BLOCKS);
+  if (!blocks?.length) return;
   const viewport = scroller.getBoundingClientRect();
-  for (const element of row?.querySelectorAll<HTMLElement>(BLOCKS) ?? []) {
+  for (const element of blocks) {
     const block = element.getBoundingClientRect();
     if (block.height <= 0 || block.bottom <= viewport.top || block.top >= viewport.bottom) continue;
     const character = visibleCharacter(element, viewport);

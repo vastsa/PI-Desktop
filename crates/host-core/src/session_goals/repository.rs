@@ -12,7 +12,7 @@ use crate::db::now_ms;
 
 const COLUMNS: &str = "session_id, objective, acceptance, status, revision, max_turns, \
     max_tokens, turns_used, tokens_used, elapsed_ms, next_due_at, last_run_id, last_note, \
-    created_at, updated_at, run_base_turns, run_base_tokens, run_base_elapsed_ms";
+    created_at, updated_at, run_base_turns, run_base_tokens, run_base_elapsed_ms, acceptance_revision";
 
 fn conversion(
     index: usize,
@@ -53,6 +53,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<SessionGoal> {
         run_base_turns: row.get(15)?,
         run_base_tokens: row.get(16)?,
         run_base_elapsed_ms: row.get(17)?,
+        acceptance_revision: row.get(18)?,
     })
 }
 
@@ -72,7 +73,7 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO session_goal_state ({COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18)
+                 ?16, ?17, ?18, ?19)
          ON CONFLICT(session_id) DO UPDATE SET
            objective = excluded.objective,
            acceptance = excluded.acceptance,
@@ -90,7 +91,8 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
            updated_at = excluded.updated_at,
            run_base_turns = excluded.run_base_turns,
            run_base_tokens = excluded.run_base_tokens,
-           run_base_elapsed_ms = excluded.run_base_elapsed_ms"
+           run_base_elapsed_ms = excluded.run_base_elapsed_ms,
+           acceptance_revision = excluded.acceptance_revision"
     ))?
     .execute(params![
         goal.session_id,
@@ -111,6 +113,7 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
         goal.run_base_turns,
         goal.run_base_tokens,
         goal.run_base_elapsed_ms,
+        goal.acceptance_revision,
     ])?;
     Ok(())
 }
@@ -122,7 +125,7 @@ pub(super) fn update(conn: &Connection, goal: &SessionGoal, expected: i64) -> Re
         .prepare_cached(
             "UPDATE session_goal_state SET objective = ?3, acceptance = ?4, status = ?5,
                revision = ?6, max_turns = ?7, max_tokens = ?8, next_due_at = ?9,
-               updated_at = ?10
+               updated_at = ?10, acceptance_revision = ?11
              WHERE session_id = ?1 AND revision = ?2",
         )?
         .execute(params![
@@ -136,6 +139,7 @@ pub(super) fn update(conn: &Connection, goal: &SessionGoal, expected: i64) -> Re
             goal.max_tokens,
             goal.next_due_at,
             goal.updated_at,
+            goal.acceptance_revision,
         ])?;
     if changed != 1 {
         return Err(goal_error("GOAL_REVISION_CONFLICT"));
@@ -181,6 +185,7 @@ pub(super) fn add_usage(
 }
 
 /// Point the goal at the run that last carried it; `None` clears it.
+#[cfg(test)]
 pub(super) fn set_last_run(
     conn: &Connection,
     session_id: &str,
@@ -281,6 +286,7 @@ pub(super) fn session_exists(conn: &Connection, session_id: &str) -> Result<bool
 }
 
 /// A staged-mode run that belongs to `session_id`.
+#[cfg(test)]
 pub(super) fn run_owned(conn: &Connection, session_id: &str, run_id: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM mode_runs WHERE id = ?1 AND session_id = ?2)",

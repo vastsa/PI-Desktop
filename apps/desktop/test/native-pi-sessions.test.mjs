@@ -17,7 +17,7 @@ test("native model readiness uses capability instead of Desktop secrets", () => 
 test("native abort bypasses smart-stop rewrite and refreshes source detail", () => {
   const abort = transcript.slice(transcript.indexOf("abort: async"));
   const native = abort.slice(abort.indexOf('source === "pi-native"'), abort.indexOf("const submittedDraft"));
-  assert.match(native, /api\.abort\(sessionId\)/);
+  assert.match(native, /api\.abort\(sessionId, \{ scope: abortScope \}\)/);
   assert.match(native, /api\.getSession/);
   assert.match(native, /return;/);
   assert.doesNotMatch(native, /replaceSessionMessages|resolveComposerSmartStop/);
@@ -77,7 +77,7 @@ function stateHarness(state) {
 test("durable user acknowledgement reconciles active, cached and background rows across reselects", () => {
   for (const activeSessionId of ["native-pi:fixture", "desktop-session"]) {
     const id = "native-pi:fixture";
-    const state = { activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
+    const state = { agentStatuses: {}, activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
     const runtime = {
       liveSessionTranscripts: new Set(), sessionTranscriptCache: new Map([[id, [...state.messages]]]),
       cacheSessionTranscript: (key, rows) => runtime.sessionTranscriptCache.set(key, rows),
@@ -246,6 +246,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
     "../services/session-collaboration": { readSessionCollaboration() {} },
     "../services/session-search": { localNativeProjectPaths, searchSessionsAcrossSources },
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
+    "../experts/expert-launch": { validateSessionBaseModeSwitch: async () => undefined },
   });
   registerSessionIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
@@ -542,6 +543,7 @@ test("native terminal events re-key exactly the provisional row they name", asyn
   const state = {
     activeSessionId: id,
     messages: [provisional, otherStream],
+    agentStatuses: {},
     retainedTranscripts: { [id]: [provisional, otherStream] },
     runningSessions: { [id]: true },
     isRunning: true,

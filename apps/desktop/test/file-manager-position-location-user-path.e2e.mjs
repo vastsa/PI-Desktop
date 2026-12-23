@@ -186,7 +186,7 @@ app.whenReady().then(async () => {
     assert.equal((await state()).reads.length, beforeInvalid, 'invalid envelopes cannot reach fm.read');
     report.invalid = await state();
     await emit(locations.ordinaryMime);
-    await until('window.__fixtureState().reads.some(read => read.path.endsWith("/attachment"))', 'untyped external attachment');
+    await until('window.__fixtureState().reads.some(read => read.path.endsWith("attachment"))', 'untyped external attachment');
     await frame();
     const beforeMime = (await state()).reads.length;
     await emit(locations.mime);

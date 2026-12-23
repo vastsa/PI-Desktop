@@ -125,7 +125,7 @@ fn corrupted_reference_does_not_replace_a_legacy_file_or_hide_history() {
 }
 
 #[test]
-fn revisions_checkpoints_compactions_and_indexed_reads_restore_complete_images() {
+fn checkpoints_compactions_and_indexed_reads_restore_complete_images() {
     let dir = tempfile::tempdir().unwrap();
     let record = screenshot();
     append_message(dir.path(), "s", "old", &record).unwrap();
@@ -144,19 +144,6 @@ fn revisions_checkpoints_compactions_and_indexed_reads_restore_complete_images()
             .blocks,
         record.blocks
     );
-    let revision = RevisionRecord {
-        root_user_id: "root".into(),
-        revision_index: 1,
-        created_at: record.created_at.clone(),
-        messages: vec![record.clone()],
-        turns: Default::default(),
-    };
-    append_revision(dir.path(), "s", &revision).unwrap();
-    let branch = read_revision(dir.path(), "s", "root", 1).unwrap().unwrap();
-    let RevisionPayload::Stored(branch) = branch else {
-        panic!("expected stored revision")
-    };
-    assert_eq!(branch.messages[0].blocks, record.blocks);
     let checkpoint = InflightRecord {
         schema: INFLIGHT_SCHEMA,
         session_id: "s".into(),
@@ -191,18 +178,14 @@ fn revisions_checkpoints_compactions_and_indexed_reads_restore_complete_images()
         read_compactions(dir.path(), "s").unwrap()[0].retained_tail,
         compaction.retained_tail
     );
-    for path in [
-        revisions_path(dir.path(), "s").unwrap(),
-        inflight_path(dir.path(), "s").unwrap(),
-    ] {
-        assert_eq!(
-            fs::read_to_string(path)
-                .unwrap()
-                .matches("YWJjLw==")
-                .count(),
-            1
-        );
-    }
+    let path = inflight_path(dir.path(), "s").unwrap();
+    assert_eq!(
+        fs::read_to_string(path)
+            .unwrap()
+            .matches("YWJjLw==")
+            .count(),
+        1
+    );
 }
 
 fn nested_mirror(depth: usize) -> Value {

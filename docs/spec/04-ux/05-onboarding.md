@@ -78,14 +78,19 @@ baseline, and a locale without its own copy falls back to it.
   thinking excerpt, the goal bar above the composer, the sidebar's Recent
   sessions section, browser tab mute, file list, memory list, memory compaction
   — never an illustration.
-- A card whose change is a preference carries the shipped controls: Show
-  thinking and Fold finished thinking on the reasoning card, and the page size
-  plus Allow folding Recent sessions on the sidebar card. They start at the
+- The 0.25.0-beta.5 stack shows turn usage, idle chat archiving, context
+  compression, the preview program and Chrome sign-in import, in that order.
+  These are inert examples, not current preferences. They never read Chrome
+  profiles or change settings. The first action opens PR #2949; the others
+  open Behavior, Chat, About and System settings respectively.
+- The 0.25.0-beta.3 preference cards carry the shipped controls: Show
+  thinking and Fold finished thinking on the reasoning card. They start at the
   current values, write the real setting when clicked (optimistically, rolled
   back if the save fails), and replay the slice — the preview and the app never
-  disagree. A slice that needs the room keeps one card height and trades
-  description height for a taller stage; the Recent sessions list scrolls past
-  ten rows, like the sidebar it copies.
+  disagree. The sidebar card carries a drag handle that resizes its own Recent
+  sessions list in memory, like the sidebar it copies; it writes no setting. A
+  slice that needs the room keeps one card height and trades description height
+  for a taller stage.
 - Destinations: Settings (a dialog above this one — the cards are unmounted
   while it is open and come back on the same card), a built-in page, a plugin
   page (navigating retires the cards), and `https://` links only for the system

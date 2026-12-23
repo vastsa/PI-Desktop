@@ -37,21 +37,47 @@ fn mapped_project_paths(config: &StoredConfig, payload: &Value) -> Result<Option
     Ok(Some(paths))
 }
 
-fn mapped_project_path(config: &StoredConfig, payload: &Value) -> Result<Option<String>> {
-    let Some(paths) = mapped_project_paths(config, payload)? else {
-        return Ok(None);
-    };
-    let position = payload
-        .get("projectRootPosition")
-        .and_then(Value::as_u64)
-        .map(|value| value as usize);
-    if let Some(position) = position {
-        if let Some(path) = paths.get(position) {
+/// The local stored project group a synced group-scoped entity belongs to.
+///
+/// The synced logical identity wins, so an import keeps updating one project
+/// across a primary-folder change on either device; the mapped paths are only a
+/// fallback for a group this device has never seen.
+fn synced_project_group(
+    st: &mut AppState,
+    entity: &PortableEntity,
+    paths: &[String],
+) -> Result<Option<crate::db::ProjectGroupRecord>> {
+    if let Some(logical_id) = entity
+        .payload
+        .get("projectGroupLogicalId")
+        .and_then(Value::as_str)
+    {
+        if let Some(group) = domains::project_group_by_logical_id(st, logical_id)? {
+            return Ok(Some(group));
+        }
+    }
+    Ok(st
+        .db
+        .primary_group_for_path(&paths[0])?
+        .filter(|group| !group.legacy))
+}
+
+fn mapped_project_path(config: &StoredConfig, entity: &PortableEntity) -> Result<Option<String>> {
+    if let Some(root_id) = entity.root_mapping_key() {
+        if let Some(path) = config.project_mappings.get(&root_id) {
+            if !Path::new(path).is_dir() {
+                bail!("CONFIG_SYNC_MAPPING_REQUIRED: mapped project folder is unavailable");
+            }
             return Ok(Some(path.clone()));
         }
-        bail!("CONFIG_SYNC_MAPPING_REQUIRED: project root mapping is incomplete");
+        bail!("CONFIG_SYNC_MAPPING_REQUIRED: project root is not mapped");
     }
-    Ok(paths.into_iter().next())
+    if entity.payload.get("projectGroupLogicalId").is_some()
+        || entity.payload.get("projectRootPosition").is_some()
+    {
+        bail!("CONFIG_SYNC_MAPPING_REQUIRED: missing root identity");
+    }
+    Ok(None)
 }
 
 fn required_resource(bundle: &PendingBundle, entity: &PortableEntity) -> Result<String> {
@@ -118,19 +144,7 @@ fn apply_entity(
         if let (Some(current), Some(incoming)) =
             (current.as_object_mut(), entity.payload.as_object())
         {
-            for field in domains::PORTABLE_APPLICATION_FIELDS {
-                if !incoming.contains_key(*field) {
-                    current.remove(*field);
-                }
-            }
-            current.extend(
-                incoming
-                    .iter()
-                    .filter(|(name, _)| {
-                        domains::PORTABLE_APPLICATION_FIELDS.contains(&name.as_str())
-                    })
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
+            crate::config_sync::application::apply(current, incoming);
         }
         return st.db.set_setting("app", &current);
     }
@@ -203,7 +217,7 @@ fn apply_entity(
                 object.remove("headers");
             }
         }
-        if let Some(path) = mapped_project_path(config, &payload)? {
+        if let Some(path) = mapped_project_path(config, entity)? {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("projectLogicalId");
                 object.insert("projectPath".into(), Value::String(path));
@@ -234,7 +248,7 @@ fn apply_entity(
     if entity.domain == domains::DOMAIN_SKILLS {
         let mut input: crate::user_skills::UserSkillInput =
             serde_json::from_value(entity.payload.clone())?;
-        if let Some(path) = mapped_project_path(config, &entity.payload)? {
+        if let Some(path) = mapped_project_path(config, entity)? {
             input.project_path = Some(path);
             input.level = Some("project".into());
         }
@@ -324,21 +338,25 @@ fn apply_entity(
         return Ok(());
     }
     if entity.domain == domains::DOMAIN_MEMORY {
-        let Some(paths) = mapped_project_paths(config, &entity.payload)? else {
-            bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
-        };
         let group_logical_id = entity
             .payload
             .get("projectGroupLogicalId")
             .and_then(Value::as_str);
-        let is_group_memory =
-            group_logical_id.is_some() && entity.payload.get("projectRootPosition").is_none();
+        let is_group_memory = group_logical_id.is_some()
+            && entity.payload.get("projectLogicalId").is_none()
+            && entity.payload.get("projectRootPosition").is_none();
         if is_group_memory {
-            let group = st.db.stored_project_group_for_path(&paths[0])?;
+            let Some(paths) = mapped_project_paths(config, &entity.payload)? else {
+                bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
+            };
+            // Follow the group by its synced identity first: the mapped paths
+            // are ordered by the sender, and a primary-folder change there must
+            // not turn this import into a second project that takes the memory.
+            let group = synced_project_group(st, entity, &paths)?;
             let group_id = if let Some(group) = group {
                 group.id
             } else if entity.deleted {
-                if let Some(group) = st.db.project_group_for_path(&paths[0])? {
+                if let Some(group) = st.db.primary_group_for_path(&paths[0])? {
                     st.db.delete_project_memory(&group.primary_path)?;
                 }
                 return Ok(());
@@ -351,6 +369,9 @@ fn apply_entity(
                     .to_string();
                 st.db.create_project_group(&name, &paths)?.id
             };
+            if let Some(logical_id) = group_logical_id {
+                domains::bind_project_group_logical_id(st, &group_id, logical_id)?;
+            }
             if entity.deleted {
                 st.db.set_project_group_memory(&group_id, &json!([]))?;
             } else if let Some(memory) = entity.payload.get("memory") {
@@ -371,7 +392,7 @@ fn apply_entity(
             }
             return Ok(());
         }
-        let Some(path) = mapped_project_path(config, &entity.payload)? else {
+        let Some(path) = mapped_project_path(config, entity)? else {
             bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
         };
         if entity.deleted {
@@ -393,7 +414,8 @@ fn apply_entity(
     }
     if entity.domain == domains::DOMAIN_AUTOMATION {
         let mut payload = entity.payload.clone();
-        if let Some(path) = mapped_project_path(config, &payload)? {
+        crate::config_sync::portable_mode::decode_task(&mut payload);
+        if let Some(path) = mapped_project_path(config, entity)? {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("workspaceProjectLogicalId");
                 object.insert("workspacePath".into(), Value::String(path));
@@ -438,7 +460,7 @@ fn apply_entity(
                 return Ok(());
             }
             if scope == "project" {
-                let Some(path) = mapped_project_path(config, &entity.payload)? else {
+                let Some(path) = mapped_project_path(config, entity)? else {
                     bail!("CONFIG_SYNC_MAPPING_REQUIRED: project instructions need a local folder");
                 };
                 let instruction_path = Path::new(&path).join("AGENTS.md");
@@ -460,8 +482,10 @@ fn apply_entity(
         }
         let paths = mapped_project_paths(config, &entity.payload)?;
         let group_id = if let Some(paths) = paths {
-            if let Some(group) = st.db.project_group_for_path(&paths[0])? {
+            if let Some(group) = synced_project_group(st, entity, &paths)? {
                 group.id
+            } else if entity.deleted {
+                return Ok(());
             } else {
                 let name = entity
                     .payload
@@ -474,6 +498,13 @@ fn apply_entity(
         } else {
             bail!("CONFIG_SYNC_MAPPING_REQUIRED: project instructions need a group")
         };
+        if let Some(logical_id) = entity
+            .payload
+            .get("projectGroupLogicalId")
+            .and_then(Value::as_str)
+        {
+            domains::bind_project_group_logical_id(st, &group_id, logical_id)?;
+        }
         st.db.set_project_group_instructions(
             &group_id,
             if entity.deleted {
@@ -671,7 +702,7 @@ fn instruction_target_unchanged(
             Ok(path) => path,
             Err(_) => return true,
         },
-        "project" => match mapped_project_path(config, &entity.payload) {
+        "project" => match mapped_project_path(config, entity) {
             // Mapping failures stay with `apply_entity`, which defers them.
             Ok(Some(project)) => Path::new(&project).join("AGENTS.md"),
             _ => return true,
@@ -708,6 +739,12 @@ fn apply_bundle_locked(
     // snapshot capture cannot be overwritten merely because the candidate
     // ID is new.
     let local_map = logical_manifest_map(Some(local_before));
+    let legacy_base = base
+        .into_iter()
+        .flat_map(|manifest| &manifest.entities)
+        .filter(|entity| entity.retired_root_key())
+        .map(|entity| (entity_key(entity), entity))
+        .collect::<BTreeMap<_, _>>();
     // Capture the live local state once under the exclusive AppState lock
     // instead of re-capturing inside the per-entity loop: `domains::capture`
     // scans and hashes every selected domain on disk and in SQLite, so calling
@@ -733,7 +770,24 @@ fn apply_bundle_locked(
             continue;
         }
         let key_id = entity_key(entity);
-        let logical_key = logical_entity_key(entity);
+        if legacy_base
+            .get(&key_id)
+            .is_some_and(|previous| merge::same_version(previous, entity))
+            && !staged
+                .approvals
+                .iter()
+                .any(|approval| approval.approved && entity_key(&approval.entity) == key_id)
+        {
+            applied.insert(key_id);
+            continue;
+        }
+        let mut logical_key = logical_entity_key(entity);
+        if entity.retired_root_key() && entity.domain == domains::DOMAIN_INSTRUCTIONS {
+            if let Ok(Some(path)) = mapped_project_path(config, entity) {
+                let project_id = domains::project_scope(st, &path, &identity_overrides(config))?;
+                logical_key.1 = format!("instructions:project:{project_id}");
+            }
+        }
         if mutated_logical_keys.contains(&logical_key) {
             current = capture_for_apply(st, config, key)?;
             current_map = logical_manifest_map(Some(&current.manifest));
@@ -776,6 +830,12 @@ fn apply_bundle_locked(
         }
         match apply_entity(st, config, &staged, entity) {
             Ok(()) => {
+                if let Some(mapping) = entity
+                    .root_mapping_key()
+                    .filter(|key| key.starts_with("project-root:review:"))
+                {
+                    config.project_mappings.remove(&mapping);
+                }
                 applied.insert(key_id);
                 mutated_logical_keys.insert(logical_key);
             }

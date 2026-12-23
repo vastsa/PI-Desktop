@@ -473,15 +473,17 @@ test("delete remains on user turns and is removed from assistant toolbar", async
   assert.match(stylesSource, /\.copy-btn\.danger:hover/);
 });
 
-test("editing a user prompt regenerates it and keeps the old branch reachable", async () => {
+test("editing a user prompt confirms before discarding the current tail", async () => {
   const storeSource = await readStoreSource();
   // Edit lives on the user turn (the prompt is what gets rewritten), not on
   // the assistant answer.
   assert.match(transcriptSource, /editUserMessage\(message\.id, next, message\.attachments\)/);
   assert.match(transcriptSource, /className="message-edit-input selectable"/);
   assert.match(transcriptSource, /chat\.editMessage/);
-  assert.match(transcriptSource, /const retryEdit = async \(\)/);
-  assert.match(transcriptSource, /void retryEdit\(\)/);
+  assert.match(transcriptSource, /const requestRetryEdit = \(\) =>/);
+  assert.match(transcriptSource, /const confirmRetryEdit = async \(\) =>/);
+  assert.match(transcriptSource, /setConfirmingEdit\(true\)/);
+  assert.match(transcriptSource, /<ResendConfirmDialog/);
   assert.match(transcriptSource, /chat\.retryEdit/);
   assert.match(transcriptSource, /chat\.retryingEdit/);
   assert.doesNotMatch(transcriptSource, /next === editSeed\.trim\(\)/);
@@ -489,8 +491,7 @@ test("editing a user prompt regenerates it and keeps the old branch reachable", 
   assert.doesNotMatch(storeSource, /editAssistantMessage/);
   // Slash prompts edit their typed form so the resend re-expands the template.
   assert.match(transcriptSource, /const editSeed =\s*\(editableUserMessage && message\.command\) \|\| \(message\.content \|\| ""\);/);
-  // Same branch mechanics as regenerate, so main archives the replaced turn
-  // as a revision the pager can walk back to.
+  // The resend replaces the durable tail from the edited prompt onward.
   assert.match(storeSource, /editUserMessage:\s*async \(messageId, content, attachments\)/);
   // The cut is named by message identity: a window offset plus an index into
   // the deduplicated renderer array are different coordinate spaces.
@@ -588,10 +589,9 @@ test("assistant context inspector keeps a compact summary and retry action wired
   assert.match(inspectorSource, /context-inspector-window-percent/);
   assert.match(inspectorSource, /chat\.usageContextLeft/);
   assert.match(inspectorSource, /chat\.usageThroughput/);
-  assert.match(inspectorSource, /calculateCacheRate/);
-  assert.match(inspectorSource, /chat\.usageCacheRate/);
-  assert.match(inspectorSource, /contextOccupancyTokens\(usage\)/);
-  assert.match(inspectorSource, /usage\.cacheReadTokens/);
+  assert.match(inspectorSource, /contextOccupancyTokens\(turnUsage\)/);
+  assert.match(inspectorSource, /<ContextStatistics/);
+  assert.match(inspectorSource, /<UsageDetails/);
   assert.doesNotMatch(inspectorSource, /turnUsage\.cacheReadTokens/);
   assert.match(inspectorSource, /portalToBody\(popover\)/);
   assert.match(inspectorSource, /getBoundingClientRect\(\)/);
@@ -728,40 +728,37 @@ test("conversation minimap stays centered below titlebar at high density", () =>
   );
 });
 
-test("regenerate history pager and stable revision family are wired", async () => {
+test("regenerate and resend ask for confirmation before discarding the tail", async () => {
   const storeSource = await readStoreSource();
   const mainSource = await readMainSource();
   const sharedSource = await readSharedTypesSource();
-  assert.match(transcriptSource, /message-revision-pager/);
-  assert.match(transcriptSource, /activateMessageRevision/);
-  assert.match(transcriptSource, /chat\.revisionPager/);
-  assert.match(
-    transcriptSource,
-    /const showRevisionPager = editableUserMessage && revisionCount > 1;/,
-  );
-  assert.match(
-    transcriptSource,
-    /activateMessageRevision\(message\.id, Math\.max\(1, activeRevision - 1\)\)/,
-  );
-  assert.doesNotMatch(transcriptSource, /showRevisionPagerHere|revisionOwner/);
-  assert.match(stylesSource, /\.message-revision-pager/);
-  assert.doesNotMatch(
-    stylesSource,
-    /\.message-actions:has\(\.message-revision-pager\)[\s\S]*?opacity:\s*1/,
-  );
-  assert.match(storeSource, /revisionRootId \|\| root\.id/);
-  assert.match(storeSource, /activateSessionRevision/);
-  assert.match(mainSource, /session\.saveRevision/);
-  assert.match(mainSource, /revisionRootId/);
-  assert.match(mainSource, /revisionCount: revision\.revisionCount/);
-  assert.match(
-    mainSource,
-    /truncate regenerate transcript failed[\s\S]*?throw error;/,
-  );
-  assert.match(sharedSource, /revisionRootId\?: string/);
-  assert.match(sharedSource, /MessageRevisionSummary/);
-});
 
+  // No multi-version answer pager remains on the row, in the menu, or in the store.
+  assert.doesNotMatch(transcriptSource, /message-revision-pager|activateMessageRevision|chat.revision/);
+  assert.doesNotMatch(storeSource, /activateMessageRevision|activateSessionRevision|revisionRootId/);
+  assert.doesNotMatch(stylesSource, /.message-revision-pager|.message-revision-label|.revision-nav/);
+  assert.doesNotMatch(sharedSource, /revisionRootId?: string|MessageRevisionSummary/);
+  assert.doesNotMatch(mainSource, /session.saveRevision|session.saveActiveRevision|session.listRevisions|session.activateRevision/);
+
+  // Every renderer trigger that truncates the answer tail opens the same
+  // confirmation before the store action runs.
+  assert.match(transcriptSource, /chat.resendConfirmTitle/);
+  assert.match(transcriptSource, /chat.resendConfirmBody/);
+  assert.match(transcriptSource, /chat.resendConfirmAction/);
+  assert.match(transcriptSource, /setConfirmingRegenerate\(true\)/);
+  assert.match(transcriptSource, /setConfirmingEdit\(true\)/);
+  assert.match(transcriptSource, /onConfirm={confirmRegenerate}/);
+  assert.match(transcriptSource, /onConfirm=\{\(\) => void confirmRetryEdit\(\)\}/);
+  // The dialog itself names the irreversible loss and offers Cancel first.
+  const dialogSource = await readFile(
+    new URL("../src/features/chat/transcript/ResendConfirmDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(dialogSource, /role="dialog"/);
+  assert.match(dialogSource, /aria-modal="true"/);
+  assert.match(dialogSource, /common.cancel/);
+  assert.match(dialogSource, /if \(!busy\) onCancel\(\)/);
+});
 test("collapsed turn process and activity bodies honor hidden", () => {
   assert.match(
     stylesSource,

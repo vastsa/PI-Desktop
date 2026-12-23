@@ -89,10 +89,26 @@ describe("sidecar mode parameters", () => {
       .toContain("expected a mode definition object");
   });
 
+  it("limits legacy PTC dispatch to an explicitly identified user snapshot", () => {
+    const saved = { ...plan(), id: "ptc", source: "user", legacyPtc: true };
+    expect(parseModeDefinitionParam(saved, "ptc")).toEqual(saved);
+    for (const invalid of [{ ...saved, source: "builtin" }, { ...saved, legacyPtc: "true" }, { ...plan(), legacyPtc: true }]) {
+      expect(rejection(() => parseModeDefinitionParam(invalid, invalid.id)).message).toContain("legacyPtc");
+    }
+  });
+
   it("accepts an exact run turn for a declared stage", () => {
     const launch = parseModeLaunchParams({ mode: "goal", modeDefinition: goal() });
     expect(parseModePromptTurn(TURN, launch)).toEqual(TURN);
     expect(parseModePromptTurn(undefined, launch)).toBeUndefined();
+  });
+
+  it("accepts optional Goal acceptance and rejects malformed criteria", () => {
+    const launch = parseModeLaunchParams({ mode: "goal", modeDefinition: goal() });
+    expect(parseModePromptTurn({ ...TURN, goalAcceptance: "Tests pass" }, launch)?.goalAcceptance).toBe("Tests pass");
+    expect(parseModePromptTurn({ ...TURN, goalAcceptanceRevision: 2 }, launch)?.goalAcceptanceRevision).toBe(2);
+    expect(rejection(() => parseModePromptTurn({ ...TURN, goalAcceptance: 4 }, launch))).toMatchObject({ errorCode: "MODE_TURN_INVALID" });
+    expect(rejection(() => parseModePromptTurn({ ...TURN, goalAcceptance: "x".repeat(8_001) }, launch))).toMatchObject({ errorCode: "MODE_TURN_INVALID" });
   });
 
   it.each([

@@ -440,6 +440,7 @@ pub(super) async fn run_setup(
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
             allow_external_paths: false,

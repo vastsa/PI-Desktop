@@ -107,27 +107,24 @@ try {
   const processExit = once(app.process(), "exit");
   await page.getByText("REGRESSION_REPLY_2", { exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: /Regenerate/i }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove and continue" }).click();
   await processExit; app = undefined;
   check("regenerate finishes and exits through the native quit path", requestCount === 4);
   await launch();
   await page.evaluate((id) => window.__PI_DESKTOP__.selectSession(id), session.id);
   await page.getByText("REGRESSION_REPLY_4", { exact: true }).waitFor();
   const detail = (await invoke("session/get", { id: session.id })).session;
-  const user = detail.messages.find((message) => message.role === "user");
-  const rootUserId = user.revisionRootId ?? user.id;
-  const revisions = await invoke("session/listRevisions", { sessionId: session.id, rootUserId });
-  check("restarted conversation retains both regenerate branches", revisions.revisions.length === 2);
-  const original = await invoke("session/activateRevision", { sessionId: session.id, rootUserId, revisionIndex: 1, prefix: [] });
-  check("original branch remains readable", original.messages.some((message) => message.content === "REGRESSION_REPLY_2"));
-  const regenerated = await invoke("session/activateRevision", { sessionId: session.id, rootUserId, revisionIndex: 2, prefix: [] });
-  check("regenerated branch remains readable", regenerated.messages.some((message) => message.content === "REGRESSION_REPLY_4"));
+  check("regenerate discarded the previous answer permanently",
+    !detail.messages.some((message) => message.content === "REGRESSION_REPLY_2"));
+  check("restarted conversation retains the regenerated turn",
+    detail.messages.some((message) => message.content === "REGRESSION_REPLY_4"));
   await page.screenshot({ path: join(output, "regenerated-after-restart.png") });
   await close();
   const logs = await readFile(join(output, "data/logs/app/persistence.log"), "utf8").catch((error) => {
     if (error.code === "ENOENT") return "";
     throw error;
   });
-  check("quit produces no disposed-host archive error", !logs.includes("host-core disposed") && !logs.includes("save.active.regenerate.branch.failed"));
+  check("quit produces no disposed-host persistence error", !logs.includes("host-core disposed") && !logs.includes("save.active.regenerate.branch.failed"));
   await writeFile(join(output, "result.json"), JSON.stringify({ checks, requestCount, output }, null, 2));
   console.log(JSON.stringify({ output, checks: checks.length }));
 } catch (error) {

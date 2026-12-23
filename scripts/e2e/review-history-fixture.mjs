@@ -57,6 +57,23 @@ export async function seedReviewHistory(host, directory) {
   return {
     session, other, populated, round: "round-one", latest: "round-two", firstSnapshot: first.toolResult.details.review.snapshotId,
     lateMessage: { ...first, id: "late-refresh" },
+    async appendSyntaxExample() {
+      const path = "format-status.ts";
+      const before = [
+        'type Status = "ready" | "offline";',
+        '',
+        '// Format the label shown in the status bar.',
+        'export function formatStatus(status: Status): string {',
+        '  return status === "ready" ? "Ready" : "N/A";',
+        '}',
+        '',
+      ].join("\n");
+      await writeFile(join(root, path), before);
+      const turn = await begin("round-syntax", "Show a readable offline status");
+      await mutate(turn, path, before.replace('  return status === "ready" ? "Ready" : "N/A";',
+        '  const label = status === "ready" ? "Ready" : "Offline";\n  return label;'));
+      await end(turn);
+    },
     async appendLate() { return mutate(firstTurn, "late.txt", "Late old delegate\n", "review-task"); },
     startRunning: () => begin("round-running", "运行中首次修改测试"),
     writeRunning: turnId => mutate(turnId, "running.txt", "First modification in the running round\n"),

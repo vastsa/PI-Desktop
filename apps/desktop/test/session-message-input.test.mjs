@@ -32,7 +32,7 @@ test("the dispatch key selects a Host claim, not caller-provided provenance", ()
 });
 
 /** Exercise the registered Desktop IPC handler; only the Host/sidecar and app services are fixtures. */
-function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = () => response, revision, pushQueued } = {}) {
+function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = () => response, pushQueued, stopSubagents, cancelContinuations } = {}) {
   const handlers = new Map();
   const calls = [], sidecarCalls = [], rows = [], events = [];
   const modeInputs = [], observed = [], started = [], finished = [];
@@ -46,7 +46,8 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
     if (method === "settings.get") return {};
     if (method === "session.get") return { session: { id: params.id, messages: [] } };
     if (method === "session.beginTurn") return structuredClone(await beginTurn(params));
-    if (method === "session.truncateFrom" && revision) return { revision };
+    if (method === "session.truncateFrom") return { ok: true, keptCount: 0, discardedCount: 0, abortedTurnId: null };
+    if (method === "backgroundContinuations.cancel") return cancelContinuations ? cancelContinuations(params) : { ok: true };
     if (method === "session.appendMessage") {
       rows.push(structuredClone(params.message));
       return { insertedUserMessageId: params.message.id };
@@ -55,6 +56,9 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
   } };
   const sidecar = { setProjectInstructionRoot() {}, clearProjectInstructionRoot() {}, clearVendorAuthBindings() {}, async call(method, params) {
     sidecarCalls.push({ method, params: structuredClone(params) });
+    if (method === "agent.stopSubagents") {
+      return stopSubagents ? stopSubagents(params) : { pending: [] };
+    }
     return dispatch(method, params);
   } };
   registerAgentIpc({
@@ -88,8 +92,7 @@ test("prompt IPC uses only the frozen batch when the first queued receipt was ca
     assert.equal(permissionCeiling, "ask");
     return { turnId: "turn-1", permissionCeiling, sessionMessage: frozenReport };
   } });
-  const result = await f.prompt({ ...queued, permissionMode: "ask", sessionMessage: task.origin,
-    __revisionMeta: { rootUserId: "forged", activeRevision: 1, revisionCount: 2 } });
+  const result = await f.prompt({ ...queued, permissionMode: "ask", sessionMessage: task.origin });
   assert.deepEqual(result, response);
   assert.deepEqual(f.calls.filter(c => c.method === "session.get").map(c => c.params.id), ["target"], "neither preview nor report links are Composer attachments");
   assert.deepEqual(f.modeInputs, [frozenReport.content]);
@@ -100,7 +103,6 @@ test("prompt IPC uses only the frozen batch when the first queued receipt was ca
   assert.deepEqual(row.sessionMessage, frozenReport.origin);
   assert.equal(row.command, undefined);
   assert.equal(row.attachments, undefined);
-  assert.equal(row.revisionRootId, undefined);
   assert.deepEqual(f.events.map(({ event }) => [event.type, event.message]), [["message_start", row], ["message_end", row]]);
   assert.deepEqual(f.sidecarCalls.map(c => c.method), ["agent.prompt"]);
   const sent = f.sidecarCalls[0].params;
@@ -191,15 +193,14 @@ test("a sidecar error releases the completion notice for its durable turn", asyn
   assert.equal(f.completionNoticeTurns.size, 0);
 });
 
-test("a human history replacement keeps the Host revision and the renderer's message ID", async () => {
-  const f = promptFixture({ revision: { rootUserId: "original", revisionCount: 2, activeRevision: 1 } });
+test("a human history replacement keeps the renderer's message ID", async () => {
+  const f = promptFixture();
   const messageId = "11111111-1111-1111-1111-111111111111";
   await f.prompt({ sessionId: "target", content: "edited", messageId, truncateFromMessageId: "original", sessionMessage: frozenReport.origin });
   const [row] = f.rows;
   assert.equal(row.content, "edited");
   assert.equal(row.sessionMessage, undefined);
   assert.equal(row.id, messageId);
-  assert.deepEqual([row.revisionRootId, row.revisionCount, row.activeRevision], ["original", 2, 1]);
   assert.deepEqual(f.calls.filter(c => c.method === "session.truncateFrom").map(c => c.params), [{ sessionId: "target", fromMessageId: "original" }]);
   assert.equal(f.sidecarCalls.at(-1).params.userMessageId, messageId);
   assert.equal(f.completionNoticeTurns.size, 0);
@@ -220,6 +221,38 @@ test("abort waits for prompt admission before dispatching to the sidecar", async
   await Promise.all([prompt, abort]);
   assert.equal(f.rows[0].sessionMessage, undefined);
   assert.deepEqual(f.observed, [{ sessionId: "target", turnId: "turn-1", messageId: f.rows[0].id }]);
-  assert.deepEqual(f.sidecarCalls[1], { method: "agent.abort", params: { sessionId: "target", turnId: "turn-1" } });
+  assert.deepEqual(f.sidecarCalls[1], { method: "agent.abort", params: { sessionId: "target", scope: "turn", turnId: "turn-1" } });
   assert.deepEqual(f.finished, [["target", "aborted", "TURN_ABORTED", { turnId: "turn-1" }]]);
+});
+
+test("transcript rewrite aborts before truncation when background work cannot be stopped", async () => {
+  for (const options of [
+    {
+      stopSubagents: async () => {
+        throw Object.assign(new Error("stop refused"), { errorCode: "AGENT_BUSY" });
+      },
+    },
+    {
+      stopSubagents: async () => ({ pending: ["still-running-delegate"] }),
+    },
+    {
+      cancelContinuations: async () => {
+        throw Object.assign(new Error("cancel refused"), { errorCode: "HOST_UNAVAILABLE" });
+      },
+    },
+  ]) {
+    const f = promptFixture(options);
+    const messageId = "11111111-1111-1111-1111-111111111111";
+    await assert.rejects(
+      f.prompt({
+        sessionId: "target",
+        content: "edited",
+        messageId,
+        truncateFromMessageId: "original",
+      }),
+      { errorCode: "BACKGROUND_STOP_FAILED" },
+    );
+    assert.equal(f.calls.some((call) => call.method === "session.truncateFrom"), false);
+    assert.deepEqual(f.rows, []);
+  }
 });

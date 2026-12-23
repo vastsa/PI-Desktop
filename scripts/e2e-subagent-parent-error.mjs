@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DesktopAgentRuntime } from "../packages/agent-runtime/dist/runtime.js";
+import { SubagentScheduler } from "../packages/agent-runtime/dist/subagent-scheduler.js";
 
 // Real runtime, Agent and provider transport. Only the remote provider and
 // Host tool boundary are fixtures; no account or running Desktop is used.
@@ -100,14 +101,16 @@ const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
 const provider = (modelId) => ({ id: "fixture", name: "Fixture", modelId, baseUrl,
   apiKey: "", authKind: "none", apiStyle: "openai-chat", supportsReasoning: false,
   supportedThinkingLevels: ["off"] });
-const projectPath = mkdtempSync(join(tmpdir(), "pi-subagent-parent-error-"));
+const projectPath = mkdtempSync(join(process.env.PI_SCRATCH_DIR || tmpdir(), "pi-subagent-parent-error-"));
 const results = [];
 try {
   for (const mode of ["error", "abort", "stop", "direct"]) {
     const s = scenario = { mode, ids: new Map(), settled: new Map(), waiting: new Set(),
       errors: [], replayed: [], rejected: [], parentErrors: [] };
+    const subagentScheduler = new SubagentScheduler();
+    const sessionId = `fixture-${mode}`;
     const runtime = new DesktopAgentRuntime({
-      sessionId: `fixture-${mode}`, mode: "agent", provider: provider("parent"), thinkingLevel: "off", projectPath,
+      sessionId, subagentScheduler, mode: "agent", provider: provider("parent"), thinkingLevel: "off", projectPath,
       commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
       subagents: [{ name: "explorer", description: "Fixture reader", prompt: "Read the task's file",
         tools: ["Read"], source: "user", model: { providerId: "fixture", modelId: "worker" } }],
@@ -152,16 +155,42 @@ try {
         await runtime.abort();
       }
       await running;
+      const parentOnly = mode === "error" || mode === "abort";
+      if (parentOnly) {
+        // The process scheduler outlives a failed or turn-scoped aborted parent.
+        // Release the actual child streams only after the parent has returned.
+        assert.equal(runtime.getStatus().isRunning, false);
+        assert.equal(subagentScheduler.activeCount(sessionId), 2);
+        assert.equal(s.settled.size, 0);
+        assert.equal(s.waiting.size, 2);
+        for (const res of s.waiting) {
+          res.end(`data: ${JSON.stringify({ id: `fixture-${++sequence}`, object: "chat.completion.chunk", created: 1, model: "worker",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Finished after parent exit" }, finish_reason: "stop" }],
+          })}\n\ndata: [DONE]\n\n`);
+        }
+      }
       await until(() => ["task_A", "task_B"].every((id) => s.settled.has(id)));
       assert.equal(runtime.getStatus().isRunning, false);
       assert.equal(s.ids.size, 2);
       for (const id of ["task_A", "task_B"]) {
-        assert.equal(s.settled.get(id).status, mode === "error" ? "failed" : ["stop", "direct"].includes(mode) ? "stopped" : "aborted");
-        if (mode === "error") assert.equal(s.settled.get(id).error.code, "SUBAGENT_PARENT_FAILED");
+        const row = s.settled.get(id);
+        assert.equal(row.status, parentOnly ? "completed" : "stopped");
+        assert.equal(row.error, undefined);
+        if (parentOnly) assert.equal(row.report, "Finished after parent exit");
       }
       if (mode === "error") assert.equal(s.parentErrors.length, 1);
+      const reports = subagentScheduler.claimDeliveries(sessionId);
+      assert.equal(reports.length, mode === "stop" ? 0 : 2, "TaskStop returns results synchronously");
+      for (const item of reports) {
+        const row = s.settled.get(item.parentToolCallId);
+        assert.equal(item.status, row.status);
+        assert.equal(item.reportKind, row.reportKind);
+        assert.equal(item.report, row.report);
+      }
+      subagentScheduler.ackDeliveries(sessionId, reports.map(item => item.delegationId));
       await bounded(runtime.prompt("Resume both delegates"));
-      if (mode === "error") {
+      if (parentOnly) {
+        await until(() => s.replayed.length === 2 && s.settled.size === 4);
         assert.equal(s.replayed.length, 2);
         assert.equal(s.rejected.length, 0);
         const histories = s.replayed.map((body) => JSON.stringify(body.messages));

@@ -30,6 +30,7 @@ pub(crate) fn resolution_from_proposal(proposal: PlanProposal) -> Result<PlanRes
         action: proposal.action.clone(),
         target_permission_mode: proposal.target_permission_mode.clone(),
         execution,
+        file_modified: None,
         proposal,
     })
 }
@@ -148,6 +149,9 @@ impl PlanManager {
             ])?;
         if changed != 1 {
             return Err(plan_error("PLAN_EXECUTION_STALE"));
+        }
+        if current.kind == KIND_PLAN {
+            crate::task_slot::sync_plan_phase(&tx, &current.session_id, None, None)?;
         }
         audit::append_tx(
             &tx,

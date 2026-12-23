@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "pi.expert-cn-studio",
+  "name": "中文专家套件",
+  "version": "1.0.0",
+  "description": "内置中文会话专家插件：包含 6 字名称专家（安全审计专家，验证 5 字截断）与 4 字名称专家（代码助手），支持私有工具、独立状态与双模式运行。",
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "permissions": ["agent.expert"],
+  "engines": { "piDesktop": ">=0.25.0-beta.5" },
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "experts": [
+      {
+        "id": "cn-sec-auditor",
+        "label": "安全审计专家",
+        "description": "专注鉴权、依赖漏洞与安全合规审计（6 字名称，用于体验头像+5 字截断与小窗口模式）。",
+        "avatar": "assets/cn-sec-auditor.svg",
+        "latest": "1.0.0",
+        "versions": {
+          "1.0.0": {
+            "entry": "experts/cn-sec-auditor.mjs",
+            "prompt": "你是一位严谨的中文安全审计专家，请结合工作区代码输出清晰、可落地的安全结论。",
+            "baseModes": {
+              "allowed": ["agent", "ptc"],
+              "preferred": "agent"
+            },
+            "privateTools": [
+              {
+                "name": "sec_quick_check",
+                "description": "Record a security audit checkpoint in this session's isolated Expert state.",
+                "risk": "low",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scope": { "type": "string", "description": "File or module audited" }
+                  }
+                }
+              }
+            ],
+            "roles": {
+              "main": {
+                "tools": ["sec_quick_check"]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "cn-code-helper",
+        "label": "代码助手",
+        "description": "日常重构与代码评审专家（4 字名称，在工具栏完整显示不截断）。",
+        "latest": "1.0.0",
+        "versions": {
+          "1.0.0": {
+            "entry": "experts/cn-code-helper.mjs",
+            "prompt": "你是一位高效的中文代码助手，优先给出最小改动与清晰验证方案。",
+            "baseModes": {
+              "allowed": ["agent", "ptc"],
+              "preferred": "agent"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

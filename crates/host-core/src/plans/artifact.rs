@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Read;
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -179,18 +180,112 @@ pub(crate) fn safe_artifact_path(
     Ok(path)
 }
 
+pub(crate) enum ArtifactCheckOutcome {
+    Unchanged,
+    Modified {
+        current_sha256: String,
+        current_size_bytes: u64,
+        current_markdown: String,
+    },
+}
+
+/// Update an existing mutable plan file in place when `existing_relative_path`
+/// is present and valid; otherwise create a new `.pi/<kind>/<slug>.md` file.
+pub(crate) fn write_mutable_or_publish_artifact(
+    workspace_root: &Path,
+    kind: &'static str,
+    existing_relative_path: Option<&str>,
+    title: &str,
+    markdown: &str,
+) -> Result<(PlanArtifact, PathBuf, bool)> {
+    let bytes = markdown.as_bytes();
+    if bytes.is_empty() {
+        return Err(plan_error("PLAN_INVALID_ARGUMENT"));
+    }
+    if bytes.len() > PLAN_MAX_MARKDOWN_BYTES {
+        return Err(plan_error("PLAN_MARKDOWN_TOO_LARGE"));
+    }
+    if let Some(rel) = existing_relative_path {
+        if let Ok(path) = safe_artifact_path(workspace_root, kind, rel) {
+            let tmp = path.with_extension(format!("tmp-{}", Uuid::new_v4()));
+            let write_res = (|| -> Result<()> {
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp)
+                    .map_err(|_| plan_error("PLAN_ARTIFACT_WRITE_FAILED"))?;
+                file.write_all(bytes)
+                    .map_err(|_| plan_error("PLAN_ARTIFACT_WRITE_FAILED"))?;
+                file.sync_all()
+                    .map_err(|_| plan_error("PLAN_ARTIFACT_WRITE_FAILED"))?;
+                drop(file);
+                fs::rename(&tmp, &path).map_err(|_| plan_error("PLAN_ARTIFACT_WRITE_FAILED"))?;
+                Ok(())
+            })();
+            if let Err(err) = write_res {
+                let _ = fs::remove_file(&tmp);
+                return Err(err);
+            }
+            return Ok((
+                PlanArtifact {
+                    relative_path: rel.to_string(),
+                    sha256: sha256_hex(bytes),
+                    size_bytes: bytes.len() as u64,
+                },
+                path,
+                false,
+            ));
+        }
+    }
+    let (artifact, path) = publish_artifact(workspace_root, kind, title, markdown)?;
+    Ok((artifact, path, true))
+}
+
+pub(crate) fn check_artifact_for_approval(
+    workspace_root: &Path,
+    kind: &'static str,
+    artifact: &PlanArtifact,
+    acknowledged_sha256: Option<&str>,
+) -> Result<ArtifactCheckOutcome> {
+    let path = safe_artifact_path(workspace_root, kind, &artifact.relative_path)?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(PLAN_MAX_MARKDOWN_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| plan_error("PLAN_ARTIFACT_NOT_READY"))?;
+    if bytes.len() > PLAN_MAX_MARKDOWN_BYTES {
+        return Err(plan_error("PLAN_MARKDOWN_TOO_LARGE"));
+    }
+    let current_sha256 = sha256_hex(&bytes);
+    let current_size_bytes = bytes.len() as u64;
+    if current_size_bytes == artifact.size_bytes
+        && current_sha256 == artifact.sha256
+        && acknowledged_sha256.is_none_or(|hash| hash == current_sha256)
+    {
+        return Ok(ArtifactCheckOutcome::Unchanged);
+    }
+    let current_markdown =
+        String::from_utf8(bytes).map_err(|_| plan_error("PLAN_ARTIFACT_INVALID"))?;
+    if current_markdown.trim().is_empty() {
+        return Err(plan_error("PLAN_ARTIFACT_INVALID"));
+    }
+    Ok(ArtifactCheckOutcome::Modified {
+        current_sha256,
+        current_size_bytes,
+        current_markdown,
+    })
+}
+
+#[allow(dead_code)]
 pub(crate) fn verify_artifact(
     workspace_root: &Path,
     kind: &'static str,
     artifact: &PlanArtifact,
 ) -> Result<()> {
-    let path = safe_artifact_path(workspace_root, kind, &artifact.relative_path)?;
-    let bytes = fs::read(path).map_err(|_| plan_error("PLAN_ARTIFACT_NOT_READY"))?;
-    if bytes.len() as u64 != artifact.size_bytes {
-        return Err(plan_error("PLAN_ARTIFACT_HASH_MISMATCH"));
+    match check_artifact_for_approval(workspace_root, kind, artifact, None)? {
+        ArtifactCheckOutcome::Unchanged => Ok(()),
+        ArtifactCheckOutcome::Modified { .. } => Err(plan_error("PLAN_ARTIFACT_HASH_MISMATCH")),
     }
-    if sha256_hex(&bytes) != artifact.sha256 {
-        return Err(plan_error("PLAN_ARTIFACT_HASH_MISMATCH"));
-    }
-    Ok(())
 }

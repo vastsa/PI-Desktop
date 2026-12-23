@@ -12,7 +12,7 @@
  * unscheduled; `RACP-GRPC` is reserved.
  */
 import Type from "typebox";
-
+import { BUILTIN_MODE_IDS } from "./types/common.js";
 import { ErrorCodes } from "./errors.js";
 import type { AgentEvent } from "./types.js";
 
@@ -45,9 +45,9 @@ export const RACP_PERMISSION_MODES = ["ask", "accept-edits", "auto"] as const;
 export type RacpPermissionMode = (typeof RACP_PERMISSION_MODES)[number];
 export const RacpPermissionModeSchema = Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")]);
 
-export const RACP_SESSION_MODES = ["agent", "plan", "goal"] as const;
+export const RACP_SESSION_MODES = BUILTIN_MODE_IDS;
 export type RacpSessionMode = (typeof RACP_SESSION_MODES)[number];
-export const RacpSessionModeSchema = Type.Union([Type.Literal("agent"), Type.Literal("plan"), Type.Literal("goal")]);
+export const RacpSessionModeSchema = Type.Union([Type.Literal("agent"), Type.Literal("ptc"), Type.Literal("plan"), Type.Literal("goal")]);
 
 export const RACP_SESSION_STATUSES = [
   "idle",
@@ -103,13 +103,7 @@ export const RacpRequestContextSchema = Type.Object({
 });
 export type RacpRequestContext = Static<typeof RacpRequestContextSchema>;
 
-export const WorkspaceFilesRequestSchema = Type.Object({
-  path: Type.String({ minLength: 1, maxLength: 4096 }),
-  operation: Type.Union([Type.Literal("list"), Type.Literal("read"), Type.Literal("index"), Type.Literal("resolve"), Type.Literal("image"), Type.Literal("diff"), Type.Literal("instructions")]),
-  ref: Type.Optional(Type.String({ maxLength: 4096 })),
-  mimeType: Type.Optional(Type.String({ maxLength: 256 })),
-}, { additionalProperties: false });
-export type WorkspaceFilesRequest = Static<typeof WorkspaceFilesRequestSchema>;
+export * from "./racp-workspace-files.js";
 
 /** Plugin reads carry the admitted read scope; no remote write operation exists. */
 export const WorkspacePluginFilesRequestSchema = Type.Object({
@@ -750,6 +744,7 @@ export function racpKindForAgentEvent(
       return { kind: "turn.activity", durable: false };
     case "turn_start":
     case "turn_end":
+    case "subagent_usage":
     case "status":
       return { kind: "turn.activity", durable: false };
     case "message_start":
@@ -770,10 +765,13 @@ export function racpKindForAgentEvent(
     case "compaction_end":
       return { kind: "item.completed", durable: true, itemType: "compaction" };
     case "planning_state":
+    case "expert_confirmation_resolved":
+    case "session_task_changed":
       return { kind: "session.changed", durable: true };
     case "tool_permission_request":
       return { kind: "approval.requested", durable: true };
     case "asktool_request":
+    case "expert_confirmation_request":
       return { kind: "input.requested", durable: true };
     default: {
       const exhaustive: never = type;
@@ -789,6 +787,7 @@ export const LOCAL_AGENT_EVENT_TYPES: readonly AgentEvent["type"][] = [
   "turn_start",
   "turn_end",
   "usage",
+  "subagent_usage",
   "message_start",
   "message_update",
   "message_end",
@@ -799,6 +798,9 @@ export const LOCAL_AGENT_EVENT_TYPES: readonly AgentEvent["type"][] = [
   "planning_state",
   "tool_permission_request",
   "asktool_request",
+  "expert_confirmation_request",
+  "expert_confirmation_resolved",
+  "session_task_changed",
   "compaction_start",
   "compaction_end",
   "error",
