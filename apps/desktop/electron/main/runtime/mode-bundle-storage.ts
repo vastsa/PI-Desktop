@@ -379,7 +379,11 @@ export async function writeModeBundle(
   if (Buffer.byteLength(contents.source) > MODE_LIMITS.fileBytes) {
     throw invalid(`mode.yaml is larger than ${MODE_LIMITS.fileBytes} bytes`);
   }
-  const { documents, templates } = documentPaths(readModeBundleReferences(contents.source));
+  const parsed = readModeBundleReferences(contents.source);
+  const { documents, templates } = documentPaths(parsed);
+  if (basename(modeDir) === "ptc" && parsed.ok && parsed.frontmatter.builtinOverride !== "ptc") {
+    throw invalid('A PTC override requires "builtinOverride: ptc" in mode.yaml');
+  }
   const subagents = new Set(documents.slice(1).map(({ reference }) => reference));
   for (const reference of Object.keys(contents.agents)) {
     if (!subagents.has(reference)) throw invalid(`subagents: "${reference}" is not declared in mode.yaml`);

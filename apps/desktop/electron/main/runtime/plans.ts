@@ -7,6 +7,9 @@ import type {
   TurnEndedPayload,
   TurnEndReason,
 } from "./session-coordination";
+import type { ScheduledRunsBySession } from "./scheduled-runner";
+import { boundScheduledRuns, peekScheduledRun, releaseScheduledRun } from "./scheduled-runner";
+import { hasActiveBackgroundSubagents } from "./background-subagent-registry";
 
 /**
  * Identity and per-call switches of one turn finalization. `turnId` is
@@ -47,7 +50,7 @@ export type PlanRuntimeDependencies = {
    * from here, so this module never keeps a second copy of that state.
    */
   coordination: SessionCoordination;
-  scheduledRunsBySession: Map<string, string>;
+  scheduledRunsBySession: ScheduledRunsBySession;
   activeToolCalls: Map<string, any>;
   planSubmissionTurnIds: Set<string>;
   approvedExecutionIdsBySession: Map<string, string>;
@@ -74,6 +77,10 @@ export type PlanRuntimeDependencies = {
    * release their claim here so a failed persistence cannot strand a run.
    */
   onTurnEnded?: (sessionId: string, turnId: string, end: { reason: TurnEndReason; usage?: MessageUsage; errorCode?: string }) => Promise<void>;
+  /** Single-owner hooks keeping Expert turn tracking aligned with every turn start/finalization. */
+  onTurnStarted?: (sessionId: string, turnId: string) => void;
+  onTurnFinalized?: (sessionId: string, turnId: string) => void;
+  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
 };
 
 export function createPlanRuntime({
@@ -101,12 +108,16 @@ export function createPlanRuntime({
   isQuitting,
   onTurnSettled,
   onTurnEnded,
+  onTurnStarted,
+  onTurnFinalized,
+  hasPendingBackgroundWork,
 }: PlanRuntimeDependencies): {
   finishTurn: FinishTurn;
   finishApprovedExecution: (executionId: string, status: PlanExecutionFinishStatus, errorCode?: string) => Promise<void>;
   dispatchApprovedPlan: (rawExecution: unknown) => Promise<void>;
   drainApprovedPlanExecutions: () => Promise<void>;
   dispatchExecutionForProposal: (proposalId: string) => Promise<void>;
+  reconcileScheduledRun: (sessionId: string) => Promise<void>;
 } {
 // Read the shared turn state once, by the names the finalizer below uses. The
 // instance is owned by the coordination factory; this module only reads it.
@@ -190,6 +201,7 @@ function finishTurn(
   if (!isActiveTurn(id, turnId)) {
     planSubmissionTurnIds.delete(finalizationKey);
     releaseTurnClaims(id, turnId);
+    onTurnFinalized?.(id, turnId);
     return Promise.resolve();
   }
 
@@ -204,12 +216,19 @@ function finishTurn(
   const reason = peekAbortReason(id, turnId) ?? status;
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
-  const runId = scheduledRunsBySession.get(id);
-  if (runId) scheduledRunsBySession.delete(id);
+  // Keyed by this turn, not just the session: a second task may already have
+  // dispatched into the same session, and its run must survive this finish.
+  const runId = peekScheduledRun(scheduledRunsBySession, id, turnId);
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
+  // A completed main turn whose session still has a running background
+  // subagent announces nothing: the delegated work is not finished yet. The
+  // next completed turn announces once the registry reports it settled. Failed
+  // turns keep their notification, and an explicit caller override always wins.
   const createNotification =
     options.createNotification ??
-    (!wasPlanSubmission && shouldCreateTaskNotification(id));
+    (!wasPlanSubmission &&
+      shouldCreateTaskNotification(id) &&
+      (reason !== "completed" || !hasActiveBackgroundSubagents(runtimeState, id)));
   const recoverInflight = options.recoverInflight === true;
   // A user Stop locked before the crash owns the outcome: the turn ends as an
   // ordinary abort, without a crash card or a crash code in Agent Host.
@@ -289,20 +308,28 @@ function finishTurn(
       }
 
       if (runId && runtimeState.host) {
-        await runtimeState.host
-          .call("scheduled.finishRun", { runId, status: reason, errorCode })
-          .catch((e) =>
-            logger.app("persistence", "warn", "finishRun failed", {
-              sessionId: id,
-              data: String(e),
-            }),
-          );
+        const keepRunOpen =
+          reason === "completed" &&
+          typeof hasPendingBackgroundWork === "function" &&
+          (await hasPendingBackgroundWork(id).catch(() => false));
+        if (!keepRunOpen) {
+          releaseScheduledRun(scheduledRunsBySession, id, turnId, runId);
+          await runtimeState.host
+            .call("scheduled.finishRun", { runId, status: reason, errorCode })
+            .catch((e) =>
+              logger.app("persistence", "warn", "finishRun failed", {
+                sessionId: id,
+                data: String(e),
+              }),
+            );
+        }
       }
     } finally {
       // Do not release local ownership until the durable endTurn request above
       // has settled. Ownership is checked by identity, so this teardown can
       // never release a newer turn.
       if (activeTurns.get(id) === turnId) activeTurns.delete(id);
+      onTurnFinalized?.(id, turnId);
       planSubmissionTurnIds.delete(finalizationKey);
       // A host tool can finish shortly after the turn is aborted. Keep metadata
       // long enough for a late tool_end to persist a readable historical row,
@@ -369,6 +396,10 @@ function finishTurn(
     }
     // Settlement of the durable turn is the trigger for the collaborators that
     // follow it; a turn with no durable end has nothing to settle.
+    // The final report ACK may already have arrived while this turn was active.
+    if (!isQuitting() && settledTurnId && scheduledRunsBySession.has(id)) {
+      void reconcileScheduledRun(id);
+    }
     if (!isQuitting() && settledTurnId && typeof onTurnSettled === "function") {
       void onTurnSettled(id, settledTurnId).catch((error: unknown) => {
         logger.app("persistence", "warn", "session collaboration settlement failed", {
@@ -506,17 +537,22 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       execution.sessionId,
       sessionResult.session,
       settings,
-      { mode: "agent" },
+      { mode: (sessionResult.session.baseMode ?? sessionResult.session.mode) === "ptc" ? "ptc" : "agent" },
     );
     const turn = await runtimeState.host.call<{ turnId: string }>("session.beginTurn", {
       sessionId: execution.sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
+      executionId: execution.id,
     });
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");
     activeTurns.set(execution.sessionId, turnId);
+    // Publish before observers hear of the turn: it registers the session's
+    // project, which session-scoped plugin events require.
+    launch.publishSkillSources?.(turnId);
     coordination.recordTurnStart(execution.sessionId, turnId);
+    onTurnStarted?.(execution.sessionId, turnId);
     activeTurnUsages.delete(execution.sessionId);
     approvedExecutionIdsBySession.set(execution.sessionId, execution.id);
     approvedExecutionTurns.set(execution.id, {
@@ -528,7 +564,6 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       "agent.executeApprovedPlan",
       {
         ...launch.sidecarParams,
-        mode: "agent",
         turnId,
         execution,
       },
@@ -601,11 +636,36 @@ async function dispatchExecutionForProposal(proposalId: string): Promise<void> {
     });
   }
 }
+  async function reconcileScheduledRun(sessionId: string): Promise<void> {
+    const host = runtimeState.host;
+    if (!host || activeTurns.has(sessionId)) return;
+    const runs = boundScheduledRuns(scheduledRunsBySession, sessionId);
+    if (!runs.length) return;
+    if (await hasPendingBackgroundWork?.(sessionId).catch((error: unknown) => {
+      logger.app("persistence", "warn", "scheduled background check failed", { sessionId, data: String(error) });
+      return true;
+    })) return;
+    for (const [turnId, runId] of runs) {
+      if (activeTurns.has(sessionId) || runtimeState.host !== host) return;
+      if (peekScheduledRun(scheduledRunsBySession, sessionId, turnId) !== runId) continue;
+      releaseScheduledRun(scheduledRunsBySession, sessionId, turnId, runId);
+      await host
+        .call("scheduled.finishRun", { runId, status: "completed" })
+        .catch((e) =>
+          logger.app("persistence", "warn", "finishRun failed during background drain", {
+            sessionId,
+            data: String(e),
+          }),
+        );
+    }
+  }
+
   return {
     finishTurn,
     finishApprovedExecution,
     dispatchApprovedPlan,
     drainApprovedPlanExecutions,
     dispatchExecutionForProposal,
+    reconcileScheduledRun,
   };
 }

@@ -24,6 +24,18 @@ async function setup(t) {
   return { ...fake, phone, bridge, projectRevision, sessionIn };
 }
 
+test("extended UNC sessions obey the registered folder's archive gate", async (t) => {
+  const { groups, sessions, meta, phone, sessionIn, turns } = await setup(t);
+  groups[0].primaryPath = "//?/UNC/NAS/Repo";
+  groups[0].roots[0].path = "\\\\NAS\\Repo";
+  sessions[0].projectPath = "\\\\?\\UNC\\NAS\\Repo\\";
+  meta.projectMeta["//NAS/Repo"] = { archived: true };
+  assert.equal((await sessionIn("g-a", "s-a1")).projectArchived, true);
+  assert.deepEqual(await phone.request("POST", "/v1/sessions/s-a1/turns", { text: "blocked" }),
+    { status: 409, body: { code: "ARCHIVED" } });
+  assert.equal(turns.length, 0);
+});
+
 test("an archived project keeps history readable but accepts no send or queue until restored", async (t) => {
   const { phone, turns, meta, projectRevision, sessionIn } = await setup(t);
   // A tab opened before the archive, and a child archived on its own.
@@ -120,4 +132,43 @@ test("a phone turn the Host cannot hold to its permission ceiling is refused vis
     { status: 503, body: { code: "PERMISSION_CEILING_UNAVAILABLE" } },
   );
   assert.equal(activeTurns.has("s-a1"), false);
+});
+
+test("shared roots follow the primary project for listing, admission and archive checks", async (t) => {
+  const { phone, groups, activeTurns, projectRevision, sessionIn } = await setup(t);
+  const [owner, borrower] = groups;
+  borrower.roots.push({ ...owner.roots[0], position: 2 });
+  for (let order = 0; order < 2; order++) {
+    assert.equal((await sessionIn(owner.id, "s-a1"))?.projectId, owner.id);
+    assert.equal(await sessionIn(borrower.id, "s-a1"), undefined);
+    groups.reverse();
+  }
+  activeTurns.set("s-a1", "owner-turn");
+  const archive = async (id) => phone.request("POST", `/v1/projects/${id}/organize`, {
+    revision: await projectRevision(id), archived: true,
+  });
+  assert.equal((await archive(borrower.id)).status, 200);
+  assert.equal((await archive(owner.id)).body.code, "BUSY");
+  activeTurns.clear();
+  assert.equal((await archive(owner.id)).status, 200);
+  assert.equal((await phone.request("POST", "/v1/projects/g-b/organize", {
+    revision: await projectRevision(borrower.id, true), archived: false,
+  })).status, 200);
+  assert.equal((await phone.request("POST", "/v1/sessions/s-a1/turns", { text: "blocked" })).body.code, "ARCHIVED");
+  owner.roots.push({ ...borrower.roots[1], position: 1 });
+  assert.equal((await phone.request("GET", "/v1/sessions/s-b1")).status, 404);
+});
+
+test("a folder two projects share without an owner attributes no chats", async (t) => {
+  const { phone, groups, sessionIn } = await setup(t);
+  const beta = groups.find((group) => group.id === "g-b");
+  // `/work/b2` now belongs to two projects and to no primary owner, the state
+  // the Host refuses to create with chats and older data can still hold.
+  groups.push({
+    id: "g-c", name: "Gamma", primaryPath: "/work/c", pinned: false, lastOpenedAt: 0, createdAt: 0, updatedAt: 0,
+    roots: [{ path: "/work/c", name: "c", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }],
+  });
+  assert.equal(await sessionIn(beta.id, "s-b1"), undefined);
+  assert.equal(await sessionIn("g-c", "s-b1"), undefined);
+  assert.equal((await phone.request("GET", "/v1/sessions/s-b1")).status, 404);
 });

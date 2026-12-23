@@ -170,6 +170,52 @@ async fn file_batch_rpc_rejects_changed_arguments_and_replay_without_writing() {
 }
 
 #[tokio::test]
+async fn file_batch_rpc_executes_calls_with_long_provider_tool_call_ids() {
+    let (_dir, state, session) = setup().await;
+    // OpenAI Responses-style composite id observed in #2870 (458 bytes).
+    let id = format!("call_{}|{}", "c".repeat(32), "i".repeat(420));
+    let args = json!({"path":"actual"});
+    let ticket = request(
+        &state,
+        "tools.fileBatchRegister",
+        json!({"sessionId":session,"batchId":"batch","ordinal":0,"toolCallId":id,"toolName":"Read","args":args}),
+    )
+    .await
+    .unwrap()["ticket"]
+        .clone();
+    request(
+        &state,
+        "tools.fileBatchSeal",
+        json!({"sessionId":session,"batchId":"batch"}),
+    )
+    .await
+    .unwrap();
+    let result = request(
+        &state,
+        "tools.execute",
+        json!({"sessionId":session,"mode":"agent","toolCallId":id,"toolName":"Read","args":args,"fileBatchTicket":ticket}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    assert!(result["content"].to_string().contains("before"), "{result}");
+    assert!(request(
+        &state,
+        "tools.fileBatchRegister",
+        json!({"sessionId":session,"batchId":"other","ordinal":0,"toolCallId":"","toolName":"Read","args":args}),
+    )
+    .await
+    .is_err());
+    request(
+        &state,
+        "tools.fileBatchClose",
+        json!({"sessionId":session,"batchId":"batch"}),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn file_batch_registration_does_not_grant_permission_to_write_in_plan_mode() {
     let (dir, state, session) = setup().await;
     sessions::configure_session_with_thinking(

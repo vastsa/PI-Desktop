@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
   IconArrowUp,
@@ -15,17 +16,13 @@ import {
 } from "../../components/icons";
 import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
 import { SettingsToggle } from "../../components/ui";
-import {
-  RECENT_SESSIONS_PAGE_SIZE_CHOICES,
-  resolveRecentSessionsFoldable,
-  resolveRecentSessionsPageSize,
-} from "../../lib/sidebar-recent-sessions-settings";
 import { resolveShowThinking } from "../../lib/thinking-visibility";
 import { resolveAutoCollapseThinking } from "../../lib/transcript-folding";
 import { useAppStore } from "../../stores/app-store";
 import type { UpdateCardLocaleCopy } from "./update-card-content";
 import type { UpdateCardPreviewKind } from "./update-card-model";
 import { useLiveCardSettings } from "./use-live-card-settings";
+import { ReleaseExamples } from "./ReleaseExamples";
 
 type PreviewCopy = UpdateCardLocaleCopy["preview"];
 
@@ -61,6 +58,12 @@ export function UpdateCardPreview({
   onState: (label: string) => void;
 }) {
   switch (kind) {
+    case "usage":
+    case "archive":
+    case "context":
+    case "preview":
+    case "cookies":
+      return <ReleaseExamples kind={kind} />;
     case "composer":
       return <ComposerPreview copy={preview.composer} onState={onState} />;
     case "thinking":
@@ -388,11 +391,12 @@ function GoalPreview({
   );
 }
 
-/**
- * The sidebar's Recent sessions section beside the two settings that shape it.
- * Both controls are the shipped ones: the page size picks the rows, and the fold
- * permission decides whether the heading carries a chevron at all.
- */
+/** One preview row plus its hairline gap, and the drag range in rows. */
+const RECENT_PREVIEW_ROW = 29;
+const RECENT_PREVIEW_ROWS_DEFAULT = 6;
+const RECENT_PREVIEW_ROWS_MIN = 2;
+const RECENT_PREVIEW_ROWS_MAX = 10;
+
 function RecentSessionsPreview({
   copy,
   onState,
@@ -401,111 +405,106 @@ function RecentSessionsPreview({
   onState: (label: string) => void;
 }) {
   const { t } = useTranslation();
-  const writeSettings = useLiveCardSettings();
-  const settings = useAppStore((state) => state.settings);
-  const pageSize = resolveRecentSessionsPageSize(settings?.recentSessionsPageSize);
-  const foldable = resolveRecentSessionsFoldable(settings?.sidebarRecentSessionsFoldable);
-  const [folded, setFolded] = useState(false);
-
-  /* Without a fold control the section cannot stay folded. */
-  useEffect(() => {
-    if (!foldable) setFolded(false);
-  }, [foldable]);
-
-  const shown = Math.min(pageSize, copy.sessions.length);
-  const more = copy.sessions.length - shown;
-  const collapsed = foldable && folded;
-  const visible = collapsed ? [] : copy.sessions.slice(0, shown);
+  const [collapsed, setFolded] = useState(false);
+  const [rows, setRows] = useState(RECENT_PREVIEW_ROWS_DEFAULT);
+  const clampRows = (value: number) =>
+    Math.min(RECENT_PREVIEW_ROWS_MAX, Math.max(RECENT_PREVIEW_ROWS_MIN, Math.round(value)));
 
   useEffect(() => {
     onState(
       collapsed
         ? fillCopy(copy.folded, { total: copy.sessions.length })
-        : more > 0
-          ? fillCopy(copy.listed, { listed: shown, more })
-          : fillCopy(copy.all, { total: shown }),
+        : fillCopy(copy.height, { rows }),
     );
-  }, [collapsed, more, shown, copy, onState]);
+  }, [collapsed, rows, copy, onState]);
+
+  // The card's own handle: the same gesture as the sidebar, kept in memory.
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    const startY = event.clientY;
+    const startRows = rows;
+    handle.setPointerCapture(event.pointerId);
+    const move = (moveEvent: PointerEvent) =>
+      setRows(clampRows(startRows + (moveEvent.clientY - startY) / RECENT_PREVIEW_ROW));
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  };
 
   return (
     <div className="update-card-recent">
       <div className="update-card-recent-sidebar">
         <div className="update-card-recent-toolbar">
-          {foldable ? (
-            <button
-              type="button"
-              className="update-card-recent-disclosure"
-              aria-expanded={!collapsed}
-              onClick={() => setFolded((value) => !value)}
-            >
-              <IconChevronDown
-                size={12}
-                aria-hidden
-                className={collapsed ? "is-collapsed" : undefined}
-              />
-              <span className="update-card-recent-label">{t("nav.recentSessions")}</span>
-            </button>
-          ) : (
-            <span className="update-card-recent-label is-static">{t("nav.recentSessions")}</span>
-          )}
+          <button
+            type="button"
+            className="update-card-recent-disclosure"
+            aria-expanded={!collapsed}
+            onClick={() => setFolded((value) => !value)}
+          >
+            <span className="update-card-recent-label">{t("nav.recentSessions")}</span>
+            <IconChevronDown
+              size={12}
+              aria-hidden
+              className={collapsed ? "is-collapsed" : undefined}
+            />
+          </button>
           <span className="update-card-recent-actions" aria-hidden>
             <IconPlus size={14} />
           </span>
         </div>
-        <div className="update-card-recent-list">
-          {visible.map((session) => (
+        {collapsed ? null : (
+          <>
             <div
-              className={`update-card-recent-row${session.active ? " is-active" : ""}`}
-              key={session.title}
+              className="update-card-recent-list"
+              style={{ maxHeight: rows * RECENT_PREVIEW_ROW + 2 }}
             >
-              <span className="update-card-recent-title">
-                {session.source ? (
-                  <span className="update-card-recent-source">{session.source}</span>
-                ) : null}
-                <span className="update-card-recent-name">{session.title}</span>
-                {session.project ? (
-                  <span className="update-card-recent-project">{session.project}</span>
-                ) : null}
-              </span>
-              <span className="update-card-recent-time">{session.time}</span>
+              {copy.sessions.map((session) => (
+                <div
+                  className={`update-card-recent-row${session.active ? " is-active" : ""}`}
+                  key={session.title}
+                >
+                  <span className="update-card-recent-title">
+                    {session.source ? (
+                      <span className="update-card-recent-source">{session.source}</span>
+                    ) : null}
+                    <span className="update-card-recent-name">{session.title}</span>
+                    {session.project ? (
+                      <span className="update-card-recent-project">{session.project}</span>
+                    ) : null}
+                  </span>
+                  <span className="update-card-recent-time">{session.time}</span>
+                </div>
+              ))}
             </div>
-          ))}
-          {more > 0 && !collapsed ? (
-            <span className="update-card-recent-more">
-              {t("nav.loadMoreCount", { count: more })}
-            </span>
-          ) : null}
-        </div>
+            <div
+              className="update-card-recent-resizer"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={t("nav.resizeRecentSessions")}
+              aria-valuemin={RECENT_PREVIEW_ROWS_MIN}
+              aria-valuemax={RECENT_PREVIEW_ROWS_MAX}
+              aria-valuenow={rows}
+              tabIndex={0}
+              onPointerDown={startDrag}
+              onDoubleClick={() => setRows(RECENT_PREVIEW_ROWS_DEFAULT)}
+              onKeyDown={(event) => {
+                const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+                if (!step) return;
+                event.preventDefault();
+                setRows((value) => clampRows(value + step));
+              }}
+            />
+          </>
+        )}
       </div>
       <div className="update-card-recent-settings">
-        <div className="update-card-recent-setting">
-          <span className="update-card-tool-label">
-            {t("settings.sidebarRecentSessionsPageSize")}
-          </span>
-          <SettingsMenuSelect
-            label={t("settings.sidebarRecentSessionsPageSize")}
-            value={String(pageSize)}
-            options={RECENT_SESSIONS_PAGE_SIZE_CHOICES.map((size) => ({
-              id: String(size),
-              label: String(size),
-            }))}
-            onChange={(id) => {
-              const next = Number(id);
-              if (!Number.isInteger(next)) return;
-              void writeSettings({ recentSessionsPageSize: next });
-            }}
-          />
-        </div>
-        <div className="update-card-recent-setting">
-          <span className="update-card-tool-label">
-            {t("settings.sidebarRecentSessionsFoldable")}
-          </span>
-          <SettingsToggle
-            checked={foldable}
-            label={t("settings.sidebarRecentSessionsFoldable")}
-            onChange={() => void writeSettings({ sidebarRecentSessionsFoldable: !foldable })}
-          />
-        </div>
         <p className="update-card-recent-note">{copy.note}</p>
       </div>
     </div>

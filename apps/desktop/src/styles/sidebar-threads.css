@@ -365,11 +365,12 @@
 }
 
 .sidebar-session-group-body.standalone {
-  /* Ten compact 28px rows plus the nine 1px gaps between them, and the 2px
-     label inset, before the Recent list starts scrolling internally. */
-  max-height: 291px;
+  /* The user-dragged height arrives inline; this is the five-row default:
+     28px rows, four 1px gaps and the 2px label inset. */
+  max-height: 146px;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   /* 2px below the section label, matching every label-to-content pair. */
   padding: 2px 2px 0;
 }
@@ -385,6 +386,18 @@
   grid-template-rows: auto minmax(30px, 1fr);
 }
 
+/* A resizable Recent section adds the handle as a third row. */
+.sidebar-standalone-sessions:has(> .sidebar-recent-resizer) {
+  grid-template-rows: auto minmax(30px, 1fr) auto;
+}
+
+/* Folded: only the caption remains, with no reserved list height below it. */
+.sidebar-standalone-sessions.is-collapsed {
+  min-height: 0;
+  flex: 0 0 auto;
+  grid-template-rows: auto;
+}
+
 /* Projects hidden in Settings: the session list takes the freed height. */
 .sidebar-standalone-sessions.is-fill {
   flex: 1 1 auto;
@@ -392,6 +405,77 @@
 
 .sidebar-standalone-sessions.is-fill .sidebar-session-group-body.standalone {
   max-height: none;
+}
+
+/* The drag handle under the Recent list: a 9px hit band whose hairline and
+   grip appear only on hover, focus or while dragging. */
+.sidebar-recent-resizer {
+  position: relative;
+  height: 9px;
+  margin: 0 6px;
+  cursor: row-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.sidebar-recent-resizer::before,
+.sidebar-recent-resizer::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  border-radius: var(--radius-full, 999px);
+  transform: translateX(-50%);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    opacity var(--motion-duration-fast) var(--motion-ease-out),
+    width var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+/* Hairline. */
+.sidebar-recent-resizer::before {
+  top: 4px;
+  width: 100%;
+  height: 1px;
+  background: color-mix(in oklab, var(--ds-accent) 45%, transparent);
+  opacity: 0;
+}
+
+/* Grip pill, revealed on hover, focus and while dragging. */
+.sidebar-recent-resizer::after {
+  top: 3px;
+  width: 24px;
+  height: 3px;
+  background: var(--ds-text-muted);
+  opacity: 0;
+}
+
+.sidebar-recent-resizer:hover::before,
+.sidebar-recent-resizer:focus-visible::before,
+:root[data-sidebar-recent-resizing] .sidebar-recent-resizer::before {
+  opacity: 1;
+}
+
+.sidebar-recent-resizer:hover::after,
+.sidebar-recent-resizer:focus-visible::after,
+:root[data-sidebar-recent-resizing] .sidebar-recent-resizer::after {
+  width: 32px;
+  background: var(--ds-accent);
+  opacity: 1;
+}
+
+/* While dragging, the whole window keeps the resize cursor and nothing
+   underneath starts a text selection. */
+:root[data-sidebar-recent-resizing],
+:root[data-sidebar-recent-resizing] * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-recent-resizer::before,
+  .sidebar-recent-resizer::after {
+    transition: none;
+  }
 }
 
 .sidebar-session-empty {
@@ -446,7 +530,7 @@
 
 
 /* ============================================================
-   Project-level running affordances: count badge + activity rail.
+   Project-level running affordances: badge or compact count.
 
    Both hang off the project group *header* rather than the session rows.
    `.sidebar-session-group-body.project.collapsed` folds to `0fr` and is
@@ -514,39 +598,6 @@
   color: var(--ds-text-secondary);
 }
 
-/*
-  The rail spans the group box, so it covers the opened session list and
-  shrinks to just the header when the group is collapsed — the same element
-  answers in both states without a special case.
-*/
-.project-run-rail {
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: 2px;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  background: color-mix(in oklab, var(--ds-warning) 14%, transparent);
-  pointer-events: none;
-}
-
-.project-run-rail-pulse {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 40%;
-  border-radius: inherit;
-  background: linear-gradient(
-    180deg,
-    transparent,
-    color-mix(in oklab, var(--ds-warning) 70%, transparent),
-    transparent
-  );
-  animation: project-run-flow 2.8s ease-in-out infinite;
-}
-
 @keyframes project-run-breathe {
   0%,
   100% {
@@ -557,23 +608,9 @@
   }
 }
 
-@keyframes project-run-flow {
-  0% {
-    transform: translateY(-100%);
-  }
-  100% {
-    transform: translateY(250%);
-  }
-}
-
-/*
-  Motion is decoration, never the message: without it the dot stays solid and
-  the soft segment rests at the top of the track, so both still read as live.
-*/
 @media (prefers-reduced-motion: reduce) {
   .project-run-badge-dot,
-  .project-run-pip::before,
-  .project-run-rail-pulse {
+  .project-run-pip::before {
     animation: none;
   }
 }

@@ -5,6 +5,7 @@ import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { api } from "../lib/api";
 import { parseGitCloneUrl } from "../lib/git-clone-url";
+import { remoteHostErrorKey } from "../lib/remote-host-errors";
 import { allowInsecureUserEndpoints } from "@pi-desktop/shared";
 import {
   defaultProjectName,
@@ -14,6 +15,7 @@ import {
 import { useAppStore } from "../stores/app-store";
 import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
 import { ProjectFolderPicker } from "./ProjectFolderPicker";
+import { localizeProjectGroupError } from "../lib/project-group-errors";
 import { RemoteProjectPicker, type RemoteProjectSelection } from "./remote/RemoteProjectPicker";
 import {
   IconBranch,
@@ -208,9 +210,11 @@ function ProjectCreateDialogContent({ initialRemoteHostKey }: { initialRemoteHos
         });
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), {
-        variant: "error",
-      });
+      const localized = localizeProjectGroupError(error, t);
+      const message = source === "remote"
+        ? t(remoteHostErrorKey(error))
+        : localized instanceof Error ? localized.message : String(localized);
+      showToast(message, { variant: "error" });
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -349,9 +353,14 @@ function ProjectCreateDialogContent({ initialRemoteHostKey }: { initialRemoteHos
             {source === "remote" ? (
               <RemoteProjectPicker busy={busy} initialHostKey={initialRemoteHostKey} onChange={setRemoteProject} onBrowsingChange={setRemoteBrowseOpen} />
             ) : source === "local" ? (
-              <ProjectFolderPicker folders={folders} busy={busy} pickerBusy={folderPickerBusy}
-                onAdd={() => void addFolders()}
-                onRemove={(path) => setFolders((current) => current.filter((item) => item !== path))} />
+              <>
+                <ProjectFolderPicker folders={folders} busy={busy} pickerBusy={folderPickerBusy}
+                  onAdd={() => void addFolders()}
+                  onRemove={(path) => setFolders((current) => current.filter((item) => item !== path))} />
+                {folders.length > 1 ? (
+                  <p className="project-edit-dialog-description">{t("project.secondaryFolderAccess")}</p>
+                ) : null}
+              </>
             ) : (
               <section
                 className="project-create-dialog-section project-create-dialog-clone"

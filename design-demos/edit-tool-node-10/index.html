@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编辑工具节点 · 10 个设计方向</title>
+<style>
+:root{
+  color-scheme:dark;
+  --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"PingFang SC","Microsoft YaHei UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --bg:#181818;--bg-under:#000;--bg-2:#212121;--bg-3:#282828;--bg-inset:#0d0d0d;
+  --text:#fff;--text-2:rgba(255,255,255,.70);--text-3:rgba(255,255,255,.52);--text-4:rgba(255,255,255,.38);
+  --border:rgba(255,255,255,.08);--border-soft:rgba(255,255,255,.05);--border-strong:rgba(255,255,255,.14);
+  --tile:rgba(255,255,255,.035);--tile-hover:rgba(255,255,255,.06);--tile-deep:rgba(255,255,255,.08);
+  --success:#40c977;--warning:#ff8549;--error:#ff6764;
+  --r4:4px;--r6:6px;--r8:8px;--r10:10px;--r12:12px;--r14:14px;
+  --t11:11px;--t115:11.5px;--t12:12px;--t125:12.5px;--t14:14px;
+  --shadow-dialog:0 16px 48px rgba(0,0,0,.55);
+  --shadow-lift:0 1px 4px rgba(0,0,0,.13);
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#fff;--bg-under:#f9f9f9;--bg-2:#fff;--bg-3:#f3f3f3;--bg-inset:#f3f3f3;
+  --text:#1a1c1f;--text-2:rgba(26,28,31,.74);--text-3:#5d5d5d;--text-4:#afafaf;
+  --border:rgba(26,28,31,.08);--border-soft:rgba(26,28,31,.05);--border-strong:rgba(26,28,31,.12);
+  --tile:rgba(26,28,31,.035);--tile-hover:rgba(26,28,31,.06);--tile-deep:rgba(26,28,31,.08);
+  --success:#00a240;--warning:#e25507;--error:#e02e2a;
+  --shadow-dialog:0 16px 48px rgba(0,0,0,.12);
+  --shadow-lift:0 1px 4px rgba(0,0,0,.06);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--text);font-size:var(--t14);line-height:1.55;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:1.5px solid var(--accent,#fff);outline-offset:1px}
+h1,h2,h3,p{margin:0}
+.demo-bar{display:flex;align-items:center;gap:12px;height:46px;padding:0 16px;border-bottom:1px solid var(--border);background:var(--bg-2);flex:0 0 auto}
+.demo-bar .tag{flex:0 0 auto;font:500 var(--t11)/1 var(--font-mono);color:var(--text-3);border:1px solid var(--border);border-radius:var(--r6);padding:4px 7px}
+.demo-bar h1{font-size:var(--t125);font-weight:600;white-space:nowrap}
+.demo-bar .idea{flex:1;min-width:0;color:var(--text-3);font-size:var(--t115);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r8);color:var(--text-3)}
+.icon-btn:hover{background:var(--tile-hover);color:var(--text)}
+.app{display:flex;height:calc(100% - 46px);min-height:520px;background:var(--bg)}
+.side{flex:0 0 200px;min-width:0;display:flex;flex-direction:column;background:var(--bg-under);border-right:1px solid var(--border-soft);padding:10px 8px}
+.side-brand{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-size:var(--t12);font-weight:600;color:var(--text-2)}
+.side-logo{width:16px;height:16px;border-radius:5px;background:linear-gradient(140deg,var(--text-2),var(--text-4))}
+.side-label{padding:8px 6px 4px;font-size:var(--t11);color:var(--text-4);letter-spacing:.04em}
+.side-item{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:var(--r8);color:var(--text-3);font-size:var(--t12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-item:hover{background:var(--tile-hover);color:var(--text-2)}
+.side-item.is-active{background:var(--tile-deep);color:var(--text)}
+.side-spacer{flex:1}
+.side-foot{padding:8px 6px 0;border-top:1px solid var(--border-soft);color:var(--text-4);font-size:var(--t11)}
+.main{flex:1;min-width:0;display:flex;flex-direction:row}
+.chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.chat-head{display:flex;align-items:baseline;gap:10px;height:44px;padding:0 20px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.chat-head b{font-size:var(--t125);font-weight:600}
+.chat-head span{font-size:var(--t115);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.band{flex:1;min-height:0;overflow:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:14px}
+.band-in{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.u-turn{display:flex;justify-content:flex-end}
+.u-msg{max-width:80%;background:var(--tile-deep);border-radius:var(--r14) var(--r14) var(--r4) var(--r14);padding:9px 13px;font-size:var(--t14);color:var(--text)}
+.a-turn{display:flex;flex-direction:column;gap:8px}
+.a-text{color:var(--text-2);font-size:var(--t14)}
+.prose{color:var(--text-2);font-size:var(--t14)}
+.prose b{color:var(--text);font-weight:600}
+.mono{font-family:var(--font-mono);font-size:var(--t115)}
+.composer{flex:0 0 auto;padding:8px 20px 14px}
+.composer-in{width:100%;max-width:760px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;height:44px;padding:0 8px 0 14px;background:var(--bg-2);border-radius:var(--r14);color:var(--text-4);font-size:var(--t14);box-shadow:0 3px 7.5px rgba(0,0,0,.04),0 0 20px rgba(0,0,0,.05)}
+.send{width:28px;height:28px;border-radius:var(--r8);display:flex;align-items:center;justify-content:center;background:var(--tile-deep);color:var(--text-3)}
+.dock{flex:0 0 320px;min-width:0;display:flex;flex-direction:column;background:var(--bg-2);border-left:1px solid var(--border-soft)}
+.dock-tabs{display:flex;align-items:center;gap:2px;height:44px;padding:0 10px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.dock-tab{padding:5px 8px;border-radius:var(--r8);font-size:var(--t12);color:var(--text-3);white-space:nowrap}
+.dock-tab:hover{color:var(--text-2);background:var(--tile-hover)}
+.dock-tab.is-active{color:var(--text);background:var(--tile-deep)}
+.dock-body{flex:1;min-height:0;overflow:auto}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,8px);opacity:0;pointer-events:none;padding:8px 12px;border-radius:var(--r10);background:var(--bg-3);border:1px solid var(--border);box-shadow:var(--shadow-dialog);color:var(--text);font-size:var(--t12);max-width:78vw;transition:opacity .16s,transform .16s}
+.toast.is-on{opacity:1;transform:translate(-50%,0)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:620px){.side{display:none}}
+@media (max-width:790px){.dock{display:none}}
+@media (max-width:790px){.dock.keep{display:flex;flex:1 1 auto;border-left:0}}
+.idx{max-width:980px;margin:0 auto;padding:28px 24px 64px}
+.idx h1{font-size:20px;font-weight:600;margin-bottom:8px}
+.idx .lede{color:var(--text-2);font-size:var(--t14);margin-bottom:24px;max-width:720px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+@media (max-width:760px){.grid{grid-template-columns:1fr}}
+.dcard{display:flex;gap:12px;padding:14px;border-radius:var(--r12);background:var(--tile);border:1px solid var(--border-soft)}
+.dnum{flex:0 0 auto;font-family:var(--font-mono);font-size:var(--t11);color:var(--text-4);padding-top:2px}
+.dbody h2{font-size:var(--t14);font-weight:600;margin-bottom:4px}
+.dbody p{margin:0 0 8px;color:var(--text-3);font-size:var(--t12)}
+.dbody a{color:var(--text-2);font-size:var(--t12);text-decoration:none;border-bottom:1px solid var(--border-strong)}
+.dbody a:hover{color:var(--text)}
+</style>
+</head>
+<body>
+<div class="idx">
+  <h1>编辑工具节点 · 10 个设计方向</h1>
+  <p class="lede">全部遵循 PI-Desktop 现有设计语言：单色中性强调、等宽路径、极细边框、浅色 tile 与 10/12/14 圆角；每个方案都把编辑路径做成绝对路径且可点，点开即内置文件编辑器。点击条目打开单个 Demo。</p>
+  <div class="grid">
+<article class="dcard" style="grid-column:1/-1">
+  <span class="dnum">01+</span>
+  <div class="dbody">
+    <h2>行内链接 · 流式实时编辑节点（基于方案 01）</h2>
+    <p>方案 01 的行内链接 + 流式状态：编辑 / 写入在参数到达时立刻出现，+N 实时跳动，可展开看正在写的内容，完成后切真实 diff。带重播 / 暂停。</p>
+    <a href="demo-01-live.html">打开 demo-01-live.html →</a>
+  </div>
+</article>
+
+<article class="dcard">
+  <span class="dnum">01</span>
+  <div class="dbody">
+    <h2>行内链接 · 单一编辑行</h2>
+    <p>编辑与读取共用一条工具行（图标 + 名称 + 绝对路径链接 + 计数），路径是独立可点目标，点开即内置文件编辑器；点其余区域展开 diff。</p>
+    <a href="demo-01.html">打开 demo-01.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">02</span>
+  <div class="dbody">
+    <h2>改动卡升级 · A/M/D 戳 + 绝对路径链接</h2>
+    <p>沿用现网改动卡（状态戳 / 路径 / 计数 / 折叠箭头 / diff 瓦片），仅把相对路径换成等宽绝对路径并让它成为可点目标，改动面最小。</p>
+    <a href="demo-02.html">打开 demo-02.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">03</span>
+  <div class="dbody">
+    <h2>改动时间轴 · 竖向轨道节点</h2>
+    <p>把本轮所有编辑收进一条时间轴：每个节点一个状态色圆点，节点下挂绝对路径与计数，展开即 diff；路径不占标题行，长路径更从容。</p>
+    <a href="demo-03.html">打开 demo-03.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">04</span>
+  <div class="dbody">
+    <h2>折叠改动组 · 组头汇总 + 两行文件项</h2>
+    <p>工具流里只留一个组头（已编辑 N 个文件 + 总增删），展开后是两行式文件项：第一行动作与计数（悬停露出「打开」），第二行整行给等宽绝对路径。</p>
+    <a href="demo-04.html">打开 demo-04.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">05</span>
+  <div class="dbody">
+    <h2>Diff 优先 · 先看改了什么再看文件</h2>
+    <p>每个编辑节点先给 2 行 diff 预览（改动内容即信息），动作行只留图标/名称/计数，绝对路径下沉为节点的元信息行，点击打开编辑器。</p>
+    <a href="demo-05.html">打开 demo-05.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">06</span>
+  <div class="dbody">
+    <h2>主从分栏 · 列表选文件 + 右侧详情</h2>
+    <p>对话区只保留紧凑的文件条目（文件名 + 目录 + 增删），右侧固定主从详情：选中即看 diff 与绝对路径，点路径直接把文件送进编辑器。</p>
+    <a href="demo-06.html">打开 demo-06.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">07</span>
+  <div class="dbody">
+    <h2>面包屑路径 + 文件树同步</h2>
+    <p>路径拆成「盘符 / 目录 / 文件名」三级面包屑（文件名高亮），点击后右侧文件树自动定位并打开该文件；适合在项目里认路，而不是只看一串字符。</p>
+    <a href="demo-07.html">打开 demo-07.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">08</span>
+  <div class="dbody">
+    <h2>结果分组 · 已保存 / 工作区外 / 失败 / 运行中</h2>
+    <p>不再按调用顺序平铺，而是按结果分层：每组一条状态色细轨与标题，组内每个文件两行（动作 + 绝对路径），悬停露出「打开 / 复制 / 回滚」。</p>
+    <a href="demo-08.html">打开 demo-08.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">09</span>
+  <div class="dbody">
+    <h2>文件台账 · 一轮改动一张表</h2>
+    <p>过程区只留一行摘要，改动本身以台账表格呈现（绝对路径 / 结果 / 增删 / 查看）：路径是表格单元格里的链接，选中行时右侧审查面板同步显示 diff。</p>
+    <a href="demo-09.html">打开 demo-09.html →</a>
+  </div>
+</article>
+<article class="dcard">
+  <span class="dnum">10</span>
+  <div class="dbody">
+    <h2>内联 Peek · 不离开对话先看一眼</h2>
+    <p>点路径默认不切面板，而是在节点下就地展开一块 Peek 预览（文件名 + 绝对路径 + 改动片段），看完「在编辑器打开」或 Esc 收起，减少来回切面板的成本。</p>
+    <a href="demo-10.html">打开 demo-10.html →</a>
+  </div>
+</article>
+  </div>
+</div>
+</body>
+</html>

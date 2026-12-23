@@ -79,6 +79,8 @@ export type CompleteStageToolDeps = {
   endTurn: () => void;
   /** Fail this run turn: Host settlement must not treat it as normal completion. */
   failTurn: (error: { code: string; message: string; retriable: boolean }) => void;
+  /** Optional Expert `beforeTurnFinish` gate invoked before `modes.completeStage`. */
+  beforeCommit?: (params: { summary: string; artifacts?: Record<string, string> }) => Promise<ToolResult | undefined>;
 };
 
 type CompleteStageParams = { summary: string; artifacts?: Record<string, string>; report?: ModeCompletionReport };
@@ -252,6 +254,14 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
         return textResult(lines.join("\n"), { errorCode, gates }, { isError: true, ...((terminal || fatal) ? { terminate: true } : {}) });
       };
 
+      if (deps.beforeCommit) {
+        const blocked = await deps.beforeCommit({
+          summary: params.summary,
+          ...(params.artifacts ? { artifacts: params.artifacts } : {}),
+        });
+        if (blocked) return blocked;
+      }
+
       let outcome: ModeStageOutcome;
       try {
         outcome = parseModeStageOutcome(await deps.host.call("modes.completeStage", {
@@ -262,6 +272,7 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
           // The Host refuses the report when the user edited the objective
           // after this turn was claimed (MODE_INPUT_CHANGED).
           input: modeTurn.input,
+          ...(modeTurn.goalAcceptanceRevision !== undefined ? { goalAcceptanceRevision: modeTurn.goalAcceptanceRevision } : {}),
         }));
       } catch (error) {
         if (signal?.aborted) throw abortedError();

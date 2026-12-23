@@ -64,6 +64,24 @@ unload, and timeout.
 - A hook exception must not crash the host
 - If `onLoad` fails, enter `load_error` and automatically roll back the contribution points already registered
 
+### Window UI lifetime
+
+Only a ready, enabled plugin in scope contributes host-rendered controls.
+Custom renderer entries also require the renderer grant. A deferred entry
+waits for a claimed tool or language candidate in an active local pane, or a
+user-typed trigger outside composition. The first demand starts one load per
+eligible window generation. An import failure is not retried on each render.
+Removing eligibility withdraws pending activation callbacks, registrations,
+styles, layers, draft listeners and tracked scopes before renderer `onUnload`.
+A later generation cannot be activated by the old one's queued callback.
+
+Visible-only components unmount independently of their registration and may
+remount without reloading the module. Removing the registration aborts its
+shared component loader and prevents late results from replacing a new entry.
+Empty transcript slots do not add per-message registry listeners. Disabling
+draft observation must not allow an old generation to overwrite a changed
+draft, including a change back to the same text.
+
 ## 3.1 Resident services
 
 A service declared in `contributes.services` is driven by the host, not by the
@@ -97,6 +115,36 @@ process. The supervisor then restarts the whole plugin:
 
 Manual enable / disable always wins over the supervisor: an explicit action
 clears the pending timer and the attempt counter.
+
+### Recovery after a main-process stall
+
+A plugin host exits with status `75` (EX_TEMPFAIL) after more than its allowed
+unanswered heartbeat pings and writes a `parent unresponsive` diagnostic with
+numeric counters to stderr (captured by the existing `plugin.stdio` audit
+stream when delivered). The
+parent may merely have been stalled, so status `75` is recoverable: when the
+main process sees it, it reloads the plugin through the same bounded backoff
+above regardless of resident services, `background.service`, or
+`autoRestart`. A successful reload emits `pluginChanged` (`reason: "recover"`).
+The "stopped unexpectedly" toast is deferred during recovery and appears only
+when the restart limit is reached or a reload fails. Explicit disable, unload,
+or app quit cancels pending backoff and in-flight reloads, kills any child
+created after cancellation, and suppresses recovery. Other non-zero exit codes
+keep the service-only supervision above. `plugin.crash` and the restart audit
+entries carry `reason: "parent-unresponsive"` for this exit.
+Development plugins keep their watcher and approved permission/file-scope
+ceiling across recovery; a manifest that widens permissions/scope or changes
+its plugin identity while the host was down is refused until reviewed from the
+Plugins page. A missing plugin directory at reload time is recorded as a failed
+`plugin.service.restart` (`NOT_FOUND`) and surfaces the deferred crash notice
+rather than disappearing silently.
+Cancellation, publication, teardown, and deregistration are bound to the
+specific loaded instance (and its load epoch), never only the plugin id: a
+cancelled recovery that later finishes must not publish MCP tools/clients or
+clear contributions belonging to a newer generation re-enabled in the meantime.
+MCP tools are published only after every declared server has settled and the
+final cancellation check still passes. Manual enable/disable actions therefore
+win even when they happen while a recovery is in flight.
 
 ### App quit
 
@@ -209,6 +257,7 @@ Fields:
 - errorCode?
 - attempt? / delayMs? (service restarts)
 - exitCode? (crash), exitCodeHex? (Windows hard fault)
+- reason? (`parent-unresponsive` crash and recovery audit entries)
 
 ## 9. Uninstall strategy
 

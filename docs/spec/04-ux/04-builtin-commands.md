@@ -2,10 +2,10 @@
 
 ## 1. Goal
 
-Define the six first-party command palette entries available without plugins.
+Define the five first-party command palette entries available without plugins.
 The same entries are available in the composer `/` menu.
 
-Shortcut: **Cmd/Ctrl + Shift + P** (D014)
+Shortcuts: **Cmd/Ctrl + Shift + P** (`openCommandPalette`, D014) and **Cmd/Ctrl + K** (`openSearch`, global search Commands section)
 
 ## 2. Command ID convention
 
@@ -15,57 +15,53 @@ builtin.<domain>.<action>
 
 ## 3. Core builtin catalog
 
-The builtin registry intentionally contains exactly these six commands. Plugin
-commands extend the searchable command list dynamically; app navigation,
-project management, settings, plugin management, and diagnostics are not
-builtin command contracts.
+The builtin registry intentionally contains exactly these five commands. Base
+Modes (`Agent` / `PTC`) are switched strictly via the composer toolbar picker,
+never via slash commands. Plan and Goal are Host Task commands (`/plan`,
+`/goal`), not modes. Plugin commands extend the searchable command list
+dynamically; app navigation, project management, settings, plugin management,
+and diagnostics are not builtin command contracts.
 
 | id | title | keywords | category | risk | behavior |
 |---|---|---|---|---|---|
-| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the selected eligible empty session in the target group, else its latest empty session, or create a durable empty session, then focus the composer |
-| `builtin.agent.compact` | Compact Conversation Context | compact, context, tokens | Session | low | create a model-context checkpoint for the idle active session |
-| `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | set the idle session mode to Agent |
-| `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | set the idle session mode to Plan |
-| `builtin.mode.goal` | Switch to Goal | mode, goal, objective, autonomous | Session | low | set the idle session mode to Goal |
-| `builtin.session.fast` | Toggle Fast mode | fast, speed, priority, service tier | Session | medium | toggle the session's OpenAI priority service tier (ADR 0334) |
+| `builtin.task.plan` | Plan | plan, planning, task, steps | Task | low | pin the leading Plan task chip in the composer (or start Plan directly with a prompt body) |
+| `builtin.task.goal` | Goal | goal, objective, autonomous, task | Task | low | pin the leading Goal task chip in the composer (or start Goal directly with a prompt body) |
+| `builtin.session.new` | New session | new, chat, task, session | Session | low | open an unsent New Task draft in the current workspace scope and focus the composer |
+| `builtin.agent.compact` | Compact conversation context | compact, context, tokens, summarize | Session | low | create a model-context checkpoint for the idle active session |
+| `builtin.session.fast` | Toggle Fast inference | fast, speed, priority, service tier | Session | medium | toggle the session's OpenAI priority service tier (ADR 0334) |
 
 ## 4. Visibility and execution rules
 
-- The six IDs are the complete first-party registry. Removed IDs are not
-  palette results and are not renderer dispatch cases; plugin commands remain
-  independently discoverable.
-- `New Task` starts in the temporary group, never the project the user happens
-  to be viewing (issue #2455). Within the target group it reuses the selected
-  eligible empty session, then that group's most recent empty session;
-  otherwise it reveals the empty home on the first frame and creates the
-  durable empty session. The selected empty slot also leads the Recent list
-  while it stays empty and composing, so a background append cannot displace
-  it (#2405). The action is idempotent within the temporary group.
-  Project-scoped actions — a project row's `+`, the empty-home project
-  switcher, the project index, and worktree sessions — pass their target path
-  explicitly and stay in that project. An active remote session
-  keeps creating in its remote project.
-- `Compact Conversation Context` is available while the active session is idle;
-  an active turn or checkpoint remains busy according to the existing compaction
-  contract.
-- Mode commands use the same active-session configuration path as the Composer
-  Agent/Plan/Goal chip. They update an idle session immediately. With no active
-  session, they update the persisted default for the next session; a running
-  session or pending approval is not changed.
-- `Toggle Fast mode` flips the session's persisted `fastMode` through the same
-  configuration path (ADR 0334). With no active session it records the switch on
-  the new-task draft, and the created session starts with it. The selected
-  model must allow Fast mode in Settings → Models → Advanced on a Responses
-  wire (Codex subscription or OpenAI Responses); otherwise, in either
-  direction, a warning toast points to that setting and nothing is stored. A
-  stored switch on an unconfigured model has no effect at launch. Remote
-  sessions refuse it. The risk is medium because the priority tier
-  spends plan limits faster or bills more per token.
-- `SubmitPlan` and `SubmitGoal` are model tools, not palette commands. There is
-  no Chat mode or request-changes alias.
-- The former app/project/settings/plugin/log commands remain available through
-  their dedicated surfaces where applicable, but are not part of the command
-  palette or the composer builtin namespace.
+- The five IDs are the complete first-party registry. Removed IDs (including
+  former Base Mode slash commands) are not palette results and are not renderer
+  dispatch cases; plugin commands remain independently discoverable.
+- `Plan` (`/plan`) and `Goal` (`/goal`) are Host Task triggers, not Base Modes.
+  Accepting `/plan` or `/goal` from the `/` menu — or typing `/plan ` / `/goal `
+  anywhere in the composer — pins an atomic leading task chip at row 1, col 1
+  without moving the user's logical caret. Sending `/plan <prompt>` or
+  `/goal <prompt>` submits `<prompt>` with that task attached. Mutual exclusion
+  enforces at most one active Plan or Goal task per session (`TASK_SLOT_OCCUPIED`).
+- `New session` (`/new`) opens an unsent in-memory New Task draft (without
+  creating an empty persisted session row until the first message is sent) and
+  focuses the composer.
+- `Compact conversation context` (`/compact`) is available while the active
+  session is idle; an active turn or checkpoint remains busy according to the
+  existing compaction contract.
+- `Toggle Fast inference` (`/fast`) flips the session's persisted `fastMode`
+  through the same configuration path (ADR 0334). With no active session it
+  records the switch on the new-task draft, and the created session starts with
+  it. The selected model must allow Fast mode in Settings → Models → Advanced on
+  a Responses wire (Codex subscription or OpenAI Responses); otherwise, in
+  either direction, a warning toast points to that setting and nothing is
+  stored. A stored switch on an unconfigured model has no effect at launch.
+  Remote sessions refuse it. The risk is medium because the priority tier spends
+  plan limits faster or bills more per token.
+- `SubmitPlan` is a model tool, not a palette command. Base Mode (`Agent` / `PTC`)
+  switching happens exclusively via the composer toolbar picker, never via `/`
+  or palette commands.
+- The former app/project/settings/plugin/log/mode commands remain available
+  through their dedicated surfaces where applicable, but are not part of the
+  command palette or the composer builtin namespace.
 
 ## 5. Execution results
 
@@ -79,14 +75,14 @@ type CommandExecutionResult =
 
 ## 6. Acceptance
 
-1. The builtin registry contains exactly six unique, prefixed IDs.
+1. The builtin registry contains exactly five unique, prefixed IDs.
 2. Palette search matches each title and keyword set.
-3. Mode switch commands update the idle session mode immediately; Plan, Goal,
-   and Agent refer to the same pi Agent.
+3. `/plan` and `/goal` activate Host Tasks (respecting the single-task slot
+   mutual exclusion); Base Modes (`Agent` / `PTC`) have no slash commands.
 4. Compact works while idle and returns `AGENT_BUSY` during an active
    turn/checkpoint.
-5. Removed IDs and the legacy `newChat`, `openProject`, and `openSettings`
-   dispatch aliases do not appear in the registry or renderer switch.
+5. Removed IDs and the legacy `newChat`, `openProject`, `openSettings`, and
+   `mode.*` dispatch aliases do not appear in the registry or renderer switch.
 
 ## 7. Composer slash aliases (D123, ADR 0024, ADR 0106)
 
@@ -94,27 +90,24 @@ Builtin commands surface in the composer `/` menu through short aliases defined
 in the same registry that feeds palette search
 (`electron/main/builtin-commands.ts`); execution reuses the renderer switch.
 
-| alias | palette id |
-|---|---|
-| `/new` | `builtin.session.new` |
-| `/compact` | `builtin.agent.compact` |
-| `/agent-mode` | `builtin.mode.agent` |
-| `/plan-mode` | `builtin.mode.plan` |
-| `/goal-mode` | `builtin.mode.goal` |
-| `/fast` | `builtin.session.fast` |
+| alias | palette id | group |
+|---|---|---|
+| `/plan` | `builtin.task.plan` | Tasks |
+| `/goal` | `builtin.task.goal` | Tasks |
+| `/new` | `builtin.session.new` | Commands |
+| `/compact` | `builtin.agent.compact` | Commands |
+| `/fast` | `builtin.session.fast` | Commands |
 
 Aliases share one namespace with template and plugin command names; builtin
 aliases win collisions, then project templates, then user templates, then
-plugin commands. Selecting an alias inserts `/alias `; sending `/new`,
-`/compact`, or `/fast` alone executes locally without creating an empty prompt. The
-Agent/Plan/Goal aliases also support a prompt body:
-`/agent-mode <prompt>`, `/plan-mode <prompt>`, or `/goal-mode <prompt>` switches
-the idle session (or the next-session default) and sends `<prompt>` through the
-normal prompt path. A mode alias sent with no body remains a local mode switch.
-The prompt body remains the visible user turn; a failed dispatch does not clear
-the composer draft. Former builtin aliases are no longer resolved and are
-handled as ordinary unknown slash text unless supplied by another command
-source.
+plugin commands. In the `/` menu, **Tasks** (`/plan`, `/goal`) appear first and
+are also available inline at any cursor position; **Commands** (`/new`,
+`/compact`, `/fast`) follow at the start of the input. Sending `/new`,
+`/compact`, or `/fast` alone executes locally without creating an empty prompt.
+`/plan <prompt>` and `/goal <prompt>` submit `<prompt>` with that Host Task
+active. Former builtin aliases (including Base Mode aliases) are no longer
+resolved and are handled as ordinary unknown slash text unless supplied by
+another command source.
 
 Prompt-template arguments preserve explicitly quoted empty strings (`""` or
 `''`) as positional arguments. An empty first argument can activate a template

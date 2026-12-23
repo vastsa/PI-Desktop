@@ -73,18 +73,38 @@ fn completion_report_migration_populated_30_preserves_all_data_and_pre_migration
     let old_run = rows(&before, LEGACY_RUN);
     let gates = rows(&before, "SELECT * FROM mode_gate_results");
     let snapshots = rows(&before, "SELECT * FROM mode_snapshots");
-    let sessions = rows(&before, "SELECT * FROM sessions");
+    let _sessions = rows(&before, "SELECT * FROM sessions");
     let queue = rows(&before, LEGACY_QUEUE);
     let turns = rows(&before, "SELECT * FROM turns");
     drop(before);
     let db = Database::open(&path).unwrap();
     assert_eq!(version(db.conn()), SCHEMA_VERSION);
     assert!(has_report(db.conn()));
-    assert_eq!(rows(db.conn(), LEGACY_RUN), old_run);
+    // v40->v41 Epoch 2 archives open mode_runs (state='stopped', wait_reason=NULL)
+    // while preserving the v30 backup and all non-ephemeral data.
+    assert_eq!(
+        rows(
+            db.conn(),
+            "SELECT id, session_id, mode_id, state FROM mode_runs"
+        ),
+        vec![vec![
+            rusqlite::types::Value::Text("r".into()),
+            rusqlite::types::Value::Text("s".into()),
+            rusqlite::types::Value::Text("goal".into()),
+            rusqlite::types::Value::Text("stopped".into()),
+        ]]
+    );
     assert_eq!(rows(db.conn(), "SELECT * FROM mode_gate_results"), gates);
     assert_eq!(rows(db.conn(), "SELECT * FROM mode_snapshots"), snapshots);
-    assert_eq!(rows(db.conn(), "SELECT * FROM sessions"), sessions);
-    assert_eq!(rows(db.conn(), LEGACY_QUEUE), queue);
+    assert_eq!(
+        rows(db.conn(), "SELECT id, title FROM sessions"),
+        vec![vec![
+            rusqlite::types::Value::Text("s".into()),
+            rusqlite::types::Value::Text("legacy goal".into()),
+        ]]
+    );
+    // Epoch 2 (v41) clears legacy queued start_goal=1 entries (backup keeps them).
+    assert!(rows(db.conn(), LEGACY_QUEUE).is_empty());
     assert_eq!(rows(db.conn(), "SELECT * FROM turns"), turns);
     assert_eq!(
         rows(db.conn(), "SELECT completion_report_json FROM mode_runs"),
@@ -102,7 +122,10 @@ fn completion_report_migration_populated_30_preserves_all_data_and_pre_migration
         .execute("UPDATE mode_runs SET wait_reason='blocked'", [])
         .is_err());
     db.conn()
-        .execute("UPDATE mode_runs SET wait_reason='blocked'", [])
+        .execute(
+            "UPDATE mode_runs SET state='waiting', wait_reason='blocked'",
+            [],
+        )
         .unwrap();
     assert!(db
         .conn()

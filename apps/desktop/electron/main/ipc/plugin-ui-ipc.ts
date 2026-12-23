@@ -104,7 +104,7 @@ export function registerPluginUiIpc({
       throw Object.assign(new Error("Plugin session context requires the main window's top frame"), { errorCode: "PERMISSION_DENIED" });
     }
   };
-  let selectedSession: { id: string; projectPath: string | null; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
+  let selectedSession: { id: string; projectPath: string | null; isolatedWorktree: boolean; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
   const cards = createPluginContextCards({ plugins, selection: () => selectedSession?.live() ? selectedSession : null,
     currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale,
     sendRefresh: (sessionId, cards) => selectedSession?.frame?.send(IPC.event.pluginContextCardsChanged, { sessionId, cards }) });
@@ -134,7 +134,7 @@ export function registerPluginUiIpc({
     async (
       event,
       payload:
-        | { sessionId?: string | null; projectPath?: string | null; seq?: number | null; bootId?: string | null }
+        | { sessionId?: string | null; projectPath?: string | null; isolatedWorktree?: boolean | null; seq?: number | null; bootId?: string | null }
         | null,
     ) => {
       assertShell(event);
@@ -155,10 +155,17 @@ export function registerPluginUiIpc({
       }
       const projectPath =
         typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "";
-      if (selectedSession?.id !== sessionId || selectedSession.projectPath !== (projectPath || null) || selectedSession.bootId !== bootId || !selectedSession.live()) {
+      const isolatedWorktree = payload?.isolatedWorktree === true;
+      if (
+        selectedSession?.id !== sessionId ||
+        selectedSession.projectPath !== (projectPath || null) ||
+        selectedSession.isolatedWorktree !== isolatedWorktree ||
+        selectedSession.bootId !== bootId ||
+        !selectedSession.live()
+      ) {
         const { sender, senderFrame } = event;
         const live = () => !sender.isDestroyed() && sender.mainFrame === senderFrame;
-        selectedSession = { id: sessionId, projectPath: projectPath || null, bootId, frame: senderFrame, live };
+        selectedSession = { id: sessionId, projectPath: projectPath || null, isolatedWorktree, bootId, frame: senderFrame, live };
         cards.selectionChanged();
       }
       setActivePluginSession({ sessionId, projectPath: projectPath || null });
@@ -174,7 +181,7 @@ export function registerPluginUiIpc({
     async (
       event,
       payload:
-        | { requestId?: unknown; shown?: unknown; reason?: unknown; revision?: unknown }
+        | { requestId?: unknown; shown?: unknown; reason?: unknown; revision?: unknown; action?: unknown; retained?: unknown }
         | null,
     ) => {
       registrar.assertMainWindowSender(event);
@@ -192,6 +199,8 @@ export function registerPluginUiIpc({
       settleComposerSuggestion({
         requestId,
         shown: payload?.shown === true,
+        ...(payload?.action === "regenerate" ? { action: "regenerate" } : {}),
+        ...(payload?.retained === true ? { retained: true } : {}),
         ...(reason ? { reason } : {}),
         ...(revision ? { revision } : {}),
       });

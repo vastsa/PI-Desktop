@@ -3,7 +3,7 @@
 //! Temporary files an agent turn produces (intermediate scripts, downloaded
 //! data, drafts) live under `<data_dir>/scratch/<session_id>/` instead of the
 //! user's workspace, so the project directory and git status stay clean.
-//! Lifecycle: created lazily on first mutating tool call, removed with the
+//! Lifecycle: created lazily on first use, removed with the
 //! session, swept at startup for orphans and stale entries.
 
 use std::collections::HashSet;
@@ -16,7 +16,7 @@ const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Session ids come from our own DB (UUIDs), but stay defensive: an id that
 /// could traverse out of the scratch base gets no directory at all.
-fn safe_session_id(session_id: &str) -> bool {
+pub(crate) fn safe_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id
             .chars()
@@ -35,25 +35,69 @@ pub fn session_dir(data_dir: &Path, session_id: &str) -> Option<PathBuf> {
     Some(base_dir(data_dir).join(session_id))
 }
 
+pub fn ensure_directory(path: &Path) -> std::io::Result<bool> {
+    let Some(parent) = path.parent() else {
+        return Ok(false);
+    };
+    for directory in [parent, path] {
+        let metadata = match std::fs::symlink_metadata(directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let builder = &mut std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                if let Err(error) = builder.create(directory) {
+                    if error.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(error);
+                    }
+                }
+                std::fs::symlink_metadata(directory)?
+            }
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_dir() {
+            return Ok(false);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 const PENDING_REMOVAL_PREFIX: &str = ".pending-removal-";
 static REMOVAL_SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn retire_session_dir(data_dir: &Path, session_id: &str) {
-    if !std::fs::symlink_metadata(base_dir(data_dir)).is_ok_and(|metadata| metadata.is_dir()) {
-        return;
-    }
     let Some(dir) = session_dir(data_dir, session_id) else {
         return;
     };
-    if !std::fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir()) {
+    retire_owned_directory(&dir);
+}
+
+pub(crate) fn retire_owned_directory(dir: &Path) {
+    if !dir.parent().is_some_and(|parent| {
+        std::fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_dir())
+    }) {
+        return;
+    }
+    if !std::fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
         return;
     }
     let pending = dir.with_file_name(format!("{PENDING_REMOVAL_PREFIX}{}", uuid::Uuid::new_v4()));
     // Detach the old directory before a worker can touch it or its name can be reused.
-    match std::fs::rename(&dir, &pending) {
+    match std::fs::rename(dir, &pending) {
         Ok(()) => schedule_removal(pending),
         Err(error) => {
-            tracing::warn!(path = %dir.display(), %error, "could not detach session scratch")
+            tracing::warn!(%error, "could not detach session directory")
         }
     }
 }
@@ -81,7 +125,7 @@ fn schedule_removal(path: PathBuf) {
     });
 }
 
-fn is_pending_removal(name: &str) -> bool {
+pub(crate) fn is_pending_removal(name: &str) -> bool {
     name.strip_prefix(PENDING_REMOVAL_PREFIX)
         .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
 }

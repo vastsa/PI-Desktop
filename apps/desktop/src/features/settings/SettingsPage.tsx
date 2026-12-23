@@ -9,6 +9,7 @@ import { api } from "../../lib/api";
 import {
   DEFAULT_SETTINGS_TAB,
   isSettingsDestinationHidden,
+  resolveSettingsTab,
   SETTINGS_NAV_GROUP_LABELS,
   visibleSettingsNav,
   type SettingsNavGroupId,
@@ -31,7 +32,6 @@ import {
   IconSparkles,
   IconCloudDown,
   IconMic,
-  IconWorkflow,
 } from "../../components/icons";
 import { Badge, cx } from "../../components/ui";
 import { PluginScenicThemesDestination } from "../../components/settings/PluginScenicThemesDestination";
@@ -122,8 +122,9 @@ export function SettingsPage() {
   // is switched off) and fall back to the default destination.
   useEffect(() => {
     if (!settings || !tabHidden) return;
-    setSettingsTab(DEFAULT_SETTINGS_TAB);
-  }, [settings, tabHidden, setSettingsTab]);
+    const resolved = resolveSettingsTab(tab);
+    setSettingsTab(resolved !== tab ? resolved : DEFAULT_SETTINGS_TAB);
+  }, [settings, tab, tabHidden, setSettingsTab]);
 
   // Arriving from the global search dialog: scroll to and flash the row
   // whose title matches the pending anchor key. This runs after the
@@ -188,7 +189,6 @@ export function SettingsPage() {
       skills: <IconBookOpen size={14} />,
       mcp: <IconServer size={14} />,
       subagents: <IconSparkles size={14} />,
-      modes: <IconWorkflow size={14} />,
       projects: <IconArchive size={14} />,
       system: <IconMonitor size={14} />,
       sync: <IconCloudDown size={14} />,

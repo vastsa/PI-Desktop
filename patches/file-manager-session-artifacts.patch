@@ -1,0 +1,546 @@
+diff --git a/views-src/package.json b/views-src/package.json
+index 5b8cdcf7c..138de06ff 100644
+--- a/views-src/package.json
++++ b/views-src/package.json
+@@ -25,7 +25,7 @@
+     "verify:file-lines": "node verify-file-lines.mjs",
+     "verify:workbench": "node verify-workbench.mjs",
+     "verify:context-card": "node verify-context-card.mjs",
+-    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-type-scale.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
++    "verify": "node verify-host-open.mjs && node verify-position-location.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-type-scale.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
+   },
+   "dependencies": {
+     "@codemirror/autocomplete": "^6.18.4",
+diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
+index 0073f5d07..0cf481ba4 100644
+--- a/views-src/src/App.tsx
++++ b/views-src/src/App.tsx
+@@ -24,6 +24,7 @@ import { FileIcon } from "./lib/fileIcons";
+ import { IconButton } from "./components/IconButton";
+ import { GitPanel, gitOperationError, type GitSegment } from "./components/GitPanel";
+ import { ActivityRail, ContentBar, Segmented, StatusBar, createCaretStore, nextTab, segmentId, type SidebarView } from "./components/Workbench";
++import { SessionArtifacts } from "./components/SessionArtifacts";
+ import { GitSync } from "./components/GitSync";
+ import { GitIcon, GitIconPath } from "./components/GitIcons";
+ import { GitCommitDetail } from "./components/GitHistory";
+@@ -249,7 +250,7 @@ export default function App() {
+     setSearch({ hits: [], running: false, done: true });
+     setGitSummary(null);
+     setIgnoreActive(false);
+-    setView("files");
++    setView(current => current === "artifacts" ? current : "files");
+     setGitSegment("changes");
+     dispatchReview({ type: "clear" });
+     expandToken.current++;
+@@ -906,7 +907,7 @@ export default function App() {
+     [loadDirectory, documents, t],
+   );
+ 
+-  saveRef.current = activeReview || openingPath ? null : save;
++  saveRef.current = activeReview || openingPath || view === "artifacts" ? null : save;
+ 
+   // Ctrl/Cmd+S 在编辑器之外也得能用：点了工具栏按钮、或正停在预览 / 表格 / 树
+   // 视图时，焦点不在 CodeMirror 里，编辑器自己的键位收不到这个键。编辑器内部的
+@@ -1251,6 +1252,7 @@ export default function App() {
+   // ── 视图切换 ─────────────────────────────────────────────────────────────
+ 
+   const showView = useCallback((next: SidebarView, toggle = false) => {
++    if (next === "artifacts") { setView(next); return; }
+     const collapsed = prefsRef.current.treeCollapsed;
+     if (toggle && !collapsed && view === next) {
+       persistPrefs({ treeCollapsed: true });
+@@ -1290,6 +1292,8 @@ export default function App() {
+         if (next === "search") searchInput.current?.focus();
+         else document.getElementById(segmentId("fm-sidebar", next))?.focus();
+       });
++    } else if (view === "artifacts") {
++      if (key === "w") { event.preventDefault(); setView("files"); }
+     } else if (!event.shiftKey && key === "b") {
+       event.preventDefault();
+       persistPrefs({ treeCollapsed: sidebarOpen });
+@@ -1375,7 +1379,7 @@ export default function App() {
+ 
+   return (
+     <div className="fm-app" onKeyDown={onWorkbenchKey}>
+-      <header className="fm-topbar">
++      <header className="fm-topbar" hidden={view === "artifacts"}>
+         <span className="fm-brand">
+           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+             <path d="M3 6h6l2 2h10v12H3z" />
+@@ -1481,7 +1485,10 @@ export default function App() {
+         </IconButton>
+         </div>
+       </header>
+-      {globalError && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
++      {globalError && view !== "artifacts" && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
++      {view === "artifacts" && <div id="fm-artifacts" role="tabpanel" aria-labelledby="fm-sidebar-artifacts">
++        {remoteReadOnly ? <div className="art-empty">{t("artifactRemote")}</div> : <SessionArtifacts t={t} locale={hostLocale} />}
++      </div>}
+ 
+       <div ref={bodyRef} className="fm-body" data-sidebar-position={sidebarPosition} data-resizing={sidebar.dragging || undefined}>
+         <aside
+@@ -1744,10 +1751,10 @@ export default function App() {
+         position={sidebarPosition}
+         view={view}
+         onView={showView}
+-        hidden={!sidebarOpen}
++        hidden={!sidebarOpen && view !== "artifacts"}
+         badge={git.changesReady && git.snapshot ? git.snapshot.entries.length : gitSummary?.total ?? 0}
+         label={t("workbenchViews")}
+-        labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit") }}
++        labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit"), artifacts: t("viewArtifacts") }}
+       >
+         <button
+           type="button"
+@@ -1804,7 +1811,7 @@ export default function App() {
+         />
+       ) : null}
+ 
+-      {ready && !root && !(openFile && isExternalPath(openFile.path)) && !openingPath && !globalError ? (
++      {ready && !root && !(openFile && isExternalPath(openFile.path)) && !openingPath && !globalError && view !== "artifacts" ? (
+         <div className="absolute inset-0 flex items-center justify-center" style={{ background: "var(--bg)" }}>
+           <div className="max-w-[32ch] text-center">
+             <div className="mb-1 text-[15px] font-medium" style={{ color: "var(--fg)" }}>
+@@ -1813,6 +1820,7 @@ export default function App() {
+             <div className="text-[12.5px] leading-relaxed" style={{ color: "var(--muted)" }}>
+               {t("noWorkspaceCopy")}
+             </div>
++            <button className="art-open" onClick={() => showView("artifacts")}>{t("viewArtifacts")}</button>
+           </div>
+         </div>
+       ) : null}
+diff --git a/views-src/src/components/SessionArtifacts.tsx b/views-src/src/components/SessionArtifacts.tsx
+new file mode 100644
+index 000000000..29a26d697
+--- /dev/null
++++ b/views-src/src/components/SessionArtifacts.tsx
+@@ -0,0 +1,178 @@
++import { useEffect, useMemo, useRef, useState } from "react";
++import type { Locale, T } from "../i18n";
++import { invoke, on } from "../lib/bridge";
++import { FileIcon } from "../lib/fileIcons";
++import { baseNameOf, formatSize, formatTime, parentOf } from "../lib/format";
++import { compareLines, fileKey, indexArtifacts, readVersion, type Artifact, type ArtifactPage, type Preview } from "../lib/sessionArtifacts";
++import "../styles/artifacts.css";
++
++type Props = { t: T; locale: Locale };
++type Selection = { sessionId: string } | null;
++const reasons = {
++  tooLarge: "artifactLarge", quotaExceeded: "artifactQuota", captureLimit: "artifactLimit",
++  previewLimit: "artifactPreviewLimit", binary: "artifactBinary", exists: "artifactExists",
++  saveFailed: "artifactSaveFailed", notFound: "artifactMissing", missingOrChanged: "artifactMissing",
++} as const;
++
++function reason(code: string, translate: T) {
++  return translate(Object.hasOwn(reasons, code) ? reasons[code as keyof typeof reasons] : "artifactError");
++}
++
++function PreviewPane({ item, previous, sessionId, t }: Props & { item: Artifact; previous?: Artifact; sessionId: string }) {
++  const [snapshot, setSnapshot] = useState<Preview>();
++  const [compare, setCompare] = useState(false);
++  const [older, setOlder] = useState<Preview>();
++  const [status, setStatus] = useState("");
++  const [busy, setBusy] = useState(false);
++  useEffect(() => {
++    let current = true;
++    const load = (version: Artifact, update: (value: Preview) => void) => {
++      if (version.unavailable) return update({ unavailable: version.unavailable });
++      readVersion(sessionId, version.versionId).then(value => {
++        if (current) update(value);
++      }, () => { if (current) update({ unavailable: "error" }); });
++    };
++    load(item, setSnapshot);
++    if (previous && compare) load(previous, setOlder);
++    return () => { current = false; };
++  }, [sessionId, item.versionId, previous?.versionId, compare]);
++  const diff = useMemo(() => compare && older && "text" in older && snapshot && "text" in snapshot
++    ? compareLines(older.text, snapshot.text) : null, [compare, older, snapshot]);
++  const act = async (action: "reveal" | "saveAs") => {
++    setBusy(true);
++    setStatus("");
++    try {
++      const result = await invoke<{ saved?: boolean; unavailable?: string }>(`session.artifacts.${action}`, {
++        expectedSessionId: sessionId, versionId: item.versionId,
++      });
++      if (result.unavailable) setStatus(action === "reveal" ? t("artifactOriginalMissing") : reason(result.unavailable, t));
++      else if (result.saved) setStatus(t("artifactSaved"));
++    } catch { setStatus(t("artifactError")); }
++    finally { setBusy(false); }
++  };
++  return <>
++    <div className="art-actions">
++      {previous && snapshot && "text" in snapshot && <button aria-pressed={compare} onClick={() => setCompare(!compare)}>{t(compare ? "artifactSnapshot" : "artifactCompare")}</button>}
++      <button disabled={busy} onClick={() => void act("reveal")}>{t("artifactReveal")}</button>
++      <button disabled={busy || !!item.unavailable} onClick={() => void act("saveAs")}>{t("artifactSave")}</button>
++    </div>
++    {status && <div role="status" className="art-notice">{status}</div>}
++    <div className="art-preview">
++      {!snapshot ? t("loading") : "unavailable" in snapshot ? reason(snapshot.unavailable, t) :
++        "image" in snapshot ? <img alt={baseNameOf(item.path)} src={snapshot.image} /> : !compare ?
++        <pre>{snapshot.text || t("artifactEmptyFile")}</pre> : !older ? t("loading") : "unavailable" in older ? reason(older.unavailable, t) :
++        !diff ? t("artifactDiffLimit") : <pre>{diff.map((line, index) => <span key={index} data-change={line.kind}>
++          {line.kind === "add" ? "+ " : line.kind === "remove" ? "− " : "  "}{line.text}{"\n"}</span>)}</pre>}
++    </div>
++  </>;
++}
++
++function History({ sessionId, locale, t }: Props & { sessionId: string }) {
++  const [recent, setRecent] = useState(0);
++  const [byTurn, setByTurn] = useState(false);
++  const [page, setPage] = useState<ArtifactPage>();
++  const [selected, setSelected] = useState("");
++  const [refresh, setRefresh] = useState(0);
++  const [error, setError] = useState(false);
++  const [loading, setLoading] = useState(false);
++  const sequence = useRef(0);
++  const load = async (beforeRevision?: number) => {
++    const request = ++sequence.current;
++    setError(false);
++    setLoading(true);
++    try {
++      const result = await invoke<ArtifactPage>("session.artifacts.list", { expectedSessionId: sessionId, limit: 200,
++        ...(recent ? { recentTurns: recent } : {}), ...(beforeRevision ? { beforeRevision } : {}) });
++      if (sequence.current === request) setPage(old => beforeRevision && old ? { ...result, items: [...old.items, ...result.items] } : result);
++    } catch {
++      if (sequence.current === request) { setPage(undefined); setError(true); }
++    } finally { if (sequence.current === request) setLoading(false); }
++  };
++  useEffect(() => {
++    void load();
++    return () => { sequence.current++; };
++  }, [recent, refresh]);
++  useEffect(() => {
++    let timer: number | undefined;
++    const changed = (payload: unknown) => {
++      if ((payload as Selection)?.sessionId !== sessionId || timer !== undefined) return;
++      timer = window.setTimeout(() => { timer = undefined; setRefresh(value => value + 1); }, 120);
++    };
++    const off = [on("session:artifactsChanged", changed), on("session:turnEnded", changed), on("session:activated", changed)];
++    return () => { off.forEach(stop => stop()); window.clearTimeout(timer); };
++  }, [sessionId]);
++  const { files, rows } = useMemo(() => indexArtifacts(page?.items ?? [], byTurn), [page, byTurn]);
++  const item = page?.items.find(entry => entry.versionId === selected) ?? rows[0];
++  const versions = item ? files.get(fileKey(item)) ?? [] : [];
++  const previous = versions[versions.indexOf(item) + 1];
++  return <div className="art-history">
++    <div className="art-toolbar">
++      <strong>{t("viewArtifacts")}</strong>
++      <div className="art-switch">{[false, true].map(turn => <button key={String(turn)} aria-pressed={byTurn === turn}
++        onClick={() => setByTurn(turn)}>{t(turn ? "artifactByTurn" : "artifactByFile")}</button>)}</div>
++      <label>{t("artifactRecent")}<input type="number" min={1} max={1000} placeholder={t("artifactAll")} value={recent || ""}
++        onChange={event => {
++          const count = Number(event.target.value);
++          if (count !== recent && Number.isInteger(count) && count >= 0 && count <= 1000) {
++            setPage(undefined); setSelected(""); setRecent(count);
++          }
++        }} />{t("artifactTurns")}</label>
++      <button className="art-refresh" title={t("refresh")} aria-label={t("refresh")} onClick={() => setRefresh(value => value + 1)} disabled={loading}>
++        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
++          <path d="M20 11a8 8 0 1 0-2 6 M20 5v6h-6" />
++        </svg>
++      </button>
++    </div>
++    {error || !item ? <div className="art-empty" role="status">{t(error ? "artifactError" : !page ? "loading" : recent ? "artifactEmptyRecent" : "artifactEmpty")}</div> :
++      <div className="art-layout">
++        <div className="art-list">
++          <div className="art-count">{t("artifactCount", { files: files.size, turns: page?.turnCount ?? 0 })}</div>
++          {rows.map((entry, index) => {
++            const active = byTurn ? item.versionId === entry.versionId : fileKey(entry) === fileKey(item);
++            const count = files.get(fileKey(entry))?.length ?? 0;
++            return <div key={entry.versionId}>
++              {byTurn && entry.turnNumber !== rows[index - 1]?.turnNumber && <h3>{t("artifactRound", { count: entry.turnNumber })}</h3>}
++              <button title={entry.path} className="art-row" aria-current={active} onClick={() => setSelected(entry.versionId)}>
++                <FileIcon name={baseNameOf(entry.path)} isDirectory={false} />
++                <span className="art-name">{baseNameOf(entry.path)}</span>
++                {!byTurn && count > 1 && <small>×{count}</small>}
++                <span className="art-source" data-outcome={entry.outcome}>
++                  {entry.outcome !== "completed" ? t(entry.outcome === "failed" ? "artifactFailed" : "artifactStopped") :
++                    t(entry.source === "native" ? "artifactNative" : entry.source === "declared" ? "artifactDeclared" : "artifactOutput")}
++                  {!byTurn && ` · ${t("artifactRound", { count: entry.turnNumber })}`}</span>
++              </button>
++            </div>;
++          })}
++          {page?.nextBeforeRevision && <button disabled={loading} onClick={() => void load(page.nextBeforeRevision ?? undefined)}>{t("artifactMore")}</button>}
++        </div>
++        <section className="art-detail">
++          <strong>{baseNameOf(item.path)}</strong>
++          <div className="art-path" title={item.path}>{parentOf(item.path) || t("artifactOutput")} · {formatSize(item.size)}</div>
++          <select aria-label={t("artifactHistory")} value={item.versionId} onChange={event => setSelected(event.target.value)}>
++            {versions.map((entry, index) => <option key={entry.versionId} value={entry.versionId}>
++              {t("artifactRound", { count: entry.turnNumber })} · {formatTime(entry.createdAt, locale)} · #{versions.length - index}
++              {entry.outcome !== "completed" && ` · ${t(entry.outcome === "failed" ? "artifactFailed" : "artifactStopped")}`}
++            </option>)}
++          </select>
++          <PreviewPane key={`${item.versionId}:${previous?.versionId}`} {...{ item, previous, sessionId, locale, t }} />
++        </section>
++      </div>}
++  </div>;
++}
++
++export function SessionArtifacts(props: Props) {
++  const [session, setSession] = useState<Selection>();
++  const [unsupported, setUnsupported] = useState(false);
++  useEffect(() => {
++    let initial = true;
++    const off = on("session:activated", value => {
++      initial = false;
++      setUnsupported(false);
++      setSession(value as Selection);
++    });
++    invoke<Selection>("session.getActive").then(value => { if (initial) setSession(value); }, () => { if (initial) setUnsupported(true); });
++    return () => { initial = false; off(); };
++  }, []);
++  if (!session?.sessionId) return <div className="art-empty" role="status">{props.t(unsupported ? "artifactError" : session === undefined ? "loading" : "artifactSelect")}</div>;
++  return <History key={session.sessionId} sessionId={session.sessionId} {...props} />;
++}
+diff --git a/views-src/src/components/Workbench.tsx b/views-src/src/components/Workbench.tsx
+index f4c6cad87..8b8393644 100644
+--- a/views-src/src/components/Workbench.tsx
++++ b/views-src/src/components/Workbench.tsx
+@@ -2,7 +2,7 @@ import { useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
+ import type { T } from "../i18n";
+ import { GitIcon } from "./GitIcons";
+ 
+-export type SidebarView = "files" | "search" | "git";
++export type SidebarView = "files" | "search" | "git" | "artifacts";
+ export const segmentId = (panelId: string, value: string) => `${panelId}-${value}`;
+ 
+ export function nextTab(event: KeyboardEvent<HTMLButtonElement>, vertical = false) {
+@@ -26,8 +26,8 @@ export function ActivityRail({ view, onView, labels, badge, hidden, children, la
+ }) {
+   return <div className={horizontal ? "fm-rail fm-rail-bottom" : "fm-rail"} data-sidebar-position={horizontal ? position : undefined}>
+     <nav className="fm-rail-views" role="tablist" aria-label={label} aria-orientation={horizontal ? "horizontal" : "vertical"}>
+-      {(["files", "search", "git"] as const).map(id => <button key={id} type="button" role="tab" className="fm-rail-btn"
+-        id={segmentId("fm-sidebar", id)} data-view={id} aria-controls="fm-sidebar" aria-selected={!hidden && view === id}
++      {(["files", "search", "git", "artifacts"] as const).map(id => <button key={id} type="button" role="tab" className="fm-rail-btn"
++        id={segmentId("fm-sidebar", id)} data-view={id} aria-controls={id === "artifacts" ? "fm-artifacts" : "fm-sidebar"} aria-selected={!hidden && view === id}
+         aria-label={labels[id]} title={labels[id]} tabIndex={view === id ? 0 : -1} onClick={() => onView(id, true)}
+         onKeyDown={event => {
+           const tab = nextTab(event, !horizontal);
+@@ -35,7 +35,8 @@ export function ActivityRail({ view, onView, labels, badge, hidden, children, la
+         }}>
+         {id === "git" ? <GitIcon name="branch" size={horizontal ? 16 : 20} /> :
+           <svg width={horizontal ? 16 : 20} height={horizontal ? 16 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+-            {id === "files" ? <path d="M3 6h6l2 2h10v12H3z" /> : <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>}
++            {id === "artifacts" ? <path d="M3 7 12 2l9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5" /> :
++              id === "files" ? <path d="M3 6h6l2 2h10v12H3z" /> : <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>}
+           </svg>}
+         {id === "git" && badge > 0 && <span className="fm-rail-badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span>}
+       </button>)}
+diff --git a/views-src/src/i18n.ts b/views-src/src/i18n.ts
+index 11c25ffcd..90b034503 100644
+--- a/views-src/src/i18n.ts
++++ b/views-src/src/i18n.ts
+@@ -276,6 +276,21 @@ export const COPY_TABLES = {
+     viewFiles: "Explorer",
+     viewSearch: "Search",
+     viewGit: "Source Control",
++    viewArtifacts: "Session artifacts", artifactByFile: "Files", artifactByTurn: "Turns",
++    artifactRecent: "Last", artifactTurns: "turns", artifactAll: "All", artifactRound: "Turn {count}",
++    artifactCount: "{files} files · {turns} total turns", artifactNative: "File change", artifactOutput: "Command output",
++    artifactDeclared: "Presented", artifactFailed: "Failed", artifactStopped: "Stopped", artifactMore: "Load earlier versions",
++    artifactHistory: "Saved versions", artifactSnapshot: "View snapshot", artifactCompare: "Compare with previous",
++    artifactReveal: "Reveal original", artifactSave: "Save as…", artifactSaved: "Copy saved.",
++    artifactMissing: "This version is no longer available.", artifactOriginalMissing: "The original file is no longer available.",
++    artifactLarge: "File exceeds the 16 MiB retention limit.", artifactQuota: "Not retained: storage quota reached.",
++    artifactLimit: "Not retained: command capture limit reached.", artifactExists: "Choose a new name. Existing files are never overwritten.",
++    artifactPreviewLimit: "Preview exceeds 2 MiB. Save a copy to view it.", artifactSaveFailed: "Could not save the copy. Choose another location.",
++    artifactDiffLimit: "Comparison is limited to smaller text files.", artifactBinary: "Binary file. Save a copy to open it.",
++    artifactEmpty: "No artifacts yet. Files written by the agent and command deliveries will appear here.",
++    artifactEmptyRecent: "No artifacts in these turns. Clear the turn filter to see all versions.", artifactEmptyFile: "Empty file",
++    artifactSelect: "Select a conversation to see its artifacts.", artifactRemote: "Session artifacts are unavailable for remote workspaces.",
++    artifactError: "Artifacts unavailable. Check the Desktop version and plugin permissions, then retry.",
+     explorer: "Explorer",
+     sourceControl: "Source Control",
+     commitHistory: "History",
+@@ -648,6 +663,21 @@ export const COPY_TABLES = {
+     viewFiles: "资源管理器",
+     viewSearch: "搜索",
+     viewGit: "源代码管理",
++    viewArtifacts: "会话产物", artifactByFile: "按文件", artifactByTurn: "按轮次",
++    artifactRecent: "最近", artifactTurns: "轮", artifactAll: "全部", artifactRound: "第 {count} 轮",
++    artifactCount: "{files} 个文件 · 会话共 {turns} 轮", artifactNative: "文件变动", artifactOutput: "命令产物",
++    artifactDeclared: "已登记", artifactFailed: "执行失败", artifactStopped: "已停止", artifactMore: "加载更早的版本",
++    artifactHistory: "留存版本", artifactSnapshot: "查看快照", artifactCompare: "与上一版比较",
++    artifactReveal: "定位原文件", artifactSave: "另存为…", artifactSaved: "已保存副本。",
++    artifactMissing: "此版本的内容已不可用。", artifactOriginalMissing: "原文件已不存在或无法访问。",
++    artifactLarge: "文件超过 16 MiB，未留存内容。", artifactQuota: "存储配额已满，未留存内容。",
++    artifactLimit: "已达单次采集上限，未留存内容。", artifactExists: "不会覆盖已有文件，请换一个文件名。",
++    artifactPreviewLimit: "内容超过 2 MiB，请另存后查看。", artifactSaveFailed: "未能保存副本，请换一个位置。",
++    artifactDiffLimit: "仅支持比较较小的文本文件。", artifactBinary: "二进制文件，请另存后打开。",
++    artifactEmpty: "暂无会话产物。助手写入的文件和命令交付的结果将显示在这里。",
++    artifactEmptyRecent: "这些轮次没有产物。清空轮次筛选可查看全部版本。", artifactEmptyFile: "空文件",
++    artifactSelect: "选择一个会话后，可在此查看它的产物。", artifactRemote: "远程工作区暂不支持会话产物。",
++    artifactError: "无法读取会话产物，请检查宿主版本和插件权限后重试。",
+     explorer: "资源管理器",
+     sourceControl: "源代码管理",
+     commitHistory: "历史",
+diff --git a/views-src/src/lib/sessionArtifacts.ts b/views-src/src/lib/sessionArtifacts.ts
+new file mode 100644
+index 000000000..7c39cc293
+--- /dev/null
++++ b/views-src/src/lib/sessionArtifacts.ts
+@@ -0,0 +1,83 @@
++import { invoke } from "./bridge";
++
++export type Artifact = {
++  versionId: string;
++  revision: number;
++  turnNumber: number;
++  source: "native" | "managed-output" | "declared";
++  path: string;
++  outcome: "completed" | "failed" | "stopped";
++  createdAt: number;
++  size: number;
++  unavailable: "tooLarge" | "quotaExceeded" | "captureLimit" | null;
++};
++
++export type ArtifactPage = { items: Artifact[]; turnCount: number; nextBeforeRevision: number | null };
++export type Preview = { text: string } | { image: string } | { unavailable: string };
++
++export function fileKey(item: Artifact) {
++  return `${item.source === "managed-output" ? "output" : "file"}:${item.path}`;
++}
++
++function rank(item: Artifact) {
++  return item.outcome !== "completed" ? 2 : item.source === "native" ? 1 : 0;
++}
++
++export function indexArtifacts(items: Artifact[], byTurn: boolean) {
++  const files = new Map<string, Artifact[]>();
++  for (const item of items) {
++    const key = fileKey(item);
++    const history = files.get(key);
++    if (history) history.push(item);
++    else files.set(key, [item]);
++  }
++  const rows = byTurn ? [...items] : Array.from(files.values(), versions => versions[0]);
++  rows.sort((left, right) => (byTurn ? right.turnNumber - left.turnNumber : 0) ||
++    rank(left) - rank(right) || right.revision - left.revision);
++  return { files, rows };
++}
++
++export async function readVersion(expectedSessionId: string, versionId: string): Promise<Preview> {
++  const result = await invoke<{ base64: string } | { unavailable: string }>("session.artifacts.preview", { expectedSessionId, versionId });
++  if ("unavailable" in result) return result;
++  const bytes = Uint8Array.from(atob(result.base64), char => char.charCodeAt(0));
++  const mime = bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71 ? "png" :
++    bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? "jpeg" : null;
++  if (mime) return { image: `data:image/${mime};base64,${result.base64}` };
++  try {
++    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
++    if (!text.includes("\0")) return { text };
++  } catch (error) {
++    if (!(error instanceof TypeError)) throw error;
++  }
++  return { unavailable: "binary" };
++}
++
++export function compareLines(previous: string, current: string) {
++  const before = previous.split("\n");
++  const after = current.split("\n");
++  const width = after.length + 1;
++  if ((before.length + 1) * width > 1_000_000 || before.length + after.length > 5000) return null;
++  const common = new Uint16Array((before.length + 1) * width);
++  for (let row = before.length - 1; row >= 0; row--) {
++    for (let column = after.length - 1; column >= 0; column--) {
++      const offset = row * width + column;
++      common[offset] = before[row] === after[column] ? common[offset + width + 1] + 1 :
++        Math.max(common[offset + 1], common[offset + width]);
++    }
++  }
++  const lines: { kind: "add" | "remove" | "same"; text: string }[] = [];
++  let row = 0, column = 0;
++  while (row < before.length || column < after.length) {
++    const offset = row * width + column;
++    if (before[row] === after[column]) {
++      lines.push({ kind: "same", text: before[row++] });
++      column++;
++    } else if (column === after.length || (row < before.length && common[offset + width] >= common[offset + 1])) {
++      lines.push({ kind: "remove", text: before[row++] });
++    } else {
++      lines.push({ kind: "add", text: after[column++] });
++    }
++  }
++  return lines;
++}
+diff --git a/views-src/src/styles/artifacts.css b/views-src/src/styles/artifacts.css
+new file mode 100644
+index 000000000..67b093f36
+--- /dev/null
++++ b/views-src/src/styles/artifacts.css
+@@ -0,0 +1,51 @@
++.fm-topbar[hidden], #fm-artifacts + .fm-body, #fm-artifacts ~ .fm-status,
++#fm-artifacts ~ .fm-rail > button { display: none; }
++#fm-artifacts, .art-history, .art-detail { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
++#fm-artifacts { container-type: inline-size; }
++.art-toolbar, .art-actions, .art-switch, .art-toolbar label { display: flex; align-items: center; gap: 6px; }
++.art-toolbar, .art-actions { flex-wrap: wrap; }
++.art-toolbar { padding: 9px 12px; border-bottom: 1px solid var(--border-strong); }
++.art-toolbar strong { font-size: 1.1em; margin-right: auto; }
++.art-switch { background: var(--surface-hover); padding: 2px; border-radius: 7px; gap: 2px; }
++.art-toolbar label, .art-source, .art-count, .art-path, .art-empty { color: var(--secondary); }
++.art-history button, .art-history select, .art-history input, .art-open { border-radius: 5px; padding: 4px 8px; min-height: 26px; font: inherit; color: var(--fg); }
++.art-history button { cursor: pointer; appearance: none; background: transparent; border: 0; }
++.art-history button:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
++.art-toolbar button.art-refresh { display: grid; place-items: center; padding: 4px; border: none; background: transparent; }
++.art-list h3 { margin: 0; font-size: inherit; }
++.art-preview pre { margin: 0; }
++.art-open { margin-top: 12px; }
++.art-history select, .art-history input, .art-open, .art-actions button, .art-toolbar > button { border: 1px solid var(--border-strong); background: var(--surface); }
++.art-history input { width: 5em; padding-inline: 5px; }
++.art-history button:hover, .art-open:hover { background: var(--surface-hover); }
++.art-history button:is([aria-current="true"], [aria-pressed="true"]) { background: var(--surface-active); font-weight: 550; }
++.art-switch button[aria-pressed="true"] { background: var(--surface-raised); box-shadow: 0 1px 3px var(--border-strong); }
++.art-switch button:not([aria-pressed="true"]) { color: var(--secondary); }
++.art-history button:disabled { opacity: .55; cursor: default; }
++.art-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(168px, 31%, 310px) minmax(0, 1fr); }
++.art-list { border-right: 1px solid var(--border-strong); overflow: auto; padding: 6px; }
++.art-count, .art-list h3 { padding: 6px 8px; font-size: .95em; }
++.art-list h3 { font-weight: 600; margin-top: 4px; }
++.art-list .art-row { display: grid; grid-template-columns: 16px 1fr auto; gap: 3px 7px; align-items: center; width: 100%; text-align: left; padding-block: 7px; }
++.art-name, .art-path, .art-detail > strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
++.art-source { grid-column: 2 / -1; font-size: .94em; font-weight: 400; }
++.art-source:not([data-outcome="completed"]) { color: var(--danger); }
++.art-detail { padding: 14px; gap: 9px; }
++.art-detail > strong { font-size: 1.1em; }
++.art-path { font-size: .95em; }
++.art-detail select { width: fit-content; max-width: 100%; }
++.art-actions { gap: 5px; }
++.art-notice { color: var(--secondary); }
++.art-preview { flex: 1; overflow: auto; padding: 12px; background: var(--surface-hover); border-radius: 6px; user-select: text; }
++.art-preview pre { font: 1em/1.65 var(--mono); width: max-content; min-width: 100%; white-space: pre; }
++.art-preview pre span { display: block; padding-inline: 6px; }
++.art-preview [data-change="add"] { background: color-mix(in srgb, var(--git-added) 17%, transparent); }
++.art-preview [data-change="remove"] { background: color-mix(in srgb, var(--git-deleted) 15%, transparent); }
++.art-preview img { max-width: 100%; max-height: 100%; margin-inline: auto; }
++.art-empty { margin: auto; padding: 20px; max-width: 42ch; text-align: center; line-height: 1.7; }
++@container (max-width: 520px) {
++  .art-layout { grid-template-columns: 1fr; grid-template-rows: minmax(70px, 34%) minmax(0, 1fr); }
++  .art-list { border-right: none; border-bottom: 1px solid var(--border-strong); }
++  .art-detail { padding: 10px; gap: 6px; overflow: auto; }
++  .art-preview { min-height: 80px; }
++}
+diff --git a/views-src/verify-workbench.mjs b/views-src/verify-workbench.mjs
+index 638cec2ea..0c38ba192 100644
+--- a/views-src/verify-workbench.mjs
++++ b/views-src/verify-workbench.mjs
+@@ -34,7 +34,7 @@ const t = makeT("en");
+ export function rail(props) {
+   return renderToStaticMarkup(React.createElement(ActivityRail, {
+     view: "files", onView() {}, hidden: false, badge: 7,
+-    labels: { files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit") },
++    labels: { files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit"), artifacts: t("viewArtifacts") },
+     ...props,
+   }));
+ }
+@@ -69,7 +69,8 @@ export { t };
+   // ── 1. 活动栏：三个视图 + 一条可折叠侧栏 ────────────────────────────────
+   const rail = api.rail();
+   const views = [...rail.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]);
+-  assert.deepEqual(views, ["files", "search", "git"], "the rail must offer exactly explorer/search/source-control");
++  assert.deepEqual(views, ["files", "search", "git", "artifacts"]);
++  assert.match(api.rail({ view: "artifacts" }), /data-view="artifacts" aria-controls="fm-artifacts" aria-selected="true"/);
+   assert.match(rail, /role="tablist"/, "the rail is a tablist so arrow keys have a home");
+   assert.match(rail, /aria-orientation="vertical"/, "it stacks vertically");
+   assert.match(rail, /aria-selected="true"[^>]*data-view="files"|data-view="files"[^>]*aria-selected="true"/,

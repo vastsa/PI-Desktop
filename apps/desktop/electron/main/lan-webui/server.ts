@@ -3,7 +3,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import type { LanDevice } from "@pi-desktop/shared";
 import { isLanMultipartContentType, MAX_MULTIPART_BYTES, readLanAttachmentPrompt, readRequestBytes, UPLOAD_MESSAGE_ID } from "./multipart";
+import { sendOriginErrorPage } from "./origin-error";
 import { LanError, type LanChange, type LanRequest } from "./ports";
+import { clientAddress, createPublicLogin, isProxyRequest, type PasswordVerifier } from "./public-auth";
 import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
 
 export type LanAsset = { type: string; body: string | Uint8Array };
@@ -21,9 +23,11 @@ const MAX_IDEMPOTENT = 200;
 const MAX_CONCURRENT_UPLOADS = 2;
 const HEARTBEAT_MS = 25_000;
 const SESSION_COOKIE = "pi_lan";
+const PUBLIC_COOKIE = "__Host-pi_web";
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 type Device = LanPairedDevice & {
+  authority?: string;
   toolApprovals: boolean;
   streams: Set<ServerResponse>;
   idempotent: Map<string, { fingerprint: string; result: Promise<unknown> }>;
@@ -56,7 +60,7 @@ function cookies(request: IncomingMessage): Map<string, string> {
 }
 
 function cookie(name: string, value: string, maxAgeSeconds: number): string {
-  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}`;
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${name === PUBLIC_COOKIE ? "; Secure" : ""}`;
 }
 
 function sendJson(response: ServerResponse, status: number, body: unknown, headers: Record<string, string | string[]> = {}) {
@@ -70,8 +74,8 @@ function sendJson(response: ServerResponse, status: number, body: unknown, heade
   response.end(JSON.stringify(body));
 }
 
-async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const bytes = await readRequestBytes(request, MAX_BODY);
+async function readBody(request: IncomingMessage, limit = MAX_BODY): Promise<Record<string, unknown>> {
+  const bytes = await readRequestBytes(request, limit);
   if (!bytes.length) return {};
   if (!String(request.headers["content-type"] ?? "").startsWith("application/json")) {
     throw new LanError(415, "UNSUPPORTED_MEDIA_TYPE");
@@ -86,19 +90,18 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>;
 }
 
-/**
- * Plain-HTTP LAN listener for the browser companion. It owns pairing, device
- * credentials and the event stream; every data operation goes through the
- * workspace handler, which checks that resources belong to the local catalog.
- */
 export function createLanServer(options: {
   handler: LanServerHandler;
   assets: ReadonlyMap<string, LanAsset>;
   onChange?: () => void;
   now?: () => number;
-  pairings?: { devices: readonly LanPairedDevice[]; save: (devices: LanPairedDevice[]) => void };
-}) {
+} & (
+  | { publicVerifier: PasswordVerifier; pairings?: never }
+  | { publicVerifier?: never; pairings?: { devices: readonly LanPairedDevice[]; save: (devices: LanPairedDevice[]) => void } }
+)) {
   const now = options.now ?? Date.now;
+  let login = options.publicVerifier ? createPublicLogin(options.publicVerifier, now) : null;
+  const sessionCookie = login ? PUBLIC_COOKIE : SESSION_COOKIE;
   let server: Server | null = null;
   let host = "";
   let uploadsInFlight = 0;
@@ -114,11 +117,12 @@ export function createLanServer(options: {
   const changed = () => options.onChange?.();
 
   const deviceFor = (request: IncomingMessage): { device: Device; token: string } | null => {
-    const token = cookies(request).get(SESSION_COOKIE);
+    const token = cookies(request).get(sessionCookie);
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     pruneExpired();
     const hash = tokenHash(token);
     for (const device of devices.values()) {
+      if (login && device.authority !== request.headers.host?.toLowerCase()) continue;
       if (sameSecret(device.tokenHash, hash)) return { device, token };
     }
     return null;
@@ -130,13 +134,14 @@ export function createLanServer(options: {
 
   /** DNS rebinding and cross-site request guard; not a TLS check. */
   const sameOrigin = (request: IncomingMessage) => {
+    if (login) return isProxyRequest(request);
     if (request.headers.host !== host) return false;
     const origin = request.headers.origin;
     return origin === undefined || origin === `http://${host}`;
   };
 
   function closeStreams(device: Device) {
-    for (const stream of device.streams) stream.end();
+    for (const stream of device.streams) stream.end(login ? "event: revoked\ndata: {}\n\n" : "");
     device.streams.clear();
   }
 
@@ -166,34 +171,44 @@ export function createLanServer(options: {
     if (code && code.expiresAt <= now()) code = null;
   }
 
-  async function pair(request: IncomingMessage, response: ServerResponse) {
-    const body = await readBody(request);
-    expireCode();
-    const supplied = typeof body.code === "string" ? body.code.trim() : "";
-    const label = (typeof body.label === "string" ? body.label.trim() : "").slice(0, LABEL_MAX) || "Browser";
-    if (!code) throw new LanError(403, "PAIRING_CLOSED");
-    if (!sameSecret(code.value, supplied)) {
-      code.attempts += 1;
-      if (code.attempts >= CODE_ATTEMPTS) {
-        code = null;
-        changed();
+  async function enroll(request: IncomingMessage, response: ServerResponse) {
+    const listener = server;
+    const authenticate = login;
+    const body = await readBody(request, authenticate ? 4096 : MAX_BODY);
+    if (authenticate) {
+      await authenticate(body.password, clientAddress(request));
+    } else {
+      expireCode();
+      const supplied = typeof body.code === "string" ? body.code.trim() : "";
+      if (!code) throw new LanError(403, "PAIRING_CLOSED");
+      if (!sameSecret(code.value, supplied)) {
+        code.attempts += 1;
+        if (code.attempts >= CODE_ATTEMPTS) {
+          code = null;
+          changed();
+        }
+        throw new LanError(403, "PAIRING_FAILED");
       }
-      throw new LanError(403, "PAIRING_FAILED");
     }
+    if (!listener || listener !== server || authenticate !== login || response.destroyed) throw new LanError(401, "UNAUTHORIZED");
+    const label = (typeof body.label === "string" ? body.label.trim() : "").slice(0, LABEL_MAX) || "Browser";
     pruneExpired();
     if (devices.size >= MAX_DEVICES) throw new LanError(429, "RATE_LIMITED");
 
     // Save before consuming the code or issuing the cookie, without an async gap.
     const token = secret();
     const lastActiveAt = now();
+    const ttl = authenticate ? 12 * 60 * 60 : COOKIE_TTL_SECONDS;
     const device = liveDevice({
-      id: randomUUID(), label, lastActiveAt, tokenHash: tokenHash(token), expiresAt: lastActiveAt + COOKIE_TTL_SECONDS * 1000,
+      id: randomUUID(), label, lastActiveAt, tokenHash: tokenHash(token), expiresAt: lastActiveAt + ttl * 1000,
+      toolApprovals: !authenticate,
     });
+    if (authenticate) device.authority = request.headers.host?.toLowerCase();
     saveDevices([...devices.values(), device]);
     code = null;
     devices.set(device.id, device);
     changed();
-    sendJson(response, 200, { state: "paired" }, { "Set-Cookie": cookie(SESSION_COOKIE, token, COOKIE_TTL_SECONDS) });
+    sendJson(response, 200, { state: "paired" }, { "Set-Cookie": cookie(sessionCookie, token, ttl) });
   }
 
   function events(device: Device, request: IncomingMessage, response: ServerResponse, sessionFilter: string | null) {
@@ -243,7 +258,7 @@ export function createLanServer(options: {
     }
     if (url.pathname === "/v1/logout" && method === "POST") {
       removeDevice(device);
-      return sendJson(response, 200, { ok: true }, { "Set-Cookie": cookie(SESSION_COOKIE, "", 0) });
+      return sendJson(response, 200, { ok: true }, { "Set-Cookie": cookie(sessionCookie, "", 0) });
     }
     if (method === "GET" && url.pathname === "/v1/events") return events(device, request, response, null);
     const sessionEvents = /^\/v1\/sessions\/([^/]+)\/events$/.exec(url.pathname);
@@ -316,7 +331,13 @@ export function createLanServer(options: {
   async function route(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url ?? "/", `http://${host || "localhost"}`);
     if (request.method !== "GET" && request.method !== "POST") throw new LanError(405, "METHOD_NOT_ALLOWED");
-    if (!sameOrigin(request)) throw new LanError(403, "FORBIDDEN_ORIGIN");
+    if (!sameOrigin(request)) {
+      const entry = request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html");
+      if (entry && request.headers.accept?.split(",").some((type) => type.trim().toLowerCase() === "text/html")) {
+        return sendOriginErrorPage(response, request.headers["accept-language"], !!login);
+      }
+      throw new LanError(403, "FORBIDDEN_ORIGIN");
+    }
     if (request.method === "GET") {
       const asset = options.assets.get(url.pathname === "/" ? "/index.html" : url.pathname);
       if (asset) {
@@ -331,7 +352,8 @@ export function createLanServer(options: {
         return;
       }
     }
-    if (url.pathname === "/pair" && request.method === "POST") return pair(request, response);
+    if (login && url.pathname === "/v1/me") response.setHeader("X-PI-WebUI-Auth", "password");
+    if (url.pathname === (login ? "/login" : "/pair") && request.method === "POST") return enroll(request, response);
     // Older pages poll this route after pairing. It only checks the live cookie now.
     if (url.pathname === "/pair/status" && request.method === "GET") {
       if (!deviceFor(request)) throw new LanError(401, "UNAUTHORIZED");
@@ -344,6 +366,7 @@ export function createLanServer(options: {
   return {
     async start(address: string, port: number): Promise<{ address: string; port: number }> {
       if (server) throw new LanError(409, "ALREADY_RUNNING");
+      if (login && address !== "127.0.0.1") throw new LanError(400, "INVALID_ADDRESS");
       const next = createServer((request, response) => {
         route(request, response).catch((error: unknown) => {
           const safe = error instanceof LanError ? error : new LanError(500, "FAILED");
@@ -405,6 +428,7 @@ export function createLanServer(options: {
     origin: () => (host ? `http://${host}` : null),
 
     issueCode(): { value: string; expiresAt: number } {
+      if (login) throw new LanError(403, "FORBIDDEN");
       if (!server) throw new LanError(409, "NOT_RUNNING");
       code = { value: String(randomInt(0, 1_000_000)).padStart(6, "0"), expiresAt: now() + CODE_TTL_MS, attempts: 0 };
       changed();
@@ -419,6 +443,14 @@ export function createLanServer(options: {
     devices(): LanDevice[] {
       pruneExpired();
       return [...devices.values()].map(({ id, label, lastActiveAt, toolApprovals }) => ({ id, label, lastActiveAt, toolApprovals }));
+    },
+
+    changePassword(verifier: PasswordVerifier) {
+      if (!login) throw new LanError(403, "FORBIDDEN");
+      login = createPublicLogin(verifier, now);
+      for (const device of devices.values()) closeStreams(device);
+      devices.clear();
+      changed();
     },
 
     setToolApprovals(id: string, enabled: boolean): void {

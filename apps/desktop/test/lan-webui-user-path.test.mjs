@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { get } from "node:http";
+import { text } from "node:stream/consumers";
 import test from "node:test";
-import { request } from "node:http";
 import { browser, createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
 
 async function setup(t, { wrapHandler = (workspace) => workspace, now } = {}) {
@@ -95,6 +97,27 @@ test("pair, browse all local projects, create, chat and organize from a phone", 
   assert.equal((await phone.request("GET", "/v1/projects")).status, 401);
 });
 
+test("an already-open phone cannot mutate an Agent session after Desktop starts a task", async (t) => {
+  const { phone, sessions, turns } = await setup(t);
+  const path = "/v1/sessions/s-a1";
+  const session = sessions.find(item => item.id === "s-a1");
+  const { body: catalog } = await phone.request("GET", `${path}/models`);
+  for (const task of [{ kind: "plan", phase: "writing" }, { kind: "goal", phase: "paused" }]) {
+    session.task = task;
+    const list = await phone.request("GET", "/v1/sessions?projectId=g-a");
+    assert.equal(list.body.items.find(item => item.id === session.id).readOnly, true);
+    for (const queue of [false, true]) {
+      assert.equal((await phone.request("POST", `${path}/turns`, { text: "hi", queue })).body.code, "READ_ONLY");
+    }
+    assert.equal((await phone.request("POST", `${path}/model`, {
+      providerId: "local-ai", modelId: "steady-chat", revision: catalog.revision,
+    })).body.code, "READ_ONLY");
+  }
+  assert.equal(turns.length, 0);
+  session.task = { kind: "none" };
+  assert.equal((await phone.request("POST", `${path}/turns`, { text: "hi" })).status, 200);
+});
+
 test("only a turn the WebUI admitted re-reads Desktop's open conversation when it ends", async (t) => {
   const { phone, calls, workspace, activeTurns, queue } = await setup(t);
   const rereads = () => calls.filter(([channel, sessionId]) => channel === "notify" && sessionId === "s-a1").length;
@@ -121,6 +144,50 @@ test("only a turn the WebUI admitted re-reads Desktop's open conversation when i
   assert.equal(rereads(), admitted + 2);
 });
 
+async function getWithHeaders(url, headers) {
+  const [response] = await once(get(url, { headers }), "response");
+  return { status: response.statusCode, headers: response.headers, body: await text(response) };
+}
+
+test("a reverse-proxied page explains how to connect without disclosing the listener or granting access", async (t) => {
+  const { origin, server } = await setup(t);
+  const { value: code } = server.issueCode();
+  const headers = {
+    Host: "outside.example",
+    Forwarded: `host=${new URL(origin).host};proto=http`,
+    "X-Forwarded-Host": new URL(origin).host,
+    "X-Forwarded-Proto": "http",
+  };
+  for (const [path, language, hint] of [["/", "zh-CN,zh;q=0.9", /局域网 WebUI/], ["/index.html", "fr", /LAN WebUI/]]) {
+    const result = await getWithHeaders(`${origin}${path}`, {
+      ...headers, Accept: "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": language,
+    });
+    assert.equal(result.status, 403);
+    assert.match(result.headers["content-type"], /^text\/html/);
+    assert.equal(result.headers["cache-control"], "no-store");
+    assert.match(result.headers["content-security-policy"], /default-src 'none'/);
+    assert.equal(result.headers["set-cookie"], undefined);
+    assert.match(result.body, /FORBIDDEN_ORIGIN/);
+    assert.match(result.body, hint);
+    assert.match(result.body, /VPN/);
+    assert.doesNotMatch(result.body, /127\.0\.0\.1|outside\.example|<script|<form|iPhone/i);
+    assert.ok(!result.body.includes(code));
+  }
+  for (const [path, accept] of [["/", "application/json"], ["/v1/me", "text/html"], ["/app.js", "*/*"]]) {
+    const result = await getWithHeaders(`${origin}${path}`, { ...headers, Accept: accept });
+    assert.equal(result.status, 403);
+    assert.deepEqual(JSON.parse(result.body), { code: "FORBIDDEN_ORIGIN" });
+  }
+  const phone = browser(origin);
+  const pairing = { code, label: "Tablet" };
+  const denied = await phone.request("POST", "/pair", pairing, { Origin: "https://outside.example", "X-Forwarded-Host": headers.Host });
+  assert.deepEqual(denied, { status: 403, body: { code: "FORBIDDEN_ORIGIN" } });
+  assert.equal((await phone.request("GET", "/v1/me")).status, 401);
+  const direct = await fetch(origin, { headers: { Accept: "text/html" } });
+  assert.equal(await direct.text(), "<p>ok</p>");
+  assert.equal((await phone.request("POST", "/pair", pairing, { Origin: origin })).status, 200);
+});
+
 test("remote projects, unregistered sessions and transport guards stay restricted", async (t) => {
   const { phone, origin, server } = await setup(t);
 
@@ -134,14 +201,8 @@ test("remote projects, unregistered sessions and transport guards stay restricte
   assert.equal((await phone.request("POST", "/v1/sessions", { projectId: "g-a" }, { "X-CSRF-Token": "" })).body.code, "CSRF");
   assert.equal((await phone.request("GET", "/v1/projects", null, { Origin: "http://evil.example" })).body.code, "FORBIDDEN_ORIGIN");
   // fetch() refuses to send a custom Host, so use a raw request for rebinding.
-  const rebinding = await new Promise((resolve, reject) => {
-    const url = new URL(`${origin}/v1/projects`);
-    request({ host: url.hostname, port: url.port, path: url.pathname, headers: { Host: "evil.example" } }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
-    }).on("error", reject).end();
-  });
-  assert.equal(rebinding, 403);
+  const rebinding = await getWithHeaders(`${origin}/v1/projects`, { Host: "evil.example" });
+  assert.equal(rebinding.status, 403);
 
   // A wrong code burns attempts and then closes pairing.
   server.issueCode();
@@ -313,4 +374,44 @@ test("a paired browser can switch only to configured chat models in an idle loca
   assert.equal(calls.filter(([channel]) => channel === "configure").length, 1);
   assert.equal(sessions.find(({ id }) => id === "s-a1").mode, "agent");
   assert.equal(sessions.find(({ id }) => id === "s-tmp").modelId, undefined);
+});
+
+test("a paired browser can choose the reasoning level the current model accepts", async (t) => {
+  const { phone, activeTurns, queue, calls } = await setup(t);
+  const path = "/v1/sessions/s-a1";
+  const read = async () => (await phone.request("GET", path)).body.thinking;
+
+  // An unpinned session shows the saved default model's ladder and default.
+  const initial = await read();
+  assert.deepEqual([initial.level, initial.levels], ["medium", ["omit", "low", "medium", "high"]]);
+  assert.equal((await phone.request("GET", "/v1/sessions/s-plan")).body.thinking, undefined);
+  const choose = { level: "high", revision: initial.revision };
+  assert.equal((await phone.request("POST", `${path}/thinking`, choose, { "X-CSRF-Token": "" })).status, 403);
+  assert.equal((await phone.request("POST", `${path}/thinking`, { ...choose, permissionMode: "auto" })).body.code, "INVALID_ARGUMENT");
+  assert.equal((await phone.request("POST", `${path}/thinking`, { ...choose, level: "turbo" })).body.code, "INVALID_ARGUMENT");
+  assert.equal((await phone.request("POST", `${path}/thinking`, { ...choose, level: "max" })).body.code, "THINKING_UNAVAILABLE");
+  assert.equal((await phone.request("POST", "/v1/sessions/s-plan/thinking", choose)).body.code, "READ_ONLY");
+  activeTurns.set("s-a1", "active-turn");
+  assert.equal((await phone.request("POST", `${path}/thinking`, choose)).body.code, "THINKING_BUSY");
+  activeTurns.delete("s-a1");
+  queue.set("s-a1", [{ id: "queued-turn", content: "next" }]);
+  assert.equal((await phone.request("POST", `${path}/thinking`, choose)).body.code, "THINKING_BUSY");
+  queue.delete("s-a1");
+  assert.equal(calls.filter(([channel]) => channel === "configure").length, 0);
+
+  // The level is saved with the model it was chosen for, behind the Host's guard.
+  assert.deepEqual(await phone.request("POST", `${path}/thinking`, choose), { status: 200, body: { ok: true } });
+  assert.deepEqual(calls.find(([channel]) => channel === "configure")[1], ["s-a1", {
+    mode: "agent", providerId: "local-ai", modelId: "steady-chat", thinkingLevel: "high",
+    expectedAgentModel: { projectPath: "/work/a", providerId: null, modelId: null },
+  }]);
+  const saved = await read();
+  assert.equal(saved.level, "high");
+  assert.equal((await phone.request("GET", path)).body.modelLabel, "steady-chat");
+
+  // Moving to a model without reasoning control retires the earlier choice.
+  const { body: catalog } = await phone.request("GET", `${path}/models`);
+  await phone.request("POST", `${path}/model`, { providerId: "local-ai", modelId: "swift-chat", revision: catalog.revision });
+  assert.deepEqual(await read(), { level: "off", levels: ["off"], revision: (await read()).revision });
+  assert.equal((await phone.request("POST", `${path}/thinking`, { level: "low", revision: saved.revision })).body.code, "CONFLICT");
 });

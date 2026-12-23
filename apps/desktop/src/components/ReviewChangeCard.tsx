@@ -9,10 +9,15 @@ import type {
   ReviewContextResult,
 } from "@pi-desktop/shared";
 import { api } from "../lib/api";
-import { numberedReviewHunks, reviewFilePathLabel, reviewLineNumber } from "../lib/review-history";
+import { numberedReviewHunks } from "../lib/review-history";
+import { useReviewFileOpen } from "../hooks/use-review-file-open";
+import { disclosureKey, useAutomaticDisclosure } from "../features/chat/transcript/disclosure";
+import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
+import { reviewChangeAbsolutePath } from "../lib/review-path";
 import { reviewChangeFromMessage } from "../lib/workspace-review";
 import { useAppStore } from "../stores/app-store";
 import { useCopy } from "./Markdown";
+import { ReviewDiffHunk } from "./ReviewDiffHunk";
 import { cx } from "./ui";
 import { IconCheck, IconChevronRight, IconCopy, IconSnapshot } from "./icons";
 
@@ -37,9 +42,9 @@ export function reviewDiffText(change: Pick<ReviewChange, "hunks">): string {
     .join("\n");
 }
 
-export function ReviewChangeDetails({ message, compact = false, contextLines = 3, sessionId, onChanged, numbered = false, actions = true }: {
+export function ReviewChangeDetails({ message, compact = false, contextLines = 3, sessionId, onChanged, numbered = false, actions = true, highlightCode = false }: {
   message: UiMessage; compact?: boolean; contextLines?: ReviewContextLines;
-  sessionId?: string; onChanged?: () => void; numbered?: boolean; actions?: boolean;
+  sessionId?: string; onChanged?: () => void; numbered?: boolean; actions?: boolean; highlightCode?: boolean;
 }) {
   const { t } = useTranslation();
   const change = reviewChangeFromMessage(message);
@@ -89,23 +94,8 @@ export function ReviewChangeDetails({ message, compact = false, contextLines = 3
       ) : displayChange.hunks.length > 0 ? (
         <div className="review-change-diff">
           {hunks.map((hunk, hunkIndex) => (
-            <div className="diff-hunk" key={`${hunk.header}-${hunkIndex}`}>
-              <div className="diff-line hunk">
-                <span className="diff-line-text">{hunk.header}</span>
-              </div>
-              {hunk.lines.map((line, lineIndex) => (
-                <div className={cx("diff-line", line.type)} key={lineIndex}>
-                  {numbered && <span className="review-line-number" data-side={line.type === "del" ? "old" : "new"}
-                    aria-label={reviewLineNumber(line) === null ? undefined : t(line.type === "del" ? "panel.review.oldLine" : "panel.review.newLine", { line: reviewLineNumber(line) })}>
-                    {reviewLineNumber(line)}
-                  </span>}
-                  {!numbered && <span className="diff-line-sign" aria-hidden>
-                    {line.type === "add" ? "+" : line.type === "del" ? "−" : " "}
-                  </span>}
-                  <span className="diff-line-text">{line.text}</span>
-                </div>
-              ))}
-            </div>
+            <ReviewDiffHunk key={`${hunk.header}-${hunkIndex}`} hunk={hunk} numbered={numbered}
+              syntaxPath={highlightCode ? change.path : undefined} />
           ))}
         </div>
       ) : (
@@ -166,17 +156,45 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
   const { t } = useTranslation();
   const change = reviewChangeFromMessage(message);
   const detailsId = useId();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (openRequest !== undefined) setOpen(true);
-  }, [openRequest]);
+  // A folded transcript level unmounts this card, so the reader's choice lives
+  // in the pane's disclosure state. Surfaces without that provider keep it local.
+  const { open, toggle, titleRef, bodyRef } = useAutomaticDisclosure(
+    false,
+    openRequest,
+    disclosureKey("review-change", message.id, change?.snapshotId ?? ""),
+  );
 
+  const localToolsAllowed = useChatSessionCapability("canUseLocalTools");
+  const slotSessionId = useSlotSessionId();
+  const activeSessionId = useAppStore((state) => state.activeSessionId);
+  const sessionId = slotSessionId || activeSessionId || "";
+  // The row names one recorded operation: it opens through the same recorded
+  // file path rules as the Review panel, and without a recorded root it stays
+  // plain text instead of resolving against whatever workspace is current.
+  const recorded = useReviewFileOpen(
+    change
+      ? { id: "transcript:" + change.snapshotId, path: change.path, root: change.root, entries: [{ message, change }], additions: change.additions, deletions: change.deletions }
+      : { id: "", path: "", entries: [], additions: 0, deletions: 0 },
+    sessionId,
+  );
   if (!change) return null;
 
+  const absolutePath = reviewChangeAbsolutePath(change);
+  const outside = recorded.outside;
+  // A relative recorded path without its root would resolve against whatever
+  // workspace is current, so only a complete recorded identity is openable.
+  const canOpenRecordedFile =
+    localToolsAllowed && Boolean(change.root) && recorded.canOpenFile && (outside || recorded.canOpenInternal);
+  const openRecordedFile = canOpenRecordedFile
+    ? (event: { stopPropagation(): void }) => {
+        event.stopPropagation();
+        void recorded.openFile(outside ? "external" : "internal");
+      }
+    : undefined;
   const statusLabel = t(`panel.review.status.${change.status}`);
   const baseLabel = t(open ? "chat.reviewChangeHide" : "chat.reviewChangeShow", {
     status: statusLabel,
-    path: change.path,
+    path: absolutePath,
     additions: change.additions,
     deletions: change.deletions,
   });
@@ -201,13 +219,14 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
       data-snapshot-id={change.snapshotId}
     >
       <button
+        ref={titleRef}
         type="button"
         className="review-change-card-header"
         aria-expanded={open}
         aria-controls={detailsId}
         aria-label={accessibleLabel}
         title={accessibleLabel}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
       >
         <span className="review-change-card-caret" aria-hidden>
           <IconChevronRight size={11} />
@@ -218,8 +237,22 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
         >
           {STATUS_MARKS[change.status]}
         </span>
-        <span className="review-change-card-path" data-outside-path={reviewFilePathLabel(change.path) !== change.path || undefined} title={change.path}>
-          {reviewFilePathLabel(change.path)}
+        <span
+          className="review-change-card-path"
+          data-outside-path={outside || undefined}
+          role={openRecordedFile ? "link" : undefined}
+          tabIndex={openRecordedFile ? 0 : undefined}
+          title={absolutePath}
+          onClick={openRecordedFile}
+          onKeyDown={openRecordedFile
+            ? (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                openRecordedFile(event);
+              }
+            : undefined}
+        >
+          {absolutePath}
         </span>
         <span
           className="review-change-card-counts diff-counts"
@@ -234,7 +267,7 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
         </span>
       </button>
       {open ? (
-        <div className="review-change-card-body" id={detailsId}>
+        <div className="review-change-card-body" id={detailsId} ref={bodyRef}>
           <ReviewChangeDetails message={message} compact={compact} />
         </div>
       ) : null}

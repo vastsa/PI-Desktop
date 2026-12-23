@@ -1,6 +1,6 @@
 # ADR: Opt-in background job continuation
 
-- Status: Proposed; implemented locally for review
+- Status: Superseded by [Decoupled Cross-Turn Background Task and Subagent Scheduling](async-background-task-and-subagent-scheduling.md)
 - Date: 2026-11-15
 - Related: #2143, session-scoped background job controls
 
