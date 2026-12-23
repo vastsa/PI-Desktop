@@ -6,11 +6,13 @@
 > Stack: Electron + **Rust host core** + pi Agent Harness + user-installable plugins
 
 The baseline is a frozen decision artifact, not a complete list of every
-feature in the current app. The current implementation adds Goal contracts,
-standalone MCP/Skills/Subagents, plugin marketplace and launcher flows, session
-import, scheduled tasks, next-turn composer configuration, and host-owned
-session collaboration messages. The host wire protocol is v11; storage schema
-is v16 (see `00-baseline.md`).
+feature in the current app. The current implementation adds orthogonal Base
+Modes (`agent` | `ptc`), multi-version plugin Session Experts, exclusive Host
+Task Slots (`none` | `plan` | `goal`, including staged Goal runs), standalone
+MCP/Skills/Subagents, plugin marketplace and launcher flows, session import,
+scheduled tasks, next-turn composer configuration, and host-owned session
+collaboration messages. The host wire protocol is v11; storage schema is
+[v45](03-runtime/04-data-storage.md).
 
 ## Quick entry
 
@@ -34,6 +36,11 @@ is v16 (see `00-baseline.md`).
 | [06-delivery/03-ai-development-workflow.md](06-delivery/03-ai-development-workflow.md) | AI dev workflow rules |
 | [06-delivery/04-e2e-test-plan.md](06-delivery/04-e2e-test-plan.md) | E2E test plan & scenarios |
 | [06-delivery/05-change-checklist.md](06-delivery/05-change-checklist.md) | Change checklist |
+| [../guide/session-experts.md](../guide/session-experts.md) | Base Modes, exclusive task slots, and Session Experts |
+| [07-plugins/19-session-experts.md](07-plugins/19-session-experts.md) | Session Expert plugin contract |
+| [../adr/session-experts-and-task-slots.md](../adr/session-experts-and-task-slots.md) | Epoch 2 runtime model decision |
+| [../adr/session-artifacts.md](../adr/session-artifacts.md) | Session-owned file versions and managed command outputs |
+| [../adr/remove-answer-revisions.md](../adr/remove-answer-revisions.md) | Answer-version removal and destructive resend confirmations |
 
 ## Directory map
 
@@ -85,17 +92,25 @@ docs/spec/
 4. pi agent engine in Node sidecar
 5. Host RPC = stdio JSON-RPC NDJSON
 6. SQLite owned by Rust only
-7. Default mode = Agent; operating selector = Agent | Plan | Goal. Plan and Goal
-   are contract states of the same Agent and are not strict read-only security
-   profiles because Bash follows the selected permission mode
-8. SubmitPlan writes exact Markdown bytes to a new host-owned
-   `.pi/plan/*.md` artifact; title/question stay structured in
-   `plan_approvals`, approval opens the artifact, is approve/reject only, and
-   expires after 30 absolute minutes with `PLAN_APPROVAL_TIMEOUT`
-9. Protocol v11 and storage schema v16 are authoritative for Plan/Goal
-   checkpoints, `plan_approvals` execution fields, startup interruption, shell
-   identity, and host-owned session collaboration. v11 withdraws the A2A method
-   domain added in v10.
+7. Default base mode = `agent`; orthogonal base modes = `agent` | `ptc`.
+   Agent and [PTC](../adr/ptc-mode.md) share the Agent tool policy; PTC routes
+   ordinary tasks through scripts. Plan and Goal occupy the exclusive Host Task
+   Slot (`none` | `plan` | `goal`), orthogonal to Base Mode and plugin-provided
+   [Session Experts](07-plugins/19-session-experts.md). Plan negotiates approval
+   under the contract policy; Goal starts a user-selected staged run governed by
+   its current stage. Custom `~/.pi/modes/` files are retired (`MODES_RETIRED`).
+8. SubmitPlan writes exact Markdown bytes to a host-owned `.pi/plan/*.md`
+   artifact; title/question stay structured in `plan_approvals`, approval checks
+   the on-disk SHA-256 (`PLAN_FILE_MODIFIED`), supports exiting while keeping
+   the file (`task.exitPlan`, `PLAN_EXITED_KEEP_FILE`), is approve/reject only,
+   and expires after 30 absolute minutes with `PLAN_APPROVAL_TIMEOUT`.
+9. Protocol v11 and storage schema v45 (including the Epoch 2 upgrade) are
+   authoritative for orthogonal `base_mode`, multi-version Session Experts,
+   `session_expert_kv`, `expert_confirmations`, exclusive `task_kind` slots,
+   Plan/Goal checkpoints, `plan_approvals` execution fields, startup
+   interruption, shell identity, host-owned session collaboration, turn-queue
+   steering, and session artifact history. v11 withdraws the A2A method domain
+   added in v10.
 10. Local permission approvals have no automatic deadline; Bash timeout 60s by
     default
 11. Local user-installable plugins (market later)

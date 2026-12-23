@@ -85,7 +85,7 @@ export async function runSyncJourney({ a, b, connection, store, step }) {
 
 
   step("concurrent-disjoint-edits");
-  await rpc(a, "settings.set", { theme: "dark" });
+  await rpc(a, "settings.set", { theme: "dark", defaultMode: "ptc" });
   await rpc(b, "settings.set", { language: "de" });
   await Promise.all([sync(a), sync(b)]);
   await sync(a);
@@ -93,6 +93,7 @@ export async function runSyncJourney({ a, b, connection, store, step }) {
   for (const host of [a, b]) {
     const value = await settings(host);
     assert.equal(value.theme, "dark");
+    assert.equal(value.defaultMode, "ptc");
     assert.equal(value.language, "de");
     assert.equal((await rpc(host, "configSync.getState")).pendingApprovals.length, 0);
   }
@@ -179,9 +180,10 @@ export async function runSyncJourney({ a, b, connection, store, step }) {
   await rpc(a, "settings.set", { theme: "dark" });
   const oldRevision = (await sync(a)).lastRevisionId;
   await sync(b);
-  await rpc(a, "settings.set", { theme: "light" });
+  await rpc(a, "settings.set", { theme: "light", defaultMode: "plan" });
   await sync(a);
   await sync(b);
+  assert.equal((await settings(b)).defaultMode, "plan");
   await assert.rejects(rpc(a, "configSync.restore", { revisionId: oldRevision }), /CONFIG_SYNC_INVALID/);
   const restored = await rpc(a, "configSync.restore", { revisionId: oldRevision, acknowledgePropagation: true });
   assert.notEqual(restored.lastRevisionId, oldRevision);
@@ -195,6 +197,7 @@ export async function runSyncJourney({ a, b, connection, store, step }) {
   const restartedState = await rpc(b, "configSync.getState");
   assert.equal(restartedState.configured, true, "Host restart must preserve S3 configuration");
   assert.equal((await settings(b)).theme, "dark");
+  assert.equal((await settings(b)).defaultMode, "ptc");
   await sync(b);
   if (store.failWith) {
     step("temporary-outage-and-retry");
@@ -212,7 +215,7 @@ export async function runBackupJourney({ a, b, c, d, connection, step }) {
   step("backup-isolation-and-local-only-restore");
   const backupConfig = config(connection, "Backup C", { mode: "backup" });
   await rpc(c, "configSync.configure", backupConfig);
-  await rpc(c, "settings.set", { theme: "system" });
+  await rpc(c, "settings.set", { theme: "system", defaultMode: "ptc" });
   const syncHead = (await rpc(a, "configSync.listHistory"))[0].revisionId;
   const first = (await sync(c)).lastRevisionId;
   assert.equal((await settings(c)).theme, "system");
@@ -228,9 +231,10 @@ export async function runBackupJourney({ a, b, c, d, connection, step }) {
   const history = await rpc(c, "configSync.listHistory");
   assert.equal(history[0].revisionId, second);
   assert.ok(history.some((entry) => entry.revisionId === first));
-  await rpc(c, "settings.set", { theme: "dark" });
+  await rpc(c, "settings.set", { theme: "dark", defaultMode: "plan" });
   await rpc(c, "configSync.restore", { revisionId: first });
   assert.equal((await settings(c)).theme, "system");
+  assert.equal((await settings(c)).defaultMode, "ptc");
   assert.equal((await rpc(c, "configSync.listHistory"))[0].revisionId, second);
   assert.equal((await rpc(a, "configSync.listHistory"))[0].revisionId, syncHead);
   assert.equal((await settings(a)).theme, "dark");

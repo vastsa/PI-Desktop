@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { createComposerCommandService } = await import("../electron/main/ipc/composer-ipc.ts");
+const { createComposerCommandService, registerComposerIpc } = await import("../electron/main/ipc/composer-ipc.ts");
 
 const record = (id, extra = {}) => ({ id, label: "Documentation", transport: "http", enabled: true, createdAt: "", updatedAt: "", ...extra });
 const ready = (serverId) => ({ serverId, state: "ready", toolCount: 1, toolNames: ["search"], updatedAt: 0 });
@@ -29,6 +29,7 @@ test("slash source lists only ready MCP servers in the current project without c
 
 const { expandMcpInvocation } = await import("../electron/main/composer-mcp.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
+const { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY } = await import("../electron/main/agent-host-bridge.ts");
 const { findSkillMentions, formatCommandInsert, IPC } = await import("@pi-desktop/shared");
 
 test("selection uses stable encoded IDs even when labels match", async () => {
@@ -50,7 +51,7 @@ test("selection uses stable encoded IDs even when labels match", async () => {
   assert.equal(expandMcpInvocation("/mcp:docs template text", [{ name: "mcp:docs", kind: "template" }]), null);
 });
 
-function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
+function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, options = {}) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
@@ -58,7 +59,12 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
-    if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: [] } };
+    if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: options.messages ?? [] } };
+    if (method === "session.containsMessage") {
+      if (options.containsMessageError) throw options.containsMessageError;
+      const ids = options.containedMessageIds ?? (options.messages ?? []).map((message) => message.id);
+      return { contains: ids.includes(params.messageId) };
+    }
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected RPC ${method}`);
@@ -70,23 +76,25 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     getSidecar: () => ({ setProjectInstructionRoot() {}, async call(method, params) {
       sidecarCalls.push({ method, params });
       if (method === "agent.steeringContext") return { projectPath, remoteWorkspace, supportsVision: false };
+      if (method === "agent.steer" && options.steerError) throw options.steerError;
       return { accepted: true, turnId: "turn-1" };
     } }),
-    getAgentHostBridge: () => null,
-    isTurnDispatchable: () => true,
+    getAgentHostBridge: () => options.bridge ?? null,
+    isTurnDispatchable: options.isTurnDispatchable ?? (() => true),
     logger: { app() {} }, vendorOAuth: {}, agentExtensions: {}, cancelSessionTools() {},
-    persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
+    persistenceOutbox: { async hasPendingMessage(_sessionId, messageId) { return (options.pendingMessageIds ?? []).includes(messageId); } }, dataDir: "/unused-for-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart() {},
-    resolveAgentRuntimeLaunch: async () => ({
+    resolveAgentRuntimeLaunch: options.launch ?? (async () => ({
       projectPath, providerId: "provider", modelId: "model",
       sidecarParams: { sessionId: "target", provider: { modelConfig: { input: ["text"] } } },
-    }),
+    })),
     acquireSessionOperation: async () => () => { released = true; },
     finishTurn: async () => { assert.fail("no turn failure expected"); },
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: commandService,
+    turnSkillSources: options.turnSkillSources ?? { published: () => [], current: async () => [] },
     loadComposerTemplatesCached: async () => [],
   });
   return { calls, sidecarCalls, released: () => released,
@@ -199,6 +207,165 @@ test("steering uses the same MCP expansion and preserves typed text", async () =
   assert.equal(sent.message.content, sent.content);
 });
 
+test("failed expert admission preserves history for edits and retries", async () => {
+  for (const replacement of [{ truncateFromMessageId: "user-1" }, { truncateBefore: 2 }]) {
+    const fixture = promptFixture(service([], []), "/repo", undefined, {
+      launch: async () => {
+        throw Object.assign(new Error("disabled"), { errorCode: "EXPERT_UNAVAILABLE" });
+      },
+    });
+    await assert.rejects(fixture.prompt("retry", replacement), { errorCode: "EXPERT_UNAVAILABLE" });
+    assert(!fixture.calls.some(({ method }) => ["session.truncateFrom", "session.beginTurn"].includes(method)));
+    assert.deepEqual(fixture.sidecarCalls, []);
+    assert(fixture.released());
+  }
+});
+
+test("trusted queue steering uses and reserves the server-minted steering message id", async () => {
+  const clientMessageId = "550e8400-e29b-41d4-a716-4466554400c1";
+  const steeringMessageId = "550e8400-e29b-41d4-a716-4466554400d1";
+  const reservations = [];
+  const releases = [];
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    messages: [{ id: clientMessageId, role: "user", content: "existing", createdAt: "2026-09-10T00:00:00.000Z", status: "complete" }],
+    bridge: {
+      queue: { list: () => [] },
+      reserveTranscriptMessageId: (sessionId, messageId, turnId) => {
+        reservations.push({ sessionId, messageId, turnId });
+        let released = false;
+        const release = () => { if (!released) { released = true; releases.push(messageId); } };
+        return release;
+      },
+    },
+  });
+  await fixture.steer("hello", {
+    messageId: clientMessageId,
+    [TRUSTED_STEERING_DELIVERY]: steeringMessageId,
+  });
+  const sent = fixture.sidecarCalls.find(call => call.method === "agent.steer").params;
+  assert.equal(sent.message.id, steeringMessageId);
+  assert.deepEqual(reservations, [{ sessionId: "target", messageId: steeringMessageId, turnId: "turn-1" }]);
+  assert.deepEqual(releases, []);
+});
+
+test("trusted queue steering refuses a non-UUID or already used steering message id", async () => {
+  const usedId = "550e8400-e29b-41d4-a716-4466554400e1";
+  for (const [deliveryId, options] of [
+    ["queued-turn-1", {}],
+    [usedId, { messages: [{ id: usedId, role: "user", content: "existing", createdAt: "2026-09-10T00:00:00.000Z", status: "complete" }] }],
+  ]) {
+    const released = [];
+    const fixture = promptFixture(service([], []), "/repo", undefined, {
+      ...options,
+      bridge: {
+        queue: { list: () => [] },
+        reserveTranscriptMessageId: (_sessionId, messageId) => () => { released.push(messageId); },
+      },
+    });
+    await assert.rejects(
+      fixture.steer("hello", { [TRUSTED_STEERING_DELIVERY]: deliveryId }),
+      { errorCode: deliveryId === "queued-turn-1" ? "INVALID_ARGUMENT" : "CONFLICT" },
+    );
+    assert.equal(fixture.sidecarCalls.some(call => call.method === "agent.steer"), false);
+    if (deliveryId !== "queued-turn-1") assert.deepEqual(released, [usedId]);
+  }
+});
+
+test("trusted queue prompt revalidates its admitted message id against the full transcript and outbox", async () => {
+  const clientMessageId = "550e8400-e29b-41d4-a716-4466554400f1";
+  const latest = { id: "550e8400-e29b-41d4-a716-4466554400f0", role: "user", content: "newer", createdAt: "2026-09-10T00:00:00.000Z", status: "complete" };
+  for (const source of ["transcript", "outbox"]) {
+    const reservations = [];
+    const released = [];
+    const fixture = promptFixture(service([], []), "/repo", undefined, {
+      messages: [latest],
+      ...(source === "transcript" ? { containedMessageIds: [clientMessageId, latest.id] } : {}),
+      ...(source === "outbox" ? { pendingMessageIds: [clientMessageId] } : {}),
+      bridge: {
+        reserveTranscriptMessageId: (_sessionId, messageId, turnId, options) => {
+          reservations.push({ messageId, turnId, options });
+          let active = true;
+          return () => { if (active) { active = false; released.push(messageId); } };
+        },
+      },
+    });
+    await fixture.prompt("queued boundary input", {
+      messageId: clientMessageId,
+      [TRUSTED_AGENT_HOST_MESSAGE_ID]: clientMessageId,
+    });
+    const appended = fixture.calls.find((call) => call.method === "session.appendMessage").params.message;
+    assert.equal(appended.content, "queued boundary input");
+    assert.notEqual(appended.id, clientMessageId);
+    assert.match(appended.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    assert.deepEqual(reservations.map((entry) => entry.messageId), [clientMessageId, appended.id]);
+    assert.deepEqual(reservations[0].options, { reuseAdmission: true });
+    assert.equal(reservations[1].options, undefined);
+    assert.deepEqual(released, [clientMessageId, appended.id]);
+  }
+});
+
+test("trusted queue prompt releases its reservation when transcript validation fails", async () => {
+  const clientMessageId = "550e8400-e29b-41d4-a716-4466554400f2";
+  const released = [];
+  const failure = new Error("transcript lookup unavailable");
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    containsMessageError: failure,
+    bridge: {
+      reserveTranscriptMessageId: (_sessionId, messageId) => () => { released.push(messageId); },
+    },
+  });
+  await assert.rejects(fixture.prompt("queued boundary input", {
+    messageId: clientMessageId,
+    [TRUSTED_AGENT_HOST_MESSAGE_ID]: clientMessageId,
+  }), failure);
+  assert.deepEqual(released, [clientMessageId]);
+  assert.equal(fixture.sidecarCalls.some((call) => call.method === "agent.prompt"), false);
+});
+
+test("steer failures identify whether the runtime RPC may have accepted input", async () => {
+  const timeout = new Error("steer response timeout");
+  const lost = promptFixture(service([], []), "/repo", undefined, { steerError: timeout });
+  await assert.rejects(lost.steer("hello"), (error) =>
+    error === timeout && error[STEERING_OUTCOME_UNKNOWN] === true);
+
+  const ended = Object.assign(new Error("The target turn has ended"), { errorCode: "TURN_NOT_FOUND" });
+  const refused = promptFixture(service([], []), "/repo", undefined, { steerError: ended });
+  await assert.rejects(refused.steer("hello"), (error) =>
+    error === ended && error[STEERING_OUTCOME_UNKNOWN] === undefined);
+
+  const preSteer = promptFixture(service([], []), "/repo", undefined, { isTurnDispatchable: () => false });
+  await assert.rejects(preSteer.steer("hello"), (error) =>
+    error?.errorCode === "TURN_NOT_FOUND" && error[STEERING_OUTCOME_UNKNOWN] === undefined);
+  assert.equal(preSteer.sidecarCalls.some(call => call.method === "agent.steer"), false);
+});
+
+test("steer keeps its transcript reservation when the outcome is unknown and releases a definite refusal", async () => {
+  const messageId = "550e8400-e29b-41d4-a716-4466554400a5";
+  const makeFixture = (steerError) => {
+    const released = [];
+    const fixture = promptFixture(service([], []), "/repo", undefined, {
+      steerError,
+      bridge: {
+        queue: { list: () => [] },
+        reserveTranscriptMessageId: (_sessionId, id) => {
+          let active = true;
+          return () => { if (active) { active = false; released.push(id); } };
+        },
+      },
+    });
+    return { fixture, released };
+  };
+  const lost = makeFixture(new Error("steer response timeout"));
+  await assert.rejects(lost.fixture.steer("hello", { messageId }), (error) =>
+    error[STEERING_OUTCOME_UNKNOWN] === true);
+  assert.deepEqual(lost.released, []);
+
+  const ended = makeFixture(Object.assign(new Error("The target turn has ended"), { errorCode: "TURN_NOT_FOUND" }));
+  await assert.rejects(ended.fixture.steer("hello", { messageId }), (error) =>
+    error[STEERING_OUTCOME_UNKNOWN] === undefined);
+  assert.deepEqual(ended.released, [messageId]);
+});
+
 test("unavailable selection rejects before regenerating history", async () => {
   const fixture = promptFixture(service([], []));
   await assert.rejects(fixture.prompt("/mcp:docs find API docs", { truncateFromMessageId: "previous" }), { errorCode: "COMPOSER_MCP_UNAVAILABLE" });
@@ -287,4 +454,84 @@ test("remote sessions do not offer or expand the local-only visualize skill", as
   const skillIds = (commands) => commands.flatMap((c) => c.kind === "skill" ? [c.skillId] : []);
   assert.ok(skillIds(await catalog.buildComposerCommands(null)).includes("pi-desktop/visualize"));
   assert.ok(!skillIds(await catalog.buildComposerCommands(null, { remote: true })).includes("pi-desktop/visualize"));
+});
+
+test("draft, session menu, prompt and steering resolve only the bound remote project skills", async () => {
+  const projectPath = "remote-project:target";
+  const remoteWorkspace = { hostKey: "host-b", path: "/same" };
+  let menu;
+  const localRoots = [];
+  let enabled = true;
+  const activeUserSkills = async (root, binding) => {
+    if (root === projectPath) assert.deepEqual(binding, remoteWorkspace);
+    return enabled ? [{ id: root === projectPath ? "bound" : "draft", name: root }] : [];
+  };
+  const catalog = registerComposerIpc({
+    registrar: { handle: (_, handler) => { menu = handler; } },
+    optionalWorkspaceRoot: async () => "remote-project:draft",
+    getComposerSession: async id => id === "target" ? { projectPath, remoteWorkspace } : undefined,
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
+    activeUserSkills,
+    refreshUserMcp: async root => localRoots.push(root),
+    loadComposerTemplatesCached: async root => { localRoots.push(root); return []; },
+  });
+  assert.equal((await menu()).commands.find(c => c.skillId === "draft")?.title, "remote-project:draft");
+  const selected = (await menu({ sessionId: "target" })).commands.find(c => c.skillId === "bound");
+  assert.equal(selected?.title, projectPath);
+  await assert.rejects(menu({ sessionId: "gone" }));
+  const input = `/${selected.name} inspect`;
+  // The turn published the bound project's Skill; steering re-reads the catalog.
+  const published = [{ id: "bound", name: projectPath }];
+  const released = [];
+  const fixture = promptFixture(catalog, projectPath, remoteWorkspace, {
+    turnSkillSources: {
+      published: (sessionId, turnId) => sessionId === "target" && turnId === "turn-1" ? published : [],
+      current: activeUserSkills,
+    },
+    bridge: {
+      queue: { list: () => [] },
+      reserveTranscriptMessageId: (_sessionId, id) => () => released.push(id),
+    },
+  });
+  await fixture.prompt(input);
+  await fixture.steer(input);
+  const prompt = fixture.calls.find(c => c.method === "session.appendMessage").params.message;
+  const steer = fixture.sidecarCalls.find(c => c.method === "agent.steer").params.message;
+  for (const row of [prompt, steer]) {
+    assert.equal(row.command, input);
+    assert.equal(row.skillMentions?.[0].id, "bound");
+    assert.match(row.content, /"bound"/);
+  }
+  // A Skill the turn published but the catalog has since lost is refused,
+  // never forwarded to the running turn as plain text.
+  enabled = false;
+  const steered = fixture.sidecarCalls.filter(c => c.method === "agent.steer").length;
+  await assert.rejects(fixture.steer(input), { errorCode: "SKILL_SOURCE_CHANGED" });
+  const deliveryId = "550e8400-e29b-41d4-a716-4466554400d2";
+  await assert.rejects(fixture.steer(input, { [TRUSTED_STEERING_DELIVERY]: deliveryId }), {
+    errorCode: "SKILL_SOURCE_CHANGED",
+  });
+  assert.ok(released.includes(deliveryId));
+  assert.equal(fixture.sidecarCalls.filter(c => c.method === "agent.steer").length, steered);
+  assert.ok(localRoots.every(root => root === null));
+});
+
+test("a local session's menu keeps the window workspace its send path expands against", async () => {
+  let menu;
+  const roots = [];
+  registerComposerIpc({
+    registrar: { handle: (_, handler) => { menu = handler; } },
+    optionalWorkspaceRoot: async () => "/work/window",
+    // A temporary session has no project; a project session may differ from the window.
+    getComposerSession: async id => (id === "temporary" ? {} : { projectPath: "/work/other" }),
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
+    activeUserSkills: async () => [],
+    loadComposerTemplatesCached: async root => { roots.push(root); return []; },
+  });
+  await menu({ sessionId: "temporary" });
+  await menu({ sessionId: "project" });
+  await menu();
+  assert.deepEqual(roots, ["/work/window", "/work/window", "/work/window"]);
 });

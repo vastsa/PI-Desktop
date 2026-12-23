@@ -561,6 +561,100 @@ async fn goal_input_reset_and_replacement_keep_claims_accounting_and_plan_policy
     assert_eq!(current["run"]["roundsCompleted"], 0);
 }
 
+#[tokio::test]
+async fn bind_existing_goal_starts_a_run_without_replacing_the_goal() {
+    let h = Harness::new("agent");
+    let created = h
+        .call(
+            "task.startGoal",
+            json!({
+                "sessionId": h.session_id,
+                "objective": "Audit auth tokens v2",
+                "acceptance": "Zero weak token checks remain",
+                "maxTurns": 128,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["goal"]["revision"], 1);
+
+    let conflict = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": h.session_id, "turnId": "other-turn",
+                "input": "replacement", "modeSnapshot": goal_definition(),
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&conflict), "TASK_SLOT_OCCUPIED");
+    assert_eq!(
+        conflict["code"],
+        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE
+    );
+
+    let started = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": h.session_id,
+                "turnId": "goal-user-turn",
+                "input": "follow-up prompt inside active Goal",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["claimed"], true);
+    assert_eq!(started["run"]["modeId"], "goal");
+    assert_eq!(started["run"]["maxTurns"], 128);
+    assert_eq!(started["goalAcceptance"], "Zero weak token checks remain");
+
+    let goal = h
+        .call("goals.get", json!({ "sessionId": h.session_id }))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    assert_eq!(goal["revision"], 1, "binding a run is not a Goal edit");
+    assert_eq!(goal["objective"], "Audit auth tokens v2");
+    assert_eq!(goal["acceptance"], "Zero weak token checks remain");
+    assert_eq!(goal["maxTurns"], 128);
+    assert_eq!(goal["status"], "active");
+
+    let missing = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": "no-such-session",
+                "turnId": "missing-goal",
+                "input": "follow-up",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&missing), "SESSION_NOT_FOUND");
+
+    let session = Harness::new("agent");
+    let no_goal = session
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": session.session_id,
+                "turnId": "missing-goal",
+                "input": "follow-up",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&no_goal), "MODE_GOAL_NOT_FOUND");
+}
+
 /// A resumed goal has no deadline left and its run no turn, so the answer of
 /// `goals.setStatus` is the only thing that can tell Main to start one.
 #[tokio::test]
@@ -827,9 +921,72 @@ async fn guarded_model_change_refuses_stale_model_and_mode() {
         .unwrap_err();
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
 
-    h.configure("plan", None).await.unwrap();
     params["expectedAgentModel"]["providerId"] = json!("local-ai");
     params["expectedAgentModel"]["modelId"] = json!("steady-chat");
+    h.call("task.enterPlan", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+    h.call("task.exitPlan", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    h.configure("plan", None).await.unwrap();
     let error = h.call("session.configure", params).await.unwrap_err();
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
+}
+
+#[tokio::test]
+async fn guarded_reasoning_change_keeps_model_and_refuses_policy_fields() {
+    let h = Harness::new("agent");
+    let before = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    let expected = json!({
+        "projectPath": before["session"]["projectPath"],
+        "providerId": null,
+        "modelId": null,
+    });
+    let pick = json!({
+        "id": h.session_id, "mode": "agent", "providerId": "local-ai", "modelId": "steady-chat",
+        "expectedAgentModel": expected,
+    });
+    h.call("session.configure", pick).await.unwrap();
+
+    let current = json!({
+        "projectPath": before["session"]["projectPath"],
+        "providerId": "local-ai",
+        "modelId": "steady-chat",
+    });
+    let mut params = json!({
+        "id": h.session_id, "mode": "agent", "providerId": "local-ai", "modelId": "steady-chat",
+        "thinkingLevel": "high", "expectedAgentModel": current,
+    });
+    let updated = h.call("session.configure", params.clone()).await.unwrap();
+    assert_eq!(updated["session"]["thinkingLevel"], "high");
+    assert_eq!(updated["session"]["modelId"], "steady-chat");
+    assert_eq!(updated["session"]["mode"], "agent");
+
+    params["permissionMode"] = json!("auto");
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "INVALID_PARAMS");
+
+    // A level chosen for one model is never applied after the model moved.
+    params.as_object_mut().unwrap().remove("permissionMode");
+    params["thinkingLevel"] = json!("low");
+    params["expectedAgentModel"]["modelId"] = json!("swift-chat");
+    let error = h.call("session.configure", params).await.unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+    let after = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    assert_eq!(after["session"]["thinkingLevel"], "high");
 }

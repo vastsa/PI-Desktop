@@ -19,6 +19,8 @@ import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
  * preview contract is unchanged), a directory in a sibling root of the same
  * project group (root switch, then browse), and a directory outside the
  * managed roots (scratch) which keeps its honest localized rejection.
+ * The folder picker also switches both ways in a chat still on the old
+ * primary after a sibling is promoted (issue #3091).
  *
  * Evidence-first: a scenario that never reaches its expectation does not
  * abort the journey with a bare timeout — the probe dumps the page state and
@@ -54,7 +56,7 @@ async function waitForState(window, expression) {
     } catch {
       met = false;
     }
-    if (met) return { met: true, state: lastState };
+    if (met) return { met: true, state: await readState(window) };
     if (Date.now() > deadline) return { met: false, state: lastState };
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -84,7 +86,7 @@ function readState(window) {
 
 // One Electron window per scenario; the location rides the entry URL query,
 // the same transport a first click uses.
-async function open(fixtures, location) {
+async function open(fixtures, location, promoted = false) {
   const window = new BrowserWindow({
     show: false,
     width: 1000,
@@ -98,15 +100,30 @@ async function open(fixtures, location) {
       additionalArguments: [
         "--fixture-ws=" + fixtures.workspace,
         "--fixture-scratch=" + fixtures.scratch,
+        ...(promoted ? ["--fixture-promoted"] : []),
       ],
     },
   });
   const viewUrl = pathToFileURL(viewEntry);
-  viewUrl.searchParams.set("piViewOpen", location);
+  if (location) viewUrl.searchParams.set("piViewOpen", location);
   await window.loadURL(viewUrl.href).catch((error) => {
     throw new Error("load failed for " + location + ": " + error.message);
   });
   return window;
+}
+
+async function selectFolder(window, name, file) {
+  const evaluate = (script) => window.webContents.executeJavaScript(script);
+  await evaluate("document.querySelector('.fm-rootchip').click()");
+  const option = "[...document.querySelectorAll('[role=menuitem]')].find(" +
+    "item => item.textContent.trim().startsWith(" + JSON.stringify(name) + "))";
+  if (!(await waitForState(window, option)).met) throw new Error("Missing folder option: " + name);
+  await evaluate("(" + option + ").click()");
+  return waitForState(window, rowSelector(file));
+}
+
+function rowSelector(file) {
+  return "document.querySelector(" + JSON.stringify('.tree-row[data-path="' + file + '"]') + ")";
 }
 
 app.whenReady().then(async () => {
@@ -146,6 +163,15 @@ app.whenReady().then(async () => {
       "document.querySelector('[role=\"alert\"]') !== null");
     report.scratch = scratch;
     scratchWindow.destroy();
+
+    // 5. The active chat still points at project; sibling is now the primary.
+    const pickerWindow = await open(fixtures, null, true);
+    report.promoted = await waitForState(pickerWindow, rowSelector("docs"));
+    if (report.promoted.met) {
+      report.previous = await selectFolder(pickerWindow, "project", "test.ts");
+      if (report.previous.met) report.back = await selectFolder(pickerWindow, "sibling", "docs");
+    }
+    pickerWindow.destroy();
 
     console.log("FILE_MANAGER_DIRECTORY_PROBE " + JSON.stringify({ ok: true, report }));
     app.exit(0);
@@ -208,7 +234,7 @@ function describe(state) {
 }
 
 test(
-  "host directory locations browse the File Manager instead of failing as file reads",
+  "File Manager opens host directory locations and switches folders after primary promotion",
   {
     skip:
       process.platform === "linux" && !process.env.DISPLAY
@@ -247,14 +273,15 @@ const preloadError = (() => {
   try {
     const workspaceDir = process.argv.find((value) => value.startsWith("--fixture-ws="))?.slice("--fixture-ws=".length);
     const dataDir = path.join(workspaceDir, ".plugin-data");
+    const promoted = process.argv.includes("--fixture-promoted");
 
     const workspace = {
       path: workspaceDir,
       name: "project",
       projectId: "fixture-project",
       roots: [
-        { path: workspaceDir, name: "project", primary: true },
-        { path: path.join(workspaceDir, "sibling"), name: "sibling", primary: false },
+        { path: workspaceDir, name: "project", primary: !promoted },
+        { path: path.join(workspaceDir, "sibling"), name: "sibling", primary: promoted },
       ],
     };
 
@@ -286,7 +313,7 @@ const preloadError = (() => {
               if (!channel.startsWith("fm.")) {
                 throw new Error("Unexpected fixture channel: " + channel);
               }
-              result = await plugin.onPanelInvoke(channel, { ...payload, workspacePath: workspaceDir });
+              result = await plugin.onPanelInvoke(channel, payload);
           }
           log.push({ channel, ok: true, result: JSON.stringify(result).slice(0, 200) });
           return result;
@@ -351,6 +378,15 @@ contextBridge.exposeInMainWorld("__preloadError", () => preloadError);
       assertFileState(result.report.file);
       assertSiblingState(result.report.sibling);
       assertScratchState(result.report.scratch);
+      for (const [state, file, absent] of [
+        [result.report.promoted, "docs", "test.ts"],
+        [result.report.previous, "test.ts", "docs"],
+        [result.report.back, "docs", "test.ts"],
+      ]) {
+        assert.ok(state?.met, "folder never listed " + file + "; state: " + (state ? describe(state) : "not reached"));
+        assert.equal(state.state.alertText, null);
+        assert.ok(!state.state.treeRows.includes(absent));
+      }
     } finally {
       await rm(temp, { recursive: true, force: true });
     }

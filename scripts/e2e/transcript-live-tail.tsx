@@ -65,7 +65,7 @@ globalThis.transcriptLiveTailProbe = async () => {
       runningSessions: { "live-tail": true }, isRunning: true, queuedPrompts: {},
       providers: [], providerModels: {}, plugins: [], workspace: undefined,
       settings: { defaultMode: "agent", theme: "light", enterToSend: true, onboardingDismissed: true,
-        ...initial.settings, smoothStreaming: false },
+        ...initial.settings },
     });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Surface /></I18nextProvider>));
     await frame();

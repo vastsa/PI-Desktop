@@ -214,7 +214,7 @@ type Session = {
   title: string
   projectId?: string
   workspaceLabel?: string
-  mode: "agent" | "plan" | "goal"
+  mode: "agent" | "ptc" | "plan" | "goal"
   status: "idle" | "running" | "waiting_permission" | "aborted" | "error"
   planningState: "inactive" | "planning" | "awaiting_approval"
   permissionMode: "ask" | "accept-edits" | "auto"
@@ -624,11 +624,13 @@ Legacy remote-Agent operations above remain unchanged.
 - `workspace/toolAbort` accepts `{ sessionId, toolCallId }`, and cancels only
   the calling device's active operation. Closing the originating connection
   cancels its outstanding calls. Host restarts invalidate late results.
-- `workspace/files` accepts `{ path, operation, ref?, mimeType? }`, where
-  operation is list/read/index/resolve/image/diff/instructions. It reads only the
-  canonical workspace boundary using existing helpers and no persistent Host
-  session. Existing operations and their payloads remain unchanged; this is an
-  additive operation, not a protocol-major change.
+- `workspace/files` accepts `{ path, operation, ref?, mimeType? }` for
+  list/read/index/resolve/image/diff/instructions, `{ path, operation:
+  "skills.list" }` to list project Skills, and `{ path, operation: "skills.read",
+  id }` to read one project Skill. It reads only the canonical workspace
+  boundary using existing helpers and no persistent Host session. Existing
+  operations and their payloads remain unchanged; this is an additive
+  operation, not a protocol-major change.
   For `instructions`, Desktop sends `{ path, operation: "instructions" }` and
   the Host returns `{ entries: [{ source, content }] }`, or `{ entries: [] }`.
   Root-only selection takes the first readable, nonempty, contained file in
@@ -640,6 +642,21 @@ Legacy remote-Agent operations above remain unchanged.
   one entry and at most 33,280 UTF-8 bytes including the notice, then merges
   local global defaults before remote root instructions. Nested traversal and
   remote global defaults are not supported by this operation.
+  `skills.list` and `skills.read` are owner-only and read-only. The caller
+  supplies the canonical workspace `path` and, for a read, a bare Skill `id`;
+  a document path is never accepted. The Host scans `<path>/.agents/skills`
+  for `<name>.md` and `<name>/SKILL.md` with the existing parser, bounded to
+  1,024 directory entries, 256 records, 128 KiB per document and 768 KiB of
+  metadata, and opens files with the existing pinned, no-follow rules. A list
+  returns `{ skills: [{ id, name, description?, path, sizeBytes }] }` and
+  carries metadata only. A read returns `{ skill, body }` for the selected
+  document, or `{ skill: null, body: null }` when it is absent. Neither
+  operation uses a Host session or the remote global Skill registry. An older
+  Host that does not implement them fails with `CAPABILITY_UNAVAILABLE`,
+  `METHOD_NOT_FOUND` or `INVALID_ARGUMENT`; Desktop then advertises locally
+  activated global Skills with project overrides and does not fall back to a
+  same-named local directory. Any other listing failure advertises no user
+  Skill.
 
 `workspace/pluginFiles` is a separate owner-only, read-only operation, advertised
 by optional capability `workspacePluginFiles`. It accepts only

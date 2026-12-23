@@ -235,7 +235,7 @@ test("new sessions default to the selected model binding's thinking level", () =
 
 test("main resolves reasoning from each session's exact selected model", () => {
   assert.match(providerCatalogSource, /const enrichSession/);
-  assert.match(providerCatalogSource, /const resolveSessionCapabilityTarget/);
+  assert.match(providerCatalogSource, /export function resolveSessionCapabilityTarget/);
   assert.match(providerCatalogSource, /defaults\?\.defaultProviderId/);
   assert.match(sessionIpcSource, /result\.sessions\.map\(\(session\) =>/);
   assert.match(sessionIpcSource, /enrichSession\(session, providers, defaults\)/);
@@ -326,7 +326,7 @@ test("tool and search rows stay collapsed while reasoning follows its own switch
   assert.match(transcriptDisclosureSource, /const setManualOpen = useCallback/);
   assert.match(
     transcriptSource,
-    /const automaticallyOpen = activityGroupStartsOpen\(\{\s*groupActive: live \|\| runningOperation,\s*collapseSettled: collapseSettledGroups,\s*\}\);/,
+    /const automaticallyOpen = activityGroupStartsOpen\(\{ live, runningOperation \}\);/,
   );
   assert.match(
     transcriptSource,

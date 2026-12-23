@@ -12,21 +12,30 @@ pub(crate) fn strip_obsolete_plan_approval_permission_mode(value: &mut Value) ->
 const PROJECT_MEMORY_NAMESPACE: &str = "projectMemory";
 pub(crate) const MAX_PROJECT_MEMORY_BYTES: usize = 32 * 1024;
 
+/// Strip a Windows extended-length prefix from an already separator-normalized
+/// path: `//?/C:/dir` → `C:/dir` and `//?/UNC/server/share` →
+/// `//server/share`. Both forms name the same folder as their plain spelling,
+/// so path identity must not depend on which one reached the database.
+fn strip_extended_length_prefix(normalized: String) -> String {
+    let bytes = normalized.as_bytes();
+    if bytes.len() < 5 || !bytes[..4].eq_ignore_ascii_case(b"//?/") {
+        return normalized;
+    }
+    if bytes.len() > 8 && bytes[4..8].eq_ignore_ascii_case(b"UNC/") {
+        return format!("//{}", &normalized[8..]);
+    }
+    if bytes.len() >= 7 && bytes[5] == b':' && bytes[6] == b'/' {
+        return normalized[4..].to_string();
+    }
+    normalized
+}
+
 pub(crate) fn normalize_project_path(path: &str) -> Option<String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let mut normalized = trimmed.replace('\\', "/");
-    // Strip the forward-slash form of the Windows extended-length prefix
-    // (`//?/C:/...` → `C:/...`) which older versions stored in the DB.
-    if normalized.starts_with("//?/")
-        && normalized.len() >= 7
-        && normalized.as_bytes()[5] == b':'
-        && normalized.as_bytes()[6] == b'/'
-    {
-        normalized = normalized[4..].to_string();
-    }
+    let mut normalized = strip_extended_length_prefix(trimmed.replace('\\', "/"));
     while normalized.len() > 1
         && normalized.ends_with('/')
         && !normalized
@@ -40,25 +49,33 @@ pub(crate) fn normalize_project_path(path: &str) -> Option<String> {
 
 /// Canonical storage spelling of a project path: resolve symlinks when the
 /// directory exists (matching `WorkspaceState::set`), then normalize
-/// separators/trailing slashes.
+/// separators, any Windows extended-length prefix (`\\?\C:\`, `\\?\UNC\`), and
+/// trailing slashes.
 pub(crate) fn canonical_project_path(path: &str) -> Option<String> {
     if path.starts_with(super::REMOTE_PROJECT_PREFIX) {
         return normalize_project_path(path);
     }
-    let canonical = std::path::Path::new(path).canonicalize().ok().map(|p| {
-        let s = p.to_string_lossy().to_string();
-        // Strip Windows extended-length prefix `\\?\X:\...` → `X:\...`
-        #[cfg(windows)]
-        {
-            if let Some(rest) = s.strip_prefix(r"\\?\") {
-                if rest.len() >= 3 && rest.as_bytes()[1] == b':' && rest.as_bytes()[2] == b'\\' {
-                    return rest.to_string();
-                }
-            }
-        }
-        s
-    });
+    let canonical = std::path::Path::new(path)
+        .canonicalize()
+        .ok()
+        .map(|p| p.to_string_lossy().to_string());
     normalize_project_path(canonical.as_deref().unwrap_or(path))
+}
+
+/// Identity key for comparing two stored project paths in ownership,
+/// membership, and deletion decisions.
+///
+/// The key is the normalized stored spelling: separators, trailing slashes, and
+/// any Windows extended-length prefix (`\\?\C:\`, `\\?\UNC\`) are unified, and
+/// nothing else changes. Case is decided by the filesystem instead —
+/// `canonical_project_path` returns the on-disk casing of a folder that exists,
+/// so two spellings of one folder share a key while two case-sensitive
+/// directories stay two projects (Windows can enable that per directory). It
+/// also keeps this key free of filesystem probes, so ownership decisions never
+/// block on an offline drive and never depend on whether the folder is mounted
+/// at the moment of comparison.
+pub(crate) fn project_path_key(path: &str) -> String {
+    normalize_project_path(path).unwrap_or_default()
 }
 
 pub(crate) fn project_display_name(path: &str) -> String {
@@ -153,6 +170,12 @@ impl Database {
                 super::turn_permission_ceiling_migration::initialize(&tx)?;
                 super::session_collaboration_migration::initialize_batches(&tx)?;
                 tx.execute_batch(super::SESSION_GOAL_SCHEMA)?;
+                tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
+                // Epoch 2 adds the session columns and the expert/confirmation
+                // tables; session artifacts add messages.user_round and the
+                // retained-output ledger. Both initialize idempotently.
+                super::epoch_migration::initialize(&tx)?;
+                super::session_artifacts_migration::initialize(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -222,14 +245,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27 => {}
-            28 => {}
-            29 => {}
-            30 => {}
-            31 => {}
-            32 => {}
-            33 => {}
-            34 | 35 | 36 | 37 => {}
+            27..=44 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -332,6 +348,30 @@ impl Database {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if (36..=37).contains(&version) {
             super::session_goal_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 38 {
+            super::context_strategy_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 39 {
+            super::ptc_migration::migrate(&conn, path)?;
+        }
+        // Turn steering columns and Epoch 2 both entered at v41 on their
+        // respective branches; the combined migration backs up v40 once and
+        // commits both halves atomically before the later steps run.
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 40 {
+            super::epoch_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 41 {
+            super::session_artifacts_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 42 {
+            super::session_artifacts_migration::migrate_unavailable(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 43 {
+            super::epoch_migration::migrate_v43_to_v44(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 44 {
+            super::shared_root_migration::migrate_v44_to_v45(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

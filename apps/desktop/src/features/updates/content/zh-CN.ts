@@ -71,10 +71,10 @@ const copy: UpdateCardLocaleCopy = {
     {
       id: "recent-sessions-shape",
       tag: "改进 · 侧边栏",
-      title: "最近会话按你的侧边栏来",
+      title: "最近会话，拖到你要的高度",
       paragraphs: [
-        "每页 5–50 条，超过十行就自己滚动；「加载更多」按同样的条数往下走。",
-        "「允许折叠最近会话」决定标题上有没有折叠箭头：关掉后本节始终展开、不显示箭头，会话照旧全部留在各自的项目分组里。",
+        "拖动列表下方的分隔线调整高度，双击恢复默认；高度和折叠状态重启后依旧。",
+        "滚到底部会自动接着加载，不再需要每页条数设置。",
       ],
       credit: {
         author: "@Tioit-Wang",
@@ -82,10 +82,6 @@ const copy: UpdateCardLocaleCopy = {
         label: "Issue #2714",
         url: "https://github.com/vastsa/PI-Desktop/issues/2714",
         note: "与 #2706",
-      },
-      action: {
-        label: "去设置",
-        target: { kind: "settings", tab: "appearance", anchor: "settings.sidebarRecentSessionsPageSize" },
       },
       preview: "recent",
       roomy: true,
@@ -191,10 +187,9 @@ const copy: UpdateCardLocaleCopy = {
       codeLine: "const goal = await resumeGoal(sessionId)",
     },
     recent: {
-      listed: "列出 {{listed}} 行 · 还有 {{more}} 条",
-      all: "列出 {{total}} 行 · 已全部显示",
+      height: "显示 {{rows}} 行 · 拖动下沿调整",
       folded: "已折叠 · {{total}} 个会话都还在项目分组里",
-      note: "折叠是标题自己的开关：关掉折叠权限后本节始终展开，会话还会全部列出。",
+      note: "拖动左侧列表下方的分隔线试试；双击恢复默认高度。",
       sessions: [
         { title: "给 beta.3 写更新卡片", source: "Pi", time: "刚刚", active: true },
         { title: "检查更新方式与版本号", project: "PI-Desktop", time: "12 分钟" },

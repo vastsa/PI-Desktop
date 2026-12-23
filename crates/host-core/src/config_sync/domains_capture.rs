@@ -3,7 +3,7 @@ use super::*;
 fn capture_application(st: &AppState) -> Result<PortableEntity> {
     let mut settings = st.db.get_setting("app")?.unwrap_or_else(|| json!({}));
     if let Some(object) = settings.as_object_mut() {
-        object.retain(|key, _| PORTABLE_APPLICATION_FIELDS.contains(&key.as_str()));
+        crate::config_sync::application::capture(object);
     }
     Ok(entity(
         DOMAIN_APPLICATION,
@@ -74,12 +74,11 @@ fn capture_mcp(
             let mut payload = serde_json::to_value(&record)?;
             strip_keys(&mut payload, &["path", "createdAt", "updatedAt"]);
             let secret_bearing = !record.env.is_empty() || !record.headers.is_empty();
-            let project_scope = record
+            let project_logical_id = record
                 .project_path
                 .as_deref()
                 .map(|path| project_scope(st, path, identities))
                 .transpose()?;
-            let project_logical_id = project_scope.as_ref().map(|scope| scope.0.clone());
             if let Some(object) = payload.as_object_mut() {
                 object.remove("projectPath");
                 if let Some(project_logical_id) = project_logical_id.as_ref() {
@@ -87,15 +86,6 @@ fn capture_mcp(
                         "projectLogicalId".to_string(),
                         Value::String(project_logical_id.clone()),
                     );
-                }
-                if let Some((_, Some(group_id), root_position)) = project_scope.as_ref() {
-                    object.insert(
-                        "projectGroupLogicalId".into(),
-                        Value::String(group_id.clone()),
-                    );
-                    if let Some(position) = root_position {
-                        object.insert("projectRootPosition".into(), json!(position));
-                    }
                 }
             }
             if !selection.include_secrets(include_secrets) {
@@ -197,12 +187,11 @@ fn capture_skills(
                     "updatedAt",
                 ],
             );
-            let project_scope = record
+            let project_logical_id = record
                 .project_path
                 .as_deref()
                 .map(|path| project_scope(st, path, identities))
                 .transpose()?;
-            let project_logical_id = project_scope.as_ref().map(|scope| scope.0.clone());
             if let Some(object) = payload.as_object_mut() {
                 object.insert(
                     "bodyResourceId".to_string(),
@@ -219,15 +208,6 @@ fn capture_skills(
                         "projectLogicalId".to_string(),
                         Value::String(project_logical_id.clone()),
                     );
-                }
-                if let Some((_, Some(group_id), root_position)) = project_scope.as_ref() {
-                    object.insert(
-                        "projectGroupLogicalId".into(),
-                        Value::String(group_id.clone()),
-                    );
-                    if let Some(position) = root_position {
-                        object.insert("projectRootPosition".into(), json!(position));
-                    }
                 }
             }
             let id = format!(
@@ -310,19 +290,11 @@ pub(crate) fn capture_memory(
             continue;
         }
         let project_name = project.name.clone();
-        let (project_id, group_id, root_position) = project_scope(st, &project.path, identities)?;
-        let mut payload = json!({
+        let project_id = project_scope(st, &project.path, identities)?;
+        let payload = json!({
             "projectLogicalId": project_id.clone(),
             "memory": memory,
         });
-        if let Some(object) = payload.as_object_mut() {
-            if let Some(group_id) = group_id {
-                object.insert("projectGroupLogicalId".into(), Value::String(group_id));
-            }
-            if let Some(position) = root_position {
-                object.insert("projectRootPosition".into(), json!(position));
-            }
-        }
         result.push(entity(
             DOMAIN_MEMORY,
             format!("memory:{project_id}"),
@@ -413,20 +385,12 @@ pub(crate) fn capture_instructions(
         let Some(content) = read_instruction_file(&path)? else {
             continue;
         };
-        let (project_id, group_id, root_position) = project_scope(st, &project.path, identities)?;
-        let mut payload = json!({
+        let project_id = project_scope(st, &project.path, identities)?;
+        let payload = json!({
             "scope": "project",
             "projectLogicalId": project_id,
             "content": content,
         });
-        if let Some(object) = payload.as_object_mut() {
-            if let Some(group_id) = group_id {
-                object.insert("projectGroupLogicalId".into(), Value::String(group_id));
-            }
-            if let Some(position) = root_position {
-                object.insert("projectRootPosition".into(), json!(position));
-            }
-        }
         result.push(entity(
             DOMAIN_INSTRUCTIONS,
             format!("instructions:project:{project_id}"),
@@ -514,6 +478,7 @@ fn capture_automation(
     let mut result = Vec::new();
     for task in crate::scheduled::list_tasks(&st.db)? {
         let mut payload = serde_json::to_value(&task)?;
+        crate::config_sync::portable_mode::encode(payload.get_mut("mode"));
         strip_keys(
             &mut payload,
             &[
@@ -527,18 +492,11 @@ fn capture_automation(
         );
         if let Some(workspace_path) = task.workspace_path.as_deref() {
             if let Some(object) = payload.as_object_mut() {
-                let (project_id, group_id, root_position) =
-                    project_scope(st, workspace_path, identities)?;
+                let project_id = project_scope(st, workspace_path, identities)?;
                 object.insert(
                     "workspaceProjectLogicalId".into(),
                     Value::String(project_id),
                 );
-                if let Some(group_id) = group_id {
-                    object.insert("projectGroupLogicalId".into(), Value::String(group_id));
-                }
-                if let Some(position) = root_position {
-                    object.insert("projectRootPosition".into(), json!(position));
-                }
             }
         }
         result.push(entity(

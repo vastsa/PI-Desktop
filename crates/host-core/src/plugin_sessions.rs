@@ -292,13 +292,9 @@ fn parse_message(
         model_id,
         provider_id,
         usage: None,
-        response_duration_ms: None,
-        response_output_tokens: None,
+        response_metrics: Default::default(),
         response_model_id: None,
         error: None,
-        revision_root_id: None,
-        revision_count: None,
-        active_revision: None,
         tool_name,
         tool_call_id,
         tool_status,
@@ -1335,8 +1331,7 @@ pub fn delete(
     if !deletable_session(db, plugin_id, &session_id, scope)? {
         return Err(not_found("session not found"));
     }
-    // The ownership predicate is the scope's job; the statement must not embed a
-    // second copy of it or an `All` delete would match zero rows.
+    // Ownership predicate is scope-specific so `All` deletes are not filtered.
     let changed = if mode == "purge" {
         match scope {
             SessionScope::Own => db.conn().execute(
@@ -1371,6 +1366,7 @@ pub fn delete(
     }
     if mode == "purge" {
         transcripts::remove_session_files(db.data_dir(), &session_id);
+        crate::session_experts::remove_session_state(db.data_dir(), &session_id);
     }
     Ok(json!({ "deleted": true }))
 }

@@ -1,13 +1,17 @@
 use super::*;
 mod composer_transforms;
 mod context_cards;
+mod context_strategies;
 mod contribution_ids;
+mod experts;
 mod global_shortcuts;
 mod launcher_triggers;
 mod model_context;
 mod provider_catalog;
+mod ui_slots;
 
-use contribution_ids::is_contrib_id;
+pub(super) use super::safe_join;
+pub(super) use contribution_ids::is_contrib_id;
 
 pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> Result<()> {
     let Some(contributes) = manifest.contributes.as_ref() else {
@@ -134,6 +138,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
     global_shortcuts::validate(map, manifest)?;
     launcher_triggers::validate(map, manifest)?;
     composer_transforms::validate(map, manifest)?;
+    ui_slots::validate(map, manifest)?;
     context_cards::validate(map, manifest)?;
     model_context::validate(map, manifest)?;
     if let Some(skills) = map.get("skills") {
@@ -153,6 +158,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
+    context_strategies::validate(map)?;
     if let Some(extensions) = map.get("agentExtensions") {
         let entries = array_of(extensions, "contributes.agentExtensions")?;
         if entries.len() > 8 {
@@ -629,7 +635,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             }
         }
     }
-
+    experts::validate(root, manifest, map)?;
     Ok(())
 }
 
@@ -871,7 +877,7 @@ fn is_bus_topic(value: &str, allow_wildcards: bool) -> bool {
     })
 }
 
-fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
+pub(super) fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
     let lower = url.trim().to_ascii_lowercase();
     let rest = if let Some(rest) = lower.strip_prefix("https://") {
         rest

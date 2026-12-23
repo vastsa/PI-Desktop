@@ -16,6 +16,7 @@ import {
   type DelegationChain,
   type ResumableChain,
 } from "./delegation-history.js";
+import { nextFailureStreak } from "./delegation-retry.js";
 
 const RESUMABLE_STATUSES = new Set(["completed", "failed", "timed_out"]);
 
@@ -176,12 +177,13 @@ export class DelegationChainRegistry {
     });
   }
 
-  settle(delegateSessionId: string, status: string): void {
+  settle(delegateSessionId: string, status: string, delegationId?: string, errorCode?: string): void {
     const chain = this.chains.get(delegateSessionId);
-    if (!chain) return;
+    if (!chain || chain.latestStatus !== "running" || (delegationId && delegationId !== chain.latestDelegationId)) return;
     this.chains.set(delegateSessionId, {
       ...chain,
       latestStatus: status,
+      failureStreak: nextFailureStreak(chain.failureStreak, status, errorCode),
       lastActivityAt: Date.now(),
     });
     this.evictOverflow();

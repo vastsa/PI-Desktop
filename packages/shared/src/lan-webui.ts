@@ -2,6 +2,8 @@
  * The direct-to-Desktop LAN browser profile (proposed WebUI MVP).
  * No native paths, host RPC or provider secrets cross this boundary.
  */
+import type { SessionThinkingLevel } from "./types.js";
+
 export const LAN_TEMPORARY_PROJECT = "__temporary__";
 export const LAN_ATTACHMENT_LIMITS = { count: 5, fileBytes: 10 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 } as const;
 export interface LanProject {
@@ -19,8 +21,9 @@ export interface LanSession {
   pinned: boolean;
   archived: boolean;
   revision: string;
-  /** Visible, but not writable from the browser (e.g. Plan/Goal sessions). */
+  /** Visible, but not writable from the browser (e.g. Plan/Goal/PTC/Expert sessions). */
   readOnly: boolean;
+  readOnlyReason?: "ptc" | "expert";
   status: LanSessionStatus;
   updatedAt: string;
   /**
@@ -71,8 +74,46 @@ export interface LanConversation {
   modelLabel: string | null;
   /** Whether the session is eligible for model changes when idle. */
   canSelectModel?: boolean;
+  /** Reasoning choice for the current model. Present only with `canSelectModel`; older Desktop builds omit it. */
+  thinking?: LanThinking | null;
   /** Present only where this browser can send attachments. */
   attachmentLimits?: { count: number; fileBytes: number; totalBytes: number };
+}
+/** The session's next-turn reasoning level and the levels its model accepts. */
+export interface LanThinking {
+  level: SessionThinkingLevel;
+  /** Ordered choices; a single entry means the model has no reasoning control. */
+  levels: SessionThinkingLevel[];
+  /** Compare-before-write token; changes when the session's project or model moves. */
+  revision: string;
+}
+/** A checked-file summary of one session, never a native path. */
+export interface LanContextFile {
+  /** Workspace-relative path; anything outside the root is shown as `.../name`. */
+  path: string;
+  /** Provenance label such as `workspace`, never a native path. */
+  root?: string;
+  additions: number;
+  deletions: number;
+}
+export type LanContextTodoStatus = "pending" | "in_progress" | "completed" | "cancelled";
+export interface LanContextTodo {
+  content: string;
+  status: LanContextTodoStatus;
+}
+/**
+ * The read-only session context shown by the WebUI's context card: the branch,
+ * the files this session changed and the live checklist. Optional groups are
+ * empty when the session has none; `failed` reports a partial read.
+ */
+export interface LanSessionContext {
+  branch: string | null;
+  /** A checkout with a tip but no branch (detached HEAD). */
+  detached: boolean;
+  changes: { total: number; files: LanContextFile[] };
+  todos: { items: LanContextTodo[]; done: number; total: number } | null;
+  /** At least one of branch, files or checklist could not be read. */
+  failed?: boolean;
 }
 export interface LanModelRef {
   providerId: string;
@@ -99,7 +140,23 @@ export interface LanInterface {
   address: string;
   name: string;
 }
+export const PUBLIC_WEBUI_DEFAULT_PORT = 37181;
+export const PUBLIC_WEBUI_MIN_PASSWORD = 15;
+export interface PublicWebUiView {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  devices: LanDevice[];
+  error: string | null;
+}
+export type PublicWebUiAction =
+  | { kind: "public"; action: "start"; port: number; password: string }
+  | { kind: "public"; action: "password"; password: string }
+  | { kind: "public"; action: "stop" | "retry" }
+  | { kind: "public"; action: "revoke"; id: string }
+  | { kind: "public"; action: "setToolApprovals"; id: string; enabled: boolean };
 export interface LanAdminView {
+  publicAccess?: PublicWebUiView;
   /** Saved preference; a failed bind can leave the service enabled but not running. */
   enabled: boolean;
   running: boolean;
@@ -113,6 +170,7 @@ export interface LanAdminView {
   error: string | null;
 }
 export type LanAdminAction =
+  | PublicWebUiAction
   | { kind: "state" | "stop" | "issueCode" }
   | { kind: "start"; address: string; port: number }
   | { kind: "revoke"; id: string }

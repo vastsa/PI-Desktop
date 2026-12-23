@@ -1,4 +1,4 @@
-import { Profiler } from "react";
+import { Profiler, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
@@ -13,6 +13,8 @@ import { ReviewTab } from "../../src/components/workpanel/ReviewTab";
 import { SubagentTranscriptTab } from "../../src/components/workpanel/SubagentTranscriptTab";
 import { currentReviewFocusRequest } from "../../src/lib/review-focus-request";
 import { useAppStore } from "../../src/stores/app-store";
+import { setContextWorkPanelMaximized } from "../../src/features/chat/context/context-pane";
+import { setEditorCaret } from "../../src/features/chat/composer/editor";
 
 const demo = "demo-session", empty = "empty-session";
 const when = "2026-10-12T10:12:00Z";
@@ -139,6 +141,7 @@ Object.defineProperty(window, "piDesktop", { value: { on: (channel: string, call
     case IPC.invoke.workspaceReviewContext: return ok({ hunks });
     case IPC.invoke.backgroundTasksList: return ok({ tasks: [] });
     case IPC.invoke.todosGet: return ok({ sessionId: id, revision: 0, updatedAt: 0, todos: [] });
+    case IPC.invoke.agentPrompt: return ok({ accepted: true, turnId: "fixture-turn" });
     default: return failure();
   }
 } } });
@@ -154,19 +157,31 @@ function select(id: string) {
 }
 /** Commits of the header and the context card it portals (profiling build). */
 let headerCommits = 0;
+/** Drives the maximize preview the way AppShell does: the main pane is absent
+ * while the panel takes its width, and closing the panel restores it. */
+let setHarnessMaximized: ((value: boolean) => void) | null = null;
 function Harness() {
   const ids = useAppStore(s => s.retainedSessionIds);
   const chat = useAppStore(s => s.page === "chat");
   const open = useAppStore(s => s.workPanelOpen);
   const tab = useAppStore(s => s.workPanelTabs.find(item => item.id === s.activeWorkPanelTabId));
-  return chat ? <div className="demo-workspace"><main className="main-pane">
-    <Profiler id="header" onRender={() => { headerCommits++; }}>
-      <ConversationTopbar sidebarCollapsed={false} onToggleSidebar={() => {}} onNewTask={() => {}} onOpenSearch={() => {}} />
-    </Profiler>
-    <div className="chat-surface"><ConversationWidthHandles /><div className="session-panes">{ids.map((id, n) => <SessionPane key={id} sessionId={id} visible={n === 0} />)}</div><Composer variant="docked" /></div>
-    </main>{open && <aside className="demo-dock"><button id="close-dock" onClick={() => useAppStore.getState().collapseWorkPanel()}>Close panel</button>
+  const [maximized, setMaximized] = useState(false);
+  setHarnessMaximized = setMaximized;
+  useLayoutEffect(() => { setContextWorkPanelMaximized(maximized); }, [maximized]);
+  useEffect(() => { if ((!open || !chat) && maximized) setMaximized(false); }, [open, chat, maximized]);
+  return chat ? <div className="demo-workspace">
+    {!maximized && <main className="main-pane">
+      <Profiler id="header" onRender={() => { headerCommits++; }}>
+        <ConversationTopbar sidebarCollapsed={false} onToggleSidebar={() => {}} onNewTask={() => {}} onOpenSearch={() => {}} />
+      </Profiler>
+      <div className="chat-surface"><ConversationWidthHandles /><div className="session-panes">{ids.map((id, n) => <SessionPane key={id} sessionId={id} visible={n === 0} />)}</div><Composer variant="docked" /></div>
+    </main>}
+    {open && <aside className="demo-dock">
+      <button id="maximize-dock" onClick={() => setMaximized(value => !value)}>{maximized ? "Restore panel" : "Maximize panel"}</button>
+      <button id="close-dock" onClick={() => useAppStore.getState().collapseWorkPanel()}>Close panel</button>
       {tab?.kind === "review" ? <ReviewTab /> : tab?.kind === "subagent" && tab.resource ? <SubagentTranscriptTab delegationId={tab.resource} /> : null}
-    </aside>}</div> : null;
+    </aside>}
+  </div> : null;
 }
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const first = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -221,26 +236,27 @@ let closedGeometry = "";
 async function begin() {
   await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
   select(empty);
-  const releaseEmpty = holdNext(IPC.invoke.sessionGitContext);
+  const releaseEmpty = holdNext(IPC.invoke.sessionContextFiles);
   flushSync(() => createRoot(document.getElementById("root")!).render(<Harness />));
-  await until(() => !holds.has(IPC.invoke.sessionGitContext), "Initial selected-session read started");
+  await until(() => !holds.has(IPC.invoke.sessionContextFiles), "Initial selected-session read started");
   const outside = first('.ct-actions button[aria-label="Search"]')!;
   outside.focus();
   check(!surface() && !trigger(), "No partial or empty context");
-  releaseEmpty(ok(git)); await tick(); await tick();
-  check(document.activeElement === outside && !surface() && !trigger(), "Branch metadata alone has no entry or popup");
+  check(!calls.some(call => call.channel === IPC.invoke.sessionGitContext), "Closed session skips git checkout probe");
+  releaseEmpty(ok({ total: 0, files: [] })); await tick(); await tick();
+  check(document.activeElement === outside && !surface() && !trigger(), "Empty local session has no entry or popup");
   select(demo);
   await until(trigger, "Historical items make the manual entry available");
   check(!cardOpen() && !surface(), "Historical items do not pop open");
   closedGeometry = geometry(); trigger()!.focus();
 }
 async function checkOpened(wide: boolean) {
-  await until(() => surface() && !surface()!.hidden && all(".session-context-group").length === 4, "Recorded changes, Task delegates and both contributed groups");
+  await until(() => surface() && !surface()!.hidden && all(".session-context-group").length === 4 && branch()?.textContent === git.branch, "Recorded changes, Task delegates, branch and both contributed groups");
   check(trigger()?.getAttribute("aria-expanded") === "true" && !surface()!.hidden && changes() && delegates() && plugin() && notesGroup() && branch()?.textContent === git.branch, "Branch and group snapshot are visible when the nav state is open");
   const card = surface()!, pane = first('[data-visible="true"]')!, band = pane.querySelector(".thread-content")!.getBoundingClientRect();
   const box = card.getBoundingClientRect(), bounds = pane.getBoundingClientRect();
   check(card.parentElement === pane && box.top >= bounds.top && box.right <= bounds.right && box.right > bounds.right - 30, "Card belongs to the visible pane's upper right");
-  check(box.top >= first(".conversation-topbar")!.getBoundingClientRect().bottom + 10 && box.width >= 339 && box.width <= 411, "Card clears the toolbar and uses the wider reading size");
+  check(box.top >= first(".conversation-topbar")!.getBoundingClientRect().bottom + 10 && box.width >= 279 && box.width <= 411, "Card clears the toolbar and uses the responsive reading size");
   check(wide || box.left < band.right, "Narrow layout overlays instead of resizing the transcript");
   const openedGeometry = geometry();
   check(openedGeometry === closedGeometry, `Band, prose, composer or resize handles moved: ${closedGeometry} → ${openedGeometry}`);
@@ -441,9 +457,28 @@ async function reviewAndDelegate() {
   await until(() => first('.review-history-file.open [data-snapshot-id="snap-2"]'), "Review expanded the latest round's snapshots");
   const focus = currentReviewFocusRequest();
   check(surface() === card && focus?.sessionId === demo && focus.snapshotIds.join(",") === "snap-1,snap-2" && !first('[data-snapshot-id="snap-5"]'), "A file opens the owning session's recorded changes, not an older round");
+  const command = "node scripts/pi-ui-demo.mjs <input.json> <output-directory> [--html-only] [--browser <path>]";
+  const report = ["<summary>Done</summary>", "<changes>", `\`${command}\``, "</changes>", "", "- [x] verified"].join("\n");
+  const showReply = (content: string) => flushSync(() => useAppStore.setState({
+    messages: demoMessages.map(message => message === delegateReply ? { ...message, content } : message),
+  }));
+  showReply(report);
   press(delegateRows().find(row => row.textContent?.includes("reviewer")));
   await until(() => first(".subagent-transcript-tab")?.textContent?.includes("Check index ordering"), "A delegate row opens its transcript");
   check(surface() === card && !dialog() && useAppStore.getState().activeWorkPanelTabId === "subagent:worker-1", "A delegate opens in the panel without dismissing the card");
+  const tab = first(".subagent-transcript-tab")!;
+  check(tab.textContent?.includes(command) && tab.querySelector("summary"), "The delegate's raw HTML report keeps the command readable");
+  check(tab.querySelectorAll("input").length === 1 && tab.querySelector('input[type="checkbox"]:checked:disabled'), "Only the real task renders a checkbox");
+  const deep = `<changes>\n${"<b>".repeat(10_000)}still readable`;
+  showReply(deep);
+  await until(() => tab.querySelector("pre")?.textContent === deep, "A parser failure shows the original source as inert text");
+  const fallback = tab.querySelector("pre")!.parentElement!;
+  check(fallback.querySelector('[role="status"]')?.textContent === en.chat.markdownRenderFailed &&
+    fallback.dataset.sourceStart === "0" && fallback.dataset.sourceEnd === String(deep.length), "The fallback explains the failure and retains the full source range");
+  check(tab.isConnected && tab.textContent?.includes("Check index ordering") && surface() === card, "The panel and neighboring content survive a bad reply");
+  showReply("**Recovered**");
+  await until(() => tab.querySelector("strong")?.textContent === "Recovered", "The same reply recovers rich text after a source change");
+  showReply(delegateReply.content);
   dockClose(); check(surface() === card, "Closing the work panel also leaves the card open");
   press(trigger()); check(!cardOpen() && retainedSurface()?.hidden, "Explicitly collapse before the narrow keyboard test");
 }
@@ -548,4 +583,111 @@ async function switchClose() {
   await until(() => toggle.dataset.newContent === "true", "New content is flagged unread after the switch");
   check(!surface() && retainedSurface()?.hidden, "Toolbar focus does not replay a manually closed card");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal, switchClose } });
+/** Sidebar switch that keeps the maximized preview mounted: the new session
+ * inherits the open panel, so the main pane has not remounted yet. */
+function switchSessionWhileMaximized(id: string) {
+  const ids = [id, id === demo ? empty : demo];
+  flushSync(() => useAppStore.setState({ activeSessionId: id, selectingSessionId: undefined, retainedSessionIds: ids,
+    sessions: ids.map(value => ({ id: value, title: "Search index", createdAt: when, updatedAt: when, mode: "agent", messageCount: 4,
+      thinkingLevel: "off", permissionMode: "inherit", projectPath: "/demo/project" })),
+    messages: id === demo ? demoMessages : talk, workPanelOpen: true }));
+}
+
+/** A Work panel opened from the toolbar, menu or shortcut must fold a narrow
+ * pane's card exactly like the card's own actions. */
+async function externalPanel() {
+  await until(() => trigger() && retainedSurface(), "Narrow session context is ready");
+  check(!surface() && retainedSurface()?.hidden, "The card stays collapsed before the external entry");
+  press(trigger());
+  await until(() => surface() && !surface()!.hidden, "The toggle opens the card on the narrow pane");
+  // The same store action as the toolbar toggle and toggleWorkPanel shortcut.
+  flushSync(() => useAppStore.getState().toggleWorkPanel());
+  await until(() => first(".demo-dock") && retainedSurface()?.hidden && !cardOpen(),
+    "An external Work panel open folds the card once the narrow layout settles");
+  check(useAppStore.getState().workPanelOpen && !surface(), "The Work panel stays open while only the card folds");
+  press(first("#close-dock"));
+  await until(() => !useAppStore.getState().workPanelOpen && !first(".demo-dock"), "The panel closes from its own control");
+  check(!surface() && retainedSurface()?.hidden, "Closing the panel does not reopen the folded card");
+}
+
+/** The same external entry on a wide pane keeps an open card in place. */
+async function widePanel() {
+  await until(() => first(".main-pane") && first(".main-pane")!.clientWidth >= 900, "The wide main pane is laid out");
+  await until(() => trigger() && retainedSurface(), "Wide session context is ready");
+  if (trigger()?.getAttribute("aria-expanded") !== "true") press(trigger());
+  await until(() => surface() && !surface()!.hidden, "The card opens on the wide pane");
+  flushSync(() => useAppStore.getState().toggleWorkPanel());
+  await until(() => first(".demo-dock") && useAppStore.getState().workPanelOpen, "The wide Work panel opened");
+  await tick(); await tick(); await tick();
+  check(surface() && !surface()!.hidden && cardOpen(), "A wide main pane keeps the card open when Work panel opens externally");
+  press(first("#close-dock"));
+  await until(() => !useAppStore.getState().workPanelOpen, "The wide panel closed");
+  check(surface() && !surface()!.hidden, "Closing the wide panel leaves the open card untouched");
+  press(trigger());
+  await until(() => retainedSurface()?.hidden && !cardOpen(), "The card is collapsed before the maximize phase");
+}
+
+/** Switching sessions while maximized must discard the old card, not restore it
+ * when that session is visited again later. */
+async function maximizeSwitch() {
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "Demo context is ready before maximize");
+  press(trigger());
+  await until(() => surface() && !surface()!.hidden, "The card is manually open before maximize");
+  flushSync(() => useAppStore.getState().toggleWorkPanel());
+  await until(() => first(".demo-dock") && useAppStore.getState().workPanelOpen, "The Work panel opened before maximize");
+  press(first("#maximize-dock"));
+  await until(() => !first(".main-pane"), "Maximize unmounts the main pane preview");
+  switchSessionWhileMaximized(empty);
+  await until(() => useAppStore.getState().activeSessionId === empty, "The sidebar selected another session during maximize");
+  check(!first(".main-pane") && useAppStore.getState().workPanelOpen, "The preview stays maximized while the selection moves");
+  press(first("#maximize-dock"));
+  await until(() => first(".main-pane") && useAppStore.getState().activeSessionId === empty && !trigger(), "Restoring the preview mounts the new session");
+  check(useAppStore.getState().workPanelOpen, "The Work panel is still open after restore");
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "The old session remounts after the round trip");
+  await tick(); await tick();
+  check(!surface() && retainedSurface()?.hidden && !cardOpen(), "Returning after a switch during maximize does not restore the old card");
+  const focused = document.activeElement as HTMLElement | null;
+  check(!focused?.closest(".session-context-surface") && !dialog(), "The old card does not steal focus on return");
+  check(!useAppStore.getState().workPanelOpen && !first(".demo-dock"), "The panel closes with the session that owned it");
+}
+/** Typing a prompt and submitting it through the real Composer must not consume
+ * the one-shot auto reveal: the cleared editor is idle, not still being typed. */
+async function composerSubmit() {
+  newNote = false;
+  // A ready model lets the real Composer accept Enter and clear its draft.
+  flushSync(() => useAppStore.setState({
+    providers: [{ id: "demo-provider", name: "Demo", enabled: true, authKind: "none", hasSecret: false, hasOauth: false,
+      models: [{ id: "demo-model", contextWindow: 128_000, maxTokens: 8_192, thinkingLevels: [], defaultThinkingLevel: null }] }],
+  }));
+  // Re-read the baseline without the new item so the reveal snapshot is current.
+  const baseline = generation;
+  contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  await until(() => generation !== baseline, "The baseline context snapshot reads before the submit");
+  await tick(); await tick();
+  const editor = first(".composer-input");
+  check(editor && trigger() && retainedSurface(), "The real Composer and the context entry are mounted");
+  check(!surface() && retainedSurface()?.hidden, "The card is closed before the composer submit");
+  editor.focus();
+  editor.textContent = "ship the fix";
+  setEditorCaret(editor, "ship the fix".length);
+  editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "ship the fix" }));
+  check(document.activeElement === editor && editor.textContent?.includes("ship the fix"), "Typing leaves a focused draft in the real Composer");
+  // Enter and the context arrival stay in the same task as typing, so the whole
+  // sequence runs inside the Composer's two-second typing idle window.
+  const enter = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+  editor.dispatchEvent(enter);
+  check(enter.defaultPrevented, "The Composer claims Enter as a prompt submission");
+  const cleared = (editor.textContent ?? "").trim() === "" && document.activeElement === editor;
+  newNote = true;
+  contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  check(cleared, "The submitted prompt cleared the still-focused Composer");
+  await until(() => surface() && !surface()!.hidden, "A context arrival right after submitting still opens the card");
+  check(cardOpen(), "Submitting a typed prompt does not consume the one-shot auto reveal");
+  newNote = false;
+  refreshPlugins();
+  flushSync(() => useAppStore.setState({ providers: [] }));
+  await tick();
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, externalPanel, widePanel, maximizeSwitch, composerSubmit, ownership, autoReveal, switchClose } });

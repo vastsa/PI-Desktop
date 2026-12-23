@@ -1,20 +1,8 @@
 import type { SessionSummary } from "@pi-desktop/shared";
 import { isRemoteSession } from "./remote-session-safety.ts";
 import type { ProjectMeta, SessionMeta } from "./sidebar-preferences";
-
-export function normalizeProjectPath(projectPath?: string | null): string | null {
-  const value = projectPath?.trim();
-  if (!value) return null;
-
-  let normalized = value.replace(/\\/g, "/");
-  // Strip the Windows extended-length prefix (`//?/C:/...` → `C:/...`)
-  if (/^\/\/\?\/[A-Za-z]:\//.test(normalized)) {
-    normalized = normalized.slice(4);
-  }
-  // Remove trailing slashes but keep the one after a drive letter (e.g. `C:/`)
-  normalized = normalized.replace(/(?<![A-Za-z]:)\/+$/, "");
-  return normalized || "/";
-}
+import { normalizeProjectPath } from "../../shared/project-path.ts";
+export { normalizeProjectPath };
 
 export function sessionMatchesProject(
   session: Pick<SessionSummary, "projectPath"> & Partial<Pick<SessionSummary, "source" | "id">>,

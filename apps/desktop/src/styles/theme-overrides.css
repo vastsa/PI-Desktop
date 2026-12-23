@@ -264,17 +264,9 @@
   white-space: nowrap;
 }
 
-/* Keep the Agent/Plan/Goal trigger stable while its localized label changes.
-   The width covers the longest built-in label plus the menu caret, and scales
-   with the label's font: the label multiplies --font-scale (--text-sm), so a
-   fixed 96px clipped it to "智…" at 115% (#1866). The icon and caret keep
-   their fixed pixel sizes, so the scaled width over-provisions slightly —
-   the slack lands on the label, which is where clipping actually happened. */
 .composer-mode-chip {
-  width: calc(96px * var(--font-scale, 1));
-  min-width: calc(96px * var(--font-scale, 1));
-  max-width: calc(96px * var(--font-scale, 1));
-  flex: 0 0 calc(96px * var(--font-scale, 1));
+  width: calc(32px + 64px * var(--font-scale, 1));
+  flex: none;
   justify-content: space-between;
 }
 
@@ -323,8 +315,10 @@
 
 /* Tone and truncation only. The label-driven chip sets its own padding with
    `!important`, so the inline padding that used to sit here only ever widened
-   the icon-only controls in this row. */
-.composer-right .icon-btn {
+   the icon-only controls in this row. The model/thinking chip is excluded: it
+   is a label-driven trigger with its own max-width formula in
+   composer-menus.css, which this 220px cap would silently override (#2874). */
+.composer-right .icon-btn:not(.composer-model-thinking-chip) {
   max-width: 220px;
   color: var(--ds-text-secondary);
   font-size: var(--text-sm);
