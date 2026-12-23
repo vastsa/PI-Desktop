@@ -7,8 +7,14 @@ import type { FileOperations } from "./pi-runtime-types.js";
  * previous checkpoint's summary before it is shown to the next request.
  */
 
-const EXPERT_REMINDER_HEADER =
-  /\[Expert "[^"\n]*" \([^)\n]*\) active revision requirement from check "[^"\n]*"\]/g;
+/**
+ * The Expert revision reminder exactly as `appendExpertCompactionReminder`
+ * writes it: separated from the summary by a blank line, with the header on
+ * a line of its own. A header quoted inline in model-written prose does not
+ * match, so the prose and everything after it are kept.
+ */
+const TRAILING_EXPERT_REMINDER =
+  /(?:^|\n\n)\[Expert "[^"\n]*" \([^)\n]*\) active revision requirement from check "[^"\n]*"\](?=\n|$)/g;
 /** One host-written appendix block at the very end of the text. */
 const TRAILING_APPENDIX_BLOCK =
   /\n*(?:<(read-files|modified-files)>\n[^<]*?\n<\/\1>|\[file list truncated: \d+ more paths? omitted\])\s*$/;
@@ -26,10 +32,10 @@ const TRAILING_APPENDIX_BLOCK =
 export function previousSummaryBody(summary: string | undefined): string | undefined {
   if (!summary) return undefined;
   let body = summary.trimEnd();
-  const header = [...body.matchAll(EXPERT_REMINDER_HEADER)].at(-1);
+  const reminder = [...body.matchAll(TRAILING_EXPERT_REMINDER)].at(-1);
   // The reminder is the last block and carries no section headings of its own.
-  if (header?.index !== undefined && !body.slice(header.index).includes("\n## ")) {
-    body = body.slice(0, header.index).trimEnd();
+  if (reminder?.index !== undefined && !body.slice(reminder.index + reminder[0].length).includes("\n## ")) {
+    body = body.slice(0, reminder.index).trimEnd();
   }
   for (let match = TRAILING_APPENDIX_BLOCK.exec(body); match; match = TRAILING_APPENDIX_BLOCK.exec(body)) {
     body = body.slice(0, match.index).trimEnd();

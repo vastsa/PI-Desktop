@@ -159,3 +159,43 @@ describe("chunked summaries share one correction (#3099)", () => {
     expect(budget.correction.spent).toBe(true);
   });
 });
+
+describe("previous summary in the outgoing summary request (#3099)", () => {
+  const model = { id: "m", api: "openai-completions", provider: "p", reasoning: false, maxTokens: 8_192, contextWindow: 100_000 } as unknown as Model<Api>;
+  const quoted = "[Expert \"Reviewer\" (1.2.0) active revision requirement from check \"tests\"]";
+  const body = [
+    "## Goal\nShip the fix.",
+    `## Critical Context\nThe report must include the literal marker ${quoted} and KEEP_COMPATIBILITY_FLAG_ENABLED_3106.`,
+  ].join("\n\n");
+  const appendedReminder = `\n\n<read-files>\nsrc/a.ts\n</read-files>\n\n${quoted}\nReason: missing tests\nHOST_REMINDER_ONLY`;
+
+  async function outgoingPrompt(previousSummary: string): Promise<string> {
+    const prompts: string[] = [];
+    const models = {
+      completeSimple: async (_model: unknown, context: { messages: Array<{ content: Array<{ text: string }> }> }) => {
+        prompts.push(context.messages[0]!.content[0]!.text);
+        return {
+          role: "assistant", content: [{ type: "text", text: "## Goal\nnext" }], stopReason: "stop",
+          api: "openai-completions", provider: "p", model: "m", timestamp: 1,
+          usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        } as AssistantMessage;
+      },
+    } as unknown as Models;
+    const budget = createSummaryRequestBudget({ hardLimit: 83_616, requestHeadroom: 16_384, modelMaxTokens: 8_192 });
+    const input = preparation([{ role: "user", content: "continue", timestamp: 1 }], previousSummary);
+    const result = await compact(input, models, model, budget, undefined, undefined, undefined, undefined, undefined);
+    expect(result.ok).toBe(true);
+    expect(prompts).toHaveLength(1);
+    return prompts[0]!;
+  }
+
+  it("keeps a quoted marker and the text after it when no reminder was appended", async () => {
+    expect(await outgoingPrompt(body)).toContain(`<previous-summary>\n${body}\n</previous-summary>`);
+  });
+
+  it("drops only the appended Host reminder and appendix, keeping the quoted marker section", async () => {
+    const prompt = await outgoingPrompt(body + appendedReminder);
+    expect(prompt).toContain(`<previous-summary>\n${body}\n</previous-summary>`);
+    expect(prompt).not.toContain("HOST_REMINDER_ONLY");
+  });
+});

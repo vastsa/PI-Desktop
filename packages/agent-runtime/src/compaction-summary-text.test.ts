@@ -37,6 +37,20 @@ describe("previousSummaryBody (#3099)", () => {
     expect(previousSummaryBody("<read-files>\nsrc/a.ts\n</read-files>")).toBeUndefined();
     expect(previousSummaryBody(undefined)).toBeUndefined();
   });
+
+  it("keeps a final model-written section that quotes the reminder header inline", () => {
+    const quoted = "[Expert \"Reviewer\" (1.2.0) active revision requirement from check \"tests\"]";
+    const body = [
+      "## Goal\nShip the fix.",
+      `## Critical Context\nThe report must include the literal marker ${quoted} and KEEP_COMPATIBILITY_FLAG_ENABLED_3106.`,
+    ].join("\n\n");
+    expect(previousSummaryBody(body)).toBe(body);
+    const appendix = "\n\n<read-files>\nsrc/a.ts\n</read-files>";
+    expect(previousSummaryBody(body + appendix)).toBe(body);
+    const reminder = `\n\n${quoted}\nReason: missing tests\nAdd a regression test.`;
+    expect(previousSummaryBody(body + appendix + reminder)).toBe(body);
+    expect(previousSummaryBody(body + reminder)).toBe(body);
+  });
 });
 
 describe("formatFileAppendix", () => {
