@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Steering and Send now wait for running tools instead of stopping them.
+  Pending calls can be skipped before dispatch, and the conversation shows
+  what an accepted follow-up is waiting for (#3153, #3154).
+
 - Background replies now stay after your follow-ups and context checkpoints.
   Earlier tools keep their results, and the request shows one usage total
   across automatic continuations (#3151, #3152).

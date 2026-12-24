@@ -1365,7 +1365,7 @@ export const api = {
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
   steer: (req: AgentSteerRequest) =>
-    invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
+    invoke<AgentPromptResponse & { messageId?: string }>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentPrompt, req),
   speechStatus: () => invoke<SpeechStatus>(IPC.invoke.speechGetStatus),

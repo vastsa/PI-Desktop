@@ -1,6 +1,6 @@
 # ADR: Steering waits for confirmed tool settlement
 
-- Status: Accepted (supersedes the started-tool behavior in ADR active-turn-steering)
+- Status: Superseded by [cooperative steering](cooperative-steering.md)
 - Date: 2026-11-06
 - Related: active-turn-steering, issue #2131
 

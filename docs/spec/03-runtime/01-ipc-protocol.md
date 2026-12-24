@@ -335,10 +335,13 @@ existing runtime. They do not run launch configuration, `runtimeFor`, or
 `session.beginTurn`. Steering cannot change the active model, permission mode,
 workspace, or approved execution. Slash text is literal input on this channel.
 
-After accepted steering, status activity may be `waiting-tool-stop` while the
-current turn waits for a tool to settle. Local foreground shell and read calls
-receive cancellation; the activity does not assert that a process has exited.
-Remote or uncertain external operations retain their settlement fence.
+After acceptance, `steering-pending` reports the oldest queued input's `since`
+and optional `toolName` until the runtime consumes it. Compaction keeps its own
+activity. This is neither a cancellation nor a provider receipt. The response
+may include `messageId` when Main had to replace the optimistic id. Retract
+only the provisional object on replacement or refusal. A matching authoritative
+turn echo takes precedence over a lost response. Retain `waiting-tool-stop`
+for legacy senders.
 
 Accepted input is echoed as ordinary user message events with the current
 `turnId`, main-prepared attachment refs, and `UiMessage.steering: true`. This

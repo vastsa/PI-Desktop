@@ -886,8 +886,16 @@ Additive `worktree.*` methods; no protocol version bump. Failures use code
 ### Tools
 - `tools.list`
 - `tools.execute`
+- `tools.skipPending`
 - `tools.abort`
 - `tools.output` notifications for ordered `stdout`/`stderr` chunks
+
+`tools.execute` optionally carries a fresh UUID `admissionId`. `tools.skipPending`
+matches `sessionId`, `toolCallId` and this UUID. `{ found }` indicates a pending
+registration, not settlement. Early invalidations are bounded (1024 entries,
+60 seconds). A winning invalidation produces `TOOL_SKIPPED` on the original
+execute response; once dispatch wins, only the real tool result settles it.
+Neither a miss nor an unsupported method authorizes cancelling the tool.
 
 `tools.abort` accepts `sessionId`, `toolCallId`, and the optional `toolName`.
 Current runtimes include the name so Host cancellation is scoped to the exact

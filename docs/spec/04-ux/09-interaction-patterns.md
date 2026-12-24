@@ -1038,8 +1038,8 @@ of their own targets.
   with Saving tooltips and a Saving label on Send now; edit/remove leave both
   the queue and composer draft unchanged.
 - Send now promotes its row in click order and asks the Host to deliver it as
-  steering input into the active turn. Local foreground shell and read calls
-  receive cancellation; background delegates keep running. The input joins at
+  steering input into the active turn. Started operations and background
+  delegates keep running. The input joins at
   the next model-request boundary after the current tool batch settles.
   An idle Send now dispatches immediately. If promotion races the Host's first
   active-turn event or steering is temporarily refused, the Host retries at the
@@ -1078,9 +1078,9 @@ of their own targets.
   IME candidate (`isComposing` or key code 229) never sends or steers.
 - Steering appears as a user message in the current transcript, clears the
   draft immediately, and reaches the next model request after current operations
-  settle. It creates no FIFO row. Local foreground shell and read calls receive
-  cancellation; background commands and delegates continue. Other operations
-  settle normally. Show a waiting status while a tool remains active.
+  settle. It creates no FIFO row. Show the pending tool or next request while
+  waiting, distinguish skipped calls from failures, and do not present a local
+  echo or an accepted correction as a model acknowledgement.
 - Submission captures the session and current turn identity. If that target
   ends, rejects input, or is awaiting approval, the draft is restored in its
   own session and a concise error is shown. New text typed after submission

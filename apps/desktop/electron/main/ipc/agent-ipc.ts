@@ -308,7 +308,7 @@ export function registerAgentIpc({
       }
       if (!result.accepted) releaseMessageId?.();
       else expertServices?.instances.cancelChecks(req.sessionId);
-      return result;
+      return result.accepted && req.messageId && messageId !== req.messageId ? { ...result, messageId } : result;
     } catch (error) {
       // After an uncertain steer RPC the runtime may still persist this id.
       // Keep the reservation until message_start or turn close releases it.
