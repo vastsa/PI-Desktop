@@ -794,6 +794,9 @@ Host execution baseline:
   `184px` auto-scrolling output viewport (`role="log"`, pause-on-scroll-up with
   floating `Follow latest` button) reading incremental `stdoutOffset` /
   `stderrOffset` deltas with independent `stdoutReset` / `stderrReset` tracking.
+  Log polling does not focus the preview, reopen a disclosure or move a reader
+  back to the bottom. Same-job progress patches the owning row without walking
+  unrelated history; a delivered terminal snapshot wins over late progress.
   No manual handoff ("send to AI") or "cancel continuation" controls exist;
   users only stop items or stop everything. Existing approval and Ask input
   gating is unchanged.

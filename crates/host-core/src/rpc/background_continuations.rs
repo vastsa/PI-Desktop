@@ -218,6 +218,7 @@ pub(super) async fn handle(
             st.background_tasks.continuations.get_mut(id).unwrap().state =
                 ContinuationState::Started;
             background_tasks::bump_change_counter();
+            drop(st);
             Ok(jobs::snapshot(&task, true).await)
         }
         "backgroundContinuations.fail" => {

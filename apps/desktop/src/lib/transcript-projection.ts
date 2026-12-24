@@ -90,7 +90,7 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
     previous.toolArgs !== next.toolArgs || previous.toolResult !== next.toolResult
   )) return false;
   if (previous.toolResult !== next.toolResult && (continuationSource(previous) || continuationSource(next))) return false;
-  if (backgroundBashId(previous) || backgroundBashId(next)) return false;
+  if (backgroundBashId(previous) !== backgroundBashId(next)) return false;
   // Tool rows always occupy one activity slot, including their first output.
   // Parent user/system rows likewise do not split when their text changes.
   if (previous.role === "tool" || (!previous.parentToolCallId &&
@@ -243,6 +243,14 @@ function incremental(state: ProjectionState, messages: UiMessage[], source: Proj
       const previous = state.messages[blockIndex * SESSION_MESSAGE_BLOCK_SIZE + offset];
       if (previous === next) continue;
       if (!previous || !canReplace(previous, next)) return undefined;
+      if (backgroundBashId(previous)) {
+        for (const location of state.locations.get(previous.id) ?? []) {
+          const entry = state.projection.entries[location.entry];
+          if (entry.kind !== "assistant-turn" || location.part === undefined || location.item === undefined) continue;
+          const part = entry.parts[location.part];
+          if (part.kind === "activity" && part.items[location.item].message !== previous) return undefined;
+        }
+      }
       changes.push(next);
     }
   }

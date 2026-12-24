@@ -9,6 +9,29 @@ on settlement and after remount in both display modes. The final answer
 must follow every earlier divider and follow-up. Verify a single request
 total, in-place tool results and a separate unrelated request on replay.
 
+## E2E-3155: Steering under background output pressure
+
+Run `node scripts/e2e-async-scheduling.mjs --output-pressure` against the built
+desktop and Host. The isolated local provider first checks a running foreground
+command, its unstarted sibling and a pending write. Confirm paired results,
+normal foreground exit, approval withdrawal and no obsolete file.
+
+Compare a silent daemon with 100 KiB, 1 MiB and 10 MiB stdout streams. Expand
+the dock, scroll up, type a correction, press Alt+Enter and double-click Send
+now on only the second queue item. Observe the renderer echo and `session.get`
+independently. Hold the current provider response until both are durable, then
+verify FIFO inclusion in the next actual request before the writers exit.
+`OUTPUT_PRESSURE` records elapsed milliseconds from typing or promotion and
+separately from releasing the held response. Poll observations are upper bounds,
+not performance SLAs. Check editor focus, paused scrolling and bounded tails.
+
+Repeat with two distinct 10 MiB streams and a `new_context` request. Submit a
+third correction during the summary. Check its single inclusion after the
+checkpoint, unique usage operations and the displayed total. Restart every
+process with the same isolated profile and compare message and billing identities,
+job lists and process start counts. Also run the default scheduling suite for
+automatic delivery, Stop, late reports and interrupted request ordering.
+
 ## E2E-1177: Malformed Markdown stays local
 
 - **Preconditions**: A session contains a completed Task and a stored checkpoint.

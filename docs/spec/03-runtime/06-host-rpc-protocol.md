@@ -923,6 +923,14 @@ lifecycle invalidation, not a high-volume log transport. Clients fetch only the
 selected output preview. A terminal snapshot includes the final drained output,
 and shutdown signals every registered task even during a concurrent output read.
 
+Resolve the task under the registry lock, then release it before waiting for
+the output cell or constructing a response. Byte cursors are independent per
+stream: copy only the retained suffix after each offset, advancing past a split
+UTF-8 character. A cursor older than retained history resets only its stream;
+a current or future cursor returns an empty delta. Model observations use the
+same suffix rule with an 8 KiB per-stream budget. Output polling never appends
+transcript rows or changes delivery ownership.
+
 `backgroundTasks.list` stays session-agnostic: it returns every task in the
 registry newest-first by actual start time (across all task states), each
 carrying its `sessionId`, and the renderer filters to the session on screen.
