@@ -1,9 +1,3 @@
-/*
- * Fixed-view previews for the six release-note cards. The composition follows
- * the approved 0.25.2 card stages: a small version strip, then one demo
- * surface sized for the ~440×250 stage and centred inside it.
- */
-
 .stable-workflow,
 .stable-workflow *,
 .stable-workflow *::before,
@@ -19,7 +13,7 @@
   gap: 12px;
   width: 100%;
   height: 100%;
-  padding: 36px 0 6px;
+  padding: 0 24px;
   color: var(--ds-text-primary);
   font-size: var(--text-md);
   line-height: var(--leading-body);
@@ -29,41 +23,17 @@
   flex: 1;
 }
 
-/* ------------------------------------------------------------- branding */
-
-.stable-workflow-branding {
-  position: absolute;
-  inset: 14px 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--ds-text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: var(--font-weight-strong);
-}
-
-.stable-workflow-branding .brand-logo,
-.stable-workflow-branding img {
-  width: 19px;
-  height: 19px;
-}
-
-.stable-workflow-version {
-  color: var(--ds-text-muted);
-  font-weight: var(--font-weight-normal);
-}
-
 /* ----------------------------------------------------------- surfaces */
 
 .stable-workflow-box {
   width: 100%;
-  max-width: 370px;
+  max-width: 410px;
   margin: 0 auto;
   padding: 9px;
   border: 1px solid var(--ds-border-subtle);
   border-radius: var(--radius-md-plus);
   background: var(--ds-bg-elevated-opaque);
-  box-shadow: var(--ds-shadow-composer);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--ds-scrim) 15%, transparent);
 }
 
 .stable-workflow-line,
@@ -81,13 +51,13 @@
   border-radius: var(--radius-2xs);
   line-height: var(--leading-compact);
   transition:
-    background-color 0.2s linear,
-    color 0.2s linear;
+    background-color 200ms var(--motion-ease-out),
+    color 200ms var(--motion-ease-out);
 }
 
-.stable-workflow-line svg,
-.stable-workflow-chip svg,
-.stable-workflow-site svg {
+.stable-workflow svg {
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 
@@ -102,7 +72,7 @@
 .stable-workflow-line.is-faint,
 .stable-workflow-line.is-bar {
   color: var(--ds-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
 }
 
 .stable-workflow-line.is-bar {
@@ -113,7 +83,7 @@
 
 .stable-workflow .is-chosen,
 .stable-workflow .stable-workflow-chip {
-  background: color-mix(in oklab, var(--ds-accent) 15%, var(--ds-bg-elevated-opaque));
+  background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-bg-elevated-opaque));
   color: var(--ds-accent);
 }
 
@@ -123,8 +93,8 @@
   border-radius: var(--radius-2xs);
   font-weight: var(--font-weight-medium-plus);
   transition:
-    background-color 0.2s linear,
-    color 0.2s linear;
+    background-color 200ms var(--motion-ease-out),
+    color 200ms var(--motion-ease-out);
 }
 
 .stable-workflow-proof {
@@ -139,7 +109,7 @@
 
 .stable-workflow-pair {
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .stable-workflow-pair .stable-workflow-box {
@@ -147,8 +117,8 @@
   padding: 6px;
   font-size: var(--text-md);
   transition:
-    border-color 0.2s linear,
-    opacity 0.2s linear;
+    border-color 200ms var(--motion-ease-out),
+    opacity 200ms var(--motion-ease-out);
 }
 
 .stable-workflow-pair p {
@@ -156,8 +126,8 @@
   padding: 6px;
   border-radius: var(--radius-xs);
   transition:
-    background-color 0.2s linear,
-    color 0.2s linear;
+    background-color 200ms var(--motion-ease-out),
+    color 200ms var(--motion-ease-out);
 }
 
 .stable-workflow-phone {
@@ -197,13 +167,13 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.stable-workflow-site span {
+.stable-workflow-site span:not(:empty) {
   padding: 7px 14px;
   background: var(--ds-text-primary);
   color: var(--ds-bg-primary);
   transition:
-    outline-color 0.2s linear,
-    background-color 0.2s linear;
+    outline-color 200ms var(--motion-ease-out),
+    background-color 200ms var(--motion-ease-out);
 }
 
 .stable-workflow-site span.is-picked {
@@ -230,23 +200,6 @@
   min-height: 44px;
 }
 
-.stable-workflow-queued {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: 96px;
-  overflow: hidden;
-  padding: 1px 6px;
-  border-radius: var(--radius-full);
-  background: var(--ds-bg-chip);
-  color: var(--ds-text-secondary);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-normal);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ------------------------------------------------------------ context */
-
 /* ----------------------------------------------------------- schedule */
 
 .stable-workflow[data-kind="schedule"] .stable-workflow-box {
@@ -271,12 +224,5 @@
 
   .stable-workflow-box {
     padding: 6px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .stable-workflow,
-  .stable-workflow * {
-    transition: none !important;
   }
 }

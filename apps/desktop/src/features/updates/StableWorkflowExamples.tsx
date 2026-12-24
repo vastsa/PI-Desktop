@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BrandLogo } from "../../components/BrandLogo";
+import { ArrowRight, CalendarClock, History, MousePointer2, Scan } from "lucide-react";
 import {
   IconBot,
   IconBranch,
@@ -16,7 +16,6 @@ import {
   IconMonitor,
   IconSmartphone,
   IconSquare,
-  IconTarget,
 } from "../../components/icons";
 import { ModeIcon } from "../chat/composer/ComposerModeIcon";
 import "../../styles/stable-workflow-examples.css";
@@ -36,7 +35,6 @@ export type StableWorkflowExampleKind =
  */
 const COPY = {
   en: {
-    example: "Example",
     desktop: "Desktop",
     webui: "WebUI",
     dailyReport: "Daily report",
@@ -78,7 +76,6 @@ const COPY = {
     auto: "Auto",
   },
   zh: {
-    example: "示例",
     desktop: "Desktop",
     webui: "WebUI",
     dailyReport: "项目日报",
@@ -162,7 +159,7 @@ function MobileView({ c, engaged, done }: ViewProps) {
         <Line tone="rule">{c.dailyReport}</Line>
         <p>{c.updateReady}</p>
       </Box>
-      <IconChevronRight className="stable-workflow-pair-arrow" aria-hidden />
+      <ArrowRight className="stable-workflow-pair-arrow" aria-hidden />
       <Box className={`stable-workflow-phone${engaged ? " is-lit" : ""}`}>
         <Line>
           <IconSmartphone />
@@ -187,7 +184,7 @@ function FilesView({ c, engaged, done }: ViewProps) {
         <IconFolderOpen />
         {c.sessionArtifacts}
         <Gap />
-        <IconClock />
+        <History />
       </Line>
       {[2, 1].map((turn) => (
         <section className="stable-workflow-turn" key={turn}>
@@ -226,14 +223,14 @@ function PickView({ c, mid, engaged, done }: ViewProps) {
           {c.pickedUrl}
           <Gap />
           <span className="stable-workflow-chip">
-            <IconTarget />
+            <Scan />
           </span>
         </Line>
         <div className="stable-workflow-site">
           <b>{c.studioBrand}</b>
           <Gap />
           <span className={engaged ? "is-picked" : undefined}>{c.viewWork}</span>
-          {mid ? <IconTarget className="stable-workflow-pointer" aria-hidden /> : null}
+          {mid ? <MousePointer2 className="stable-workflow-pointer" aria-hidden /> : null}
         </div>
       </Box>
       <Box>
@@ -241,7 +238,7 @@ function PickView({ c, mid, engaged, done }: ViewProps) {
           {done ? (
             <span className="stable-workflow-chip">
               <IconCode />
-              <Proof>{c.selectionFile}</Proof>
+              11_24_09_32_<Proof>{c.selectionFile}</Proof>
             </span>
           ) : (
             c.composerPlaceholder
@@ -269,7 +266,7 @@ function ModelView({ c, mid, engaged, done }: ViewProps) {
         {c.modelPrefix}A
       </Line>
       <Line on={done}>
-        <IconChevronRight />
+        <ArrowRight />
         {c.nextRequest}
         <Gap />
         {done ? (
@@ -285,7 +282,7 @@ function ModelView({ c, mid, engaged, done }: ViewProps) {
         {mid ? (
           <span
             role="status"
-            className="stable-workflow-queued"
+            className="composer-model-thinking-level"
             title={c.modelSwitchQueuedHint}
           >
             {c.modelSwitchQueued}
@@ -308,7 +305,7 @@ function ContextView({ c, mid, done }: ViewProps) {
         <IconBranch />
         {c.branchName}
         <Gap />
-        <IconClock />
+        <History />
         {c.commits}
       </Line>
       <Line tone="faint">{c.changes}</Line>
@@ -335,7 +332,7 @@ function ScheduleView({ c, mid, done }: ViewProps) {
   return (
     <Box>
       <Line tone="rule">
-        <IconClock />
+        <CalendarClock />
         {c.dailyReport}
         <Gap />
         {c.daily} 09:00
@@ -404,13 +401,6 @@ export function StableWorkflowExamples({
 
   return (
     <div className="stable-workflow" data-kind={kind} data-step={stage}>
-      <div className="stable-workflow-branding">
-        {typeof document !== "undefined" && <BrandLogo size={19} />}
-        {"PI-Desktop "}
-        <span className="stable-workflow-version">0.24.0 – 0.25.2</span>
-        <Gap />
-        {c.example}
-      </div>
       <View c={c} mid={stage === 1} engaged={stage > 0} done={stage === 2} />
     </div>
   );
