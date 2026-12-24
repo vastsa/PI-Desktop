@@ -3188,6 +3188,25 @@ permission-request UI below has isolated fixture automation.
   in host-core covers the fallback backend every unported platform uses.
 - **Status**: NOT RUN — needs one run per platform, including Wayland.
 
+## E2E-TOOLS-bash-stderr-tail
+
+- In an isolated Agent workspace with Node on PATH, run a foreground Bash
+  script that writes 600 lines of 1023 `x` characters plus LF to stderr,
+  then `FINAL_ERROR\n` to stderr, then 600 KiB to stdout starting with
+  `START`. Exit with code 1. Use cmd on Windows for raw native streams.
+- Check the returned fields, excluding the command. Expect exit code 1,
+  `truncated: true`, the stdout prefix and the stderr diagnostic. Both
+  markers must name partial files of at most 512 KiB with those same ends.
+  Repeat with 200 lines and no stdout. The stderr file is now complete.
+  Repeat with 200,001 short lines and with one 600 KiB line ending in the
+  diagnostic followed by blank lines. Both partial copies retain the error.
+- With 4,000 short lines followed by `FINAL_ERROR\n\n`, expect the preview
+  to identify lines 2-4001 of 4002. With one 524,289-byte ASCII line, expect
+  `omitted 1 byte from the start (1 line affected)`.
+- For the handoff, pause after the oversized stderr using a release file.
+  Verify the running job includes the diagnostic, release it to print a
+  short second message to stderr, and verify both messages after exit.
+
 ## E2E-TOOLS-session-background-jobs
 
 - Split follow-up regression: cancel TaskStop during capability discovery (zero stop requests) and after dispatch (one stop request); late RPC failure stays observed.
