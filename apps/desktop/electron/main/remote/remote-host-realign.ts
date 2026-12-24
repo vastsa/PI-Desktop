@@ -53,7 +53,7 @@ export type RemoteHostRealignerOptions = {
   /** The verified SSH bootstrap, injected so tests never spawn `ssh`. */
   bootstrap: (
     request: RemoteHostBootstrapRequest,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; expectedHostId?: string },
   ) => Promise<SshBootstrapOutcome>;
   /** Persist the re-paired record before the caller reconnects with it. */
   upsert: (record: RemoteHostRecord) => Promise<void>;
@@ -156,7 +156,7 @@ export function createRemoteHostRealigner(
       try {
         outcome = await options.bootstrap(
           bootstrapRequestFor(record, ssh, record.sshSecret),
-          { ...(signal ? { signal } : {}) },
+          { ...(signal ? { signal } : {}), expectedHostId: ssh.hostId },
         );
         const sshSecret = outcome.sshSecret ?? record.sshSecret;
         const success: RealignAttempt = { version: options.version, at: now(), succeeded: true };

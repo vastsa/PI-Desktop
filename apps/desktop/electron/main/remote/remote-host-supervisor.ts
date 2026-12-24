@@ -4,10 +4,8 @@ import type { SshTransport } from "./ssh-transport.js";
 
 export type RemoteHostSupervisorOptions = {
   /**
-   * Release the running Host must report. It is the release this desktop
-   * expects — not the version recorded when the host was paired — so a Host
-   * left behind by an upgrade is refused here and handed to realignment
-   * (ADR 0327).
+   * Legacy Hosts must match this Desktop release. Live-pairing Hosts
+   * negotiate compatibility through the authenticated RACP handshake.
    */
   version: string;
   expectedHostId?: string;
@@ -116,7 +114,9 @@ export function parseRemoteHostReady(stdout: string, options: RemoteHostSupervis
   if (options.expectedHostId !== undefined && hostId !== options.expectedHostId) {
     throw failure("Remote Host identity changed", "HOST_AUTH_FAILED");
   }
-  if (version.replace(/^v/, "") !== options.version.replace(/^v/, "")) {
+  // Live-pairing Hosts negotiate protocol and workspace capabilities at initialize.
+  const live = "pairingProtocol" in value && value.pairingProtocol === 1;
+  if (!live && version.replace(/^v/, "") !== options.version.replace(/^v/, "")) {
     throw failure("the running remote Host does not match the release this Desktop expects", "HOST_VERSION_MISMATCH");
   }
   return { hostId, host, port, version };

@@ -14,6 +14,13 @@ const VERSION = "0.15.1-beta.5";
 const ready = { hostId: "durable-host", host: "127.0.0.1", port: 45678, version: VERSION };
 const line = value => `PI_HOST_READY ${JSON.stringify(value)}\n`;
 
+test("live pairing permits another release but never another identity", () => {
+  const current = line({ ...ready, pairingProtocol: 1 });
+  assert.equal(parseRemoteHostReady(current, { version: "0.99.0", expectedHostId: ready.hostId }).port, ready.port);
+  assert.throws(() => parseRemoteHostReady(current, { version: "0.99.0", expectedHostId: "someone-else" }), { errorCode: "HOST_AUTH_FAILED" });
+  assert.throws(() => parseRemoteHostReady(line({ ...ready, pairingProtocol: 2 }), { version: "0.99.0" }), { errorCode: "HOST_VERSION_MISMATCH" });
+});
+
 test("readiness validates loopback, integral port, identity and version without leaking output", () => {
   assert.deepEqual(parseRemoteHostReady(line(ready), { version: `v${VERSION}`, expectedHostId: ready.hostId }), ready);
   for (const invalid of [{ host: "0.0.0.0" }, { port: 0 }, { port: 65536 }, { port: 1.5 }, { port: "42" }, { hostId: " " }, { version: "" }]) {
