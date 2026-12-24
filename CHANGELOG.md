@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reading busy background logs no longer holds up session operations. Output
+  updates reuse existing conversation history and keep the final task result
+  visible if a late progress event arrives (#3155).
+
 - Steering and Send now wait for running tools instead of stopping them.
   Pending calls can be skipped before dispatch, and the conversation shows
   what an accepted follow-up is waiting for (#3153, #3154).
