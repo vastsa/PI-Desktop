@@ -284,6 +284,11 @@ Catalog and custom model entry must support common capability classes:
   `name` or `arguments`. Existing replay records remain compatible: a stored
   record this app wrote without replay ids degrades to "no replay" for that
   message instead of failing the turn, so pre-upgrade history stays usable.
+- A paired search phase (`server_tool_use` / `web_search_tool_result`) is sent
+  only with its partner in the same assistant message. When a stream ended
+  before the result arrived, the provider request omits the unpaired half and
+  logs a warning; stored history is not rewritten. One interrupted search must
+  not make every later request in the session fail.
 - Replay and token estimation share the search-phase interpretation. Valid
   usage covers its prefix once; zero or invalidated usage triggers a complete
   estimate which includes search replay data. Display rounds and streaming
