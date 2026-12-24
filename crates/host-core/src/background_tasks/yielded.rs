@@ -84,12 +84,20 @@ impl BackgroundTask {
         while !text.is_char_boundary(offset) {
             offset += 1;
         }
-        let dropped = if is_stdout {
-            shared.push_stdout(&text[offset..])
-        } else {
-            shared.push_stderr(&text[offset..])
-        };
-        shared.truncated |= truncated || dropped || offset > 0;
+        // The ring evicts whole chunks. A full foreground snapshot in one
+        // chunk would disappear on the first write after the handoff.
+        shared.truncated |= truncated || offset > 0;
+        while offset < text.len() {
+            let end = text.floor_char_boundary(offset + 8192);
+            let chunk = &text[offset..end];
+            let dropped = if is_stdout {
+                shared.push_stdout(chunk)
+            } else {
+                shared.push_stderr(chunk)
+            };
+            shared.truncated |= dropped;
+            offset = end;
+        }
     }
 
     pub(crate) async fn finish_yielded(
