@@ -568,6 +568,7 @@ export class PluginPanelHost {
           this.windows.delete(request.pluginId);
         }
       });
+
       this.windows.set(request.pluginId, win);
       // The page can call the bridge from its first script, so its identity is
       // registered before the document loads and released only when the page is
