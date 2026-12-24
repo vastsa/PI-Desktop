@@ -17,6 +17,7 @@ import { createRetryScenario } from "./e2e/async-scheduling-retry.mjs";
 import { createMixedScenario } from "./e2e/async-scheduling-mixed.mjs";
 import { shellScenario } from "./e2e/async-scheduling-shell.mjs";
 import { createInterruptionScenario } from "./e2e/async-scheduling-interrupt.mjs";
+import { outputPressureScenario } from "./e2e/async-scheduling-output.mjs";
 
 const root = repositoryRoot();
 const keep = process.argv.includes("--keep");
@@ -43,6 +44,7 @@ const breaker = shellScenario(false);
 const resident = shellScenario(true);
 const interruption = createInterruptionScenario();
 const retry = createRetryScenario();
+const pressure = process.argv.includes("--output-pressure") ? outputPressureScenario() : undefined;
 let fixtureError;
 const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
 
@@ -81,6 +83,7 @@ const server = createServer(async (req, res) => {
       delta({}, finish ?? (reply.tool_calls ? "tool_calls" : "stop"));
       res.end("data: [DONE]\n\n");
     };
+    if (pressure?.respond(body.messages, send)) return;
     if ([breaker, resident, interruption, retry, series, mixed].some(scenario => scenario.respond(body.messages, send))) return;
     if (lastUser.includes("Fixture queued follow-up")) {
       assert.ok(body.messages.some(message => message.role === "assistant" &&
@@ -394,7 +397,17 @@ function launch() {
 let child = launch();
 let main;
 let page;
-try {
+async function restart() {
+  main.ws.close();
+  page.ws.close();
+  await terminateChildTree(child);
+  child = launch();
+  main = await connect(ports[1], "node");
+  page = await connect(ports[0], "page");
+  await until(() => page.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`), "restart with the same isolated profile");
+}
+
+async function runDesktop() {
   main = await connect(ports[1], "node");
   page = await connect(ports[0], "page");
   await page.call("Runtime.enable", {});
@@ -453,6 +466,13 @@ try {
   const status = async () => (await invoke("agentGetStatus", sessionId)).data.status;
   const subagentSnapshot = async () => (await invoke("subagentsList", sessionId)).data;
   const sessionDetail = async () => (await invoke("sessionGet", { id: sessionId })).data.session;
+
+  if (pressure) {
+    await pressure.run({ invoke, page, until, workspace, setup, restart });
+    if (fixtureError) throw fixtureError;
+    assert.equal(unexpectedRequests.length, 0);
+    return;
+  }
 
   assert.equal(
     (
@@ -705,13 +725,7 @@ try {
   assert.equal((await completions(seriesId)).length, 1);
   assert.equal(await verifyUsage((await invoke("sessionGet", { id: seriesId })).data.session.messages), tokens);
   await interruption.prepareRestart({ invoke, until, workspace, setup });
-  main.ws.close();
-  page.ws.close();
-  await terminateChildTree(child);
-  child = launch();
-  main = await connect(ports[1], "node");
-  page = await connect(ports[0], "page");
-  await until(() => page.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`), "restart with the same isolated profile");
+  await restart();
   const restored = (await invoke("sessionGet", { id: seriesId })).data.session.messages;
   assert.deepEqual(restored.map(row => [row.id, row.turnId]), seriesRows.map(row => [row.id, row.turnId]));
   await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
@@ -735,6 +749,10 @@ try {
   assert.equal(unexpectedRequests.length, 0, "no unexpected requests during automatic delivery");
   assert.equal(continuationRequests.length, 1, "no late continuation in the Stop all session");
   console.log("PASS one prompt, 40 automatic TaskReport batches (two successes in #9), 41 unique findings in model inputs, history and final summary");
+}
+
+try {
+  await runDesktop();
 } catch (error) {
   const fixtureState = JSON.stringify({
     stopWorkers: [...stopWorkers.keys()],
