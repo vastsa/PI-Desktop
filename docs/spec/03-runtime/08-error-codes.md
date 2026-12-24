@@ -110,7 +110,7 @@ and transient 5xx envelopes retain their existing classifications.
 | `TURN_ABORTED` | no | turn aborted by user/system |
 | `BACKGROUND_STOP_FAILED` | yes | transcript rewrite could not confirm that running subagents and pending background continuations stopped; the rewrite was aborted and may be retried after background work settles |
 | `AGENT_SIDECAR_CRASHED` | no | the Node agent sidecar process died mid-turn; the owning turn settles as aborted with this code instead of an unrelated plan-approval code (issue #1077) |
-| `AGENT_SIDECAR_OOM` | no | the sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; the same turn fails the same way until the input shrinks (issue #1077) |
+| `AGENT_SIDECAR_OOM` | no | the shared sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; every active turn on the process settles as aborted with this code, and the user-facing copy describes shared-runtime exhaustion and an interrupted turn instead of blaming one conversation (issues #1077, #3131) |
 | `MODEL_NOT_CONFIGURED` | no | no usable model selected, or provider rejects the selected model as unknown |
 | `PROVIDER_ERROR` | yes | upstream provider failure; retryable 5xx gateway errors get up to ten same-turn retries, while malformed 400/422 requests, adapter-refused options, HTTP 402, and explicit billing, credit, spend, usage, or disk exhaustion (including `insufficient_quota` and insufficient-credits wording) are terminal |
 | `PROVIDER_UNAUTHORIZED` | no | bad/missing provider credentials |
