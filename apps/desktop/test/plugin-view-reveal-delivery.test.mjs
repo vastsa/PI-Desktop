@@ -11,11 +11,12 @@ const { deliverPluginViewReveal } = await import(
   "../electron/main/plugin-view-reveal-delivery.ts"
 );
 
-test("a sidebar reveal raises the main window before its one delivery", async () => {
+test("a gesture-authorized sidebar reveal raises the main window before its one delivery", async () => {
   const order = [];
   const pending = Promise.withResolvers();
   const delivery = deliverPluginViewReveal({
     placement: "sidebar",
+    userGesture: true,
     revealMainWindow: async () => {
       order.push("reveal:start");
       await pending.promise;
@@ -31,10 +32,11 @@ test("a sidebar reveal raises the main window before its one delivery", async ()
   assert.deepEqual(order, ["reveal:start", "reveal:ready", "send"]);
 });
 
-test("a failed reveal still delivers the sidebar reveal exactly once", async () => {
+test("a failed main-window reveal still delivers the gesture sidebar reveal exactly once", async () => {
   const sends = [];
   const result = await deliverPluginViewReveal({
     placement: "sidebar",
+    userGesture: true,
     revealMainWindow: async () => {
       throw new Error("no main window");
     },
@@ -44,11 +46,31 @@ test("a failed reveal still delivers the sidebar reveal exactly once", async () 
   assert.deepEqual(sends, ["sent"]);
 });
 
-test("a work panel reveal stays focus-neutral and sends once", async () => {
+test("background and gesture-free sidebar reveals still deliver once without raising the window", async () => {
+  for (const userGesture of [undefined, false]) {
+    let reveals = 0;
+    const sends = [];
+    const result = await deliverPluginViewReveal({
+      placement: "sidebar",
+      ...(userGesture === undefined ? {} : { userGesture }),
+      revealMainWindow: async () => {
+        reveals += 1;
+        return true;
+      },
+      send: () => sends.push("sent"),
+    });
+    assert.deepEqual(result, { activated: false });
+    assert.equal(reveals, 0);
+    assert.deepEqual(sends, ["sent"]);
+  }
+});
+
+test("a work panel reveal stays focus-neutral even with a user gesture", async () => {
   let reveals = 0;
   const sends = [];
   const result = await deliverPluginViewReveal({
     placement: "workPanel",
+    userGesture: true,
     revealMainWindow: async () => {
       reveals += 1;
       return true;

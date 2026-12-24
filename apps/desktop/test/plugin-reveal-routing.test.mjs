@@ -45,7 +45,7 @@ const runHandler = (event, views) => {
   const calls = [];
   const state = {
     pluginViews: views,
-    openPluginPage: (ref) => calls.push(["openPluginPage", ref]),
+    openPluginPage: (...args) => calls.push(["openPluginPage", ...args]),
     openWorkPanelTabForSession: (...args) => calls.push(["openWorkPanelTabForSession", ...args]),
   };
   const handler = new Function(
@@ -85,6 +85,14 @@ test("a revealed sidebar view opens through the sidebar page route", () => {
     [BOARD, NOTES],
   );
   assert.deepEqual(calls, [["openPluginPage", "acme.tools/board"]]);
+});
+
+test("a sidebar reveal forwards its subject location to the sidebar page route", () => {
+  const calls = runHandler(
+    { pluginId: "acme.tools", viewId: "board", placement: "sidebar", location: "docs/spec.md" },
+    [BOARD, NOTES],
+  );
+  assert.deepEqual(calls, [["openPluginPage", "acme.tools/board", { location: "docs/spec.md" }]]);
 });
 
 test("a sidebar reveal for a view the sidebar does not offer is ignored", () => {
