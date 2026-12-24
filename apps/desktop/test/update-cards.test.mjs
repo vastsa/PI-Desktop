@@ -156,7 +156,7 @@ test("the launch decision picks the newest release nobody has seen", () => {
   );
 
   const first = content.nextUpdateCardRelease(registry, [], "en");
-  assert.equal(first.id, registry[0].id, "the first launch shows the newest release");
+  assert.equal(first.id, registry.find((entry) => !entry.upcoming).id, "the first launch shows the newest release");
   assert.equal(
     content.nextUpdateCardRelease(registry, registry.map((release) => release.id), "en"),
     null,
@@ -170,7 +170,6 @@ test("the launch decision picks the newest release nobody has seen", () => {
 });
 
 test("the upcoming flag comes from the registry, not from the content", () => {
-  const registry = content.RELEASE_UPDATE_CARDS;
   assert.equal(content.resolveUpdateCards(newest, "en").upcoming, newest.upcoming === true);
   assert.equal(
     content.resolveUpdateCards({ id: newest.id }, "en").upcoming,
@@ -209,7 +208,7 @@ test("a replay request is one id and one clear settles it", () => {
 
 test("beta 5 follows beta 3 and replays the same five destinations in both languages", () => {
   for (const language of ["en", "zh-CN"]) {
-    const release = content.nextUpdateCardRelease(content.RELEASE_UPDATE_CARDS, ["0.25.0-beta.3"], language);
+    const release = content.nextUpdateCardRelease(content.RELEASE_UPDATE_CARDS, ["0.25.2", "0.25.0-beta.3"], language);
     assert.equal(release?.id, "0.25.0-beta.5");
     const replay = content.updateCardRequestTarget(release.id, language);
     assert.deepEqual(replay.copy.cards.map(({ id, action, credit }) => [id, action.target.tab ?? action.target.url, credit.label]), [
@@ -219,6 +218,24 @@ test("beta 5 follows beta 3 and replays the same five destinations in both langu
       ["preview", "about", "PR #2855"],
       ["cookies", "system", "PR #2155"],
     ]);
+  }
+});
+
+test("About previews one bilingual stack without consuming the stable launch", () => {
+  const preview = content.stableRelease("0.25.2-beta.4");
+  const stable = content.stableRelease("0.25.2");
+  assert.equal(content.stableRelease("0.25.3-beta.1").upcoming, false);
+  for (const language of ["zh-CN", "en"]) {
+    const [entry] = content.updateCardReleaseList([preview], language);
+    assert.equal(entry.upcoming, true);
+    assert.equal(content.nextUpdateCardRelease([preview], [], language), null);
+    const replay = content.updateCardRequestTarget(entry.id, language);
+    assert.equal(replay.upcoming, newest.upcoming);
+    assert.deepEqual(replay.copy.cards.map((card) => card.id), [
+      "tasks", "experts", "ptc", "model", "usage", "context", "compression", "files", "pick", "mobile", "schedule",
+    ]);
+    assert.equal(content.nextUpdateCardRelease([stable], [], language).id, entry.id);
+    assert.equal(content.nextUpdateCardRelease([stable], [entry.id], language), null);
   }
 });
 
@@ -339,11 +356,10 @@ test("no locale exposes retired presentation or scheduling controls", async () =
 });
 
 test("the shell mounts the cards and the announcement dialog is gone", async () => {
-  const [shell, overlay, host, stackSource] = await Promise.all([
+  const [shell, overlay, host] = await Promise.all([
     read("../src/features/app/AppShell.tsx"),
     read("../src/features/startup/AppOverlayHost.tsx"),
     read("../src/features/updates/UpdateCardsHost.tsx"),
-    read("../src/features/updates/UpdateCardsStack.tsx"),
   ]);
   assert.match(shell, /<UpdateCardsHost active=\{!showSplash\} \/>/);
   assert.doesNotMatch(overlay, /[Aa]nnouncement/, "the modal announcement surface is replaced");
