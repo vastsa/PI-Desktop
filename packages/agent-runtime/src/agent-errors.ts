@@ -10,6 +10,12 @@
 
 import { isContextOverflow, type AssistantMessage } from "@earendil-works/pi-ai";
 import { ErrorCodes, isCertificateVerificationError } from "@pi-desktop/shared";
+import {
+  isDeterministicJsRuntimeError,
+  jsRuntimeErrorName,
+  TYPE_ERR_PREFIX,
+  UNSUPPORTED_ADAPTER_OPTION_PATTERN,
+} from "./client-request-errors.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
 import { LocalContextLimitError } from "./model-request-context.js";
 
@@ -27,7 +33,9 @@ export type ClassifiedAgentError = {
 const MAX_ERROR_MESSAGE_CHARS = 600;
 
 const NETWORK_PATTERN =
-  /ECONNREFUSED|ECONNRESET|ECONNABORTED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|UND_ERR|fetch failed|socket hang up|network error|connection error|connection refused|connection abort|dns/i;
+  /E(?:CONN(?:REFUSED|RESET|ABORTED)|(?:NET|HOST)UNREACH|NOTFOUND|AI_AGAIN|TIMEDOUT|PIPE)|UND_ERR|fetch failed|failed to fetch|network(?:\s?error| request failed)|error sending request for url\b|other side closed|reset by peer|socket (?:hang up|closed|reset|unavailable|disconnected|error|connection\b)|connection (?:was )?(?:closed|lost|reset|error|refused|abort)|dns/i;
+
+const WEBKIT_FETCH_FAILURE_PATTERN = /^(?:TypeError:\s*)?load failed(?:\s*:.*)?$/i;
 
 const CONTEXT_PATTERN =
   /context[ _-]?length|maximum context|context window|too many tokens|prompt is too long|input token count|exceeds the (?:maximum|model)|token limit/i;
@@ -66,7 +74,7 @@ const RATE_LIMIT_PATTERN =
  * the body omits these phrases.
  */
 const EXHAUSTED_QUOTA_CODE_PATTERN =
-  /\b(?:insufficient_quota|credit_balance_exhausted|organization_spend_limit_exceeded|project_spend_limit_exceeded|organization_usage_limit_exceeded|FreeUsageLimitError|Arrearage|AccountOverdueError)\b/i;
+  /\b(?:insufficient_quota|credit_balance_exhausted|(?:organization_(?:spend|usage)|project_spend)_limit_exceeded|(?:FreeUsageLimit|AccountOverdue)Error|Arrearage)\b/i;
 
 /**
  * Zhipu/Z.ai (open.bigmodel.cn) error code 1308: the plan usage limit is
@@ -77,7 +85,7 @@ const EXHAUSTED_QUOTA_CODE_PATTERN =
 const ZHIPU_USAGE_LIMIT_PATTERN = /"code"\s*:\s*"?1308(?![0-9])/;
 
 const EXHAUSTED_QUOTA_MESSAGE_PATTERN =
-  /\b(?:billing|spending|credit|disk)\s+quotas?\b|\b(?:organization|project)\s+spend\s+limit\s+(?:reached|exceeded)\b|\bquota\b.{0,100}\b(?:plan|billing)\b|\binsufficient\s+(?:credits|balance)\b|\bbalance\s+is\s+insufficient\b|\brequires\s+more\s+credits\b|\bpayment\s+required\b|\bcredit\s+balance\s+is\s+too\s+low\b|\bArrearage\b|\baccess\s+denied\b.{0,80}\baccount\s+is\s+in\s+good\s+standing\b|\boverdue\s+balance\b|\baccount\s+has\s+an\s+overdue\b/i;
+  /\b(?:(?:billing|spending|credit|disk)\s+quotas?|(?:organization|project)\s+spend\s+limit\s+(?:reached|exceeded)|quota\b.{0,100}\b(?:plan|billing)|insufficient\s+(?:credits|balance)|balance\s+is\s+insufficient|requires\s+more\s+credits|payment\s+required|credit\s+balance\s+is\s+too\s+low|Arrearage|access\s+denied\b.{0,80}\baccount\s+is\s+in\s+good\s+standing|overdue\s+balance|account\s+has\s+an\s+overdue)\b/i;
 
 /**
  * Whether a provider message reports a context overflow.
@@ -103,7 +111,7 @@ function isContextOverflowMessage(message: string): boolean {
 }
 
 const STREAM_TERMINATION_PATTERN =
-  /\bterminated\b|stream ended without finish_reason|premature(?:ly)?\s+(?:closed|ended)|(?:stream|response).*(?:closed|interrupted)|\bstream aborted\b|aborted the stream/i;
+  /\bterminated\b|stream ended without finish_reason|premature(?:ly)?\s+(?:close[ds]?|ended)|(?:stream|response).*(?:closed|interrupted)|\bstream aborted\b|aborted the stream/i;
 
 /**
  * User-Stop wording the runtime and AbortError actually emit (`Request
@@ -115,55 +123,39 @@ const STREAM_TERMINATION_PATTERN =
 const TURN_ABORTED_MESSAGE_PATTERN =
   /\b(?:request aborted|the operation was aborted|turn aborted)\b/i;
 
-/** An adapter refusing a request option, e.g. "Custom fetch is not supported
- * by the Google Generative AI adapter" (issue #1072). */
-const UNSUPPORTED_ADAPTER_OPTION_PATTERN = /is not supported by the .{0,60}adapter/i;
-
 function redactSensitiveErrorText(message: string): string {
   return message
     .replace(
-      /(["']?authorization["']?\s*[:=]\s*["']?\s*bearer\s+)[^\s,"'}]+/gi,
-      "$1[REDACTED]",
-    )
-    .replace(
-      /(["']?(?:api[_-]?key|access[_-]?token|password)["']?\s*[:=]\s*["']?)[^"',}\s]+/gi,
+      /(["']?(?:authorization["']?\s*[:=]\s*["']?\s*bearer\s+|(?:api[_-]?key|access[_-]?token|password)["']?\s*[:=]\s*["']?))[^"',}\s]+/gi,
       "$1[REDACTED]",
     )
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
 }
 
-/**
- * Probe the HTTP status across SDK error shapes: `status`/`statusCode`
- * fields (walking the `cause` chain), then a leading "<status>:", an
- * OpenAI SDK "Error code: NNN" prefix, a "(status)" / "status code NNN"
- * marker, or a DashScope "Code: <status>" envelope in the message. Gemini's
- * `@google/genai` ApiError.message is the JSON body with no prefix, so the
- * last probe reads a 400-599 `code` from that object. A bare `code: NNN`
- * business field is not an HTTP status.
- */
-function extractStatus(err: unknown, message: string): number | undefined {
+const STATUS_PATTERNS = [
+  /^\s*[a-z][a-z0-9_.-]*:\s*<(\d{3})>/i,
+  /^\s*(\d{3})\b/,
+  // OpenAI Node/Python SDK: "Error code: 402 - …" (anchored, word-bounded).
+  /^\s*error\s+code\s*:\s*(\d{3})\b/i,
+  /\((\d{3})\)/,
+  /status(?: code)?[ :]+(\d{3})\b/i,
+];
+
+function extractStatus(err: unknown, message: string, skipLooseMessageProbes = false): number | undefined {
   let current: any = err;
   for (let depth = 0; depth < 4 && current; depth += 1) {
     if (typeof current.statusCode === "number") return current.statusCode;
     if (typeof current.status === "number") return current.status;
+    // A local JS runtime error wrapping an upstream error must not inherit `.cause.status`.
+    if (jsRuntimeErrorName(current) !== undefined) break;
     current = current.cause;
   }
-  const patterns = [
-    /^\s*[A-Za-z][A-Za-z0-9_.-]*:\s*<(\d{3})>/,
-    /^\s*(\d{3})\s*:/,
-    /^\s*(\d{3})\b/,
-    // OpenAI Node/Python SDK: "Error code: 402 - …". Anchored so a later
-    // "(NNN)" or a business `code` field cannot replace the prefix. The
-    // word boundary keeps a longer code such as 30001 from matching.
-    /^\s*error\s+code\s*:\s*(\d{3})\b/i,
-    /\((\d{3})\)/,
-    /status(?: code)?[ :]+(\d{3})\b/i,
-  ];
-  for (const pattern of patterns) {
-    const match = message.match(pattern);
+  const limit = skipLooseMessageProbes ? 3 : STATUS_PATTERNS.length;
+  for (let i = 0; i < limit; i += 1) {
+    const match = message.match(STATUS_PATTERNS[i]);
     if (match) {
       const status = Number(match[1]);
-      if (status >= 400 && status < 600) return status;
+      if (isHttpErrorStatus(status)) return status;
     }
   }
   return httpStatusFromJsonErrorBody(message);
@@ -171,24 +163,13 @@ function extractStatus(err: unknown, message: string): number | undefined {
 
 /** Integer HTTP error status. Numeric strings and out-of-range codes are not. */
 function isHttpErrorStatus(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 400 &&
-    value <= 599
-  );
+  return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599;
 }
 
-/** Google RPC status enums are UPPER_SNAKE, e.g. INVALID_ARGUMENT. */
-function isGoogleRpcStatus(value: unknown): boolean {
-  return typeof value === "string" && /^[A-Z][A-Z0-9_]*$/.test(value);
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * Read an HTTP status from a JSON error body when the message itself is that
- * body. A 400-599 numeric `code` counts only when it sits on an `error`
- * object, or beside a Google RPC `status`. A bare `"code": 123` is not one.
- */
+/** Read an HTTP status from a JSON error body when `error.code` or RPC `status` matches. */
 function httpStatusFromJsonErrorBody(message: string): number | undefined {
   const trimmed = message.trim();
   if (!trimmed.startsWith("{")) return undefined;
@@ -198,48 +179,40 @@ function httpStatusFromJsonErrorBody(message: string): number | undefined {
   } catch {
     return undefined;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const record = parsed as Record<string, unknown>;
-  const nested = record.error;
-  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-    const error = nested as Record<string, unknown>;
-    if (isHttpErrorStatus(error.code)) return error.code;
-  }
-  if (isHttpErrorStatus(record.code) && isGoogleRpcStatus(record.status)) {
-    return record.code;
+  if (!isRecord(parsed)) return undefined;
+  if (isRecord(parsed.error) && isHttpErrorStatus(parsed.error.code)) return parsed.error.code;
+  if (isHttpErrorStatus(parsed.code) && typeof parsed.status === "string" && /^[A-Z][A-Z0-9_]*$/.test(parsed.status)) {
+    return parsed.code;
   }
   return undefined;
 }
 
+const isNetworkText = (text: string): boolean =>
+  NETWORK_PATTERN.test(text) || WEBKIT_FETCH_FAILURE_PATTERN.test(text.trim());
+
 function hasNetworkCause(err: unknown, message: string): boolean {
-  if (NETWORK_PATTERN.test(message)) return true;
+  if (isNetworkText(message)) return true;
   let current: any = err;
   for (let depth = 0; depth < 4 && current; depth += 1) {
     const code = typeof current.code === "string" ? current.code : "";
     const msg = current instanceof Error ? current.message : "";
-    if (NETWORK_PATTERN.test(code) || NETWORK_PATTERN.test(msg)) return true;
+    if (NETWORK_PATTERN.test(code) || isNetworkText(msg)) return true;
     current = current.cause;
   }
   return false;
 }
 
+const isSafeNetworkCode = (value: unknown): value is string =>
+  typeof value === "string" && SAFE_NETWORK_CODE_PATTERN.test(value);
+
 function extractErrorCode(err: unknown): string | number | undefined {
   let current: any = err;
   for (let depth = 0; depth < 4 && current; depth += 1) {
-    if (typeof current.errorCode === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(current.errorCode)) {
-      return current.errorCode;
-    }
+    if (isSafeNetworkCode(current.errorCode)) return current.errorCode;
     if (typeof current.code === "number") {
       return Number.isSafeInteger(current.code) ? current.code : undefined;
     }
-    if (
-      typeof current.code === "string" &&
-      /^[A-Za-z0-9_.:-]{1,64}$/.test(current.code)
-    ) {
-      return current.code;
-    }
+    if (isSafeNetworkCode(current.code)) return current.code;
     current = current.cause;
   }
   return undefined;
@@ -273,45 +246,22 @@ export type NetworkFailure = {
 };
 
 /** errno-ish shapes only, so provider/proxy free text can never pass through. */
-const SAFE_NETWORK_CODE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
+const SAFE_NETWORK_CODE_PATTERN = /^[a-z0-9_.:-]{1,64}$/i;
 const SAFE_NETWORK_SYSCALL_PATTERN = /^[a-z][a-z_]{0,31}$/;
-/**
- * A hostname, not a URL: only letters, digits, dots and inner hyphens may
- * appear, so `user:pass@host`, `host:8080`, `https://host/path?k=v`, IPv6
- * literals and any path/query text can never match.
- */
 const SAFE_HOSTNAME_PATTERN =
-  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
-/**
- * A hostname read out of the *message* is untrusted text, so it additionally
- * has to be dotted: a bare API-key-shaped token, or the `user` left over when
- * `getaddrinfo ENOTFOUND user:pass@host` is truncated at the colon, is not a
- * hostname and must not be reported as one.
- */
-const SAFE_MESSAGE_HOSTNAME_PATTERN =
-  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 
 const NETWORK_CATEGORY_PATTERNS: ReadonlyArray<
   readonly [RegExp, NetworkFailureCategory]
 > = [
-  // Anchored on the code, not on any occurrence of "proxy" inside it, so a
-  // provider body word cannot be read as a proxy layer.
+  // Anchored on the code so provider body words cannot read as a proxy layer.
   [/(?:^|_)PROXY(?:_|$)|^EPROXY/i, "proxy"],
   [/^(?:ENOTFOUND|EAI_(?:AGAIN|FAIL|NODATA|NONAME))$|^ERR_DNS_/i, "dns"],
-  [
-    /(?:^|_)(?:CERT|TLS|SSL)(?:_|$)|^EPROTO$|^UNABLE_TO_|^HPE_|^CERT_|^DEPTH_ZERO_SELF_SIGNED_CERT$|^SELF_SIGNED_CERT_IN_CHAIN$/i,
-    "tls",
-  ],
-  [/^(?:ETIMEDOUT|ESOCKETTIMEDOUT|ETIME)$|TIMEOUT$/i, "timeout"],
+  [/(?:^|_)(?:CERT|TLS|SSL)(?:_|$)|^EPROTO$|^UNABLE_TO_|^HPE_/i, "tls"],
+  [/^E(?:(?:SOCKET)?TIMEDOUT|TIME)$|TIMEOUT$/i, "timeout"],
   [/^ECONNREFUSED$/i, "refused"],
-  [
-    /^(?:ENETUNREACH|EHOSTUNREACH|ENETDOWN|EHOSTDOWN|EADDRNOTAVAIL|ENONET)$/i,
-    "unreachable",
-  ],
-  [
-    /^(?:ECONNRESET|ECONNABORTED|EPIPE|ERR_STREAM_PREMATURE_CLOSE|UND_ERR_SOCKET|UND_ERR_CLOSED)$/i,
-    "reset",
-  ],
+  [/^E(?:(?:NET|HOST)(?:UNREACH|DOWN)|ADDRNOTAVAIL|NONET)$/i, "unreachable"],
+  [/^(?:E(?:CONN(?:RESET|ABORTED)|PIPE)|ERR_STREAM_PREMATURE_CLOSE|UND_ERR_(?:SOCKET|CLOSED))$/i, "reset"],
 ];
 
 function networkCategoryForCode(
@@ -334,11 +284,8 @@ function pickNetworkCode(codes: readonly string[]): {
 } {
   const certificate = codes.find(isCertificateVerificationError);
   if (certificate) return { code: certificate, category: "tls" };
-  for (const candidate of codes) {
-    if (networkCategoryForCode(candidate) === "proxy") {
-      return { code: candidate, category: "proxy" };
-    }
-  }
+  const proxy = codes.find((candidate) => networkCategoryForCode(candidate) === "proxy");
+  if (proxy) return { code: proxy, category: "proxy" };
   for (const candidate of codes) {
     const category = networkCategoryForCode(candidate);
     if (category !== undefined) return { code: candidate, category };
@@ -371,14 +318,8 @@ function networkCategoryFromText(text: string): NetworkFailureCategory {
   }
   if (/timed?\s?out|timeout/i.test(text)) return "timeout";
   if (/ECONNREFUSED|connection refused/i.test(text)) return "refused";
-  if (/ENETUNREACH|EHOSTUNREACH|no route to host|unreachable/i.test(text)) {
-    return "unreachable";
-  }
-  if (
-    /ECONNRESET|ECONNABORTED|EPIPE|socket hang up|premature close|reset by peer|connection (?:was )?(?:closed|lost|reset|abort)/i.test(
-      text,
-    )
-  ) {
+  if (/E(?:NET|HOST)UNREACH|no route to host|unreachable/i.test(text)) return "unreachable";
+  if (/E(?:CONN(?:RESET|ABORTED)|PIPE)|socket hang up|premature close|reset by peer|connection (?:was )?(?:closed|lost|reset|abort)/i.test(text)) {
     return "reset";
   }
   return "unknown";
@@ -415,10 +356,7 @@ export function describeNetworkFailure(
     if (!node || typeof node !== "object" || seen.has(node)) return;
     seen.add(node);
     const record = node as Record<string, unknown>;
-    if (
-      typeof record.code === "string" &&
-      SAFE_NETWORK_CODE_PATTERN.test(record.code)
-    ) {
+    if (isSafeNetworkCode(record.code)) {
       codes.push(record.code);
     }
     if (
@@ -457,9 +395,11 @@ export function describeNetworkFailure(
   }
   if (hostname === undefined) {
     const dnsHost = message.match(
-      /(?:ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_FAIL)\s+([A-Za-z0-9][A-Za-z0-9.-]{0,252})/,
+      /(?:ENOTFOUND|EAI_(?:AGAIN|NONAME|FAIL))\s+([A-Za-z0-9][A-Za-z0-9.-]{0,252})/,
     );
-    if (dnsHost && SAFE_MESSAGE_HOSTNAME_PATTERN.test(dnsHost[1])) {
+    // Message text is untrusted, so require a dotted hostname to avoid bare
+    // tokens or `user` truncated from `user:pass@host`.
+    if (dnsHost && dnsHost[1].includes(".") && SAFE_HOSTNAME_PATTERN.test(dnsHost[1])) {
       hostname = dnsHost[1];
     }
   }
@@ -508,7 +448,7 @@ export function networkFailureDiagnostics(
  * below treats them as an auth failure.
  */
 const API_KEY_REJECTION_PATTERN =
-  /invalid[ _]api[ _]key|invalid[ _]x-api-key|incorrect[ _]api[ _]key|api[ _]key[ _]expired|api key not valid|API_KEY_INVALID/i;
+  /(?:invalid|incorrect)[ _]api[ _]key|invalid[ _]x-api-key|api[ _]key[ _]expired|api key not valid|API_KEY_INVALID/i;
 
 /**
  * Credential rejection worded without an HTTP status.
@@ -522,21 +462,19 @@ const API_KEY_REJECTION_PATTERN =
  * transport, so it never counts.
  */
 const STATUSLESS_CREDENTIAL_PATTERN =
-  /unauthorized|permission denied/i;
+  /unauthorized|permission denied|\bno (?:api key|credentials)(?: provided)? for provider\b/i;
 
 const AUTHENTICATION_WITH_CREDENTIAL_PATTERN =
   /(?:api[-_ ]?key|credentials|bearer).{0,48}\bauthentication\b|\bauthentication\b.{0,48}(?:api[-_ ]?key|credentials|bearer)/i;
 
-const AUTHENTICATION_FAILURE_PATTERN =
-  /\bauthentication[_ ](?:failed|failure|error)\b/i;
-
 function isStatuslessCredentialFailure(message: string): boolean {
-  if (API_KEY_REJECTION_PATTERN.test(message)) return true;
-  if (STATUSLESS_CREDENTIAL_PATTERN.test(message)) return true;
-  if (isTlsTransportText(message)) return false;
+  if (API_KEY_REJECTION_PATTERN.test(message) || STATUSLESS_CREDENTIAL_PATTERN.test(message)) {
+    return true;
+  }
   return (
-    AUTHENTICATION_WITH_CREDENTIAL_PATTERN.test(message) ||
-    AUTHENTICATION_FAILURE_PATTERN.test(message)
+    !isTlsTransportText(message) &&
+    (AUTHENTICATION_WITH_CREDENTIAL_PATTERN.test(message) ||
+      /\bauthentication[_ ](?:failed|failure|error)\b/i.test(message))
   );
 }
 
@@ -568,23 +506,36 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
     };
     return Object.defineProperty(classified, "cause", { value: err });
   }
+  const envelopeCause =
+    envelope?.role === "assistant" ? envelope.cause : undefined;
+  const causeMsg =
+    envelopeCause instanceof Error && envelopeCause.message.trim()
+      ? envelopeCause.message
+      : "";
+  const envMsg =
+    typeof envelope?.errorMessage === "string"
+      ? envelope.errorMessage
+      : undefined;
   const rawMessage =
     typeof err === "string"
       ? err
       : err instanceof Error
         ? err.message
-        : typeof envelope?.errorMessage === "string"
-          ? envelope.errorMessage
-          : envelope?.role === "assistant"
-            ? "provider stream failed"
-            : String(err);
+        : envMsg?.trim()
+          ? envMsg
+          : causeMsg || (envMsg ?? (envelope?.role === "assistant" ? "provider stream failed" : String(err)));
   const safeMessage = local && explicitlyAborted
     ? "Request aborted" : redactSensitiveErrorText(rawMessage);
   const message =
     safeMessage.length > MAX_ERROR_MESSAGE_CHARS
       ? `${safeMessage.slice(0, MAX_ERROR_MESSAGE_CHARS)}…`
       : safeMessage;
-  const status = extractStatus(err, rawMessage);
+  const runtimeErrorSource = envelopeCause !== undefined ? envelopeCause : err;
+  const deterministicJsRuntime = isDeterministicJsRuntimeError(
+    runtimeErrorSource,
+    rawMessage,
+  );
+  const status = extractStatus(err, rawMessage, deterministicJsRuntime);
   const providerCode = extractErrorCode(err);
   const details: Record<string, unknown> = {
     ...(status !== undefined ? { providerStatus: status } : {}),
@@ -638,6 +589,12 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   if (err instanceof LocalContextLimitError) {
     return result("CONTEXT_TOO_LARGE", false, { origin: "local" });
   }
+  // Deterministic JS runtime errors (incl. SDK "Connection error.: <msg>"
+  // wrappers and non-TypeError instances) must not be shadowed by transport,
+  // timeout, rate-limit, or stream keyword checks when no HTTP status exists.
+  if (status === undefined && deterministicJsRuntime) {
+    return result("PROVIDER_ERROR", false);
+  }
   // Network failures never carry an HTTP status; probe before status logic so
   // "fetch failed" causes don't fall through to the generic bucket. The cause
   // chain is summarized as a coarse category plus the transport errno, so the
@@ -666,7 +623,7 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   }
   if (
     providerCode === ErrorCodes.HOST_UNAVAILABLE ||
-    /host RPC unavailable|host-core is unavailable|host RPC timeout/i.test(rawMessage)
+    /host RPC (?:unavailable|timeout)|host-core is unavailable/i.test(rawMessage)
   ) {
     return result(ErrorCodes.HOST_UNAVAILABLE, true, { origin: "host" });
   }
@@ -746,7 +703,17 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   if (/timeout|timed out/i.test(rawMessage)) {
     return result("TIMEOUT", true);
   }
-  if (STREAM_TERMINATION_PATTERN.test(rawMessage) || /stream/i.test(rawMessage)) {
+  if (STREAM_TERMINATION_PATTERN.test(rawMessage)) {
+    return result("STREAM_FAILED", true);
+  }
+  // Remaining TypeErrors (after transport, status, rate-limit, timeout, and
+  // explicit stream-termination checks, but before the broad `/stream/i`
+  // fallback) fail deterministically. `SyntaxError` stays retryable for
+  // truncated/HTML 5xx JSON parse failures.
+  if (jsRuntimeErrorName(runtimeErrorSource) || TYPE_ERR_PREFIX.test(rawMessage)) {
+    return result("PROVIDER_ERROR", false);
+  }
+  if (/stream/i.test(rawMessage)) {
     return result("STREAM_FAILED", true);
   }
   return result("PROVIDER_ERROR", true);
