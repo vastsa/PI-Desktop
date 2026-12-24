@@ -2,13 +2,21 @@
 
 ## Unreleased
 
+- Long tasks no longer stop after eight automatic follow-ups. Subagent reports
+  distinguish partial work from failure diagnostics. After three identical
+  failures on one delegation chain, Desktop asks before retrying it (#3074).
+- Long tasks no longer get stuck compacting. Each context checkpoint is now
+  rewritten as a short handoff instead of growing from the previous one, so
+  compaction stays fast and comes no more often than the work needs. A summary
+  cut off at the output limit is asked for once more instead of being saved,
+  and a checkpoint is only kept when it actually makes the context smaller.
+  When the context refills right after every compaction, or compaction keeps
+  failing, automatic compaction pauses with a message; run `/compact` to retry
+  (#3099).
 - Automatic background Bash and subagent continuations now reach the model as
   framed untrusted tool data on Anthropic Messages providers with thinking
   enabled, instead of a fabricated unsigned tool call that strict endpoints
   rejected and that kept poisoning later turns (#3102).
-- Long-running chats now keep pending background results when automatic
-  continuation reaches its limit. Continue from the composer without sending
-  a new message, or change the limit under Settings → Behavior (#3074).
 - LAN WebUI conversations now show a session context card from the right side
   of the bar: the branch, the files the session changed and the todo
   checklist. It fits phones as a full-width drop-down and tablets and desktop

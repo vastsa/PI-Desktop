@@ -766,6 +766,7 @@ export const fr = {
     "subagentCreating": "Démarrage du sous-agent…",
     "subagentStatus": {
       "running": "En cours d'exécution",
+      "unconfirmed": "Résultat non confirmé",
       "completed": "Terminé",
       "timed_out": "Délai dépassé",
       "aborted": "Arrêté",
@@ -773,6 +774,14 @@ export const fr = {
       "failed": "Échec",
       "denied": "Refusé"
     },
+    "subagentIssue": {
+      "outcome_unconfirmed": "La connexion à l’environnement d’exécution a été perdue. Le résultat n’a pas pu être confirmé. Vérifiez les modifications effectuées. La tâche n’a pas été relancée automatiquement.",
+      "delivery_unconfirmed": "Le rapport a été enregistré, mais sa réception par l’agent principal n’a pas pu être confirmée.",
+      "report_missing": "Le texte du rapport n’a pas pu être récupéré.",
+      "delivery_rejected": "La transmission du rapport à l’agent principal a été refusée."
+    },
+    "subagentPartialOutput": "Sortie partielle",
+    "subagentDiagnostic": "Diagnostic",
     "processingFor": "Traitement · {{time}}",
     "processedFor": "Traité pendant {{time}}",
     "thinkingFor": "Réflexion · {{time}}",
@@ -955,8 +964,6 @@ export const fr = {
     toastSubagentFinishedOne: "Sous-agent {{name}} terminé",
     toastSubagentFinishedMany: "{{count}} sous-agents terminés",
     toastCircuitBreakerTripped: "La reprise automatique en arrière-plan a été mise en pause après des exécutions répétées. Envoyez un message pour reprendre.",
-    continuationPaused: "Reprise en arrière-plan suspendue. Des résultats sont en attente.",
-    continueBackground: "Reprendre le travail en arrière-plan",
     runningCount: "{{count}} en cours",
     expand: "Développer {{label}}",
     collapse: "Réduire {{label}}",
@@ -1978,8 +1985,6 @@ sklm: {
     foregroundCacheWarmingDesc: "Maintient le cache de la conversation sélectionnée après un tour. Lorsque l’agent principal attend des sous-agents, le cache reste actif même si vous changez de page. Les requêtes consomment le quota du fournisseur.",
     backgroundJobContinuation: "Reprendre après les tâches en arrière-plan",
     backgroundJobContinuationDesc: "Autoriser la reprise d’une conversation locale après les tests ou compilations demandés, avec les permissions actuelles. Désactivé par défaut. La désactivation annule les reprises en attente, sans arrêter les processus.",
-    backgroundContinuationLimit: "Limite de reprise automatique",
-    backgroundContinuationLimitDesc: "Nombre maximal de tours consécutifs déclenchés par des résultats en arrière-plan. Au-delà, les résultats attendent votre reprise.",
     "infiniteProviderRetry": "Réessayer jusqu’à réussite",
     "infiniteProviderRetryDesc": "Réessaie les erreurs réseau et temporaires jusqu’à la réussite. Vous pouvez toujours arrêter le tour ; la consommation d’API peut continuer.",
     "sessionContextDefaultOpen": "Ouvrir la carte de contexte par défaut",

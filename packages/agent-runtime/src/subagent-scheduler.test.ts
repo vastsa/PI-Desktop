@@ -104,6 +104,40 @@ function findTool(runtime: DesktopAgentRuntime, name: string): AgentTool {
 }
 
 describe("SubagentScheduler", () => {
+  it("emits native lifecycle exactly once, never for leases, replay, or ACK", async () => {
+    vi.useFakeTimers();
+    const onLifecycle = vi.fn();
+    const scheduler = new SubagentScheduler({ onLifecycle }, { deliveryLeaseMs: 50 });
+    const { record } = makeDelegation();
+    scheduler.sessionDelegations("s").set(record.delegationId, record);
+    scheduler.recordStarted("s", record);
+    scheduler.recordStarted("s", record);
+    record.status = "failed";
+    record.result = { status: "failed", report: "", error: { code: "PROVIDER_RATE_LIMITED", message: "private data" } };
+    scheduler.recordSettled("s", record);
+    scheduler.recordSettled("s", record);
+    const [first] = scheduler.claimDeliveries("s");
+    expect(first).toMatchObject({ reportKind: "diagnostic", error: { code: "PROVIDER_RATE_LIMITED" } });
+    expect(onLifecycle.mock.calls.map(([event]) => event)).toMatchObject([
+      { phase: "started", sessionId: "s", summary: { status: "running" } },
+      { phase: "settled", sessionId: "s", summary: { status: "failed", errorCode: first.error?.code }, delivery: first },
+    ]);
+    expect(JSON.stringify(onLifecycle.mock.calls)).not.toContain("private data");
+    const requeue = (item: unknown) => dispatchSubagentSchedulerRpc("agent.requeueSubagentDeliveries", { sessionId: "s", deliveries: [item] }, scheduler);
+    await requeue({ ...first, reportKind: "invalid" });
+    await requeue({ ...first, error: { ...first.error, charactersProduced: -1 } });
+    expect(scheduler.claimDeliveries("s")).toEqual([]);
+    await requeue({ ...first, report: "must not replace the original" });
+    expect(scheduler.claimDeliveries("s")).toEqual([first]);
+    vi.advanceTimersByTime(50);
+    expect(scheduler.claimDeliveries("s")).toEqual([first]);
+    scheduler.ackDeliveries("s", [record.delegationId]);
+    scheduler.requeueDeliveries("s", [first]);
+    scheduler.recordSettled("s", record);
+    expect(scheduler.claimDeliveries("s")).toEqual([]);
+    expect(onLifecycle).toHaveBeenCalledTimes(2);
+  });
+
   it("shares per-session delegations across DesktopAgentRuntime dispose({ keepSubagents: true }) and rebuild", async () => {
     const childStarted = deferred();
     const childRelease = deferred();
@@ -324,31 +358,33 @@ describe("SubagentScheduler", () => {
     expect(deliveries[1]).toMatchObject({
       delegationId: "d-fail",
       status: "failed",
-      report: "(failed without a report)",
-      error: { code: "PROVIDER_ERROR", message: "Upstream 502" },
+      report: "No usable report was received.", reportKind: "diagnostic",
+      error: { code: "PROVIDER_ERROR", message: "The model service could not complete the request." },
     });
     expect(deliveries[2]).toMatchObject({
       delegationId: "d-timeout",
       status: "timed_out",
       report: "Partial scan results",
+      reportKind: "partial", error: { code: "SUBAGENT_TIMEOUT", message: expect.any(String) },
       durationMs: 600,
     });
     expect(deliveries[3]).toMatchObject({
       delegationId: "d-stopped-empty",
       status: "stopped",
-      report: "Subagent builder (d-stopped-empty) was stopped by the user before completion.",
+      report: expect.stringContaining("stopped"), reportKind: "diagnostic",
     });
     expect(deliveries[4]).toMatchObject({
       delegationId: "d-stopped-partial",
       status: "stopped",
-      report:
-        "Subagent tester (d-stopped-partial) was stopped by the user.\n\nPartial output:\nRan 3 of 5 suites",
+      report: "Ran 3 of 5 suites", reportKind: "partial",
     });
   });
 
   it("distinguishes single-item stop (delivers stopped) from suppressDelivery stop (silences and clears pending)", async () => {
     const readySessions: string[] = [];
+    const status = vi.fn();
     const scheduler = new SubagentScheduler({
+      onStatusChanged: status,
       onDeliveriesReady: (sessionId) => readySessions.push(sessionId),
     });
 
@@ -388,6 +424,9 @@ describe("SubagentScheduler", () => {
 
     const second = makeDelegation({ delegationId: "d-suppressed", agentName: "worker-b" });
     second.abortSpy.mockImplementation(() => {
+      expect(status.mock.lastCall?.[1]).toContainEqual(expect.objectContaining({
+        delegationId: "d-suppressed", status: "running", stopRequested: true,
+      }));
       second.record.status = "stopped";
       second.record.completedAt = 2500;
       scheduler.recordSettled("sess-1", second.record);
@@ -603,7 +642,8 @@ describe("SubagentScheduler", () => {
         startedAt: 3000,
         completedAt: 3200,
         stopRequested: true,
-        error: "Patch rejected",
+        errorCode: "SUBAGENT_UNKNOWN_FAILURE",
+        error: "The subagent failed for an undetermined reason.",
       },
       {
         delegationId: "d-older",
@@ -733,6 +773,7 @@ describe("SubagentScheduler", () => {
     const scheduler = new SubagentScheduler();
     const { record } = makeDelegation({
       delegationId: "d-rpc",
+      taskTurnId: "origin",
       status: "completed",
       completedAt: 2_000,
       result: { status: "completed", report: "rpc report" },
@@ -755,8 +796,13 @@ describe("SubagentScheduler", () => {
     );
     expect(list).toMatchObject({
       handled: true,
-      result: { pendingDeliveryCount: 1, hasActiveOrPending: true },
+      result: { pendingDeliveryCount: 1, hasActiveOrPending: true, pendingTurnIds: ["origin"] },
     });
+    const accepted = await dispatchSubagentSchedulerRpc("agent.listSubagents", {
+      sessionId: "sess-rpc", acceptedDeliveryIds: ["d-rpc"],
+    }, scheduler);
+    expect(accepted).toMatchObject({ result: { pendingDeliveryCount: 1, hasActiveOrPending: false, pendingTurnIds: [] } });
+    expect(scheduler.hasActiveOrPending("sess-rpc", new Set(["other"]))).toBe(true);
     expect(scheduler.hasActiveOrPending("sess-rpc")).toBe(true);
     const ack = await dispatchSubagentSchedulerRpc(
       "agent.ackSubagentDeliveries",
@@ -784,9 +830,11 @@ describe("SubagentScheduler", () => {
 
   it("isolates a disposing tombstone from new delegations in the same session", async () => {
     vi.useFakeTimers();
-    const scheduler = new SubagentScheduler();
+    const onLifecycle = vi.fn();
+    const scheduler = new SubagentScheduler({ onLifecycle });
     const old = makeDelegation({ delegationId: "d-old" });
     scheduler.sessionDelegations("sess-reuse").set("d-old", old.record);
+    scheduler.recordStarted("sess-reuse", old.record);
     const disposing = scheduler.disposeSession("sess-reuse");
     expect(scheduler.listSummaries("sess-reuse")).toEqual([]);
 
@@ -818,6 +866,10 @@ describe("SubagentScheduler", () => {
     old.record.completedAt = 3_500;
     old.resolveCompletion();
     scheduler.recordSettled("sess-reuse", old.record);
+    scheduler.recordSettled("sess-reuse", old.record);
+    expect(onLifecycle).toHaveBeenCalledTimes(2);
+    expect(onLifecycle.mock.calls[1][0]).toMatchObject({ phase: "settled", summary: { delegationId: "d-old", status: "stopped" } });
+    expect(onLifecycle.mock.calls[1][0]).not.toHaveProperty("delivery");
     expect(scheduler.activeCount("sess-reuse")).toBe(0);
     expect(scheduler.hasActiveOrPending("sess-reuse")).toBe(false);
     // The fresh session state survived the old tombstone cleanup.

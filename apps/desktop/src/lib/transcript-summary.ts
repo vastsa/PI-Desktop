@@ -30,10 +30,12 @@ export type AssistantTurnSummary = {
   metaMessage?: UiMessage;
   latestUsageMessage?: UiMessage;
   usage?: MessageUsage;
+  legacyUsage?: MessageUsage[];
   responseDurationMs?: number;
   responseOutputTokens?: number;
   responseOutputEstimated: boolean;
   hasError: boolean;
+  stopped: boolean;
   streaming: boolean;
   hasContent: boolean;
   process: AssistantTurnPart[];
@@ -60,7 +62,7 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   if (cached) return cached;
   const result: AssistantTurnSummary = {
     messages: [], tools: [], activityItems: [], toolItems: [], generatedImages: [],
-    responseOutputEstimated: false, hasError: false, streaming: false,
+    responseOutputEstimated: false, hasError: false, stopped: false, streaming: false,
     hasContent: false, process: [], responses: [],
   };
   // Usage and timing belong to every non-nested assistant reply the turn
@@ -68,29 +70,56 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   // reply before each tool call, so the reasoning-only steps live in activity
   // items. `assistantTurnModelMessages` is the single rule for that set;
   // reading only `result.messages` dropped their model calls from the totals.
+  const durations = new Map<string, number>();
+  const rollups: { keys: string[]; duration: number }[] = [];
+  const timedOutput = new Set<string>();
+  const estimates = new Map<string, number>();
+  const noteDuration = (key: string, duration?: number) => {
+    if (duration && Number.isFinite(duration) && duration > 0) durations.set(key, Math.max(durations.get(key) ?? 0, duration));
+  };
+  let finalTurnId: string | undefined;
   const noteAssistantMetrics = (message: UiMessage) => {
     // Activity items carry the same per-message state as message parts: a
     // reasoning-only reply can be streaming or errored on its own.
-    result.hasError ||= Boolean(message.error);
+    if (message.turnId !== finalTurnId) {
+      result.hasError = false;
+      result.stopped = false;
+      finalTurnId = message.turnId;
+    }
+    result.hasError ||= Boolean(message.error) && message.status !== "aborted";
+    result.stopped ||= message.status === "aborted";
     result.streaming ||= message.status === "streaming";
+    if (message.usage) result.latestUsageMessage = message;
     if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
       result.metaMessage = message;
     }
     // Settled replies only, like the usage aggregate: a streaming row's
     // partial timing or output must not open a second accounting basis.
     if (message.status !== "streaming") {
-      const duration = message.responseDurationMs;
-      if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
-        result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
+      const usage = message.usage;
+      const records = usage?.operations;
+      if (records?.length) {
+        if (records.length > 1 && message.responseDurationMs && message.responseDurationMs > 0 && Number.isFinite(message.responseDurationMs)) {
+          const keys = records.map(record => `operation:${record.operationId}`);
+          if (new Set(keys).size === keys.length) rollups.push({ keys, duration: message.responseDurationMs });
+        }
+        for (const record of records) {
+          if (record.outputTokens > 0) timedOutput.add(`operation:${record.operationId}`);
+          noteDuration(`operation:${record.operationId}`, record.modelCall?.durationMs ?? (records.length === 1 ? message.responseDurationMs : undefined));
+          if (record.outputTokens > 0) estimates.delete(`operation:${record.operationId}`);
+        }
+        return;
       }
-      const output = message.usage?.outputTokens ?? message.responseOutputTokens;
-      if (typeof output === "number" && Number.isFinite(output) && output > 0) {
-        result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
+      if (usage && !usage.operationId) (result.legacyUsage ??= []).push(usage);
+      const key = usage?.operationId ? `operation:${usage.operationId}` : `row:${message.id}`;
+      if (usage?.outputTokens || message.responseOutputTokens) timedOutput.add(key);
+      noteDuration(key, usage?.modelCall?.durationMs ?? message.responseDurationMs);
+      const estimate = message.responseOutputTokens;
+      if (usage?.outputTokens) estimates.delete(key);
+      else if (estimate && Number.isFinite(estimate) && estimate > 0) {
+        estimates.set(key, estimate);
       }
-      result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
-        typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
     }
-    if (message.usage) result.latestUsageMessage = message;
   };
   const last = entry.parts.at(-1);
   const answer = last?.kind === "message" && messageContentFacts(last.message).hasContent ? last : undefined;
@@ -132,6 +161,25 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   const modelMessages = assistantTurnModelMessages(entry);
   for (const message of modelMessages) noteAssistantMetrics(message);
   result.usage = summarizeMessageUsage(modelMessages);
+  let output = result.usage?.outputTokens ?? 0;
+  for (const record of result.usage?.operations ?? []) if (record.outputTokens > 0) estimates.delete(`operation:${record.operationId}`);
+  const covered = new Set<string>();
+  let totalMs = 0;
+  const candidates = rollups.map(({ keys, duration }) => ({
+    keys, duration, missing: keys.filter(key => !durations.has(key)).length, id: JSON.stringify(keys.slice().sort()),
+  })).sort((left, right) => right.missing - left.missing || left.keys.length - right.keys.length ||
+    left.id.localeCompare(right.id) || right.duration - left.duration);
+  for (const { keys, duration, missing } of candidates) {
+    if (!missing || keys.some(key => covered.has(key))) continue;
+    if (keys.reduce((sum, key) => sum + (durations.get(key) ?? 0), 0) > duration) continue;
+    for (const key of keys) covered.add(key);
+    totalMs += duration;
+  }
+  for (const [key, duration] of durations) if (!covered.has(key)) totalMs += duration;
+  if (totalMs > 0 && [...timedOutput].every(key => durations.has(key) || covered.has(key))) result.responseDurationMs = totalMs;
+  for (const estimate of estimates.values()) output += estimate;
+  result.responseOutputEstimated = estimates.size > 0;
+  if (Number.isFinite(output) && output > 0) result.responseOutputTokens = output;
   if (entry.modelMessages) {
     let byModelMessages = summariesWithModelMessages.get(entry.parts);
     if (!byModelMessages) {

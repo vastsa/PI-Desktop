@@ -1,5 +1,5 @@
 import { acceptsCodemodePreference, appendLocalFileReferenceContext } from "@pi-desktop/shared";
-import { checkModelRequestBudget, prepareModelRequestContext, validateModelRequestContext, withModelToolDeclarations } from "./model-request-context.js";
+import { checkModelRequestBudget, LocalContextLimitError, prepareModelRequestContext, validateModelRequestContext, withModelToolDeclarations } from "./model-request-context.js";
 import { ModelSwitchLifecycle, requestModelBinding, type RequestModelBinding } from "./model-switch.js";
 import { activationInstructions, optionalToolsPrompt, ptcControls } from "./codemode/tool-surface.js";
 import { ContextCoordinator, STRATEGY_FAILURE_MESSAGE } from "./context-coordinator.js";
@@ -50,9 +50,13 @@ import { remoteMutationIdentity } from "./remote-workspace.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import {
+  delegationInstructionNote,
+  delegationSummary,
   settledDelegationMessage,
   taskMessageSnapshot,
 } from "./delegation-message.js";
+import { safeDelegationFailure, terminalDelegationResult } from "./delegation-report.js";
+import type { DelegationRetryGate } from "./delegation-retry.js";
 import { composeDelegateBrief, delegationUserPrompt, literalDelegationUserPrompt, readDelegationUserPrompt, validateUserRequest, type DelegationUserPrompt } from "./delegation-brief.js";
 import { DelegationInbox, MAX_DELEGATE_INSTRUCTION_CHARS, type QueuedInstruction } from "./delegation-instructions.js";
 import { approveRoleModelChange } from "./delegation-model-approval.js";
@@ -188,7 +192,6 @@ import {
   timestampMs,
   toJsonObject,
   toJsonValue,
-  truncateTextWithMarker,
   usageFromPi,
   usageToPi,
 } from "./agent-messages.js";
@@ -246,13 +249,12 @@ import {
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import {
-  automaticCompactionThresholdFor,
   contextBudgetLimitsFor,
   retainedUserMessageBudget,
   type ContextBudget,
 } from "./context-budget.js";
 import { PathMutex } from "./path-lock.js";
-import { DelegationChainRegistry } from "./delegation-chain.js";
+import type { DelegationChainRegistry } from "./delegation-chain.js";
 import { retainedTailForContext } from "./checkpoint-retained-tail.js";
 import { readArchivedTaskRows } from "./session-history-archive.js";
 import {
@@ -274,7 +276,6 @@ import {
 } from "./output-cap.js";
 import {
   composeSubagentSystemPrompt,
-  MAX_SUBAGENT_REPORT_CHARS,
   SubagentRun,
   SUBAGENT_LIST_TOOL_NAME,
   SUBAGENT_SEND_TOOL_NAME,
@@ -331,16 +332,13 @@ import { withFastModeOptions } from "./fast-mode.js";
 import { withSessionAffinityOptions } from "./session-affinity.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
 import type { CompactionRequestShape } from "./compaction-diagnostics.js";
+import { COMPACTION_SUMMARY_RETRY_POLICY } from "./compaction-summary-input.js";
+import { createSummaryRequestBudget, estimateSummaryTokens, type SummaryRequestBudget } from "./compaction-summary-budget.js";
+import { generateChunkedSummary, planCompactionSummary } from "./compaction-summary-plan.js";
+import { joinSummariesWithinCap } from "./compaction-summary-text.js";
 import {
-  addSummaryUsage,
-  compactionSummaryInputLimit,
-  compactionSummaryOutputBudget,
-  compactionSummaryReserveTokens,
-  COMPACTION_SUMMARY_RETRY_POLICY,
-  estimateSummaryPromptTokens,
-  planSummaryChunks,
-  reduceSummaryInput,
-} from "./compaction-summary-input.js";
+  admitWithRetainedTailLadder, checkpointRapidRefillStreak, CompactionCircuitBreaker, nextRapidRefillStreak,
+} from "./compaction-admission.js";
 import {
   mergeProviderHeaders,
   providerHeadersEqual,
@@ -620,6 +618,8 @@ export type DelegationRecord = {
   worktreeKey?: string;
   /** Original Task transcript snapshot, available after its immediate result. */
   taskMessage?: UiMessage;
+  /** Rebound on parent rebuild while this worker is still producing rows. */
+  resumeTranscript?: UiMessage[];
   taskTurnId?: string;
   agentName: string;
   modelId: string;
@@ -627,6 +627,7 @@ export type DelegationRecord = {
   status: DelegationStatus;
   startedAt: number;
   completedAt?: number;
+  settling?: boolean;
   result?: SubagentRunResult;
   completion: Promise<void>;
   resolveCompletion: () => void;
@@ -662,53 +663,6 @@ export type DelegationRecord = {
   instructions?: DelegationInbox;
   appendInstruction?: (instruction: QueuedInstruction) => boolean;
 };
-
-
-function delegationSummary(record: DelegationRecord): Record<string, unknown> {
-  return {
-    delegationId: record.delegationId,
-    agent: record.agentName,
-    modelId: record.modelId,
-    thinkingLevel: record.thinkingLevel,
-    status: record.status,
-    startedAt: record.startedAt,
-    turns: record.result?.turns ?? record.turns,
-    toolCalls: record.result?.toolCalls ?? record.toolCalls,
-    ...(record.lastToolName ? { lastToolName: record.lastToolName } : {}),
-    ...(record.completedAt ? { completedAt: record.completedAt } : {}),
-    ...(record.result?.modelFailures ? { modelFailures: record.result.modelFailures } : {}),
-    ...(record.result?.error ? { error: record.result.error } : {}),
-    // A delegate that compacted or lost history says so in its lifecycle
-    // details, not only in the report text (ADR 0299, decision 4).
-    ...(record.result?.contextCompactions
-      ? { contextCompactions: record.result.contextCompactions }
-      : {}),
-    ...(record.result?.contextDegraded
-      ? { contextDegraded: record.result.contextDegraded }
-      : {}),
-    ...(record.result?.scratchReportPath
-      ? { scratchReportPath: record.result.scratchReportPath }
-      : {}),
-    ...(record.resumedFrom ? { resumedFrom: record.resumedFrom } : {}),
-    ...(record.modelChangedFrom
-      ? { modelChangedFrom: record.modelChangedFrom }
-      : {}),
-    ...(record.policy ? { delegationPolicy: record.policy } : {}),
-    ...(record.modelSelection ? { delegationModel: record.modelSelection } : {}),
-    ...delegationInstructionDetails(record),
-  };
-}
-
-function delegationInstructionDetails(record: DelegationRecord) {
-  const instructions = record.instructions?.snapshot();
-  // Details carry ids for the client; the tool's text tells the model what happened.
-  return instructions && Object.values(instructions).some((ids) => ids.length) ? { instructions } : {};
-}
-
-function delegationInstructionNote(record: DelegationRecord): string {
-  const { instructions } = delegationInstructionDetails(record);
-  return instructions ? `Instructions: ${instructions.queued.length} queued, ${instructions.delivered.length} delivered, ${instructions.undelivered.length} undelivered.` : "";
-}
 
 function elapsedSeconds(record: DelegationRecord, now = Date.now()): number {
   const end = record.completedAt ?? now;
@@ -763,14 +717,6 @@ function stripCompactionFallbackNotice(
   return carried;
 }
 
-/**
- * File operations for a summary chunk that must not re-append the checkpoint's
- * file lists: the last chunk carries the real ones, so a chained summary names
- * each file once.
- */
-function emptyFileOps(): CompactionPreparation["fileOps"] {
-  return { read: new Set(), written: new Set(), edited: new Set() };
-}
 /** Path-scoped rules are best-effort and must not stall a file tool turn. */
 export const PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS = 2_000;
 const PATH_SCOPED_INSTRUCTION_TOOLS = new Set([
@@ -1232,7 +1178,10 @@ type CheckpointBuildSuccess = {
 type CompactionFailureReason =
   | "no_new_history"
   | "summary_budget"
-  | "summary_provider";
+  | "summary_provider"
+  | "summary_rejected"
+  | "admission"
+  | "paused";
 
 type CheckpointBuildFailure = {
   ok: false;
@@ -1338,7 +1287,7 @@ function commandShellToolDescription(
     shellSyntaxGuidance(shell),
     `The session scratch directory variable is ${shellScratchVariable(shell)}.`,
     `An optional timeout from 1 to ${MAX_COMMAND_TIMEOUT_SECONDS} seconds may be supplied; without it, foreground commands start with a 60-second budget and auto-extend to 30 minutes if they yield to the background.`,
-    "Use ordinary Bash for finite work such as tests and builds. In a local Agent session it may yield after 10 seconds with a backgroundTaskId. Do not poll. For delivery=on_settle, continue independent work or end this turn for automatic delivery. Reserve runInBackground: true for long-lived daemons (servers, watchers); on_failure reports only abnormal failure. If delivery is none or absent, do not promise automatic delivery. Use BashStop to cancel.",
+    "Omit runInBackground for finite work (tests, builds, delayed or batch jobs), even if requested in the background. In a local Agent session it may yield after 10 seconds with a backgroundTaskId. Do not poll. For delivery=on_settle, continue independent work or end this turn for automatic delivery. Reserve runInBackground: true for long-lived daemons (servers, watchers); on_failure reports only abnormal failure. If delivery is none or absent, do not promise automatic delivery. Use BashStop to cancel.",
     ...(formattedScratch ? [`The session scratch directory is ${formattedScratch}.`] : []),
   ].join(" ");
 }
@@ -1758,7 +1707,7 @@ export function delegateWorktreeNote(settlement: DelegateWorktreeSettlement, res
     case "conflict":
       return `Isolated worktree: NOT merged. These files conflict with the session workspace: ${settlement.files.join(", ")}. Continue with ${resume} to resolve them in the subagent's worktree; the merge is retried when it ends.`;
     case "notMerged":
-      return `Isolated worktree: not merged yet (${settlement.reason}). Continue with ${resume} to retry.`;
+      return `Isolated worktree: not merged yet${settlement.reason === "busy" ? " (busy)" : ""}. Continue with ${resume} to retry.`;
     case "kept":
       return `Isolated worktree: the run did not complete, so its changes were kept unmerged. Continue with ${resume} to finish them.`;
     default:
@@ -1870,7 +1819,8 @@ export class DesktopAgentRuntime {
    */
   private delegations: Map<string, DelegationRecord>;
   /** Resumable chains rebuilt from the transcript and updated as Task settles. */
-  private readonly delegationChains = new DelegationChainRegistry();
+  private readonly delegationChains: DelegationChainRegistry;
+  private readonly delegationRetries: DelegationRetryGate;
   private readonly preparingDelegateWorktrees = new Set<string>();
   private delegationPrompt?: () => Promise<DelegationUserPrompt | undefined>;
   /** Transcript rows used to rebuild a resumed delegate's context (ADR 0279):
@@ -1973,6 +1923,13 @@ export class DesktopAgentRuntime {
   private readonly providerTransportHealth: ProviderTransportHealth =
     createProviderTransportHealth();
   private pendingProviderRetry?: ReturnType<typeof classifyAgentError>;
+  /**
+   * Classification of a hard-limit guard thrown inside the agent loop, captured
+   * while the original Error still exists. pi-agent-core forwards only the
+   * error message to `message_end`, which would drop the local-origin marker
+   * that keeps the failure out of the transient retry budget (issue #2879).
+   */
+  private pendingLocalContextLimit?: ReturnType<typeof classifyAgentError>;
   /** Non-429 setup + stream failures since the last successful response. */
   private providerTransientRetryAttempt = 0;
   /** Shared OpenCode-style 429 retry count across setup and stream phases. */
@@ -2061,6 +2018,7 @@ export class DesktopAgentRuntime {
   private compactionAborted = false;
   /** Why the latest checkpoint attempt failed, for the turn error it causes. */
   private lastCompactionFailure?: string;
+  private readonly compactionBreaker = new CompactionCircuitBreaker();
   /** Set by the `new_context` tool, consumed at the next turn boundary. */
   private pendingModelCompaction = false;
   /** One-shot request to finish the current turn at the next boundary. */
@@ -2092,6 +2050,8 @@ export class DesktopAgentRuntime {
   private compactionDiagnosticBudget?: {
     hardLimit: number;
     outputBudget: number;
+    legacyOutputBudget: number;
+    fileCap: number;
     plannedChunks: number;
   };
 
@@ -2113,6 +2073,9 @@ export class DesktopAgentRuntime {
     this.host = opts.host;
     this.subagentScheduler = opts.subagentScheduler ?? new SubagentScheduler<DelegationRecord>();
     this.delegations = this.subagentScheduler.sessionDelegations(this.sessionId);
+    const resumes = this.subagentScheduler.sessionResumes(this.sessionId);
+    this.delegationChains = resumes.chains;
+    this.delegationRetries = resumes.retries;
     this.onModelBindings = opts.onModelBindings;
     this.batchPlanner = new BatchPlanner(this.host, this.sessionId);
     this.onDiagnostic = opts.onDiagnostic ?? (() => undefined);
@@ -2181,9 +2144,10 @@ export class DesktopAgentRuntime {
     this.fullEntries = this.historyToEntries(entryHistory, boundaryId);
     this.uniqueToolCalls = createToolCallIdentity(this.fullEntries.map((entry) => entry.message));
     this.activeCompaction = opts.compaction;
-    this.delegationChains.hydrate(
-      rebuildChainsFromTranscript(this.transcriptHistory),
-    );
+    // A checkpoint tail can omit the root or middle of a resume chain. Only
+    // install complete history, and never replace native in-flight state.
+    if (!this.archivedHistory) this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
+    for (const record of this.runningDelegations()) record.resumeTranscript = this.transcriptHistory;
     // Parts: [0] is the product persona; [1:] are operational rules a custom
     // SYSTEM.md must not remove (tool guidance, delegation, scratch, skills).
     const defaultSystemPromptParts = [
@@ -2690,7 +2654,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private prospectiveModelContext(binding: RequestModelBinding, additional: AgentMessage[] = []): AgentContext {
     const active = new Set([...this.activeDeferredToolNames, ...[...this.pendingSteering.values()].flatMap(value => value.toolNames)]);
     const direct = this.directTools;
-    const policy = toolDeclarationPolicy(binding.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), binding.provider.id, direct);
+    const policy = toolDeclarationPolicy(binding.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), binding.provider.id, direct, this.coordinator.id);
     const tools = policy.tools ?? [...this.toolCatalog.values()].filter(tool => direct ? direct.has(tool.name)
       : this.isCoreTool(tool.name) || tool.name === TOOL_SEARCH_NAME || active.has(tool.name));
     // Updates are journaled only at dispatch. Preflight must already see them,
@@ -2755,7 +2719,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const binding = this.modelSwitch.begin(() => this.currentModelBinding());
     try {
       return this.prepareBoundModelRequest(binding, context, signal);
-    } catch (error) { this.rejectModelPreparation(binding, error, signal); }
+    } catch (error) {
+      if (error instanceof LocalContextLimitError) this.pendingLocalContextLimit = classifyAgentError(error);
+      this.rejectModelPreparation(binding, error, signal);
+    }
   }
 
   private prepareBoundModelRequest(binding: RequestModelBinding, context: AgentContext, signal?: AbortSignal): AgentLoopTurnUpdate {
@@ -3334,7 +3301,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           tokens: budget.tokens,
           contextWindow: budget.hardLimit,
           percent: budget.hardLimit > 0 ? Math.round((budget.tokens / budget.hardLimit) * 100) : null,
-          autoCompactAt: runtime.compactionEnabled ? automaticCompactionThresholdFor(budget) : null,
+          autoCompactAt: runtime.compactionEnabled ? runtime.coordinator.autoCompactThreshold(budget) : null,
         };
       },
       compact: () => {
@@ -3886,7 +3853,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         runInBackground: Type.Optional(
           Type.Boolean({
             description:
-              "Only for long-lived daemons (dev servers, watchers), not tests or builds. Returns backgroundTaskId immediately. Only delivery=on_failure reports abnormal failure; normal exit does not resume you. Ignored with timeout.",
+              "Only for long-lived daemons (dev servers, watchers). Omit for finite jobs even when requested in the background. Returns backgroundTaskId immediately. Only delivery=on_failure reports abnormal failure; normal exit does not resume you. Ignored with timeout.",
           }),
         ),
       },
@@ -4649,7 +4616,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private refreshToolDeclarationPolicy(preserveActivation = false): void {
     const previous = this.declarationPolicy;
-    const policy = toolDeclarationPolicy(this.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), this.provider.id, this.directTools);
+    const policy = toolDeclarationPolicy(this.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), this.provider.id, this.directTools, this.coordinator.id);
     if (previous && previous.key !== policy.key && (this.trackToolActivation || this.directTools) && !preserveActivation) {
       this.activeDeferredToolNames.clear();
       this.activationHydrated = true;
@@ -5094,11 +5061,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private subagentToolError(
     toolCallId: string,
     text: string,
+    errorCode?: string,
   ): AgentToolResult<unknown> {
     this.failedHostToolCalls.add(toolCallId);
     return {
-      content: [{ type: "text", text }],
-      details: { error: text },
+      content: [{ type: "text", text: errorCode ? `${errorCode}: ${text}` : text }],
+      details: { error: text, ...(errorCode ? { errorCode } : {}) },
     };
   }
 
@@ -5141,7 +5109,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           message:
             error.status === "interrupted"
               ? `Delegation ${resume} was interrupted — the app closed while it worked — so there is nothing to continue. Start a new delegation instead.`
-              : `Delegation ${resume} ended as "${error.status}" and cannot be resumed. Only completed or failed delegations continue; start a new delegation instead.`,
+              : `Delegation ${resume} ended as "${error.status}" and cannot be resumed. Only completed, failed or timed_out delegations continue; start a new delegation instead.`,
         };
       case "agent-mismatch":
         return {
@@ -5289,7 +5257,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       rows,
       provider,
       model,
-      budget: contextBudgetLimitsFor(model),
+      budget: contextBudgetLimitsFor(model, this.coordinator.id),
     });
   }
 
@@ -5378,6 +5346,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           return this.subagentToolError(
             toolCallId,
             `Unknown subagent "${requested}". Available: ${names.join(", ")}.`,
+            "SUBAGENT_NOT_STARTED",
           );
         }
         const definition = structuredClone(role);
@@ -5386,13 +5355,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const resume = typeof args.resume === "string" ? args.resume.trim() : "";
         const modelOverride = typeof args.model === "string" ? args.model.trim() : "";
         const thinkingOverride = typeof args.thinkingLevel === "string" ? args.thinkingLevel : undefined;
-        const fail = (message: string) => this.subagentToolError(toolCallId, message);
+        const fail = (message: string, code = "SUBAGENT_NOT_STARTED") => this.subagentToolError(toolCallId, message, code);
         const launchEpoch = this.turnEpoch;
+        const launchSignal = this.delegationRetries.launchSignal;
         const launchMode = this.mode;
         const promptSource = this.delegationPrompt;
         const awaitAuthorization = <T>(work: Promise<T>) => signal ? waitForOperation(work, signal) : work;
-        const cancelled = () => signal?.aborted || this.disposed || this.runCancelled || this.turnHadError ||
-          launchEpoch !== this.turnEpoch || this.pendingSteering.size > 0 || this.delegationPrompt !== promptSource;
+        const cancelled = () => signal?.aborted || this.disposed || this.runCancelled || this.turnHadError || this.gracefulStopRequested ||
+          launchSignal.aborted || launchEpoch !== this.turnEpoch || this.pendingSteering.size > 0 || this.delegationPrompt !== promptSource;
         const parentEnded = "The parent turn ended or received new input before delegation could start.";
         if (cancelled()) return fail(parentEnded);
         if ((definition.catalogMode && definition.catalogMode !== launchMode) || (definition.modeOwner && definition.modeOwner !== launchMode)) {
@@ -5406,7 +5376,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (resume && thinkingOverride !== undefined) return fail("Resuming a subagent cannot change its thinking level. Omit `thinkingLevel` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
-        if (resume || args.userRequest !== undefined) await this.loadArchivedTaskHistory();
+        if (resume || args.userRequest !== undefined) {
+          try { await this.loadArchivedTaskHistory(); }
+          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+        }
         if (cancelled()) return fail(parentEnded);
         const resumeLookup = resume ? this.resolveResumeChain(resume, definition.name) : undefined;
         if (resumeLookup && !resumeLookup.ok) return fail(resumeLookup.message);
@@ -5456,6 +5429,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: this.transcriptHistory });
         if (!quote.ok) return fail(quote.reason);
         const brief = composeDelegateBrief({ task, userRequest: quote.userRequest });
+
+        if (resumedChain?.failureStreak && resumedChain.failureStreak.count >= 3) {
+          if (this.runningDelegations().length >= MAX_SUBAGENT_CONCURRENCY) return fail(BACKGROUND_HANDOFF);
+          if (this.delegationChains.lookup(resume) !== resumedChain) return fail("The delegate's history changed. Read TaskList before trying again.");
+          if (!this.isToolAllowedInMode(ASK_TOOL_NAME) || !await this.delegationRetries.approve({
+            sessionId: this.sessionId, toolCallId, chain: resumedChain, signal,
+            ask: (request, pending) => this.waitForAskTool(request, pending),
+          })) return fail(`Retry of ${resumedChain.latestDelegationId} was not approved. No work was started. Summarize existing results; do not automatically retry.`, "SUBAGENT_RETRY_NOT_APPROVED");
+          if (cancelled()) return fail(parentEnded);
+          // Approval is not authority: resolve the binding and check the
+          // policy, chain identity and concurrency again below before launch.
+        }
 
         const pinKey = definition.model && subagentModelKey(definition.model);
         const override = modelOverride && !this.isDefinitionPinOverride(definition, modelOverride) ? modelOverride : undefined;
@@ -5526,6 +5511,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const current = this.subagents.find((role) => role.name === definition.name);
           const currentTools = selectTools().tools;
           if (this.mode !== launchMode || this.modeState.closingOut || !this.isToolAllowedInMode(SUBAGENT_TOOL_NAME) || !current ||
+              delegationPolicyHash([this.projectPath, this.workspaceRoot, this.remoteWorkspace]) !== policy.workspaceHash ||
               delegationPolicyHash(current) !== roleHash || currentTools.length !== tools.length ||
               currentTools.some((tool, index) => tool !== tools[index])) {
             return `The ${definition.name} role or its tool policy changed. No work was started.`;
@@ -5565,10 +5551,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             if (result?.allowed !== true) return fail(`The ${definition.name} role is no longer authorized in this mode. No work was started.`);
           }
           preparedWorktree = false; // ownership transfers to the run below
-        } catch (error) {
+        } catch {
           if (cancelled()) return fail(parentEnded);
           if (worktreeKey && !preparedWorktree) {
-            return fail(`Could not prepare an isolated worktree for the ${definition.name} subagent: ${error instanceof Error ? error.message : String(error)}. No work was started.`);
+            return fail(`Could not prepare an isolated worktree for the ${definition.name} subagent. No work was started.`, "SUBAGENT_INITIALIZATION_FAILED");
           }
           return fail(`Could not revalidate the ${definition.name} role. No work was started.`);
         } finally {
@@ -5602,19 +5588,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           resolveCompletion = resolve;
         });
         const label = typeof args.description === "string" ? args.description.trim() : "";
-        const chain = this.delegationChains.start({
-          delegateSessionId: resumedChain?.delegateSessionId ?? delegationId,
-          delegationId,
-          toolCallId,
-          agentName: definition.name,
-          originalTask: resumedChain?.originalTask ?? brief,
-          objective: label || task,
-          latestModelId: provider.modelId,
-          latestModelKey: selected.key,
-          policy,
-          latestModel: selected,
-          resumedFrom: resumedChain,
-        });
+        const delegateSessionId = resumedChain?.delegateSessionId ?? delegationId;
         const inbox = new DelegationInbox();
         const record: DelegationRecord = {
           delegationId,
@@ -5636,7 +5610,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           lastPhase: "waiting-model",
           startedEpoch: this.turnEpoch,
           reportDelivered: false,
-          delegateSessionId: chain.delegateSessionId,
+          delegateSessionId,
           policy,
           modelSelection: selected,
           instructions: inbox,
@@ -5644,8 +5618,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...(resumedChain ? { resumedFrom: resume } : {}),
           ...(modelChangedFrom ? { modelChangedFrom } : {}),
         };
-        this.delegations.set(delegationId, record);
-        this.subagentScheduler.notifyStatusChanged(this.sessionId);
         let subagentRun: SubagentRun;
         try {
           const roleSkillNote = expertRoleSkillGuidance(this.expert, definition.name);
@@ -5662,7 +5634,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const scopedTools = this.scopeDelegateTools(expertOverlay.delegateTools, definition, delegationId, worktreeKey, applyInstructions, writeScope);
           subagentRun = new SubagentRun({
             definition,
-            sessionId: this.sessionId,
+            sessionId: this.sessionId, contextStrategy: this.coordinator.id,
             turnId: this.turnId,
             parentToolCallId: toolCallId,
             delegationId: record.delegationId,
@@ -5680,6 +5652,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             })),
             inheritedThinkingLevel,
             onModelChange: (next, level, key) => {
+              if (record.status !== "running" || record.settling) return;
               record.modelId = next.modelId;
               record.thinkingLevel = level;
               record.modelSelection = delegationModelSelection("pin", key, next);
@@ -5690,7 +5663,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               if (!inbox.markDelivered(id)) return;
               // Keep the delivered correction in the same runtime's resume seed,
               // never in the parent's model context or as a top-level user row.
-              this.transcriptHistory.push({
+              (record.resumeTranscript ?? this.transcriptHistory).push({
                 id, role: "user", content, createdAt: nowIso(), status: "complete",
                 parentToolCallId: toolCallId, agentName: definition.name,
               });
@@ -5704,6 +5677,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             },
             onTurnEnd: (message) => this.batchPlanner.settleBatch(message),
             onEvent: (envelope) => {
+              if (record.status !== "running" || record.settling) return;
               this.noteDelegationActivity(record, envelope);
               if (this.disposed) this.rawOnEvent(envelope);
               else this.onEvent(envelope);
@@ -5717,29 +5691,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           });
           record.appendInstruction = (instruction) => subagentRun.appendInstruction(instruction);
         } catch {
-          // A constructor/scope failure happens after registry allocation. Make
-          // it terminal before returning or idle auto-resume will await a
-          // completion promise for a worker that never existed.
-          record.reportDelivered = true;
-          if (worktreeKey) void this.settleDelegateWorktree(worktreeKey, false, delegationId);
-          this.settleDelegation(record, {
-            agentName: definition.name,
-            modelId: provider.modelId,
-            thinkingLevel,
-            status: "failed",
-            report: "",
-            turns: 0,
-            toolCalls: 0,
-            error: {
-              code: "SUBAGENT_INITIALIZATION_FAILED",
-              message: "The subagent runtime could not be initialized.",
-            },
-          });
-          return this.subagentToolError(
-            toolCallId,
-            `Could not initialize the ${definition.name} subagent. No work was started.`,
-          );
+          // An uninitialized run never enters the scheduler or changes the
+          // resumable chain. Only this Task call reports the failure.
+          if (worktreeKey) await this.settleDelegateWorktree(worktreeKey, false, delegationId);
+          return fail(`Could not initialize the ${definition.name} subagent. No work was started.`, "SUBAGENT_INITIALIZATION_FAILED");
         }
+        this.delegationChains.start({
+          delegateSessionId, delegationId, toolCallId, agentName: definition.name,
+          originalTask: resumedChain?.originalTask ?? brief, objective: label || task,
+          latestModelId: provider.modelId, latestModelKey: selected.key,
+          policy, latestModel: selected, resumedFrom: resumedChain,
+        });
+        this.delegations.set(delegationId, record);
+        this.subagentScheduler.recordStarted(this.sessionId, record);
 
         let runPromise: Promise<SubagentRunResult>;
         try {
@@ -5747,24 +5711,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         } catch (error) {
           runPromise = Promise.reject(error);
         }
-        void runPromise
-          .then((result) => this.finishDelegation(record, result))
-          .catch((error: unknown) => {
-            void this.finishDelegation(record, {
-              agentName: definition.name,
-              modelId: provider.modelId,
-              thinkingLevel,
-              status: "failed",
-              report: "",
-              turns: 0,
-              toolCalls: 0,
-              error: {
-                code: "UNEXPECTED_DELEGATION_REJECTION",
-                message:
-                  error instanceof Error ? error.message : "unknown error",
-              },
-            });
-          });
+        void runPromise.catch((): SubagentRunResult => ({
+          agentName: record.agentName, modelId: record.modelId, thinkingLevel: record.thinkingLevel,
+          status: "failed", report: "", turns: record.turns, toolCalls: record.toolCalls,
+          error: safeDelegationFailure({ code: "UNEXPECTED_DELEGATION_REJECTION" }),
+        })).then(result => this.finishDelegation(record, result));
 
         const scopeNote = withheld.length ? ` Write scope withheld these tools: ${withheld.join(", ")}.` : "";
         return {
@@ -5836,19 +5787,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     record: DelegationRecord,
     result: SubagentRunResult,
   ): Promise<void> {
+    if (record.status !== "running" || record.settling) return;
+    record.settling = true;
     record.instructions?.close();
     record.appendInstruction = undefined;
-    if (record.worktreeKey && record.status === "running") {
-      const note = await this.settleDelegateWorktree(
-        record.worktreeKey,
-        result.status === "completed",
-        record.delegationId,
-      );
-      if (note) result = { ...result, report: result.report ? `${result.report}\n\n${note}` : note };
+    const notes: string[] = [];
+    if (record.worktreeKey) {
+      const merge = !record.stopRequested && result.status === "completed" && result.reportKind !== "diagnostic" && !!result.report.trim();
+      notes.push(await this.settleDelegateWorktree(record.worktreeKey, merge, record.delegationId));
     }
-    const instructionNote = delegationInstructionNote(record);
-    if (instructionNote) result = { ...result, report: `${result.report}\n\n${instructionNote}`.trim() };
-    this.settleDelegation(record, result);
+    notes.push(delegationInstructionNote(record));
+    this.settleDelegation(record, result, notes);
   }
 
   /** Ask host-core to settle a delegate worktree; returns a report note. */
@@ -5864,39 +5813,31 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         { sessionId: this.sessionId, delegationId: worktreeKey, merge },
       );
       return delegateWorktreeNote(settlement, resume);
-    } catch (error) {
-      return `Isolated worktree: merge-back failed (${
-        error instanceof Error ? error.message : String(error)
-      }); the subagent's changes are kept. Continue with ${resume} to retry.`;
+    } catch {
+      return `Isolated worktree: merge-back failed; the subagent's changes are kept. Continue with ${resume} to retry.`;
     }
   }
 
   private settleDelegation(
     record: DelegationRecord,
     result: SubagentRunResult,
+    notes: string[] = [],
   ): void {
     if (record.status !== "running") return;
     record.instructions?.close();
     record.appendInstruction = undefined;
-    if (result.status === "aborted" && record.parentErrorInterrupted && !record.stopRequested) {
-      const message = `The parent turn failed and interrupted this delegation. Continue it with Task(resume: "${record.delegationId}").`;
-      result = {
-        ...result,
-        status: "failed",
-        report: truncateTextWithMarker(`${message}\n\n${result.report}`, MAX_SUBAGENT_REPORT_CHARS, "\n[report truncated]\n"),
-        error: { code: "SUBAGENT_PARENT_FAILED", message, resumeId: record.delegationId },
-      };
-    }
-    record.status =
-      record.stopRequested && result.status === "aborted"
-        ? "stopped"
-        : result.status;
+    result = terminalDelegationResult(record, result, notes);
+    record.status = record.stopRequested ? "stopped" : result.status;
+    record.turns = result.turns;
+    record.toolCalls = result.toolCalls;
     record.result = result;
+    record.resumeTranscript = undefined;
     record.completedAt = Date.now();
     // Resolve before event publication or bookkeeping.
     record.resolveCompletion();
-    if (!this.disposed) this.publishModelBindings();
+    this.delegationChains.settle(record.delegateSessionId, record.status, record.delegationId, result.error?.code);
     try {
+      if (!this.disposed) this.publishModelBindings();
       if (result.usage) {
         const usageEnvelope: AgentEventEnvelope = {
           sessionId: this.sessionId,
@@ -5912,7 +5853,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (this.disposed) this.rawOnEvent(usageEnvelope);
         else this.onEvent(usageEnvelope);
       }
-      this.delegationChains.settle(record.delegateSessionId, record.status);
       // An aborted call never sends `tool_end`, so a settled run drops whatever
       // its calls left behind rather than pinning those arguments for the session.
       for (const toolCallId of record.pendingToolCallIds ?? []) {
@@ -5946,7 +5886,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ts: Date.now(),
       event: {
         type: "message_end",
-        message: settledDelegationMessage(record.taskMessage, delegationSummary(record)),
+        message: settledDelegationMessage(record.taskMessage, delegationSummary(record), record.result),
       },
     };
     if (this.disposed) this.rawOnEvent(envelope);
@@ -5973,11 +5913,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   /** Abort every running delegation (dispose / Stop All / mode drop). */
   private abortRunningDelegations(parentErrorInterrupted = false, suppressDelivery = false): void {
-    for (const record of this.runningDelegations()) {
+    const targets = this.runningDelegations();
+    for (const record of targets) {
       record.parentErrorInterrupted = parentErrorInterrupted;
       if (suppressDelivery) record.suppressDelivery = true;
-      record.abort();
     }
+    if (targets.length && suppressDelivery) this.subagentScheduler.notifyStatusChanged(this.sessionId);
+    for (const record of targets) record.abort();
   }
 
   /**
@@ -5986,6 +5928,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    */
   private terminateParentTurn(): void {
     this.turnHadError = true;
+    this.delegationRetries.invalidate();
     this.acceptingSteering = false;
     this.retainPendingSteering();
     this.clearAgentActivity();
@@ -6064,7 +6007,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (key.endsWith(":")) return;
     if (this.appendedDelegationRowIds.has(key)) return;
     this.appendedDelegationRowIds.add(key);
-    this.transcriptHistory.push(tagged);
+    (record.resumeTranscript ?? this.transcriptHistory).push(tagged);
     if (tagged.role === "tool" && isReadOnlyToolName(tagged.toolName ?? "")) {
       const { files, lineCount } = extractReadFiles([tagged]);
       this.delegationChains.noteReads(record.delegateSessionId, files, lineCount);
@@ -6142,13 +6085,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     await (this.archiveLoad ??= (async () => {
       const rows = await readArchivedTaskRows(this.host, this.sessionId);
       if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
-      const liveIds = new Set(this.transcriptHistory.map(row => row.id));
-      const archived = rows.filter(row => !liveIds.has(row.id));
-      for (let end = archived.length; end > 0;) {
-        const start = Math.max(0, end - 1024);
-        this.transcriptHistory.unshift(...archived.slice(start, end));
-        end = start;
+      // Archived rows include the full chronological Task stream, not just
+      // a prefix. Preserve live rows which have not reached the host yet.
+      const restored = new Map(rows.map(row => [row.id, row]));
+      for (const row of this.transcriptHistory) {
+        if (!restored.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) restored.set(row.id, row);
       }
+      this.transcriptHistory.length = 0;
+      for (const row of restored.values()) this.transcriptHistory.push(row);
       this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
       this.archivedHistory = false;
     })().catch(error => { this.archiveLoad = undefined; throw error; }));
@@ -6209,6 +6153,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   /** Shared cancellation path for TaskStop and explicit desktop controls. */
   async stopSubagents(ids: string[] = [], options: { suppressDelivery?: boolean } = {}) {
+    if (!ids.length) this.delegationRetries.invalidate();
     const targets = ids.length
       ? [...new Set(ids)]
           .map((id) => this.delegations.get(id))
@@ -6220,9 +6165,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     for (const record of targets) {
       if (options.suppressDelivery) record.suppressDelivery = true;
       record.stopRequested = true;
-      record.abort();
     }
     if (targets.length) this.subagentScheduler.notifyStatusChanged(this.sessionId);
+    for (const record of targets) record.abort();
     // Cancellation is cooperative: bound the wait so a worker that ignores
     // abort cannot wedge the caller. Still-running workers are
     // explicitly returned as pending, never mislabeled as stopped.
@@ -6576,9 +6521,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       };
       const abort = () => finish(request.questions.map(() => null));
       this.pendingAskTools.set(request.requestId, { request, resolve: finish });
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
       this.emit({ type: "asktool_request", request });
-      if (signal?.aborted) abort();
-      else signal?.addEventListener("abort", abort, { once: true });
     });
   }
 
@@ -7028,6 +6973,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.overflowRecoveryInProgress = false;
     this.suppressOverflowRunEnd = false;
     this.pendingProviderRetry = undefined;
+    this.pendingLocalContextLimit = undefined;
     this.providerTransientRetryAttempt = 0;
     this.providerRateLimitRetryAttempt = 0;
     this.providerRetryHeaders = undefined;
@@ -7283,7 +7229,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private contextBudget(messages: AgentMessage[], model = this.model, tools = this.declaredTools(), basis: "history" | "projection" = "history"): ContextBudget {
-    const budget = contextBudgetLimitsFor(model);
+    const budget = contextBudgetLimitsFor(model, this.coordinator.id);
     // Calibration learns from message usage; the output-cap estimator adds the
     // active system prompt and tool schemas that the provider also receives.
     // Taking the larger full-request estimate avoids double-counting overhead
@@ -7431,9 +7377,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       written: new Set(preparation.fileOps.written),
       edited: new Set(preparation.fileOps.edited),
     };
+    // The tail is the most recent work, so its paths rank first in a bounded appendix.
+    const recentFileOps: CompactionPreparation["fileOps"] = {
+      read: new Set(preparation.recentFileOps?.read), written: new Set(preparation.recentFileOps?.written),
+      edited: new Set(preparation.recentFileOps?.edited),
+    };
     const executedCallIds = executedToolCallIdsInEntries(this.fullEntries);
     for (const message of preparation.retainedTail) {
       collectMessageFileOperations(message, fileOps, executedCallIds);
+      collectMessageFileOperations(message, recentFileOps, executedCallIds);
     }
     const candidates = this.coordinator.retain(messagesToSummarize, retentionMode === "active_turn");
     return {
@@ -7444,6 +7396,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       isSplitTurn: false,
       retainedTail: selectRetainedUserMessages(candidates, retainedUserTokens),
       fileOps,
+      recentFileOps,
     };
   }
 
@@ -7554,7 +7507,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         void runner.emit(compacted ? "session_compact" : "session_compact_failed", {
           type: compacted ? "session_compact" : "session_compact_failed",
           reason,
-          aborted: this.compactionAbort?.signal.aborted === true,
+          aborted: this.compactionAborted,
         });
       }
       return compacted;
@@ -7709,15 +7662,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     details?: unknown,
     binding: RequestModelBinding = this.currentModelBinding(),
   ): ContextCompactionRecord {
+    const finalSummary = appendExpertCompactionReminder(summary, this.expertFinishGate);
     return {
       id: randomUUID(),
-      summary: appendExpertCompactionReminder(summary, this.expertFinishGate),
+      summary: finalSummary,
       firstKeptMessageId: preparation.firstKeptEntryId,
       throughMessageId,
       tokensBefore: preparation.tokensBefore,
       ...(usage ? { usage } : {}),
       retainedTail: preparation.retainedTail,
-      details: this.checkpointDetailsWithGeneration(details),
+      details: this.checkpointDetailsWithGeneration(details, finalSummary === summary ? undefined : summary.length),
       providerId: binding.provider.id,
       modelId: binding.provider.modelId,
       createdAt: nowIso(),
@@ -7729,7 +7683,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * how many times a session has been compacted. A non-object `details` value
    * is nested rather than dropped: it belongs to whoever produced it.
    */
-  private checkpointDetailsWithGeneration(details: unknown): unknown {
+  private checkpointDetailsWithGeneration(details: unknown, expertReminderOffset?: number): unknown {
     const base =
       details && typeof details === "object" && !Array.isArray(details)
         ? (details as Record<string, unknown>)
@@ -7738,87 +7692,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           : { value: details };
     return {
       ...base,
+      ...(expertReminderOffset !== undefined ? { expertReminderOffset } : {}),
       generation: this.activeCompaction
         ? checkpointGeneration(this.activeCompaction.details) + 1
         : 1,
     };
-  }
-
-  /**
-   * Tokens one summary prompt may carry for this model window. The preflight
-   * guard and the chunk planner have to agree on it, so it is computed once here
-   * from the shared formula.
-   */
-  private summaryInputLimit(budget: {
-    hardLimit: number;
-    requestHeadroom: number;
-  }, model = this.model): number {
-    return compactionSummaryInputLimit({
-      hardLimit: budget.hardLimit,
-      requestHeadroom: budget.requestHeadroom,
-      modelMaxTokens: model.maxTokens,
-    });
-  }
-
-  private compactionSummaryWouldExceedBudget(
-    preparation: ShapedPreparation,
-    budget: { hardLimit: number; requestHeadroom: number },
-    model = this.model,
-  ): boolean {
-    // The summary covers the whole boundary range, so its input is the context
-    // that tripped the hard limit. This sizes the prompt the way pi serializes
-    // it — tool results already capped — rather than the raw messages, which
-    // overstated tool-heavy sessions by several times and skipped summaries that
-    // would have fit (#543). A prompt this large is now summarized in chunks
-    // rather than skipped (#827).
-    return (
-      estimateSummaryPromptTokens(preparation) >= this.summaryInputLimit(budget, model)
-    );
-  }
-
-  /**
-   * Fit the summary input under the provider budget. The full input is tried
-   * first; when it is too large, one reduced pass (tool results cut to a short
-   * prefix, thinking dropped) is tried before giving up. The reduced input still
-   * covers every message the checkpoint files behind its boundary, so nothing is
-   * silently dropped from the summary's scope (ADR 0282).
-   */
-  private fitSummaryInputToBudget(
-    preparation: ShapedPreparation,
-    budget: { hardLimit: number; requestHeadroom: number },
-    model = this.model,
-  ): ShapedPreparation | undefined {
-    if (!this.compactionSummaryWouldExceedBudget(preparation, budget, model)) {
-      return preparation;
-    }
-    const reduced = reduceSummaryInput(preparation);
-    if (!reduced || this.compactionSummaryWouldExceedBudget(reduced, budget, model)) {
-      return undefined;
-    }
-    return reduced;
-  }
-
-  /**
-   * Plan the summary requests for a range no single prompt can carry: the
-   * reduced input when one exists, split into contiguous chunks that each fit.
-   */
-  private planSummaryRequests(
-    preparation: ShapedPreparation,
-    budget: { hardLimit: number; requestHeadroom: number },
-    model = this.model,
-  ): AgentMessage[][] | undefined {
-    const reduced = reduceSummaryInput(preparation) ?? preparation;
-    const reserveTokens = compactionSummaryReserveTokens({
-      previousSummary: preparation.previousSummary,
-      outputBudget: compactionSummaryOutputBudget({
-        requestHeadroom: budget.requestHeadroom,
-        modelMaxTokens: model.maxTokens,
-      }),
-    });
-    return planSummaryChunks(reduced, {
-      summaryInputLimit: this.summaryInputLimit(budget, model),
-      reserveTokens,
-    });
   }
 
   private async persistCheckpoint(
@@ -7826,42 +7704,61 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     reason: ContextCompactionReason,
     willRetry: boolean,
     binding: RequestModelBinding,
+    tokensBefore: number,
     strategyState?: StagedStrategyState,
   ): Promise<boolean> {
-    const systemMessage = systemTranscriptCheckpoint(this.agent.state.messages);
-    checkpoint = {
-      ...checkpoint,
-      details: { ...(isRecord(checkpoint.details) ? checkpoint.details : {}), ...(systemMessage ? { systemMessageJson: JSON.stringify(systemMessage) } : {}) },
+    const cancelled = (): boolean => {
+      if (!this.disposed && !this.compactionAborted) return false;
+      if (!this.disposed) this.emitCompactionFailure(reason, checkpoint.tokensBefore, "Context compaction was stopped");
+      return true;
     };
-    const compactedBudget = this.contextBudget(
-      this.liveSessionContext(checkpoint, binding.model).messages, binding.model, this.prospectiveModelContext(binding).tools,
-    );
-    if (compactedBudget.tokens >= compactedBudget.hardLimit) {
-      this.emitCompactionFailure(reason, checkpoint.tokensBefore,
-        "The checkpoint did not reduce context below the safe request budget");
+    if (cancelled()) return false;
+    const systemMessage = systemTranscriptCheckpoint(this.agent.state.messages);
+    const limits = contextBudgetLimitsFor(binding.model, this.coordinator.id);
+    // Rounds are counted from the durable transcript and the streak rides in
+    // the checkpoint, so the rapid-refill breaker survives a restart (#3099).
+    const rapidRefillStreak = nextRapidRefillStreak({
+      reason, hadCheckpoint: Boolean(this.activeCompaction),
+      previousStreak: checkpointRapidRefillStreak(this.activeCompaction?.details),
+      roundsSinceCheckpoint: this.roundsSinceCheckpoint(),
+    });
+    // Every check runs before anything is persisted: a rejected checkpoint
+    // never moves the boundary. `tokensBefore` came from the same estimator.
+    const admitted = admitWithRetainedTailLadder<ContextCompactionRecord>({
+      checkpoint: {
+        ...checkpoint,
+        details: { ...(isRecord(checkpoint.details) ? checkpoint.details : {}), ...(systemMessage ? { systemMessageJson: JSON.stringify(systemMessage) } : {}), rapidRefillStreak },
+      },
+      measure: candidate => this.contextBudget(
+        this.liveSessionContext(candidate, binding.model).messages, binding.model, this.prospectiveModelContext(binding).tools,
+      ).tokens,
+      reason, before: tokensBefore, hardLimit: limits.hardLimit, autoThreshold: this.coordinator.autoCompactThreshold(limits),
+      shrinkRequired: this.coordinator.usesCheckpoints,
+    });
+    if (!admitted.ok) {
+      this.emitCompactionFailureDiagnostic(randomUUID(), "admission", checkpoint.tokensBefore, admitted.message, {
+        admission: admitted.code, contextBefore: tokensBefore, contextAfter: admitted.after,
+        hardLimit: limits.hardLimit, autoThreshold: this.coordinator.autoCompactThreshold(limits),
+        summaryTokens: estimateSummaryTokens(checkpoint.summary),
+        ...(strategyState ? { stagedStrategy: { pluginId: strategyState.pluginId, strategyId: strategyState.strategyId } } : {}),
+      }, binding);
+      this.emitCompactionFailure(reason, checkpoint.tokensBefore, admitted.message);
       return false;
     }
     // The composer would otherwise keep showing the last pre-compaction
     // request's usage until another request reports one (#2015). The estimate
     // rides in the opaque details so it survives a reload like the generation.
     checkpoint = {
-      ...checkpoint,
-      details: {
-        ...(isRecord(checkpoint.details) ? checkpoint.details : {}),
-        contextTokens: compactedBudget.tokens,
-      },
+      ...admitted.checkpoint,
+      details: { ...(isRecord(admitted.checkpoint.details) ? admitted.checkpoint.details : {}), contextTokens: admitted.after, ...(admitted.tailShrunk ? { retainedTailShrunk: true } : {}) },
     };
     try {
-      await this.host.call("session.appendCompaction", {
-        sessionId: this.sessionId,
-        compaction: checkpoint,
-        ...(strategyState ? { strategyState } : {}),
-      });
+      await this.host.call("session.appendCompaction", { sessionId: this.sessionId, compaction: checkpoint, ...(strategyState ? { strategyState } : {}) });
     } catch {
-      this.emitCompactionFailure(reason, checkpoint.tokensBefore, "Could not save the context checkpoint");
+      if (!this.disposed) this.emitCompactionFailure(reason, checkpoint.tokensBefore, "Could not save the context checkpoint");
       return false;
     }
-
+    // A successful append commits the boundary even if the turn was cancelled in flight.
     this.activeCompaction = checkpoint;
     if (strategyState) this.pendingModelCompaction = false;
     const boundary = this.fullEntries.findIndex(entry => entry.id === checkpoint.throughMessageId);
@@ -7891,10 +7788,33 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return true;
   }
 
+  /** Model responses since the active checkpoint, read from the transcript. */
+  private roundsSinceCheckpoint(): number {
+    const entries = this.entriesWithCompaction();
+    let rounds = 0;
+    for (let index = entries.length - 1; index >= 0 && entries[index]!.type !== "compaction"; index -= 1) {
+      const entry = entries[index]!;
+      if (entry.type === "message" && entry.message.role === "assistant") rounds += 1;
+    }
+    return rounds;
+  }
+
+  /**
+   * One budget per logical compaction, shared by every summary request
+   * (#3099). An active Expert reminder is appended to the checkpoint after
+   * the summary, so it counts against the same cap.
+   */
+  private summaryRequestBudget(binding: RequestModelBinding): SummaryRequestBudget {
+    const budget = createSummaryRequestBudget({ ...contextBudgetLimitsFor(binding.model, this.coordinator.id), modelMaxTokens: binding.model.maxTokens });
+    const reminder = estimateSummaryTokens(this.expertFinishGate?.compactionReminderNotice() ?? "");
+    return reminder ? { ...budget, limits: { ...budget.limits, summaryCap: Math.max(1, budget.limits.summaryCap - reminder) } } : budget;
+  }
+
   private async generateCompaction(
     preparation: ShapedPreparation,
     signal: AbortSignal,
     binding: RequestModelBinding = this.currentModelBinding(),
+    budget: SummaryRequestBudget = this.summaryRequestBudget(binding),
   ): Promise<Awaited<ReturnType<typeof compact>>> {
     const usageTurnId = this.turnId;
     const requestId = randomUUID();
@@ -7922,6 +7842,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // `streamFn`, so headers have to ride on the collection.
         models,
         binding.model,
+        budget,
         undefined,
         agentThinkingLevel(binding.thinkingLevel),
         // Without a policy pi-ai returns the first failed response as-is, which
@@ -7934,10 +7855,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (!result.ok) {
         this.emitCompactionFailureDiagnostic(
           requestId,
-          "summary_provider",
+          result.error.code === "summary_rejected" ? "summary_rejected" : "summary_provider",
           preparation.tokensBefore,
           result.error,
-          {}, binding,
+          { correctionUsed: budget.correction.spent }, binding,
         );
       }
       return result;
@@ -7945,55 +7866,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.emitCompactionFailureDiagnostic(requestId, "summary_provider", preparation.tokensBefore, error, {}, binding);
       throw error;
     }
-  }
-
-  /**
-   * Summarize a range whose prompt does not fit the provider window, however far
-   * it was reduced. Each chunk is one pi summary request — same prompt, retry
-   * policy, and headers as the single-pass path — and each carries the summary of
-   * the chunk before it, so the chain converges on one summary covering every
-   * message the checkpoint files behind its boundary. Only the last chunk is given
-   * the range's file operations, so the file list is appended to the summary
-   * exactly once.
-   */
-  private async generateChunkedCompaction(
-    preparation: ShapedPreparation,
-    chunks: AgentMessage[][],
-    signal: AbortSignal,
-    binding: RequestModelBinding = this.currentModelBinding(),
-  ): Promise<Awaited<ReturnType<typeof compact>>> {
-    let summary = preparation.previousSummary;
-    let usage: Usage | undefined;
-    let details: unknown;
-    for (const [index, messages] of chunks.entries()) {
-      const last = index === chunks.length - 1;
-      const step = await this.generateCompaction(
-        {
-          ...preparation,
-          messagesToSummarize: messages,
-          turnPrefixMessages: [],
-          isSplitTurn: false,
-          previousSummary: summary,
-          fileOps: last ? preparation.fileOps : emptyFileOps(),
-        },
-        signal,
-        binding,
-      );
-      if (!step.ok) return step;
-      summary = step.value.summary;
-      usage = addSummaryUsage(usage, step.value.usage);
-      if (last) details = step.value.details;
-    }
-    return {
-      ok: true,
-      value: {
-        summary: summary ?? "",
-        tokensBefore: preparation.tokensBefore,
-        usage,
-        retainedTail: preparation.retainedTail,
-        details: toJsonValue(details),
-      },
-    };
   }
 
   private async buildCheckpoint(
@@ -8005,6 +7877,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const entries = this.entriesWithCompaction();
     const context = buildSessionContext(entries, this.reasoningReplayIdentity(binding.model));
     const budget = this.contextBudget(context.messages, binding.model, this.prospectiveModelContext(binding).tools);
+    const summaryBudget = this.summaryRequestBudget(binding);
+    const diagnosticBudget = {
+      hardLimit: budget.hardLimit, outputBudget: summaryBudget.limits.summaryCap,
+      legacyOutputBudget: summaryBudget.limits.legacyOutput, fileCap: summaryBudget.limits.fileCap,
+    };
     const preparation = this.prepareCompactionInput(
       entries,
       budget,
@@ -8017,15 +7894,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         preparation.ok ? "no_new_history" : "summary_budget",
         undefined,
         preparation.ok ? "No new context is available to compact" : preparation.error,
-        {
-          requestShape: "not_sent",
-          hardLimit: budget.hardLimit,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: binding.model.maxTokens,
-          }),
-          plannedChunks: 0,
-        }, binding,
+        { requestShape: "not_sent", ...diagnosticBudget, plannedChunks: 0 }, binding,
       );
       return {
         ok: false,
@@ -8045,10 +7914,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           messages: preparation.value.messagesToSummarize, reason: "manual",
         }, signal);
         if (!through || !projection.summary) throw new LocalRequestError("context-validation");
-        const summary = [preparation.value.previousSummary, projection.summary].filter(Boolean).join("\n\n");
-        const checkpoint = this.createCheckpoint(preparation.value, through, summary, undefined, {
+        // The strategy's summary follows the earlier ones under the same cap as
+        // a model summary, oldest paragraphs dropped first; one that alone
+        // exceeds the cap is not committed and its staged state is dropped (#3099).
+        const joined = joinSummariesWithinCap(preparation.value.previousSummary, projection.summary, summaryBudget.limits.summaryCap);
+        if (!joined) {
+          const message = "The context strategy summary exceeds the checkpoint size limit";
+          this.emitCompactionFailureDiagnostic(randomUUID(), "summary_budget", preparation.value.tokensBefore, message, {
+            requestShape: "not_sent", ...diagnosticBudget, summaryTokens: estimateSummaryTokens(projection.summary),
+            ...(projection.strategyState ? { stagedStrategy: { pluginId: projection.strategyState.pluginId, strategyId: projection.strategyState.strategyId } } : {}),
+          }, binding);
+          return { ok: false, entries, budget, preparation: preparation.value, tokensBefore: preparation.value.tokensBefore, message };
+        }
+        const checkpoint = this.createCheckpoint(preparation.value, through, joined.text, undefined, {
           ...this.checkpointDetails(preparation.value), ...this.retainedReasoningForCheckpoint(preparation.value),
-          retainedTailMode: retentionMode, strategy: "summary",
+          retainedTailMode: retentionMode, strategy: "summary", ...(joined.trimmed ? { previousSummaryTrimmed: true } : {}),
         });
         return { ok: true, entries, budget, preparation: preparation.value, checkpoint, strategyState: projection.strategyState };
       } catch {
@@ -8059,33 +7939,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       return this.buildRolloverCheckpoint(entries, budget, preparation.value, binding);
     }
 
-    const summaryInput = this.fitSummaryInputToBudget(preparation.value, budget, binding.model);
-    const chunks = summaryInput
-      ? undefined
-      : this.planSummaryRequests(preparation.value, budget, binding.model);
+    const plan = planCompactionSummary(preparation.value, budget, binding.model.maxTokens, summaryBudget);
     this.compactionDiagnosticBudget = {
-      hardLimit: budget.hardLimit,
-      outputBudget: compactionSummaryOutputBudget({
-        requestHeadroom: budget.requestHeadroom,
-        modelMaxTokens: binding.model.maxTokens,
-      }),
-      plannedChunks: chunks?.length ?? 1,
+      ...diagnosticBudget,
+      plannedChunks: plan.kind === "chunked" ? plan.chunks.length : plan.kind === "single" ? 1 : 0,
     };
-    if (!summaryInput && !chunks) {
+    if (plan.kind === "over_budget") {
       this.emitCompactionFailureDiagnostic(
         randomUUID(),
         "summary_budget",
         preparation.value.tokensBefore,
         "Compaction summary input exceeds the safe model budget",
-        {
-          requestShape: "not_sent",
-          hardLimit: budget.hardLimit,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: binding.model.maxTokens,
-          }),
-          plannedChunks: 0,
-        },
+        { requestShape: "not_sent", ...diagnosticBudget, plannedChunks: 0 },
       );
       return {
         ok: false,
@@ -8099,14 +7964,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
     let result: Awaited<ReturnType<typeof compact>>;
     try {
-      result = summaryInput
-        ? await this.generateCompaction(summaryInput, signal, binding)
-        : await this.generateChunkedCompaction(
-            preparation.value,
-            chunks!,
-            signal,
-            binding,
-          );
+      result = plan.kind === "single"
+        ? await this.generateCompaction(plan.input, signal, binding, summaryBudget)
+        : await generateChunkedSummary(preparation.value, plan.chunks,
+            chunk => this.generateCompaction(chunk, signal, binding, summaryBudget));
     } catch (error) {
       return {
         ok: false,
@@ -8216,6 +8077,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     binding: RequestModelBinding = this.currentModelBinding(),
   ): Promise<boolean> {
     this.emit({ type: "compaction_start", reason });
+    const bindingKey = JSON.stringify([binding.provider.id, binding.provider.modelId]);
+    const paused = this.compactionBreaker.check({
+      reason, bindingKey, hasCheckpoint: Boolean(this.activeCompaction),
+      rapidRefillStreak: checkpointRapidRefillStreak(this.activeCompaction?.details),
+      roundsSinceCheckpoint: this.roundsSinceCheckpoint(),
+    });
+    if (!paused.ok) {
+      this.emitCompactionFailureDiagnostic(randomUUID(), "paused", undefined, paused.message, { requestShape: "not_sent", pause: paused.kind }, binding);
+      this.emitCompactionFailure(reason, undefined, paused.message);
+      return false;
+    }
     this.compactionAbort = new AbortController();
     let build: CheckpointBuild;
     try {
@@ -8223,11 +8095,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     } finally {
       this.compactionAbort = undefined;
     }
+    const persisted = build.ok
+      && await this.persistCheckpoint(build.checkpoint, reason, willRetry, binding, build.budget.tokens, build.strategyState);
     if (!build.ok) {
       this.emitCompactionFailure(reason, build.tokensBefore, reason === "manual" ? build.manualMessage ?? build.message : build.message);
-      return false;
     }
-    return this.persistCheckpoint(build.checkpoint, reason, willRetry, binding, build.strategyState);
+    if (persisted) this.compactionBreaker.recordSuccess();
+    else if (!this.compactionAborted) this.compactionBreaker.recordFailure(reason, bindingKey);
+    return persisted;
   }
 
   async compactManually(): Promise<void> {
@@ -8433,6 +8308,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               this.setAgentTools();
             }
             this.pendingSteering.delete(event.message);
+            this.delegationRetries.newUserTurn();
             this.backgroundHandoff.reset();
             const prompt = steering.delegationPrompt;
             this.delegationPrompt = prompt && (() => Promise.resolve(prompt));
@@ -8460,12 +8336,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // prompt normally, so this is where provider/model errors surface.
           const stopReason = event.message.stopReason;
           const localError = readLocalRequestErrorDetails(event.message);
-          const overflow = !localError && !event.message.errorMessage?.startsWith("CONTEXT_COMPACTION_FAILED:") && isContextOverflow(
+          // A hard-limit guard thrown during request preparation reaches this
+          // handler as message text only, so use the classification captured at
+          // the throw site instead of re-deriving origin from the wording (#2879).
+          const localContextLimit =
+            stopReason === "aborted" ? undefined : this.pendingLocalContextLimit;
+          this.pendingLocalContextLimit = undefined;
+          const overflow = !localError && !localContextLimit && !event.message.errorMessage?.startsWith("CONTEXT_COMPACTION_FAILED:") && isContextOverflow(
             event.message,
             effectiveModelContextWindow(this.model) || DEFAULT_CONTEXT_WINDOW,
           );
           const aborted = stopReason === "aborted" || localError?.causeName === "AbortError";
-          const failed = !aborted && (stopReason === "error" || overflow);
+          const failed = !aborted && (stopReason === "error" || overflow || localContextLimit !== undefined);
           const errorMessage =
             failed &&
             typeof (event.message as any).errorMessage === "string" &&
@@ -8474,7 +8356,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               : failed
                 ? "provider stream failed"
                 : undefined;
-          let classifiedError = overflow
+          let classifiedError = localContextLimit ?? (overflow
             ? errorMessage
               ? classifyAgentError(errorMessage)
               : {
@@ -8485,7 +8367,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 }
             : errorMessage
               ? classifyProviderError(event.message, this.providerResponseStatus)
-              : undefined;
+              : undefined);
           const nextText = content.hasText
             ? content.text
             : this.currentAssistant.content;
@@ -8877,7 +8759,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             const record = isRecord(details) && typeof details.delegationId === "string"
               ? this.delegations.get(details.delegationId)
               : undefined;
-            if (record) {
+            if (record && record.parentToolCallId === event.toolCallId && !record.taskMessage) {
               record.taskMessage = taskMessageSnapshot({
                 ...activeTool,
                 toolCallId: event.toolCallId,
@@ -9258,6 +9140,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.projectInstructionUpdates.clearPending();
     this.pendingUserMessageId = userMessageId;
     this.delegationPrompt = undefined;
+    if (typeof input === "string" || (!input.backgroundCompletion && !input.sessionMessage)) this.delegationRetries.newUserTurn();
     if (typeof input === "string") {
       const prompt = literalDelegationUserPrompt(input, this.subagents.map((role) => role.name));
       this.delegationPrompt = () => Promise.resolve(prompt);
@@ -9295,7 +9178,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.setAgentTools();
       await this.prepareInstructions(modePromptChanged);
       const completion = typeof input === "string" ? undefined : input.backgroundCompletion;
-      const completionEntries = completion ? this.historyToEntries([completion]) : [];
+      // Replaying history may already have supplied the same tool result.
+      // Skip both the injected result and its synthetic assistant carrier.
+      const completionEntries = completion && !this.fullEntries.some(entry => entry.id === completion.id)
+        ? this.historyToEntries([completion]) : [];
       if (typeof modelInput !== "string" && modelInput.attachments?.some(attachment => attachment.lineRange !== undefined)) {
         modelInput = await this.resolveFileLineReferences(modelInput);
       }
@@ -9306,6 +9192,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         timestamp: Date.now(),
       };
       const incomingMessages = completion ? completionEntries.map(entry => entry.message) : [incomingUserMessage];
+      // Only a user prompt reopens the rapid-refill breaker; a background
+      // completion starting its own turn does not.
+      if (!completion) this.compactionBreaker.noteUserPrompt();
       try {
         await this.prepareUpcomingModelRequest("completed_turn", incomingMessages);
         this.checkFirstRequestBudget(incomingMessages);
@@ -9527,6 +9416,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const queued: AgentMessage = { role: "user", content: promptContent(input), timestamp: Date.now() };
     const toolNames = this.selectedMcpTools(input);
     this.pendingSteering.set(queued, { id: message.id, toolNames, delegationPrompt: delegationUserPrompt(message) });
+    this.delegationRetries.invalidate();
     this.agent.steer(queued);
     this.expertFinishGate?.invalidateInFlight();
     for (const abortTool of this.steeringToolAborts.values()) abortTool();
@@ -9676,6 +9566,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
     this.acceptingSteering = false;
     this.gracefulStopRequested = true;
+    this.delegationRetries.invalidate();
     return { requested: true };
   }
 

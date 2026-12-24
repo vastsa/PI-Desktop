@@ -347,22 +347,23 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   choose Send now on the correction. Hold the transcript append confirmation,
   verify the correction remains in both queues, then release it. Release the
   parent's model request and observe the correction answered in the same turn.
-  Hold both delegate responses until the parent turn and the ordinary FIFO
-  follow-up settle, then release both and observe automatic batched `TaskReport`
-  delivery in one continuation turn.
+  Hold both delegate responses until the parent turn settles. Verify the ordinary
+  prompt remains in both queues. Release both delegates and observe automatic
+  batched `TaskReport` delivery before the ordinary follow-up starts.
 - **Expected:** The correction reaches the same durable turn and neither
   delegate is aborted. The correction appears once in history and leaves the
   in-memory and durable queues only after its transcript append is confirmed.
-  Ordinary input remains queued until parent settlement. Both reports are
+  Ordinary input remains queued until request settlement. Both reports are
   automatically delivered as structured
   `TaskReport` tool data (merged within the ~350ms batch window) and the
-  remaining FIFO input runs once. No graceful stop is requested.
+  remaining FIFO input runs once with the integrated answer in context. No
+  graceful stop is requested.
   In rendered Electron, both delegate nodes remain running with Stop controls
   (including cross-turn after the parent ends), then become completed after
   their reports arrive; the ordinary queued row remains until settlement.
   The parent turn's `completed` settlement creates no durable task notification
-  while a delegate is still running, and the first `completed` turn after both
-  delegates settle notifies normally; a `failed` turn and a running delegate in
+  while a delegate is still running. Only the last eligible final response
+  after queued work drains notifies; a `failed` turn and a running delegate in
   another session never suppress it.
 - **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
   Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
@@ -373,15 +374,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   acknowledgement routes through the dispatch layer with
   `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
   Composer **Stop all** while delegates are running to confirm abort and
-  pending-delivery suppression. It also releases nine sequential delegate
-  reports: the ninth remains pending at the default limit, the Composer pause
-  survives a renderer reload, Continue delivers it once without adding a user
-  message, Stop all suppresses it, and a saved limit of 16 allows delivery
-  beyond eight. The same suite runs nine real background Bash processes and
-  verifies the ninth result stays pending in Host until Continue delivers one
-  `BashOutput` and the final assistant report without a new user message.
-  CI runs this suite in the Trusted extensions Electron E2E job.
-  `pnpm test:e2e:send-now-subagents` exercises
+  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` exercises
   the production Composer queue, Main IPC, AgentHost, Rust Host and sidecar
   with a local SSE provider and a held steering transcript append. It checks
   durable queue retention until acknowledgement and automatic `TaskReport`
@@ -399,6 +392,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   registry through the real `finishTurn` and asserts the `session.endTurn`
   `createNotification` flag for the cross-turn-running, settled, failed,
   explicitly-overridden, and other-session cases.
+
+## E2E-CHAT-subagent-terminal-delivery
+
+- **Steps:** With the local deterministic provider, issue one prompt. Release
+  40 successive batches only after the parent yields, two workers together in
+  batch nine and one otherwise. Start the next batch from the report itself.
+- **Expected:** 41 distinct completed Task snapshots, 40 automatic tool rows
+  and one user message. Each report is present once in the actual model input
+  and matches the transcript. All 41 findings reach the final answer. No
+  confirmation, settings change or manual follow-up is required. All ACKs drain.
+- **Failure paths:** Complete a test run with failing assertions, then fail a
+  separate chain three times for the same classified reason. Deliver all four
+  results. Only another resume of that chain asks; decline launches nothing,
+  approval covers one attempt. Inspect a failure without child rows and a
+  partial report in the work panel. Verify the diagnosis belongs to that run.
+- **Composer retry gate:** In `test:e2e:async-scheduling`, respond with a
+  provider length stop for each worker. Resume via the oldest ID. Approve
+  attempt four and decline attempt five in the composer. Expect four unique
+  partial reports matching the four settled Task rows, one synchronous
+  refusal, one user message, no fifth worker and no outstanding delivery.
+  A new steering instruction may reopen the question only after consumption;
+  the instruction itself is not consent.
+- **Recovery:** Fail dispatch of `[A,B]`, then settle `C`. Keep the written
+  batch intact and deliver `C` separately. Drop an ACK and verify no second
+  prompt. Distinguish worker exit from transport loss; refresh the list to see
+  unresolved outcomes. Stop all during recovery and verify no later restart.
+- **Coverage:** `pnpm test:e2e:async-scheduling` covers the 40-batch path and
+  Stop all. Runtime delegation tests, Desktop component tests and
+  `subagent-handoff.test.mjs` cover failure, confirmation and handoff edges.
 
 ## E2E-CHAT-fork-completed-reply-while-running
 
@@ -3877,7 +3899,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   wheel input crosses the initial 100-message page without mounting all 1,000
   messages, then the actual latest button reaches the bottom with nonblank
   sampled frames and <=2px tail drift during 600ms after arrival. The isolated
-  instance confirms the application's normal quit dialog and exits.
+  instance quits without confirmation because only history is open.
   Late-reading regressions wait until the page has settled, then change content
   above the reading point by 120px, balance it with a -120px change below, and
   change an earlier paragraph inside a long answer. Nonempty pre-paint samples
@@ -4165,8 +4187,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   choose File Manager, built-in browser, and default browser; repeat for the
   scratch HTML file. 9) Use Copy full path and Copy relative path, then do the
   same on a reference that resolves in the session scratch store. 10) Choose
-  Show in folder on a project file and on a scratch file.
+  Show in folder on a project file and on a scratch file. 11) In a narrow reply,
+  put a long inline-code path after a short list prefix, first as a Markdown
+  link label and then as a standalone reference.
 - **Expected**:
+  - The linked path starts beside the prefix and wraps with the prose. Only the
+    Markdown link is actionable; the standalone reference still offers preview.
   - Right-clicking a file reference offers Copy full path and Copy relative
     path on each transcript surface that names it, plus Show in folder in a
     local session. An unpositioned HTML reference also has a second-level
@@ -4513,8 +4539,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      fills by `usedRatio` (nearly empty at low occupancy), the percentage
      shows ≈ used %, the popover heading shows used tokens + percentage,
      and the tooltip/aria-label use used-capacity vocabulary.
-  4. Confirm warning/critical ring colors still follow remaining capacity:
-     at remaining > 25 % the ring stays neutral even when used % is high.
+  4. Confirm ring severity colors still follow actual remaining capacity:
+     `> 30 %` stays neutral (`comfortable`), `16 %–30 %` yellow (`caution`),
+     `11 %–15 %` orange (`warning`), and `≤ 10 %` red (`critical`) in both
+     display modes.
   5. Switch back to Remaining and confirm the original display returns.
 - **Expected**: The display mode flips the ring arc, percentage, token
   count, heading, tooltip, and aria-label consistently. Color thresholds
@@ -4524,8 +4552,39 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   ADR 0223, `08-meta/decisions-log.md` (D398)
 - **Acceptance**: C (conversation & stream), Quality (preference)
 - **Milestone**: M5
-- **Status**: Unit-covered (`context-usage.test.mjs`,
-  `settings-general.test.mjs`); full scenario Draft
+- **Status**: Unit- and component-covered (`context-usage.test.mjs`,
+  `context-usage-inspector-ring.test.mjs`, `settings-general.test.mjs`)
+
+## E2E-CHAT-context-strategy-budget: Built-in compaction strategies and separated budgets
+
+- **Preconditions**: Production sidecar bundle (`packages/agent-runtime/dist-bundle/sidecar.js`)
+  talks to an isolated localhost Responses gateway with controlled usage and
+  model limits (`272K / 105K` and `64K / 32K`).
+- **Steps**:
+  1. Run a `272K / 105K` session under `pi-desktop` across `204,000`, `230,600`,
+     and `231,500` tokens.
+  2. Run a `272K / 105K` session under `codex` across `235,100` and `245,000`
+     tokens and verify `codex-users-v1` checkpoint creation.
+  3. Restore the Codex checkpoint in a fresh sidecar configured with
+     `pi-desktop` and continue the session.
+  4. Return a single tool output on a `64K` window that directly crosses
+     `hardLimit` and verify compaction runs before the next provider request.
+  5. Send a large prompt near the `64K` threshold and inspect wire
+     `max_output_tokens`.
+  6. Delegate from a `272K` parent to a pinned `64K` worker and verify its
+     successful completion and the finding queued for the parent Task call.
+- **Expected**: `pi-desktop` does not compact at `204,000` or `230,600` and
+  compacts at `231,500`; `codex` does not compact at `235,100` and compacts at
+  `245,000`; cross-strategy checkpoint restore preserves history without data
+  loss; oversized tool results compact before dispatch; wire output tokens clamp
+  dynamically below `maxTokens`.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`,
+  `04-ux/08-component-spec.md`, `docs/adr/global-context-strategies.md`
+- **Acceptance**: C (chat/stream), F (persistence), Quality
+- **Milestone**: M5
+- **Status**: Automated in CI by `pnpm test:e2e:context-strategy-budget`
+  (`scripts/e2e-context-strategy-budget.mjs`), `context-strategy-budget.test.ts`,
+  and `context-usage-inspector-ring.test.mjs`.
 
 ## E2E-AGENT-alt-enter-steers-active-turn: Enter follows up and Alt+Enter steers the active turn
 
@@ -5067,6 +5126,72 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   between a tool result and the next request.
 - **Specs:** `03-runtime/02-agent-runtime.md` §5.1.
 
+## E2E-CONTEXT-compaction-convergence
+
+- **Companion request checks:** Preserve a standalone quoted Expert header and
+  the constraints after it, with and without a recorded host reminder. A 265k
+  delegate window must carry a 225k-token prompt without reducing a short tool result.
+
+- **Preconditions:** A production sidecar, an isolated in-memory Host fixture
+  that persists checkpoints and restores sessions, and a loopback Chat
+  Completions gateway. The model mirrors issue #3099: 265,000-token window,
+  128,000 max output, reasoning on (hardLimit 251,750, automatic threshold
+  225,250, summary cap 8,192). No real provider or credentials.
+- **Steps and expected results** (one isolated sidecar per scenario):
+  0. *Replay with mock data* (`scripts/e2e/compaction-session-fixture.mjs`):
+     five generations, each four tool rounds of Write/Read batches plus a
+     120 KB delegate test log, a new batch of 24 edited and 16 read paths per
+     generation, Chinese user constraints, and a model that copies the whole
+     previous summary forward. Every summary stays within the cap (on the
+     pre-fix build the same replay grows 3k → 7k → 11k → 16k → 21k tokens),
+     the post-compaction baseline stays flat, compaction comes every five model
+     requests in every generation, each request asks for a bounded output, one
+     correction is used when the copy crosses the cap, the user constraints
+     survive every rewrite, and details keep all 120 modified paths while the
+     appendix stays within its cap, newest edits first.
+  1. *Long turn:* three tool rounds in one turn each report usage over the
+     threshold while the gateway's summaries grow with every generation. Three
+     checkpoints land inside the turn; every summary request sends `low`
+     reasoning and at most 8,192 + 4,096 output tokens (not 53,000); later
+     generations pass only the previous body (no `<read-files>`) under the
+     rewrite prompt; the oversized third summary is rejected, corrected once,
+     and every stored summary stays within the cap with `contextTokens` below
+     the threshold. Details keep the complete file list.
+  2. *Checkpoint restore:* a 13k-token summary quotes a standalone Expert
+     header and a literal terminal XML payload. Without offsets, preserve all
+     text, including ambiguous file tags. With recorded boundaries, remove only
+     the 500-path host appendix and appended reminder. Both checkpoints shrink.
+     Companion admission tests allow provider overflow recovery between the
+     automatic threshold and the hard limit, but never at the hard limit.
+  3. *Truncated summary:* a reply cut at the output limit is asked for once
+     more with a correction note; the truncated text is never stored.
+  4. *Rejected twice:* two oversized replies fail the compaction with
+     `CONTEXT_COMPACTION_FAILED` and a `summary_rejected` diagnostic, with no
+     third request and no checkpoint; the next compaction still covers the
+     earlier history.
+  5. *Rapid refill:* five refilling tool rounds produce four checkpoints; the
+     fifth automatic compaction is paused unsent (`rapid_refill`), and a new
+     prompt gets one more attempt.
+  6. *Restart:* a fresh process restored from a checkpoint whose streak is 3
+     compacts once and then pauses; the same restore from a legacy checkpoint
+     without a streak compacts normally.
+  7. *Repeated failures:* three automatic failures pause the fourth attempt
+     unsent; a manual `agent.compact` succeeds and requests flow again.
+  8. *Stop during summary:* aborting while the summary request is in flight
+     sends no correction, stores no checkpoint, reports `TURN_ABORTED`, and the
+     session answers the next prompt.
+- **Automation:** CI runs `pnpm test:e2e:compaction-convergence`
+  (`node scripts/e2e-compaction-convergence.mjs`) after building shared and the
+  production sidecar bundle. Unit and real-loop coverage:
+  `compaction-summary-budget.test.ts`, `compaction-summary-text.test.ts`,
+  `compaction-admission.test.ts`, `compaction-summary-plan.test.ts`,
+  `compaction-convergence.test.ts`, and the delegate case in
+  `subagent-context.test.ts`.
+- **Specs:** `03-runtime/02-agent-runtime.md` §5.1, ADR
+  `compaction-summary-convergence`.
+- **Limits:** native-pi sessions receive the rewritten prompts through the
+  pi-coding-agent patch; that path is not exercised here.
+
 ## E2E-IMAGE-generation-and-editing
 
 - **Preconditions:** Built task candidate containing latest origin/main; isolated
@@ -5184,12 +5309,13 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - **Preconditions**: Built agent runtime and a loopback provider fixture; real
   Agent, SDK transport, Task/TaskStop and delegate history. Host Read is a fixture.
 - **Steps**: Spawn two delegates, let each finish a Read, then leave both provider
-  streams active. Fail the parent request, send a later prompt with both resume
-  ids, and inspect the resumed requests. Repeat with user Stop and TaskStop.
-- **Expected**: Parent failure returns the session to idle; both delegates settle
-  failed with SUBAGENT_PARENT_FAILED and resume with their own prior Read context.
-  Explicit Stop/TaskStop produce aborted/stopped; both resume attempts are rejected
-  without starting another delegate. No automatic restart occurs.
+  streams active. Fail or abort only the parent request, then release the two
+  streams. Inspect the reports and resume both delegates. Repeat with model
+  TaskStop and direct desktop cancellation instead of parent failure.
+- **Expected**: The parent returns to idle without terminating the workers.
+  Both complete, deliver their own reports and resume with their own Read
+  context. Direct cancellation delivers stopped reports; model TaskStop returns
+  them synchronously without duplicate delivery. Neither permits a resume.
 - **Specs linked**: 03-runtime/02-agent-runtime.md §5f; ADR 0279.
 - **Acceptance**: C, E, Quality. **Milestone**: Maintenance.
 - **Status**: Automated headless runtime/provider integration via

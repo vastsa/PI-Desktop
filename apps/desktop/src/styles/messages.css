@@ -1499,6 +1499,10 @@
   color: var(--ds-accent);
 }
 
+.context-inspector[data-level="caution"] {
+  color: var(--ds-caution);
+}
+
 .context-inspector[data-level="warning"] {
   color: var(--ds-warning);
 }
@@ -2650,6 +2654,7 @@
   background: var(--ds-warning);
 }
 
+.subagent-topology-node.outcome-unconfirmed .subagent-topology-status-icon,
 .subagent-topology-node.outcome-timed-out .subagent-topology-status-icon {
   background: var(--ds-warning);
 }
@@ -2740,6 +2745,14 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   white-space: nowrap;
+}
+
+.subagent-issue-notice {
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .subagent-topology-node-summary {

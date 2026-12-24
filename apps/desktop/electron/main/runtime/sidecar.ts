@@ -40,7 +40,7 @@ import { clearActiveBackgroundSubagents, recordActiveBackgroundSubagents } from 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
   observeBackgroundResult?: (event: AgentEventEnvelope) => void;
-  onSubagentDeliveriesReady?: (sessionId: string) => void;
+  subagentContinuations?: ReturnType<typeof import("./subagent-continuations").createSubagentContinuationCoordinator>;
   steeringReplies: Set<string>;
   logger: Logger;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -96,7 +96,7 @@ export type SidecarRuntimeDependencies = {
 export function createSidecarRuntime({
   runtimeState,
   observeBackgroundResult,
-  onSubagentDeliveriesReady,
+  subagentContinuations,
   steeringReplies,
   logger,
   sendToRenderer,
@@ -140,23 +140,21 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
-    runtimeState.agentHostBridge?.ingest(envelope);
-    sendToRenderer(IPC.event.agentMessage, envelope);
+    const bridge = runtimeState.agentHostBridge;
+    bridge?.ingest(envelope);
+    if (!bridge?.requests?.defer(envelope)) sendToRenderer(IPC.event.agentMessage, bridge?.requests?.project(envelope) ?? envelope);
     publishLanAgentEvent(envelope);
   };
-  const activeToolCalls = new Map<
-    string,
-    {
-      sessionId: string;
-      toolCallId: string;
-      toolName: string;
-      startedAt: number;
-      turnId?: string;
-      parentToolCallId?: string;
-      nestedParentToolCallId?: string;
-      agentName?: string;
-    }
-  >();
+  const activeToolCalls = new Map<string, {
+    sessionId: string;
+    toolCallId: string;
+    toolName: string;
+    startedAt: number;
+    turnId?: string;
+    parentToolCallId?: string;
+    nestedParentToolCallId?: string;
+    agentName?: string;
+  }>();
   const toolKey = (sessionId: string, toolCallId: string) => `${sessionId}:${toolCallId}`;
   /**
    * A crashed turn whose session moved on can never finalize: the newer turn's
@@ -233,17 +231,14 @@ export function createSidecarRuntime({
       sendToRenderer(IPC.event.agentMessage, params as AgentEventEnvelope);
       return;
     }
-    if (method === "subagent.statusChanged") {
+    if (method === "subagent.lifecycle" || method === "subagent.statusChanged" || method === "subagent.deliveriesReady") {
       if (runtimeState.sidecar !== s) return;
-      recordActiveBackgroundSubagents(runtimeState, params);
-      sendToRenderer(IPC.event.subagentsChanged, params);
-      return;
-    }
-    if (method === "subagent.deliveriesReady") {
-      if (runtimeState.sidecar !== s) return;
-      const sid = (params as { sessionId?: unknown } | null)?.sessionId;
-      if (typeof sid === "string" && sid.trim()) {
-        onSubagentDeliveriesReady?.(sid);
+      if (method === "subagent.lifecycle") subagentContinuations?.lifecycle(s, params);
+      else if (method === "subagent.deliveriesReady") subagentContinuations?.wake();
+      else {
+        recordActiveBackgroundSubagents(runtimeState, params);
+        if (subagentContinuations) subagentContinuations.status(s, params);
+        else sendToRenderer(IPC.event.subagentsChanged, params);
       }
       return;
     }
@@ -251,6 +246,7 @@ export function createSidecarRuntime({
       if (runtimeState.sidecar !== s) return;
       const envelope = params as AgentEventEnvelope;
       observeBackgroundResult?.(envelope);
+      subagentContinuations?.observe(s, envelope);
       const event = envelope.event;
       if (event.type === "tool_start") {
         activeToolCalls.set(toolKey(envelope.sessionId, event.toolCallId), {
@@ -353,6 +349,7 @@ export function createSidecarRuntime({
     skillScopes.revokeAll();
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
+    void subagentContinuations?.exited(s, code != null || signal != null);
     for (const tool of interruptedToolCalls) {
       logger.app("tool", "error", "tool execution interrupted", {
         sessionId: tool.sessionId,
@@ -804,6 +801,7 @@ export function createSidecarRuntime({
     systemProxyRelayUrl: currentSystemProxyRelayUrl(),
   });
   logger.app("runtime", "info", "agent sidecar configured");
+  subagentContinuations?.wake();
   };
   return { emitAgentEvent, wireSidecar, startSidecar };
 }

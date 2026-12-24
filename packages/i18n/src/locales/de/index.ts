@@ -766,6 +766,7 @@ export const de = {
     "subagentCreating": "Starte Subagent…",
     "subagentStatus": {
       "running": "Läuft",
+      "unconfirmed": "Ergebnis unbestätigt",
       "completed": "Abgeschlossen",
       "timed_out": "Zeitüberschreitung",
       "aborted": "Angehalten",
@@ -773,6 +774,14 @@ export const de = {
       "failed": "Fehlgeschlagen",
       "denied": "Abgelehnt"
     },
+    "subagentIssue": {
+      "outcome_unconfirmed": "Die Verbindung zur Laufzeitumgebung wurde getrennt. Das Ergebnis konnte nicht bestätigt werden. Prüfe die bisherigen Änderungen. Die Aufgabe wurde nicht automatisch neu gestartet.",
+      "delivery_unconfirmed": "Der Bericht wurde gespeichert, aber der Empfang durch den Hauptagenten konnte nicht bestätigt werden.",
+      "report_missing": "Der Berichtstext konnte nicht wiederhergestellt werden.",
+      "delivery_rejected": "Die Zustellung an den Hauptagenten wurde abgelehnt."
+    },
+    "subagentPartialOutput": "Teilausgabe",
+    "subagentDiagnostic": "Diagnose",
     "processingFor": "Verarbeitung · {{time}}",
     "processedFor": "Verarbeitet für {{time}}",
     "thinkingFor": "Nachdenken · {{time}}",
@@ -955,8 +964,6 @@ export const de = {
     toastSubagentFinishedOne: "Subagent {{name}} abgeschlossen",
     toastSubagentFinishedMany: "{{count}} Subagenten abgeschlossen",
     toastCircuitBreakerTripped: "Automatische Hintergrundfortsetzung nach wiederholten Durchläufen pausiert. Sende eine Nachricht zum Fortsetzen.",
-    continuationPaused: "Hintergrundfortsetzung pausiert. Ergebnisse warten auf Übergabe.",
-    continueBackground: "Hintergrundarbeit fortsetzen",
     runningCount: "{{count}} laufen",
     expand: "{{label}} ausklappen",
     collapse: "{{label}} einklappen",
@@ -1978,8 +1985,6 @@ sklm: {
     foregroundCacheWarmingDesc: "Hält den Prompt-Cache der ausgewählten Unterhaltung nach einem Durchlauf aktiv. Wenn der Hauptagent auf Subagenten wartet, bleibt der Cache auch beim Seitenwechsel aktiv. Die Anfragen verbrauchen Anbieterkontingent.",
     backgroundJobContinuation: "Nach Hintergrundaufgaben fortfahren",
     backgroundJobContinuationDesc: "Lokale Gespräche nach angeforderten Tests oder Builds mit den bestehenden Berechtigungen fortsetzen. Standardmäßig aus. Ausschalten verwirft wartende Fortsetzungen, beendet aber keine Prozesse.",
-    backgroundContinuationLimit: "Limit für automatische Fortsetzungen",
-    backgroundContinuationLimitDesc: "Maximale Folge von Runden, die durch Hintergrundergebnisse ausgelöst werden. Danach warten die Ergebnisse, bis du fortsetzt.",
     "infiniteProviderRetry": "Bis zum Erfolg wiederholen",
     "infiniteProviderRetryDesc": "Netzwerk- und vorübergehende Anbieterfehler werden bis zum Erfolg wiederholt. Du kannst den Lauf weiterhin stoppen; der API-Verbrauch kann fortlaufen.",
     "sessionContextDefaultOpen": "Sitzungskontext standardmäßig öffnen",

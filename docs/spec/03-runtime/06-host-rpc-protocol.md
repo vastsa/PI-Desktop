@@ -245,7 +245,8 @@ normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
 `tooLarge`; stored objects and original output files are unchanged. Schema v44
 brings stable v43 databases into Epoch 2 with a guarded backup and the same
 orthogonal base-mode, expert and task-slot columns as the v40-to-v41 path.
-Schema v45 records that shared project roots may exist (ADR 0249). A fresh database
+Schema v45 records that shared project roots may exist (ADR 0249). Schema v46
+adds independent identity for scheduled Goal checkpoints. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -941,7 +942,15 @@ RPCs. The read and mutation class limits above also bound those blocking
 threads. Results and error codes are unchanged; a blocking task that panics
 returns `INTERNAL` instead of dropping the response.
 
-`session.appendMessage` is idempotent by message id. An id already indexed in
+`session.appendMessage` is idempotent by message id. For a trusted TaskReport
+retry only, `retryFromTurnId` (and optional bounded `retryFromTurnIds` when
+multiple prior unconfirmed attempts exist) rebinds the existing indexed receipt
+from an errored admission to a running one in the same session and returns
+`rebound`.
+Neither turn may contain any other message. If the first append never committed,
+insert the missing receipt once after the same turn checks. Never append another
+copy or mutate permissions, physical usage or success state on retry.
+An id already indexed in
 another session is remapped to `{sessionId}:{id}` before the JSONL write, and
 a later replay of the original id is a no-op (D444). Electron main may keep
 message appends in its application-owned outbox while host-core is restarting;
@@ -1930,7 +1939,7 @@ user messages; this metadata is not an execution credential.
 
 Main-only Bash methods (none is in the model-side proxy allowlist):
 
-- `backgroundContinuations.list {}` returns ready `{id, sessionId, state, exitCode}` entries in job start order.
+- `backgroundContinuations.list {}` returns claimable `tasks` with `{id, sessionId, sourceTurnId, state, exitCode}` in job start order and a same-lock `pending` snapshot with `{id, sessionId, sourceTurnId}` including finite running work and the source-settlement gap. Healthy resident services are excluded.
 - `backgroundContinuations.claim {sessionId, id, turnId}` atomically starts one pending intent and returns the original bounded `BackgroundJobSnapshot`; it fails with `PERMISSION_DENIED` when the turn is no longer running or the intent is not claimable.
 - `backgroundContinuations.claimBatch {sessionId, turnId, ids?}` atomically starts the requested (or all ready) pending intents for that live turn and returns `{jobs: BackgroundJobSnapshot[]}`; a turn that is no longer running or has nothing claimable fails with `PERMISSION_DENIED`.
 - `backgroundContinuations.consume {sessionId, id}` records terminal tool-result receipt.
@@ -1939,7 +1948,9 @@ Main-only Bash methods (none is in the model-side proxy allowlist):
 
 Intent registration is automatic, not model-flag driven: with `backgroundJobContinuationEnabled !== false` (the default, including absent legacy settings), a local parent-Agent Bash task creates an intent when it settles. Yielded finite commands register terminal delivery generally; explicit background daemons (`runInBackground`) register only abnormal `failed` delivery. Explicit `backgroundJobContinuationEnabled: false`, a non-Agent tool policy, a remote workspace, or settings writes that disable continuation revoke pending entries atomically. `notifyOnExit` is not a model tool argument. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. `backgroundTasks.stop {id, suppressDelivery?}` stops one task (default keeps delivery); `backgroundTasks.stopSession {sessionId, suppressDelivery?}` defaults `suppressDelivery` to `true`, stops running tasks for the session, and suppresses pending automatic deliveries. No persisted database schema changes are needed.
 
-Subagent continuation control plane (Main-only sidecar RPC): every `agent.*` method first goes through the shared sidecar dispatch guard that offers it to the scheduler handler. `agent.listSubagents {sessionId}` returns summaries plus `pendingDeliveryCount` covering ready and claimed-but-unacknowledged deliveries and `hasActiveOrPending` that also covers isolated disposal tombstones; `agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. `agent.ackSubagentDeliveries` accepts at most 100 IDs per call and is idempotent: it acknowledges or consumes already requeued IDs and returns every requested ID, so Main retries incomplete or failed batches and flushes pending acknowledgements before claiming again. Main splits acknowledgements into batches of at most 100 IDs, requires every requested ID in `acknowledged`, and keeps its delivered markers until the full acknowledgement succeeds; transient or unrecognized dispatch failures requeue and retry with bounded backoff instead of reporting the session drained.
+Subagent continuation control plane (Main-only sidecar RPC): the shared dispatch guard offers every `agent.*` method to the scheduler first.
+`agent.listSubagents {sessionId, acceptedDeliveryIds?}` returns summaries, `pendingDeliveryCount` (ready and claimed-but-unacknowledged), `hasActiveOrPending` (including disposal tombstones) and `pendingTurnIds` (known source turns). Accepted IDs affect only the last two fields, never lease, count or ACK state.
+`agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. ACK is idempotent, including already requeued IDs. Main requires every ID in `acknowledged`, retries incomplete ACKs in batches of at most 100 before new claims and keeps delivered markers until success. Retry transient admission failures with bounded backoff; never replay an accepted prompt.
 
 ### Session Experts & Exclusive Host Task Slot (`experts.*`, `task.*`)
 
@@ -1987,3 +1998,22 @@ Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
 | `1009` | `TASK_SLOT_OCCUPIED` / `EXPERT_CONFIRMATION_STALE` / `EXPERT_LOCKED` | Mutual-exclusion conflict, stale confirmation, or immutable binding |
 | `1012` | `EXPERT_UNSUPPORTED_SURFACE` | Expert operation attempted on a remote workspace (`remote-project:`) |
 | `1013` | `LIMIT_EXCEEDED` | Session state quota exceeded (10 MiB / 512 keys / 256 files) |
+
+## Scheduled Goal resumption
+
+Desktop passes `{ sessionId, expectedDue: { revision, nextDueAt, lastRunId, dueId } }`
+from `goals.due` to `goals.resumeDue`. Host Core checks the current goal and
+resumes its carrying run under one state lock. A paused, closed, missing,
+changed or no-longer-due goal returns `{ continue: false }` without a write
+or notification. Only an idle, matching Goal run may continue. A resumed
+run emits `modes.changed` once. Retrying a dispatch needs no state change
+when the run is already running and has no active turn. Agent Host still checks the turn claim.
+
+Desktop includes the same `expectedDue` in scheduler calls to
+`goals.setNextDue` and `goals.setStatus`. A changed or inactive goal rejects
+the write with `GOAL_REVISION_CONFLICT`. Calls without this optional guard
+keep their existing semantics. The Host generates a new opaque `dueId` on
+every schedule write, even if its timestamp and carrying run match. For
+accepted dispatch cleanup only, Desktop may read `goals.get` after a revision
+conflict and retry with the current revision if the Goal is still active and its
+deadline, carrying run, and checkpoint ID are unchanged. See the [scheduled Goal resumption decision](../../adr/scheduled-goal-resume.md).

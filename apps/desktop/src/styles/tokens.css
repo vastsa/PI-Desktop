@@ -172,6 +172,7 @@
   --ds-send-disabled-fg: color-mix(in oklab, var(--gray-900) 70%, transparent);
   --ds-placeholder-ink: color-mix(in oklab, var(--gray-0) 42%, transparent);
   --ds-success: #40c977;
+  --ds-caution: #e5b93c;
   --ds-warning: #ff8549;
   --ds-error: #ff6764;
   --ds-info: var(--gray-300);
@@ -353,6 +354,7 @@
   --ds-switch-knob-off: #ffffff;
   --ds-switch-knob-on: #ffffff;
   --ds-success: #00a240;
+  --ds-caution: #946b00;
   --ds-warning: #e25507;
   --ds-error: #e02e2a;
   --ds-info: #5d5d5d;
@@ -408,6 +410,7 @@
   --color-accent-hover: var(--ds-accent-hover);
   --color-accent-soft: var(--ds-accent-soft);
   --color-success: var(--ds-success);
+  --color-caution: var(--ds-caution);
   --color-warning: var(--ds-warning);
   --color-error: var(--ds-error);
   --color-info: var(--ds-info);

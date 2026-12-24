@@ -939,6 +939,9 @@ async fn guarded_model_change_refuses_stale_model_and_mode() {
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
 }
 
+#[path = "modes_rpc_tests/due_resume_tests.rs"]
+mod due_resume_tests;
+
 #[tokio::test]
 async fn guarded_reasoning_change_keeps_model_and_refuses_policy_fields() {
     let h = Harness::new("agent");

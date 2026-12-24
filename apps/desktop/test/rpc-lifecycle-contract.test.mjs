@@ -180,7 +180,9 @@ test("turn ownership and execution queue wake only after durable turn settlement
   assert.match(plansSource, /const finalizationKey = planSubmissionTurnKey\(id, turnId\)/);
   assert.match(plansSource, /turnFinalizations\.get\(finalizationKey\)/);
   assert.match(plansSource, /turnFinalizations\.set\(finalizationKey, finalization\)/);
-  assert.match(finishSource, /await runtimeState\.host\.call<[\s\S]*?\("session\.endTurn"/);
+  assert.match(finishSource, /const host = runtimeState\.host;\s*const persist = \(\) => host\.call<[\s\S]*?\("session\.endTurn"/);
+  assert.match(finishSource, /const result = await persist\(\)\.catch[\s\S]*?return await persist\(\);/);
+  assert.ok(finishSource.indexOf("await persist()") < finishSource.lastIndexOf("activeTurns.delete"));
   assert.ok(
     finishSource.indexOf('"session.endTurn"') <
       finishSource.lastIndexOf("activeTurns.delete"),
@@ -219,7 +221,8 @@ test("app quit waits for one idempotent teardown before allowing the follow-up q
   assert.match(shutdownModuleSource, /shutdownPromise: Promise<void> \| null/);
   assert.match(shutdownSource, /if \(state\.shutdownComplete\) return/);
   assert.match(shutdownSource, /event\.preventDefault\(\)/);
-  assert.match(shutdownSource, /if \(state\.shutdownPromise \|\| quitConfirmationPending\) return/);
+  assert.match(shutdownSource, /if \(state\.shutdownPromise\) return/);
+  assert.match(shutdownSource, /if \(quitConfirmationPending && !isUpdateRestart\) return/);
   assert.ok(
     shutdownSource.indexOf('logger.app("lifecycle", "info", "app shutdown")') <
       shutdownSource.indexOf("await liveCallService?.endForLifecycle"),
@@ -227,7 +230,7 @@ test("app quit waits for one idempotent teardown before allowing the follow-up q
   );
   assert.ok(
     shutdownSource.indexOf("event.preventDefault()") <
-      shutdownSource.indexOf("if (state.shutdownPromise || quitConfirmationPending) return"),
+      shutdownSource.indexOf("if (state.shutdownPromise) return"),
     "the first quit must be prevented before the idempotence guard returns",
   );
   // Panel windows and docked views are the only pages that call the host and the

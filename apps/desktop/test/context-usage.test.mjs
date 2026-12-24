@@ -6,6 +6,7 @@ import {
   calculateTokenRate,
   calculateContextUsage,
   contextOccupancyTokens,
+  contextUsageLevel,
   contextUsageView,
   estimateResponseOutputTokens,
   estimateToolTokenUsage,
@@ -57,6 +58,20 @@ test("an absent or unrecognised display value keeps the remaining default", () =
   assert.equal(resolveContextUsageDisplay("remaining"), "remaining");
   assert.equal(resolveContextUsageDisplay("bogus"), "remaining");
   assert.equal(resolveContextUsageDisplay(null), "remaining");
+});
+
+test("contextUsageLevel maps exact remaining-percentage boundaries to four severity tiers (#3114)", () => {
+  assert.equal(contextUsageLevel(100), "comfortable");
+  assert.equal(contextUsageLevel(31), "comfortable");
+  assert.equal(contextUsageLevel(30), "caution");
+  assert.equal(contextUsageLevel(16), "caution");
+  assert.equal(contextUsageLevel(15), "warning");
+  assert.equal(contextUsageLevel(11), "warning");
+  assert.equal(contextUsageLevel(10), "critical");
+  assert.equal(contextUsageLevel(1), "critical");
+  assert.equal(contextUsageLevel(0), "critical");
+  assert.equal(contextUsageLevel(-1), "critical");
+  assert.equal(contextUsageLevel(Number.NaN), "comfortable");
 });
 
 test("context window prefers the selected model catalog over provider fallback", () => {

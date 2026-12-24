@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 45 as const;
+export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.2-beta.2";
+export const APP_VERSION = "0.25.2-beta.3";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -212,8 +212,6 @@ export const IPC = {
     lanWebUiAdmin: "pi-desktop/lan-webui/admin",
     configSyncGetState: "pi-desktop/configSync/getState",
     backgroundTasksList: "pi-desktop/backgroundTasks/list",
-    backgroundContinuationStatus: "pi-desktop/backgroundTasks/continuationStatus",
-    backgroundContinuationResume: "pi-desktop/backgroundTasks/resumeContinuation",
     backgroundTasksOutput: "pi-desktop/backgroundTasks/output",
     backgroundTasksStop: "pi-desktop/backgroundTasks/stop",
     backgroundTasksStopSession: "pi-desktop/backgroundTasks/stopSession",
@@ -547,7 +545,6 @@ export const IPC = {
     configSyncChanged: "pi-desktop/configSync/event/changed",
     /** A chat-started background task started, exited, or was stopped. */
     backgroundTasksChanged: "pi-desktop/backgroundTasks/event/changed",
-    backgroundContinuationStatusChanged: "pi-desktop/backgroundTasks/event/continuationStatusChanged",
     /** Live subagent registry state changed for a session. */
     subagentsChanged: "pi-desktop/subagents/event/changed",
     /** What a running sync is doing, while it is still running. */

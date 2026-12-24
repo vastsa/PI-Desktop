@@ -96,7 +96,8 @@ test("turn_end remains a per-tool-turn boundary rather than a terminal run state
     store,
     /event\.type === "agent_end" \|\|\s*event\.type === "turn_end"/,
   );
-  assert.match(store, /case "agent_end":[\s\S]*?set\(\{ isRunning: false \}\)/);
+  assert.match(events, /case "agent_end":\s*set\(\{ isRunning: !!envelope\.requestPending \}\)/);
+  assert.match(events, /event\.type === "request_idle"[\s\S]*?isRunning: false/);
   assert.match(store, /case "turn_end":\s*break/);
 });
 
@@ -107,7 +108,8 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   const guard = modelRequestContext.slice(modelRequestContext.indexOf("export function checkModelRequestBudget("),
     modelRequestContext.indexOf("/** Await before Pi"));
   assert.match(guard, /if \(budget\.tokens < budget\.hardLimit\) return;/);
-  assert.match(guard, /if \(!enabled\) \{\s*throw new Error\("CONTEXT_TOO_LARGE:/);
+  assert.match(guard, /if \(!enabled\) throw new LocalContextLimitError\(\);/);
+  assert.match(modelRequestContext, /class LocalContextLimitError extends Error[\s\S]*?CONTEXT_TOO_LARGE:/);
   assert.match(guard, /CONTEXT_COMPACTION_FAILED: checkpoint remained above/);
   assert.match(modelRequestContext, /if \(!outcome\.ok\) \{[\s\S]*?throw new Error\(`CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
   assert.match(modelRequestContext, /checkModelRequestBudget\(input\.budget\(context\), input\.enabled\)/);
@@ -154,7 +156,7 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   assert.match(hostPermissions, /"new_context"/);
 });
 
-test("a delegate gets the session's turn-boundary budget protection (ADR 0299)", () => {
+test("a delegate gets the session's turn-boundary budget protection (ADR 0299)", async () => {
   // The delegate Agent wires the same hook the session does, and the budget
   // comes from the shared module evaluated against the run's resolved model.
   assert.match(subagent, /prepareNextTurnWithContext:\s*\(context, signal\)\s*=>/);
@@ -167,7 +169,7 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   assert.match(subagent, /error\.code === "CONTEXT_TOO_LARGE"/);
   // Fallback alternatives are re-evaluated against their own window before
   // switching; one that cannot fit is skipped with the reason recorded.
-  assert.match(subagent, /contextBudgetFor\(binding\.model, carried\)/);
+  assert.match(subagent, /contextBudgetFor\(binding\.model, carried, this\.opts\.contextStrategy\)/);
   assert.match(
     subagent,
     /budget\.tokens >= budget\.hardLimit[\s\S]*?recordModelFailure\(identity/,
@@ -176,12 +178,18 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   // lifecycle details the parent sees carry both flags (ADR 0299 decision 4).
   assert.match(subagent, /contextCompactions\?: number/);
   assert.match(subagent, /contextDegraded\?: boolean/);
-  assert.match(runtime, /contextCompactions: record\.result\.contextCompactions/);
-  assert.match(runtime, /contextDegraded: record\.result\.contextDegraded/);
+  const { delegationSummary, settledDelegationMessage } = await import(
+    "../../../packages/agent-runtime/src/delegation-message.ts"
+  );
+  const result = { contextCompactions: 2, contextDegraded: true };
+  const summary = delegationSummary({ delegationId: "worker", status: "completed", result });
+  const { toolResult } = settledDelegationMessage({}, summary, result);
+  assert.equal(toolResult.details.contextCompactions, 2);
+  assert.equal(toolResult.details.contextDegraded, true);
   // A resumed chain is seeded within the delegate's own budget (decision 7):
   // the oldest tool call/result pairs leave first, and a stripped carrier
   // stops claiming "toolUse".
-  assert.match(runtime, /budget: contextBudgetLimitsFor\(model\)/);
+  assert.match(runtime, /budget: contextBudgetLimitsFor\(model, this\.coordinator\.id\)/);
   assert.match(delegationHistory, /truncateSeededMessages/);
   assert.match(delegationHistory, /\.\.\.message, content, stopReason: "stop"/);
   // The compaction itself uses the runtime-owned preparation, the session's
@@ -274,7 +282,8 @@ test("compaction runs inline and only successful checkpoints reach persistence",
     runtime,
     /private async buildCheckpoint\(\s*signal: AbortSignal,\s*retentionMode: CompactionRetentionMode,\s*binding: RequestModelBinding = this\.currentModelBinding\(\),?\s*\)/,
   );
-  assert.match(runtime, /if \(!build\.ok\) \{\s*this\.emitCompactionFailure\([^;]+;\s*return false;\s*\}\s*return this\.persistCheckpoint\(/);
+  assert.match(runtime, /const persisted = build\.ok\s*&& await this\.persistCheckpoint\(/);
+  assert.match(runtime, /if \(!build\.ok\) \{\s*this\.emitCompactionFailure\(/);
 });
 
 test("compaction lifecycle keeps the renderer busy until its actual terminal event", () => {
@@ -340,8 +349,8 @@ test("legacy fallback windows still replay in full but are no longer generated",
   }), window);
   assert.match(runtime, /retainedTailForContext\(checkpoint\.retainedTail, checkpoint\.details\)/);
   assert.doesNotMatch(runtime, /fallbackRetainedTail|selectRecentTail/);
-  assert.match(runtime, /private planSummaryRequests\(/);
-  assert.match(runtime, /private async generateChunkedCompaction\(/);
+  assert.match(runtime, /planCompactionSummary\(preparation\.value,/);
+  assert.match(runtime, /await generateChunkedSummary\(preparation\.value, plan\.chunks,/);
 });
 
 test("a fallback notice is stripped without discarding its carried summary", () => {

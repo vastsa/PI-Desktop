@@ -59,6 +59,7 @@ pub(super) async fn handle(
             .map(|task| task.started_at)
     });
     let mut ready = Vec::new();
+    let mut finite = Vec::new();
     for (id, source_turn, on_abnormal_exit_only) in pending {
         let Some(task) = st.background_tasks.tasks.get(&id).cloned() else {
             continue;
@@ -76,29 +77,42 @@ pub(super) async fn handle(
                 .cancel_continuations(None, None, Some(&id));
             continue;
         }
-        if source_status.as_deref() != Some("running") && task.settled.borrow().is_some() {
-            let Ok(shared) = task.shared.try_lock() else {
-                continue;
-            };
-            let final_state = shared.state;
-            let exit_code = shared.exit_code;
-            drop(shared);
-            if on_abnormal_exit_only && final_state != background_tasks::BackgroundTaskState::Failed
-            {
-                st.background_tasks
-                    .cancel_continuations(None, None, Some(&id));
-                continue;
-            }
+        let settled = task.settled.borrow().is_some();
+        if on_abnormal_exit_only && !settled {
+            continue;
+        }
+        let outcome = if settled {
+            task.shared
+                .try_lock()
+                .ok()
+                .map(|shared| (shared.state, shared.exit_code))
+        } else {
+            None
+        };
+        if on_abnormal_exit_only
+            && outcome
+                .is_some_and(|(state, _)| state != background_tasks::BackgroundTaskState::Failed)
+        {
+            st.background_tasks
+                .cancel_continuations(None, None, Some(&id));
+            continue;
+        }
+        finite.push(json!({"id": id, "sessionId": task.session_id, "sourceTurnId": source_turn}));
+        if source_status.as_deref() == Some("running") {
+            continue;
+        }
+        if let Some((final_state, exit_code)) = outcome {
             ready.push(json!({
                 "id": id,
                 "sessionId": task.session_id,
+                "sourceTurnId": source_turn,
                 "state": final_state,
                 "exitCode": exit_code,
             }));
         }
     }
     if method == "backgroundContinuations.list" {
-        return Ok(json!({"tasks": ready}));
+        return Ok(json!({"tasks": ready, "pending": finite}));
     }
     let session_id = request
         .session_id
@@ -297,6 +311,11 @@ mod tests {
         let (dir, state, session, turn) = fixture(true).await;
         let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
         settle(&state, &session, &id).await;
+        let waiting = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(waiting["pending"][0]["sourceTurnId"], turn);
+        assert_eq!(waiting["pending"][0]["sessionId"], session);
         assert_eq!(
             handle(state.clone(), "backgroundContinuations.list", json!({}))
                 .await

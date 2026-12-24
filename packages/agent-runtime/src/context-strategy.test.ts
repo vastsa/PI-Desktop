@@ -15,8 +15,11 @@ import { HandlerLifecycle } from "./extensions/handler-lifecycle.js";
 import { LocalRequestError } from "@earendil-works/pi-ai";
 import { DesktopAgentRuntime, type AgentRuntimeOptions } from "./runtime.js";
 
+// Replies carry enough work that a checkpoint makes the context smaller: a
+// compaction that does not shrink the context is rejected (#3099).
 const history: UiMessage[] = ["first request", "first reply", "second request", "second reply"].map((content, index) => ({
-  id: `row-${index}`, role: index % 2 === 0 ? "user" : "assistant", status: "complete", content,
+  id: `row-${index}`, role: index % 2 === 0 ? "user" : "assistant", status: "complete",
+  content: index % 2 === 0 ? content : `${content} ${"with detailed working notes ".repeat(200)}`,
   createdAt: new Date(1000 * (index + 1)).toISOString(),
 }));
 const cleanups: Array<() => Promise<void>> = [];
@@ -204,7 +207,7 @@ function controlledStrategy(strategy: ContextStrategy) {
       if (method === "contextStrategy.write") writes.push(params);
       return { history: "original", revision: "", values: {} } as Result;
     },
-  }, "fixture", (messages) => ({ tokens: messages.length * 100, hardLimit: 200, keepRecentTokens: 60, requestHeadroom: 100 }));
+  }, "fixture", (messages) => ({ tokens: messages.length * 100, contextWindow: 300, inputLimit: 300, hardLimit: 200, autoCompactAt: 180, keepRecentTokens: 60, requestHeadroom: 100 }));
   coordinator.register(spec, strategy, { on: () => {}, registerTool: () => {} });
   const activate = () => coordinator.activate(new Map([[spec.id, true]]), lifecycle);
   const projectRequest = () => coordinator.project({ ...input, messages: [...input.messages] });
@@ -462,6 +465,45 @@ it.each([true, false])("sends manual state only with the checkpoint (append fail
     expect(JSON.stringify(run.checkpoint)).not.toContain("cache-only");
   }
   expect(run.writes).not.toContainEqual(expect.objectContaining({ method: "contextStrategy.write" }));
+});
+
+it("rejects an oversized strategy summary without committing it or its staged state (#3099)", async () => {
+  const run = await fixture({ source: `
+    pi.registerContextStrategy({id:"notes", async project(request, context) {
+      await context.state.set("note", "staged");
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return {operations:[{kind:"summarize",ids,text:"strategy notes ".repeat(5000)}]};
+    }});` });
+  const runtime = await run.start(selected);
+  await expect(runtime.compactManually()).rejects.toThrow(/checkpoint size limit/i);
+  expect(run.checkpoint).toBeUndefined();
+  expect(run.writes).not.toContainEqual(expect.objectContaining({ method: "session.appendCompaction" }));
+  expect(run.writes).not.toContainEqual(expect.objectContaining({ method: "contextStrategy.write" }));
+});
+
+it("keeps compacting with a strategy after an oversized legacy summary, dropping its oldest paragraphs (#3099)", async () => {
+  const run = await fixture({ source: `
+    pi.registerContextStrategy({id:"notes", async project(request) {
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return {operations:[{kind:"summarize",ids,text:"newest strategy notes. ".repeat(60)}]};
+    }});` });
+  // An older build left a summary near the cap, with its file appendix.
+  const paragraphs = Array.from({ length: 18 }, (_, i) => `legacy paragraph ${i} ${"y".repeat(1_180)}`);
+  const legacy: ContextCompactionRecord = {
+    id: "legacy", summary: `${paragraphs.join("\n\n")}\n\n<read-files>\nsrc/a.ts\n</read-files>`,
+    throughMessageId: "row-1", firstKeptMessageId: "row-0", retainedTail: [], tokensBefore: 50_000,
+    details: { strategy: "summary" }, createdAt: new Date(500).toISOString(),
+  };
+  const runtime = await run.start(selected, legacy);
+  await runtime.compactManually();
+
+  const summary = run.checkpoint?.summary ?? "";
+  expect(summary).toContain("newest strategy notes.");
+  expect(summary.indexOf("legacy paragraph 17 ")).toBeLessThan(summary.indexOf("newest strategy notes."));
+  expect(summary).not.toContain("legacy paragraph 0 ");
+  expect(summary).toContain("legacy paragraph 17 ");
+  expect(summary).toContain("<read-files>\nsrc/a.ts\n</read-files>");
+  expect(run.checkpoint?.details).toMatchObject({ previousSummaryTrimmed: true });
 });
 
 it("keeps new_context pending across failed plans until a valid projection succeeds", async () => {

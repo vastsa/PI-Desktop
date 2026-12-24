@@ -738,25 +738,24 @@ const sessionCollaboration = createSessionCollaborationService({
 });
 
 const onBackgroundWorkDrained = (sessionId: string) => {
+  void mainState.agentHostBridge?.requests.reconcile(sessionId);
   void planRuntime.reconcileScheduledRun(sessionId);
   void modeServices.runs.resumeIfDeferred(sessionId);
 };
 const continuationServices = createAsyncContinuationServices({
-  getHost,
-  getSidecar,
-  start: async (sessionId, origin) => {
-    if (!mainState.agentHostBridge) throw new Error("Agent Host unavailable");
-    return mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin);
-  },
+  getHost, getSidecar, acquireSessionOperation,
+  onRecoveredTask: (sessionId, message) => sendToRenderer(IPC.event.agentMessage, { sessionId, turnId: message.turnId, ts: Date.now(), event: { type: "message_end", message } }),
+  onChanged: (sessionId, subagents) => sendToRenderer(IPC.event.subagentsChanged, { sessionId, subagents }),
+  start: async (sessionId, origin) => mainState.agentHostBridge
+    ? mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin)
+    : Promise.reject(new Error("Agent Host unavailable")),
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
-  shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
   sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
   getLocale: () => mainState.updaterLocale,
   onSessionDrained: onBackgroundWorkDrained,
-  onPausedSessionsChanged: () => sendToRenderer(IPC.event.backgroundContinuationStatusChanged, {}),
 });
-const { hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
+const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
 
 const modeServices = createModeServices({
   getHost,
@@ -807,7 +806,8 @@ const planRuntime = createPlanRuntime({
     try {
       await sessionCollaboration.settle(sessionId, turnId);
     } finally {
-      continuationServices.wake();
+      backgroundContinuations.wake();
+      subagentContinuations.wake();
     }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
@@ -865,7 +865,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
-  onSubagentDeliveriesReady: () => subagentContinuations.wake(),
+  subagentContinuations,
   runtimeState,
   steeringReplies,
   logger,
@@ -960,10 +960,11 @@ runtimeLifecycle = createRuntimeLifecycle({
 const { bootHostStatus, bootBackends } = runtimeLifecycle;
 
 let voiceServiceReference: ReturnType<typeof createVoiceService> | null = null;
-const microphoneLeases = new MicrophoneLeaseRegistry(() => {
+function isDictating(): boolean {
   const phase = voiceServiceReference?.getState().phase;
   return phase === "preparing" || phase === "starting" || phase === "listening" || phase === "transcribing" || phase === "cancelling";
-});
+}
+const microphoneLeases = new MicrophoneLeaseRegistry(isDictating);
 const voiceService = createVoiceService(
   dataDir + "/voice-models",
   getMainWindow,
@@ -1114,7 +1115,7 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
-    continuationServices,
+    continuationCircuitBreaker, subagentContinuations,
     onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,
@@ -1223,8 +1224,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
-  hasPendingTranscriptMessage: (sessionId, messageId) =>
-    persistenceOutbox.hasPendingAppend(sessionId, messageId),
+  isQuitting: () => mainState.quitting,
+  hasPendingTranscriptMessage: (sessionId, messageId) => persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,
@@ -1261,6 +1262,20 @@ registerApplicationStartup({
 registerShutdownHandlers({
   hasSingleInstanceLock,
   state: shutdownState,
+  requiresQuitConfirmationForFocus: () => {
+    if (process.platform !== "win32") return false;
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && focused !== getMainWindow();
+  },
+  hasActiveSessionWork: () =>
+    activeTurns.size > 0 ||
+    sessionCoordination.turnFinalizations.size > 0 ||
+    sessionCoordination.sessionOperationTails.size > 0 ||
+    isDictating() ||
+    liveCallService.hasActiveCall() ||
+    scheduledRunsBySession.size > 0 ||
+    claimedExecutionSessions.size > 0 ||
+    subagentContinuations.hasOutstandingWork(),
   getHost,
   getSidecar,
   getMcpControl: () => mainState.mcpControl,
@@ -1280,7 +1295,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
-  disposeContinuations: () => continuationServices.dispose(),
+  disposeContinuations: () => { mainState.agentHostBridge?.requests.dispose(); continuationServices.dispose(); },
 });
 
 registerApplicationActivation({

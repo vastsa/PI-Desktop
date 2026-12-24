@@ -39,6 +39,9 @@ import {
 } from "@earendil-works/pi-ai/utils/hosted-search";
 import { truncateTextWithMarker } from "./agent-messages.js";
 
+/** Default output budget when a model omits or invalidates `maxTokens`. */
+const FALLBACK_MAX_TOKENS = 8_192;
+
 /** Structural view of the request context; assignable from pi-ai's `Context`. */
 export type OutputCapContext = {
   systemPrompt?: string;
@@ -81,7 +84,7 @@ export type OutputCapModel = OutputCapReplayTarget & {
   contextWindow: number;
   /** Published limit, when a user override may have enlarged contextWindow. */
   catalogContextWindow?: number;
-  maxTokens: number;
+  maxTokens?: number;
 };
 
 /**
@@ -109,6 +112,8 @@ export function effectiveModelContextWindow(model: OutputCapModel): number {
 const OUTPUT_SAFETY_FLOOR_TOKENS = 4096;
 /** Window-proportional reserve; at 262k this is ~4k, at 1M ~10k. */
 const OUTPUT_SAFETY_WINDOW_RATIO = 0.01;
+/** Small-window cap on safety reserve so 32K–64K windows keep output room below compaction. */
+const OUTPUT_SAFETY_MAX_WINDOW_RATIO = 0.05;
 /** Wire-format estimate constants, matching pi-ai's internal estimator. */
 const CHARS_PER_TOKEN = 4;
 const ESTIMATED_CHARS_PER_IMAGE = 4800;
@@ -398,17 +403,23 @@ export function clampOutputToContext(
   requestedMaxTokens: number | undefined,
 ): number {
   const contextWindow = effectiveModelContextWindow(model);
-  const desired = Math.max(
-    1,
-    Math.round(requestedMaxTokens ?? model.maxTokens),
-  );
+  const rawDesired =
+    typeof requestedMaxTokens === "number" &&
+    Number.isFinite(requestedMaxTokens) &&
+    requestedMaxTokens > 0
+      ? requestedMaxTokens
+      : positiveWindow(model.maxTokens) ?? FALLBACK_MAX_TOKENS;
+  const desired = Math.max(1, Math.round(rawDesired));
   // Unknown window: there is nothing context-based to clamp against; keep the
   // configured budget (mirrors pi-ai's `contextWindow <= 0` behavior).
   if (contextWindow <= 0) return desired;
   const inputTokens = estimateOutputCapInputTokens(context, model);
-  const reserve = Math.max(
-    OUTPUT_SAFETY_FLOOR_TOKENS,
-    Math.ceil(contextWindow * OUTPUT_SAFETY_WINDOW_RATIO),
+  const reserve = Math.min(
+    Math.max(
+      OUTPUT_SAFETY_FLOOR_TOKENS,
+      Math.ceil(contextWindow * OUTPUT_SAFETY_WINDOW_RATIO),
+    ),
+    Math.floor(contextWindow * OUTPUT_SAFETY_MAX_WINDOW_RATIO),
   );
   const byContext = Math.max(1, contextWindow - inputTokens - reserve);
   return Math.min(desired, byContext);

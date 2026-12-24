@@ -25,7 +25,7 @@ function parseArgs(argv) {
 }
 
 const root = parseArgs(process.argv.slice(2));
-const targetVersion = "1.10.0";
+const targetVersion = "1.11.0";
 const entries = [
   {
     name: "@earendil-works/pi-agent-core",
@@ -43,7 +43,7 @@ const entries = [
     name: "@earendil-works/pi-coding-agent",
     patch: `patches/@earendil-works__pi-coding-agent@${targetVersion}.patch`,
     packagePath: "packages/agent-runtime/node_modules/@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "SUMMARIZATION_HANDOFF_RULES"],
   },
 ];
 const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
@@ -78,7 +78,7 @@ for (const entry of entries) {
   }
 }
 
-// pi-ai 1.10.0 ships the DeepSeek Flash mid-conversation system capability
+// pi-ai (since 1.11.0) ships the DeepSeek Flash mid-conversation system capability
 // itself; flash-transcript.test.ts asserts it against the installed catalog.
 const piAiPatch = readFileSync(join(root, entries[1].patch), "utf8");
 for (const declarationPath of [

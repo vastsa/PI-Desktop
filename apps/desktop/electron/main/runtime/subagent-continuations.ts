@@ -1,539 +1,339 @@
-/**
- * Automatic cross-turn Subagent continuation coordinator in Electron Main.
- *
- * Mirrors `createBackgroundContinuationCoordinator` for the Subagent domain:
- * - Debounces for ~350ms so multiple concurrent subagents settling near the
- *   same instant merge into ONE continuation turn.
- * - Atomically claims pending deliveries from the sidecar `SubagentScheduler`.
- * - If the session is busy (`AGENT_BUSY`) or encounters a transient dispatch
- *   failure, requeues the claimed deliveries and retries without duplicating
- *   settled notifications.
- * - Shares `ContinuationCircuitBreaker` to guard against runaway auto loops.
- */
-import { resolveBackgroundContinuationLimit, type AppSettings, type SubagentDeliveryItem } from "@pi-desktop/shared";
+import type { AgentEventEnvelope, SubagentDeliveryItem, SubagentLiveSummary } from "@pi-desktop/shared";
 import type { TrustedBackgroundContinuation } from "@pi-desktop/agent-host";
 import { catalogs, resolveLocale } from "@pi-desktop/i18n";
-import {
-  createBackgroundContinuationCoordinator,
-  createContinuationCircuitBreaker,
-  type ContinuationCircuitBreaker,
-} from "./background-continuations";
+import { createBackgroundContinuationCoordinator, createContinuationCircuitBreaker } from "./background-continuations";
+import { bindReportBatch, newBatch, observePromptReceipt, type DeliveryClient, type ReportBatch } from "./subagent-handoff";
+import { createSubagentRecovery } from "./subagent-recovery";
 
-type RpcClient = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
-
-const PERMANENT_DISPATCH_ERRORS = new Set([
-  "NOT_FOUND",
-  "SESSION_NOT_FOUND",
-  "PERMISSION_DENIED",
-  "INVALID_ARGUMENT",
-  "INVALID_PARAMS",
-  "MODE_CONTINUATION_SKIPPED",
-]);
-
-function errorCode(error: unknown): unknown {
-  const value = error as { errorCode?: unknown; code?: unknown; data?: { errorCode?: unknown } } | null;
-  return value?.errorCode ?? value?.code ?? value?.data?.errorCode;
-}
-
-function isPermanentSubagentError(code: unknown): boolean {
-  return typeof code === "string" && PERMANENT_DISPATCH_ERRORS.has(code);
-}
-
-const RETRY_BACKOFF_MAX_MS = 30_000;
-const ACK_BATCH_SIZE = 100;
-
-async function acknowledgeSubagentDeliveries(
-  sidecar: RpcClient,
-  sessionId: string,
-  ids: readonly string[],
-): Promise<boolean> {
-  for (let offset = 0; offset < ids.length; offset += ACK_BATCH_SIZE) {
-    const chunk = ids.slice(offset, offset + ACK_BATCH_SIZE);
-    let acknowledged = false;
-    for (let attempt = 0; attempt < 4 && !acknowledged; attempt += 1) {
-      try {
-        const result = await sidecar.call<{ ok?: boolean; acknowledged?: unknown }>(
-          "agent.ackSubagentDeliveries",
-          { sessionId, ids: [...chunk] },
-        );
-        if (result?.ok !== false && Array.isArray(result.acknowledged)) {
-          const covered = new Set(
-            result.acknowledged.filter((id): id is string => typeof id === "string"),
-          );
-          acknowledged = chunk.every((id) => covered.has(id));
-        }
-      } catch {
-        // Transient transport failure: retry below before relying on lease recovery.
-      }
-      if (!acknowledged && attempt < 3) {
-        await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
-      }
-    }
-    if (!acknowledged) return false;
-  }
-  return true;
-}
-
-export function createSubagentContinuationCoordinator(deps: {
-  getSidecar: () => RpcClient | null;
-  getHost: () => RpcClient | null;
+type CoordinatorDeps = {
+  getSidecar: () => DeliveryClient | null;
+  getHost: () => DeliveryClient | null;
   start: (sessionId: string, origin: TrustedBackgroundContinuation) => Promise<unknown>;
   isQuitting: () => boolean;
   log: (message: string, error: unknown) => void;
-  circuitBreaker?: ContinuationCircuitBreaker;
+  onChanged?: (sessionId: string, rows: SubagentLiveSummary[]) => void;
+  acquireSessionOperation?: (sessionId: string) => Promise<() => void>;
+  onRecoveredTask?: (sessionId: string, message: import("@pi-desktop/shared").UiMessage) => void;
+};
+const permanent = new Set(["NOT_FOUND", "SESSION_NOT_FOUND", "PERMISSION_DENIED", "FORBIDDEN", "INVALID_ARGUMENT", "INVALID_PARAMS",
+  "MODE_CONTINUATION_SKIPPED", "MODEL_NOT_CONFIGURED", "PROVIDER_NOT_CONFIGURED", "MODEL_NOT_FOUND", "PROVIDER_NOT_FOUND"]);
+function errorCode(error: unknown) {
+  const value = error as { errorCode?: string; code?: string | number; data?: { errorCode?: string } } | null;
+  return value?.errorCode ?? value?.data?.errorCode ?? value?.code;
+}
+const backoff = (attempt: number) => Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5));
+
+/** The scheduler owns the queue and leases. Main owns attempted membership and
+ * turn receipts. A lease expiring must never turn an ACK retry into a prompt. */
+export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
   onSettledNotify?: (sessionId: string, deliveries: readonly SubagentDeliveryItem[]) => void;
-  onCircuitBreakerTripped?: (sessionId: string) => void;
-  readLimit?: (host: RpcClient) => Promise<number>;
-  onBudgetPaused?: (sessions: ReadonlySet<string>) => void;
   onSessionSettledWithoutStart?: (sessionId: string) => void;
+  onAcknowledged?: (sessionId: string) => void;
   debounceMs?: number;
 }) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let running = false;
-  let again = false;
-  let disposed = false;
-  const notifiedIds = new Set<string>();
+  const recovery = createSubagentRecovery(deps);
+  const batches = new Map<string, ReportBatch>();
+  const pendingAcks = new Map<ReportBatch, Set<string>>();
   const debounceMs = deps.debounceMs ?? 350;
-
-  function wake() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let scheduledAt = Infinity, next = Infinity, readFailures = 0;
+  let running = false, disposed = false;
+  // Invalidates a pending list/claim even when the session had no batch yet.
+  const fences = new Map<string, number>();
+  let revision = 0;
+  function schedule(delay: number) {
     if (disposed || deps.isQuitting()) return;
-    if (running) {
-      again = true;
+    const at = Date.now() + Math.max(0, delay);
+    if (running) { next = Math.min(next, at); return; }
+    if (scheduledAt <= at) return;
+    clearTimeout(timer);
+    scheduledAt = at;
+    timer = setTimeout(() => { scheduledAt = Infinity; void drain(); }, Math.max(0, delay));
+  }
+  const wake = () => schedule(debounceMs);
+  function current(batch: ReportBatch) {
+    return !disposed && !deps.isQuitting() && !batch.cancelled && batches.get(batch.key) === batch;
+  }
+  function cancel(sessionId: string, ids?: string[]) {
+    fences.set(sessionId, ++revision);
+    for (const batch of batches.values()) {
+      if (batch.sessionId !== sessionId || (ids && !batch.ids.some(id => ids.includes(id)))) continue;
+      batch.cancelled = true;
+      pendingAcks.delete(batch);
+      batches.delete(batch.key);
+    }
+    recovery.cancel(sessionId, ids);
+  }
+  async function acknowledge(batch: ReportBatch) {
+    const remaining = pendingAcks.get(batch) ?? new Set(batch.ids);
+    pendingAcks.set(batch, remaining);
+    while (current(batch) && batch.source === deps.getSidecar() && remaining.size) {
+      const chunk = [...remaining].slice(0, 100);
+      for (let n = 0; n < 4 && current(batch) && batch.source === deps.getSidecar(); n++) {
+        try {
+          const result = await batch.source.call<{ ok?: boolean; acknowledged?: unknown }>(
+            "agent.ackSubagentDeliveries", { sessionId: batch.sessionId, ids: chunk.filter(id => remaining.has(id)) },
+          );
+          if (result?.ok !== false && Array.isArray(result?.acknowledged)) {
+            for (const id of result.acknowledged) if (chunk.includes(id)) remaining.delete(id);
+          }
+        } catch (error) { deps.log("Subagent acknowledgement failed", error); }
+        if (chunk.every(id => !remaining.has(id))) break;
+        if (n < 3) await new Promise(resolve => setTimeout(resolve, 50 * 2 ** n));
+      }
+      if (chunk.some(id => remaining.has(id))) {
+        schedule(backoff(batch.receiptRetries++));
+        return;
+      }
+    }
+    if (!current(batch)) return;
+    pendingAcks.delete(batch);
+    batches.delete(batch.key);
+    if (batch.rejected) deps.onSessionSettledWithoutStart?.(batch.sessionId);
+    else if (batch.acceptedTurnId) deps.onAcknowledged?.(batch.sessionId);
+  }
+  async function finish(batch: ReportBatch) {
+    if (!current(batch)) return;
+    recovery.show(batch, batch.rejected ? "delivery_rejected" : undefined);
+    await acknowledge(batch);
+  }
+  async function dispatch(batch: ReportBatch, host: DeliveryClient, sidecar: DeliveryClient) {
+    if (!current(batch) || host !== deps.getHost() || sidecar !== deps.getSidecar()) return;
+    const { sessionId, deliveries } = batch;
+    try {
+      await deps.start(sessionId, bindReportBatch(batch, host, sidecar));
+    } catch (error) {
+      if (!current(batch)) return;
+      if (batch.acceptedTurnId) return finish(batch);
+      const code = errorCode(error);
+      if (typeof code === "string" && permanent.has(code)) {
+        deps.log("Subagent continuation was permanently rejected", code);
+        batch.rejected = code;
+        return finish(batch);
+      }
+      const rpc = error as { code?: unknown; data?: { promptAccepted?: unknown } } | null;
+      const notStarted = typeof rpc?.code === "number" && rpc.data?.promptAccepted === false;
+      if (batch.dispatch && !notStarted && code !== "AGENT_BUSY") {
+        // Await a matching native event; a missing RPC response proves neither
+        // success nor rejection. Ignore future lease replays of these IDs.
+        recovery.show(batch, "delivery_unconfirmed");
+        deps.log("Subagent continuation acceptance unconfirmed", code);
+        schedule(backoff(batch.receiptRetries++));
+        return;
+      }
+      batch.dispatch = undefined;
+      const busy = code === "AGENT_BUSY";
+      if (!busy && batch.deliveryRetries >= 5) {
+        batch.rejected = typeof code === "string" ? code : "DELIVERY_RETRY_EXHAUSTED";
+        deps.log("Subagent continuation retries exhausted", batch.rejected);
+        return finish(batch);
+      }
+      if (!busy) {
+        deps.log("Subagent continuation could not start; requeueing", code);
+        recovery.show(batch, "delivery_unconfirmed");
+      }
+      const delay = busy ? 1000 : backoff(batch.deliveryRetries++);
+      batch.retryAt = Date.now() + delay;
+      if (batch.source === deps.getSidecar()) {
+        try {
+          const result = await batch.source.call<{ ok?: boolean }>("agent.requeueSubagentDeliveries", { sessionId, deliveries });
+          if (result?.ok === false) deps.log("Subagent requeue rejected; awaiting lease", code);
+        } catch (cause) { deps.log("Subagent requeue failed; awaiting lease", cause); }
+      }
+      schedule(delay);
       return;
     }
-    if (timer) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      void drain();
-    }, debounceMs);
+    await finish(batch);
   }
-
-  let retry = false;
-  let retryDelay = 1000;
-  let readFailures = 0;
-  let dispatchFailures = 0;
-  const pendingAcks = new Map<string, Set<string>>();
-  const backoff = (attempt: number) =>
-    Math.min(RETRY_BACKOFF_MAX_MS, 1000 * 2 ** Math.min(attempt, 5));
-
-  function rememberPendingAck(sessionId: string, ids: readonly string[]): void {
-    const pending = pendingAcks.get(sessionId) ?? new Set<string>();
-    for (const id of ids) pending.add(id);
-    pendingAcks.set(sessionId, pending);
+  async function checkDispatch(batch: ReportBatch, sidecar: DeliveryClient) {
+    const dispatch = batch.dispatch;
+    if (!dispatch || dispatch.sidecar !== sidecar) return;
+    const result = await sidecar.call<{ status?: { isRunning?: boolean } }>("agent.getStatus", { sessionId: batch.sessionId });
+    if (!current(batch) || dispatch !== batch.dispatch || sidecar !== deps.getSidecar()) return;
+    if (batch.acceptedTurnId) return finish(batch);
+    if (result.status?.isRunning !== false) return schedule(backoff(batch.receiptRetries++));
+    batch.rejected = "DELIVERY_UNCONFIRMED";
+    batch.dispatch = undefined;
+    recovery.show(batch, "delivery_unconfirmed");
+    await acknowledge(batch);
   }
-
-  async function flushPendingAcks(sidecar: RpcClient): Promise<boolean> {
-    let allAcknowledged = true;
-    for (const [sessionId, ids] of [...pendingAcks]) {
-      const acknowledged = await acknowledgeSubagentDeliveries(sidecar, sessionId, [...ids]);
-      if (!acknowledged) {
-        allAcknowledged = false;
-        continue;
-      }
-      for (const id of ids) notifiedIds.delete(id);
-      pendingAcks.delete(sessionId);
-    }
-    return allAcknowledged;
-  }
-
   async function drain() {
-    if (running || disposed || deps.isQuitting()) return;
+    if (disposed || deps.isQuitting() || running) return;
     running = true;
-    retry = false;
-    retryDelay = 1000;
-    const sidecar = deps.getSidecar();
-    const host = deps.getHost();
+    const sidecar = deps.getSidecar(), host = deps.getHost(), readRevision = revision;
+    const valid = (sid: string) => !disposed && !deps.isQuitting() && deps.getSidecar() === sidecar &&
+      deps.getHost() === host && (fences.get(sid) ?? 0) <= readRevision;
     try {
       if (!sidecar || !host) return;
-      const paused = new Set<string>();
-      if (pendingAcks.size > 0) {
-        const flushed = await flushPendingAcks(sidecar);
-        if (!flushed) {
-          retry = true;
-          retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
-          dispatchFailures += 1;
-          return;
-        }
-        dispatchFailures = 0;
-      }
-      const { sessions } = await sidecar.call<{
-        sessions: Array<{ sessionId: string; ids: string[] }>;
-      }>("agent.listPendingSubagentDeliveries", {});
-      const limit = sessions.length > 0 ? await deps.readLimit?.(host) : undefined;
-      readFailures = 0;
-
-      const liveIds = new Set(sessions.flatMap((entry) => entry.ids));
-      for (const id of notifiedIds) {
-        if (!liveIds.has(id)) notifiedIds.delete(id);
-      }
-
-      for (const entry of sessions) {
-        if (disposed || deps.isQuitting() || deps.getSidecar() !== sidecar || deps.getHost() !== host) {
-          break;
-        }
-        if (entry.ids.length === 0) continue;
-
-        const blocked = deps.circuitBreaker?.blockReason(entry.sessionId, limit);
-        if (blocked === "budget") {
-          paused.add(entry.sessionId);
-          continue;
-        }
-        if (blocked === "identical-failures") {
-          let suppressed = false;
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            if (disposed || deps.isQuitting() || deps.getSidecar() !== sidecar) break;
-            try {
-              const result = await sidecar.call<{ ok?: boolean }>(
-                "agent.suppressSubagentDeliveries",
-                { sessionId: entry.sessionId },
-              );
-              if (result?.ok !== false) {
-                suppressed = true;
-                break;
-              }
-              deps.log("Subagent delivery suppression was rejected", result);
-            } catch (suppressionError) {
-              deps.log("Subagent delivery suppression failed", suppressionError);
-            }
-            if (attempt < 2) {
-              await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
-            }
-          }
-          if (!suppressed) {
-            // Leave the notified state and pending work intact; retry the
-            // suppression with backoff instead of declaring the session drained.
-            retry = true;
-            retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
-            dispatchFailures += 1;
-            continue;
-          }
-          dispatchFailures = 0;
-          deps.onCircuitBreakerTripped?.(entry.sessionId);
-          for (const id of entry.ids) notifiedIds.delete(id);
-          deps.onSessionSettledWithoutStart?.(entry.sessionId);
-          continue;
-        }
-
-        const release = deps.circuitBreaker?.tryAcquireDispatch(entry.sessionId);
-        if (deps.circuitBreaker && !release) {
-          retry = true;
-          continue;
-        }
-        const { deliveries } = await sidecar.call<{ deliveries: SubagentDeliveryItem[] }>(
-          "agent.claimSubagentDeliveries",
-          { sessionId: entry.sessionId, ids: entry.ids },
-        ).catch((error: unknown) => {
-          release?.();
-          throw error;
+      for (const batch of [...batches.values()]) {
+        if (pendingAcks.has(batch)) await acknowledge(batch);
+        else if (batch.acceptedTurnId) await finish(batch);
+        else if (batch.dispatch) await checkDispatch(batch, sidecar).catch(error => {
+          deps.log("Subagent receipt status unavailable", error);
+          schedule(backoff(batch.receiptRetries++));
         });
-        if (deliveries.length === 0) {
-          release?.();
-          continue;
+      }
+      const { sessions } = await sidecar.call<{ sessions: { sessionId: string; ids: string[] }[] }>("agent.listPendingSubagentDeliveries", {});
+      readFailures = 0;
+      const existing = [...batches.values()];
+      const reserved = new Set(existing.flatMap(b => b.ids.map(id => recovery.key(b.sessionId, id))));
+      const pending = new Map(sessions.map(s => [s.sessionId, new Set(s.ids)]));
+      // New work is independent of retry backoff, including in the same session.
+      for (const { sessionId, ids } of sessions) {
+        if (!valid(sessionId)) continue;
+        const fresh = ids.filter(id => !reserved.has(recovery.key(sessionId, id)));
+        if (!fresh.length) continue;
+        const { deliveries } = await sidecar.call<{ deliveries: SubagentDeliveryItem[] }>("agent.claimSubagentDeliveries", { sessionId, ids: fresh });
+        if (!valid(sessionId) || !deliveries.length) continue;
+        const groups = new Map<string | undefined, SubagentDeliveryItem[]>();
+        for (const item of deliveries) {
+          const group = groups.get(item.originTurnId) ?? [];
+          group.push(item);
+          groups.set(item.originTurnId, group);
         }
-
-        const freshDeliveries = deliveries.filter((d) => !notifiedIds.has(d.delegationId));
-        if (freshDeliveries.length > 0) {
-          for (const d of freshDeliveries) notifiedIds.add(d.delegationId);
-          deps.onSettledNotify?.(entry.sessionId, freshDeliveries);
-        }
-
-        const allFailed = deliveries.every((d) => d.status === "failed");
-        const failureSignature = allFailed
-          ? deliveries.map((d) => `${d.agentName}:${d.error?.code ?? "FAILED"}`).join("|")
-          : undefined;
-
-        try {
-          await deps.start(entry.sessionId, {
-            kind: "subagent",
-            id: deliveries[0].delegationId,
-            ids: deliveries.map((d) => d.delegationId),
-            deliveries,
-            host,
-          });
-          deps.circuitBreaker?.recordContinuation(entry.sessionId, failureSignature);
-          const acknowledgedIds = deliveries.map((d) => d.delegationId);
-          const acknowledged = await acknowledgeSubagentDeliveries(
-            sidecar,
-            entry.sessionId,
-            acknowledgedIds,
-          );
-          if (acknowledged) {
-            for (const id of acknowledgedIds) notifiedIds.delete(id);
-            dispatchFailures = 0;
-          } else {
-            // Keep the delivered marker until every ID is acknowledged; the
-            // pending-ack flush runs before any new claim on the next drain.
-            rememberPendingAck(entry.sessionId, acknowledgedIds);
-            retry = true;
-            retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
-            dispatchFailures += 1;
-            deps.log(
-              "Subagent delivery acknowledgement pending; will retry",
-              new Error("acknowledgement incomplete"),
-            );
-          }
-        } catch (error) {
-          const code = errorCode(error);
-          if (isPermanentSubagentError(code)) {
-            deps.log("Subagent continuation was permanently rejected", error);
-            deps.circuitBreaker?.recordContinuation(
-              entry.sessionId,
-              String(code ?? failureSignature ?? "ERROR"),
-            );
-            const acknowledgedIds = deliveries.map((d) => d.delegationId);
-            const acknowledged = await acknowledgeSubagentDeliveries(
-              sidecar,
-              entry.sessionId,
-              acknowledgedIds,
-            );
-            if (acknowledged) {
-              for (const id of acknowledgedIds) notifiedIds.delete(id);
-            } else {
-              rememberPendingAck(entry.sessionId, acknowledgedIds);
-              retry = true;
-              retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
-              dispatchFailures += 1;
-              deps.log("Subagent delivery acknowledgement pending after rejection", error);
-            }
-            deps.onSessionSettledWithoutStart?.(entry.sessionId);
-            continue;
-          }
-
-          if (code !== "AGENT_BUSY") {
-            deps.log("Subagent continuation could not start; requeueing", error);
-          }
-          let requeued = false;
-          try {
-            const result = await sidecar.call<{ ok?: boolean }>(
-              "agent.requeueSubagentDeliveries",
-              { sessionId: entry.sessionId, deliveries },
-            );
-            requeued = result?.ok !== false;
-            if (!requeued) deps.log("Subagent delivery requeue was rejected", result);
-          } catch (requeueError) {
-            deps.log("Subagent delivery requeue failed", requeueError);
-          }
-          retry = true;
-          if (code !== "AGENT_BUSY") {
-            retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
-            dispatchFailures += 1;
-          }
-          if (!requeued) {
-            // The scheduler still tracks the unacknowledged claim; its lease
-            // requeues the deliveries and wakes this coordinator on expiry.
-            deps.log("Subagent delivery will retry after its claim lease", error);
-          }
-        } finally {
-          release?.();
+        for (const group of groups.values()) {
+          if (!valid(sessionId)) break;
+          const batch = newBatch(sessionId, sidecar, group);
+          batches.set(batch.key, batch);
+          deps.onSettledNotify?.(sessionId, group);
+          await dispatch(batch, host, sidecar);
         }
       }
-      if (!disposed && deps.getSidecar() === sidecar && deps.getHost() === host) {
-        deps.onBudgetPaused?.(new Set([...paused].filter((id) => deps.circuitBreaker?.blockReason(id, limit) === "budget")));
+      for (const batch of existing) {
+        const { sessionId, ids } = batch;
+        if (!valid(sessionId) || !current(batch) || batch.dispatch || pendingAcks.has(batch)) continue;
+        const delay = batch.retryAt - Date.now();
+        if (delay > 0) { schedule(delay); continue; }
+        if (!batch.recovered) {
+          if (batch.source !== sidecar || !ids.every(id => pending.get(sessionId)?.has(id))) continue;
+          const { deliveries } = await sidecar.call<{ deliveries: SubagentDeliveryItem[] }>("agent.claimSubagentDeliveries", { sessionId, ids });
+          const claimed = new Set(deliveries.map(item => item.delegationId));
+          if (!ids.every(id => claimed.has(id))) continue; // wait for lease expiry
+        }
+        await dispatch(batch, host, sidecar);
       }
     } catch (error) {
       const code = errorCode(error);
       if (code !== "METHOD_NOT_FOUND" && code !== -32601) {
         deps.log("Subagent continuation check failed", error);
-        if (sidecar && deps.getSidecar() === sidecar && !disposed && !deps.isQuitting()) {
-          retry = true;
-          retryDelay = Math.max(retryDelay, backoff(readFailures));
-          readFailures += 1;
-        }
+        schedule(backoff(readFailures++));
       }
     } finally {
       running = false;
-      if (again || retry) {
-        again = false;
-        if (!disposed && !deps.isQuitting()) {
-          timer = setTimeout(() => {
-            timer = undefined;
-            void drain();
-          }, retry ? retryDelay : debounceMs);
-        }
-      }
+      fences.clear();
+      const at = next;
+      next = Infinity;
+      if (Number.isFinite(at)) schedule(at - Date.now());
     }
   }
-
+  async function exited(source: DeliveryClient, confirmed: boolean) {
+    if (disposed || deps.isQuitting()) return;
+    const claimed = new Set<string>();
+    for (const batch of batches.values()) {
+      const lostDispatch = confirmed && batch.dispatch?.sidecar === source;
+      if (batch.source !== source && !lostDispatch) continue;
+      for (const id of batch.ids) claimed.add(recovery.key(batch.sessionId, id));
+      if (batch.acceptedTurnId || pendingAcks.has(batch)) continue;
+      if (lostDispatch) {
+        // No further receipt can arrive. Retain the result, not the dead
+        // dispatch or permission to replay a possibly accepted prompt.
+        batch.cancelled = true;
+        batch.dispatch = undefined;
+        batches.delete(batch.key);
+        recovery.show(batch, "delivery_unconfirmed");
+        continue;
+      }
+      batch.recovered = true;
+      recovery.show(batch, "delivery_unconfirmed");
+    }
+    await recovery.exited(source, confirmed, claimed, (sessionId, delivery) => {
+      const batch = newBatch(sessionId, source, [delivery]);
+      batch.recovered = true;
+      batches.set(batch.key, batch);
+      recovery.show(batch, "delivery_unconfirmed");
+    });
+    wake();
+  }
   return {
-    wake,
+    wake, cancel, exited, lifecycle: recovery.lifecycle, status: recovery.status, list: recovery.list,
+    observe(sidecar: DeliveryClient, event: AgentEventEnvelope) {
+      for (const batch of batches.values()) if (observePromptReceipt(batch, sidecar, event)) wake();
+    },
+    hasOutstandingWork: () => batches.size > 0 || recovery.hasOutstandingWork(),
+    pending(sessionId: string, sources?: Set<string>) {
+      let pending = recovery.recovering(sessionId);
+      for (const batch of batches.values()) {
+        if (batch.sessionId !== sessionId || batch.acceptedTurnId || batch.rejected) continue;
+        pending = true;
+        for (const item of batch.deliveries) if (item.originTurnId) sources?.add(item.originTurnId);
+      }
+      return pending;
+    },
+    received: (sessionId: string) => [...batches.values()].flatMap(batch =>
+      batch.sessionId === sessionId && (batch.acceptedTurnId || batch.rejected) ? batch.ids : []),
     dispose() {
       disposed = true;
       clearTimeout(timer);
-      timer = undefined;
-      notifiedIds.clear();
-      pendingAcks.clear();
+      for (const batch of batches.values()) batch.cancelled = true;
+      batches.clear(); pendingAcks.clear(); fences.clear(); recovery.dispose();
     },
   };
 }
 
-/** Checks whether a session still has active subagents, pending subagent deliveries, or yielded finite Bash tasks/continuations. */
-export async function sessionHasPendingBackgroundWork(
-  sessionId: string,
-  getSidecar: () => RpcClient | null,
-  getHost: () => RpcClient | null,
-): Promise<boolean> {
-  let uncertain = false;
-  const sidecar = getSidecar();
+/** A failed query is not proof that background work has drained. */
+export async function sessionHasPendingBackgroundWork(sessionId: string, getSidecar: CoordinatorDeps["getSidecar"], getHost: CoordinatorDeps["getHost"], acceptedDeliveryIds: string[] = [], sources?: Set<string>) {
+  const sidecar = getSidecar(), host = getHost();
+  let pending = false;
   if (sidecar) {
-    let info: {
-      subagents?: Array<{ status?: string }>;
-      pendingDeliveryCount?: number;
-      hasActiveOrPending?: boolean;
-    } | null = null;
-    try {
-      info = await sidecar.call<{
-        subagents?: Array<{ status?: string }>;
-        pendingDeliveryCount?: number;
-        hasActiveOrPending?: boolean;
-      }>("agent.listSubagents", { sessionId });
-    } catch {
-      // A failed query is not proof that background work drained.
-      uncertain = true;
-    }
-    if (
-      info &&
-      (info.hasActiveOrPending === true ||
-        (info.pendingDeliveryCount ?? 0) > 0 ||
-        info.subagents?.some((item) => item.status === "running"))
-    ) {
-      return true;
-    }
+    const info = await sidecar.call<{ subagents?: { status?: string }[]; pendingDeliveryCount?: number; pendingTurnIds?: string[]; hasActiveOrPending?: boolean }>(
+      "agent.listSubagents", { sessionId, ...(acceptedDeliveryIds.length ? { acceptedDeliveryIds } : {}) },
+    ).catch(() => { pending = true; return null; });
+    for (const turnId of info?.pendingTurnIds ?? []) sources?.add(turnId);
+    if (info?.hasActiveOrPending || (!acceptedDeliveryIds.length && (info?.pendingDeliveryCount ?? 0) > 0) ||
+        info?.subagents?.some(item => item.status === "running")) pending = true;
   }
-  const host = getHost();
   if (host) {
-    const [listResult, pendingResult] = await Promise.allSettled([
-      host.call<{ tasks?: Array<{ sessionId?: string; state?: string; kind?: string }> }>(
-        "backgroundTasks.list",
-      ),
-      host.call<{ tasks?: Array<{ sessionId?: string }> }>("backgroundContinuations.list", {}),
+    const [list, intents] = await Promise.allSettled([
+      host.call<{ tasks?: { sessionId?: string; state?: string; kind?: string }[] }>("backgroundTasks.list"),
+      host.call<{ tasks?: { sessionId?: string }[]; pending?: { sessionId: string; sourceTurnId?: string }[] }>("backgroundContinuations.list", {}),
     ]);
-    if (listResult.status === "rejected" || pendingResult.status === "rejected") {
-      uncertain = true;
+    if (list.status === "rejected" || intents.status === "rejected") return true;
+    for (const task of intents.value?.pending ?? []) {
+      if (task.sessionId === sessionId && task.sourceTurnId) sources?.add(task.sourceTurnId);
     }
-    const list = listResult.status === "fulfilled" ? listResult.value : null;
-    const pendingContinuations = pendingResult.status === "fulfilled" ? pendingResult.value : null;
-    if (
-      list?.tasks?.some(
-        (task) =>
-          task.sessionId === sessionId &&
-          task.state === "running" &&
-          task.kind === "yielded",
-      )
-    ) {
-      return true;
-    }
-    if (pendingContinuations?.tasks?.some((task) => task.sessionId === sessionId)) {
-      return true;
-    }
+    if (intents.value?.pending?.some(task => task.sessionId === sessionId) ||
+        (!intents.value?.pending && list.value?.tasks?.some(task => task.sessionId === sessionId && task.state === "running" && task.kind === "yielded")) ||
+        intents.value?.tasks?.some(task => task.sessionId === sessionId)) return true;
   }
-  return uncertain;
+  return pending;
 }
 
-function formatTemplate(template: string, params: Record<string, string | number>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_match, key: string) => String(params[key] ?? ""));
-}
-
-/** Wires both Bash and Subagent continuation coordinators with localized toasts and drain reconciliation. */
-export function createAsyncContinuationServices(deps: {
-  getHost: () => RpcClient | null;
-  getSidecar: () => RpcClient | null;
-  start: (sessionId: string, origin: TrustedBackgroundContinuation) => Promise<unknown>;
-  isQuitting: () => boolean;
-  log: (message: string, error: unknown) => void;
-  shouldNotifySession: (sessionId: string) => boolean;
+export function createAsyncContinuationServices(deps: CoordinatorDeps & {
   sendToast: (message: string) => void;
   getLocale: () => string;
   onSessionDrained: (sessionId: string) => void;
-  onPausedSessionsChanged: () => void;
 }) {
   const circuitBreaker = createContinuationCircuitBreaker();
-  const paused = { bash: new Set<string>(), subagent: new Set<string>() };
-  const isPaused = (sessionId: string) => paused.bash.has(sessionId) || paused.subagent.has(sessionId);
-  const updatePaused = (source: keyof typeof paused, sessions: ReadonlySet<string>) => {
-    const previous = paused[source];
-    if (previous.size === sessions.size && [...previous].every((id) => sessions.has(id))) return;
-    paused[source] = new Set(sessions);
-    deps.onPausedSessionsChanged();
-  };
-  const readLimit = async (host: RpcClient) =>
-    resolveBackgroundContinuationLimit((await host.call<AppSettings>("settings.get")).backgroundContinuationLimit);
   const catalog = () => catalogs[resolveLocale(deps.getLocale())].taskDock;
-  const hasPendingBackgroundWork = (sessionId: string) =>
-    sessionHasPendingBackgroundWork(sessionId, deps.getSidecar, deps.getHost);
-
-  const notifyCircuitBreaker = (sessionId: string) => {
-    if (deps.shouldNotifySession(sessionId)) {
-      deps.sendToast(catalog().toastCircuitBreakerTripped);
-    }
-  };
-
   const backgroundContinuations = createBackgroundContinuationCoordinator({
-    getHost: deps.getHost,
-    start: deps.start,
-    isQuitting: deps.isQuitting,
-    log: deps.log,
-    circuitBreaker,
-    readLimit,
-    onBudgetPaused: (sessions) => updatePaused("bash", sessions),
-    onSettledNotify: (sessionId, count) => {
-      if (!deps.shouldNotifySession(sessionId)) return;
-      const t = catalog();
-      deps.sendToast(
-        count === 1
-          ? t.toastBashFinishedOne
-          : formatTemplate(t.toastBashFinishedMany, { count }),
-      );
+    ...deps, circuitBreaker,
+    onCircuitBreakerTripped() {
+      deps.sendToast(catalog().toastCircuitBreakerTripped);
     },
-    onCircuitBreakerTripped: notifyCircuitBreaker,
     onSessionSettledWithoutStart: deps.onSessionDrained,
   });
-
   const subagentContinuations = createSubagentContinuationCoordinator({
-    getSidecar: deps.getSidecar,
-    getHost: deps.getHost,
-    start: deps.start,
-    isQuitting: deps.isQuitting,
-    log: deps.log,
-    circuitBreaker,
-    readLimit,
-    onBudgetPaused: (sessions) => updatePaused("subagent", sessions),
-    onSettledNotify: (sessionId, deliveries) => {
-      if (!deps.shouldNotifySession(sessionId)) return;
-      const t = catalog();
-      deps.sendToast(
-        deliveries.length === 1
-          ? formatTemplate(t.toastSubagentFinishedOne, { name: deliveries[0].agentName })
-          : formatTemplate(t.toastSubagentFinishedMany, { count: deliveries.length }),
-      );
-    },
-    onCircuitBreakerTripped: notifyCircuitBreaker,
+    ...deps,
     onSessionSettledWithoutStart: deps.onSessionDrained,
+    onAcknowledged: deps.onSessionDrained,
   });
-
-  const wake = () => {
-    backgroundContinuations.wake();
-    subagentContinuations.wake();
-  };
-
   return {
-    circuitBreaker,
-    wake,
-    isPaused,
-    resume(sessionId: string): boolean {
-      if (!isPaused(sessionId) || circuitBreaker.blockReason(sessionId) === "identical-failures") return false;
-      paused.bash.delete(sessionId);
-      paused.subagent.delete(sessionId);
-      circuitBreaker.resetBudget(sessionId);
-      deps.onPausedSessionsChanged();
-      wake();
-      return true;
+    circuitBreaker, backgroundContinuations, subagentContinuations,
+    async hasPendingBackgroundWork(sessionId: string, sources?: Set<string>) {
+      const sidecar = deps.getSidecar(), host = deps.getHost();
+      const pending = await sessionHasPendingBackgroundWork(sessionId, deps.getSidecar, deps.getHost, subagentContinuations.received(sessionId), sources);
+      return subagentContinuations.pending(sessionId, sources) || pending || sidecar !== deps.getSidecar() || host !== deps.getHost();
     },
-    hasPendingBackgroundWork,
-    backgroundContinuations,
-    subagentContinuations,
-    dispose() {
-      backgroundContinuations.dispose();
-      subagentContinuations.dispose();
-    },
+    dispose() { backgroundContinuations.dispose(); subagentContinuations.dispose(); },
   };
 }

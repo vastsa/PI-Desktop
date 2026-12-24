@@ -27,7 +27,6 @@ import { registerModesIpc } from "./modes-ipc";
 import { registerExpertsIpc } from "./experts-ipc";
 import type { ExpertServices } from "../experts";
 import type { ModeServices } from "../runtime/mode-services";
-import type { ContinuationCircuitBreaker } from "../runtime/background-continuations";
 import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { resolveSessionCapabilityTarget } from "../runtime/provider-catalog";
 import { registerProviderIpc } from "./provider-ipc";
@@ -61,6 +60,7 @@ import type { createTraySessions } from "../tray-sessions";
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
 
 export type RegisterIpcDependencies = {
+  subagentContinuations?: import("../runtime/subagent-handoff").DeliveryView;
   isQuitting: () => boolean;
   ipcMain: IpcMain;
   getMainWindow: () => BrowserWindow | null;
@@ -99,12 +99,6 @@ export type RegisterIpcDependencies = {
   /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
   modeServices: ModeServices;
   expertServices?: ExpertServices;
-  continuationServices?: {
-    circuitBreaker: ContinuationCircuitBreaker;
-    isPaused(sessionId: string): boolean;
-    resume(sessionId: string): boolean;
-    wake(): void;
-  };
   liveCallService?: LiveCallService;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
@@ -321,6 +315,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
     getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
+    requestActivity: () => getAgentHostBridge()?.requests?.activity() ?? {},
     registrar,
     getHost,
     getSidecar,
@@ -339,13 +334,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     modeCatalog: dependencies.modeServices.catalog,
     getExpertServices: () => dependencies.expertServices ?? null,
     onSessionMoved: (id) => skillScopes.revoke(id),
+    cancelSubagentDeliveries: dependencies.subagentContinuations?.cancel,
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+      getAgentHostBridge()?.requests?.forget(sessionId);
       void dependencies.expertServices?.instances.deactivateSession(sessionId).catch(() => undefined);
       void dependencies.expertServices?.confirmations.cancelForSession(sessionId).catch(() => undefined);
-      dependencies.continuationServices?.circuitBreaker.reset(sessionId);
-      dependencies.continuationServices?.wake();
+      dependencies.continuationCircuitBreaker?.reset(sessionId);
       skillScopes.revoke(sessionId);
     },
   });
@@ -365,7 +361,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyPreventScreenSleep,
     applyKeepAwakeWhileRunning,
     applyForegroundCacheWarming,
-    onBackgroundContinuationLimitChanged: dependencies.continuationServices?.wake,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
     applyUpdateChannel: (channel) => void updater.setChannel(channel),
     resolveEffectiveCommandShell,
@@ -377,7 +372,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
   });
   registerBackgroundTasksIpc({
-    continuations: dependencies.continuationServices,
     registrar,
     getHost,
   });
@@ -557,11 +551,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
     expertServices: dependencies.expertServices,
-    continuationCircuitBreaker: dependencies.continuationServices?.circuitBreaker,
-    onBackgroundWorkDrained: (sessionId) => {
-      dependencies.continuationServices?.wake();
-      dependencies.onBackgroundWorkDrained?.(sessionId);
-    },
+    continuationCircuitBreaker: dependencies.continuationCircuitBreaker,
+    subagentContinuations: dependencies.subagentContinuations,
+    onBackgroundWorkDrained: dependencies.onBackgroundWorkDrained,
   });
 
   registerPluginIpc({

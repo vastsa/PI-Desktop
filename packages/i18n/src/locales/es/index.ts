@@ -765,6 +765,7 @@ export const es = {
     "subagentCreating": "Iniciando subagente…",
     "subagentStatus": {
       "running": "En ejecución",
+      "unconfirmed": "Resultado sin confirmar",
       "completed": "Completado",
       "timed_out": "Tiempo de espera agotado",
       "aborted": "Detenido",
@@ -772,6 +773,14 @@ export const es = {
       "failed": "Fallido",
       "denied": "Denegado"
     },
+    "subagentIssue": {
+      "outcome_unconfirmed": "Se perdió la conexión con el entorno de ejecución. No se pudo confirmar el resultado. Revisa los cambios realizados. La tarea no se reinició automáticamente.",
+      "delivery_unconfirmed": "El informe se guardó, pero no se pudo confirmar si lo recibió el agente principal.",
+      "report_missing": "No se pudo recuperar el texto del informe.",
+      "delivery_rejected": "Se rechazó la entrega del informe al agente principal."
+    },
+    "subagentPartialOutput": "Salida parcial",
+    "subagentDiagnostic": "Diagnóstico",
     "processingFor": "Procesando · {{time}}",
     "processedFor": "Procesado durante {{time}}",
     "thinkingFor": "Pensando · {{time}}",
@@ -954,8 +963,6 @@ export const es = {
     toastSubagentFinishedOne: "Subagente {{name}} finalizado",
     toastSubagentFinishedMany: "{{count}} subagentes finalizados",
     toastCircuitBreakerTripped: "La continuación automática en segundo plano se pausó tras ejecuciones repetidas. Envía un mensaje para reanudar.",
-    continuationPaused: "Continuación en segundo plano en pausa. Hay resultados pendientes.",
-    continueBackground: "Continuar el trabajo en segundo plano",
     runningCount: "{{count}} en ejecución",
     expand: "Expandir {{label}}",
     collapse: "Contraer {{label}}",
@@ -1977,8 +1984,6 @@ sklm: {
     foregroundCacheWarmingDesc: "Mantiene activa la caché de la conversación seleccionada al terminar un turno. Si el agente principal está esperando a subagentes, la caché se mantiene activa aunque cambies de página. Las solicitudes consumen la cuota del proveedor.",
     backgroundJobContinuation: "Continuar tras tareas en segundo plano",
     backgroundJobContinuationDesc: "Permitir reanudar la conversación local al terminar las pruebas o compilaciones solicitadas, con los permisos actuales. Desactivado por defecto. Desactivarlo cancela las continuaciones pendientes, no los procesos.",
-    backgroundContinuationLimit: "Límite de continuación automática",
-    backgroundContinuationLimitDesc: "Máximo de turnos consecutivos iniciados por resultados en segundo plano. Al llegar al límite, los resultados esperan a que continúes.",
     "infiniteProviderRetry": "Reintentar hasta tener éxito",
     "infiniteProviderRetryDesc": "Reintenta los errores de red y temporales hasta que la solicitud tenga éxito. Puedes detener el turno; el uso de la API puede continuar.",
     "sessionContextDefaultOpen": "Abrir la tarjeta de contexto por defecto",

@@ -5,6 +5,8 @@
 - Amends: ADR 0049 (decision 1, the preflight guard), D203 / ADR 0064 (the
   summary family only)
 - Amended by: ADR 0302 (an oversized prompt is summarized in chunks)
+- Amended by: [Bounded, converging compaction summaries](compaction-summary-convergence.md)
+  (the summary output allowance and acceptance)
 - Amended by: [Global context strategies](global-context-strategies.md). Retry
   and sizing remain; the fallback below applies only to historical records.
 - Related: issue #543 · PR #554 (superseded) ·

@@ -23,9 +23,9 @@ use crate::mode_runs::{self, claimed_run_only, ControlAction, ControlParams, Mod
 
 pub use audit::{audit_goal_artifact, GoalAudit};
 pub use model::{
-    CheckpointParams, GoalBudget, GoalStatus, SessionGoal, SessionParams, SetDueParams,
-    SetStatusParams, StartParams, UpdateParams, DUE_LIST_LIMIT, MAX_SAFE_INTEGER, MAX_TEXT_BYTES,
-    MAX_TURNS,
+    CheckpointParams, DueSnapshot, GoalBudget, GoalStatus, ResumeDueParams, SessionGoal,
+    SessionParams, SetDueParams, SetStatusParams, StartParams, UpdateParams, DUE_LIST_LIMIT,
+    MAX_SAFE_INTEGER, MAX_TEXT_BYTES, MAX_TURNS,
 };
 
 /// Character bound for one checkpoint note; the runtime tool applies the same
@@ -170,6 +170,7 @@ pub(crate) fn start_goal_in_tx(
         tokens_used: 0,
         elapsed_ms: 0,
         next_due_at: None,
+        due_id: None,
         last_run_id: open_goal_run.map(|r| r.id),
         run_base_turns: 0,
         run_base_tokens: 0,
@@ -298,6 +299,7 @@ pub fn change_goal_status(
     }
     goal.status = status;
     goal.next_due_at = None;
+    goal.due_id = None;
     goal.revision = next_revision(goal.revision)?;
     goal.updated_at = now_ms();
     repository::update(&tx, &goal, expected_revision)?;
@@ -417,6 +419,7 @@ pub(crate) fn replace_goal_for_run(conn: &Connection, run: &ModeRun) -> Result<(
         tokens_used: 0,
         elapsed_ms: 0,
         next_due_at: None,
+        due_id: None,
         last_run_id: Some(run.id.clone()),
         run_base_turns: 0,
         run_base_tokens: 0,
@@ -459,6 +462,7 @@ pub(crate) fn pause_goal_run(conn: &Connection, run: &ModeRun) -> Result<()> {
         let expected = goal.revision;
         goal.status = GoalStatus::Paused;
         goal.next_due_at = None;
+        goal.due_id = None;
         goal.revision = next_revision(expected)?;
         goal.updated_at = now_ms();
         repository::update(conn, &goal, expected)?;
@@ -522,6 +526,7 @@ pub(crate) fn sync_goal_run_settlement(
         let expected = goal.revision;
         goal.status = status;
         goal.next_due_at = None;
+        goal.due_id = None;
         goal.revision = next_revision(expected)?;
         goal.updated_at = now_ms();
         repository::update(conn, &goal, expected)?;
@@ -579,6 +584,76 @@ pub fn set_goal_next_due(
     let goal = require_goal(&tx, session_id)?;
     tx.commit()?;
     Ok(goal)
+}
+
+impl DueSnapshot {
+    fn matches(&self, db: &Database, session_id: &str) -> Result<bool> {
+        Ok(read_goal(db, session_id)?.is_some_and(|goal| {
+            goal.status == GoalStatus::Active
+                && goal.revision == self.revision
+                && goal.next_due_at == Some(self.next_due_at)
+                && goal.due_id.as_deref() == Some(self.due_id.as_str())
+                && goal.last_run_id == self.last_run_id
+        }))
+    }
+
+    /// A late retry, cleanup or pause must not overwrite a newer checkpoint.
+    pub fn check(&self, db: &Database, session_id: &str) -> Result<()> {
+        if !self.matches(db, session_id)? {
+            return Err(goal_error("GOAL_REVISION_CONFLICT"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct DueResume {
+    pub continue_run: bool,
+    pub changed_run: Option<ModeRun>,
+}
+
+/// Validate and resume under the same Host state lock. A user pause after
+/// a checkpoint changes the goal even when the run was already paused.
+pub fn resume_due(db: &Database, params: ResumeDueParams) -> Result<DueResume> {
+    let ResumeDueParams {
+        session_id,
+        expected_due,
+    } = params;
+    if expected_due.next_due_at > now_ms() || !expected_due.matches(db, &session_id)? {
+        return Ok(DueResume::default());
+    }
+    let run = mode_runs::open_run(db, &session_id)?
+        .filter(|run| run.mode_id == "goal")
+        .ok_or_else(|| mode_runs::mode_error("MODE_RUN_NOT_FOUND"))?;
+    if expected_due.last_run_id.as_deref() != Some(run.id.as_str()) {
+        return Ok(DueResume::default());
+    }
+    if run.active_turn_id.is_some() {
+        return Err(mode_runs::mode_error("MODE_CLAIM_REJECTED"));
+    }
+    match run.state {
+        // A previous dispatch may have failed after resuming the run.
+        RunState::Running => Ok(DueResume {
+            continue_run: true,
+            changed_run: None,
+        }),
+        RunState::Paused => {
+            let result = mode_runs::control(
+                db,
+                ControlParams {
+                    session_id,
+                    run_id: run.id,
+                    expected_revision: run.revision,
+                    action: ControlAction::Resume,
+                },
+            )?;
+            Ok(DueResume {
+                continue_run: result.continue_run,
+                changed_run: result.changed.then_some(result.run),
+            })
+        }
+        _ => Err(mode_runs::mode_error("MODE_RUN_CLOSED")),
+    }
 }
 
 /// Active goals whose resumption is due at `due_before`, soonest first. The

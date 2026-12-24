@@ -764,6 +764,7 @@ export const ptBR = {
     subagentCreating: "Iniciando subagente…",
     subagentStatus: {
       running: "Em execução",
+      unconfirmed: "Resultado não confirmado",
       completed: "Concluído",
       timed_out: "Tempo limite esgotado",
       aborted: "Interrompido",
@@ -771,6 +772,14 @@ export const ptBR = {
       failed: "Falhou",
       denied: "Negado"
     },
+    subagentIssue: {
+      outcome_unconfirmed: "A conexão com o ambiente de execução foi perdida. Não foi possível confirmar o resultado. Verifique as alterações existentes. A tarefa não foi reiniciada automaticamente.",
+      delivery_unconfirmed: "O relatório foi salvo, mas não foi possível confirmar se o agente principal o recebeu.",
+      report_missing: "Não foi possível recuperar o texto do relatório.",
+      delivery_rejected: "A entrega do relatório ao agente principal foi recusada."
+    },
+    subagentPartialOutput: "Saída parcial",
+    subagentDiagnostic: "Diagnóstico",
     processingFor: "Processando · {{time}}",
     processedFor: "Processado durante {{time}}",
     thinkingFor: "Pensando · {{time}}",
@@ -953,8 +962,6 @@ export const ptBR = {
     toastSubagentFinishedOne: "Subagente {{name}} concluído",
     toastSubagentFinishedMany: "{{count}} subagentes concluídos",
     toastCircuitBreakerTripped: "A continuação automática em segundo plano foi pausada após execuções repetidas. Envie uma mensagem para retomar.",
-    continuationPaused: "Continuação em segundo plano pausada. Há resultados pendentes.",
-    continueBackground: "Continuar o trabalho em segundo plano",
     runningCount: "{{count}} em execução",
     expand: "Expandir {{label}}",
     collapse: "Recolher {{label}}",
@@ -1950,8 +1957,6 @@ export const ptBR = {
     foregroundCacheWarmingDesc: "Mantém o cache de prompts da conversa selecionada após um turno. Se o agente principal estiver aguardando subagentes, o cache continua ativo mesmo ao trocar de página. As solicitações consomem a cota do provedor.",
     backgroundJobContinuation: "Continuar após tarefas em segundo plano",
     backgroundJobContinuationDesc: "Permitir retomar a conversa local após os testes ou compilações solicitados, com as permissões atuais. Desativado por padrão. Desativar cancela as continuações pendentes, sem encerrar os processos.",
-    backgroundContinuationLimit: "Limite de continuação automática",
-    backgroundContinuationLimitDesc: "Máximo de turnos consecutivos iniciados por resultados em segundo plano. No limite, os resultados esperam você continuar.",
     infiniteProviderRetry: "Tentar novamente até obter sucesso",
     infiniteProviderRetryDesc: "Continua tentando indefinidamente em caso de falhas temporárias de rede ou do provedor. Ainda é possível interromper a rodada; enquanto esta opção estiver ativada, o consumo e os custos da API podem continuar.",
     sessionContextDefaultOpen: "Abrir o cartão de contexto por padrão",
