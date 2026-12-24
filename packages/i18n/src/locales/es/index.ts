@@ -3597,7 +3597,7 @@ sklm: {
     "AGENT_BUSY": "Este chat ya está funcionando. Espere a que termine o deténgalo primero.",
     "TURN_ABORTED": "Detenido.",
     "AGENT_SIDECAR_CRASHED": "El runtime de IA falló mientras trabajaba en esto. El turno se detuvo; inténtalo de nuevo.",
-    "AGENT_SIDECAR_OOM": "Esta conversación superó la memoria del runtime de IA. Inicia un chat nuevo o reduce lo que el agente esté procesando e inténtalo de nuevo.",
+    "AGENT_SIDECAR_OOM": "La memoria del runtime de IA compartido se agotó, así que el turno se interrumpió; otras conversaciones también pueden verse afectadas. El runtime se reinicia automáticamente. Comprueba qué se ejecutó antes de volver a intentarlo.",
     "workspaceActivationFailed": "No se pudo activar el espacio de trabajo del proyecto",
     "sessionNotFound": "Sesión no encontrada",
     "noActiveSession": "No hay ninguna sesión activa",

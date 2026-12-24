@@ -3600,7 +3600,7 @@ sklm: {
     "AGENT_BUSY": "Dieser Chat funktioniert bereits. Warten Sie, bis der Vorgang abgeschlossen ist, oder stoppen Sie ihn zuerst.",
     "TURN_ABORTED": "Gestoppt.",
     "AGENT_SIDECAR_CRASHED": "Die KI-Laufzeit ist bei der Bearbeitung abgestürzt. Dieser Durchlauf wurde gestoppt; versuchen Sie es erneut.",
-    "AGENT_SIDECAR_OOM": "Diese Unterhaltung hat den Speicher der KI-Laufzeit überschritten. Beginnen Sie einen neuen Chat oder reduzieren Sie, womit der Agent arbeitet, und versuchen Sie es erneut.",
+    "AGENT_SIDECAR_OOM": "Der Speicher der gemeinsamen KI-Laufzeit ist erschöpft, daher wurde dieser Durchlauf unterbrochen; andere Unterhaltungen können ebenfalls betroffen sein. Die Laufzeit startet automatisch neu. Prüfen Sie, was bereits ausgeführt wurde, bevor Sie es erneut versuchen.",
     "workspaceActivationFailed": "Projekt-Arbeitsbereich konnte nicht aktiviert werden",
     "sessionNotFound": "Sitzung nicht gefunden",
     "noActiveSession": "Keine aktive Sitzung",
