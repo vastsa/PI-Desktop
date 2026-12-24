@@ -52,7 +52,8 @@ const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
   const window = new BrowserWindow({
-    show: false, width: 800, height: 700,
+    // Linux hidden windows throttle animation frames despite backgroundThrottling.
+    show: process.platform === "linux", width: 800, height: 700,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const page = window.webContents;
