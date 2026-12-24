@@ -190,4 +190,61 @@ describe("cold session history restoration", () => {
       attachmentContext, currentPrompt: last.content, hostStartedTurn: true,
     })).resolves.toEqual({ history: [older, last] });
   });
+
+  it("drops redundant JSON-serialized content on archived child tool rows while preserving plain-text and non-equivalent rows", async () => {
+    const structured = { content: [{ type: "text", text: "x".repeat(4096) }], details: { ok: true } };
+    const reorderedJson = JSON.stringify({ details: { ok: true }, content: [{ text: "x".repeat(4096), type: "text" }] });
+    const redundantRow: UiMessage = {
+      ...row("child-redundant", "tool", JSON.stringify(structured)),
+      toolCallId: "child-1",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const reorderedRow: UiMessage = {
+      ...row("child-reordered", "tool", reorderedJson),
+      toolCallId: "child-2",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const plainTextRow: UiMessage = {
+      ...row("child-plain", "tool", "plain text summary"),
+      toolCallId: "child-3",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const nonEquivalentRow: UiMessage = {
+      ...row("child-diff", "tool", JSON.stringify({ content: [{ type: "text", text: "different" }] })),
+      toolCallId: "child-4",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const topLevelTaskRow: UiMessage = {
+      ...row("top-task", "tool", JSON.stringify(structured)),
+      toolCallId: "task-call-1",
+      toolName: "Task",
+      toolResult: structured,
+    };
+
+    const host = historyHost([topLevelTaskRow, redundantRow, reorderedRow, plainTextRow, nonEquivalentRow]);
+    const restored = await readArchivedTaskRows(host, "session-1");
+    const byId = new Map(restored.map((message) => [message.id, message]));
+
+    expect(byId.get("child-redundant")?.content).toBe("");
+    expect(byId.get("child-redundant")?.toolResult).toEqual(structured);
+    expect(byId.get("child-reordered")?.content).toBe("");
+    expect(byId.get("child-reordered")?.toolResult).toEqual(structured);
+    expect(byId.get("child-plain")?.content).toBe("plain text summary");
+    expect(byId.get("child-diff")?.content).toBe(nonEquivalentRow.content);
+    expect(byId.get("top-task")?.content).toBe(topLevelTaskRow.content);
+    // Original persisted row objects are not mutated.
+    expect(redundantRow.content).toBe(JSON.stringify(structured));
+  });
 });

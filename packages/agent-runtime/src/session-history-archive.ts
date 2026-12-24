@@ -3,6 +3,60 @@ import { hydrateAttachmentHistory, type AttachmentHistoryContext } from "./attac
 
 const PAGE_MESSAGES = 32;
 
+function isJsonStructurallyEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== typeof right || left === null || right === null) return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+      if (!isJsonStructurallyEqual(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  if (typeof left === "object") {
+    const leftRecord = left as Record<string, unknown>;
+    const rightRecord = right as Record<string, unknown>;
+    const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
+    const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (const key of leftKeys) {
+      if (!Object.prototype.hasOwnProperty.call(rightRecord, key)) return false;
+      if (!isJsonStructurallyEqual(leftRecord[key], rightRecord[key])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Drop redundant JSON-serialized `content` on archived child tool rows when
+ * `toolResult` already holds the exact same structured payload, matching live
+ * `toolRowFromEnvelope` rows and avoiding double heap retention.
+ */
+function compactArchivedTaskRow(message: UiMessage): UiMessage {
+  if (
+    message.role !== "tool" ||
+    !message.parentToolCallId ||
+    message.toolResult === undefined ||
+    typeof message.content !== "string" ||
+    message.content.length === 0
+  ) {
+    return message;
+  }
+  const trimmed = message.content.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return message;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isJsonStructurallyEqual(parsed, message.toolResult)) {
+      return { ...message, content: "" };
+    }
+  } catch {
+    // Plain-text or legacy content: keep intact.
+  }
+  return message;
+}
+
+
 type HistoryRequest = { id: string; messageLimit: number; messageBefore?: number; messageRevision: string | null };
 type HistoryWindow = {
   messages: UiMessage[];
@@ -85,7 +139,7 @@ export async function readSessionHistoryPages(
       if (taskRowsOnly && !(message.role === "user" || message.toolName === "Task" || message.parentToolCallId)) continue;
       const newest = newestById.get(message.id);
       newestById.delete(message.id);
-      newestById.set(message.id, newest ?? message);
+      newestById.set(message.id, newest ?? (taskRowsOnly ? compactArchivedTaskRow(message) : message));
     }
     if (!hasMoreBefore) break;
     messageBefore = messageStart;

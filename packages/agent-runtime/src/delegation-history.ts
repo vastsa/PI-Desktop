@@ -619,16 +619,39 @@ export function rebuildChainsFromTranscript(
     byDelegationId.set(call.delegationId, group);
   }
 
+  // Index child rows once by parentToolCallId so rebuilding many chains stays
+  // O(transcript.length) instead of O(chains * transcript.length).
+  const rowsByParentCallId = new Map<string, Array<{ index: number; row: UiMessage }>>();
+  for (let index = 0; index < transcript.length; index++) {
+    const row = transcript[index];
+    if (typeof row.parentToolCallId !== "string") continue;
+    let bucket = rowsByParentCallId.get(row.parentToolCallId);
+    if (!bucket) {
+      bucket = [];
+      rowsByParentCallId.set(row.parentToolCallId, bucket);
+    }
+    bucket.push({ index, row });
+  }
+
   const chains: DelegationChain[] = [];
   for (const ordered of grouped.values()) {
     const root = ordered[0];
     let failureStreak: FailureStreak | undefined;
     for (const call of ordered) failureStreak = nextFailureStreak(failureStreak, call.status, call.errorCode);
     const toolCallIds = ordered.map((call) => call.toolCallId);
-    const rows = selectChainRows(transcript, {
-      toolCallIds,
-      agentName: root.agentName,
-    });
+    const uniqueCallIds = new Set(toolCallIds);
+    const indexedRows: Array<{ index: number; row: UiMessage }> = [];
+    for (const callId of uniqueCallIds) {
+      const bucket = rowsByParentCallId.get(callId);
+      if (!bucket) continue;
+      for (const entry of bucket) {
+        if (entry.row.agentName === root.agentName) indexedRows.push(entry);
+      }
+    }
+    if (uniqueCallIds.size > 1 && indexedRows.length > 1) {
+      indexedRows.sort((left, right) => left.index - right.index);
+    }
+    const rows = indexedRows.map((entry) => entry.row);
     const reads = extractReadFiles(rows);
     const latest = ordered[ordered.length - 1];
     chains.push({
