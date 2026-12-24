@@ -10,11 +10,12 @@ import { liveContextWindowForProvider } from "./live-context";
 import { DEFAULT_CONTEXT_WINDOW, resolveKnownContextWindow } from "./context-usage";
 import { getSessionMessageSnapshot } from "./session-transcript-updates";
 import { getTranscriptProjection } from "./transcript-projection";
-import { getAssistantTurnSummary } from "./transcript-summary";
+import { getRequestSummary } from "./transcript-summary";
 
 export type LatestTurnContextInspector = {
   usage: MessageUsage;
   turnUsage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   contextWindow: number;
   contextWindowEstimated?: boolean;
   tools: UiMessage[];
@@ -112,13 +113,13 @@ export function latestTurnContextInspector(
   const effectiveContextWindow = liveContextWindow ?? knownContextWindow;
 
   const { entries } = getTranscriptProjection(messages, compactions);
-  let latestTurn: ReturnType<typeof getAssistantTurnSummary> | undefined;
+  let latestTurn: ReturnType<typeof getRequestSummary> | undefined;
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index];
     if (entry.kind !== "assistant-turn") continue;
-    const summary = getAssistantTurnSummary(entry);
-    latestTurn ??= summary;
-    if (summary.usage) {
+    const summary = getRequestSummary(entry);
+    if (summary.latestUsageMessage?.id === latestUsageMessage.id ||
+        entry.modelMessages?.some(row => row.id === latestUsageMessage.id)) {
       latestTurn = summary;
       break;
     }
@@ -126,6 +127,7 @@ export function latestTurnContextInspector(
   const result: LatestTurnContextInspector = {
     usage: latestUsage,
     turnUsage: latestTurn?.usage ?? latestUsage,
+    legacyUsage: latestTurn?.legacyUsage,
     contextWindow: effectiveContextWindow ?? DEFAULT_CONTEXT_WINDOW,
     ...(effectiveContextWindow === undefined ? { contextWindowEstimated: true } : {}),
     tools: latestTurn?.tools ?? [],
@@ -138,6 +140,8 @@ export function latestTurnContextInspector(
   const previous = inspectors.get(owner);
   if (previous && previous.usage === result.usage &&
     sameUsage(previous.turnUsage, result.turnUsage) &&
+    previous.legacyUsage?.length === result.legacyUsage?.length &&
+    (!previous.legacyUsage || previous.legacyUsage.every((record, index) => record === result.legacyUsage?.[index])) &&
     previous.contextWindow === result.contextWindow &&
     previous.contextWindowEstimated === result.contextWindowEstimated &&
     previous.compactedContextTokens === result.compactedContextTokens &&

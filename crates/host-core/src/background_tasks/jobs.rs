@@ -17,14 +17,6 @@ pub(crate) fn find(
         .cloned()
 }
 
-fn tail(text: String, limit: usize) -> (String, bool) {
-    let mut start = text.len().saturating_sub(limit);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    (text[start..].to_owned(), start > 0)
-}
-
 pub(crate) async fn snapshot(task: &BackgroundTask, output: bool) -> serde_json::Value {
     let shared = task.shared.lock().await;
     // List results must also have a budget; commands may contain large scripts.
@@ -44,11 +36,14 @@ pub(crate) async fn snapshot(task: &BackgroundTask, output: bool) -> serde_json:
         "stopRequested": *task.stop.borrow(),
     });
     if output {
-        let (stdout, stdout_cut) = tail(TaskShared::render(&shared.stdout), MODEL_STREAM_BYTES);
-        let (stderr, stderr_cut) = tail(TaskShared::render(&shared.stderr), MODEL_STREAM_BYTES);
-        result["stdout"] = stdout.into();
-        result["stderr"] = stderr.into();
-        result["truncated"] = (shared.truncated || stdout_cut || stderr_cut).into();
+        result["stdout"] =
+            output::suffix(&shared.stdout, shared.stdout_bytes.min(MODEL_STREAM_BYTES)).into();
+        result["stderr"] =
+            output::suffix(&shared.stderr, shared.stderr_bytes.min(MODEL_STREAM_BYTES)).into();
+        result["truncated"] = (shared.truncated
+            || shared.stdout_bytes > MODEL_STREAM_BYTES
+            || shared.stderr_bytes > MODEL_STREAM_BYTES)
+            .into();
     }
     result
 }
@@ -108,8 +103,11 @@ mod tests {
 
     #[test]
     fn tail_preserves_unicode_and_exact_budget() {
-        assert_eq!(tail("ab中文".into(), 4), ("文".into(), true));
-        assert_eq!(tail("中文".into(), 6), ("中文".into(), false));
+        let ring = VecDeque::from(["ab".into(), "中".into(), "文".into()]);
+        assert_eq!(output::suffix(&ring, 4), "文");
+        assert_eq!(output::suffix(&ring, 6), "中文");
+        assert_eq!(output::suffix(&ring, 7), "b中文");
+        assert_eq!(output::suffix(&ring, 0), "");
     }
 
     #[tokio::test]

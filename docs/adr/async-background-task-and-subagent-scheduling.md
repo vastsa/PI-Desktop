@@ -52,7 +52,8 @@ lifetimes:
      existing messages. Track prompt acceptance separately from item ACKs.
      A surviving Main can recover trusted sidecar settlements or report a
      confirmed interruption. Ambiguous results are visible, not replayed as
-     new tasks. Both coordinators retain focus-aware status notifications.
+     new tasks. Ordinary settlement no longer emits per-batch alerts; see
+     [request boundaries](request-lifecycle-across-automatic-turns.md).
    - Users never click manual handoff ("send to AI") or "cancel continuation" controls;
      they only stop individual items or stop everything.
 3. **Dual Stop semantics**:

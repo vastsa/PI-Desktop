@@ -110,7 +110,7 @@ errors remain readable instead of becoming replacement characters.
 | Renderer crash | reload the current window after an unexpected renderer exit, unless the window is closing or the app is quitting; keep host/agent processes; same-host reload restores only live pending Plan/Goal approvals and their deadlines, not terminal cards. Five consecutive unexpected exits with no successful load in between stop the reloads: the first time, write `<userData>/renderer-crash-loop.json` and relaunch once without hardware acceleration through the confirmed-quit shutdown; when the marker already exists or cannot be written, show a localized dialog (open log folder / quit). While the marker exists, boot disables hardware acceleration before `ready`; a single renderer that stays loaded for 10 minutes clears it |
 | Live renderer stall | Main probes the loaded, focused, visible main window every two seconds, with one outstanding probe. After ten seconds without a response or animation frame, offer a native choice to keep waiting (default) or reload the interface. Discard background time and long Main timer gaps. A late frame withdraws the automatic prompt; waiting suppresses reminders for a minute. Manual recovery in the native tray remains available when frame callbacks run but the screen stays frozen. Only explicit confirmation can terminate the current renderer; the existing exit handler reloads once without restarting Main, Host, or the agent. Warn about unsaved drafts. |
 | Rust host crash | mark app degraded, interrupt pending/queued/running approval work, keep pending sessions in their contract mode (Plan or Goal) and already-approved sessions in Agent, attempt restart host, and fail active sessions closed |
-| Node agent crash | abort active turns and live approval waiters/queue entries, keep pending sessions in their contract mode, preserve already-approved Agent mode in Rust, restart sidecar, and never replay an execution; the sidecar's stderr tail is classified at exit — a V8 heap-exhaustion banner settles the owning turn as `AGENT_SIDECAR_OOM`, any other unexpected exit as `AGENT_SIDECAR_CRASHED` (issue #1077) |
+| Node agent crash | abort active turns and live approval waiters/queue entries, keep pending sessions in their contract mode, preserve already-approved Agent mode in Rust, restart sidecar, and never replay an execution; the sidecar's stderr tail is classified at exit — a V8 heap-exhaustion banner settles each active turn on the shared process as `AGENT_SIDECAR_OOM`, any other unexpected exit as `AGENT_SIDECAR_CRASHED` (issues #1077, #3131) |
 | Electron main crash | full app exit |
 
 Crashpad is started local-only (`uploadToServer: false`) before `ready`, and
@@ -285,8 +285,17 @@ path, or an update install still enters the normal shutdown sequence above;
 destroying the tray happens during `before-quit` so shutdown cannot be
 intercepted by a stale shell affordance.
 
-`before-quit` alone is not a shutdown signal: the first explicit quit is held
-for the D363 confirmation, and Cancel keeps the app running. Only the shutdown
+`before-quit` starts a single decision for explicit Quit (D363). Main checks
+all sessions for turns, finalization, queued session operations, claimed
+executions, scheduled runs, dictation and live calls. If quiet, Main checks
+Host `backgroundTasks.list` and sidecar `sidecar.health` concurrently. The
+additive `busy` flag covers running runtimes, opening or active native Pi
+turns, running subagents, pending and claimed-but-unacknowledged reports. Main
+also tracks its own outstanding delivery batches and recovery work. Retained
+idle runtimes do not count. Main checks local activity and backend identity
+again after the replies. Only verified idle skips confirmation. Missing,
+invalid or failed replies and a one-second timeout keep the warning. Cancel
+leaves the app running. Only the shutdown
 handler listens to `before-quit`. Long-lived main-process services that must
 survive a cancelled quit — the scheduled-task runner and the voice service —
 register through `onConfirmedQuit` (`electron/main/bootstrap/confirmed-quit.ts`)

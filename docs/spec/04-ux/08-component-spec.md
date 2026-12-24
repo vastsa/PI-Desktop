@@ -281,8 +281,8 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   focused Windows taskbar button also uses native minimize; a second click
   restores/focuses the same window, while clicking a covered window brings it
   to the front. Tray activation restores and focuses tray-hidden windows; Quit
-  remains explicit and, except for automated probes, restores a tray-hidden main
-  window before showing a themed confirmation with Cancel focused. Escape or a
+  exits quietly when idle. If work is active or uncertain, explicit Quit restores
+  a hidden window and shows a themed confirmation with Cancel focused. Escape or a
   backdrop click cancels. If the main renderer is unavailable, a native warning
   is the bounded fallback before shutdown (D363). On macOS the tray uses a
   transparent monochrome template of the PI mark rather than the rounded
@@ -2213,7 +2213,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Confirmation is scoped to the message text, workspace path, and session; changing
   any of these discards old results and cancels queued work. Newly created
   files are reconsidered when the message remounts or its scope changes, not
-  by polling. Non-ASCII filenames, spaces, and Windows drive/backslash paths
+  by polling. Native Windows Markdown link destinations preserve single
+  backslash separators before punctuation, including `.tmp` and `_reports`
+  directory names. UNC destinations preserve both leading separators and
+  subsequent path separators; doubled separators retain Markdown escape
+  semantics.
+  Non-ASCII filenames, spaces, and Windows drive/backslash paths
   remain whole candidates. An exact absolute path to an existing file outside
   the managed roots verifies like an in-root one (ADR 0339), dotfile folders
   such as `.ssh` included. Home paths stay plain. A Markdown link whose destination is an absolute path
@@ -2379,6 +2384,17 @@ Single message render — either user (plaintext) or assistant (markdown streami
   copies all contentful fragments in order; Fork and Regenerate target the last
   contentful fragment so existing durable transcript semantics remain intact
   (D157).
+- A visual request groups automatic BashOutput and TaskReport stages by explicit
+  source, never by the nearest user message. Preserve the original stage order,
+  errors, tools and final answer across intervening questions, checkpoints and
+  pagination. Missing or mixed sources retain separate execution groups. Only
+  waiting or active groups remain live. The request clock spans the earliest
+  reliable start to the latest end including waits, not summed parallel work.
+  Model throughput uses settled output over response time, deduplicated by
+  physical operation. Prefer atomic timings, use non-overlapping complete
+  rollups for missing timings and omit rates with incomplete coverage. Preserve
+  legacy subscription attribution in both capsule and context inspector.
+  Keep unattributed historical spend and unknown pricing.
 - Assistant meta: optional model badge under the answer, followed immediately
   by the turn usage capsule whenever that completed visual turn has usage. A
   completed turn with only activity rows (reasoning or hosted search) or only
@@ -2431,9 +2447,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (ring arc, percentage, token label, popover heading, tooltip, and
   `aria-label`) follows `settings.contextUsageDisplay` — `"remaining"`
   (default) or `"used"` — so the ring fills by `remainingRatio` or
-  `usedRatio` accordingly. Low capacity changes the semantic color based
-  on remaining capacity (remaining ≤ 25 % warning, ≤ 10 % critical)
-  regardless of display mode, without making color the only signal.
+  `usedRatio` accordingly. Low capacity changes the semantic color based on
+  actual remaining capacity regardless of display mode (`> 30 %` normal
+  `--ds-accent`, `> 15 %` and `≤ 30 %` yellow `--ds-caution`, `> 10 %` and
+  `≤ 15 %` orange `--ds-warning`, `≤ 10 %` red `--ds-error`), without making
+  color the only signal or exposing auto-compaction threshold numbers,
+  remaining-until-compaction counts, or progress tick marks.
   Clicking the trigger (or activating it from the keyboard) toggles a
   non-modal panel whose heading follows the same display-mode figure,
   followed by used/window counts, a capacity bar, turn total and speed, a cost
@@ -2744,9 +2763,12 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   `target="_blank"` so main routes through `shell.openExternal` after the
   http(s)/mailto allowlist (D330); in-window navigation stays blocked.
 - **Long transcript behavior**: `.thread-scroll` sets `overflow-anchor: none`
-  (pinned-follow owns the scroll position), `.message-row` and
-  `.tool-activity-group` use `content-visibility: auto` with an intrinsic size so
-  far-offscreen rows skip layout and paint, and offscreen Mermaid diagrams defer
+  (pinned-follow owns the scroll position) and paints an opaque
+  `background: var(--ds-bg-primary)` on built-in solid themes (restoring
+  `background: transparent` + `mask-image` when `[data-plugin-theme]` is
+  active). `.message-row` and `.tool-activity-group` use
+  `content-visibility: auto` with an intrinsic size so far-offscreen rows skip
+  layout and paint, and offscreen Mermaid diagrams defer
   loading and layout until they approach the viewport.
 - **Bounded first commit**: activating a session whose history exceeds the
   initial mount budget mounts only the newest entries in that commit, with a
@@ -3596,12 +3618,14 @@ reasoning-level control.
   `.composer-toolbar` spacing, minimum heights, theme surfaces, and controls.
   Only the parent placement and the localized placeholder copy differ between
   the empty home and a recorded conversation. In a recorded conversation,
-  `.composer-dock-docked` paints no backing of its own: `.thread-scroll` masks
-  its own content out across the trailing reserve the transcript holds below
-  the Composer's measured height, so rows fade at the Composer boundary instead
-  of remaining visible beneath the floating shell or through its rounded outer
-  corners, and the conversation pane's own surface stays visible behind the
-  dock (issue #728, D624).
+  `.composer-dock-docked` keeps a transparent container background. On built-in
+  solid themes, `.composer-dock-docked::before` paints a bottom gradient fade to
+  `--ds-bg-primary` across the composer reserve so `.thread-scroll` avoids a
+  full-viewport `mask-image` offscreen render pass during scrolling and
+  streaming. When a plugin theme (`[data-plugin-theme]`) is active, the scrim
+  hides and `.thread-scroll` masks its own content out across the trailing
+  reserve so custom conversation surfaces stay visible behind the dock (issue
+  #728, D624).
 - Empty draft height: `.composer-input` uses `min-height: 3lh`, so an idle
   composer shows three lines of input before it grows with the draft.
 - Scroll stability: The thread scrollport reserves one stable trailing gutter,

@@ -10,7 +10,9 @@ import {
 } from "@pi-desktop/shared";
 import { getToolAction, isDelegationStartTool } from "./tool-display";
 import { sameScriptCalls, scriptActivity } from "./script-activity";
-import { messageContentFacts } from "./transcript-summary";
+import { getAssistantTurnSummary, messageContentFacts } from "./transcript-summary";
+import { continuationSource } from "./continuation-source";
+import { attachRequestResults } from "./request-results";
 import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
 export type AssistantActivityItem =
@@ -62,6 +64,9 @@ export type AssistantTurnEntry = {
   id: string;
   anchorId?: string;
   parts: AssistantTurnPart[];
+  continues?: true;
+  earlierSegments?: readonly AssistantTurnEntry[];
+  reports?: UiMessage[];
   /**
    * Top-level assistant replies of this turn in stream order, present only
    * when the turn includes at least one filtered-out assistant reply carrying
@@ -391,17 +396,34 @@ export function buildTranscriptEntries(
   };
 
   let previousRootTurnId: string | undefined;
+  const requests = new Map<string, AssistantTurnEntry[]>();
+  const delivered = new Set<string>();
   for (const message of messages) {
     if (message.parentToolCallId || scripts.attached.has(message)) continue;
     const isVisible = isVisibleMessage(message);
     const isHiddenMetrics = !isVisible && isHiddenMetricsAssistantMessage(message);
     if (!isVisible && !isHiddenMetrics) continue;
 
-    if (isVisible) visible.push(message);
-
     const rootTurnId = typeof message.turnId === "string" ? message.turnId.trim() : undefined;
+    const source = continuationSource(message);
+    if (source && delivered.has(message.id)) continue;
+    if (source) delivered.add(message.id);
+    if (isVisible) visible.push(message);
+    let segments = rootTurnId ? requests.get(rootTurnId) : undefined;
     if (rootTurnId) {
-      if (previousRootTurnId && rootTurnId !== previousRootTurnId) closeTurn();
+      if (source && !segments) {
+        const direct = requests.get(source.sourceTurnId);
+        const root = requests.get(source.requestId);
+        if (!direct || !root || direct === root) {
+          segments = direct ?? root ?? [];
+          requests.set(source.requestId, segments);
+          requests.set(source.sourceTurnId, segments);
+        }
+      }
+      if (previousRootTurnId && rootTurnId !== previousRootTurnId &&
+          (!source || !turn || segments?.at(-1) !== turn)) closeTurn();
+      segments ??= [];
+      requests.set(rootTurnId, segments);
       previousRootTurnId = rootTurnId;
     }
     if (isHiddenMetrics) {
@@ -411,6 +433,7 @@ export function buildTranscriptEntries(
     } else {
       appendMessage(message);
     }
+    if (turn && segments && segments.at(-1) !== turn) segments.push(turn);
     const marks = anchored.get(message.id);
     if (!marks) continue;
     // The row is a divider, so whatever turn it lands inside ends there and the
@@ -419,6 +442,14 @@ export function buildTranscriptEntries(
     for (const mark of marks) entries.push({ kind: "compaction", mark });
   }
   closeTurn();
+
+  for (const segments of new Set(requests.values())) {
+    attachRequestResults(segments);
+    if (segments.length < 2) continue;
+    const last = segments.at(-1)!;
+    last.earlierSegments = segments.slice(0, -1);
+    for (const segment of last.earlierSegments) segment.continues = true;
+  }
 
   for (const entry of entries) {
     if (entry.kind === "assistant-turn") finishAssistantTurn(entry);
@@ -561,6 +592,9 @@ function reuseTranscriptEntry(
     );
     if (
       previous.anchorId === next.anchorId &&
+      previous.continues === next.continues &&
+      previous.earlierSegments === next.earlierSegments &&
+      previous.reports === next.reports &&
       previous.modelMessages === modelMessages &&
       parts.length === previous.parts.length &&
       parts.every((part, index) => part === previous.parts[index])
@@ -670,42 +704,19 @@ export function assistantTurnTools(entry: AssistantTurnEntry): UiMessage[] {
 export function assistantTurnResponseDuration(
   entry: AssistantTurnEntry,
 ): number | undefined {
-  const durations = assistantTurnModelMessages(entry).flatMap((message) =>
-    message.status !== "streaming" &&
-    typeof message.responseDurationMs === "number" &&
-    Number.isFinite(message.responseDurationMs) &&
-    message.responseDurationMs > 0
-      ? [message.responseDurationMs]
-      : [],
-  );
-  if (durations.length === 0) return undefined;
-  return durations.reduce((total, duration) => total + duration, 0);
+  return getAssistantTurnSummary(entry).responseDurationMs;
 }
 
 export function assistantTurnResponseOutputTokens(
   entry: AssistantTurnEntry,
 ): number | undefined {
-  const counts = assistantTurnModelMessages(entry).flatMap((message) => {
-    if (message.status === "streaming") return [];
-    const value = message.usage?.outputTokens ?? message.responseOutputTokens;
-    return typeof value === "number" && Number.isFinite(value) && value > 0
-      ? [value]
-      : [];
-  });
-  if (counts.length === 0) return undefined;
-  return counts.reduce((total, count) => total + count, 0);
+  return getAssistantTurnSummary(entry).responseOutputTokens;
 }
 
 export function assistantTurnResponseOutputIsEstimated(
   entry: AssistantTurnEntry,
 ): boolean {
-  return assistantTurnModelMessages(entry).some(
-    (message) =>
-      message.status !== "streaming" &&
-      (!message.usage || message.usage.outputTokens <= 0) &&
-      typeof message.responseOutputTokens === "number" &&
-      message.responseOutputTokens > 0,
-  );
+  return getAssistantTurnSummary(entry).responseOutputEstimated;
 }
 
 export { getAssistantTurnContent as assistantTurnContent } from "./transcript-summary";

@@ -271,6 +271,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / F / Quality — Desktop automations | E2E-SCHEDULED-desktop-automation-lifecycle |
 | F / Security / Quality — Portable configuration sync | E2E-CONFIG-SYNC-s3-portable-configuration |
 | C / F / Quality — Send now delivers into the active turn and preserves the queue row until persisted | [E2E-QUEUE-send-now-wakes-subagents](e2e/conversation.md#e2e-queue-send-now-wakes-subagents) |
+| C / E / F / Quality — Request completion, FIFO admission, grouping, and usage across automatic turns | [E2E-REQUEST-LIFECYCLE](e2e/tools-and-workspace.md#e2e-request-lifecycle) |
 | A / C — Unicode stdio framing | E2E-RPC-unicode-separators |
 | C / G / Quality — Plugins navigation | E2E-NAV-plugins-button-goes-back |
 | C / D / Quality — Sidebar row states | E2E-LAYOUT-sidebar-row-states |

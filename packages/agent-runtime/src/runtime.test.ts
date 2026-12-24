@@ -457,6 +457,7 @@ describe("Pi 1.4 client identity", () => {
 
     try {
       await runtime.prompt("Say ready.", "identity-user", "identity-turn");
+      // The Desktop identity overrides pi-agent-core's default attribution and client token.
       expect(identities).toEqual([DESKTOP_AGENT_IDENTITY]);
     } finally {
       await runtime.dispose();
@@ -3904,6 +3905,18 @@ describe("DesktopAgentRuntime configuration matching", () => {
     }
     expect(host.call).toHaveBeenCalledTimes(3);
     await runtime.dispose();
+  });
+
+  it("distinguishes staggered background jobs from daemons in Agent instructions", async () => {
+    const runtime = createRuntime({ backgroundJobContinuationEnabled: true });
+    try {
+      const { state } = Reflect.get(runtime, "agent") as Agent;
+      const bash = state.tools.find(tool => tool.name === "Bash")!;
+      expect(state.systemPrompt).toContain("even when the user asks to run in the background");
+      expect(state.systemPrompt).toMatch(/staggered jobs.*omit runInBackground/i);
+      expect(bash.description).toMatch(/omit runInBackground.*finite/i);
+      expect(bash.parameters.properties.runInBackground.description).toMatch(/daemon.*normal exit does not resume/i);
+    } finally { await runtime.dispose(); }
   });
 
   it("omits legacy notifyOnExit from Bash schema and forwards runInBackground cleanly", async () => {
@@ -9012,9 +9025,10 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
     expect((runtime as any).contextBudget([])).toMatchObject({
       tokens: expect.any(Number),
-      hardLimit: 224_000,
-      requestHeadroom: 32_000,
-      keepRecentTokens: 44_800,
+      hardLimit: 243_200,
+      autoCompactAt: 217_600,
+      requestHeadroom: 12_800,
+      keepRecentTokens: 48_640,
     });
 
     await runtime.dispose();
@@ -9033,8 +9047,9 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
 
     expect((runtime as any).contextBudget([])).toMatchObject({
-      hardLimit: 16_000,
-      requestHeadroom: 16_000,
+      hardLimit: 29_440,
+      autoCompactAt: 24_000,
+      requestHeadroom: 2_560,
       keepRecentTokens: 8_000,
     });
 
@@ -9391,7 +9406,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
         requests.push([...context.messages]);
         timeline.push("provider request");
         const reason = firstRequest ? "toolUse" : "stop";
-        const input = firstRequest ? 80_000 : 1_000;
+        const input = firstRequest ? 85_000 : 1_000;
         const reply: AssistantMessage = {
           ...assistant,
           api: model.api,
@@ -12020,18 +12035,20 @@ describe("DesktopAgentRuntime subagents", () => {
       runtime.steer({ text: "Change direction" }, "active-turn", {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
-      await vi.waitFor(() => expect(host.call).toHaveBeenCalledWith("tools.abort", expect.objectContaining({ toolCallId: "long-bash" })));
+      expect(host.call).toHaveBeenCalledWith("tools.skipPending", expect.objectContaining({ toolCallId: "long-bash" }));
       runtime.steer({ text: "Another constraint" }, "active-turn", {
         id: "steer-user-2", role: "user", content: "Another constraint", createdAt: new Date().toISOString(), steering: true,
       });
-      expect(host.call.mock.calls.filter(([method]) => method === "tools.abort")).toHaveLength(1);
+      expect(host.call.mock.calls.filter(([method]) => method === "tools.abort")).toHaveLength(0);
+      expect(host.call.mock.calls.filter(([method]) => method === "tools.skipPending")).toHaveLength(1);
       vi.useFakeTimers();
       await vi.advanceTimersByTimeAsync(11_000);
       expect(requests).toHaveLength(1);
-      finish({ ok: false, content: "Interrupted", errorCode: "TOOL_ABORTED" });
+      finish({ ok: true, content: "finished normally" });
       vi.useRealTimers();
       await running;
       expect(requests).toHaveLength(2);
+      expect(JSON.stringify(requests[1])).toContain("finished normally");
       expect(JSON.stringify(requests[1])).toContain("Change direction");
       expect(requests[1].filter((message) => message.role === "user" && JSON.stringify(message.content).includes("Another constraint"))).toHaveLength(1);
     } finally {
@@ -12059,7 +12076,7 @@ describe("DesktopAgentRuntime subagents", () => {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
       expect(host.call.mock.calls.some(([method]) => method === "tools.abort")).toBe(false);
-      expect(runtime.getStatus().activity?.phase).toBe("waiting-tool-stop");
+      expect(runtime.getStatus().activity).toMatchObject({ phase: "steering-pending", toolName: "Bash" });
       expect(requests).toHaveLength(1);
       finish({ ok: true, content: "done" });
       await running;
@@ -12128,6 +12145,44 @@ describe("DesktopAgentRuntime subagents", () => {
     }
   });
 
+  it("pairs a Host skip once and admits a fresh decision after FIFO steering", async () => {
+    const fixture = gatedHost();
+    const requests: AgentMessage[][] = [];
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ host: fixture.host, onEvent });
+    Object.assign(runtime, { models: { streamSimple: scriptedStream([
+      [{ type: "toolCall", id: "old", name: "Write", arguments: { path: "old.txt", content: "old" } }],
+      [{ type: "toolCall", id: "fresh", name: "Read", arguments: { path: "new.txt" } }],
+    ], requests) } });
+    const running = runtime.prompt("Write file", "initial-user", "active-turn");
+    try {
+      await vi.waitFor(() => expect(fixture.entered).toEqual(["old"]));
+      for (const text of ["cancel old", "read new"]) {
+        runtime.steer({ text }, "active-turn", {
+          id: text, role: "user", content: text, createdAt: new Date().toISOString(), steering: true,
+        });
+      }
+      const call = fixture.host.call.mock.calls.find(([method]) => method === "tools.execute")?.[1];
+      expect(fixture.host.call).toHaveBeenCalledWith("tools.skipPending", expect.objectContaining({ admissionId: call.admissionId }));
+      fixture.finish("old", { ok: false, isError: true, errorCode: "TOOL_SKIPPED" });
+      await vi.waitFor(() => expect(fixture.entered).toEqual(["old", "fresh"]));
+      expect(toolResults(requests[1])).toEqual([{ id: "old", isError: true, text: expect.stringContaining("Skipped") }]);
+      expect(requests[1].slice(-2).map(message => JSON.stringify(message))).toEqual([
+        expect.stringContaining("cancel old"), expect.stringContaining("read new"),
+      ]);
+      expect(runtime.getStatus().activity?.phase).not.toBe("steering-pending");
+      const ends = onEvent.mock.calls.map(([entry]) => entry.event).filter(event => event.type === "tool_end");
+      expect(ends).toMatchObject([{ toolCallId: "old", result: { details: { steeringSkipped: true } } }]);
+      fixture.finish("fresh");
+      await running;
+    } finally {
+      fixture.drain();
+      await runtime.abort();
+      await running;
+      await runtime.dispose();
+    }
+  });
+
   it("settles each parallel read before delivering steering", async () => {
     const fixture = gatedHost();
     const requests: AgentMessage[][] = [];
@@ -12142,9 +12197,12 @@ describe("DesktopAgentRuntime subagents", () => {
       runtime.steer({ text: "Change direction" }, "active-turn", {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
+      fixture.finish("read-b");
+      expect(requests).toHaveLength(1);
+      fixture.finish("read-a");
       await running;
       const aborted = fixture.host.call.mock.calls.filter(([method]) => method === "tools.abort");
-      expect(aborted.map(([, args]) => args.toolCallId).sort()).toEqual(["read-a", "read-b"]);
+      expect(aborted).toHaveLength(0);
       expect(toolResults(requests[1]).map((result) => result.id)).toEqual(["read-a", "read-b"]);
       expect(JSON.stringify(requests[1])).toContain("Change direction");
     } finally {
@@ -12169,6 +12227,7 @@ describe("DesktopAgentRuntime subagents", () => {
       runtime.steer({ text: "Change direction" }, "active-turn", {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
+      fixture.finish("first");
       await running;
       expect(fixture.entered).toEqual(["first"]);
       expect(JSON.stringify(requests[1])).toContain("Skipped because new user input is waiting");
@@ -16353,7 +16412,7 @@ it("compacts when a pending system update crosses the limit on top of journaled 
     };
     const update = (revision: number): Message => ({
       role: "system", content: "", timestamp: revision + 1,
-      sections: { skills: String(revision).padEnd(20_000, "中") },
+      sections: { skills: String(revision).padEnd(22_000, "中") },
     });
     const journaled = [0, 1, 2, 3].map(update);
     journaled.forEach((message, index) => inner.systemJournal.remember(message, `row-${index}`));

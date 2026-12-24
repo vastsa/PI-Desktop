@@ -404,9 +404,17 @@ export function createModeRunCoordinator(deps: {
       const { goal, resumedRun } = result;
       const restorePause = async () => {
         if (!goal || !resumedRun || deps.isQuitting() || deps.getHost() !== owner) return;
-        await owner.call("goals.setStatus", {
-          sessionId, status: "paused", expectedRevision: goal.revision, expectedIdleRun: resumedRun,
-        });
+        try {
+          await owner.call("goals.setStatus", {
+            sessionId, status: "paused", expectedRevision: goal.revision, expectedIdleRun: resumedRun,
+          });
+        } catch (error) {
+          // A concurrent claim, new deadline/revision, or transport failure
+          // must not replace the error that stopped admission or verification.
+          deps.logger.app("session", "warn", "manual Goal resume could not restore Pause", {
+            sessionId, data: String(error),
+          });
+        }
       };
       // Return admission failures to the Goal bar so it can refresh the
       // authoritative status. Never enqueue or replay a busy user's turn.
@@ -418,8 +426,7 @@ export function createModeRunCoordinator(deps: {
           const code = (error as { errorCode?: string })?.errorCode;
           // An active or queued user turn will continue through settlement.
           if (code === "AGENT_BUSY") return;
-          if (code !== "AGENT_UNAVAILABLE" || !goal || !resumedRun) throw error;
-          if (attempt === 1) {
+          if (code !== "AGENT_UNAVAILABLE" || !goal || !resumedRun || attempt === 1) {
             await restorePause();
             throw error;
           }

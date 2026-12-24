@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentActivity } from "@pi-desktop/shared";
+import type { AgentActivity, UiMessage } from "@pi-desktop/shared";
 import type { AssistantTurnPart } from "../../../lib/assistant-turns";
 import { formatToolDuration } from "../../../lib/tool-display";
 import { cachedActivitySummary } from "../../../lib/transcript-activity-summary";
@@ -60,6 +60,7 @@ export function TurnProcess({
   turnId,
   processParts,
   turnParts,
+  modelMessages,
   visibleSteps,
   isActive,
   failed,
@@ -70,6 +71,7 @@ export function TurnProcess({
   turnId: string;
   processParts: readonly AssistantTurnPart[];
   turnParts: readonly AssistantTurnPart[];
+  modelMessages?: readonly UiMessage[];
   /** Visible steps the process reveals; `0` draws no disclosure. */
   visibleSteps: number;
   isActive: boolean;
@@ -99,7 +101,7 @@ export function TurnProcess({
   );
   const detailsId = useId();
   const [now, setNow] = useState(Date.now);
-  const { startedAt, endedAt } = useMemo(() => turnProcessTiming(turnParts), [turnParts]);
+  const { startedAt, endedAt } = useMemo(() => turnProcessTiming(turnParts, modelMessages), [turnParts, modelMessages]);
   useEffect(() => {
     if (!isActive) return;
     setNow(Date.now());
@@ -136,6 +138,9 @@ export function TurnProcess({
     // rest describe an instant at the start of a request, and naming them would
     // make the row flicker instead of telling the reader anything.
     const runningPhase = phase.kind === "running" ? phase.phase : undefined;
+    if (runningPhase === "steering-pending" && activity?.phase === "steering-pending") {
+      return activity.toolName ? t("chat.steeringWaitingTool", { tool: activity.toolName }) : t("chat.steeringWaitingReply");
+    }
     const phaseKey = runningPhase ? LIVE_PHASE_KEYS[runningPhase] : undefined;
     return t(phaseKey ?? (thinkingNow ? "chat.thinking" : "chat.processRunning"));
   })();

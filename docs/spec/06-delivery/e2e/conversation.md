@@ -1,5 +1,37 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-3151: Chronological continuations and request totals
+
+Exercise foreground commands and parallel tools as controls, then Bash and
+Task completions with both direct steering and Send now. Repeat with two
+checkpoints and both receipts. Inspect DOM order while running, on receipt,
+on settlement and after remount in both display modes. The final answer
+must follow every earlier divider and follow-up. Verify a single request
+total, in-place tool results and a separate unrelated request on replay.
+
+## E2E-3155: Steering under background output pressure
+
+Run `node scripts/e2e-async-scheduling.mjs --output-pressure` against the built
+desktop and Host. The isolated local provider first checks a running foreground
+command, its unstarted sibling and a pending write. Confirm paired results,
+normal foreground exit, approval withdrawal and no obsolete file.
+
+Compare a silent daemon with 100 KiB, 1 MiB and 10 MiB stdout streams. Expand
+the dock, scroll up, type a correction, press Alt+Enter and double-click Send
+now on only the second queue item. Observe the renderer echo and `session.get`
+independently. Hold the current provider response until both are durable, then
+verify FIFO inclusion in the next actual request before the writers exit.
+`OUTPUT_PRESSURE` records elapsed milliseconds from typing or promotion and
+separately from releasing the held response. Poll observations are upper bounds,
+not performance SLAs. Check editor focus, paused scrolling and bounded tails.
+
+Repeat with two distinct 10 MiB streams and a `new_context` request. Submit a
+third correction during the summary. Check its single inclusion after the
+checkpoint, unique usage operations and the displayed total. Restart every
+process with the same isolated profile and compare message and billing identities,
+job lists and process start counts. Also run the default scheduling suite for
+automatic delivery, Stop, late reports and interrupted request ordering.
+
 ## E2E-1177: Malformed Markdown stays local
 
 - **Preconditions**: A session contains a completed Task and a stored checkpoint.
@@ -347,22 +379,23 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   choose Send now on the correction. Hold the transcript append confirmation,
   verify the correction remains in both queues, then release it. Release the
   parent's model request and observe the correction answered in the same turn.
-  Hold both delegate responses until the parent turn and the ordinary FIFO
-  follow-up settle, then release both and observe automatic batched `TaskReport`
-  delivery in one continuation turn.
+  Hold both delegate responses until the parent turn settles. Verify the ordinary
+  prompt remains in both queues. Release both delegates and observe automatic
+  batched `TaskReport` delivery before the ordinary follow-up starts.
 - **Expected:** The correction reaches the same durable turn and neither
   delegate is aborted. The correction appears once in history and leaves the
   in-memory and durable queues only after its transcript append is confirmed.
-  Ordinary input remains queued until parent settlement. Both reports are
+  Ordinary input remains queued until request settlement. Both reports are
   automatically delivered as structured
   `TaskReport` tool data (merged within the ~350ms batch window) and the
-  remaining FIFO input runs once. No graceful stop is requested.
+  remaining FIFO input runs once with the integrated answer in context. No
+  graceful stop is requested.
   In rendered Electron, both delegate nodes remain running with Stop controls
   (including cross-turn after the parent ends), then become completed after
   their reports arrive; the ordinary queued row remains until settlement.
   The parent turn's `completed` settlement creates no durable task notification
-  while a delegate is still running, and the first `completed` turn after both
-  delegates settle notifies normally; a `failed` turn and a running delegate in
+  while a delegate is still running. Only the last eligible final response
+  after queued work drains notifies; a `failed` turn and a running delegate in
   another session never suppress it.
 - **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
   Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
@@ -3898,7 +3931,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   wheel input crosses the initial 100-message page without mounting all 1,000
   messages, then the actual latest button reaches the bottom with nonblank
   sampled frames and <=2px tail drift during 600ms after arrival. The isolated
-  instance confirms the application's normal quit dialog and exits.
+  instance quits without confirmation because only history is open.
   Late-reading regressions wait until the page has settled, then change content
   above the reading point by 120px, balance it with a -120px change below, and
   change an earlier paragraph inside a long answer. Nonempty pre-paint samples
@@ -4077,29 +4110,39 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-CHAT-shorthand-file-ref-opens-the-matching-file
 
-- **Preconditions**: A project group whose primary folder holds
-  `img/openimage.js`, `src/dir/a.ts`, and a deeper second `dir/a.ts` such as
-  `packages/app/dir/a.ts`, and whose second folder holds `lib/only-here.ts`.
-  The open session's scratch store holds a file with the same leaf name
-  `openimage.js` and one file no project folder has; the attachment store holds
-  an `attachments/<sha256>` blob. The transcript renders assistant markdown.
+- **Preconditions**: A project group whose primary folder has more than 8,000
+  file-index entries and holds `img/openimage.js`, `src/dir/a.ts`, a deeper
+  second `dir/a.ts` such as `packages/app/dir/a.ts`, and a unique deep
+  `FeatureController.cs`; its second folder holds `lib/only-here.ts`. The open
+  session's scratch store holds a file with the same leaf name `openimage.js`
+  and one file no project folder has; the attachment store holds
+  `attachment-only.txt` and an `attachments/<sha256>` blob. The transcript
+  renders assistant markdown.
 - **Steps**: 1) Prompt a turn whose reply names `openimage.js` as inline code
-  and click it. 2) Prompt a turn that names `dir/a.ts` and click it. 3) Prompt
-  a turn that names the scratch-only file, click it, then do the same for the
-  `attachments/<sha256>` ref. 4) Prompt a turn that names an absolute path to a
-  project file whose leaf name also exists in scratch, and click it. 5) Prompt
-  a turn that names `missing-helper.js` and click it. 6) Prompt a turn that
-  names `only-here.ts` and click it.
+  and click it. 2) Prompt turns that name `dir/a.ts`, `app/dir/a.ts`, and
+  `src/dir/a.ts`, clicking each reference. 3) Prompt a turn that names
+  `FeatureController.cs` and click it. 4) Prompt turns that name the
+  scratch-only file, `attachment-only.txt`, and the `attachments/<sha256>`
+  ref, clicking each. 5) Prompt a turn that names an absolute path to a project
+  file whose leaf name also exists in scratch, and click it. 6) Prompt a turn
+  that names `missing-helper.js` and click it. 7) Prompt a turn that names
+  `only-here.ts` and click it.
 - **Expected**:
   - Clicking `openimage.js` opens the project's `img/openimage.js`, although the
     scratch store holds a file with that same leaf name: the project is
     searched to exhaustion before the scratch store is considered at all.
   - `dir/a.ts` matches both `src/dir/a.ts` and
     `packages/app/dir/a.ts`, so the shorthand is ambiguous and opens nothing.
-    The exact reference `src/dir/a.ts` opens that path.
-  - A reference the project cannot answer resolves in the session scratch
-    store; one that neither answers resolves in the attachment store, and an
-    `attachments/<sha256>` ref opens that stored blob.
+    The unique suffix `app/dir/a.ts` opens `packages/app/dir/a.ts`, and the
+    exact reference `src/dir/a.ts` opens that path.
+  - `FeatureController.cs` opens its deep workspace path beyond the composer's
+    8,000-entry snapshot.
+  - A reference resolves in the session scratch store only after a complete
+    project listing confirms there is no project match. An incomplete listing
+    remains unresolved even when scratch contains a same-named file. A reference
+    that neither project nor scratch answers resolves to `attachment-only.txt`
+    in the attachment store, and an `attachments/<sha256>` ref opens that
+    stored blob.
   - An absolute reference that names a real file inside a known root wins
     outright, whichever shorthand would otherwise have matched.
   - `only-here.ts` opens the second folder's `lib/only-here.ts`: the primary
@@ -4119,7 +4162,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (conversation & stream), D (workspace), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered
-  (`apps/desktop/test/chat-ref-resolve.test.mjs`); full UI journey Draft (run
+  (`apps/desktop/test/chat-ref-resolve.test.mjs`,
+  `packages/host-runtime/src/chat-ref-resolve.test.ts`,
+  `packages/host-runtime/src/fs-index.test.ts`); full UI journey Draft (run
   only in a capable environment when this surface changes)
 
 ## E2E-CHAT-spaced-absolute-file-paths
@@ -4186,8 +4231,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   choose File Manager, built-in browser, and default browser; repeat for the
   scratch HTML file. 9) Use Copy full path and Copy relative path, then do the
   same on a reference that resolves in the session scratch store. 10) Choose
-  Show in folder on a project file and on a scratch file.
+  Show in folder on a project file and on a scratch file. 11) In a narrow reply,
+  put a long inline-code path after a short list prefix, first as a Markdown
+  link label and then as a standalone reference.
 - **Expected**:
+  - The linked path starts beside the prefix and wraps with the prose. Only the
+    Markdown link is actionable; the standalone reference still offers preview.
   - Right-clicking a file reference offers Copy full path and Copy relative
     path on each transcript surface that names it, plus Show in folder in a
     local session. An unpositioned HTML reference also has a second-level
@@ -4534,8 +4583,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      fills by `usedRatio` (nearly empty at low occupancy), the percentage
      shows ≈ used %, the popover heading shows used tokens + percentage,
      and the tooltip/aria-label use used-capacity vocabulary.
-  4. Confirm warning/critical ring colors still follow remaining capacity:
-     at remaining > 25 % the ring stays neutral even when used % is high.
+  4. Confirm ring severity colors still follow actual remaining capacity:
+     `> 30 %` stays neutral (`comfortable`), `16 %–30 %` yellow (`caution`),
+     `11 %–15 %` orange (`warning`), and `≤ 10 %` red (`critical`) in both
+     display modes.
   5. Switch back to Remaining and confirm the original display returns.
 - **Expected**: The display mode flips the ring arc, percentage, token
   count, heading, tooltip, and aria-label consistently. Color thresholds
@@ -4545,16 +4596,51 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   ADR 0223, `08-meta/decisions-log.md` (D398)
 - **Acceptance**: C (conversation & stream), Quality (preference)
 - **Milestone**: M5
-- **Status**: Unit-covered (`context-usage.test.mjs`,
-  `settings-general.test.mjs`); full scenario Draft
+- **Status**: Unit- and component-covered (`context-usage.test.mjs`,
+  `context-usage-inspector-ring.test.mjs`, `settings-general.test.mjs`)
+
+## E2E-CHAT-context-strategy-budget: Built-in compaction strategies and separated budgets
+
+- **Preconditions**: Production sidecar bundle (`packages/agent-runtime/dist-bundle/sidecar.js`)
+  talks to an isolated localhost Responses gateway with controlled usage and
+  model limits (`272K / 105K` and `64K / 32K`).
+- **Steps**:
+  1. Run a `272K / 105K` session under `pi-desktop` across `204,000`, `230,600`,
+     and `231,500` tokens.
+  2. Run a `272K / 105K` session under `codex` across `235,100` and `245,000`
+     tokens and verify `codex-users-v1` checkpoint creation.
+  3. Restore the Codex checkpoint in a fresh sidecar configured with
+     `pi-desktop` and continue the session.
+  4. Return a single tool output on a `64K` window that directly crosses
+     `hardLimit` and verify compaction runs before the next provider request.
+  5. Send a large prompt near the `64K` threshold and inspect wire
+     `max_output_tokens`.
+  6. Delegate from a `272K` parent to a pinned `64K` worker and verify its
+     successful completion and the finding queued for the parent Task call.
+- **Expected**: `pi-desktop` does not compact at `204,000` or `230,600` and
+  compacts at `231,500`; `codex` does not compact at `235,100` and compacts at
+  `245,000`; cross-strategy checkpoint restore preserves history without data
+  loss; oversized tool results compact before dispatch; wire output tokens clamp
+  dynamically below `maxTokens`.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`,
+  `04-ux/08-component-spec.md`, `docs/adr/global-context-strategies.md`
+- **Acceptance**: C (chat/stream), F (persistence), Quality
+- **Milestone**: M5
+- **Status**: Automated in CI by `pnpm test:e2e:context-strategy-budget`
+  (`scripts/e2e-context-strategy-budget.mjs`), `context-strategy-budget.test.ts`,
+  and `context-usage-inspector-ring.test.mjs`.
 
 ## E2E-AGENT-alt-enter-steers-active-turn: Enter follows up and Alt+Enter steers the active turn
 
-Steer a long-running local foreground command. Verify cancellation, partial
-output and the waiting status, and require confirmed settlement before the next
+Steer a long-running local foreground command. Verify normal output and the
+waiting status, and require confirmed settlement before the next
 model request. Repeat with delayed settlement beyond the Stop grace period, an
 unconfirmed shell failure, a remote tool, parallel and queued calls, a background
 command, a delegate, and an explicit Stop. Accepted input is delivered once.
+Race a pending write approval against steering. When invalidation wins, check
+that the prompt disappears, late approval cannot write and the model receives
+one skipped result. When dispatch wins, check the real result. Compare direct
+and promoted input, the durable echo and the next outbound request separately.
 
 - **Preconditions**: A session with a configured model and a controllable
   streaming response/tool; an image-capable model for the attachment case.
@@ -4856,6 +4942,22 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   intrinsic size. `disclosure-anchor.test.mjs` covers the pure anchor and input
   math, and `transcript-disclosure-reading.test.mjs` covers the wiring. Keyboard,
   wheel and animated-activity-group paths remain additional validation.
+
+## E2E-CHAT-delayed-upward-wheel
+
+- **Preconditions:** A conversation, or a subagent panel, longer than one
+  viewport and following its newest row.
+- **Steps:** Stall the main thread for longer than 200 ms while one upward wheel
+  notch is in flight. Then let the content grow, use the jump-to-latest control,
+  and let a layout change move the bottom without any input.
+- **Expected:** The wheel's movement is kept and the jump control appears; growth
+  does not pull the reader back. Jumping to latest follows again, and a layout
+  change without input never pauses follow.
+- **Specs linked:** `04-ux/09-interaction-patterns.md`, issue #3132
+- **Status:** Automated. `pnpm test:e2e:transcript-delayed-wheel` drives the real
+  hooks with trusted Chromium wheel input; `upward-wheel-intent.test.mjs` covers
+  direction, modifiers, expiry and cancellation.
+
 ## E2E-CHAT-turn-process-and-thinking-display
 
 - **Preconditions:** A turn with progress paragraph A, multiple searches plus
@@ -5097,8 +5199,8 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Preconditions:** A production sidecar, an isolated in-memory Host fixture
   that persists checkpoints and restores sessions, and a loopback Chat
   Completions gateway. The model mirrors issue #3099: 265,000-token window,
-  128,000 max output, reasoning on (hardLimit 198,750, automatic threshold
-  178,875, summary cap 8,192). No real provider or credentials.
+  128,000 max output, reasoning on (hardLimit 251,750, automatic threshold
+  225,250, summary cap 8,192). No real provider or credentials.
 - **Steps and expected results** (one isolated sidecar per scenario):
   0. *Replay with mock data* (`scripts/e2e/compaction-session-fixture.mjs`):
      five generations, each four tool rounds of Write/Read batches plus a

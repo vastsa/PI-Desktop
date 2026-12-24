@@ -119,6 +119,8 @@ export function runActivityLabel(
       return t("chat.preparingNextRequest");
     case "waiting-tool-stop":
       return t("chat.waitingForToolStop");
+    case "steering-pending":
+      return activity.toolName ? t("chat.steeringWaitingTool", { tool: activity.toolName }) : t("chat.steeringWaitingReply");
     case "compacting":
       return t("chat.compactingContext");
     case "recovering":

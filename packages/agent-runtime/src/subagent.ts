@@ -148,7 +148,7 @@ export type SubagentToolOutcome = {
 
 export type SubagentRunOptions = {
   definition: SubagentDefinition;
-  sessionId: string;
+  sessionId: string; contextStrategy?: string;
   /** Parent durable turn; child rows are attributed to the same turn. */
   turnId?: string;
   /** `Task` call that owns this delegate. */
@@ -396,7 +396,7 @@ export class SubagentRun {
       const initialContext = await prepareDelegateTurnContext({
         messages: preflightMessages,
         additionalMessages: [initialTaskMessage],
-        model: preflightModel,
+        model: preflightModel, contextStrategy: this.opts.contextStrategy,
         taskBrief: this.opts.task,
         retentionMode: "active_turn",
         summaryModels: () =>
@@ -525,7 +525,7 @@ export class SubagentRun {
       messages: this.agent.state.messages,
       systemPrompt: this.agent.state.systemPrompt,
       tools: this.agent.state.tools,
-      model: this.agent.state.model,
+      model: this.agent.state.model, contextStrategy: this.opts.contextStrategy,
       taskBrief: this.opts.task,
       retentionMode: delegateRetentionMode(turn),
       summaryModels: () =>
@@ -599,7 +599,7 @@ export class SubagentRun {
       // An alternative whose window cannot hold the carried context would fail
       // identically to the model it replaces; skip it with the reason recorded
       // instead of burning the slot on the same overflow.
-      const budget = contextBudgetFor(binding.model, carried);
+      const budget = contextBudgetFor(binding.model, carried, this.opts.contextStrategy);
       if (budget.tokens >= budget.hardLimit) {
         this.recordModelFailure(identity, {
           code: "SUBAGENT_CONTEXT_OVERFLOW",

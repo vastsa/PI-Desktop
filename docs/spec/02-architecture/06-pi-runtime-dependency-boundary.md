@@ -9,12 +9,12 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.10.0`; Desktop's `pi-ai` and `pi-mcp`
+`pi-coding-agent` together at exactly `1.11.0`; Desktop's `pi-ai` and `pi-mcp`
 development dependencies use the same release. Target-release package patches
 remain narrow compatibility deltas and are listed with their audited behavior
 in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
 `docs/project/pi-152-adoption.md` and for 1.8.0 in
-`docs/project/pi-180-adoption.md`. See `docs/project/pi-1100-adoption.md`
+`docs/project/pi-180-adoption.md`. See `docs/project/pi-1110-adoption.md`
 for the current patches and upstream feature coverage.
 
 - `@earendil-works/pi-agent-core` supplies the agent loop and its stable agent,
@@ -29,7 +29,16 @@ for the current patches and upstream feature coverage.
 - Agent Runtime and subagents pass an explicit client identity: pi-ai keeps its
   detailed versioned `User-Agent`, while `attribution: null` suppresses
   pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and
-  OpenCode requests.
+  OpenCode requests, and `client: ""` suppresses the client token Pi 1.11 adds
+  for pi.dev requests (pi-agent-core's default `pi-agent-core`). Every provider
+  receives `pi/<version> (<platform>; <runtime>; <arch>)` alone. The Desktop
+  pi-ai patch keeps Anthropic OAuth token requests on the same shape.
+- Google wire models (`google-generative-ai`, `google-vertex`) derive
+  `compat.thinkingConfig`, `requiresToolCallId`, and `supportsStrictMode` from
+  their models.dev reasoning options, as Pi's own catalog does: effort options
+  select thinking levels with tool-call ids and strict tools, token-budget
+  options keep the budget. Explicit compat wins; models without published
+  options keep pi-ai's model-id fallback.
 - `@earendil-works/pi-codemode` (same release) supplies the QuickJS-WASI
   sandbox and `api()` declaration rendering for the opt-in `codemode` tool. Agent Runtime's own adapter
   dispatches every nested call through the session's tool pipeline; the

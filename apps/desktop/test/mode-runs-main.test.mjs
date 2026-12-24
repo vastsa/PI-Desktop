@@ -266,6 +266,25 @@ test("a goal run the Host resumed is continued from the host", async () => {
   assert.equal(calls.length, 0, "the Host already resumed the run; nothing is asked of it");
 });
 
+test("manual resume preserves admission failure when conditional Pause is refused", async () => {
+  const calls = [];
+  const admission = Object.assign(new Error("claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+  const host = { async call(method, params) {
+    calls.push({ method, params });
+    throw Object.assign(new Error("new turn claimed"), { errorCode: "GOAL_REVISION_CONFLICT" });
+  } };
+  const coordinator = createModeRunCoordinator({
+    getHost: () => host, isQuitting: () => false, logger: { app() {} },
+    startContinuation: async () => { throw admission; },
+  });
+  await assert.rejects(coordinator.continueResumedGoal("s1", {
+    goal: { revision: 3 }, continue: true, resumedRun: { id: "run-1", revision: 8 },
+  }), error => error === admission);
+  assert.deepEqual(calls, [{ method: "goals.setStatus", params: {
+    sessionId: "s1", status: "paused", expectedRevision: 3, expectedIdleRun: { id: "run-1", revision: 8 },
+  } }]);
+});
+
 test("stop aborts the claimed turn; approval continues with the approval origin", async () => {
   const { coordinator, aborts, continuations } = fixture({ settle: { run: run(), continue: true } });
   await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });

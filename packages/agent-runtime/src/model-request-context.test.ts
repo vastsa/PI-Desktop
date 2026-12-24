@@ -9,7 +9,7 @@ function fixture() {
   let tokens = 95;
   let compactions = 0;
   const setTokens = (value: number) => { tokens = value; };
-  const budget = () => ({ ...contextBudgetFor({ contextWindow: 1000, maxTokens: 100 }, []), tokens, hardLimit: 100 });
+  const budget = () => ({ ...contextBudgetFor({ contextWindow: 1000, maxTokens: 100 }, []), tokens, hardLimit: 100, autoCompactAt: 90 });
   const preparation = {
     enabled: true, requested: false, budget,
     compact: async () => { compactions++; setTokens(95); return { ok: true }; },

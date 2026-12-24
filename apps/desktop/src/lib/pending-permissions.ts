@@ -97,8 +97,10 @@ export function removePermissionForToolCall(
 export function clearSessionPermissions(
   queues: PermissionQueues,
   sessionId: string,
+  keepDelegates = false,
 ): PermissionQueues {
   if (!queues[sessionId]) return queues;
+  if (keepDelegates) return withQueue(queues, sessionId, queues[sessionId].filter(request => request.parentToolCallId));
   const next = { ...queues };
   delete next[sessionId];
   return next;

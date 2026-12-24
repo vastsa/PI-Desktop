@@ -59,6 +59,8 @@ export type CompactionSummaryLimits = {
 };
 
 export function compactionSummaryLimits(input: {
+  contextWindow?: number;
+  inputLimit?: number;
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
@@ -203,6 +205,8 @@ export type SummaryRequestBudget = {
 };
 
 export function createSummaryRequestBudget(input: {
+  contextWindow?: number;
+  inputLimit?: number;
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;

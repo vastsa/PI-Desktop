@@ -97,6 +97,7 @@ function modelConfigSelectionKey(value: unknown): string | null {
 }
 
 export type SessionIpcDependencies = {
+  requestActivity?: () => Record<string, string[]>;
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
@@ -125,6 +126,7 @@ export type SessionIpcDependencies = {
 };
 
 export function registerSessionIpc({
+  requestActivity,
   registrar,
   getHost,
   getSidecar,
@@ -246,17 +248,15 @@ export function registerSessionIpc({
           .call<{ sessions: RuntimeSession[] }>("native.session.list", { projectPaths })
           .catch(() => ({ sessions: [] as RuntimeSession[] }))
       : { sessions: [] as RuntimeSession[] };
+    const requestTurnIds = requestActivity?.() ?? {};
     return {
-      ...result,
+      ...result, requestTurnIds,
       // Native Pi turns run in the sidecar and are absent from activeTurns; a
       // reloaded renderer must still see them as running to offer Stop.
-      runningSessionIds: [
-        ...activeTurns.keys(),
-        ...native.sessions.flatMap((session) =>
-          typeof session.id === "string" && !activeTurns.has(session.id) && nativeTurnRunning(session)
-            ? [session.id]
-            : []),
-      ],
+      runningSessionIds: [...new Set([
+        ...activeTurns.keys(), ...Object.keys(requestTurnIds),
+        ...native.sessions.flatMap(session => typeof session.id === "string" && nativeTurnRunning(session) ? [session.id] : []),
+      ])],
       sessions: [
         ...result.sessions.map((session) => ({
           ...enrichSession(session, providers, defaults),

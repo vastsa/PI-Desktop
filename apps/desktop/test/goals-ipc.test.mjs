@@ -98,7 +98,10 @@ function manualResume({ reject, onStart = () => {}, onRead = () => {}, legacy = 
         return { goal: { ...current }, continue: true, ...(legacy ? {} : { resumedRun }) };
       }
       pauses.push(params);
-      if (run.activeTurnId || run.revision !== params.expectedIdleRun.revision) {
+      if (current.status !== "active" || current.revision !== params.expectedRevision ||
+        current.nextDueAt !== null || run.id !== params.expectedIdleRun.id ||
+        run.modeId !== "goal" || run.state !== "running" ||
+        run.activeTurnId || run.revision !== params.expectedIdleRun.revision) {
         throw Object.assign(new Error("run changed"), { errorCode: "GOAL_REVISION_CONFLICT" });
       }
       current.status = "paused";
@@ -115,8 +118,9 @@ function manualResume({ reject, onStart = () => {}, onRead = () => {}, legacy = 
     logger: { app() {} },
     startContinuation: async (sessionId, origin) => {
       attempts.push([sessionId, origin]);
-      onStart(current, run);
+      onStart(current, run, { replaceHost: () => { owner = replacement; }, quit: () => { quitting = true; } });
       const code = reject(attempts.length);
+      if (code instanceof Error) throw code;
       if (code) throw Object.assign(new Error(code), { errorCode: code });
       run.activeTurnId = "accepted";
     },
@@ -190,7 +194,7 @@ test("a newer claim rejects the guarded Pause after a failed reread", async () =
       throw new Error("goals.get timed out");
     },
   });
-  await assert.rejects(h.start(), { errorCode: "GOAL_REVISION_CONFLICT" });
+  await assert.rejects(h.start(), /goals.get timed out/);
   assert.equal(h.attempts.length, 1);
   assert.equal(h.pauses.length, 1);
   assert.equal(h.current.status, "active");
@@ -225,12 +229,57 @@ test("a replaced Host cannot authorize a continuation in the new process", async
   assert.deepEqual(h.pauses, []);
 });
 
-test("an older Host or an unrelated error cannot authorize a retry or rollback", async () => {
-  for (const [legacy, errorCode] of [[true, "AGENT_UNAVAILABLE"], [false, "INTERNAL"]]) {
-    const h = manualResume({ reject: () => errorCode, legacy });
+test("an older Host cannot authorize a retry or rollback", async () => {
+  for (const errorCode of ["AGENT_UNAVAILABLE", "INTERNAL"]) {
+    const h = manualResume({ reject: () => errorCode, legacy: true });
     await assert.rejects(h.start(), { errorCode });
     assert.equal(h.attempts.length, 1);
     assert.deepEqual(h.pauses, []);
+  }
+});
+
+test("non-transient admissions restore Pause once without replaying", async () => {
+  for (const code of ["MODE_CONTINUATION_SKIPPED", "MODE_CLAIM_REJECTED", "INTERNAL"]) {
+    const h = manualResume({ reject: () => code });
+    await assert.rejects(h.start(), { errorCode: code });
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.pauses, [{
+      sessionId: "s1", status: "paused", expectedRevision: 3, expectedIdleRun: { id: "run-1", revision: 8 },
+    }]);
+    assert.equal(h.current.status, "paused");
+  }
+  const uncoded = new Error("Host bridge unavailable");
+  const h = manualResume({ reject: () => uncoded });
+  await assert.rejects(h.start(), error => error === uncoded);
+  assert.equal(h.attempts.length, 1);
+  assert.equal(h.current.status, "paused");
+});
+
+test("a newer claim, revision, deadline or run refuses non-transient compensation", async () => {
+  for (const onStart of [
+    (_, run) => { run.activeTurnId = "user"; },
+    (current) => { current.revision++; },
+    (current) => { current.nextDueAt = "later"; },
+    (current) => { current.status = "achieved"; },
+    (_, run) => { run.revision++; },
+    (_, run) => { run.id = "replacement"; },
+    (_, run) => { run.state = "paused"; },
+  ]) {
+    const h = manualResume({ reject: () => "MODE_CLAIM_REJECTED", onStart });
+    await assert.rejects(h.start(), { errorCode: "MODE_CLAIM_REJECTED" });
+    assert.equal(h.attempts.length, 1);
+    assert.equal(h.pauses.length, 1);
+    assert.notEqual(h.current.status, "paused");
+  }
+});
+
+test("non-transient compensation never targets a replaced Host or quitting app", async () => {
+  for (const transition of ["replaceHost", "quit"]) {
+    const h = manualResume({ reject: () => "INTERNAL", onStart: (_, __, controls) => controls[transition]() });
+    await assert.rejects(h.start(), { errorCode: "INTERNAL" });
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.pauses, []);
+    assert.deepEqual(h.replacementCalls, []);
   }
 });
 

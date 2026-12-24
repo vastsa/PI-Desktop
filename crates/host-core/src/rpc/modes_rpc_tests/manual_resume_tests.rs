@@ -88,6 +88,36 @@ async fn resuming_a_goal_whose_run_no_turn_holds_asks_main_to_continue_it() {
         let error = h.call("goals.setStatus", stale).await.unwrap_err();
         assert_eq!(error_code(&error), "GOAL_REVISION_CONFLICT");
     }
+    let mut stale = restore.clone();
+    stale["expectedRevision"] = json!(0);
+    let error = h.call("goals.setStatus", stale).await.unwrap_err();
+    assert_eq!(error_code(&error), "GOAL_REVISION_CONFLICT");
+    // Setting a new deadline intentionally does not change the revision.
+    let scheduled = h
+        .call(
+            "goals.setNextDue",
+            json!({"sessionId": h.session_id, "nextDueAt": 1234}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scheduled["goal"]["revision"], resumed["goal"]["revision"]);
+    let error = h
+        .call("goals.setStatus", restore.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&error), "GOAL_REVISION_CONFLICT");
+    let unchanged = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(unchanged["goal"]["status"], "active");
+    assert_eq!(unchanged["goal"]["nextDueAt"], 1234);
+    h.call(
+        "goals.setNextDue",
+        json!({"sessionId": h.session_id, "nextDueAt": Value::Null}),
+    )
+    .await
+    .unwrap();
     let restored = h.call("goals.setStatus", restore.clone()).await.unwrap();
     assert_eq!(restored["goal"]["status"], "paused");
     assert_eq!(restored["continue"], false);

@@ -335,10 +335,13 @@ existing runtime. They do not run launch configuration, `runtimeFor`, or
 `session.beginTurn`. Steering cannot change the active model, permission mode,
 workspace, or approved execution. Slash text is literal input on this channel.
 
-After accepted steering, status activity may be `waiting-tool-stop` while the
-current turn waits for a tool to settle. Local foreground shell and read calls
-receive cancellation; the activity does not assert that a process has exited.
-Remote or uncertain external operations retain their settlement fence.
+After acceptance, `steering-pending` reports the oldest queued input's `since`
+and optional `toolName` until the runtime consumes it. Compaction keeps its own
+activity. This is neither a cancellation nor a provider receipt. The response
+may include `messageId` when Main had to replace the optimistic id. Retract
+only the provisional object on replacement or refusal. A matching authoritative
+turn echo takes precedence over a lost response. Retain `waiting-tool-stop`
+for legacy senders.
 
 Accepted input is echoed as ordinary user message events with the current
 `turnId`, main-prepared attachment refs, and `UiMessage.steering: true`. This
@@ -2181,7 +2184,9 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
   and the match names the folder that answered. Inside one root an exact path
   beats a shorthand; a shorthand matches only when its complete supplied suffix
   identifies one safe file. It never degrades to a shorter suffix, and an
-  ambiguous match returns `match: null`. Relative and indexed candidates must
+  ambiguous match returns `match: null`. Workspace shorthand lookup uses the
+  cached listing shared with `fs/search`, beyond the 8000-entry `fs/index`
+  snapshot, with the same listing bounds and ignore rules. Relative and indexed candidates must
   resolve to regular files whose real paths remain inside their answering root; an exact path through an
   escaping or dangling link cannot fall back to a same-name indexed file. The
   files-panel ignore set applies. An absolute reference may also name a store

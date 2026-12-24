@@ -19,6 +19,7 @@ import { useLiveSubagentsStore } from "../subagents/live-subagents-store";
 const REFRESH_MS = 1_000;
 const OUTPUT_REFRESH_MS = 500;
 const MAX_LOCAL_OUTPUT_CHARS = 128 * 1024;
+const LEGACY_PREVIEW_CHARS_PER_STREAM = 6_000;
 type Failure = "load" | "output" | "stop" | "remove";
 
 function appendBounded(existing: string, delta: string): string {
@@ -192,14 +193,8 @@ export function useBackgroundTasks(
         if (supportsOffsets) {
           const resetStdout = result.stdoutReset ?? result.reset ?? false;
           const resetStderr = result.stderrReset ?? result.reset ?? false;
-          accStdout =
-            resetStdout || stdoutOffset === undefined
-              ? result.stdout
-              : appendBounded(accStdout, result.stdout);
-          accStderr =
-            resetStderr || stderrOffset === undefined
-              ? result.stderr
-              : appendBounded(accStderr, result.stderr);
+          accStdout = appendBounded(resetStdout || stdoutOffset === undefined ? "" : accStdout, result.stdout);
+          accStderr = appendBounded(resetStderr || stderrOffset === undefined ? "" : accStderr, result.stderr);
           stdoutOffset = result.stdoutOffset;
           stderrOffset = result.stderrOffset;
           setOutput({
@@ -208,7 +203,11 @@ export function useBackgroundTasks(
             stderr: accStderr,
           });
         } else {
-          setOutput(result);
+          setOutput({
+            ...result,
+            stdout: result.stdout.slice(-LEGACY_PREVIEW_CHARS_PER_STREAM),
+            stderr: result.stderr.slice(-LEGACY_PREVIEW_CHARS_PER_STREAM),
+          });
         }
         setError((current) => (current === "output" ? null : current));
       } catch (failure) {

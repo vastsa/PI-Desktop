@@ -191,6 +191,7 @@ jobs:
           pnpm --filter @pi-desktop/agent-runtime bundle
           node scripts/e2e-mode-definitions.mjs
           node scripts/e2e-goal-run-repairs.mjs
+          node scripts/e2e-goal-resume-cleanup.mjs
           node scripts/e2e-goal-completion.mjs
 
       - name: Run Send now queue/process E2E
@@ -238,7 +239,7 @@ jobs:
         run: xvfb-run --auto-servernum node scripts/e2e-browser-console-read.mjs
 
       - name: Run transcript rendering and disclosure E2E
-        run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs'
+        run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs && node scripts/e2e-transcript-delayed-wheel.mjs'
 
       - name: Compare plugin slot work on million-token histories
         id: slot-history
@@ -315,6 +316,9 @@ jobs:
 
       - name: Run compaction convergence against the bundled sidecar
         run: pnpm test:e2e:compaction-convergence
+
+      - name: Verify context strategy budgets against the bundled sidecar
+        run: pnpm test:e2e:context-strategy-budget
 
       - name: Run Session Experts private MCP E2E
         run: pnpm test:e2e:session-experts:mcp

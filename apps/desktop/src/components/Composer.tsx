@@ -321,6 +321,7 @@ export function Composer({
     allowIdleRotation: value.length === 0 && !composing && !revisionPlan && !suggestion,
     messages: liveMessages,
     waitingForFirstResponse,
+    currentTurnId: agentStatus?.currentTurnId,
   });
   const shortcutDefinition = KEYBOARD_SHORTCUTS.find(
     (shortcut) => shortcut.id === "openPluginLauncher",
@@ -345,23 +346,21 @@ export function Composer({
   const placeholderText = revisionPlan
     ? t("plan.revisionPrompt")
     : isRunning
-      ? runtimeMetrics?.ttftMs === undefined
-        ? t("chat.placeholderRuntimeWaiting")
-        : runtimeMetrics.tps === undefined
-          ? t("chat.placeholderRuntimeMetricsTpsWaiting", {
-              seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-            })
-          : t(
-              runtimeMetrics.estimated
-                ? "chat.placeholderRuntimeMetricsEstimated"
-                : "chat.placeholderRuntimeMetrics",
-              {
-                seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-                tps: runtimeMetrics.tps,
-              },
-            )
+      ? t(
+          runtimeMetrics?.estimated
+            ? "chat.placeholderRuntimeMetricsEstimated"
+            : "chat.placeholderRuntimeMetrics",
+          {
+            seconds: ((runtimeMetrics?.ttftMs ?? 0) / 1000).toFixed(1),
+            tps: runtimeMetrics?.tps ?? 0,
+          },
+        )
       : compactHintText;
-  const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
+  const placeholderRotationKey = revisionPlan
+    ? `${variant}-revision`
+    : isRunning
+      ? `${variant}-runtime`
+      : `${variant}-idle-${composerPlaceholder.compactIndex}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);
   const appliedHeightRef = useRef<number | null>(null);
   const appliedOverflowRef = useRef<string | null>(null);

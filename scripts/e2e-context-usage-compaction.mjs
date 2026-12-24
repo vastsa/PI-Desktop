@@ -32,13 +32,13 @@ async function scenario(mode) {
     : mode === "catalog-window" ? 1_050_000 : 100_000;
   const maxTokens = contextWindow === 100_000 ? 8_192 : 128_000;
   const firstUsage = {
-    "cached-input": { input_tokens: 80_000, output_tokens: 100, total_tokens: 20_100,
+    "cached-input": { input_tokens: 85_000, output_tokens: 100, total_tokens: 25_100,
       input_tokens_details: { cached_tokens: 60_000 } },
-    "partial-buckets": { input_tokens: 0, output_tokens: 10, total_tokens: 80_000 },
+    "partial-buckets": { input_tokens: 0, output_tokens: 10, total_tokens: 85_000 },
     "normal-usage": { input_tokens: 4_000, output_tokens: 10, total_tokens: 4_010,
       input_tokens_details: { cached_tokens: 2_000 } },
-  }[mode] ?? { input_tokens: 399_900, output_tokens: 100, total_tokens: 400_000,
-    input_tokens_details: { cached_tokens: 390_000 } };
+  }[mode] ?? { input_tokens: 429_900, output_tokens: 100, total_tokens: 430_000,
+    input_tokens_details: { cached_tokens: 420_000 } };
   const requests = [], timeline = [], checkpoints = [];
   const server = createServer(async (request, response) => {
     let raw = "";

@@ -10,7 +10,7 @@ pub(crate) use std::path::{Path, PathBuf};
 // development branch, so v44 upgrades existing v43 databases to Epoch 2 and
 // v45 records that shared project roots may exist (ADR 0249).
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 45;
+pub const SCHEMA_VERSION: i64 = 46;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
