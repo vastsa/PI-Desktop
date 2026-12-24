@@ -1,10 +1,32 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { register } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { cases, checkTranscript } from "../../../evals/skills/pi-desktop-issue/grade.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const skill = read("../resources/skills/issue.md");
+
+test("the packaged issue assistant takes precedence over the source fallback", async t => {
+  register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+  const { loadBuiltinSkillBody } = await import("../electron/main/builtin-skills.ts");
+  const root = mkdtempSync(join(tmpdir(), "issue-assistant-"));
+  const original = process.resourcesPath;
+  t.after(() => {
+    if (original === undefined) delete process.resourcesPath;
+    else process.resourcesPath = original;
+    rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(root, "skills"));
+  const path = join(root, "skills", "issue.md");
+  writeFileSync(path, skill);
+  process.resourcesPath = root;
+  const loaded = loadBuiltinSkillBody("pi-desktop/issue");
+  assert.equal(loaded?.location, path);
+  assert.match(loaded.body, /bug_report\.yml/);
+});
 
 for (const template of ["bug_report.yml", "feature_request.yml"]) {
   test(`the assistant maps the required fields of ${template} in form order`, () => {
