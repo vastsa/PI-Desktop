@@ -926,9 +926,10 @@ not a claim of installed-client or live-provider acceptance.
   proxy and use Host-recorded execution, not a model verdict. Restart preserves
   terminal/waiting state; duplicate settlement cannot recharge accounting.
 - **Companion negatives**: Runtime/Host tests cover invalid/oversized reports,
-  original exit gates, stale/cross-session claims, paused/stopped runs and input
-  edits. The stdio proxy tests retain denies for start/control/update/resolve/
-  settlement and configuration methods. Saved snapshots gain reporting guidance
+  original exit gates, stale/cross-session claims, paused/stopped runs, input
+  edits, and a report-less completion after a stored blocked report. The stdio
+  proxy tests retain denies for start/control/update/resolve/settlement and
+  configuration methods. Saved snapshots gain reporting guidance
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.

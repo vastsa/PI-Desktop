@@ -1910,7 +1910,10 @@ the existing exit gates must still pass. `blocked` requires a blocker reason and
 unfinished/unverified work, persists `completionReport`, sets `waiting/blocked`
 and returns a blocked outcome without evaluating success gates. Settlement does
 not continue it. The report validates model evidence structure, not its truth.
-Legacy calls without a report and saved definition snapshots remain valid.
+Legacy calls without a report and saved definition snapshots remain valid,
+except that a run whose stored `completionReport` is `blocked` needs a new
+`completed` report to finish: a report-less call returns
+`MODE_INVALID_ARGUMENT` before artifact writes.
 A call with a report must include the claim's frozen `input`; a missing or
 changed input is rejected with `MODE_INPUT_CHANGED` before artifact writes.
 
