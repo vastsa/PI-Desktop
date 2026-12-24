@@ -13,7 +13,10 @@ A sentence is enough to [open an issue](https://github.com/vastsa/PI-Desktop/iss
 For help, choose `issue` from the `/` menu or send
 `/skill:pi-desktop/issue Opening long chats is slow`. You can also paste an
 existing issue and the questions you want to answer. Skip any question or ask
-for a draft at any time. Review and redact the draft before posting it yourself.
+for a draft at any time. For a new report, copy the individual fields to the
+linked GitHub form and fill in any outstanding required details. For an existing
+thread, paste just the reply. You can also request a single Markdown draft.
+Review and redact the text before posting it yourself.
 
 If the entry is disabled, check Settings → Agent → Skills. Without the app,
 copy the [assistant instructions](apps/desktop/resources/skills/issue.md) into

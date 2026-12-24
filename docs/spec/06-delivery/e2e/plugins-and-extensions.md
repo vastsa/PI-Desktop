@@ -3242,7 +3242,8 @@ plugin-form fixtures in an isolated temporary directory at runtime.
      the prompt requests `pi-desktop/issue` and the tool loads the bundled
      instructions. Disable it and check that the entry disappears and a stale
      load fails. Re-enable it and confirm the command returns.
-     Evaluate the loaded instructions separately with synthetic inputs:
+     Evaluate the loaded instructions separately using the
+     [dialogue rubric](../../../../evals/skills/pi-desktop-issue/README.md):
      - `聊天很卡` → clarify the affected action in Chinese. After `只是打开长会话，先整理`,
        draft the observation without guessing a cause or repeating the question.
      - `I need favorites` → clarify the goal. After `Actually just quick access`,

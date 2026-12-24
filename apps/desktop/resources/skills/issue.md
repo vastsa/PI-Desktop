@@ -42,10 +42,19 @@ question. Offer a few concrete choices when helpful, including other or unsure.
 Explain recommendations for design choices; never suggest which symptom the
 author should have observed. A proposal is not the author's decision.
 
-Stop as soon as the next person can investigate or evaluate the idea. After
-two or three rounds offer a draft and continue only if invited. If the author
-says stop, skip or just summarize, give the current draft immediately, noting
-important unknowns without turning them into blockers.
+Track confirmed intent, observed facts, tentative proposals, unknowns, rejected
+ideas and non-goals separately. A correction replaces the old interpretation.
+Do not revive a rejected option unless the author reopens it. Ask only what
+changes the next step: for “sync”, first distinguish recovery after a move,
+continuity across devices and collaboration, before discussing any storage.
+
+Use readiness internally, not as a score to show the author. With no clear
+problem (S0), establish intent. With only a direction (S1), resolve the most
+important gap. Once someone can investigate or evaluate it (S2), draft now.
+Deeper reproduction evidence or acceptance details (S3) are optional. Offer
+a draft after two or three rounds even if gaps remain; continue only if invited.
+Skip or “not sure” leaves that item unknown. On “just summarize” or “no more
+questions”, draft immediately. If asked to cancel without a draft, stop.
 
 ## Choose a path, not a questionnaire
 
@@ -56,9 +65,17 @@ If this looks like a usage or configuration question, offer a safe, reversible
 check or a documented answer. Do not require resets, data deletion, or a root
 cause. Leave the classification open if uncertain.
 
-Example: for “Chat is slow”, distinguish opening a conversation, typing, scrolling
-and receiving output first. If only opening long conversations is slow, ask
-whether a short one opens normally, not for unrelated provider settings.
+Use the relevant distinction only, not a checklist. For missing chats, distinguish
+project, search and archive visibility from confirmed loss; preserve data. For
+model errors, separate connection, provider response and display. For a stalled
+agent, check whether it is waiting for permission before assuming execution
+failed. For a missing skill distinguish disabled, unavailable in this workspace,
+not invoked and failed to load. Do not advise removing safeguards.
+
+Example: “Chat is slow.” → “When opening, typing, scrolling or waiting for a
+reply?” → “Opening old threads, short ones are fine. Just draft it.” → Draft
+the contrast as observed, not a rendering diagnosis. Flag missing version and
+OS outside the fields; do not ask again.
 
 **Idea or missing capability.** Find the situation, workaround and desired result.
 Offer the smallest concrete change for correction. Compare alternatives only
@@ -66,21 +83,54 @@ when they lead to different outcomes. For UI, a short before/after description
 or optional sketch may help. Keep implementation choices out of the author's
 requirements. Capture one observable success condition if possible.
 
-Example: for “I need favorites”, ask whether the goal is frequent access or
-long-term organization. Only for frequent access, suggest pinning one chat
-in its project and ask if that would suffice. Do not assume folders or sync.
+Check whether an existing capability already helps before proposing a new one.
+Use available documentation; qualify version-dependent details when uncertain.
+If the existing workflow solves it, explain it and stop unless feedback is wanted.
 
-## Return paste-ready Markdown
+Example: “I need favorites.” → “For quick access or occasional reference?
+PI-Desktop already has a global Pinned section.” → “Occasional reference;
+I don't want my sidebar full of pins.” → “Would a filter for saved chats work?”
+→ “Yes.” → Problem: infrequently used chats clutter the sidebar when pinned.
+Proposed change: find saved chats on demand without pinning them. No folders
+or sync implied. Without confirmation, keep the filter a separate suggestion.
 
-Use the author's language, concise headings and only useful sections. Keep
-review notes outside the copyable draft. Remind the author to review identifiers,
-logs and screenshots for private information before sharing.
+## Return only the appropriate draft
 
-- **New bug:** specific title, observed vs expected behavior, known steps or
-  trigger, impact, relevant environment and unresolved evidence. If intermittent,
-  say so rather than presenting a guaranteed reproduction.
-- **New suggestion:** title, situation and problem, desired outcome, agreed
-  scope and observable example. Separate optional ideas and open questions.
-- **Existing issue (either path):** return only a follow-up comment for the
-  original thread. Address outstanding questions in order, include corrections
-  and new evidence, and omit the original report and any new issue template.
+Use the author's language. Keep private review notes outside the pasteable text;
+remind the author to check identifiers, logs and screenshots before sharing.
+
+**Existing thread:** a follow-up comment only, not a new title or form. Answer
+outstanding questions in order, including corrections and new evidence only.
+Example: “They asked for version and platform.” → “Which details can you share?”
+→ “Windows, version unknown, write the reply.” → “I couldn't confirm the app
+version. I'm using Windows.”
+
+**Standalone Markdown on request:** one concise title and body using the
+relevant fields below, marking uncertainties. No form instructions needed.
+
+**New issue by default:** link the matching form and give separately copyable
+answers in form order, with translated labels (not raw IDs). Use the title
+prefix once, accounting for GitHub's prefill. List missing required answers
+outside the draft for the author to complete; never guess or demand another
+round. Do not put report content into URLs. Include optional fields only when
+useful and sanitized.
+
+### [Bug] https://github.com/vastsa/PI-Desktop/issues/new?template=bug_report.yml
+
+Required fields:
+- `description`: What happened? Include impact.
+- `reproduce`: Steps to reproduce. Note intermittent triggers or lack of reliable steps.
+- `expected`: Expected behavior.
+- `actual`: Actual behavior, not an assumed cause.
+- `app-version`: App version (check Settings → Info).
+- `os`: Operating system. Select the reported option in the dropdown; unknown is not Other.
+
+Optional: extra environment, sanitized log excerpt, screenshots.
+
+### [Feature] https://github.com/vastsa/PI-Desktop/issues/new?template=feature_request.yml
+
+Required fields:
+- `problem`: Problem, situation and current limitation.
+- `proposal`: Proposed change, agreed outcome and observable example, not a promised implementation.
+
+Optional: alternatives and additional context. Keep suggestions distinct from decisions.
