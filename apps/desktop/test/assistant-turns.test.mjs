@@ -20,7 +20,7 @@ const {
 const { scriptSummary } = await import("../src/lib/script-activity.ts");
 const { processContainsMessage } = await import("../src/lib/turn-process.ts");
 const { backgroundBatchCompletionMessage, subagentBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
-const { getAssistantTurnSummary } = await import("../src/lib/transcript-summary.ts");
+const { getAssistantTurnSummary, getRequestSummary } = await import("../src/lib/transcript-summary.ts");
 
 test("replay links CI failure and retry through their source turns across an independent question", async () => {
   const reply = (turnId, content, operationId) => message(content, "assistant", content, {
@@ -33,8 +33,9 @@ test("replay links CI failure and retry through their source turns across an ind
     subagentBatchCompletionMessage("finish", [{ delegationId: "retry", originTurnId: "resume", report: "passed" }]),
     reply("finish", "merged", "4")];
   const { entries } = buildTranscriptEntries(JSON.parse(JSON.stringify(rows)));
-  assert.equal(entries.length, 4);
-  const summary = getAssistantTurnSummary(entries[1]);
+  assert.equal(entries.length, 5);
+  assert.equal(assistantTurnContent(entries[1]), "waiting");
+  const summary = getRequestSummary(entries.at(-1));
   assert.deepEqual(summary.tools.map(tool => tool.toolName), ["BashOutput", "TaskReport"]);
   assert.deepEqual(summary.responses.map(part => part.message.content), ["merged"]);
   assert.equal(summary.usage.inputTokens, 30);
@@ -63,8 +64,8 @@ test("reopened CI history preserves both outcomes, tool details and copy targets
     stage("final", "merge", "Merged")];
   const restored = JSON.parse(JSON.stringify(history));
   const groups = buildTranscriptEntries(restored).entries.filter(entry => entry.kind === "assistant-turn");
-  assert.equal(groups.length, 2);
-  const summary = getAssistantTurnSummary(groups[0]);
+  assert.equal(groups.length, 3);
+  const summary = getRequestSummary(groups.at(-1));
   assert.deepEqual(summary.tools.map(tool => [tool.turnId, tool.toolName, tool.toolDurationMs]), [
     ["fix", "BashOutput", undefined], ["fix", "Edit", 750], ["merge", "BashOutput", undefined], ["merge", "Bash", 250],
   ]);
@@ -72,7 +73,8 @@ test("reopened CI history preserves both outcomes, tool details and copy targets
     const { job, sourceTurnId } = tool.toolResult.details;
     return [sourceTurnId, job.exitCode, job.output];
   }), [["submit", 1, "lint failed"], ["fix", 0, "CI passed"]]);
-  assert.equal(assistantTurnContent(groups[0]), "Submitted\n\nFixed and pushed\n\nMerged");
+  assert.equal(assistantTurnContent(groups[0]), "Submitted");
+  assert.equal(assistantTurnContent(groups[2]), "Fixed and pushed\n\nMerged");
   assert.equal(assistantTurnContent(groups[1]), "Separate answer");
   assert.equal(summary.actionMessage.id, "final");
   assert.equal(requestPrompt(restored, restored.indexOf(summary.actionMessage))?.id, "ask");
@@ -162,8 +164,8 @@ test("regenerate targets the initiating prompt after a promoted question, never 
   legacy[4] = backgroundBatchCompletionMessage(["ci"], "resume", [{}]);
   assert.equal(requestPrompt(legacy, 5), undefined);
   const projection = buildTranscriptEntries(rows, [mark("compact", "b")]);
-  assert.deepEqual(projection.entries.map(entry => entry.kind), ["message", "assistant-turn", "message", "assistant-turn", "compaction"]);
-  assert.equal(getAssistantTurnSummary(projection.entries[1]).actionMessage.id, "done");
+  assert.deepEqual(projection.entries.map(entry => entry.kind), ["message", "assistant-turn", "message", "assistant-turn", "compaction", "assistant-turn"]);
+  assert.equal(getAssistantTurnSummary(projection.entries.at(-1)).actionMessage.id, "done");
   assert.equal(getAssistantTurnSummary(projection.entries[3]).actionMessage.id, "b");
 });
 
@@ -181,13 +183,13 @@ test("a compacted receipt retains its reply and an interrupted metrics-only oper
   assert.equal(live.at(-1).id, "stop");
   for (const history of [live, structuredClone([...rows, aborted])]) {
     const { entries } = buildTranscriptEntries(history, [mark("checkpoint", receipt.id)]);
-    assert.deepEqual(entries.map(entry => entry.kind), ["assistant-turn", "compaction"]);
-    const summary = getAssistantTurnSummary(entries[0]);
+    assert.deepEqual(entries.map(entry => entry.kind), ["assistant-turn", "compaction", "assistant-turn"]);
+    const summary = getRequestSummary(entries.at(-1));
     assert.equal(summary.usage.outputTokens, 30);
     assert.equal(summary.responseOutputTokens, 30);
     assert.equal(summary.responseDurationMs, 300);
     assert.equal(summary.stopped, true);
-    assert.deepEqual(turnProcessTiming(entries[0].parts, entries[0].modelMessages), { startedAt: 1000, endedAt: 9200 });
+    assert.deepEqual(turnProcessTiming(entries.flatMap(entry => entry.parts ?? []), entries.flatMap(entry => entry.modelMessages ?? [])), { startedAt: 1000, endedAt: 9200 });
   }
 });
 
@@ -203,12 +205,12 @@ test("a compacted initial stage and resumed answer retain one clock, status and 
       inputTokens: 16, outputTokens: 20, totalTokens: 36, operations: [usage("a"), usage("b")] } }),
     message("done", "assistant", "finished", { turnId: "resume", usage: usage("c"), responseDurationMs: 1000 })];
   const { entries } = buildTranscriptEntries(rows, [mark("cp", "shell")]);
-  assert.deepEqual(entries.map(entry => entry.kind), ["assistant-turn", "compaction"]);
-  const summary = getAssistantTurnSummary(entries[0]);
+  assert.deepEqual(entries.map(entry => entry.kind), ["assistant-turn", "compaction", "assistant-turn"]);
+  const summary = getRequestSummary(entries.at(-1));
   assert.equal(summary.usage.totalTokens, 54);
   assert.equal(summary.responseDurationMs, 3000);
   assert.equal(summary.responseOutputTokens, 30);
-  assert.deepEqual(turnProcessPhase({ parts: entries[0].parts, isActive: false, stopped: summary.stopped, failed: summary.hasError }), { kind: "completed" });
+  assert.deepEqual(turnProcessPhase({ parts: entries.at(-1).parts, isActive: false, stopped: summary.stopped, failed: summary.hasError }), { kind: "completed" });
 });
 
 test("aggregate replay covers missing atomic timing once or omits an incomplete speed", async () => {
@@ -243,11 +245,27 @@ test("steering, system notices and compaction preserve every stage of one resume
   const { entries, visible } = buildTranscriptEntries(rows, [mark("checkpoint", "check")]);
   assert.deepEqual(visible.map(row => row.id), rows.map(row => row.id));
   assert.deepEqual(entries.map(entry => entry.message?.id ?? entry.mark?.id ?? entry.kind),
-    ["user", "assistant-turn", "steer", "checkpoint", "notice"]);
-  const summary = getAssistantTurnSummary(entries[1]);
+    ["user", "assistant-turn", "steer", "assistant-turn", "checkpoint", "notice", "assistant-turn"]);
+  const summary = getRequestSummary(entries.at(-1));
   assert.deepEqual(summary.messages.map(row => row.id), ["plan", "check", "wait", "merged"]);
   assert.deepEqual(summary.tools.map(row => row.toolName), ["BashOutput"]);
   assert.equal(summary.usage.totalTokens, 12);
+});
+
+test("a delivery alone never moves earlier replies across steering or checkpoints", () => {
+  const rows = [message("before", "assistant", "before", { turnId: "root" }),
+    message("middle", "assistant", "middle", { turnId: "root" }),
+    message("steer", "user", "more", { turnId: "root", steering: true }),
+    message("after", "assistant", "after", { turnId: "root" })];
+  for (const receipt of [backgroundBatchCompletionMessage(["job"], "next", [{}], "root"),
+    subagentBatchCompletionMessage("next", [{ delegationId: "task", originTurnId: "root" }])]) {
+    const delivered = [...rows, receipt];
+    for (const history of [rows, delivered, [...delivered, message("final", "assistant", "final", { turnId: "next" })]]) {
+      const { entries } = buildTranscriptEntries(history, [mark("checkpoint", "before")]);
+      const order = entries.flatMap(entry => entry.parts?.flatMap(part => part.message?.id ?? []) ?? entry.message?.id ?? entry.mark.id);
+      assert.deepEqual(order, ["before", "checkpoint", "middle", "steer", "after", ...(history.length === 6 ? ["final"] : [])]);
+    }
+  }
 });
 
 test("codemode groups out-of-order children without losing search, review or updates", () => {

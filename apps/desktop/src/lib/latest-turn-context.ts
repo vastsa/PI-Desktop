@@ -10,7 +10,7 @@ import { liveContextWindowForProvider } from "./live-context";
 import { DEFAULT_CONTEXT_WINDOW, resolveKnownContextWindow } from "./context-usage";
 import { getSessionMessageSnapshot } from "./session-transcript-updates";
 import { getTranscriptProjection } from "./transcript-projection";
-import { getAssistantTurnSummary } from "./transcript-summary";
+import { getRequestSummary } from "./transcript-summary";
 
 export type LatestTurnContextInspector = {
   usage: MessageUsage;
@@ -113,11 +113,11 @@ export function latestTurnContextInspector(
   const effectiveContextWindow = liveContextWindow ?? knownContextWindow;
 
   const { entries } = getTranscriptProjection(messages, compactions);
-  let latestTurn: ReturnType<typeof getAssistantTurnSummary> | undefined;
+  let latestTurn: ReturnType<typeof getRequestSummary> | undefined;
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index];
     if (entry.kind !== "assistant-turn") continue;
-    const summary = getAssistantTurnSummary(entry);
+    const summary = getRequestSummary(entry);
     if (summary.latestUsageMessage?.id === latestUsageMessage.id ||
         entry.modelMessages?.some(row => row.id === latestUsageMessage.id)) {
       latestTurn = summary;

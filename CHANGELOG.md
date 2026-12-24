@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Background replies now stay after your follow-ups and context checkpoints.
+  Earlier tools keep their results, and the request shows one usage total
+  across automatic continuations (#3151, #3152).
+
 - Scrolling up with the mouse wheel no longer snaps back to the latest message
   when the window is briefly busy, in conversations and in subagent panels
   (#3132).
