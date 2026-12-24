@@ -158,38 +158,6 @@ test("capture anchors the visible message, not its regroupable answer wrapper", 
   assert.equal(scroller.scrollTop, 6500);
 });
 
-test("a history hint covering the viewport edge avoids another row scan", () => {
-  const scroller = fakeScroller({ scrollTop: 350 });
-  const row = {
-    dataset: { messageId: "hinted" },
-    getBoundingClientRect: () => ({ top: -50, bottom: 100, height: 150 }),
-  };
-  const content = {
-    querySelector: selector => selector === '[data-message-id="hinted"]' ? row : null,
-    querySelectorAll: () => assert.fail("a visible leading-edge hint should not scan rows"),
-  };
-  assert.deepEqual(captureTranscriptReadingPosition(scroller, content, false, 60, "hinted"),
-    bookmark({ messageId: "hinted", offset: -50, scrollTop: 350 }));
-});
-
-test("a displaced history hint cannot replace the actually visible message", () => {
-  const scroller = fakeScroller({ scrollTop: 350 });
-  const hinted = {
-    dataset: { messageId: "estimated" },
-    getBoundingClientRect: () => ({ top: -800, bottom: -200, height: 600 }),
-  };
-  const visible = {
-    dataset: { messageId: "visible" },
-    getBoundingClientRect: () => ({ top: -20, bottom: 100, height: 120 }),
-  };
-  const content = {
-    querySelector: () => hinted,
-    querySelectorAll: () => [hinted, visible],
-  };
-  assert.deepEqual(captureTranscriptReadingPosition(scroller, content, false, 60, "estimated"),
-    bookmark({ messageId: "visible", offset: -20, scrollTop: 350 }));
-});
-
 test("capture retains a turn anchor when no visible message body is mounted", () => {
   const scroller = fakeScroller();
   const wrapper = { dataset: { minimapId: "tools-only" },

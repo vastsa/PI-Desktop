@@ -138,9 +138,8 @@ test("plugin content is offset below the strict 46px host drag band", () => {
   assert.match(preloadSource, /prefers-reduced-motion: reduce/);
 });
 
-test("plugin panel documents use native macOS scrollbars and compact reveal rules elsewhere", () => {
+test("plugin panel documents use the compact global scrollbar contract", () => {
   assert.match(preloadSource, /function installPluginScrollbarStyle\(\)/);
-  assert.match(preloadSource, /process\.platform === "darwin"/);
   assert.match(
     preloadSource,
     /::-webkit-scrollbar\s*\{[\s\S]*?width: 6px;[\s\S]*?height: 6px;/,

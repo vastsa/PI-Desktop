@@ -52,37 +52,17 @@ export function useTranscriptReadingPosition({
     }
     wasVisibleRef.current = visible;
   }, [pinnedRef, sessionId, visible]);
-  const rememberTimerRef = useRef<number | null>(null);
-  const clearRememberTimer = useCallback(() => {
-    if (rememberTimerRef.current !== null) {
-      window.clearTimeout(rememberTimerRef.current);
-      rememberTimerRef.current = null;
-    }
-  }, []);
   const cancel = useCallback(() => {
-    clearRememberTimer();
     pendingRef.current = undefined;
     requestRef.current?.abort();
-  }, [clearRememberTimer]);
-  const remember = useCallback((messageHint?: string) => {
-    clearRememberTimer();
+  }, []);
+  const remember = useCallback(() => {
     const scroller = scrollRef.current;
     const content = contentRef.current;
     if (!sessionId || !visible || !scroller || !content || pendingRef.current) return;
-    const position = captureTranscriptReadingPosition(scroller, content, pinnedRef.current, windowSize, messageHint);
+    const position = captureTranscriptReadingPosition(scroller, content, pinnedRef.current, windowSize);
     if (position) sessionReadingState(sessionId).position = position;
-  }, [clearRememberTimer, contentRef, pinnedRef, scrollRef, sessionId, visible, windowSize]);
-  const scheduleRemember = useCallback((trackedPosition?: TranscriptReadingPosition) => {
-    if (!sessionId || !visible || pendingRef.current) return;
-    // A pane may hide before the trailing timer fires, making its DOM
-    // geometry unavailable. Sample its live position now, using the history
-    // anchor as a fast-path hint instead of scanning every mounted row.
-    remember(trackedPosition?.messageId ?? getTranscriptReadingPosition(sessionId)?.messageId);
-    rememberTimerRef.current = window.setTimeout(() => {
-      rememberTimerRef.current = null;
-      callbacks.current.remember();
-    }, 120);
-  }, [remember, sessionId, visible]);
+  }, [contentRef, pinnedRef, scrollRef, sessionId, visible, windowSize]);
   const callbacks = useRef({ remember, onMissing });
   callbacks.current = { remember, onMissing };
 
@@ -153,16 +133,11 @@ export function useTranscriptReadingPosition({
   useLayoutEffect(() => {
     if (!visible) return;
     const content = contentRef.current;
-    const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => remember()) : null;
+    const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(remember) : null;
     if (content) observer?.observe(content);
     remember();
-    return () => {
-      observer?.disconnect();
-      // Hide has already invalidated the scroller's geometry. The latest
-      // scroll bookmark was saved synchronously; never overwrite it here.
-      clearRememberTimer();
-    };
-  }, [clearRememberTimer, contentRef, remember, visible]);
+    return () => observer?.disconnect();
+  }, [contentRef, remember, visible]);
 
-  return { initialPosition, pendingRef, remember, scheduleRemember, cancel };
+  return { initialPosition, pendingRef, remember, cancel };
 }

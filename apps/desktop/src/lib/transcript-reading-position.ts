@@ -68,24 +68,11 @@ export function captureTranscriptReadingPosition(
   content: HTMLElement,
   pinned: boolean,
   windowSize: number,
-  messageHint?: string,
 ): TranscriptReadingPosition | undefined {
   if (!transcriptHasLayout(scroller)) return;
   if (pinned) return { pinned, offset: 0, scrollTop: scroller.scrollTop,
     windowSize: transcriptBookmarkWindow(pinned, windowSize) };
   const viewport = scroller.getBoundingClientRect();
-  // The history hold is a useful hint, not an observed reading position:
-  // lazy row measurement can move it away from the viewport. Reuse a
-  // message only if it actually spans the leading edge; otherwise find
-  // the currently visible message rather than restoring an estimated row.
-  if (messageHint) {
-    const row = content.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageHint)}"]`);
-    const rect = row?.getBoundingClientRect();
-    if (rect && rect.height > 0 && rect.top <= viewport.top && rect.bottom > viewport.top) {
-      return { pinned, messageId: messageHint, offset: rect.top - viewport.top,
-        scrollTop: scroller.scrollTop, windowSize };
-    }
-  }
   // Answer groups can acquire an earlier first message when a page is prepended.
   // Anchor the visible message itself, whose identity and local offset survive
   // regrouping; use a turn only for visible content without a message node.

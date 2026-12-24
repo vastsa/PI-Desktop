@@ -236,7 +236,7 @@
   text-overflow: ellipsis;
   user-select: none;
   white-space: nowrap;
-  animation: composer-placeholder-fade-in var(--motion-duration-fast) var(--motion-ease-out) backwards;
+  animation: composer-placeholder-fade-in var(--motion-duration-fast) var(--motion-ease-out) both;
 }
 
 @keyframes composer-placeholder-fade-in {
@@ -249,7 +249,7 @@
   }
 }
 .composer-placeholder-rotation {
-  animation: composer-placeholder-rotate-in var(--motion-duration-normal) var(--motion-ease-out) backwards;
+  animation: composer-placeholder-rotate-in var(--motion-duration-normal) var(--motion-ease-out) both;
 }
 
 .composer-placeholder-rotate-out {
@@ -257,11 +257,11 @@
   inset: 0;
   overflow: hidden;
   opacity: 0;
-  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) backwards;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
 }
 .composer-placeholder-rotation-in {
   display: inline-block;
-  animation: composer-placeholder-rotate-text-in var(--motion-duration-normal) var(--motion-ease-out) backwards;
+  animation: composer-placeholder-rotate-text-in var(--motion-duration-normal) var(--motion-ease-out) both;
 }
 
 @keyframes composer-placeholder-rotate-out {
@@ -300,9 +300,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-placeholder-rotation,
   .composer-placeholder-rotate-out,
-  .composer-placeholder-rotation-in {
+  .composer-placeholder-rotation,
+  .composer-placeholder-rotate-out {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+.composer-placeholder-rotation-in {
     animation-duration: 1ms;
   }
 }
@@ -401,7 +408,7 @@
   align-items: center;
   gap: 6px;
   animation: composer-mode-face-in var(--motion-duration-fast)
-    var(--motion-ease-out) backwards;
+    var(--motion-ease-out) both;
 }
 
 .composer-mode-chip[data-planning="true"] {

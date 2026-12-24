@@ -2766,11 +2766,9 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   (pinned-follow owns the scroll position) and paints an opaque
   `background: var(--ds-bg-primary)` on built-in solid themes (restoring
   `background: transparent` + `mask-image` when `[data-plugin-theme]` is
-  active). Mounted `.message-row` and `.tool-activity-group` elements avoid
-  `content-visibility: auto` (history is bounded by D261 windowing and
-  `TranscriptProse` offscreen release; hidden background session panes retain
-  `content-visibility: hidden`), preventing per-scroll layer repaints and
-  height-flip `ResizeObserver` storms. Offscreen Mermaid diagrams still defer
+  active). `.message-row` and `.tool-activity-group` use
+  `content-visibility: auto` with an intrinsic size so far-offscreen rows skip
+  layout and paint, and offscreen Mermaid diagrams defer
   loading and layout until they approach the viewport.
 - **Bounded first commit**: activating a session whose history exceeds the
   initial mount budget mounts only the newest entries in that commit, with a
