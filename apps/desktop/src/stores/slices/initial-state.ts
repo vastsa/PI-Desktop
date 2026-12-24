@@ -86,6 +86,8 @@ export function createInitialState(): AppStateData {
     sessionTodos: {},
     page: "chat",
     pluginViewRef: null,
+    pluginPageLocation: null,
+    pluginPageOpenIntent: null,
     settingsOpen: false,
     settingsTab: DEFAULT_SETTINGS_TAB,
     settingsAnchor: null,

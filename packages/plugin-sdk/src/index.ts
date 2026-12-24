@@ -987,7 +987,7 @@ export type PluginRevealViewInput = {
    * declares no work panel view may omit it for its one sidebar page.
    */
   readonly viewId?: string;
-  /** Opaque subject for a work panel view, the same value `piViewOpen` carries. */
+  /** Opaque subject for either placement, the same value `piViewOpen` carries. */
   readonly location?: string;
   /**
    * The session whose work panel should show the view. Omitting it means the
@@ -1363,17 +1363,17 @@ export type PluginHostApi = {
      * Rejects with `NOT_FOUND` when `viewId` names no declared view, and with
      * `INVALID_ARGUMENT` when the call omits `viewId` beside several views,
      * when a work panel reveal has no active session, when a named `sessionId`
-     * is no longer the one the user is looking at, or when a sidebar view is
-     * given a `location`.
+     * is no longer the one the user is looking at, or when `location` exceeds
+     * 8 KiB.
      *
-     * A sidebar view opens only from the plugin's own panel or view page
-     * (`window.pluginBridge.invoke("ui.revealView", …)`) inside a trusted user
-     * gesture: a real input event handled in that task, not a timer, background
-     * refresh, or synthetic event. A background call from the plugin process,
-     * or a panel call outside such a gesture, rejects that sidebar view with
-     * `PERMISSION_DENIED`; work panel views keep working from both places. A
-     * global sidebar page opens without an active session; a scoped page
-     * follows the current project or conversation.
+     * A sidebar view opens from the plugin process, its panel or view page
+     * (`window.pluginBridge.invoke("ui.revealView", …)`), or a renderer slot,
+     * with no gesture required, and carries `location` like a work panel view.
+     * Only a trusted user gesture — a real input event handled in that task,
+     * not a timer, background refresh, or synthetic event — raises the main
+     * window; a background or gesture-free call navigates to the page without
+     * taking focus. A global sidebar page opens without an active session; a
+     * scoped page follows the current project or conversation.
      */
     revealView: (input?: PluginRevealViewInput) => Promise<void>;
   };

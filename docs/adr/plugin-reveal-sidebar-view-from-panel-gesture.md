@@ -23,20 +23,23 @@ must not take over the main area on its own.
   plugin's own views. A work panel view keeps its existing contract: active
   session required, stale `sessionId` refused, `location` transported through
   `piViewOpen` / `view:open`, the session's tab opened and focused.
-- A sidebar view opens only from one of the plugin's own surfaces that load the
-  shared panel preload bridge — its panel window, a docked view, or a plugin
-  view page: the page calls `window.pluginBridge.invoke("ui.revealView", { viewId })`
-  inside a trusted user gesture. Main accepts only the task-scoped trusted
-  gesture the panel preload already forwards from a real `isTrusted` DOM input
-  event in the current task; a timer, background refresh, or synthetic event
-  carries no gesture. A background `pi.ui.revealView` call from the plugin
-  process (including any extra argument a plugin supplies), or a panel call
-  outside such a gesture, rejects a sidebar view with `PERMISSION_DENIED`.
-- A sidebar reveal raises the main window through the same lifecycle path
-  `session/open` uses — recreate when closed, wait for the renderer, restore,
-  show, and focus — before sending the one renderer reveal event. A work-panel
-  reveal stays focus-neutral.
-- A sidebar reveal takes no `location` (`INVALID_ARGUMENT`) and needs no active
+- A sidebar view opens from any call that passes the `ui.view` and activation
+  scope checks — the plugin process (`pi.ui.revealView`), its panel or view
+  bridge (`window.pluginBridge.invoke("ui.revealView", { viewId })`), or a
+  renderer slot — just like a work panel view. A gesture is never required to
+  navigate to the page.
+- Only a trusted user gesture raises the main window. A sidebar reveal that
+  began inside a real input event handled in the current task — the panel
+  preload's task-scoped gesture, the panel invoke relay, or a renderer slot
+  call — raises the main window through the same lifecycle path `session/open`
+  uses (recreate when closed, wait for the renderer, restore, show, focus)
+  before sending the one renderer reveal event. A timer, background refresh,
+  synthetic event, or plugin-process call without a validated gesture token
+  still navigates to the page, but stays focus-neutral. Work-panel reveals
+  are always focus-neutral.
+- A sidebar reveal accepts `location` with the same 8 KiB cap as a work panel
+  view and forwards it through `piViewOpen` / `view:open` (`openRequest`) to
+  the sidebar page, which mounts the same native surface. It needs no active
   session when the view is global; a project- or session-scoped page follows
   the current project or conversation, never one the plugin names.
 - Omitting `viewId` keeps the work panel rule first (one work panel view is
@@ -48,10 +51,11 @@ must not take over the main area on its own.
 
 ## Consequences
 
-- A plugin can take the user from its panel to its own page with one click,
-  while a background extension cannot steal focus.
+- A plugin can take the user from its panel or a background task to its own
+  page, and a trusted click brings the main window forward; a background
+  extension navigates without stealing focus.
 - No new permission, manifest field, or separate page surface is added.
 - Work panel reveals keep working from both the plugin process and the panel
   bridge.
-- The main-to-renderer `pluginViewReveal` event carries the placement so the
-  shell routes to the page or tab without guessing.
+- The main-to-renderer `pluginViewReveal` event carries the placement and
+  optional `location` so the shell routes to the page or tab without guessing.

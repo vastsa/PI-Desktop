@@ -220,6 +220,10 @@ export type AppState = {
    * shows; null on every other route.
    */
   pluginViewRef: string | null;
+  /** Subject a `ui.revealView` reveal asked the sidebar page to open, if any. */
+  pluginPageLocation: string | null;
+  /** Fresh open intent pairing with `pluginPageLocation`, cleared on navigation. */
+  pluginPageOpenIntent: import("../lib/plugin-view-open-request").PluginViewOpenIntent | null;
   /**
    * Settings is a modal dialog over the current page, not a route. The dialog
    * may still wait behind higher-priority startup overlays (guide, notice).
@@ -404,7 +408,7 @@ export type AppState = {
   handlePlansChanged: (event: PlanningStateEvent) => void;
   setPage: (page: AppState["page"], opts?: { record?: boolean }) => void;
   /** Show a sidebar plugin view as the center page, recorded in history. */
-  openPluginPage: (ref: string) => void;
+  openPluginPage: (ref: string, options?: { location?: string | null }) => void;
   /**
    * Forget plugin pages whose view is no longer offered; leaves a stale page
    * that is on screen for the conversation.

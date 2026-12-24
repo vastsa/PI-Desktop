@@ -299,7 +299,7 @@ export type PluginPanelBridgeContext = {
   droppedPath?: string;
   /**
    * Set by the host when the calling bridge call began inside a trusted user
-   * gesture, or Main observed fresh real input on the calling panel or view.
+   * gesture.
    */
   userGesture?: boolean;
 };
@@ -577,6 +577,7 @@ export type PluginHostServices = {
     placement: PluginViewPlacement;
     sessionId: string | null;
     location: string | null;
+    userGesture?: boolean;
   }) => Promise<void>;
   /**
    * `pi.composer.suggest`: hand one line to the shell that owns the composer.
@@ -2628,10 +2629,13 @@ export class PluginRuntime {
     payload?: Record<string, unknown>,
     context?: PluginPanelBridgeContext,
   ): Promise<unknown> {
-    const gestureToken = this.beginUserGesture(pluginId, context?.userGesture === true);
+    const userGesture = context?.userGesture === true;
+    const gestureToken = this.beginUserGesture(pluginId, userGesture);
     try {
-      return await this.toolInvocations.withoutContext(() =>
-        this.invokePanelWithoutToolContext(pluginId, channel, payload, context, gestureToken),
+      return await this.userGestureContext.run(userGesture, () =>
+        this.toolInvocations.withoutContext(() =>
+          this.invokePanelWithoutToolContext(pluginId, channel, payload, context, gestureToken),
+        ),
       );
     } finally {
       this.endUserGesture(pluginId, gestureToken);
@@ -2706,9 +2710,7 @@ export class PluginRuntime {
         await api.ui.closePanel();
         return { ok: true };
       case "ui.revealView":
-        await api.ui.revealView(payload as PluginRevealViewInput, {
-          userGesture: context?.userGesture === true,
-        });
+        await api.ui.revealView(payload as PluginRevealViewInput);
         return { ok: true };
       case "session.getActive":
         return this.readActiveSession(loaded);
@@ -3599,16 +3601,6 @@ export class PluginRuntime {
       }
       case "agent.complete": {
         return this.runAgentComplete(loaded, (args[0] ?? {}) as PluginCompleteInput);
-      }
-      case "ui.revealView": {
-        // Gesture provenance comes only from the panel bridge's context. A
-        // host call from the plugin process is background work; any extra
-        // argument a plugin passes is ignored instead of becoming an origin.
-        await this.revealPluginView(
-          loaded,
-          (args[0] ?? undefined) as PluginRevealViewInput | undefined,
-        );
-        return undefined;
       }
       default: {
         if (!HOST_API_ALLOWLIST.has(api)) {
@@ -4854,15 +4846,15 @@ export class PluginRuntime {
    * bounded, and a named session must still be the one the user is looking at.
    * A work-panel tab belongs to a session, so a stale request would open a
    * panel nobody is watching — refusing it is the whole point of the call. A
-   * sidebar page is a navigation destination: it opens only from a real user
-   * gesture observed on the plugin's own panel or view page (not from a
-   * background call), needs no active session when global, and the shell
-   * derives any project or session page from the current selection.
+   * sidebar page is a navigation destination: it can be opened from the
+   * plugin process or a bridge call without a gesture (focus-neutral), needs
+   * no active session when global, and the shell derives any project or
+   * session page from the current selection. Only a trusted user gesture
+   * raises the main window.
    */
   private async revealPluginView(
     loaded: LoadedPlugin,
     input?: PluginRevealViewInput,
-    origin?: { userGesture?: boolean },
   ): Promise<void> {
     this.assertPermission(loaded, "ui.view");
     const declared = loaded.manifest.contributes?.views ?? [];
@@ -4894,22 +4886,16 @@ export class PluginRuntime {
       );
     }
     const placement: PluginViewPlacement = pages.includes(view) ? "sidebar" : "workPanel";
-    // A sidebar page is a navigation destination: like a click on its sidebar
-    // entry, it opens only from a real user gesture on the plugin's own panel
-    // or view, never from a background timer, service, or tool call.
-    if (placement === "sidebar" && origin?.userGesture !== true) {
-      throw apiError("PERMISSION_DENIED", "a sidebar view opens only from a user gesture in the plugin's panel");
-    }
+    // Gesture provenance comes solely from `userGestureContext` (panel bridge
+    // context, or a validated `userGestureToken` from the host process). A
+    // background call still navigates to the page, without raising the window.
+    const userGesture = this.userGestureContext.getStore() === true;
     const location = typeof input?.location === "string" ? input.location.trim() : "";
     if (location.length > MAX_VIEW_LOCATION_CHARS) {
       throw apiError(
         "INVALID_ARGUMENT",
         `location must be at most ${MAX_VIEW_LOCATION_CHARS} characters`,
       );
-    }
-    // A sidebar page is opened at its top, never pointed at a subject.
-    if (placement === "sidebar" && location) {
-      throw apiError("INVALID_ARGUMENT", "a sidebar view does not take a location");
     }
     const named = typeof input?.sessionId === "string" ? input.sessionId.trim() : "";
     const active = this.services.getActiveSession?.() ?? null;
@@ -4932,6 +4918,7 @@ export class PluginRuntime {
       placement,
       sessionId,
       location: location || null,
+      ...(userGesture ? { userGesture: true } : {}),
     });
     this.services.audit?.({
       pluginId: loaded.manifest.id,
@@ -6072,8 +6059,8 @@ export class PluginRuntime {
           return this.services.showNativeNotification(input);
         },
         /** Show one of this plugin's own views: a work panel tab or its sidebar page. */
-        revealView: async (input?: PluginRevealViewInput, origin?: { userGesture?: boolean }) =>
-          this.revealPluginView(loaded, input, origin),
+        revealView: async (input?: PluginRevealViewInput) =>
+          this.revealPluginView(loaded, input),
       },
       composer: {
         /**

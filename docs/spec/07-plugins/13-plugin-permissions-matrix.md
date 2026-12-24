@@ -125,10 +125,11 @@ plugin, so it carries three bounds the other modes do not:
   views without a detached window. A sidebar page has no capability a work
   panel view lacks
 - `ui.view` also covers `pi.ui.revealView`, which shows one of the plugin's own
-  work panel views in a session's work panel and, from a real user gesture on
-  the plugin's own panel or view, opens its own sidebar page. A background call
-  cannot raise a sidebar page. Following the selected session
-  (`pi.session.getActive`, `session:activated`) needs no permission
+  work panel views in a session's work panel or opens its own sidebar page.
+  A background or gesture-free call navigates without raising the main window;
+  only a real user gesture on the plugin's own panel or view raises it.
+  Following the selected session (`pi.session.getActive`, `session:activated`)
+  needs no permission
 - `pi.session.getActiveDirectory()` requires workspace-rooted `fs.read` and
   activation in the selected local session's project. It reports a path, not
   an additional `pi.fs` grant. It cannot target a session by id.

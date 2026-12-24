@@ -1,7 +1,9 @@
 /**
  * Isolated Electron E2E for a trusted panel/docked-view gesture revealing a
- * plugin sidebar view (#3085 round 2). Uses the production preload, panel
- * host, runtime and reveal delivery against real Electron windows.
+ * plugin sidebar view (#3085 round 3): a gesture raises the main window, while
+ * gesture-free and deferred calls still navigate without raising it. Uses the
+ * production preload, panel host, runtime and reveal delivery against real
+ * Electron windows.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -14,7 +16,7 @@ import { build } from "esbuild";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 
 test(
-  "real Electron: a trusted panel or docked-view click opens a sidebar page once and raises the main window",
+  "real Electron: a trusted click raises the main window and gesture-free reveals navigate without raising it",
   {
     timeout: 90_000,
     skip:
@@ -102,15 +104,10 @@ test(
             window.lastResult = null;
             window.invokeReveal = (input) => window.pluginBridge.invoke("ui.revealView", input)
               .then(() => ({ ok: true }))
-              .catch((error) => {
-                const message = error && error.message ? String(error.message) : String(error);
-                return {
-                  ok: false,
-                  code: message.includes("a sidebar view opens only from a user gesture")
-                    ? "PERMISSION_DENIED"
-                    : message,
-                };
-              });
+              .catch((error) => ({
+                ok: false,
+                code: error && error.message ? String(error.message) : String(error),
+              }));
             document.getElementById("trusted").addEventListener("click", () => {
               window.lastResult = null;
               window.invokeReveal({ viewId: "board" }).then((result) => { window.lastResult = result; });
@@ -148,11 +145,11 @@ test(
         detachedTrusted: 4,
         dockedTrusted: true,
         workPanelFocusNeutral: true,
-        noGesture: "PERMISSION_DENIED",
-        deferred: "PERMISSION_DENIED",
-        dockedNoGesture: "PERMISSION_DENIED",
-        deliveries: 5,
-        perActionDeliveryDeltas: [1, 1, 1, 1, 1],
+        noGesture: "ok",
+        deferred: "ok",
+        dockedNoGesture: "ok",
+        deliveries: 8,
+        perActionDeliveryDeltas: [1, 1, 1, 1, 1, 1, 1, 1],
         mainRevealCalls: 4,
         finalMainVisible: true,
       });

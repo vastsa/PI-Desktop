@@ -146,7 +146,7 @@ function call(api, args = []) {
   if (invocation && (invocation.controller.signal.aborted || invocations.get(invocation.id) !== invocation)) {
     return Promise.reject(invocation.controller.signal.reason ?? toolAbortedError("Plugin tool invocation finished"));
   }
-  const gestureToken = !invocation && api === "desktop.invoke" ? userGestureContext.getStore()?.token : undefined;
+  const gestureToken = !invocation && (api === "desktop.invoke" || api === "ui.revealView") ? userGestureContext.getStore()?.token : undefined;
   const id = `c${nextCallId++}`;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, invocationId: invocation?.id });

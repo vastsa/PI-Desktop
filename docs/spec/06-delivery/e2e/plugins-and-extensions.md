@@ -4485,24 +4485,28 @@ The same plugin declares `placement: "sidebar"` views: one global, one
    opens its sidebar page exactly once. When the main window is minimized,
    hidden, or closed and rebuilt, the click restores or recreates the main
    window, waits for it, focuses it, and then delivers that one reveal.
-10. Without a trusted gesture, a sidebar reveal from the detached panel or a
-    docked view is refused; a timer deferred after a real click is refused. A
-    work-panel reveal still opens from the panel and stays focus-neutral.
-11. A real click inside a docked plugin view opens the sidebar page once; its
-    ungestured call is refused.
+10. Without a trusted gesture, a sidebar reveal from the detached panel, a
+    timer deferred after a real click, or a docked view still navigates to the
+    page exactly once and stays focus-neutral (the main window is not raised
+    or focused). A work-panel reveal still opens from the panel and stays
+    focus-neutral.
+11. A real click inside a docked plugin view opens the sidebar page once and
+    raises the main window; its ungestured call opens the page without
+    raising it.
 
 Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
 `plugin-page-routing.test.mjs` for the entry click, history restore and
 pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
 for the production page in isolated Electron (load failure and retry,
 overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
-for `revealView` opening the plugin's own sidebar page only from a panel user
-gesture, keeping work panel semantics, and refusing a raw host call that
-forges the extra gesture argument; `plugin-sidebar-reveal-user-path.test.mjs`
+for `revealView` opening the plugin's own sidebar page from the plugin process,
+panel bridge and renderer slot, carrying `location`, forwarding only a
+validated synchronous gesture, keeping work panel semantics, and ignoring a
+raw host call that forges the extra gesture argument; `plugin-sidebar-reveal-user-path.test.mjs`
 for isolated Electron with the production panel preload, `PluginPanelHost`,
 `PluginRuntime` and reveal delivery (detached panel and docked `WebContentsView`
-real clicks, minimized / hidden / closed main-window reveal, no-gesture and
-deferred refusal, focus-neutral work panel); `plugin-view-reveal-delivery.test.mjs`
+real clicks, minimized / hidden / closed main-window reveal, gesture-free and
+deferred navigation without raising the window, focus-neutral work panel); `plugin-view-reveal-delivery.test.mjs`
 for main-window reveal ordering and single delivery; `plugin-reveal-routing.test.mjs`
 for the shell route and the panel bridge gesture forwarding; SDK and host-core
 validation tests for placement, scope and the sidebar transcript-selection

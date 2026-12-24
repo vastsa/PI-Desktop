@@ -467,11 +467,15 @@ test("panel invoke and renderer.call relays pass only synchronous handler gestur
   const id = "demo.relay-gesture";
   const dir = writeViewPlugin({
     id,
-    permissions: ["ui.view"],
+    permissions: ["ui.view", "renderer.extension"],
     views: [
       { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
     ],
-    manifestExtra: { rendererCallMethods: ["open-board"] },
+    manifestExtra: {
+      renderer: "renderer/index.js",
+      rendererActions: ["plugin.call"],
+      rendererCallMethods: ["open-board"],
+    },
     main: `
       module.exports = {
         async onLoad() {
@@ -501,7 +505,9 @@ test("panel invoke and renderer.call relays pass only synchronous handler gestur
       };
     `,
   });
-  await runtime.loadFromPath(dir, ["ui.view"]);
+  mkdirSync(join(dir, "renderer"), { recursive: true });
+  writeFileSync(join(dir, "renderer/index.js"), "export function onLoad() {}\n", "utf8");
+  await runtime.loadFromPath(dir, ["ui.view", "renderer.extension"]);
 
   await runCommand(runtime, "bg-open");
   assert.deepEqual(revealed.at(-1), {
@@ -594,7 +600,7 @@ test("revealView keeps work panel naming while accepting an explicit sidebar vie
   await assert.rejects(reveal({ viewId: "board", sessionId: "s0" }), { code: "INVALID_ARGUMENT" });
   await assert.rejects(reveal({ viewId: "missing" }), { code: "NOT_FOUND" });
   assert.deepEqual(revealed, [
-    { pluginId: "demo.sidebar-and-panel", viewId: "changes", placement: "workPanel", sessionId: "s1", location: "a.md" },
+    { pluginId: "demo.sidebar-and-panel", viewId: "changes", placement: "workPanel", sessionId: "s1", location: "a.md", userGesture: true },
     { pluginId: "demo.sidebar-and-panel", viewId: "board", placement: "sidebar", sessionId: null, location: null, userGesture: true },
     { pluginId: "demo.sidebar-and-panel", viewId: "board", placement: "sidebar", sessionId: null, location: null, userGesture: true },
   ]);

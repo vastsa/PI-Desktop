@@ -2050,8 +2050,10 @@ export const api = {
   },
   /**
    * A plugin asked to show one of its own views (`pi.ui.revealView`). The
-   * shell owns both surfaces, so it opens — and focuses — the session's work
-   * panel tab or navigates to the sidebar page the main process validated.
+   * shell owns both surfaces, so it opens the session's work panel tab or
+   * navigates to the sidebar page the main process validated. A trusted user
+   * gesture has already raised the main window in the main process; a
+   * background or gesture-free reveal only navigates.
    */
   onPluginViewReveal: (
     listener: (event: {

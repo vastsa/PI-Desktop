@@ -777,7 +777,10 @@ export function useAppShellRuntime() {
         const view = sidebarViews(state.pluginViews).find(
           (candidate) => candidate.pluginId === event.pluginId && candidate.viewId === event.viewId,
         );
-        if (view) state.openPluginPage(view.ref);
+        if (view) {
+          if (event.location) state.openPluginPage(view.ref, { location: event.location });
+          else state.openPluginPage(view.ref);
+        }
         return;
       }
       if (!event.sessionId) return;

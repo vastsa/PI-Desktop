@@ -101,6 +101,7 @@ async function run() {
     revealView: async (request) => {
       await deliverPluginViewReveal({
         placement: request.placement,
+        userGesture: request.userGesture,
         revealMainWindow: revealMainWindowForUserAction,
         send: () => {
           deliveries.push(request);
@@ -183,6 +184,7 @@ async function run() {
     placement: "sidebar",
     sessionId: null,
     location: null,
+    userGesture: true,
   });
 
   // 2. Detached panel trusted click while the main window is hidden.
@@ -211,17 +213,33 @@ async function run() {
   await waitFor(() => mainWindow.isFocused(), "recreated main focused");
   assert.equal(await mainPageReveals(), 1);
 
-  // 4. A panel call without a gesture is refused for a sidebar view.
+  // 4. A panel call without a gesture still opens the sidebar page, but stays
+  // focus-neutral: no main-window reveal.
   before = deliveries.length;
+  const revealsBeforeNoGesture = mainRevealCalls.length;
   const noGesture = await detached.executeJavaScript('window.invokeReveal({ viewId: "board" })');
-  assert.deepEqual(noGesture, { ok: false, code: "PERMISSION_DENIED" });
-  assert.equal(deliveries.length, before);
+  assert.deepEqual(noGesture, { ok: true });
+  await expectOneDelivery(before, "background sidebar reveal");
+  assert.equal(mainRevealCalls.length, revealsBeforeNoGesture);
+  assert.deepEqual(deliveries.at(-1), {
+    pluginId: PLUGIN_ID,
+    viewId: SIDEBAR_VIEW,
+    placement: "sidebar",
+    sessionId: null,
+    location: null,
+  });
+  assert.equal(await mainPageReveals(), 2);
 
-  // 5. A deferred timer after a real click carries no gesture.
+  // 5. A deferred timer after a real click carries no gesture: it navigates
+  // without raising the main window.
   before = deliveries.length;
+  const revealsBeforeDeferred = mainRevealCalls.length;
   const deferred = await click(detached, detachedWin, "deferred");
-  assert.deepEqual(deferred, { ok: false, code: "PERMISSION_DENIED" });
-  assert.equal(deliveries.length, before);
+  assert.deepEqual(deferred, { ok: true });
+  await expectOneDelivery(before, "deferred sidebar reveal");
+  assert.equal(mainRevealCalls.length, revealsBeforeDeferred);
+  assert.equal(deliveries.at(-1).userGesture, undefined);
+  assert.equal(await mainPageReveals(), 3);
 
   // 6. Work-panel reveal keeps its semantics and stays focus-neutral.
   before = deliveries.length;
@@ -237,10 +255,10 @@ async function run() {
     sessionId: "s1",
     location: "a.md",
   });
-  assert.equal(await mainPageReveals(), 2);
+  assert.equal(await mainPageReveals(), 4);
 
-  // 7. A docked view's trusted real click opens the sidebar page; its
-  // ungestured call is refused.
+  // 7. A docked view's trusted real click opens the sidebar page and raises
+  // the main window; its ungestured call navigates without raising it.
   dockedView = new WebContentsView({
     webPreferences: {
       preload: join(cwd, "preload", "plugin-panel.js"),
@@ -254,12 +272,17 @@ async function run() {
   await dockedView.webContents.loadFile(pagePath);
 
   before = deliveries.length;
+  const revealsBeforeDocked = mainRevealCalls.length;
   const dockedNoGesture = await dockedView.webContents.executeJavaScript(
     'window.invokeReveal({ viewId: "board" })',
   );
-  assert.deepEqual(dockedNoGesture, { ok: false, code: "PERMISSION_DENIED" });
-  assert.equal(deliveries.length, before);
+  assert.deepEqual(dockedNoGesture, { ok: true });
+  await expectOneDelivery(before, "docked background reveal");
+  assert.equal(mainRevealCalls.length, revealsBeforeDocked);
+  assert.equal(deliveries.at(-1).userGesture, undefined);
+  assert.equal(await mainPageReveals(), 5);
 
+  before = deliveries.length;
   result = await click(dockedView.webContents, mainWindow, "trusted");
   assert.deepEqual(result, { ok: true });
   await expectOneDelivery(before, "docked reveal after trusted click");
@@ -270,17 +293,18 @@ async function run() {
     placement: "sidebar",
     sessionId: null,
     location: null,
+    userGesture: true,
   });
-  assert.equal(await mainPageReveals(), 3);
+  assert.equal(await mainPageReveals(), 6);
 
-  assert.deepEqual(perActionDeliveryDeltas, [1, 1, 1, 1, 1]);
+  assert.deepEqual(perActionDeliveryDeltas, [1, 1, 1, 1, 1, 1, 1, 1]);
   const summary = {
-    detachedTrusted: deliveries.filter((event) => event.placement === "sidebar").length,
+    detachedTrusted: deliveries.filter((event) => event.placement === "sidebar" && event.userGesture === true).length,
     dockedTrusted: true,
     workPanelFocusNeutral: true,
-    noGesture: noGesture.code,
-    deferred: deferred.code,
-    dockedNoGesture: dockedNoGesture.code,
+    noGesture: noGesture.ok ? "ok" : "refused",
+    deferred: deferred.ok ? "ok" : "refused",
+    dockedNoGesture: dockedNoGesture.ok ? "ok" : "refused",
     deliveries: deliveries.length,
     perActionDeliveryDeltas,
     mainRevealCalls: mainRevealCalls.length,

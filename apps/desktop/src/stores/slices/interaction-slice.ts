@@ -20,6 +20,7 @@ import type { AppState } from "../app-state";
 import type { InteractionRuntime } from "../runtime/interaction-runtime";
 import type { SessionRuntime } from "../runtime/session-runtime";
 import { resolveSettingsTab } from "../../lib/settings-search";
+import { newPluginViewOpenIntent } from "../../lib/plugin-view-open-request";
 import {
   PLUGIN_VIEW_PAGE,
   pruneNavStack,
@@ -84,12 +85,22 @@ export function createInteractionSlice({
    * Callers begin the navigation intent first, so a slower session switch
    * cannot land over the page.
    */
-  const showPage = (page: AppState["page"], pluginViewRef: string | null, record: boolean) => {
+  const showPage = (
+    page: AppState["page"],
+    pluginViewRef: string | null,
+    record: boolean,
+    subject: { location?: string | null } = {},
+  ) => {
     const ref = page === PLUGIN_VIEW_PAGE ? pluginViewRef : null;
+    const location = page === PLUGIN_VIEW_PAGE ? subject.location?.trim() || null : null;
+    const pageSubject = {
+      pluginPageLocation: location,
+      pluginPageOpenIntent: location ? newPluginViewOpenIntent() : null,
+    };
     // Settings is a dialog over the page; a page navigation dismisses it,
     // exactly as leaving the former full-window Settings route did.
     set((state) => {
-      if (!record) return { page, pluginViewRef: ref, settingsOpen: false };
+      if (!record) return { page, pluginViewRef: ref, settingsOpen: false, ...pageSubject };
       const entry: AppState["navStack"][number] = {
         page,
         sessionId: page === "chat" ? state.activeSessionId : undefined,
@@ -104,6 +115,7 @@ export function createInteractionSlice({
         settingsOpen: false,
         navStack: nextStack,
         navIndex: nextStack.length - 1,
+        ...pageSubject,
       };
     });
   };
@@ -115,7 +127,13 @@ export function createInteractionSlice({
     const index = resolveStep(state.navStack, state.navIndex, direction, isLivePluginPage);
     if (index === null) return;
     const entry = state.navStack[index];
-    set({ navIndex: index, page: entry.page, pluginViewRef: entry.pluginViewRef ?? null });
+    set({
+      navIndex: index,
+      page: entry.page,
+      pluginViewRef: entry.pluginViewRef ?? null,
+      pluginPageLocation: null,
+      pluginPageOpenIntent: null,
+    });
     if (entry.page === "chat" && entry.sessionId) {
       void get().selectSession(entry.sessionId, {
         record: false,
@@ -143,10 +161,10 @@ export function createInteractionSlice({
       showPage(page, ref, opts?.record !== false);
     },
 
-    openPluginPage: (ref) => {
+    openPluginPage: (ref, options) => {
       if (!isLivePluginPage(ref)) return;
       runtime.beginNavigationIntent();
-      showPage(PLUGIN_VIEW_PAGE, ref, true);
+      showPage(PLUGIN_VIEW_PAGE, ref, true, { location: options?.location });
     },
 
     dropStalePluginPages: (liveRefs) => {

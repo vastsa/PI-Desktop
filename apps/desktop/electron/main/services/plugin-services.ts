@@ -745,9 +745,10 @@ export function createPluginServices({
      * session. The shell owns both the work panel and the sidebar pages, so it
      * is the surface that opens the tab or navigates to the page.
      */
-    revealView: async ({ pluginId, viewId, placement, sessionId, location }) => {
+    revealView: async ({ pluginId, viewId, placement, sessionId, location, userGesture }) => {
       await deliverPluginViewReveal({
         placement,
+        userGesture,
         revealMainWindow,
         send: () => {
           sendToRenderer(IPC.event.pluginViewReveal, {

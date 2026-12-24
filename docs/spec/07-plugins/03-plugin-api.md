@@ -476,9 +476,9 @@ placement; omitting it keeps the work panel rule first — one work panel view i
 named even beside sidebar pages — and falls back to the plugin's sole sidebar
 page when it declares no work panel view. The host refuses a `viewId` that
 names no declared view (`NOT_FOUND`) and a call that names none beside several
-views (`INVALID_ARGUMENT`). `location` is capped at 8 KiB and applies to work
-panel views only: a sidebar reveal with a `location` rejects with
-`INVALID_ARGUMENT`.
+views (`INVALID_ARGUMENT`). `location` is capped at 8 KiB and applies to both
+placements: a sidebar reveal forwards it to the page the same way a work panel
+view does.
 
 A work panel reveal behaves as before. `sessionId` is compared with the session
 the user is looking at: a session that is no longer the active one rejects with
@@ -488,18 +488,19 @@ shell — the plugin names the view and the subject, the shell opens and focuses
 it — so the `location` still travels through `piViewOpen` / `view:open` and a
 live view is never reloaded.
 
-A sidebar view is a navigation destination, so it opens only from a trusted
-user gesture on the plugin's own surface: the plugin's panel or view page calls
-`window.pluginBridge.invoke("ui.revealView", { viewId })` from the input
-handler. Main accepts only the task-scoped trusted gesture the panel preload
-forwards from a real `isTrusted` DOM input event; a timer, background refresh,
-or synthetic event that runs after the handler carries no gesture. A background
-`pi.ui.revealView` call from the plugin process, or a panel call outside such a
-gesture, rejects a sidebar view with `PERMISSION_DENIED`. A global sidebar page
-needs no active session; the shell opens it through the same route as its
-sidebar entry (history, focus and stale-view guard), and a project- or
-session-scoped page follows the current project or conversation, never one the
-plugin names.
+A sidebar view is a navigation destination, and opens like a work panel view:
+from the plugin process, its panel or view bridge
+(`window.pluginBridge.invoke("ui.revealView", { viewId })`), or a renderer
+slot, with no gesture required. A trusted user gesture — a real input event
+handled in the current task, forwarded by the panel preload, the panel invoke
+relay, or a renderer slot call — raises the main window through the same
+lifecycle path `session/open` uses before the reveal is delivered. A timer,
+background refresh, synthetic event, or plugin-process call without a
+validated gesture token still navigates to the page, but stays focus-neutral
+and never steals focus. A global sidebar page needs no active session; the
+shell opens it through the same route as its sidebar entry (history, focus and
+stale-view guard), and a project- or session-scoped page follows the current
+project or conversation, never one the plugin names.
 
 `pi.ui.openPanel()` opens a separate window, `pi.browser.reveal()` activates the
 Browser, and `pi.fs.openDefault` / `pi.fs.reveal` hand a file to the operating
@@ -2039,11 +2040,11 @@ route:
 - the work panel is hidden while a plugin page is open; it reappears unchanged
   on return.
 
-A sidebar view cannot set `acceptsTranscriptSelection` and takes no `location`
-(`piViewOpen` with one rejects with `INVALID_ARGUMENT`). It is not a background
-`pi.ui.revealView` target: it opens from its sidebar entry, or from a
-`ui.revealView` call made by the plugin's own panel or view during a real user
-gesture (§ui).
+A sidebar view cannot set `acceptsTranscriptSelection`. It takes `location`
+like a work panel view (`piViewOpen` with a `location` above 8 KiB rejects with
+`INVALID_ARGUMENT`). It opens from its sidebar entry or from `ui.revealView`
+made by the plugin process or its own panel or view (§ui); only a trusted user
+gesture raises the main window.
 
 `views[].scope` chooses how many pages a view has. It is independent of
 placement:
