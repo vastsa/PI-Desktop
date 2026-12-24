@@ -4691,6 +4691,11 @@ and promoted input, the durable echo and the next outbound request separately.
   Use the latest-message control to resume the live transcript. Scroll within
   the active conversation, reopen search, and select its own result; locate the
   target inside the same pane. Edit, retry, branch, and delete an old message. Reopen search and check the retained query.
+  Delay a selection, close and reopen the dialog, then complete the old
+  selection. Repeat while changing the query. Verify the current dialog
+  stays open and no stale match is revealed. With search closed, replace
+  the session list and verify no search rows or groups are built. Reopen
+  and use arrow keys and Enter to load another page and select a snippet.
   Repeat with CJK and symbols. Verify that a contiguous Chinese phrase matches,
   while inserting a space between its words only matches text with that space.
   Change queries rapidly while delayed first-page

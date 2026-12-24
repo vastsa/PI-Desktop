@@ -2039,6 +2039,10 @@ storage but compose into one assistant turn until the next user message.
 
 ### 7.5a Global session content search
 
+- Closing search retains the query in memory and stops list derivation,
+  command lookup and result loading. Reopening refreshes the results and
+  starts at the first option. A late selection from a closed dialog or
+  superseded query cannot navigate to a match or close the new dialog.
 - The existing global search input matches session titles, project metadata,
   and indexed user/assistant message text across all host-visible sessions.
 - Group matches by session, show the complete matching-message count, and
