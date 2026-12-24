@@ -77,6 +77,11 @@
   typography axes marker.
 - Regenerating, retrying or editing a message in a long conversation no longer
   freezes other conversations and settings while the kept history is rewritten.
+- When the shared AI runtime runs out of memory, every interrupted conversation
+  now says that the shared runtime ran out of memory and the turn was
+  interrupted, that the runtime restarts automatically, and to check what
+  already ran before retrying, instead of blaming each conversation's own
+  length (#3131).
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the

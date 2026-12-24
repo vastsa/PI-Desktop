@@ -3598,7 +3598,7 @@ sklm: {
     "AGENT_BUSY": "Ce chat fonctionne déjà. Attendez qu'il se termine ou arrêtez-le d'abord.",
     "TURN_ABORTED": "Arrêté.",
     "AGENT_SIDECAR_CRASHED": "Le moteur d'IA a planté pendant le traitement. Ce tour a été arrêté ; réessayez.",
-    "AGENT_SIDECAR_OOM": "Cette conversation a dépassé la mémoire du moteur d'IA. Démarrez une nouvelle conversation ou réduisez ce que l'agent traite, puis réessayez.",
+    "AGENT_SIDECAR_OOM": "La mémoire du moteur d'IA partagé est épuisée, ce tour a donc été interrompu ; d'autres conversations peuvent aussi être touchées. Le moteur redémarre automatiquement. Vérifiez ce qui a déjà été exécuté avant de réessayer.",
     "workspaceActivationFailed": "Impossible d'activer l'espace de travail du projet",
     "sessionNotFound": "Session introuvable",
     "noActiveSession": "Aucune session active",
