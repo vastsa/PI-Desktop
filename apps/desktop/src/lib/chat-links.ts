@@ -18,6 +18,7 @@
  */
 
 import { formatSessionLink, parseSessionLinkToken } from "@pi-desktop/shared";
+import type { Data, Processor } from "unified";
 import {
   CHAT_LINK_SCAN_LIMITS,
   createChatLinkScanBudget,
@@ -487,6 +488,9 @@ const SKIP_MDAST = new Set([
   "html",
 ]);
 
+type MarkdownExtension = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>;
+type MarkdownHandler = NonNullable<MarkdownExtension["exit"]>[string];
+
 function normalizeMarkdownLinkDestination(node: MdastNode, source?: string): void {
   if ((node.type === "link" || node.type === "definition") && typeof node.url === "string") {
     const restored = restoreWindowsMarkdownDestination(node, source) ?? node.url;
@@ -622,7 +626,41 @@ export function remarkChatFileLinks(
   root?: string | null,
   baseDir?: string | null,
 ) {
-  return function remarkChatFileLinksPlugin() {
+  return function remarkChatFileLinksPlugin(this: Processor) {
+    const extensions = this.data("fromMarkdownExtensions") ?? [];
+    let windowsPath = false;
+    const enterDestination: MarkdownHandler = function (token) {
+      windowsPath = this.stack[this.stack.length - 1].type !== "image" &&
+        /^(?:[A-Za-z]:\\(?!\\)|\\\\[^\\])/.test(this.sliceSerialize(token));
+      this.buffer();
+    };
+    const exitDestination: MarkdownHandler = function () {
+      const url = this.resume();
+      const node = this.stack[this.stack.length - 1];
+      if (node.type === "link" || node.type === "definition" || node.type === "image") node.url = url;
+      windowsPath = false;
+    };
+    extensions.push({
+      enter: {
+        resourceDestinationString: enterDestination,
+        definitionDestinationString: enterDestination,
+      },
+      exit: {
+        resourceDestinationString: exitDestination,
+        definitionDestinationString: exitDestination,
+        characterEscapeValue(token) {
+          const node = this.stack[this.stack.length - 1];
+          // Preserve path separators before punctuation while CommonMark parses the destination.
+          if (
+            windowsPath &&
+            node.type === "text" &&
+            (this.sliceSerialize(token) !== "\\" || node.value === "")
+          ) node.value += "\\";
+          this.config.exit.data.call(this, token);
+        },
+      },
+    });
+    this.data("fromMarkdownExtensions", extensions);
     return (tree: MdastNode, file?: MarkdownFileLike) => {
       linkifyMdastTree(tree, root, baseDir, markdownSourceOf(file));
     };

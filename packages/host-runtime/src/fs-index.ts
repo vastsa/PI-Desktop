@@ -228,6 +228,18 @@ export async function getWorkspaceFileIndex(root: string): Promise<FsIndexResult
   return (await slotFor(root)).index;
 }
 
+/** Search and chat references need the listing beyond the composer's snapshot. */
+export async function getWorkspaceFileListing(root: string): Promise<Listing> {
+  const slot = await slotFor(root);
+  return slot.walked && !slot.listing.complete
+    ? (slot.deeper ??= walkListing(
+        root,
+        FS_SEARCH_MAX_ENTRIES,
+        Date.now() + SEARCH_WALK_TIMEOUT_MS,
+      ))
+    : slot.listing;
+}
+
 /**
  * The best `limit` entries for an "@" query over the whole listing, ranked
  * like the renderer ranks the snapshot. A truncated snapshot keeps the
@@ -241,15 +253,7 @@ export async function searchWorkspaceFiles(
 ): Promise<FsIndexResult> {
   const needle = query.trim().slice(0, FS_SEARCH_MAX_QUERY);
   if (!needle) return { entries: [], truncated: false };
-  const slot = await slotFor(root);
-  const listing =
-    slot.walked && !slot.listing.complete
-      ? await (slot.deeper ??= walkListing(
-          root,
-          FS_SEARCH_MAX_ENTRIES,
-          Date.now() + SEARCH_WALK_TIMEOUT_MS,
-        ))
-      : slot.listing;
+  const listing = await getWorkspaceFileListing(root);
   const best = selectBestMatches(matchEntries(listing.entries, needle), limit, (hit) => ({
     score: hit.score,
     text: hit.entry.path,
