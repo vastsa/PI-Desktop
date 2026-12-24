@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>已选方向 · PTC 工具脚本 · 调用时间轴（无输出）</title>
+<style>
+:root{color-scheme:dark;--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"PingFang SC","Microsoft YaHei UI",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--bg:#181818;--bg-under:#000;--bg-2:#212121;--bg-3:#282828;--bg-inset:#0d0d0d;--text:#fff;--text-2:rgba(255,255,255,.70);--text-3:rgba(255,255,255,.52);--text-4:rgba(255,255,255,.38);--border:rgba(255,255,255,.08);--border-soft:rgba(255,255,255,.05);--border-strong:rgba(255,255,255,.14);--tile:rgba(255,255,255,.035);--tile-hover:rgba(255,255,255,.06);--tile-deep:rgba(255,255,255,.08);--success:#40c977;--warning:#ff8549;--error:#ff6764;--tk-kw:#c678dd;--tk-fn:#61afef;--tk-str:#98c379;--tk-num:#d19a66;--tk-punct:#abb2bf;--tk-path:#e5c07b;--r4:4px;--r6:6px;--r8:8px;--r10:10px;--r12:12px;--r14:14px;--t11:11px;--t115:11.5px;--t12:12px;--t125:12.5px;--t14:14px;--shadow-dialog:0 16px 48px rgba(0,0,0,.55)}
+:root[data-theme="light"]{color-scheme:light;--bg:#fff;--bg-under:#f9f9f9;--bg-2:#fff;--bg-3:#f3f3f3;--bg-inset:#f3f3f3;--text:#1a1c1f;--text-2:rgba(26,28,31,.74);--text-3:#5d5d5d;--text-4:#afafaf;--border:rgba(26,28,31,.08);--border-soft:rgba(26,28,31,.05);--border-strong:rgba(26,28,31,.12);--tile:rgba(26,28,31,.035);--tile-hover:rgba(26,28,31,.06);--tile-deep:rgba(26,28,31,.08);--success:#00a240;--warning:#e25507;--error:#e02e2a;--tk-kw:#a626a4;--tk-fn:#4078f2;--tk-str:#50a14f;--tk-num:#986801;--tk-punct:#383a42;--tk-path:#c18401;--shadow-dialog:0 16px 48px rgba(0,0,0,.12)}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--text);font-size:var(--t14);line-height:1.55;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:1.5px solid var(--accent,#fff);outline-offset:1px}
+h1,h2,h3,p{margin:0}
+.demo-bar{display:flex;align-items:center;gap:12px;height:46px;padding:0 16px;border-bottom:1px solid var(--border);background:var(--bg-2);flex:0 0 auto}
+.demo-bar .tag{flex:0 0 auto;font:500 var(--t11)/1 var(--font-mono);color:var(--text-3);border:1px solid var(--border);border-radius:var(--r6);padding:4px 7px}
+.demo-bar h1{font-size:var(--t125);font-weight:600;white-space:nowrap}
+.demo-bar .idea{flex:1;min-width:0;color:var(--text-3);font-size:var(--t115);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r8);color:var(--text-3)}
+.icon-btn:hover{background:var(--tile-hover);color:var(--text)}
+.app{display:flex;height:calc(100% - 46px);min-height:520px;background:var(--bg)}
+.side{flex:0 0 200px;min-width:0;display:flex;flex-direction:column;background:var(--bg-under);border-right:1px solid var(--border-soft);padding:10px 8px}
+.side-brand{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-size:var(--t12);font-weight:600;color:var(--text-2)}
+.side-logo{width:16px;height:16px;border-radius:5px;background:linear-gradient(140deg,var(--text-2),var(--text-4))}
+.side-label{padding:8px 6px 4px;font-size:var(--t11);color:var(--text-4);letter-spacing:.04em}
+.side-item{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:var(--r8);color:var(--text-3);font-size:var(--t12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-item:hover{background:var(--tile-hover);color:var(--text-2)}
+.side-item.is-active{background:var(--tile-deep);color:var(--text)}
+.side-spacer{flex:1}
+.side-foot{padding:8px 6px 0;border-top:1px solid var(--border-soft);color:var(--text-4);font-size:var(--t11)}
+.main{flex:1;min-width:0;display:flex}
+.chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.chat-head{display:flex;align-items:baseline;gap:10px;height:44px;padding:0 20px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.chat-head b{font-size:var(--t125);font-weight:600}
+.chat-head span{font-size:var(--t115);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.band{flex:1;min-height:0;overflow:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:14px}
+.band-in{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.u-turn{display:flex;justify-content:flex-end}
+.u-msg{max-width:80%;background:var(--tile-deep);border-radius:var(--r14) var(--r14) var(--r4) var(--r14);padding:9px 13px;font-size:var(--t14);color:var(--text)}
+.a-turn{display:flex;flex-direction:column;gap:8px}
+.a-text{color:var(--text-2);font-size:var(--t14)}
+.composer{flex:0 0 auto;padding:8px 20px 14px}
+.composer-in{width:100%;max-width:760px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;height:44px;padding:0 8px 0 14px;background:var(--bg-2);border-radius:var(--r14);color:var(--text-4);font-size:var(--t14);box-shadow:0 3px 7.5px rgba(0,0,0,.04),0 0 20px rgba(0,0,0,.05)}
+.send{width:28px;height:28px;border-radius:var(--r8);display:flex;align-items:center;justify-content:center;background:var(--tile-deep);color:var(--text-3)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,8px);opacity:0;pointer-events:none;padding:8px 12px;border-radius:var(--r10);background:var(--bg-3);border:1px solid var(--border);box-shadow:var(--shadow-dialog);color:var(--text);font-size:var(--t12);transition:opacity .16s,transform .16s}
+.toast.is-on{opacity:1;transform:translate(-50%,0)}
+@media (max-width:620px){.side{display:none}}
+/* shared PTC pieces */
+.iconbtn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:var(--r6);color:var(--text-4)}
+.iconbtn:hover{background:var(--tile-deep);color:var(--text)}
+.iconbtn.copied{color:var(--success)}
+.code{margin:0;font-family:var(--font-mono);font-size:var(--t115);line-height:1.7;color:var(--text-2);overflow:auto;max-height:240px;white-space:normal;tab-size:2}
+.code .k{color:var(--tk-kw)}.code .f{color:var(--tk-fn)}.code .s{color:var(--tk-str)}.code .n{color:var(--tk-num)}.code .p{color:var(--tk-punct)}.code .t{color:var(--tk-path)}.code .c{color:var(--text-4);font-style:italic}
+.cl{display:flex}
+.ln{flex:none;width:30px;padding-right:10px;text-align:right;color:var(--text-4);user-select:none}
+.lc{flex:1;min-width:0;white-space:pre}
+.call{display:flex;align-items:center;gap:6px;min-height:25px;padding:0 2px;font-size:var(--t12);color:var(--text-2)}
+.ci{flex:none;display:inline-flex;width:14px;height:14px;align-items:center;justify-content:center;color:var(--text-3)}
+.cn{flex:none;font-weight:500;white-space:nowrap}
+.ca{flex:1 1 auto;min-width:0;font-family:var(--font-mono);font-size:var(--t115);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm{flex:none;font-family:var(--font-mono);font-size:var(--t11);color:var(--text-4);white-space:nowrap}
+.cs{flex:none;width:14px;text-align:center;font-size:var(--t11);color:var(--success)}
+.call.is-error .cs{color:var(--error)}
+.call.is-pending{opacity:.45}
+.call.is-pending .cs{color:var(--text-4)}
+.spin{display:inline-block;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--border-strong);border-top-color:var(--text-2);animation:sp .8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.pill{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:var(--r6);background:var(--tile);font-family:var(--font-mono);font-size:var(--t11);color:var(--text-3);white-space:nowrap}
+.pill.ok{color:var(--success)}
+.pill.warn{color:var(--warning)}
+.pill.err{color:var(--error)}
+.cv{flex:none;display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;color:var(--text-4);transition:transform .12s}
+[data-row].open .cv{transform:rotate(90deg)}
+.outbox{margin:0;padding:8px 10px;font-family:var(--font-mono);font-size:var(--t115);line-height:1.7;color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg-inset)}
+
+/* ── 03 调用时间轴 · 脚本展开为执行序列 ─────────────────────── */
+.script{width:100%;min-width:0;margin:1px 0}
+.shead{display:flex;align-items:center;gap:7px;min-height:26px;padding:2px 6px;margin:0 -6px;border-radius:var(--r8);color:var(--text-2);font-size:var(--t125);cursor:pointer}
+.shead:hover{background:var(--tile-hover);color:var(--text)}
+.sico{flex:none;display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;color:var(--text-3)}
+.sname{flex:none;font-weight:500;white-space:nowrap}
+.sphrase{flex:0 1 auto;min-width:0;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spacer{flex:1}
+.sstatus{flex:none;display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:var(--t11);color:var(--text-3);white-space:nowrap}
+.sstatus .dot{width:6px;height:6px;border-radius:50%;background:var(--success);flex:none}
+.scount{flex:none;font-family:var(--font-mono);font-size:var(--t11);color:var(--text-3);white-space:nowrap}
+.sbody{margin:5px 0 8px 23px;display:flex;flex-direction:column;gap:6px}
+.src-chip{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:var(--r6);background:var(--tile);color:var(--text-3);font-family:var(--font-mono);font-size:var(--t11);cursor:pointer}
+.src-chip:hover{background:var(--tile-hover);color:var(--text-2)}
+.src-chip .cnt{color:var(--text-4)}
+.src-chip .chev{display:inline-flex;transition:transform .12s}
+.src-chip.open .chev{transform:rotate(90deg)}
+.srccode{border:1px solid var(--border-soft);border-radius:var(--r10);background:var(--bg-inset);overflow:hidden}
+.srccode .code{padding:8px 8px 9px 4px;max-height:210px}
+.rail{position:relative;padding-left:18px;margin:2px 0 2px 3px}
+.rail::before{content:"";position:absolute;left:3px;top:12px;bottom:12px;width:1px;background:var(--border)}
+.rnode{position:relative;display:flex;align-items:center;gap:6px;min-height:25px;font-size:var(--t12);color:var(--text-2)}
+.rnode::before{content:"";position:absolute;left:-18px;top:9px;width:7px;height:7px;border-radius:50%;background:var(--border-strong);box-shadow:0 0 0 3px var(--bg)}
+.rnode.is-ok::before{background:var(--success)}
+.rnode.is-error::before{background:var(--error)}
+.rnode .ci{flex:none;display:inline-flex;width:14px;height:14px;align-items:center;justify-content:center;color:var(--text-3)}
+.rname{flex:none;font-weight:500;white-space:nowrap}
+.rarg{flex:1 1 auto;min-width:0;font-family:var(--font-mono);font-size:var(--t115);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rmeta{flex:none;font-family:var(--font-mono);font-size:var(--t11);color:var(--text-4);white-space:nowrap}
+.rmeta.ok{color:var(--success)}
+.rdur{flex:none;width:36px;text-align:right;font-family:var(--font-mono);font-size:var(--t11);color:var(--text-4);white-space:nowrap}
+.rout{display:flex;align-items:center;gap:6px;margin:2px 0 0 3px;padding:5px 8px 5px 10px;border:1px solid var(--border-soft);border-radius:var(--r8);background:var(--tile);font-size:var(--t11);color:var(--text-3)}
+.rout .lbl{flex:none;color:var(--text-4)}
+.rout code{flex:1;min-width:0;font-family:var(--font-mono);font-size:var(--t115);color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</head>
+<body>
+<header class="demo-bar">
+  <span class="tag">方案 03 · 已选</span>
+  <h1>工具脚本 · 调用时间轴（无输出）</h1>
+  <p class="idea">已选方向（无输出）：把脚本展开成一条执行序列：每个嵌套调用是一个带状态圆点的节点，行内给 工具名 + 目标参数 + 结果 + 耗时；源码收成一个「脚本源码 14 行」按钮；脚本返回值不展示。</p>
+  <button class="icon-btn" id="theme" title="切换深浅主题">◐</button>
+</header>
+<div class="app">
+<aside class="side">
+  <div class="side-brand"><span class="side-logo"></span>PI-Desktop</div>
+  <div class="side-label">会话</div>
+  <button class="side-item is-active">统一工具行状态字段</button>
+  <button class="side-item">重构工作面板标签页</button>
+  <button class="side-item">修复 Windows 路径提示</button>
+  <div class="side-spacer"></div>
+  <div class="side-foot">本地工作区 · F:/PI-Desktop</div>
+</aside>
+<div class="main">
+  <div class="chat">
+    <div class="chat-head"><b>会话</b><span>本地工作区 · PTC 工具脚本</span></div>
+    <div class="band"><div class="band-in">
+      <div class="u-turn"><div class="u-msg">用一段 PTC 工具脚本把工具行的状态字段统一一下，改完跑一次类型检查。</div></div>
+      <div class="a-turn">
+        <p class="a-text">我写一段脚本：先搜引用，再读和改两个文件，最后跑类型检查。</p>
+        <div class="script open" data-row>
+          <div class="shead" role="button" tabindex="0" data-toggle aria-expanded="true" aria-controls="b3">
+            <span class="sico"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5"/><path d="M10.5 4.5 14 8l-3.5 3.5"/><path d="M9 3l-2 10"/></svg></span>
+            <span class="sname">工具脚本</span>
+            <span class="sphrase">搜索、读取文件并编辑文件等</span>
+            <span class="sstatus"><span class="dot"></span>运行完成</span>
+            <span class="spacer"></span>
+            <span class="scount">6 个工具 · 6.8s</span>
+            <span class="cv" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+          </div>
+          <div class="sbody" data-body id="b3">
+            <button class="src-chip" type="button" data-code-toggle="c3" aria-expanded="false"><span class="ci"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5"/><path d="M10.5 4.5 14 8l-3.5 3.5"/><path d="M9 3l-2 10"/></svg></span>脚本源码 <span class="cnt">14 行</span><span class="chev"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span></button>
+            <div class="srccode" id="c3" hidden><pre class="code"><span class="cl"><span class="lc"><span class="k">const</span> hits <span class="p">=</span> <span class="k">await</span> <span class="t">tools</span><span class="p">.</span><span class="f">Grep</span><span class="p">({</span> pattern<span class="p">:</span> <span class="s">"tool-row-state"</span><span class="p">,</span> path<span class="p">:</span> <span class="s">"apps/desktop/src"</span> <span class="p">});</span></span></span>
+<span class="cl"><span class="lc"><span class="k">const</span> files <span class="p">=</span> <span class="p">[...</span>new <span class="f">Set</span><span class="p">(</span>hits<span class="p">.</span><span class="f">map</span><span class="p">((</span>hit<span class="p">)</span> <span class="p">=&gt;</span> hit<span class="p">.</span>path<span class="p">))];</span></span></span>
+<span class="cl"><span class="lc"> </span></span>
+<span class="cl"><span class="lc"><span class="k">for</span> <span class="p">(</span><span class="k">const</span> path <span class="k">of</span> files<span class="p">)</span> <span class="p">{</span></span></span>
+<span class="cl"><span class="lc">  <span class="k">const</span> text <span class="p">=</span> <span class="k">await</span> <span class="t">tools</span><span class="p">.</span><span class="f">Read</span><span class="p">({</span> path <span class="p">});</span></span></span>
+<span class="cl"><span class="lc">  <span class="k">if</span> <span class="p">(!</span>text<span class="p">.</span><span class="f">includes</span><span class="p">(</span><span class="s">"statusTone"</span><span class="p">))</span> <span class="k">continue</span><span class="p">;</span></span></span>
+<span class="cl"><span class="lc">  <span class="k">await</span> <span class="t">tools</span><span class="p">.</span><span class="f">Edit</span><span class="p">({</span> path<span class="p">,</span> oldText<span class="p">,</span> newText <span class="p">});</span></span></span>
+<span class="cl"><span class="lc"><span class="p">}</span></span></span>
+<span class="cl"><span class="lc"> </span></span>
+<span class="cl"><span class="lc"><span class="k">const</span> run <span class="p">=</span> <span class="k">await</span> <span class="t">tools</span><span class="p">.</span><span class="f">Bash</span><span class="p">({</span></span></span>
+<span class="cl"><span class="lc">  command<span class="p">:</span> <span class="s">"pnpm --filter @pi-desktop/desktop typecheck"</span><span class="p">,</span></span></span>
+<span class="cl"><span class="lc">  description<span class="p">:</span> <span class="s">"typecheck"</span><span class="p">,</span></span></span>
+<span class="cl"><span class="lc"><span class="p">});</span></span></span>
+<span class="cl"><span class="lc"><span class="k">return</span> <span class="p">{</span> files<span class="p">:</span> files<span class="p">.</span>length<span class="p">,</span> exit<span class="p">:</span> run<span class="p">.</span>exitCode <span class="p">};</span></span></span></pre></div>
+            <div class="rail">
+              <div class="rnode is-ok"><span class="ci"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="3.6"/><path d="M9.7 9.7 13 13"/></svg></span><span class="rname">Grep</span><code class="rarg" title="tool-row-state">tool-row-state</code><span class="rmeta">3 处匹配</span><span class="rdur">0.4s</span></div>
+              <div class="rnode is-ok"><span class="ci"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg></span><span class="rname">Read</span><code class="rarg" title="ToolRow.tsx">ToolRow.tsx</code><span class="rmeta">416 行</span><span class="rdur">0.2s</span></div>
+              <div class="rnode is-ok"><span class="ci"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg></span><span class="rname">Read</span><code class="rarg" title="shared.tsx">shared.tsx</code><span class="rmeta">118 行</span><span class="rdur">0.1s</span></div>
+              <div class="rnode is-ok"><span class="ci"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="rname">Edit</span><code class="rarg" title="ToolRow.tsx">ToolRow.tsx</code><span class="rmeta">+2 −2</span><span class="rdur">0.3s</span></div>
+              <div class="rnode is-ok"><span class="ci"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="rname">Edit</span><code class="rarg" title="shared.tsx">shared.tsx</code><span class="rmeta">+1 −1</span><span class="rdur">0.2s</span></div>
+              <div class="rnode is-ok"><span class="ci"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3-3 3"/><path d="M8 11h4.5"/></svg></span><span class="rname">Bash</span><code class="rarg" title="pnpm --filter @pi-desktop/desktop typecheck">pnpm --filter @pi-desktop/desktop typecheck</code><span class="rmeta ok">退出码 0</span><span class="rdur">6.1s</span></div>
+            </div>
+          </div>
+        </div>        <p class="a-text">改完 2 个文件，类型检查通过。</p>
+      </div>
+    </div></div>
+    <div class="composer"><div class="composer-in"><span>给 PI-Desktop 发消息…</span><span class="send">↑</span></div></div>
+  </div>
+
+</div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+  var toast=document.getElementById('toast'),timer;
+  function say(m){toast.textContent=m;toast.classList.add('is-on');clearTimeout(timer);timer=setTimeout(function(){toast.classList.remove('is-on')},1800)}
+  window.__say=say;
+  document.getElementById('theme').addEventListener('click',function(){var r=document.documentElement;r.setAttribute('data-theme',r.getAttribute('data-theme')==='light'?'dark':'light')});
+  function toggleRow(host,tg){var b=host.querySelector('[data-body]');var open=host.classList.toggle('open');if(b)b.hidden=!open;if(tg)tg.setAttribute('aria-expanded',String(open))}
+  document.addEventListener('click',function(e){
+    var cp=e.target.closest('[data-copy]');
+    if(cp){e.stopPropagation();cp.classList.add('copied');say('已复制');setTimeout(function(){cp.classList.remove('copied')},900);return}
+    var tg=e.target.closest('[data-toggle]');
+    if(tg){toggleRow(tg.closest('[data-row]'),tg)}
+  });
+  document.addEventListener('keydown',function(e){
+    if(e.key!=='Enter'&&e.key!==' ')return;
+    var tg=e.target.closest('[data-toggle]');
+    if(tg){e.preventDefault();toggleRow(tg.closest('[data-row]'),tg)}
+  });
+  document.addEventListener('click',function(e){
+    var t=e.target.closest('[data-code-toggle]');
+    if(t){var id=t.getAttribute('data-code-toggle');var el=document.getElementById(id);if(el){var open=el.hidden;el.hidden=!open;t.classList.toggle('open',open);t.setAttribute('aria-expanded',String(open))}}
+  });
+})();
+</script>
+</body>
+</html>
