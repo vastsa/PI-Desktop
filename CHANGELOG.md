@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reading busy background logs no longer holds up session operations. Output
+  updates reuse existing conversation history and keep the final task result
+  visible if a late progress event arrives (#3155).
+
 - Settings → About now previews all eleven 0.25.2 highlights in one stack.
   Previewing the cards during beta does not dismiss the stable release notes.
 
