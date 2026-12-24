@@ -376,6 +376,43 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone:** M6+.
 - **Status:** Offline runtime/adapter regression coverage added.
 
+## E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level
+
+- **Preconditions:** Google Generative AI or Google Vertex Gemini models using
+  the bundled `models.dev` snapshot or generic custom bindings behind a stubbed
+  transport, with no live credentials or external API calls.
+- **Steps:** Exercise `googleWireCompat` (including rolling
+  `gemini-(pro|flash|flash-lite)-latest` aliases), `googleThinkingLevelMap`
+  (effort-ladder, hybrid, explicit override, `budget_tokens`, `compat`,
+  `reasoning: false`, malformed `effort.values`, narrow/unmapped extended
+  `supportedThinkingLevels`, and two-digit major versions), `completeOneShot`
+  and disabled-thinking `streamSimple` on catalog `gemini-3.1-pro-preview`,
+  custom `gemini-3-pro-preview` / `gemini-3.1-pro-preview` /
+  `gemini-4-pro-preview` / `gemini-pro-latest`, `gemini-3-flash-preview`,
+  `gemini-2.5-pro`, and `gemini-2.5-flash`, and call `createPluginCompletion`
+  with omitted `thinkingLevel` (the `pi.official-enhancements` default) on
+  catalog `gemini-3.1-pro-preview`, `gemini-3-pro-preview`,
+  `gemini-3-pro-custom`, and `gemini-3-flash-preview`.
+- **Expected:** On Google wire APIs, omitted base levels (`off`, `minimal`,
+  `low`, `medium`, `high`) on effort-ladder models are pinned to `null` in
+  `thinkingLevelMap` when another usable level exists, while `budget_tokens`
+  models keep their existing map. Catalog and custom Gemini 3+ Pro models send
+  `thinkingConfig.thinkingLevel: "LOW"` and never `"MINIMAL"` or
+  `thinkingBudget: 0` (even with legacy bindings or a `["minimal"]`-only custom
+  binding, while respecting explicit map entries and never emptying supported
+  levels). `gemini-3-flash-preview` continues sending `"MINIMAL"`, and
+  `gemini-2.5-pro` / `gemini-2.5-flash` keep `thinkingBudget`. Non-Google wire
+  APIs and `models.dev` entries are untouched.
+- **Coverage:** `packages/agent-runtime/src/google-compat.test.ts` and
+  `apps/desktop/test/plugin-complete.test.mjs` (which stubs
+  `resolveAgentRuntimeLaunch` rather than loading `pi.official-enhancements`).
+  Live Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
 ## E2E-PROVIDER-anthropic-thinking-synthetic-completion
 
 - **Preconditions:** An `anthropic_messages` provider with thinking enabled,
