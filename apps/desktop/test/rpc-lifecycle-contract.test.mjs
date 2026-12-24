@@ -19,6 +19,7 @@ const mainSource = await readMainSource();
 const plansSource = await readMainModule("runtime/plans.ts");
 const shutdownModuleSource = await readMainModule("bootstrap/shutdown.ts");
 const mainIndexSource = await readMainModule("index.ts");
+const rendererSendSource = await readMainModule("renderer-send.ts");
 const runtimeSource = await readFile(
   new URL("../../../packages/agent-runtime/src/runtime.ts", import.meta.url),
   "utf8",
@@ -295,13 +296,24 @@ test("renderer notification drops silently when the render frame is disposed", (
     sendStart,
   );
   const sendSource = mainIndexSource.slice(sendStart, sendEnd);
-  assert.ok(sendSource.includes("window.webContents.send(channel, payload)"));
-  assert.ok(sendSource.includes("try {"));
-  assert.ok(sendSource.includes("} catch {"));
+  assert.ok(
+    sendSource.includes(
+      "sendToLiveRenderer(mainState.mainWindow, channel, payload)",
+    ),
+  );
+  assert.ok(rendererSendSource.includes("contents.isCrashed?.()"));
+  assert.ok(rendererSendSource.includes("contents.mainFrame"));
+  assert.ok(rendererSendSource.includes("mainFrame.isDestroyed?.()"));
+  assert.ok(rendererSendSource.includes("contents.send(channel, payload)"));
+  assert.ok(rendererSendSource.includes("try {"));
+  assert.ok(rendererSendSource.includes("} catch {"));
   // A disposed frame during teardown is routine; logging it as an error would
   // spam the same line on every sidecar crash while the window is closed.
   assert.ok(
-    !sendSource.includes("console.error") && !sendSource.includes("console.warn"),
+    !sendSource.includes("console.error") &&
+      !sendSource.includes("console.warn") &&
+      !rendererSendSource.includes("console.error") &&
+      !rendererSendSource.includes("console.warn"),
     "disposed-frame sends are dropped silently",
   );
 });
