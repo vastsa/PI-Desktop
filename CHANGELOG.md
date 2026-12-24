@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Settings → About now previews all eleven 0.25.2 highlights in one stack.
+  Previewing the cards during beta does not dismiss the stable release notes.
+
 - Scrolling up with the mouse wheel no longer snaps back to the latest message
   when the window is briefly busy, in conversations and in subagent panels
   (#3132).

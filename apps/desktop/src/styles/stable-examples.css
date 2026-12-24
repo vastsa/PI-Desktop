@@ -1,0 +1,59 @@
+.update-card-stage:has(.stable-workflow) { padding: 0 24px; }
+
+.stable-example {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  pointer-events: none;
+}
+
+.stable-example > .composer-shell {
+  position: absolute;
+  bottom: 12px;
+  width: 100%;
+  overflow: visible;
+  transform-origin: bottom left;
+}
+
+.stable-example .composer-input { min-height: 70px; }
+.stable-example .composer-toolbar { position: static; }
+.stable-example .composer-left { overflow: visible; }
+.stable-example .composer-right { font-size: var(--text-xs); }
+.stable-example .composer-plus-menu,
+.stable-example .composer-mode-menu {
+  position: absolute;
+  inset: auto auto 42px 4px;
+  transform-origin: bottom left;
+  pointer-events: none;
+}
+.stable-example .composer-mode-menu { left: 36px; }
+.stable-example .composer-plus-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.stable-example .composer-plus-item.kb-active { background: var(--ds-bg-chip); border-radius: var(--radius-md); }
+.stable-example[data-topic="experts"] .composer-shell { transition: transform var(--motion-duration-normal) var(--motion-ease-out); }
+.stable-example[data-topic="experts"][data-step="1"] .composer-shell { transform: translateX(14px) scale(1.08); }
+.stable-example[data-topic="experts"][data-step="2"] .composer-plus-menu { transform: scale(0.82); }
+.stable-example .composer-expert-chip,
+.stable-plan,
+.stable-expert-info strong { display: inline-flex; align-items: center; gap: 5px; }
+.stable-plan { margin-right: 6px; padding: 2px 6px; background: var(--ds-bg-chip); border-radius: var(--radius-md); }
+.stable-expert-info {
+  position: absolute;
+  right: 12px;
+  bottom: 42px;
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: var(--ds-shadow-dialog);
+}
+.stable-speed { margin-bottom: 8px; color: var(--ds-text-secondary); }
+@media (prefers-reduced-motion: reduce) {
+  .stable-example[data-topic="experts"] .composer-shell { transition: none; }
+}

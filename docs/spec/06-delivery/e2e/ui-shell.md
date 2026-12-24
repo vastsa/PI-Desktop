@@ -1544,6 +1544,12 @@ Status: Automated (unit / component / Electron E2E):
 - The chat home shows no first-run checklist.
 
 ## US-UI-24b Release update cards and modal cooperation
+
+On 0.25.2 beta, open Settings → About and check that 0.25.2 is upcoming.
+Open its single 11-card stack, step back and forward, close at 11/11 and
+reopen at 1/11. Verify no stable seen id was saved. Repeat in English and
+Simplified Chinese with reduced motion. On stable, expect no upcoming badge
+and one automatic display even if the beta preview was opened.
 - With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
   English and Simplified Chinese. Check the usage total (6,420), 14 days,
   Codex style, joined status and example Chrome profile. Examples are inert:

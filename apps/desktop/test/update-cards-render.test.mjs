@@ -73,6 +73,9 @@ test("every card renders its preview without throwing", async () => {
       const html = render({ index });
       assert.ok(html.includes(`>${index + 1}/${total}<`), `card ${index} shows its position`);
       assert.match(html, /update-card-stage/, "the preview stage is there");
+      const stage = html.slice(html.indexOf("update-card-stage"), html.indexOf("update-card-copy"));
+      assert.ok(stage.includes(`data-topic="${resolved.copy.cards[index].id}"`));
+      assert.match(stage, /inert=""/);
       assert.match(html, /update-card-tag/, "the category chip is there");
       assert.doesNotMatch(html, />undefined</, `card ${index} renders no placeholder text`);
       assert.doesNotMatch(html, /NaN/, `card ${index} renders no broken number`);
