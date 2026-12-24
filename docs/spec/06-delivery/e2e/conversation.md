@@ -4906,6 +4906,22 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   intrinsic size. `disclosure-anchor.test.mjs` covers the pure anchor and input
   math, and `transcript-disclosure-reading.test.mjs` covers the wiring. Keyboard,
   wheel and animated-activity-group paths remain additional validation.
+
+## E2E-CHAT-delayed-upward-wheel
+
+- **Preconditions:** A conversation, or a subagent panel, longer than one
+  viewport and following its newest row.
+- **Steps:** Stall the main thread for longer than 200 ms while one upward wheel
+  notch is in flight. Then let the content grow, use the jump-to-latest control,
+  and let a layout change move the bottom without any input.
+- **Expected:** The wheel's movement is kept and the jump control appears; growth
+  does not pull the reader back. Jumping to latest follows again, and a layout
+  change without input never pauses follow.
+- **Specs linked:** `04-ux/09-interaction-patterns.md`, issue #3132
+- **Status:** Automated. `pnpm test:e2e:transcript-delayed-wheel` drives the real
+  hooks with trusted Chromium wheel input; `upward-wheel-intent.test.mjs` covers
+  direction, modifiers, expiry and cancellation.
+
 ## E2E-CHAT-turn-process-and-thinking-display
 
 - **Preconditions:** A turn with progress paragraph A, multiple searches plus

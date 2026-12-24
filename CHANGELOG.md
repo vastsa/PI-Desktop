@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scrolling up with the mouse wheel no longer snaps back to the latest message
+  when the window is briefly busy, in conversations and in subagent panels
+  (#3132).
 - Long tasks no longer stop after eight automatic follow-ups. Subagent reports
   distinguish partial work from failure diagnostics. After three identical
   failures on one delegation chain, Desktop asks before retrying it (#3074).
