@@ -10,6 +10,7 @@ use super::tests::{
 };
 use super::*;
 use crate::db::Database;
+use crate::session_goals::{self, GoalBudget, GoalStatus};
 
 const ARTIFACT: &str = "# Objective\nship it\n# Acceptance criteria\nworks\n# Evidence\ntests\n";
 
@@ -490,4 +491,106 @@ fn completion_report_blocked_cannot_reset_budget_or_replace_snapshot_authority()
         .unwrap_err()
         .to_string()
         .starts_with("MODE_SNAPSHOT_INVALID"));
+}
+
+// A stored blocked report can only be left through a new report: a report-less
+// call must not finish the run and leave `finished`/`achieved` beside it
+// (issue #3135).
+#[test]
+fn blocked_report_requires_a_new_completed_report_to_finish() {
+    let (fx, run) = setup();
+    let blocked_run = submit(&fx, params(&run, blocked())).unwrap().run;
+    let settled = settle(&fx, &blocked_run, "t1", TurnOutcome::Completed);
+    let resumed = control_run(&fx, &settled.run, ControlAction::Resume).unwrap();
+    let claimed = claim(&fx, &resumed.run, "t2", Origin::Host);
+    assert!(claimed.claimed);
+    let path = fx.workspace.join(&run.artifact_paths["goal"]);
+
+    let mut legacy = params(&claimed.run, completed());
+    legacy["turnId"] = json!("t2");
+    legacy.as_object_mut().unwrap().remove("report");
+    legacy["artifacts"] = json!({"goal": "# Objective\nship it\n# Acceptance criteria\nworks\n# Evidence\nnot yet verified\n"});
+    let error = submit(&fx, legacy).unwrap_err().to_string();
+    assert!(error.starts_with("MODE_INVALID_ARGUMENT"), "{error}");
+    let unchanged = repository::owned(fx.db.conn(), &run.session_id, &run.id).unwrap();
+    assert_eq!(unchanged.state, RunState::Running);
+    assert_eq!(unchanged.revision, claimed.run.revision);
+    assert_eq!(unchanged.wire()["completionReport"], blocked());
+    assert_eq!(gate_count(&fx.db, &run), 0);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), ARTIFACT);
+
+    let mut completed_params = params(&claimed.run, completed());
+    completed_params["turnId"] = json!("t2");
+    let finished = submit(&fx, completed_params).unwrap();
+    assert_eq!(finished.status, StageStatus::Finished);
+    assert_eq!(finished.run.wire()["completionReport"], completed());
+}
+
+// An exit-less stage otherwise finishes an ordinary completed turn; a stored
+// blocked report must wait for a new report instead of finishing and marking
+// the Goal achieved (issue #3135).
+#[test]
+fn blocked_report_stops_automatic_finish_until_a_new_report_replaces_it() {
+    let fx = fixture();
+    let sid = session(&fx, "agent");
+    let snapshot = json!({
+        "version": 1, "id": "goal", "label": "Goal", "description": "",
+        "permission": "agent", "prompt": "goal prompt", "source": "user",
+        "artifacts": [],
+        "budget": { "maxTurns": 20, "maxTokens": null },
+        "returnTo": "agent",
+        "stages": [{ "id": "work", "prompt": "work", "permission": "agent",
+                     "loop": false, "exit": [] }]
+    });
+    configure(&fx.db, &sid, "goal", Some(&snapshot)).unwrap();
+    session_goals::start_goal(
+        &fx.db,
+        &sid,
+        "Make the suite pass",
+        None,
+        GoalBudget::default(),
+    )
+    .unwrap();
+    let run = start_run(&fx, &sid, "t1").run;
+    let blocked_params = json!({
+        "sessionId": run.session_id, "runId": run.id, "turnId": "t1",
+        "input": run.input,
+        "goalAcceptanceRevision": session_goals::read_goal(&fx.db, &sid).unwrap().unwrap().acceptance_revision,
+        "report": blocked(),
+    });
+    let blocked_run = submit(&fx, blocked_params).unwrap().run;
+    let settled = settle(&fx, &blocked_run, "t1", TurnOutcome::Completed);
+    let resumed = control_run(&fx, &settled.run, ControlAction::Resume).unwrap();
+    let claimed = claim(&fx, &resumed.run, "t2", Origin::Host);
+    assert!(claimed.claimed);
+    let after_turn = settle(&fx, &claimed.run, "t2", TurnOutcome::Completed);
+    assert_eq!(after_turn.run.state, RunState::Waiting);
+    assert_eq!(after_turn.run.wait_reason, Some(WaitReason::TurnEnd));
+    assert_eq!(after_turn.run.wire()["completionReport"], blocked());
+    assert_eq!(
+        session_goals::read_goal(&fx.db, &sid)
+            .unwrap()
+            .unwrap()
+            .status,
+        GoalStatus::Paused
+    );
+
+    let claimed = claim(&fx, &after_turn.run, "t3", Origin::User);
+    assert!(claimed.claimed);
+    let completed_params = json!({
+        "sessionId": claimed.run.session_id, "runId": claimed.run.id, "turnId": "t3",
+        "input": claimed.run.input,
+        "goalAcceptanceRevision": session_goals::read_goal(&fx.db, &sid).unwrap().unwrap().acceptance_revision,
+        "report": completed(),
+    });
+    let finished = submit(&fx, completed_params).unwrap();
+    assert_eq!(finished.status, StageStatus::Finished);
+    assert_eq!(finished.run.wire()["completionReport"], completed());
+    assert_eq!(
+        session_goals::read_goal(&fx.db, &sid)
+            .unwrap()
+            .unwrap()
+            .status,
+        GoalStatus::Achieved
+    );
 }

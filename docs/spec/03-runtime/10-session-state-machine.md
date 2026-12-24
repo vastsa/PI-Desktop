@@ -274,6 +274,8 @@ transcript-file line first, index transaction second.
     and process recovery are fail closed, and restart does not replay pending,
     queued, or running work
 13. The shipped Goal run requires evidence for completion through `CompleteStage`.
+    A stored blocked completion report is replaced only by a new report; a
+    report-less completion cannot finish that run.
     Scheduled Plan and Goal dispatch are rejected with
     `PLAN_REQUIRES_INTERACTIVE_SESSION`. A checkpoint (`goals.checkpoint`)
     can park a run:
