@@ -141,6 +141,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn yielded_stderr_keeps_diagnostics_across_the_first_background_write() {
+        let (task, _receiver) = task();
+        let initial = "错".repeat(RING_MAX_BYTES / 3) + "before\n";
+        task.append_yielded_output(false, &initial, true).await;
+        task.append_yielded_output(false, "after\n", false).await;
+        let observed = snapshot(&task, true).await;
+        assert_eq!(observed["truncated"], true);
+        let stderr = observed["stderr"].as_str().unwrap();
+        assert!(stderr.ends_with("before\nafter\n"));
+        assert!(!stderr.contains('\u{fffd}'));
+    }
+
+    #[tokio::test]
     async fn completed_before_wait_is_immediate_and_output_is_repeatable() {
         let (task, _receiver) = task();
         {
