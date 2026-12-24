@@ -2173,4 +2173,13 @@ command is visible as soon as the row expands, even when output is empty.
 
 ## Background completion continuation
 
+Visible user and system rows and installed checkpoint dividers close the
+current display segment permanently. Join an automatic reply only to an
+adjacent open segment with a trusted source. An absent checkpoint anchor
+waits for its page. Within a request, copy and rendering use local parts;
+the final segment owns actions and the request-wide operation ledger. A
+settled Bash snapshot updates its matching launch card by source turn and
+job ID, without mutating the original protocol result. A late usage record
+belongs to its actual model call, not to the most recent user row.
+
 Agent behavior → Execution offers a default-off “Continue after background jobs” switch. Enabling it permits the assistant to arrange follow-up using the current permission mode, without separate per-job approval. The task dock labels running intents “Continue when finished” and finished intents “Waiting to resume”. Pending rows survive reload and expose “Cancel continuation”; they cannot be dismissed while still pending. Cancellation withdraws only continuation, leaving the process and log accessible. Other states distinguish started, received, cancelled and failed. Completion never switches the active conversation or steals focus.

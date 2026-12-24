@@ -3,6 +3,7 @@ import { transcriptEditProbe } from "./transcript-edit";
 import { turnProcessProbe } from "./turn-process";
 import { transcriptAutoCollapseProbe } from "./transcript-auto-collapse";
 import { transcriptStatusProbe } from "./transcript-status";
+import { requestSegmentsProbe } from "./request-segments";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useState } from "react";
@@ -783,6 +784,7 @@ globalThis.transcriptRenderProbe = async () => {
     const contextMenuSubmenu = await contextMenuSubmenuInteractionProbe();
     const turnProcess = await turnProcessProbe();
     const autoCollapse = await transcriptAutoCollapseProbe();
+    const requestSegments = await requestSegmentsProbe(i18n);
     return {
       ok: bidi.ok && statusLifecycle.ok && markdownLinks.ok && contextMenuSubmenu.ok && turnProcess.ok,
       bidi,
@@ -798,6 +800,7 @@ globalThis.transcriptRenderProbe = async () => {
       outputTruncationVisible: true,
       turnProcess,
       autoCollapse,
+      requestSegments,
       messageEditing: await transcriptEditProbe(),
       textUpdateDurationMs,
     };

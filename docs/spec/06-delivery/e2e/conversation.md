@@ -1,5 +1,14 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-3151: Chronological continuations and request totals
+
+Exercise foreground commands and parallel tools as controls, then Bash and
+Task completions with both direct steering and Send now. Repeat with two
+checkpoints and both receipts. Inspect DOM order while running, on receipt,
+on settlement and after remount in both display modes. The final answer
+must follow every earlier divider and follow-up. Verify a single request
+total, in-place tool results and a separate unrelated request on replay.
+
 ## E2E-1177: Malformed Markdown stays local
 
 - **Preconditions**: A session contains a completed Task and a stored checkpoint.
