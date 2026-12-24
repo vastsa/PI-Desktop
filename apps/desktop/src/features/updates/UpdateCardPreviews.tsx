@@ -22,6 +22,7 @@ import { useAppStore } from "../../stores/app-store";
 import type { UpdateCardLocaleCopy } from "./update-card-content";
 import type { UpdateCardPreviewKind } from "./update-card-model";
 import { useLiveCardSettings } from "./use-live-card-settings";
+import { StableExamples } from "./StableExamples";
 import { ReleaseExamples } from "./ReleaseExamples";
 
 type PreviewCopy = UpdateCardLocaleCopy["preview"];
@@ -57,6 +58,7 @@ export function UpdateCardPreview({
   preview: PreviewCopy;
   onState: (label: string) => void;
 }) {
+  if (typeof kind === "object") return <StableExamples {...kind} />;
   switch (kind) {
     case "usage":
     case "archive":
