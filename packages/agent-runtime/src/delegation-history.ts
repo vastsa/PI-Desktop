@@ -104,13 +104,40 @@ export function isReadOnlyToolName(name: string): boolean {
  * targets are deliberately excluded: the parent needs to know what a delegate
  * *saw*, and write serialization is already the path lock's job.
  */
-export function extractReadFiles(rows: readonly UiMessage[]): {
+export type DelegationReadSummary = {
+  target?: string;
+  lineCount: number;
+};
+
+/**
+ * Extract lightweight read metadata from a single delegate read-only tool row
+ * so archive status indexing can drop the raw `toolResult` body immediately.
+ */
+export function summarizeReadToolRow(row: UiMessage): DelegationReadSummary | undefined {
+  if (row.role !== "tool" || !row.toolName || !READ_TOOLS.has(row.toolName)) {
+    return undefined;
+  }
+  const target = readToolTarget(row);
+  const lineCount = readToolLineCount(row);
+  return { ...(target ? { target } : {}), lineCount };
+}
+
+export function extractReadFiles(
+  rows: readonly UiMessage[],
+  summaries?: ReadonlyMap<string, DelegationReadSummary>,
+): {
   files: string[];
   lineCount: number;
 } {
   const files: string[] = [];
   let lineCount = 0;
   for (const row of rows) {
+    const summary = summaries?.get(row.id);
+    if (summary) {
+      if (summary.target) files.push(summary.target);
+      lineCount += summary.lineCount;
+      continue;
+    }
     if (row.role !== "tool" || !row.toolName || !READ_TOOLS.has(row.toolName)) {
       continue;
     }
@@ -542,6 +569,7 @@ function chainStatusFromDetail(
  */
 export function rebuildChainsFromTranscript(
   transcript: readonly UiMessage[],
+  readSummaries?: ReadonlyMap<string, DelegationReadSummary>,
 ): DelegationChain[] {
   const calls: RebuiltTaskCall[] = [];
   const callIndexByToolCallId = new Map<string, number>();
@@ -652,7 +680,7 @@ export function rebuildChainsFromTranscript(
       indexedRows.sort((left, right) => left.index - right.index);
     }
     const rows = indexedRows.map((entry) => entry.row);
-    const reads = extractReadFiles(rows);
+    const reads = extractReadFiles(rows, readSummaries);
     const latest = ordered[ordered.length - 1];
     chains.push({
       delegateSessionId: root.delegationId,

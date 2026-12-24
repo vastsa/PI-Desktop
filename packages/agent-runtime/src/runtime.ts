@@ -256,7 +256,7 @@ import {
 import { PathMutex } from "./path-lock.js";
 import type { DelegationChainRegistry } from "./delegation-chain.js";
 import { retainedTailForContext } from "./checkpoint-retained-tail.js";
-import { readArchivedTaskRows } from "./session-history-archive.js";
+import { readArchivedChainRows, readArchivedTaskIndex, readArchivedUserPrompts } from "./session-history-archive.js";
 import {
   extractReadFiles,
   isReadOnlyToolName,
@@ -1827,7 +1827,8 @@ export class DesktopAgentRuntime {
    * the seed history at launch plus every row this session's delegates emit. */
   private readonly transcriptHistory: UiMessage[];
   private archivedHistory = false;
-  private archiveLoad?: Promise<void>;
+  private archivedTaskIndexLoaded = false;
+  private archiveIndexLoad?: Promise<void>;
   /** Row ids already in `transcriptHistory` from live delegate events, so a
    * retried stream appends once. */
   private readonly appendedDelegationRowIds = new Set<string>();
@@ -5238,15 +5239,25 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * rows carry `parentToolCallId` for exactly the chain's `Task` calls, so the
    * replay never picks up the parent's own rows or a sibling delegate's.
    */
-  private seedResumedDelegate(
+  private async seedResumedDelegate(
     chain: DelegationChain,
     provider: RuntimeProviderConfig,
-  ): AgentMessage[] | undefined {
+  ): Promise<AgentMessage[] | undefined> {
+    let sourceRows: readonly UiMessage[] = this.transcriptHistory;
+    if (this.archivedHistory) {
+      const archivedRows = await readArchivedChainRows(this.host, this.sessionId, chain);
+      if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
+      const merged = new Map(archivedRows.map((row) => [row.id, row]));
+      for (const row of this.transcriptHistory) {
+        if (!merged.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) merged.set(row.id, row);
+      }
+      sourceRows = Array.from(merged.values());
+    }
     const originalTask =
       chain.originalTask ??
-      originalTaskFromTranscript(this.transcriptHistory, chain);
+      originalTaskFromTranscript(sourceRows, chain);
     if (!originalTask) return undefined;
-    const rows = selectChainRows(this.transcriptHistory, chain);
+    const rows = selectChainRows(sourceRows, chain);
     if (rows.length === 0) return undefined;
     // The seed is truncated against the delegate's own budget (ADR 0299 §7),
     // derived from the same model the resumed run will use, so the first
@@ -5376,8 +5387,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (resume && thinkingOverride !== undefined) return fail("Resuming a subagent cannot change its thinking level. Omit `thinkingLevel` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
-        if (resume || args.userRequest !== undefined) {
-          try { await this.loadArchivedTaskHistory(); }
+        if (resume) {
+          try { await this.loadArchivedTaskIndex(); }
           catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
         }
         if (cancelled()) return fail(parentEnded);
@@ -5426,7 +5437,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (cancelled()) return fail(parentEnded);
           if (!currentPrompt) return fail("The current user's delegation request could not be found. No work was started.");
         }
-        const quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: this.transcriptHistory });
+        let quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: this.transcriptHistory });
+        if (!quote.ok && this.archivedHistory && args.userRequest !== undefined && !(currentPrompt && currentPrompt.mentions.length)) {
+          let archivedUsers: UiMessage[];
+          try { archivedUsers = await readArchivedUserPrompts(this.host, this.sessionId); }
+          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+          if (cancelled()) return fail(parentEnded);
+          quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: archivedUsers });
+        }
         if (!quote.ok) return fail(quote.reason);
         const brief = composeDelegateBrief({ task, userRequest: quote.userRequest });
 
@@ -5501,7 +5519,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             if (!provider) return fail("The approved model is no longer available for delegation. No work was started.");
           }
         }
-        const initialMessages = resumedChain ? this.seedResumedDelegate(resumedChain, provider) : undefined;
+        let initialMessages: AgentMessage[] | undefined;
+        if (resumedChain) {
+          try { initialMessages = await this.seedResumedDelegate(resumedChain, provider); }
+          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+          if (cancelled()) return fail(parentEnded);
+        }
         if (resume && !initialMessages) {
           if (resumedChain && this.delegationChains.lookup(resume) === resumedChain) this.delegationChains.drop(resumedChain.delegateSessionId);
           return fail(this.noHistoryResumeMessage(resume));
@@ -6080,22 +6103,27 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  private async loadArchivedTaskHistory(): Promise<void> {
-    if (!this.archivedHistory) return;
-    await (this.archiveLoad ??= (async () => {
-      const rows = await readArchivedTaskRows(this.host, this.sessionId);
+  private async loadArchivedTaskIndex(): Promise<void> {
+    if (!this.archivedHistory || this.archivedTaskIndexLoaded) return;
+    await (this.archiveIndexLoad ??= (async () => {
+      const { rows, readSummaries } = await readArchivedTaskIndex(this.host, this.sessionId);
       if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
-      // Archived rows include the full chronological Task stream, not just
-      // a prefix. Preserve live rows which have not reached the host yet.
-      const restored = new Map(rows.map(row => [row.id, row]));
+      // Archived index rows include only top-level Task records and lightweight
+      // read-tool summaries, never full child toolResult bodies. Merge with
+      // live rows that have not reached the host yet without mutating
+      // `this.transcriptHistory`.
+      const merged = new Map(rows.map((row) => [row.id, row]));
       for (const row of this.transcriptHistory) {
-        if (!restored.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) restored.set(row.id, row);
+        if (!merged.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) {
+          merged.set(row.id, row);
+          readSummaries.delete(row.id);
+        }
       }
-      this.transcriptHistory.length = 0;
-      for (const row of restored.values()) this.transcriptHistory.push(row);
-      this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
-      this.archivedHistory = false;
-    })().catch(error => { this.archiveLoad = undefined; throw error; }));
+      this.delegationChains.hydrateMissing(
+        rebuildChainsFromTranscript(Array.from(merged.values()), readSummaries),
+      );
+      this.archivedTaskIndexLoaded = true;
+    })().catch((error) => { this.archiveIndexLoad = undefined; throw error; }));
   }
 
   /** `TaskList`: report on the session's delegations (ADR 0089). */
@@ -6108,7 +6136,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       parameters: Type.Object({}),
       executionMode: "sequential",
       execute: async () => {
-        await this.loadArchivedTaskHistory();
+        await this.loadArchivedTaskIndex();
         const delegations = [...this.delegations.values()].sort(
           (left, right) => left.startedAt - right.startedAt,
         );
@@ -7767,7 +7795,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const keptRows = this.transcriptHistory.filter(row => keptIds.has(row.id));
     this.transcriptHistory.splice(0, this.transcriptHistory.length, ...keptRows);
     this.archivedHistory = true;
-    this.archiveLoad = undefined;
+    this.archivedTaskIndexLoaded = false;
+    this.archiveIndexLoad = undefined;
     // A new window means both reminders are available again, matching Codex
     // resetting its `claim_*` flags when the context window turns over.
     this.contextReminderClaimed = false;
@@ -9598,7 +9627,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const closingExtensions = runner?.dispose();
     this.streamSink.dispose();
     this.disposed = true;
-    this.archiveLoad = undefined;
+    this.archivedTaskIndexLoaded = false;
+    this.archiveIndexLoad = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
     this.suppressExpertCheckRunEnd = false;
