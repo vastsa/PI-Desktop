@@ -86,10 +86,18 @@ export function createInterruptionScenario() {
     assert.deepEqual(history.filter(row => row.toolName === "TaskReport").map(row => row.toolResult.details.requestId), [root, root]);
     assert.deepEqual(history.find(row => row.id === spent.id).usage, spent.usage);
     assert.equal((await completions(sessionId)).length, 1);
-    await until(() => page.evaluate(`Array.from(${pane}.querySelectorAll('.message-row.assistant-turn'), row =>
-      [row.querySelector('.turn-usage-total')?.textContent, row.innerText]).every(([tokens,text], index) => index === 0
-        ? tokens === '15' && text.includes('Original answer delivered.') : tokens === '5' && text.includes('Independent answer.')) &&
-        ${pane}.querySelectorAll('.message-row.assistant-turn').length === 2`), "two correctly attributed summaries after interruption");
+    await until(async () => {
+      const segments = await page.evaluate(`Array.from(${pane}.querySelectorAll('.message-row.assistant-turn'), row => ({
+        totals: Array.from(row.querySelectorAll('.turn-usage-total'), total => total.textContent),
+        original: row.innerText.includes('Original answer delivered.'), independent: row.innerText.includes('Independent answer.')
+      }))`);
+      assert.deepEqual(segments, [
+        { totals: [], original: false, independent: false },
+        { totals: ["5"], original: false, independent: true },
+        { totals: ["15"], original: true, independent: false },
+      ]);
+      return true;
+    }, "A, B, resumed A stay chronological with one total per request");
   }
 
   async function prepareRestart(context) {
