@@ -53,6 +53,9 @@
   background: var(--ds-bg-elevated-opaque);
   box-shadow: var(--ds-shadow-dialog);
 }
+.update-card-stage:has(.stable-example[data-topic="usage"]) { padding-block: 6px; }
+.stable-example .update-card-usage-example { margin: 0; padding-block: 6px; }
+.stable-example .usage-details .usage-group { padding-block: 5px; }
 .stable-speed { margin-bottom: 8px; color: var(--ds-text-secondary); }
 @media (prefers-reduced-motion: reduce) {
   .stable-example[data-topic="experts"] .composer-shell { transition: none; }
