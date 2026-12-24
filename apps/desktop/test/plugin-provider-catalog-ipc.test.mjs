@@ -306,7 +306,7 @@ test("only the main shell's top frame can redeem a File Manager drag", async () 
   assert.deepEqual(redeemed, [payload]);
 });
 
-test("view open addresses the page the view's scope names and keeps sidebar pages subject-free", async () => {
+test("view open addresses the page the view's scope names and forwards locations to sidebar pages", async () => {
   const handlers = new Map();
   const opened = [];
   const plugin = {
@@ -367,7 +367,6 @@ test("view open addresses the page the view's scope names and keeps sidebar page
       ["legacy", undefined, "global"],
     ],
   );
-  assert.equal(opened.at(-1).location, "a.md");
   assert.equal(opened.at(-1).location, "a.md");
 
   // Without an open project or a local conversation the scoped page has no owner.
