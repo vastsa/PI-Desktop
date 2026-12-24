@@ -105,6 +105,13 @@ accepted input is included at the next model-request boundary within the same
 durable turn. A live provider request is not rewritten or aborted. Main owns
 attachment validation and transcript persistence as for ordinary prompts.
 
+Skip unstarted calls in the previous decision, including calls awaiting Host
+admission. Pair each with one non-success result (`steeringSkipped` in UI
+details), not a mutation failure or a Stop. Await already admitted operations,
+including local shell, reads and external tools. Do not assume a remote or
+uncertain external operation has stopped. Steering does not accelerate automatic
+background execution. A new decision starts with fresh admission identities.
+
 Queued input retains its renderer message id when pi consumes it, including
 when another input arrives before the initial user message has been consumed.
 An admission after pi's last queue poll suppresses the terminal event and

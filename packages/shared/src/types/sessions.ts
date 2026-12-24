@@ -237,6 +237,7 @@ export type AgentActivity =
   | { phase: "waiting-model"; since: number }
   | { phase: "preparing"; since: number }
   | { phase: "waiting-tool-stop"; since: number }
+  | { phase: "steering-pending"; since: number; toolName?: string }
   | {
       phase: "compacting";
       since: number;

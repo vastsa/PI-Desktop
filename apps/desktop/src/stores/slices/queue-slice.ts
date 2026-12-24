@@ -325,6 +325,10 @@ export function createQueueSlice({
       if (!item || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item)) {
         return;
       }
+      const promotion = `promote:${sessionId}:${promptId}`;
+      if (pendingSubmissions.has(promotion)) return;
+      pendingSubmissions.add(promotion);
+      queueRefreshes.delete(sessionId);
       set((state) => ({
         queuedPrompts: promoteQueuedPrompt(
           state.queuedPrompts,
@@ -346,6 +350,8 @@ export function createQueueSlice({
               ? error.message
               : String(error);
         get().showToast(detail, { variant: "error" });
+      } finally {
+        pendingSubmissions.delete(promotion);
       }
     },
 
@@ -392,12 +398,22 @@ export function createQueueSlice({
       message.steering = true;
       runtime.insertOptimisticUserMessage(sessionId, message);
       try {
-        await api.steer({
+        const receipt = await api.steer({
           sessionId, expectedTurnId, content, messageId: message.id,
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
+        if (!receipt.accepted || receipt.turnId !== expectedTurnId) {
+          runtime.retractOptimisticUserMessage(sessionId, message);
+          get().showToast(i18n.t("chat.steeringUnavailable"), { variant: "info" });
+          return false;
+        }
+        if (receipt.messageId && receipt.messageId !== message.id) runtime.retractOptimisticUserMessage(sessionId, message);
         return true;
       } catch (error) {
+        const current = get();
+        if (current.activeSessionId === sessionId && current.messages?.some(row =>
+          row !== message && row.id === message.id && row.turnId === expectedTurnId && row.steering && row.role === "user",
+        )) return true;
         runtime.retractOptimisticUserMessage(sessionId, message);
         const failure = messageErrorFromUnknown(error);
         const code = errorCodeFromUnknown(error) ?? failure.code;
