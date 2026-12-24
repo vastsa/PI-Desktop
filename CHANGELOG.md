@@ -82,6 +82,12 @@
   interrupted, that the runtime restarts automatically, and to check what
   already ran before retrying, instead of blaming each conversation's own
   length (#3131).
+- After a staged run reports a blocker, finishing it now requires a new
+  completed report. A later report-less CompleteStage call or an ordinary
+  completed turn used to mark the run finished and the goal achieved while the
+  stored blocked report stayed unchanged; both now keep the run waiting until
+  a new report replaces the blocker and its acceptance criteria are reported
+  complete again (#3135).
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the
