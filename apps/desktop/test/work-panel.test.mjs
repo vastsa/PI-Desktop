@@ -372,17 +372,16 @@ test("work panel starts closed with no tabs and persists width only", () => {
   assert.doesNotMatch(persistenceBlock, /workPanelContexts|tabs|open/);
 });
 
-test("closing the final tab keeps the panel open for the New launcher", () => {
+test("closing the final tab collapses the panel while the New launcher stays available on reopen", () => {
+  const start = storeSource.indexOf("closeWorkPanelTab: (tabId) =>");
   const closeBlock = storeSource.slice(
-    storeSource.indexOf("closeWorkPanelTab: (tabId) =>"),
-    storeSource.indexOf(
-      "openWorkPanelTabForSession:",
-      storeSource.indexOf("closeWorkPanelTab: (tabId) =>"),
-    ),
+    start,
+    storeSource.indexOf("closeOtherWorkPanelTabs:", start),
   );
   assert.doesNotMatch(closeBlock, /closePanel/);
-  assert.match(closeBlock, /nextContext[\s\S]*open:\s*state\.workPanelOpen/);
-  assert.match(closeBlock, /workPanelOpen:\s*state\.workPanelOpen/);
+  assert.match(closeBlock, /const nextOpen = nextOpenAfterClose\(/);
+  assert.match(closeBlock, /open:\s*nextOpen/);
+  assert.match(closeBlock, /workPanelOpen:\s*nextOpen/);
   assert.match(panelSource, /panel\.new\.title/);
   assert.match(panelSource, /work-panel-launcher/);
 });

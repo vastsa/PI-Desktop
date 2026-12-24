@@ -650,13 +650,14 @@ no eligible rows the sidebar does not request the collaboration list.
 - Right-clicking a tab or invoking the context-menu key on the focused tab opens
   Close Tab, Close Other Tabs, and Close All Tabs. Close Other Tabs activates the
   targeted tab and closes every other tab; it is disabled for a single tab.
-  Close All Tabs closes Browser resources and leaves the panel open on New.
+  Close All Tabs closes Browser resources and collapses the panel; reopening
+  it shows New.
 - Activating a tool that is already open activates its existing resource instead
   of replacing it, so Browser keeps its URL and Files its selection (D173).
 - Every resource can be closed from its tab. Closing the active resource selects
-  the right neighbor, then the left; closing the final tab keeps the panel open
-  on the New launcher. The viewport-fixed panel toggle hides the panel without
-  deleting tabs.
+  the right neighbor, then the left; closing the final tab collapses the panel,
+  and an explicit reopen shows the New launcher. The viewport-fixed panel toggle
+  hides the panel without deleting tabs.
 - On every platform, opening and collapsing the visible panel change only the
   internal flex allocation; native window bounds remain unchanged. The inner
   divider updates the renderer-owned panel target from 244px upward, capped by
