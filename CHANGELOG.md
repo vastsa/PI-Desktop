@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Choose `issue` from the `/` menu to draft PI-Desktop bug reports, feature
+  suggestions or follow-up comments without posting them (#3166).
+
 - Reading busy background logs no longer holds up session operations. Output
   updates reuse existing conversation history and keep the final task result
   visible if a late progress event arrives (#3155).

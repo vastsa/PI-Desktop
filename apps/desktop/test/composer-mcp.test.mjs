@@ -118,6 +118,36 @@ test("menu selection reaches runtime with MCP instructions and preserves the vis
   assert.equal(fixture.released(), true);
 });
 
+test("the issue assistant follows the active catalog from slash selection through send and disable", async () => {
+  const { assertBuiltinSkillEnabled, builtinSkills, loadBuiltinSkillBody } = await import("../electron/main/builtin-skills.ts");
+  const id = "pi-desktop/issue";
+  const disabled = [];
+  const disabledBuiltinSkills = async () => disabled;
+  const catalog = createComposerCommandService({
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] },
+    activeUserSkills: async () => [], pluginActiveInProject: () => true,
+    loadComposerTemplatesCached: async () => [], disabledBuiltinSkills,
+  });
+  const entry = async () => (await catalog.buildComposerCommands("/repo")).find(c => c.skillId === id);
+  assert.ok(builtinSkills({}).some(skill => skill.id === id));
+  const command = await entry();
+  assert.equal(command?.name, "skill:pi-desktop/issue");
+  const input = `${formatCommandInsert(command.name)}Opening a long chat is slow`;
+  const fixture = promptFixture(catalog);
+  await fixture.prompt(input);
+  const row = fixture.calls.find(call => call.method === "session.appendMessage").params.message;
+  assert.deepEqual(row.skillMentions.map(mention => mention.id), [id]);
+  assert.match(row.content, /"pi-desktop\/issue".*Opening a long chat is slow/s);
+  await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);
+  assert.match(loadBuiltinSkillBody(id)?.body, /PI-Desktop Issue Assistant/);
+  disabled.push(id);
+  assert.equal(await entry(), undefined);
+  await assert.rejects(assertBuiltinSkillEnabled(id, disabledBuiltinSkills), /disabled/);
+  disabled.pop();
+  assert.equal((await entry())?.skillId, id);
+});
+
 test("Skill commands use an explicit namespace and resolve original ids at send time", async () => {
   const catalog = createComposerCommandService({
     plugins: {

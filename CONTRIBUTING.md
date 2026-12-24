@@ -7,6 +7,19 @@ PI-Desktop is released software with real users. Prefer small, reviewable
 changes that preserve existing behavior, user data, security boundaries, and
 public interfaces.
 
+## Draft feedback (optional)
+
+A sentence is enough to [open an issue](https://github.com/vastsa/PI-Desktop/issues/new/choose).
+For help, choose `issue` from the `/` menu or send
+`/skill:pi-desktop/issue Opening long chats is slow`. You can also paste an
+existing issue and the questions you want to answer. Skip any question or ask
+for a draft at any time. Review and redact the draft before posting it yourself.
+
+If the entry is disabled, check Settings → Agent → Skills. Without the app,
+copy the [assistant instructions](apps/desktop/resources/skills/issue.md) into
+a chat of your choice with a short, non-sensitive description. No GitHub login
+or repository checkout is needed to draft feedback.
+
 ## Before You Start
 
 Read the documents relevant to your change:

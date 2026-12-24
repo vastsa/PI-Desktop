@@ -3238,6 +3238,17 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   1. Open Settings > Agent > Skills and inspect the Built-in skills group.
      Confirm `pi-desktop/imagegen` and `pi-desktop/plugin-development` are
      listed and enabled by default.
+     Select `issue` from `/` and submit a short feedback request. Check that
+     the prompt requests `pi-desktop/issue` and the tool loads the bundled
+     instructions. Disable it and check that the entry disappears and a stale
+     load fails. Re-enable it and confirm the command returns.
+     Evaluate the loaded instructions separately with synthetic inputs:
+     - `聊天很卡` → clarify the affected action in Chinese. After `只是打开长会话，先整理`,
+       draft the observation without guessing a cause or repeating the question.
+     - `I need favorites` → clarify the goal. After `Actually just quick access`,
+       distinguish a proposed shortcut from an agreed requirement.
+     - With GitHub unavailable, paste an existing thread and a synthetic private
+       value. Expect only the redacted follow-up, no publication or login request.
   2. Turn off `pi-desktop/imagegen` and open a new session in the ordinary
      workspace. Inspect its skill catalog and Composer's `/` menu.
   3. Invoke the local `Skill` tool with the stale imagegen id.
