@@ -5,9 +5,10 @@ import { Button } from "../../../components/ui";
 import { disclosureKey, useAutomaticDisclosure } from "./disclosure";
 import { useMessageRevealRequest } from "./shared";
 
-export function CollapsibleUserText({ messageId, dir, children }: {
+export function CollapsibleUserText({ messageId, dir, preview, children }: {
   messageId: string;
   dir?: "ltr" | "rtl" | "auto";
+  preview?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -21,7 +22,13 @@ export function CollapsibleUserText({ messageId, dir, children }: {
     false, request, disclosureKey("user-text", messageId),
   );
 
+  const bounded = preview !== undefined;
+  const canToggle = bounded || overflowing;
+
   useLayoutEffect(() => {
+    // Known partial content always needs a toggle. Measuring the full body
+    // here would force layout before the user asks to see it.
+    if (bounded) return;
     const text = textRef.current;
     const limit = limitRef.current;
     if (!text || !limit) return;
@@ -36,10 +43,10 @@ export function CollapsibleUserText({ messageId, dir, children }: {
     observer.observe(text);
     observer.observe(limit);
     return () => observer.disconnect();
-  }, []);
+  }, [bounded]);
 
   return (
-    <div className="user-text-disclosure" data-collapsed={overflowing && !open ? "true" : undefined}>
+    <div className="user-text-disclosure" data-collapsed={canToggle && !open ? "true" : undefined}>
       <div className="user-text-preview" ref={previewRef}>
         <div className="user-text-preview-limit" ref={limitRef} aria-hidden="true" />
         <div
@@ -49,14 +56,14 @@ export function CollapsibleUserText({ messageId, dir, children }: {
           dir={dir}
           onFocusCapture={(event) => {
             const preview = previewRef.current;
-            if (preview && overflowing && !open &&
+            if (preview && canToggle && !open &&
               event.target.getBoundingClientRect().bottom > preview.getBoundingClientRect().bottom) toggle();
           }}
         >
-          {children}
+          {bounded && !open ? preview : children}
         </div>
       </div>
-      {overflowing ? (
+      {canToggle ? (
         <Button
           type="button"
           variant="ghost"

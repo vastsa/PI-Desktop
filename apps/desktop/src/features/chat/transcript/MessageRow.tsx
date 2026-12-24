@@ -40,27 +40,54 @@ import {
   useTranscriptMenu,
 } from "./TranscriptMenu";
 import { getExtraMessageAttachments } from "./extra-attachments";
+import { splitChatText } from "../../../lib/chat-links";
 import { directionAttr } from "../../../lib/text-direction";
 import { cachedSkillTitle } from "../../../lib/composer-command-source";
 import { CollapsibleUserText } from "./CollapsibleUserText";
 import { TranscriptImageGallery } from "./transcript-image-gallery";
 import { ResendConfirmDialog } from "./ResendConfirmDialog";
 
+const USER_PREVIEW_LIMIT = 1024;
+
+function prefixEnd(text: string, limit: number) {
+  return limit > 0 && /[\uD800-\uDBFF]/.test(text[limit - 1]) &&
+    /[\uDC00-\uDFFF]/.test(text[limit]) ? limit - 1 : limit;
+}
+
+type RenderRange = (start: number, end: number, cutoff?: number) => ReactNode;
+
+// Keep paragraph direction and absolute offsets from the original. The
+// disclosure mounts only one branch, so a folded row skips later paragraphs.
+function UserParagraphs({ text, limit, renderRange }: {
+  text: string;
+  limit: number;
+  renderRange: RenderRange;
+}) {
+  const parts = [];
+  const paragraphs = /[^\n]*(?:\n+|$)/g;
+  while (paragraphs.lastIndex < limit) {
+    const start = paragraphs.lastIndex;
+    const paragraph = paragraphs.exec(text)?.[0];
+    if (!paragraph) break;
+    parts.push(
+      <span key={start} dir={directionAttr(paragraph)} style={{ display: "block", textAlign: "start" }}>
+        {renderRange(start, paragraphs.lastIndex)}
+      </span>,
+    );
+  }
+  return <>{parts}</>;
+}
+
 /**
  * The typed form of a Skill or `@agent` invocation (ADR 0346): each validated
  * mention is a chip, and the text around it stays text.
  */
-function MentionInvocationText({ message, renderRange, skillTitle }: {
-  message: UiMessage;
-  renderRange: (start: number, end: number) => ReactNode;
-  skillTitle: (id: string) => string;
-}) {
+function invocationChips(message: UiMessage, skillTitle: (id: string) => string) {
   const command = message.command ?? "";
   const mentions = [
     ...(message.skillMentions ?? []).map((mention) => ({ ...mention, sigil: "/", title: mention.id, agent: false })),
     ...(message.agentMentions ?? []).map((mention) => ({ ...mention, sigil: "@", title: `@${mention.name}`, agent: true })),
   ].sort((a, b) => a.start - b.start);
-  const parts: ReactNode[] = [];
   let cursor = 0;
   for (const mention of mentions) {
     if (
@@ -70,11 +97,34 @@ function MentionInvocationText({ message, renderRange, skillTitle }: {
       mention.end > command.length ||
       !command.slice(mention.start, mention.end).startsWith(mention.sigil)
     ) {
-      return renderRange(0, command.length);
+      // Invalid offsets fall back to the same bounded plain text path.
+      return [];
     }
-    if (mention.start > cursor) {
-      parts.push(renderRange(cursor, mention.start));
-    }
+    cursor = mention.end;
+  }
+  return mentions.map(mention => {
+    const label = mention.agent ? mention.title.slice(1) : skillTitle(mention.title);
+    // A resolved label can be longer than its source. A shorter label
+    // must still respect the original source limit.
+    const extra = Math.max(0, label.length - (mention.end - mention.start));
+    return { ...mention, label, extra };
+  });
+}
+
+function MentionInvocationText({ command, chips, renderRange, limit }: {
+  command: string;
+  chips: ReturnType<typeof invocationChips>;
+  renderRange: RenderRange;
+  limit?: number;
+}) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let cutoff = limit ?? command.length;
+  for (const mention of chips) {
+    if (mention.start >= cutoff) break;
+    if (mention.start > cursor) parts.push(renderRange(cursor, mention.start, cutoff));
+    const visible = limit === undefined ? mention.label
+      : mention.label.slice(0, prefixEnd(mention.label, cutoff - mention.start));
     parts.push(
       <span
         key={`mention-${mention.start}`}
@@ -85,13 +135,14 @@ function MentionInvocationText({ message, renderRange, skillTitle }: {
         <span className="composer-chip-icon" aria-hidden>
           {mention.agent ? <IconBot size={13} /> : <IconBookOpen size={13} />}
         </span>
-        <span className="composer-chip-name">{mention.agent ? mention.title.slice(1) : skillTitle(mention.title)}</span>
+        <span className="composer-chip-name">{visible}</span>
       </span>,
     );
     cursor = mention.end;
+    if (limit !== undefined) cutoff = prefixEnd(command, Math.max(0, cutoff - mention.extra));
   }
   if (cursor < command.length) {
-    parts.push(renderRange(cursor, command.length));
+    parts.push(renderRange(cursor, command.length, cutoff));
   }
   return <>{parts}</>;
 }
@@ -199,34 +250,65 @@ export const MessageRow = memo(function MessageRow({
       inline
     />
   );
-  const renderRange = (start: number, end: number) => userContentParts.map((part, index) => {
-    if (part.end <= start || part.start >= end) return null;
-    if (part.kind === "attachment") return renderContentPart(part, index, `inline-${start}`);
-    const sliceStart = Math.max(start, part.start);
-    const sliceEnd = Math.min(end, part.end);
-    return renderContentPart({
-      ...part,
-      start: sliceStart,
-      end: sliceEnd,
-      text: part.text.slice(sliceStart - part.start, sliceEnd - part.start),
-    }, index, `inline-${start}`);
-  });
-  // Group the existing inline runs inside actual paragraph boxes. This gives
-  // each paragraph its own base direction and alignment without moving chips
-  // out of their paragraph or losing LinkifiedText's source offsets.
-  const userParagraphs: ReactNode[] = [];
-  let paragraphStart = 0;
-  for (const paragraph of invocation ? [] : directories.text.match(/[^\n]*(?:\n+|$)/g) ?? []) {
-    if (!paragraph) continue;
-    const start = paragraphStart;
-    const end = start + paragraph.length;
-    paragraphStart = end;
-    userParagraphs.push(
-      <span key={start} dir={directionAttr(paragraph)} style={{ display: "block", textAlign: "start" }}>
-        {renderRange(start, end)}
-      </span>,
-    );
-  }
+  const displayText = editableUserMessage && message.command ? message.command : directories.text;
+  const chips = invocation ? invocationChips(message, id =>
+    cachedSkillTitle(localWorkspaceRoot ?? "", session?.mode ?? "agent", id, session?.id) || id,
+  ) : [];
+  const needsPreview = displayText.length + chips.reduce((sum, chip) => sum + chip.extra, 0) > USER_PREVIEW_LIMIT;
+  const renderBody = (limit?: number) => {
+    const renderRange: RenderRange = (start, end, cutoff = limit ?? body.length) => userContentParts.map((part, index) => {
+      const from = Math.max(start, part.start);
+      const to = Math.min(end, part.end);
+      if (from >= to || from >= cutoff) return null;
+      if (part.kind === "attachment") {
+        return part.end <= cutoff ? renderContentPart(part, index, `inline-${start}`) : null;
+      }
+      const text = part.text.slice(from - part.start, to - part.start);
+      if (to <= cutoff) {
+        return renderContentPart({ ...part, start: from, end: to, text }, index, `inline-${start}`);
+      }
+      // Scan the intact run. Re-parsing a clipped URL or quoted file path
+      // could silently turn it into a different, clickable destination.
+      let offset = from;
+      let safeEnd = from;
+      for (const segment of splitChatText(text, workspaceRoot)) {
+        offset += segment.text.length;
+        if (offset > cutoff) break;
+        if (segment.kind === "target") safeEnd = offset;
+      }
+      return (
+        <span key={`inline-${start}-${index}`}>
+          {safeEnd > from ? (
+            <LinkifiedText text={body.slice(from, safeEnd)} attachments={message.attachments} sourceOffset={from} />
+          ) : null}
+          <span data-source-start={safeEnd} data-source-end={cutoff}>{body.slice(safeEnd, cutoff)}</span>
+        </span>
+      );
+    });
+    if (invocation) {
+      return (
+        <MentionInvocationText command={invocation} chips={chips} limit={limit} renderRange={renderRange} />
+      );
+    }
+    if (editableUserMessage && message.command) {
+      return (
+        <>
+          <code
+            className="chat-command-chip"
+            data-source-start={0}
+            data-source-end={message.content.length}
+            title={directories.text}
+          >
+            {message.command.slice(0, limit)}
+          </code>
+          {userContentParts
+            .filter((part) => part.kind === "attachment")
+            .map((part, index) => renderContentPart(part, index, "inline"))}
+        </>
+      );
+    }
+    return <UserParagraphs text={directories.text} limit={limit ?? directories.text.length} renderRange={renderRange} />;
+  };
   // An attachment the body does not already name inline continues the body
   // text instead of taking a line of its own above it.
   const attachmentChips = extraAttachments.length ? (
@@ -403,30 +485,14 @@ export const MessageRow = memo(function MessageRow({
                   </div>
                 ) : null}
                 {directories.text || message.command ? (
-                  <CollapsibleUserText messageId={message.id} dir={userTextDirection}>
-                    {invocation ? (
-                      <MentionInvocationText
-                        message={message}
-                        renderRange={renderRange}
-                        skillTitle={id => cachedSkillTitle(localWorkspaceRoot ?? "", session?.mode ?? "agent", id, session?.id) || id}
-                      />
-                    ) : editableUserMessage && message.command ? (
-                      <>
-                        <code
-                          className="chat-command-chip"
-                          data-source-start={0}
-                          data-source-end={message.content.length}
-                          title={directories.text}
-                        >
-                          {message.command}
-                        </code>
-                        {userContentParts
-                          .filter((part) => part.kind === "attachment")
-                          .map((part, index) => renderContentPart(part, index, "inline"))}
-                      </>
-                    ) : (
-                      userParagraphs
-                    )}
+                  <CollapsibleUserText
+                    messageId={message.id}
+                    dir={userTextDirection}
+                    preview={needsPreview
+                      ? <>{renderBody(prefixEnd(displayText, USER_PREVIEW_LIMIT))}{attachmentChips}</>
+                      : undefined}
+                  >
+                    {renderBody()}
                     {attachmentChips}
                   </CollapsibleUserText>
                 ) : attachmentChips}
