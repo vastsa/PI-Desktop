@@ -5549,14 +5549,19 @@ Build two actual runtimes with identical configuration and different scratch dir
 - **Steps**: Send a six-line message and a seven-line message. Expand the
   longer message, then collapse it. Narrow the conversation until an
   otherwise short message wraps beyond six lines. Search for content after
-  line six. Copy or edit the message, then restart the app.
-- **Expected**: Six lines or fewer have no button. Longer text starts folded
-  with a six-line preview, a bottom fade, and a centered text-and-chevron
-  button. Search reveals the matching message. Copy and edit use the full
-  text, and restart restores the default.
+  line six. Repeat with a single 65,536-character word and a URL that
+  crosses the preview boundary. Compare selecting text with copying the
+  message, enter edit mode, then restart the app.
+- **Expected**: Within the 1,024-unit budget, six lines or fewer have no
+  button. Longer messages start folded with a fade and a centered toggle.
+  The first folded render mounts at most 1,024 UTF-16 units of body text
+  even for a single word. A partial URL stays inert. Selection covers the
+  mounted text. Expansion and search reveal the full message and original
+  links. Copy and edit keep the full text. Restart restores the default.
 - **Specs linked**: `04-ux/08-component-spec.md`
 - **Status**: Renderer interactions and resize covered by
-  `apps/desktop/test/subagent-conversation-user-path.test.mjs`.
+  `apps/desktop/test/subagent-conversation-user-path.test.mjs` and
+  `apps/desktop/test/user-text-preview-user-path.test.mjs`.
 
 ## E2E-CHAT-large-session-isolation
 

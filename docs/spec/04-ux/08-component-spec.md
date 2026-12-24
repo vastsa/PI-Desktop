@@ -2314,11 +2314,15 @@ Single message render — either user (plaintext) or assistant (markdown streami
   background or outer border. Its Sparkles/chevron trigger uses secondary text,
   and the expanded markdown is indented by a subtle theme-token left rule. It
   is never concatenated into answer markdown.
- - Long user messages default to a six-line preview, measured at the rendered
-   width and font. The preview fades at the bottom and has a centered text
-   button with a chevron to show or hide the full message. Six or fewer lines
-   have no button. The choice is renderer-local; search reveals a matching
-   message, and copying and editing still use the complete original text.
+- User messages default to a six-line preview with a bottom fade and a
+  centered text-and-chevron toggle. Within 1,024 UTF-16 units, measure at the
+  rendered width and font and omit the toggle for six or fewer lines.
+  For longer bodies, mount at most 1,024 units while folded and always offer
+  expansion. Count the entire body across paragraphs, including extra length
+  from resolved mention labels. Preserve surrogate pairs and avoid creating
+  links from partial targets. Expansion and search reveal the full text.
+  The choice stays local to the renderer. Selection covers mounted text.
+  Message copy and editing retain their original full-text sources.
 - Hover actions: quiet icon-only action chips under the bubble — Copy on idle
   assistant turns; Fork and Regenerate on completed assistant turns; Edit and
   Delete on user turns. A streaming assistant turn omits its Copy action until
