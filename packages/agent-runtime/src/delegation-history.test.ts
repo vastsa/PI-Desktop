@@ -1164,3 +1164,76 @@ describe("chainRowsToMessages tool result content", () => {
     ]);
   });
 });
+
+describe("rebuildChainsFromTranscript indexed row selection", () => {
+  it("preserves interleaved multi-call chain ordering and agentName isolation across many chains", () => {
+    const transcript: UiMessage[] = [
+      {
+        id: "t1",
+        role: "tool",
+        content: "",
+        createdAt: "2026-10-08T00:00:01Z",
+        status: "complete",
+        toolCallId: "call-1",
+        toolName: "Task",
+        toolArgs: { task: "first", agent: "alpha" },
+        toolResult: { details: { delegationId: "del-1", agentName: "alpha", status: "completed" } },
+      },
+      {
+        id: "r1",
+        role: "tool",
+        content: "",
+        createdAt: "2026-10-08T00:00:02Z",
+        status: "complete",
+        toolCallId: "read-1",
+        toolName: "Read",
+        parentToolCallId: "call-1",
+        agentName: "alpha",
+        toolArgs: { path: "a.ts" },
+        toolResult: { content: [{ type: "text", text: "line1\nline2" }], details: { path: "a.ts" } },
+      },
+      {
+        id: "r-wrong-agent",
+        role: "tool",
+        content: "",
+        createdAt: "2026-10-08T00:00:03Z",
+        status: "complete",
+        toolCallId: "read-x",
+        toolName: "Read",
+        parentToolCallId: "call-1",
+        agentName: "beta",
+        toolArgs: { path: "wrong.ts" },
+        toolResult: { content: [{ type: "text", text: "wrong" }], details: { path: "wrong.ts" } },
+      },
+      {
+        id: "t2",
+        role: "tool",
+        content: "",
+        createdAt: "2026-10-08T00:00:04Z",
+        status: "complete",
+        toolCallId: "call-2",
+        toolName: "Task",
+        toolArgs: { task: "follow up", agent: "alpha", resume: "del-1" },
+        toolResult: { details: { delegationId: "del-2", agentName: "alpha", status: "completed" } },
+      },
+      {
+        id: "r2",
+        role: "tool",
+        content: "",
+        createdAt: "2026-10-08T00:00:05Z",
+        status: "complete",
+        toolCallId: "read-2",
+        toolName: "Read",
+        parentToolCallId: "call-2",
+        agentName: "alpha",
+        toolArgs: { path: "b.ts" },
+        toolResult: { content: [{ type: "text", text: "line1\nline2\nline3" }], details: { path: "b.ts" } },
+      },
+    ];
+
+    const chains = rebuildChainsFromTranscript(transcript);
+    expect(chains).toHaveLength(1);
+    expect(chains[0]?.readFiles).toEqual(["a.ts", "b.ts"]);
+    expect(chains[0]?.readLineCount).toBe(5);
+  });
+});
