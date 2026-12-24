@@ -48,6 +48,7 @@ import type { AppState } from "../app-state";
 import { modeAfterPlanningUpdate, visiblePlanningState } from "../helpers/planning-projection";
 import type { SessionRuntime } from "../runtime/session-runtime";
 import type { StoreAccess } from "./types";
+import { useExpertsStore } from "../../features/experts/experts-store";
 
 export type EventsSliceDependencies = StoreAccess & {
   runtime: SessionRuntime;
@@ -153,6 +154,42 @@ export function createEventsSlice({
     }));
   };
 
+  const applySessionExpertOrTaskEvent = (envelope: AgentEventEnvelope): boolean => {
+    const { event } = envelope;
+    if (event.type === "expert_confirmation_request") {
+      useExpertsStore.getState().upsertConfirmation(event.request);
+      notifyInteractivePrompt(envelope.sessionId, "ask", {
+        question: event.request.title,
+      });
+      return true;
+    }
+    if (event.type === "expert_confirmation_resolved") {
+      if (event.status !== "pending") {
+        useExpertsStore
+          .getState()
+          .markConfirmationResolved(
+            envelope.sessionId,
+            event.confirmationId,
+            event.status,
+            event.actionId,
+            event.note,
+          );
+      }
+      return true;
+    }
+    if (event.type === "session_task_changed") {
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === envelope.sessionId
+            ? { ...session, task: event.task }
+            : session,
+        ),
+      }));
+      return true;
+    }
+    return false;
+  };
+
   return {
     applyTodosChanged: (snapshot: SessionTodoSnapshot) => {
       if (!isSessionTodoSnapshot(snapshot)) return;
@@ -175,10 +212,9 @@ export function createEventsSlice({
         const pendingPlans = activeProposal
           ? { ...state.pendingPlans, [event.sessionId]: activeProposal }
           : withoutRecordKey(state.pendingPlans, event.sessionId);
-        const currentMode = state.sessions.find(
-          (session) => session.id === event.sessionId,
-        )?.mode;
-        const nextMode = modeAfterPlanningUpdate(currentMode, event.state, () =>
+        const current = state.sessions.find(session => session.id === event.sessionId);
+        const currentMode = current?.mode;
+        const nextMode = current?.baseMode ?? modeAfterPlanningUpdate(currentMode, event.state, () =>
           sessionModeForPlanningState(event.state, event.kind ?? checkpoint?.kind),
           event.proposal ?? (previousCheckpoint?.status === "pending" ? checkpoint : undefined),
         );
@@ -224,7 +260,7 @@ export function createEventsSlice({
       if (event.state === "awaiting_approval" && !event.proposal) {
         void get().restorePendingPlan(event.sessionId);
       }
-      if (event.state === "inactive") {
+      if (event.state === "inactive" || event.state === "planning") {
         void get().refreshSessions();
       }
       if (event.state !== "awaiting_approval") {
@@ -247,6 +283,20 @@ export function createEventsSlice({
       }
       const event = envelope.event;
       const currentTurnId = get().agentStatuses[envelope.sessionId]?.currentTurnId;
+      if (event.type === "request_idle") {
+        if (currentTurnId && currentTurnId !== envelope.turnId) return;
+        set(state => ({
+          runningSessions: { ...state.runningSessions, [envelope.sessionId]: false },
+          requestTurnIds: withoutRecordKey(state.requestTurnIds, envelope.sessionId),
+          pendingPermissions: clearSessionPermissions(state.pendingPermissions, envelope.sessionId),
+          pendingAsks: clearSessionAsks(state.pendingAsks, envelope.sessionId),
+          askDrafts: dropSessionAskDrafts(state.askDrafts, state.pendingAsks, envelope.sessionId),
+          ...(state.activeSessionId === envelope.sessionId ? { isRunning: false } : {}),
+        }));
+        void flushPendingSessionConfiguration(envelope.sessionId);
+        void get().refreshQueuedPrompts(envelope.sessionId);
+        return;
+      }
       if ((event.type === "agent_end" || event.type === "error") &&
           currentTurnId && envelope.turnId && envelope.turnId !== currentTurnId) return;
       if (event.type === "agent_end" || event.type === "error") {
@@ -348,10 +398,8 @@ export function createEventsSlice({
         set((state) => ({
           ...(event.type === "agent_start" && envelope.turnId && currentTurnId && envelope.turnId !== currentTurnId
             ? { agentStatuses: withoutRecordKey(state.agentStatuses, envelope.sessionId) } : {}),
-          runningSessions: {
-            ...state.runningSessions,
-            [envelope.sessionId]: true,
-          },
+          runningSessions: { ...state.runningSessions, [envelope.sessionId]: true },
+          requestTurnIds: event.type === "compaction_start" ? state.requestTurnIds : { ...state.requestTurnIds, [envelope.sessionId]: envelope.requestTurnIds },
           sessionOutcomes: withoutRecordKey(
             state.sessionOutcomes,
             envelope.sessionId,
@@ -362,20 +410,20 @@ export function createEventsSlice({
           ),
         }));
       } else if (event.type === "compaction_end" && event.reason === "manual") {
-        set((state) => ({
-          runningSessions: {
-            ...state.runningSessions,
-            [envelope.sessionId]: false,
-          },
-        }));
-        void flushPendingSessionConfiguration(envelope.sessionId);
-        void get().refreshQueuedPrompts(envelope.sessionId);
+        if (!get().requestTurnIds[envelope.sessionId]?.length) {
+          set((state) => ({
+            runningSessions: {
+              ...state.runningSessions,
+              [envelope.sessionId]: false,
+            },
+          }));
+          void flushPendingSessionConfiguration(envelope.sessionId);
+          void get().refreshQueuedPrompts(envelope.sessionId);
+        }
       } else if (event.type === "agent_end" || event.type === "error") {
         set((state) => ({
-          runningSessions: {
-            ...state.runningSessions,
-            [envelope.sessionId]: false,
-          },
+          runningSessions: { ...state.runningSessions, [envelope.sessionId]: !!envelope.requestPending },
+          requestTurnIds: { ...state.requestTurnIds, [envelope.sessionId]: envelope.requestTurnIds },
           agentStatuses: withoutRecordKey(
             state.agentStatuses,
             envelope.sessionId,
@@ -383,6 +431,7 @@ export function createEventsSlice({
           pendingPermissions: clearSessionPermissions(
             state.pendingPermissions,
             envelope.sessionId,
+            envelope.requestPending,
           ),
           pendingAsks: clearSessionAsks(
             state.pendingAsks,
@@ -394,7 +443,7 @@ export function createEventsSlice({
             envelope.sessionId,
           ),
           latestTurnResults:
-            event.type === "error" && event.error.code === "TURN_ABORTED"
+            envelope.requestPending || (event.type === "error" && event.error.code === "TURN_ABORTED")
               ? withoutRecordKey(state.latestTurnResults, envelope.sessionId)
               : event.type === "agent_end" &&
                   state.latestTurnResults[envelope.sessionId]?.status === "failed"
@@ -513,6 +562,12 @@ export function createEventsSlice({
         void flushPendingSessionConfiguration(envelope.sessionId);
       }
 
+      if (event.type === "agent_start" || event.type === "turn_start") {
+        useExpertsStore.getState().clearInterruptedForSession(envelope.sessionId);
+      }
+
+      if (applySessionExpertOrTaskEvent(envelope)) return;
+
       if (envelope.sessionId !== get().activeSessionId) {
         runtime.cacheBackgroundTranscriptEvent(envelope);
         if (event.type === "tool_end") {
@@ -549,7 +604,7 @@ export function createEventsSlice({
           set({ isRunning: true });
           break;
         case "compaction_end":
-          if (event.reason === "manual") set({ isRunning: false });
+          if (!get().requestTurnIds[envelope.sessionId]?.length && event.reason === "manual") set({ isRunning: false });
           if (event.ok) {
             get().showToast(i18n.t("contextCompaction.longThreadWarning"), {
               variant: "warning",
@@ -575,7 +630,7 @@ export function createEventsSlice({
           }
           break;
         case "agent_end":
-          set({ isRunning: false });
+          set({ isRunning: !!envelope.requestPending });
           void get().refreshSessions();
           break;
         case "turn_end":
@@ -723,7 +778,7 @@ export function createEventsSlice({
               (last.status === "error" || last.isError === true);
             const messages = settleTranscriptAfterError(state.messages, aborted);
             return {
-              isRunning: false,
+              isRunning: !!envelope.requestPending,
               error: null,
               errorCode: null,
               errorRetriable: null,

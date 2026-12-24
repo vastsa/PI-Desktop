@@ -2,8 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "Invoquez des Session Experts versionnés depuis les extensions activées : leur avatar et leurs détails apparaissent à côté du sélecteur de permissions, et le choix est verrouillé dès le premier message envoyé.",
+      "Agent et PTC sont les modes de base, tandis que Plan et Goal partagent un seul emplacement de tâche exclusif ; saisissez /plan ou /goal, ou utilisez le menu +, pour épingler une puce de tâche au début d'un brouillon conservé en mémoire jusqu'à l'envoi.",
+    ],
+  },
+  {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Les tâches Bash en arrière-plan et les sous-agents continuent de fonctionner d’un tour à l’autre sans bloquer le tour en cours, et leurs résultats reviennent automatiquement dans un nouveau tour.",
       "Lors de la réécriture d’une conversation, s’il est impossible de confirmer l’arrêt du travail en arrière-plan, la réécriture s’arrête désormais sur une erreur au lieu de tronquer la transcription pendant que des résultats peuvent encore arriver.",
@@ -12,6 +20,20 @@ export const frEntries: ChangelogEntry[] = [
       "Le gestionnaire de fichiers intégré ajoute l’ancrage à la barre latérale gauche ou droite et des aperçus Markdown.",
       "L’utilisation de l’ordinateur sous Windows reconnaît les fenêtres élevées par leur niveau d’intégrité : les fenêtres du même niveau fonctionnent, tandis que les fenêtres de niveau supérieur et les champs de mot de passe restent protégés.",
       "La compaction automatique compte désormais les mises à jour prévues des messages système et des schémas d’outils avant de décider de compacter, évitant les requêtes trop volumineuses.",
+      "Windows peut désormais se connecter par authentification SSH par mot de passe avec un client OpenSSH compatible, et la création de projet distant distingue les dossiers refusés ou absents des échecs de connexion, y compris pour les chemins saisis à la main.",
+      "Public WebUI est désormais disponible séparément sous Paramètres → Système : définissez un mot de passe et pointez un proxy inverse HTTPS sur la même machine vers l'upstream affiché. Aucun domaine ou IP fixes ne sont nécessaires ; le port LAN conserve son adresse directe et ses contrôles d'appairage, et explique les requêtes de proxy refusées.",
+      "Dans le navigateur intégré, choisissez Sélectionner un élément puis cliquez sur un élément pour joindre son HTML au brouillon en cours ; examinez ou supprimez le fichier avant l'envoi et appuyez sur Échap pour annuler la sélection.",
+      "Les plugins de confiance peuvent figer leurs propres instructions système par session, mode et fenêtre de contexte ; la restauration d'une session réutilise les sections autorisées sans figer les règles de Desktop ni les hooks dynamiques des autres plugins.",
+      "Les améliorations officielles peuvent inclure un aperçu borné de la mémoire utilisateur et projet lorsque le rappel IA est activé : l'aperçu reste fixe entre les tours et les redémarrages jusqu'au prochain point de contrôle du contexte, le rappel lit les faits actuels, y compris dans les conversations en arrière-plan, et les écritures IA restent une option séparée.",
+      "La vue Artefacts de session du gestionnaire de fichiers regroupe les versions enregistrées par fichier ou tour d'utilisateur, indépendamment de Git : comparez le texte conservé, révélez l'original ou enregistrez une nouvelle copie, y compris dans les conversations sans projet.",
+      "Les commandes Bash locales d'un tour de session reçoivent désormais un PI_OUTPUT_DIR par exécution pour les livrables générés, tandis que l'hôte conserve des versions de fichiers bornées séparément du scratch, des modifications de l'espace de travail et du retour arrière de revue.",
+      "Les conversations Desktop peuvent changer de modèle et de niveau de réflexion pendant une tâche active : la sélection enregistrée s'applique à la prochaine requête normale au modèle, en préservant le flux actuel et ses nouvelles tentatives, les outils et résultats déjà lancés, ainsi que la même conversation et le même tour.",
+      "Le composeur indique si le changement de modèle est en file d'attente ou si sa livraison a échoué ou est inconnue ; les tâches qui se terminent avant une autre requête conservent le choix pour le prochain tour de l'utilisateur, les sous-agents existants gardent leur propre modèle, et Pi natif, les sessions de Host distant et les environnements sans interface conservent leurs capacités actuelles.",
+      "Les plugins disposant d'un accès en lecture à l'espace de travail peuvent découvrir le répertoire scratch de la session locale active sans modifier les dossiers enregistrés du projet.",
+      "Sous Windows, les liens et images de chat conservent les séparateurs de chemin avant la ponctuation, afin que les fichiers des répertoires de session .pi-desktop s'ouvrent au chemin prévu.",
+      "Les axes de typographie des réponses sont désormais indépendants : la taille du texte de réponse redimensionne la réponse IA, ses blocs de code et la bulle de saisie, tandis que la taille du texte d'interface ne déplace que l'interface, et les sélecteurs de police de réponse et de code appliquent leur propre police au lieu d'hériter de la pile de l'interface. Une installation qui n'avait qu'une taille d'interface conserve la taille de transcription déjà affichée, et les sauvegardes portables ainsi que la synchronisation de configuration transportent désormais la taille de réponse, la police de réponse et le marqueur des axes typographiques.",
+      "Le gestionnaire de fichiers intégré passe en 0.16.0 : les artefacts de session prennent désormais en charge les vues arborescente et en liste avec un contrôle tout développer/tout réduire, et la vue partage la disposition de l’espace de travail, la navigation par dossier de session et les surfaces d’aperçu.",
+      "Les conversations LAN WebUI peuvent choisir le niveau de raisonnement : touchez la puce à côté du modèle pour choisir parmi les niveaux qu'accepte le modèle actuel, y compris depuis la page de nouvelle conversation ; le tour suivant l'utilise sur le téléphone comme sur Desktop.",
     ],
   },
   {

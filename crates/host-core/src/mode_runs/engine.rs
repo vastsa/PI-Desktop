@@ -133,6 +133,9 @@ fn start_with_snapshot(
     let (mode, hash) = repository::session_mode_row(conn, &params.session_id)?
         .ok_or_else(|| mode_error("MODE_SESSION_NOT_FOUND"))?;
     let explicit_goal_start = explicit.is_some();
+    // An explicit Goal turn normally replaces the durable Goal, unless the
+    // caller is starting the first run for a Goal already occupying the slot.
+    let replace_goal = explicit_goal_start && !params.bind_existing_goal;
     let snapshot = match explicit {
         Some(snapshot) => snapshot,
         None => match hash {
@@ -152,7 +155,7 @@ fn start_with_snapshot(
     // A persistent, editable Goal budget wins over the shipped default when
     // resuming an existing Goal. Zero token budget is preserved as a strict
     // zero cap; new Goals have no durable row yet and use the snapshot default.
-    let saved_goal_budget = if definition.id == GOAL_MODE_ID && !explicit_goal_start {
+    let saved_goal_budget = if definition.id == GOAL_MODE_ID && !replace_goal {
         crate::session_goals::read_goal(db, &params.session_id)?
             .filter(|goal| {
                 matches!(
@@ -231,10 +234,12 @@ fn start_with_snapshot(
     snapshot::store(&tx, &snapshot)?;
     repository::insert(&tx, &run)?;
     if definition.id == GOAL_MODE_ID {
-        if explicit_goal_start {
+        if replace_goal {
             crate::session_goals::replace_goal_for_run(&tx, &run)?;
         } else if crate::session_goals::read_goal_conn(&tx, &run.session_id)?.is_some() {
             crate::session_goals::bind_goal_run(&tx, &run)?;
+        } else if params.bind_existing_goal {
+            return Err(mode_error("MODE_GOAL_NOT_FOUND"));
         }
     }
     let goal_contract = if definition.id == GOAL_MODE_ID {
@@ -435,7 +440,9 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
                 let stage = definition.stage(&run.stage_id);
                 if run.advanced_in_turn || stage.is_some_and(|stage| stage.looping) {
                     continue_run = true;
-                } else if stage.is_some_and(|stage| stage.exit.is_empty()) {
+                } else if stage.is_some_and(|stage| stage.exit.is_empty())
+                    && !run.has_blocked_report()
+                {
                     continue_run = matches!(
                         pass_transition(&mut run, definition),
                         Transition::Advanced(_)

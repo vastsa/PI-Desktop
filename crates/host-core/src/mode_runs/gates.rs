@@ -402,6 +402,15 @@ pub fn complete_stage(
     {
         return Err(mode_error("MODE_INPUT_CHANGED"));
     }
+    // A blocked report waits for the user; finishing that run needs a new
+    // report replacing it (issue #3135). Otherwise a report-less call marks
+    // the run finished and keeps the blocked report beside the goal.
+    if report.is_none() && run.has_blocked_report() {
+        return Err(mode_error_detail(
+            "MODE_INVALID_ARGUMENT",
+            "the run's stored completion report is blocked; submit a new report with status completed, all outcomes met and no remaining work to finish",
+        ));
+    }
     if let Some(artifacts) = &params.artifacts {
         artifacts::write_declared(workspace, &run.artifact_paths, artifacts)?;
     }

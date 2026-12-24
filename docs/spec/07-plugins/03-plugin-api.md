@@ -664,6 +664,9 @@ which has no tool session (ADR 0266).
 and file metadata reads. It returns at most 500 matches. If the plugin
 unloads or its workspace changes during the scan, the host rejects the
 request rather than returning a partial or stale result.
+Its `fs.glob` audit entry also records `durationMs`, `directories`, `entries`,
+`skippedDirs`, and `truncated` alongside the pattern and match count, never
+matched file names.
 
 `list` returns one directory's entries, name-sorted, so a plugin can walk a tree
 lazily instead of pulling a whole-repo `glob` and reassembling it. It applies the
@@ -1615,6 +1618,20 @@ open an existing durable session. Plugin-originated `session/create` and
 `agent/prompt` calls refresh session state without changing the active
 renderer session; `session/open` is explicit navigation.
 
+To bring the main window forward, begin the panel/widget/view bridge call or
+renderer slot `plugin.call` directly from trusted UI input. In the plugin's
+`onPanelInvoke` or `onRendererCall` handler, start `pi.desktop.invoke` before
+yielding to asynchronous work. You can await the navigation itself; an open
+started later from a timer, I/O callback, or promise continuation instead
+navigates in the background, even if the original handler is still pending.
+When the target resolves successfully, the host restores, shows, and focuses
+the main window (waiting for the renderer as needed) before delivering one
+selection event. MCP, agent tools, and unrelated operations remain
+focus-neutral. Invalid IDs, permission refusals, and failed opens do not
+select a session or activate the window. A plugin can feature-detect this
+with `(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`;
+the resolved `pi.desktop.invoke` promise is the UI receipt.
+
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's
 pending ask-tool and tool permission requests, the same payload the renderer
@@ -2070,7 +2087,11 @@ A docked view may also be given one subject to show. The `location` a work-panel
 tab already carries is delivered to any contributed view — not only
 `pi.browser`, whose address bar keeps its own navigation channel: on creation it
 travels as the view entry URL's `piViewOpen` query parameter, and once the
-document has finished loading it arrives as the `view:open` event. A location
+document has finished loading it arrives as the `view:open` event. If the page
+has not installed its first `view:open` subscription yet, preload retains the
+latest request for both ordinary and standby pages. It delivers that request
+in a microtask after subscription, allowing the plugin to consume its older
+initial URL first; unsubscribing before delivery cancels that callback. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
 is not discarded. Explicit opens carry an optional request identity: distinct

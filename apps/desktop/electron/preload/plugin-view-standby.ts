@@ -10,20 +10,22 @@ const activated = standby ? new Promise<void>(resume => {
   ipcRenderer.once(PLUGIN_VIEW_ACTIVATE, () => { waiting = false; resume(); });
 }) : undefined;
 
-// A warmed page may install its location listener only after its bootstrap
-// invoke returns. Keep only the latest subject until that first subscription.
+// A loaded page may still be awaiting bootstrap before it subscribes. This
+// also applies to ordinary cold pages. Retain the latest open until then.
 let pendingLocation: unknown[] | undefined;
-let awaitingLocationSubscription = standby;
+let awaitingLocationSubscription = true;
 const locationChannel = "pi-plugin-panel-event:view:open";
 const remember = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => { if (awaitingLocationSubscription) pendingLocation = args; };
-if (standby) ipcRenderer.on(locationChannel, remember);
-export function adoptStandbyLocation(event: string, handler: (...args: unknown[]) => void) {
-  if (!standby || event !== "view:open") return;
+ipcRenderer.on(locationChannel, remember);
+export function adoptInitialViewLocation(event: string, handler: (...args: unknown[]) => void) {
+  if (event !== "view:open") return;
   awaitingLocationSubscription = false;
   ipcRenderer.removeListener(locationChannel, remember);
   const args = pendingLocation;
   pendingLocation = undefined;
-  if (args) handler(...args);
+  // Subscribers may read their initial URL immediately after registering.
+  // Replay afterwards so that an older URL cannot replace this newer command.
+  if (args) queueMicrotask(() => handler(...args));
 }
 
 // Coalesce repeated standby polling calls (e.g. appearance/workspace timers)
@@ -31,32 +33,37 @@ export function adoptStandbyLocation(event: string, handler: (...args: unknown[]
 // duplicate IPC invokes on first activation.
 const pendingStandbyInvokes = new Map<string, Promise<unknown>>();
 
-function standbyInvokeKey(channel: string, payload?: Record<string, unknown>): string | null {
+function standbyInvokeKey(
+  channel: string,
+  payload: Record<string, unknown> | undefined,
+  userGesture: boolean,
+): string | null {
   try {
-    return `${channel}:${JSON.stringify(payload ?? {})}`;
+    return `${channel}:${userGesture ? "gesture" : "plain"}:${JSON.stringify(payload ?? {})}`;
   } catch {
     return null;
   }
 }
 
 export const pluginViewTransport = {
-  invoke: (channel: string, payload?: Record<string, unknown>) => {
+  invoke: (channel: string, payload?: Record<string, unknown>, userGesture = false) => {
+    const gesture = userGesture === true;
     if (waiting && activated) {
-      const key = standbyInvokeKey(channel, payload);
+      const key = standbyInvokeKey(channel, payload, gesture);
       if (key === null) {
-        return activated.then(() => ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}));
+        return activated.then(() => ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}, gesture));
       }
       const existing = pendingStandbyInvokes.get(key);
       if (existing) return existing;
       const promise = activated.then(() => {
         pendingStandbyInvokes.delete(key);
-        return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
+        return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}, gesture);
       });
       pendingStandbyInvokes.set(key, promise);
       return promise;
     }
-    return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
+    return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}, gesture);
   },
-  send: (channel: string, payload?: Record<string, unknown>) => waiting ? undefined
-    : ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {}),
+  send: (channel: string, payload?: Record<string, unknown>, userGesture = false) => waiting ? undefined
+    : ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {}, userGesture === true),
 };

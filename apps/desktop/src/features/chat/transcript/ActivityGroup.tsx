@@ -131,6 +131,15 @@ export function runActivityLabel(
       });
     case "waiting-subagents":
       return waitingSubagentsLabel(activity, t);
+    case "expert-checking":
+      return t("chat.expertChecking", {
+        expert: activity.expertLabel ?? "",
+      });
+    case "expert-revising":
+      return t("chat.expertRevising", {
+        expert: activity.expertLabel ?? "",
+        count: activity.revisionCount,
+      });
   }
 }
 
@@ -298,13 +307,15 @@ export const ActivityGroup = memo(function ActivityGroup({
   const onlyThinking = useMemo(() => items.every((item) => item.kind === "thinking"), [items]);
   const label = hasSubagentTopology
     ? t(
-        live
+        topologyLive
           ? "chat.subagentsWorking"
-          : subagentSummary.issues > 0
-            ? "chat.subagentsFinishedWithIssues"
-            : subagentSummary.warnings > 0
-              ? "chat.subagentsFinishedWithWarnings"
-              : "chat.subagentsFinished",
+          : subagentSummary.finished < subagentSummary.total
+            ? "chat.subagentStatus.unconfirmed"
+            : subagentSummary.issues > 0
+              ? "chat.subagentsFinishedWithIssues"
+              : subagentSummary.warnings > 0
+                ? "chat.subagentsFinishedWithWarnings"
+                : "chat.subagentsFinished",
         // A card is now drawn for a lone delegation too, so the aggregate line
         // has to be able to say "Subagent working" and not only the plural.
         { count: subagentSummary.total },
@@ -406,20 +417,23 @@ export const ActivityGroup = memo(function ActivityGroup({
       <div
         ref={disclosure.bodyRef}
         {...disclosure.bodyEvents}
+        id={detailsId}
         className="tool-activity-collapse"
         aria-hidden={!open || cardShut}
         inert={!open || cardShut}
         hidden={cardShut}
       >
-        <div className="tool-activity-collapse-inner">
-          <div className="tool-activity-body" id={detailsId}>
-            <DisclosureCollapseRail
-              label={t("chat.collapseActivityGroup")}
-              onCollapse={collapseDisclosure}
-            />
-            <DisclosureScope disclosure={disclosure}>{renderedItems}</DisclosureScope>
+        {open ? (
+          <div className="tool-activity-collapse-inner">
+            <div className="tool-activity-body">
+              <DisclosureCollapseRail
+                label={t("chat.collapseActivityGroup")}
+                onCollapse={collapseDisclosure}
+              />
+              <DisclosureScope disclosure={disclosure}>{renderedItems}</DisclosureScope>
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </div>
   );

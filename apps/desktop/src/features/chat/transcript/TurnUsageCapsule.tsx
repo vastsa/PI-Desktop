@@ -77,10 +77,12 @@ function CompositionBar({ breakdown }: { breakdown: TurnUsageBreakdown }) {
  */
 export function TurnUsageCapsule({
   usage,
+  legacyUsage,
   throughput,
   estimated = false,
 }: {
   usage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   throughput?: number;
   /** Output tokens came from the interrupted-response estimate, not provider usage. */
   estimated?: boolean;
@@ -113,10 +115,10 @@ export function TurnUsageCapsule({
   const providers = useAppStore((state) => state.providers);
   const costView = useMemo(
     () => usageCostView(summarizeUsageCost(
-      turnProviderCosts(usage),
+      turnProviderCosts(usage, legacyUsage),
       subscriptionProviderIds(providers),
     )),
-    [providers, usage],
+    [providers, usage, legacyUsage],
   );
   // Unpriced turns stay quiet: a dash on every local-model turn is noise.
   const cost = costView.kind === "unknown"

@@ -8,7 +8,7 @@ export type PluginArtifactVersion = {
   outcome: "completed" | "failed" | "stopped";
   createdAt: number;
   size: number;
-  unavailable: "tooLarge" | "quotaExceeded" | "captureLimit" | null;
+  unavailable: "tooLarge" | null;
 };
 
 export type PluginArtifactsChanged = { sessionId: string; revision: number };

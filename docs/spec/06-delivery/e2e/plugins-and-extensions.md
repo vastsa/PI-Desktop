@@ -447,14 +447,56 @@ window; opening a normal panel afterward must still work.
 
 ## E2E-024AB: Plugin workspace glob keeps the host responsive
 
-- **Steps**: Through the plugin host bridge, start a scoped glob over a test
-  workspace with more than 500 matching entries. Schedule an event-loop
-  callback before it finishes. Repeat while switching the workspace.
+- **Preconditions**: A test plugin declares `fs.read`; a workspace contains more
+  than 500 markdown files.
+- **Steps**: 1) Start a scoped `fs.glob` through the plugin host bridge and
+  schedule an event-loop callback before it finishes. 2) Switch the workspace
+  while another scan is pending, then search again in the new workspace. 3)
+  Unload the plugin during a scan.
 - **Expected**: The callback runs during the scan; scope filters and the
   500-match cap still apply. Switching workspace or unloading the plugin rejects
-  the pending request rather than returning stale names.
-- **Automated**: `apps/desktop/test/plugin-fs-scope.test.mjs`, with the
-  invoking-session root also covered by `plugin-fs-session-root.test.mjs`.
+  the pending request rather than returning stale names, and the next search in
+  the refreshed workspace succeeds. The `fs.glob` audit carries duration and
+  walk counters, never matched file names.
+- **Specs linked**: `07-plugins/03-plugin-api.md`,
+  `07-plugins/04-plugin-security.md`
+- **Acceptance**: G (plugin host services)
+- **Milestone**: Post-MVP plugin API
+- **Status**: Automated (`apps/desktop/test/plugin-fs-scope.test.mjs`; the
+  invoking-session root is also covered by `plugin-fs-session-root.test.mjs`)
+
+## E2E-PLUGIN-host-recovers-after-parent-stall
+
+- **Preconditions**: An isolated Electron `utilityProcess` plugin host and a
+  fixture plugin without resident services (plus one with a declared service).
+- **Steps**: 1) Load the plugins, then block the Electron main thread past the
+  heartbeat miss budget so pings go unanswered. 2) Observe the host exit status
+  and stderr diagnostic. 3) Resume the main thread and wait past the first
+  backoff. 4) Repeat through the retry limit. 5) Disable or unload during a
+  pending or in-flight reload, and quit while a reload is pending.
+- **Expected**: The host exits with status `75` and writes numeric
+  `parent unresponsive` counters to stderr; `plugin.crash` and restart audits
+  carry `reason: "parent-unresponsive"`. Every enabled plugin reloads through the
+  bounded backoff regardless of `background.service` or `autoRestart`, emits
+  `pluginChanged` (`reason: "recover"`), and shows no "stopped unexpectedly"
+  toast until the limit is reached or a reload fails. Other exit codes retain
+  the service-only supervision and toast behavior. Explicit unload/disable or
+  shutdown cancels pending timers, rejects an in-flight reload, and kills any
+  child created after cancellation. Disable and immediately re-enable while a
+  recovery is still completing async work: the newer instance, its host, and
+  its registered tools remain intact; the stale recovery never publishes its
+  MCP tools or clears the new generation's contributions. A development
+  manifest that changes identity or widens scope is refused, a missing plugin
+  directory records a failed restart audit plus the deferred crash toast, and
+  multi-server MCP tools remain unpublished until every server settles and the
+  final cancellation check passes.
+- **Specs linked**: `07-plugins/05-plugin-lifecycle.md`,
+  `07-plugins/12-plugin-ipc-and-host-services.md`, `07-plugins/03-plugin-api.md`,
+  ADR 0040
+- **Acceptance**: G (plugin lifecycle) + Quality
+- **Milestone**: Post-MVP plugin API
+- **Status**: Automated in part (`apps/desktop/test/plugin-parent-stall-recovery.test.mjs`,
+  `plugin-host-heartbeat.test.mjs`); real Electron stall check run separately
 
 ## E2E-024Y: Large-file plugin reads and dropped-file grants stay host-gated
 
@@ -1445,17 +1487,24 @@ window; opening a normal panel afterward must still work.
      own folder.
   5. Click a chat reference that resolves in the project's second folder, then
      one that resolves in its primary folder.
-  6. With the second folder selected, search the tree for the primary folder's
+  6. Promote the second folder to primary. Reopen a conversation still on the
+     original folder. In File Manager, use the folder picker to browse the
+     original folder and then the new primary again.
+  7. With the second folder selected, search the tree for the original folder's
      own file name, and try to open a `.env` and a symlink or junction inside
-     the second folder that points outside it. 7) With the second folder
-     selected, right-click the text file only that folder holds and use **Open
-     with default app**, then **Show in folder**; switch to the primary folder
-     and do the same for a file only *it* holds. 8) Back in the second folder,
-     use the same two actions on a file whose name both folders contain.
+     the second folder that points outside it.
+  8. With the second folder selected, right-click the text file only that
+     folder holds and use **Open with default app**, then **Show in folder**;
+     switch to the original folder and do the same for a file only it holds.
+  9. Back in the second folder, use both actions on a file whose name both
+     folders contain.
 - **Expected**:
   - The control lists the project's folders in group order, primary first, and
     names the one being browsed; the tree, search, and editing all work inside
     that one folder, and a single-folder project offers just its one folder.
+  - Both folders remain browsable after promotion, even when the conversation
+    still uses the original path. Stale requests and unregistered folder
+    selections cannot change the browse root.
   - Switching folders changes only what this view browses: the app's visible
     workspace, the agent's tool roots, the session's primary path, project
     instructions, and project memory are all unchanged (ADR 0263).
@@ -1477,7 +1526,8 @@ window; opening a normal panel afterward must still work.
 - **Status**: The host-side resolution and addressing are unit-covered
   (`apps/desktop/test/chat-ref-resolve.test.mjs`,
   `apps/desktop/test/transcript-file-chips.test.mjs`); the plugin-side journey
-  is Draft (run only in a capable environment when this surface changes)
+  is manual except for the primary-promotion picker round trip covered by
+  `pnpm test:e2e:file-manager-directory` (#3091).
 
 ## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update
 
@@ -1854,9 +1904,10 @@ window; opening a normal panel afterward must still work.
   complete, fail, stop, and hold a delegate open on request. Two user
   definitions, `~/.agents/subagents/scout.md` (read-only) and
   `~/.agents/subagents/fixer.md`; a workspace file `src/report.ts` whose
-  conclusion is easy to locate by file and line; and a definition model binding
-  that can be removed from the configuration. The parent catalog offers `Task`,
-  `TaskWait`, `TaskList`, and `TaskStop`.
+  conclusion is easy to locate by file and line; a definition model binding
+  that can be removed from the configuration; and two enabled custom provider
+  accounts that share one vendor key and offer the same model id. The parent
+  catalog offers `Task`, `TaskWait`, `TaskList`, and `TaskStop`.
 - **Steps**:
   1. Delegate `scout` a brief that must end by naming one conclusion with its
      file and line number, and let it settle `completed`. Note the
@@ -1890,6 +1941,8 @@ window; opening a normal panel afterward must still work.
       `completed` chain from before the restart.
   14. From a fixture session that resolves a chain but no longer holds any of its
       delegate rows, call `Task.resume` with that id.
+  15. With the two custom accounts sharing one vendor key, start a delegation on
+      that shared model key, let it settle, then `Task.resume` the chain.
 - **Expected**:
   - Step 2 resumes from the chain: the new run answers with the earlier
     conclusion's exact file and line, and its rows contain no fresh full read of
@@ -1937,6 +1990,13 @@ window; opening a normal panel afterward must still work.
   - Step 14 fails as having no recorded history, and that same id is not listed
     among the reusable ids in the error or in any later prompt: the chain leaves
     the reusable list.
+  - Step 15 resumes on the account the chain recorded. For a shared vendor key
+    in the launch catalog, neither the new Task nor the resume resolves it by
+    alias: both take the binding from the current turn's launch catalog by
+    provider id, so the resume does not fail and does not move to the other
+    account. The same setup refuses the resume once the recorded account leaves
+    the catalog, with the recorded model reported as no longer authorized or
+    available.
   - Throughout, the transcript shows the chain as one continuous multi-turn
     conversation under its newest Task card, with no "resumed" marker, and the
     resumed run's counters start at 0 so its turn, tool, and usage numbers
@@ -1950,6 +2010,7 @@ window; opening a normal panel afterward must still work.
   transcript chain grouping are unit/regression covered
   (`packages/agent-runtime/src/delegation-chain.test.ts`,
   `delegation-history.test.ts`, `runtime.test.ts`,
+  `apps/desktop/test/task-resume-model-alias.test.mjs`,
   `apps/desktop/test/assistant-turns.test.mjs`); the desktop journey needs a
   capable environment. Required suites: `test:e2e`, `test:e2e:subagents`,
   `test:e2e:transcript`.
@@ -2631,6 +2692,40 @@ window; opening a normal panel afterward must still work.
 - **Status**: runtime-covered by
   `apps/desktop/test/plugin-desktop-control.test.mjs`; the native dialog
   journey is documented and deferred by the no-local-E2E policy
+
+## E2E-PLUGIN-session-open-activates-window: A user click on a plugin's session bar reveals the main window and opens that session once
+
+- **Preconditions**: A plugin granted `desktop.control` with a panel/widget or
+  renderer slot that calls
+  `pi.desktop.invoke({ operation: "session/open", args: [sessionId] })` from
+  its click handler. Two durable sessions exist. The main window is first
+  focused on another page, then occluded, minimized, and tray-hidden in turn.
+- **Steps**: 1) Click the plugin session entry for session A from each main
+  window state. 2) Click it while the target session is already open. 3) Open
+  session B in the background, both from a standalone timer and from a timer,
+  interval, I/O callback, or promise continuation scheduled by a click handler
+  that is still pending. Cover both the plugin panel and renderer slot paths.
+  4) Invoke `session/open` through local MCP and through a plugin agent tool.
+  5) Invoke with a missing session id, without `desktop.control`, and with a
+  failing host call. 6) Run unrelated operations (`session/create`,
+  `agent/prompt`) from the same click handler.
+- **Expected**: Every step-1 click brings the main window forward and selects
+  session A exactly once, including from another page; a hidden window is
+  recreated and its renderer awaited. Step 2 selects A once without a second
+  event. Steps 3-6 never bring the main window forward; step 5 rejects with its
+  coded error (`NOT_FOUND`, `PERMISSION_DENIED`, ...), and non-gesture
+  navigation keeps its existing background selection behavior.
+  `pi.app.getCapabilities().sessionOpenActivatesWindow` is true, and the
+  resolved `pi.desktop.invoke` promise is the UI receipt.
+- **Specs linked**: `07-plugins/03-plugin-api.md` (desktop control),
+  `03-runtime/01-ipc-protocol.md` (`session/open`)
+- **Acceptance**: D (plugins), Quality
+- **Milestone**: M6+
+- **Status**: Runtime-covered by
+  `apps/desktop/test/session-open-activation.test.mjs`,
+  `apps/desktop/test/plugin-desktop-control.test.mjs`, and
+  `apps/desktop/test/mcp-control.test.mjs`; real OS foreground acceptance on
+  Windows/macOS/Linux remains release qualification.
 
 ## E2E-PLUGIN-session-orchestrator-real-workers: Session Orchestrator creates and coordinates durable sessions
 
@@ -3930,6 +4025,24 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   restart, rollback, read-only checkpoints and upgrade covered by
   `crates/host-core/src/rpc/context_strategy.rs`.
 
+## E2E-HOOKS-provider-payload-budget
+
+- **Preconditions:** An isolated profile, a deterministic local Responses
+  provider that replays large encrypted reasoning, and a trusted extension with
+  `before_provider_request` handlers.
+- **Steps:** Over a long session, return the payload unchanged; remove content;
+  add the same block every turn while the provider reports real usage; replace
+  the encrypted reasoning with an equal amount of text, in one handler and
+  split across two; add more text than the context limit allows. Separately,
+  send a long prompt without spaces and change one character of it.
+- **Expected:** Unchanged, smaller and slightly edited payloads and repeated
+  small additions are dispatched, and automatic compaction still runs near the
+  limit. Text that crosses the limit fails with `context-validation` before
+  dispatch, even when the serialized payload became smaller.
+- **Specs:** 07-plugins/16 §6 (issue #3073).
+- **Status:** Real Runtime/local-HTTP integration automated in
+  `packages/agent-runtime/src/context-strategy.test.ts`.
+
 ## E2E-HOOKS-cancel-and-dispose
 
 - **Issue #816 extension:** Cancel a command while its prompt is visible and
@@ -4389,3 +4502,62 @@ Coverage: `plugin-view-open-request.test.mjs`, actual IPC handler coverage in
 The shipped File Manager's own source verification covers legacy path callers
 and identity replay; the Desktop journey asserts visible content and draft
 preservation against the bundled asset, not only a stored tab path.
+
+## E2E-EXPERT-session-experts-and-task-slots
+
+Multi-version Session Experts, orthogonal Base Modes (`Agent` | `PTC`),
+exclusive Host Task Slots (`Plan` | `Goal`), pure in-memory New Task Drafts,
+bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
+`/` Task + Builtin Commands menu.
+
+- **Preconditions**: Built native `host-core`, built Electron Desktop bundles,
+  bundled Expert plugins (`pi.expert-rust-auditor`, `pi.expert-release-guard`,
+  `pi.expert-cn-studio`) plus multi-plugin / multi-version test fixtures, and
+  an isolated local stub LLM server.
+- **Steps**:
+  1. Verify legacy v40 database migration (`pi.sqlite.v40.bak` backup, Epoch 2
+     stamp, open legacy tasks archived, transcript history preserved, sending
+     matrix across historical, newly created, and upgraded Expert versions).
+  2. Verify pure in-memory New Task Drafts (zero SQLite rows before first send,
+     preserved draft text / leading `[Plan]` or `[Goal]` chip / summoned Expert
+     across scope switches and history visits).
+  3. Verify `+` drop-up menu (`Summon Expert`, `Add files`, `Plan` / `Goal`
+     selection — never Agent/PTC), Expert image avatar (`<img>` data URI) vs
+     monogram fallback, bottom-left chip (avatar + ≤ 5-char name, hover `×`,
+     small-window `<= 560px` avatar-only mode), and portaled Hover Expert Card
+     on both Draft and locked persisted sessions.
+  4. Verify `/plan` and `/goal` fixed row-1 col-1 leading chip (inline space
+     trigger and `/` autocomplete with zero caret shift, Backspace removal) and
+     redesigned `/` menu (**Tasks** `/plan`, `/goal` first; **Commands** `/new`,
+     `/compact`, `/fast` next; zero mode-switching slash commands).
+  5. Verify multi-version coexistence (breaking v1 + v2 side by side, smooth
+     lazy auto-upgrade on next send, disable/uninstall blocking, fork full
+     Session State copy, hard-delete cleanup, per-role subagent isolation, PTC
+     sandbox projection, `beforeTurnFinish` in-place revisions, 256-revision
+     loop defense confirmation, and durable `requestConfirmation` restart
+     recovery).
+  6. Let sibling delegates outlive their parent turn. Stop one while it is
+     connecting to MCP. Only its running sibling may still dispatch. Verify a
+     stale foreground call and a marker without a live delegation both return
+     `TOOL_TURN_CANCELLED` without executing a tool. Controlled checks:
+     `apps/desktop/test/plugin-execute-notification.test.mjs` and
+     `packages/agent-runtime/src/subagent-scheduler.test.ts`.
+  7. Draft a Plan in PTC with trusted instruction hooks enabled. Check that
+     both fixed and per-turn guidance use Plan mode, not the underlying PTC
+     mode. After approval verify PTC execution and Expert tools remain scoped.
+- **Expected**: Every invariant holds end-to-end across Renderer, Electron
+  Main, Rust `host-core`, SQLite, and Agent Runtime sidecar.
+- **Specs linked**: `docs/spec/07-plugins/19-session-experts.md`,
+  `docs/adr/session-experts-and-task-slots.md`,
+  `docs/spec/04-ux/04-builtin-commands.md`,
+  `docs/spec/03-runtime/04-data-storage.md`.
+- **Coverage**: `scripts/e2e-session-experts.mjs` (`test:e2e:session-experts`, 24 checks),
+  `scripts/e2e-session-experts-subagents.mjs` (`test:e2e:session-experts:subagents`, 19 checks),
+  `scripts/e2e-session-experts-tasks-guards.mjs` (`test:e2e:session-experts:tasks-guards`, 19 checks),
+  `scripts/e2e-session-experts-lifecycle-gates.mjs` (`test:e2e:session-experts:lifecycle`, 32 checks),
+  `scripts/e2e-session-experts-migration-sending.mjs` (`test:e2e:session-experts:migration-sending`, 37 checks),
+  `scripts/e2e-session-experts-loop-defense.mjs` (`test:e2e:session-experts:loop-defense`, 21 checks),
+  `scripts/e2e-session-experts-plan-goal-states.mjs` (`test:e2e:session-experts:plan-goal`, 29 checks),
+  `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 31 checks),
+  `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 18 checks covering real stdio bare/relative commands, real loopback Streamable HTTP, remote HTTPS `netGrant` egress denial and cross-origin `302` redirect rejection, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
+- **Status**: Automated & Passed (all 9 scripts present and passing).

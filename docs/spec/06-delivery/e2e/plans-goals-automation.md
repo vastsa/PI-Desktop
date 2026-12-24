@@ -165,6 +165,48 @@ being fetched on every subsequent poll.
 - **Status:** Automated in `node scripts/e2e-scheduled.mjs`; run against the
   request candidate per AGENTS.md, with tested head and base recorded.
 
+## E2E-SCHEDULED-target-session-reuse
+
+- **Preconditions:** Isolated desktop profile, Host and reused local
+  dependencies; one project with at least two user conversations and a second
+  project; local fixture model so no provider credentials are needed.
+- **Steps:** Create a `reuse` task and select **Target session**, verifying
+  **Auto (host default)** and a most-recently-active, mode-matched candidate
+  list scoped to the task's project; save a target and confirm the **Target
+  session** fact in the task detail. Run now and read the admitted run's
+  transcript inside the chosen conversation, including with a second task
+  targeting the same chat and with a user turn in progress. Switch the project,
+  clear the target back to Auto, switch the task to `perRun`, then delete the
+  targeted conversation and point a task at a conversation from the other
+  project through a workspace-scoped caller; repeat the run for each state.
+- **Expected:** A saved target writes directly into the existing conversation
+  without creating a scheduler-owned session; `task_runs.owns_session = 0`
+  keeps that chat in the sidebar and session search, while legacy NULL runs
+  stay scheduler-owned. Switching the project resets an incompatible target;
+  clearing the pin resumes Auto reuse (`COALESCE(owns_session, 1) = 1`) rather
+  than continuing in the previously targeted chat; `perRun` ignores the pin.
+  Deleted, cross-project or mode-incompatible targets fall back safely to Auto,
+  a workspace-scoped caller cannot pin outside its workspace, and a busy target
+  retries instead of recording a dispatch failure. Two tasks sharing one target
+  keep separate run records by turn, and the task's permission mode remains a
+  per-turn ceiling.
+- **Coverage:** `crates/host-core/src/rpc/scheduled_target_session_tests.rs`
+  (persistence, dispatch, workspace boundary, clear-to-Auto, `perRun`, deleted
+  and cross-workspace fallback, sidebar visibility),
+  `apps/desktop/test/scheduled-workspace.test.mjs` (picker, detail facts,
+  workspace/mode candidate filtering), and
+  `apps/desktop/test/scheduled-runner.test.mjs` (turn-keyed runs, early turn
+  finalization, busy-target retry and permission ceiling). These are Host and
+  renderer/main-process regression suites, not a native Electron E2E run.
+- **Specs:** `03-runtime/04-data-storage.md` §4.11,
+  `03-runtime/06-host-rpc-protocol.md` (Scheduled tasks), `04-ux/01-ui-ia.md`
+  §3.3; ADR scheduled-desktop-automations.
+- **Acceptance:** Additive `config_json` contract; legacy `reuse` behavior is
+  unchanged when no target is saved.
+- **Milestone:** Post-MVP desktop automations.
+- **Status:** Automated in the Host and renderer/main-process regression
+  suites; the native desktop user path through this scenario stays manual.
+
 ### Scheduled execution-status wording (English / Simplified Chinese)
 
 - Open Scheduled with a normally ended session whose transcript reports that
@@ -232,7 +274,7 @@ being fetched on every subsequent poll.
 - **Status**: Automated by `scripts/e2e-plan.mjs` and the runtime Plan transition
   tests with a scripted provider boundary.
 
-## E2E-106: SubmitPlan rejects into editable planning and resubmits a new artifact
+## E2E-106: SubmitPlan rejects into editable planning and revises the same file
 
 - **Preconditions**: A project-bound session starts in Agent with Auto permission,
   then enters Plan with a provider;
@@ -243,10 +285,10 @@ being fetched on every subsequent poll.
   `plan_approvals` row. 3) Inspect the card's title and artifact opener; confirm
   the opener uses the bundled file view when it is launchable and the host
   file tab otherwise (D452), and that the question/description,
-  validity/deadline, and status are absent with only Approve and Reject
-  offered. 4) Verify the main approval button defaults to Auto even if an older
-  device-wide preference was Ask. 5) Reject the
-  proposal. 6) Confirm durable mode is Plan, live state is editable `planning`,
+  validity/deadline, and status are absent. Check Approve, Reject, and Exit
+  Plan while keeping the file. 4) Verify the main approval button defaults to
+  Auto even if an older device-wide preference was Ask. 5) Reject the
+  proposal. 6) Confirm the Plan task is `writing`, live state is editable `planning`,
   the approval gate is cleared, and a later prompt is accepted. 7) Let the
   Agent revise and call `SubmitPlan` once in that new turn with a complete
   snapshot. 8) Approve the second proposal using the main Auto button.
@@ -254,9 +296,12 @@ being fetched on every subsequent poll.
   global default is Auto; verify each card follows its own Session even when
   another Session is active. 10) In an Auto Session, explicitly approve with
   Ask from the menu and verify the return to Agent uses Ask.
-- **Expected**: Host preserves the exact submitted Markdown bytes in a new
-  unique artifact, records its relative path/hash/size with structured
-  title/question, and never lets the renderer or sidecar write or replace it.
+- **Expected**: On initial submission, Host preserves the exact submitted
+  Markdown bytes in a new unique `.pi/plan/*.md` artifact, records its relative
+  path/hash/size with structured title/question, and never lets the renderer or
+  sidecar write or replace it directly; subsequent revisions of the same Plan
+  update that single `.pi/plan/*.md` file in place while each approval row
+  retains its own immutable Markdown snapshot and hash.
   The title-derived artifact filename is recognizable from the title, including
   non-ASCII title characters. The card shows the title and opens the artifact in
   the bundled file view, falling back to the host file tab when that view is not
@@ -264,19 +309,28 @@ being fetched on every subsequent poll.
   it does not require inline question/Markdown/hash/size or a validity/deadline
   indicator. The approval default follows the owning Session's effective
   permission, ignoring legacy device-wide approval history. Main-button
-  approval preserves Auto across Plan → Agent; an explicit menu choice changes
-  the execution permission. Reject sends no mode and preserves it.
-  Rejection is terminal for the first row, leaves durable mode Plan, and returns
-  live state to editable planning. The later prompt/resubmission creates a
-  second complete Markdown snapshot and a different `.pi/plan/*.md` artifact.
+  approval preserves Auto and the session's active Base Mode (`Agent` or `PTC`)
+  across Plan execution; an explicit menu choice changes the execution
+  permission. Reject sends no mode and preserves it.
+  Rejection is terminal for the first row and returns the task to editable
+  planning without changing Agent/PTC. Resubmission creates a distinct approval
+  with a complete snapshot and updates the same `.pi/plan/*.md` file in place.
   Also exercise that sequence by typing a revision in the pending Plan composer
   and sending it. With a long localized action label, verify the toolbar keeps
   its controls on one line at 450–768 px and the compact send button retains
   its accessible name. Typing leaves the first proposal pending. Sending rejects it
   and delivers the revision once to the same Plan session. The revised proposal
-  awaits approval with the Session's original permission. The first artifact
-  retains its original bytes. Approving the second proposal with
-  the Session's Auto mode still changes the same Agent to Agent and queues execution.
+  awaits approval with the Session's original permission. The first history
+  card is rejected and superseded, retaining the original Markdown and hash.
+  Only one file remains, with the new bytes and hash. Approving the second
+  proposal with Auto preserves the base mode and queues execution.
+  For an externally edited file, restore the submitted bytes before confirming
+  the edit. The stale confirmation must return `PLAN_FILE_MODIFIED` with the
+  restored hash, without changing permission or queuing execution. Confirming
+  the actual current edit executes that exact snapshot. Oversized and blank
+  edits must leave the pending proposal recoverable.
+  Host fault-injection tests also verify that a failed task-phase write leaves
+  rejection or execution completion uncommitted and retryable.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `04-ux/03-permission-ux.md`,
@@ -295,7 +349,8 @@ being fetched on every subsequent poll.
   entered CDP or output. The no-key run also covers
   `E2E-106-session-permissions`: eight native main-button/menu/rejection cases
   verify explicit Ask/Accept edits/Auto, inherited global modes, ignored legacy
-  device history, durable Plan-to-Agent permission and renderer reload. Run
+  device history, durable Plan-to-Base-Mode (`Agent` / `PTC`) approval
+  permission and renderer reload. Run
   `node scripts/e2e-plan-ui.mjs --permissions-only` for this focused gate.
   Each seeded Session owns a distinct probe tool-call identity. No provider is
   configured for these cases; automatic execution reports the expected missing
@@ -396,26 +451,22 @@ being fetched on every subsequent poll.
   controls in English. 2) Enter Plan and inspect planning/approval/queue/
   terminal states while the renderer remains alive. 3) Approve and reject a
   proposal, confirming that the approval surface disappears after host
-  confirmation. 4) Inspect the Commands section and confirm it contains exactly
-  `builtin.session.new`, `builtin.agent.compact`, `builtin.session.fast` and the
-  four `builtin.mode.*` commands, with `/new`, `/compact`, `/fast`, `/agent-mode`,
-  `/ptc-mode`, `/plan-mode` and `/goal-mode` in the builtin `/` group. Confirm the removed
-  command IDs and `newChat` / `openProject` / `openSettings` dispatch aliases are
-  absent. Use `/ptc-mode`, `/plan-mode` and `/agent-mode` to switch the active
-  idle session, confirming the Composer chip changes immediately. Type a prompt
-  after each alias in the same draft and send it; confirm the mode changes and
-  the prompt remains as a visible user turn. Send an alias alone and confirm it
-  remains a local mode switch without creating an empty transcript turn. If
-  prompt dispatch fails, confirm the complete draft remains editable. 5) Reload
+  confirmation. 4) Check that `/` lists `/plan` and `/goal` as tasks before
+  `/new`, `/compact`, and `/fast`, without legacy mode-switch commands. Select
+  a task via `+` or `/`, confirm its leading chip leaves Agent/PTC unchanged,
+  and verify that only the prompt reaches the model. A chip alone cannot be
+  sent. If dispatch fails, the complete draft remains editable. 5) Reload
   after a terminal proposal and inspect the session while asserting that
   Electron Main and Host process identities did not change. 6) Repeat in
   zh-CN. 7) Search visible commands for the removed Chat mode and
   request-changes controls. Host/app restart recovery is exercised separately
   by E2E-108 and E2E-109.
-- **Expected**: Agent is the default; the left-of-input Composer chip is the
-  sole active-session Agent/PTC/Plan/Goal control. Plan approval shows the title,
+- **Expected**: Agent is the default. The Composer base-mode control shows
+  Agent or PTC independently of the task. Rejected Plans restore the writing
+  exit action, including after reload. Plan approval shows the title,
   artifact opener, Ask/Accept edits/Auto initialized from the owning session,
-  and approve/reject only. New Goal runs show run controls instead. Verify the
+  and approve, reject, and exit-with-file actions. New Goal runs show run
+  controls instead. Verify the
   shell catalog/fallback status and localized failed-closed states. No
   Chat mode, `/chat-mode`, request-changes action, inline Markdown/hash/size
   requirement, or stale actionable queue is exposed; terminal checkpoint
@@ -555,8 +606,10 @@ being fetched on every subsequent poll.
 
 - **Preconditions**: Idle project session, shipped Goal definition, isolated
   writable workspace and deterministic model fixture.
-- **Steps**: Select Goal in the Composer or use `/goal-mode`, then send an
-  objective with checkable criteria. Observe the `work` claim and Agent input
+- **Steps**: Select Goal via the Composer `+` menu or use `/goal` (confirming
+  legacy `/goal-mode` is no longer registered), then send an
+  objective with checkable criteria. Observe the `work` claim and Base Mode
+  (`Agent` or `PTC`) input
   reset. Continue once under the same run and stage policy. Finish via
   `CompleteStage` with the declared goal artifact and per-criterion evidence.
   Reload and inspect the run and transcript. Repeat with a blocked report.
@@ -677,7 +730,10 @@ being fetched on every subsequent poll.
 ## E2E-SCHEDULED-cancelled-quit-keeps-runner
 
 - **Scenario:** Cancelled quit and automatic runs (issue #2048, D363).
-- **Expected:** An explicit quit that the user cancels in the quit confirmation leaves the app running with no `app shutdown` lifecycle entry and no scheduled-runner stop. A task that becomes due afterwards still runs automatically, and its `nextRunAt` advances. A later quit prompts again; Confirm runs the ordered shutdown, the process exits with code 0, and the runtime log records `scheduled runner stopped` exactly once. Only the shutdown handler listens to `before-quit`; services that must survive a cancelled quit stop through `onConfirmedQuit`.
+- **Expected:** Cancel Quit during a streaming turn. The turn completes with no
+  `app shutdown` entry or scheduled-runner stop. A task that becomes due then
+  runs automatically and advances `nextRunAt`. Once idle, the next Quit exits
+  with code 0 without a prompt and logs `scheduled runner stopped` exactly once.
 - **Automation:** `pnpm test:e2e:scheduled-quit-cancel` (`scripts/e2e-scheduled-quit-cancel.mjs`) drives the built desktop, preload, real Host SQLite and agent sidecar over CDP in an isolated profile, clicking the in-app confirmation with real pointer input. Only the model is a local SSE fixture; the due instant is set through `configJson.nextRunAt` instead of waiting for the wall clock. Requires `apps/desktop/out` and a host-core debug binary.
 
 ## E2E-PLAN-HISTORY: Immutable submissions retain current status in chat
@@ -693,7 +749,8 @@ preload, API normalization, store events, ToolRow, and Markdown renderer.
 3. Complete execution, submit/reject a revision, and read both newest/older
    pages: retain both exact bodies and statuses, mark only the older Plan
    superseded, and leave unrelated sessions/Goal untouched.
-4. Submit/reject Goal and check localized Chinese status.
+4. Load a historical rejected `SubmitGoal` fixture after host restart. Check
+   its Chinese status and artifact action without activating a new Goal approval.
 5. Continue chat, append a compaction checkpoint, restart host and renderer:
    both versions remain readable; no historical card has approval controls.
 
@@ -758,6 +815,21 @@ compaction injection.
   pending model settings, newer picker choices, live/background turn attribution,
   legacy grouping and fixed Latin duration symbols with localized elapsed labels. Paid live-model checks below
   remain opt-in and are not a prerequisite for this offline repair suite.
+
+### Goal deadline cleanup after dispatch (offline)
+
+With a due goal and an idle run, let Agent Host accept the continuation.
+Make `goals.setNextDue` fail with `INTERNAL` when clearing `nextDueAt`.
+Repeat with `HOST_UNAVAILABLE`. Verify that Desktop reports each failure
+without pausing the goal or scheduling a retry. While the turn is active,
+poll the still-due goal again and verify that no second turn starts.
+Edit the objective and budget after continuation acceptance but before cleanup;
+verify the original checkpoint clears, the edit survives, and a fresh Host
+and scheduler after restart cannot dispatch that checkpoint again. Repeat
+with a pause and with a replacement at the same timestamp on the same run:
+cleanup must never overwrite the newer decision. The offline Host/scheduler
+fixture is `node scripts/e2e-goal-resume-cleanup.mjs` (with the isolated
+`PI_SCRATCH_DIR` and built Host).
 
 ### Goal run controls with a live model (opt-in, paid)
 
@@ -854,9 +926,10 @@ not a claim of installed-client or live-provider acceptance.
   proxy and use Host-recorded execution, not a model verdict. Restart preserves
   terminal/waiting state; duplicate settlement cannot recharge accounting.
 - **Companion negatives**: Runtime/Host tests cover invalid/oversized reports,
-  original exit gates, stale/cross-session claims, paused/stopped runs and input
-  edits. The stdio proxy tests retain denies for start/control/update/resolve/
-  settlement and configuration methods. Saved snapshots gain reporting guidance
+  original exit gates, stale/cross-session claims, paused/stopped runs, input
+  edits, and a report-less completion after a stored blocked report. The stdio
+  proxy tests retain denies for start/control/update/resolve/settlement and
+  configuration methods. Saved snapshots gain reporting guidance
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.
@@ -866,11 +939,19 @@ not a claim of installed-client or live-provider acceptance.
 Run `pnpm test:e2e:plan-artifact-reopen` in an isolated Desktop profile. Seed a
 real host-owned artifact, click the production history card and assert the
 bundled File Manager displays its body. Close the inner document and click the
-same card again; select another document and click again. Both must display
-the plan. Extended coverage edits a draft, repeats the click and switches
+same card again; open the Explorer tab, select another document and click the
+card again. Both must display the plan. Extended coverage edits a draft,
+repeats the click and switches
 A-to-B-to-A without replaying the consumed command. Disk contents stay intact.
 `scripts/e2e-plan-artifact-reopen.mjs` proves document content; the existing
-plan-history fixture proves renderer routing and fallback only. Request/store
+plan-history fixture proves renderer routing and fallback only. Run
+`node scripts/e2e-plan-artifact-reopen.mjs --automatic-only` to submit a pending
+plan in a fresh session and verify its actual document appears without clicking
+an opener. `plugin-standby-user-path.test.mjs` additionally holds a real sandboxed
+view's bootstrap response: an automatic plan request arriving after document
+load but before the first `view:open` subscription must be delivered once when
+that subscription is installed. Only the latest queued request is delivered,
+and an older initial URL must not supersede it. Request/store
 and IPC contract tests additionally cover proposal restoration, late receipts,
 invalid identity metadata and absent-plugin fallback.
 
@@ -899,3 +980,15 @@ invalid identity metadata and absent-plugin fallback.
   real production sidecar, isolated Host, and loopback-only HTTP fixture; runtime
   positive/negative parsing and desktop catalog/coordinator coverage are also
   automated.
+
+## E2E-GOAL-pause-after-due-poll
+
+1. Checkpoint two Goals with a delay. Finish their turns and let both
+   deadlines pass. Hold the first continuation after Desktop has polled both.
+2. Pause the second Goal and wait for confirmation. Release the first.
+   Verify only the first starts. The second Goal and run stay paused, the
+   deadline stays empty and another poll starts no turn.
+3. Repeat with a changed deadline on the same run and revision. A stale
+   dispatch, retry, pause or clear must leave the new deadline intact.
+4. Let a current checkpoint become due. Reject its first dispatch as busy,
+   then allow it. Verify one accepted continuation and a cleared deadline.

@@ -36,10 +36,11 @@ position or MIME metadata, and each user click has a new request ID.
 Desktop uses the active plugin registration, existing view/read grants,
 activation scope and version to select the format. `0.14.0-pi.2` is the first
 Desktop rebuild supporting it; later `0.14.0-pi.N` revisions retain the contract.
-Other release lines, including upstream builds without confirmed protocol
-support, retain ordinary path opens and use the host viewer with a notice for
-positioned or MIME-dependent requests. The new plugin continues accepting
-plain paths and the preceding host request-ID metadata.
+The re-vendored upstream `0.16.0-pi.1` line also implements the contract; other
+release lines, including upstream builds without confirmed protocol support,
+retain ordinary path opens and use the host viewer with a notice for positioned
+or MIME-dependent requests. The new plugin continues accepting plain paths and
+the preceding host request-ID metadata.
 
 The existing opaque `location`, cold `piViewOpen` query and warm `view:open`
 event carry the envelope without a generic Plugin SDK or IPC schema change.

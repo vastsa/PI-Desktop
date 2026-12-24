@@ -262,6 +262,15 @@ pub(crate) fn check_artifact_directory(
     open_pinned(&directory.join(".anchor"), create_from).map(drop)
 }
 
+/// Whether `path` currently names one ordinary, single-link file. This
+/// classifies links before artifact capture so their rejection is treated as
+/// intentional cleanup rather than a transient capture failure.
+pub(crate) fn artifact_entry_single_link(path: &Path) -> io::Result<bool> {
+    let target = open_pinned(path, None)?;
+    let file = target.parent.open_read(target.name)?;
+    platform::is_single_link(&file)
+}
+
 pub(crate) fn open_artifact_file(path: &Path) -> io::Result<fs::File> {
     let target = open_pinned(path, None)?;
     let file = target.parent.open_read(target.name)?;
@@ -295,6 +304,20 @@ fn write_new_file(path: &Path, base: Option<&Path>, bytes: &[u8]) -> io::Result<
 pub(crate) fn discard_artifact_object(path: &Path) -> io::Result<()> {
     open_pinned(path, None)?.remove()
 }
+
+/// Remove one non-directory entry beneath pinned artifact directories. The
+/// final component is never followed, so a symlink or hard link is unlinked
+/// as the entry itself, never through its target.
+pub(crate) fn remove_artifact_entry(path: &Path) -> io::Result<()> {
+    open_pinned(path, None)?.remove_entry()
+}
+
+/// Remove one ordinary directory beneath pinned artifact directories after
+/// its contents have been reconciled. An ancestor swap fails the pin.
+pub(crate) fn remove_artifact_directory(path: &Path) -> io::Result<()> {
+    open_pinned(path, None)?.remove_directory()
+}
+
 /// A checked pathname anchored to its actual parent object, not a second
 /// lookup through potentially replaced ancestor names.
 pub(super) struct ScopedTarget<'a> {
@@ -336,6 +359,14 @@ impl ScopedTarget<'_> {
 
     pub(super) fn remove(&self) -> io::Result<()> {
         self.parent.remove_file(self.name, self.path)
+    }
+
+    fn remove_entry(&self) -> io::Result<()> {
+        self.parent.remove_entry(self.name)
+    }
+
+    fn remove_directory(&self) -> io::Result<()> {
+        self.parent.remove_directory(self.name)
     }
 }
 

@@ -191,6 +191,25 @@ export function resolveContextUsageDisplay(value: unknown): ContextUsageDisplay 
   return value === "used" ? "used" : "remaining";
 }
 
+export type ContextUsageLevel = "comfortable" | "caution" | "warning" | "critical";
+
+/**
+ * Capacity ring severity derived strictly from actual remaining context
+ * percentage, independent of whether the UI displays used or remaining tokens
+ * (issue #3114):
+ * - `> 30%`: `comfortable` (normal)
+ * - `> 15%` and `<= 30%`: `caution` (yellow)
+ * - `> 10%` and `<= 15%`: `warning` (orange)
+ * - `<= 10%`: `critical` (red)
+ */
+export function contextUsageLevel(remainingPercent: number): ContextUsageLevel {
+  if (!Number.isFinite(remainingPercent)) return "comfortable";
+  if (remainingPercent <= 10) return "critical";
+  if (remainingPercent <= 15) return "warning";
+  if (remainingPercent <= 30) return "caution";
+  return "comfortable";
+}
+
 export type ContextUsageView = {
   display: ContextUsageDisplay;
   /** Percentage the trigger, heading, and popover lead with. */

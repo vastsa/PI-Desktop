@@ -58,12 +58,17 @@ lists alternatives, `Task.model` on a resume is refused, and an over-budget chai
 reports `Delegation <id> has read too much to resume cheaply`. No separate code
 distinguishes evicted from never-existed, because the model's action is the same.
 
-### 5. Only `completed` and `failed` are resumable
+### 5. Only `completed`, `failed` and `timed_out` are resumable
 
 A failed run's reads still count and its failed assistant row is dropped like any
-error row, while `stopped` and `aborted` encode an explicit Stop or disposal. A
-terminal parent error settles interrupted delegates as `failed` with
-`SUBAGENT_PARENT_FAILED`, which preserves manual resume eligibility (#680).
+error row, while `stopped` and `aborted` encode an explicit Stop or disposal.
+`SUBAGENT_PARENT_FAILED` denotes a delegate actually interrupted by a parent
+failure and preserves manual resume eligibility (#680). A parent error alone
+no longer interrupts background delegates under cross-turn scheduling.
+An explicit `timed_out` was already eligible; this does not create a timeout
+or widen the role, model, scope or read-budget checks. Repeated identical
+specific terminal failures gate the next resume, not delivery (see
+[cross-turn scheduling](async-background-task-and-subagent-scheduling.md)).
 
 ### 6. One live record per chain, ever
 

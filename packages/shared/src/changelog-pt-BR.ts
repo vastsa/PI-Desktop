@@ -2,8 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "Chame Session Experts versionados dos plugins ativados: o avatar e os detalhes do especialista ficam ao lado do seletor de permissões, e a escolha é bloqueada ao enviar a primeira mensagem.",
+      "Agent e PTC são os modos base, enquanto Plan e Goal compartilham um único slot de tarefa exclusivo; digite /plan ou /goal, ou use o menu +, para fixar um chip de tarefa no início de um rascunho que permanece apenas na memória até o envio.",
+    ],
+  },
+  {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Tarefas Bash em segundo plano e subagentes continuam funcionando entre turnos sem bloquear o turno atual, e seus resultados retornam automaticamente em um novo turno.",
       "Ao reescrever uma conversa, se não for possível confirmar que o trabalho em segundo plano parou, a reescrita agora falha com um erro em vez de truncar o histórico enquanto resultados ainda podem chegar.",
@@ -12,6 +20,20 @@ export const ptBREntries: ChangelogEntry[] = [
       "O Gerenciador de arquivos incluído ganha encaixe na barra lateral esquerda ou direita e visualizações de Markdown.",
       "O uso do computador no Windows reconhece janelas elevadas pelo nível de integridade: janelas do mesmo nível funcionam, enquanto janelas com integridade maior e campos de senha continuam protegidos.",
       "A compactação automática agora considera atualizações previstas de mensagens do sistema e esquemas de ferramentas antes de decidir compactar, evitando solicitações grandes demais.",
+      "O Windows agora pode se conectar com autenticação por senha SSH usando um cliente OpenSSH compatível, e a criação de projeto remoto distingue pastas negadas ou ausentes de falhas de conexão, inclusive caminhos digitados manualmente.",
+      "O Public WebUI agora está disponível separadamente em Configurações → Sistema: defina uma senha e aponte um proxy reverso HTTPS na mesma máquina para o upstream exibido. Não é necessário domínio ou IP fixos; a porta LAN mantém seu endereço direto e verificações de pareamento e explica solicitações de proxy rejeitadas.",
+      "No navegador integrado, escolha Selecionar um elemento e clique em um elemento para anexar seu HTML ao rascunho atual; revise ou remova o arquivo antes de enviar e pressione Escape para cancelar a seleção.",
+      "Plugins confiáveis podem congelar suas próprias instruções de sistema por sessão, modo e janela de contexto; restaurar uma sessão reutiliza as seções autorizadas sem congelar regras do Desktop ou hooks dinâmicos de outros plugins.",
+      "Os aprimoramentos oficiais podem incluir uma visão geral limitada da memória de usuário e projeto quando a recuperação de IA está ativada: a visão geral fica fixa entre turnos e reinícios até o próximo checkpoint de contexto, a recuperação lê fatos atuais incluindo em conversas em segundo plano e as gravações de IA continuam sendo uma opção separada.",
+      "A visualização Artefatos da sessão do Gerenciador de arquivos agrupa versões salvas por arquivo ou turno do usuário, independentemente do Git: compare o texto mantido, revele o original ou salve uma nova cópia, inclusive em conversas sem projeto.",
+      "Comandos Bash locais em um turno da sessão agora recebem um PI_OUTPUT_DIR por execução para os entregáveis gerados, enquanto o Host mantém versões de arquivo limitadas separadamente do scratch, das alterações do espaço de trabalho e da reversão de revisão.",
+      "Conversas do Desktop podem trocar o modelo e o nível de raciocínio durante uma tarefa ativa: a seleção salva se aplica na próxima solicitação normal ao modelo, preservando o stream atual e suas tentativas, as ferramentas e resultados já iniciados, e a mesma conversa e turno.",
+      "O compositor mostra se a troca de modelo está na fila ou se sua entrega falhou ou é desconhecida; tarefas que terminam antes de outra solicitação mantêm a escolha para o próximo turno do usuário, subagentes existentes mantêm seu próprio modelo, e Pi nativo, sessões de Host remoto e ambientes headless mantêm suas capacidades atuais.",
+      "Plugins com acesso de leitura ao espaço de trabalho podem descobrir o diretório scratch da sessão local ativa sem alterar as pastas registradas do projeto.",
+      "Links e imagens de chat no Windows mantêm os separadores de caminho antes da pontuação, para que arquivos em diretórios de sessão .pi-desktop abram no caminho esperado.",
+      "Os eixos de tipografia da resposta agora são independentes: o tamanho do texto da resposta redimensiona a resposta da IA, seus blocos de código e o balão de entrada, enquanto o tamanho do texto da interface move apenas a interface, e os seletores de fonte de resposta e código aplicam sua própria fonte em vez de herdar a pilha da interface. Uma instalação que só tinha tamanho de interface mantém o tamanho de transcrição já exibido, e backups portáteis e sincronização de configuração agora carregam o tamanho da resposta, a fonte da resposta e o marcador de eixos de tipografia.",
+      "O Gerenciador de arquivos incluído foi atualizado para 0.16.0: os artefatos de sessão agora oferecem visualizações em árvore e lista com um controle de expandir/recolher tudo, e a visualização compartilha o layout da área de trabalho, a navegação por pastas de sessão e as superfícies de visualização.",
+      "Conversas do LAN WebUI podem escolher o nível de raciocínio: toque no chip ao lado do modelo para escolher entre os níveis que o modelo atual aceita, também na página de nova conversa, e o próximo turno o usa no telefone e no Desktop.",
     ],
   },
   {

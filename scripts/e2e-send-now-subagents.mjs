@@ -22,7 +22,8 @@ register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta
 const { createAgentHostBridge } = await import("../apps/desktop/electron/main/agent-host-bridge.ts");
 const { registerAgentIpc } = await import("../apps/desktop/electron/main/ipc/agent-ipc.ts");
 const { createSessionCoordination } = await import("../apps/desktop/electron/main/runtime/session-coordination.ts");
-const { createSubagentContinuationCoordinator } = await import("../apps/desktop/electron/main/runtime/subagent-continuations.ts");
+const { createAsyncContinuationServices } = await import("../apps/desktop/electron/main/runtime/subagent-continuations.ts");
+const { createPlanRuntime } = await import("../apps/desktop/electron/main/runtime/plans.ts");
 // Rust's Windows known-folder lookup ignores HOME/USERPROFILE. Refuse before
 // Host startup rather than risk touching real global agent documents.
 if (process.platform === "win32") throw new Error("Send now E2E requires Linux/macOS HOME isolation; no Host or registry writes were attempted.");
@@ -53,7 +54,7 @@ const activeTurns = new Map();
 const handlers = new Map();
 const pending = new Map();
 let child, lines, vite, bridge, provider, slice, state, sessionId;
-let subagentContinuations;
+let continuations, plans;
 let appendGate = null;
 let parentHeldResponse = null;
 let ordinaryHandled = false;
@@ -109,7 +110,14 @@ async function respondModel(req, res) {
       if (!res.writableEnded) abortedDelegates.add(name);
       changed();
     });
+  } else if (lastUser === "Ordinary follow-up.") {
+    assert.equal(ordinaryHandled, false);
+    assert.ok(reportsHandled && payload.messages.some(message => message.role === "assistant" &&
+      JSON.stringify(message.content).includes("Both delegate reports received.")));
+    ordinaryHandled = true;
+    reply(res, { content: "Ordinary follow-up processed." });
   } else if (hasTaskReport) {
+    assert.equal(reportsHandled, false);
     reportsHandled = true;
     reply(res, { content: "Both delegate reports received." });
   } else if (lastUser === "Start two delegates and wait.") {
@@ -127,11 +135,8 @@ async function respondModel(req, res) {
     }
   } else if (lastUser === "Correct the plan now.") {
     reply(res, { content: "Correction handled while delegates are running." });
-  } else if (lastUser === "Ordinary follow-up.") {
-    ordinaryHandled = true;
-    reply(res, { content: "Ordinary follow-up processed." });
   } else {
-    reply(res, { content: "Both delegate reports received." });
+    assert.fail("Unexpected parent prompt");
   }
   changed();
 }
@@ -139,13 +144,9 @@ const model = createServer((req, res) => {
   void respondModel(req, res).catch((error) => { eventError = error; res.destroy(); changed(); });
 });
 const coordination = createSessionCoordination({ activeTurns, getMainWindow: () => null, getViewingSessionId: () => null });
-async function finishTurn(id, reason, _errorCode, options = {}) {
-  const turnId = options.turnId ?? activeTurns.get(id);
-  if (!turnId || activeTurns.get(id) !== turnId) return;
-  await host.call("session.endTurn", { turnId, status: reason, createNotification: false });
-  activeTurns.delete(id);
-  bridge?.agentHost.endTurn(id, turnId, reason === "aborted" ? "interrupted" : reason === "error" ? "failed" : "completed");
-  subagentContinuations?.wake();
+async function finishTurn(id, reason, errorCode, options) {
+  await plans.finishTurn(id, reason, errorCode, options);
+  continuations.subagentContinuations.wake();
   changed();
 }
 async function ingest(envelope) {
@@ -196,7 +197,7 @@ try {
       pending.delete(message.id); clearTimeout(entry.timer);
       message.error ? entry.reject(new Error(JSON.stringify(message.error))) : entry.resolve(message.result);
     } else if (message.method === "subagent.deliveriesReady") {
-      subagentContinuations?.wake();
+      continuations?.subagentContinuations.wake();
     } else if (message.method === "agent.event") {
       eventWork = eventWork.then(() => ingest(message.params)).catch((error) => { eventError = error; changed(); });
     }
@@ -232,10 +233,22 @@ try {
     // wake observation waits on queue notifications instead of polling.
     onQueueChange: (event) => { slice?.applyQueueChanged(event); changed(); } });
   await bridge.agentHost.start();
-  subagentContinuations = createSubagentContinuationCoordinator({
+  continuations = createAsyncContinuationServices({
     getSidecar: () => sidecar, getHost: () => host,
     start: (id, origin) => bridge.startBackgroundContinuation(id, origin),
-    isQuitting: () => false, log() {},
+    isQuitting: () => false, log: assert.fail, getLocale: () => "en", sendToast: assert.fail,
+    onSessionDrained: id => void bridge.requests.reconcile(id),
+  });
+  plans = createPlanRuntime({
+    runtimeState: { host, agentHostBridge: bridge }, coordination,
+    planState: { approvedExecutionDrain: null }, logger: { app: assert.fail },
+    scheduledRunsBySession: new Map(), activeToolCalls: new Map(), planSubmissionTurnIds: new Set(),
+    approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(), approvedExecutionTurns: new Map(),
+    startedApprovedExecutions: new Set(), finishedApprovedExecutions: new Set(), dispatchingApprovedExecutions: new Set(),
+    inFlightExecutionFinishes: new Set(), pendingExecutionFinishes: new Map(),
+    announceTurnEnded() {}, sendToRenderer() {}, emitAgentEvent: assert.fail,
+    acquireSessionOperation: coordination.acquireSessionOperation, isQuitting: () => false,
+    hasPendingBackgroundWork: continuations.hasPendingBackgroundWork,
   });
   sessionId = (await host.call("session.create", { title: "Send now fixture", mode: "agent", projectPath })).session.id;
   if (process.argv.includes("--auto")) await host.call("session.configure", { id: sessionId, mode: "agent", permissionMode: "auto" });
@@ -300,10 +313,11 @@ try {
   assert.equal(held.size, 2);
   assert.equal(abortedDelegates.size, 0);
 
-  // Parent settlement drains the ordinary FIFO input; both delegates stay held.
-  await until(() => ordinaryHandled && events.some((entry) => entry.event.type === "message_end" &&
-    entry.event.message.content === "Ordinary follow-up processed."), "Ordinary follow-up did not run after parent settlement");
-  await until(() => !activeTurns.has(sessionId), "Ordinary follow-up turn did not settle");
+  await until(() => !activeTurns.has(sessionId), "Parent turn did not settle");
+  assert.equal(bridge.requests.waiting(sessionId), true);
+  assert.equal(ordinaryHandled, false);
+  assert.deepEqual(bridge.queue.list(sessionId).map(entry => entry.content), ["Ordinary follow-up."]);
+  assert.deepEqual((await host.call("session.queueList", { sessionId })).entries.map(entry => entry.content), ["Ordinary follow-up."]);
   assert.equal(held.size, 2);
   assert.equal(abortedDelegates.size, 0);
 
@@ -312,14 +326,17 @@ try {
   for (const [name, res] of held) reply(res, { content: `${name} completed successfully.` });
   await until(() => reportsHandled && events.some((entry) => entry.event.type === "message_end" &&
     entry.event.message.content === "Both delegate reports received."), "Subagent reports did not trigger the automatic continuation");
-  await until(() => !activeTurns.has(sessionId), "Subagent continuation turn did not settle");
+  await until(() => ordinaryHandled && events.some((entry) => entry.event.type === "message_end" &&
+    entry.event.message.content === "Ordinary follow-up processed."), "Ordinary follow-up did not run after report delivery");
+  await until(() => !activeTurns.has(sessionId), "Ordinary follow-up turn did not settle");
+  assert.equal(bridge.requests.waiting(sessionId), false);
   await eventWork;
   assert.equal(abortedDelegates.size, 0);
   assert.equal(bridge.queue.list(sessionId).length, 0);
   assert.equal((await host.call("session.queueList", { sessionId })).entries.length, 0);
   const parentRequests = requests.filter((entry) => entry.model === "fixture");
-  const reportRequests = parentRequests.filter((entry) => entry.messages.some((message) =>
-    message.role === "tool" && String(message.tool_call_id ?? "").startsWith("subagent-completion-")));
+  const reportRequests = parentRequests.filter(entry => entry.messages.at(-1)?.role === "tool" &&
+    entry.messages.at(-1).tool_call_id?.startsWith("subagent-completion-"));
   assert.equal(reportRequests.length, 1, "delegate reports must merge into one continuation turn");
   const reportText = JSON.stringify(reportRequests[0].messages);
   assert.ok(reportText.includes("Delegate A fixture completed successfully."), "Delegate A report was not delivered");
@@ -327,7 +344,8 @@ try {
   assert.equal(parentRequests.length, 5, "unexpected number of parent model requests");
   console.log("PASS Send now: correction stays in the active turn; both delegate reports merge into one TaskReport continuation; FIFO input runs once");
 } finally {
-  subagentContinuations?.dispose();
+  continuations?.dispose();
+  bridge?.requests.dispose();
   globalThis.window = previousWindow;
   await vite?.close();
   for (const entry of pending.values()) clearTimeout(entry.timer);

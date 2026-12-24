@@ -1032,7 +1032,7 @@ describe("AgentHost turns", () => {
     expect(runtime.stops).toEqual(["s1"]);
   });
 
-  it("keeps automatic job continuations behind active work and queued user input", async () => {
+  it("keeps automatic job continuations behind active work and rejects forced queue admission", async () => {
     const { host, runtime } = build({ permissionMode: "ask" });
     const origin = { id: "job", host: {} };
     const params = { [TRUSTED_BACKGROUND_CONTINUATION]: origin, sessionId: "s1", input: { text: "job result" }, context: { requestId: "completion-1" } };
@@ -1045,6 +1045,47 @@ describe("AgentHost turns", () => {
     await expect(host.enqueueTurn(owner, params)).rejects.toMatchObject({ code: "AGENT_BUSY" });
     expect(runtime.prompts).toHaveLength(1);
     expect(JSON.parse(JSON.stringify(params))[TRUSTED_BACKGROUND_CONTINUATION]).toBeUndefined();
+  });
+
+  it("only trusted delivery passes waiting FIFO and keeps its permission policy", async () => {
+    const { host, runtime } = build({ permissionMode: "ask" });
+    let pending = true;
+    (runtime as RuntimePort).isWaitingForResults = () => pending;
+    const prompt = { sessionId: "s1", input: { text: "follow-up" }, context: { requestId: "queued" } };
+    await host.startTurn(controller, { ...prompt, admission: "queue" });
+    const delivery = { ...prompt, input: { text: "result" }, context: { requestId: "report" },
+      [TRUSTED_BACKGROUND_CONTINUATION]: { id: "job", host: {}, sourceTurnId: "initial" } };
+    await expect(host.startTurn(owner, JSON.parse(JSON.stringify(delivery)))).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts).toHaveLength(0);
+    const started = await host.startTurn(owner, delivery);
+    expect(runtime.prompts[0]?.effectivePermissionMode).toBe("ask");
+    host.ingest(envelope("s1", started.turn.id, { type: "agent_start" }));
+    pending = false;
+    host.ingest(envelope("s1", started.turn.id, { type: "agent_end", messageIds: [] }));
+    await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["result", "follow-up"]));
+  });
+
+  it("blocks background continuation behind ordinary FIFO when the session is not waiting for results", async () => {
+    const { host, runtime } = build({ permissionMode: "ask" });
+    let pending = true;
+    (runtime as RuntimePort).isWaitingForResults = () => pending;
+    await host.startTurn(controller, {
+      sessionId: "s1",
+      admission: "queue",
+      input: { text: "follow-up" },
+      context: { requestId: "queued" },
+    });
+    // Waiting ended before drain shifted the queued user input.
+    pending = false;
+    await expect(host.startTurn(owner, {
+      sessionId: "s1",
+      input: { text: "late-result" },
+      context: { requestId: "late-report" },
+      [TRUSTED_BACKGROUND_CONTINUATION]: { id: "job", host: {}, sourceTurnId: "initial" },
+    })).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts).toHaveLength(0);
+    host.kick("s1");
+    await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["follow-up"]));
   });
 
   it("passes a trusted mode origin to the runtime and never queues a mode continuation", async () => {
@@ -1562,6 +1603,41 @@ describe("AgentHost approvals and inputs", () => {
     expect(runtime.inputs).toEqual([{ requestId: "ask_1", sessionId: "s1", answers: [["a", "b"], null] }]);
     expect(host.getTurn("rt_1").status).toBe("running");
     expect(received.at(-1)?.kind).toBe("input.resolved");
+  });
+
+  it("does not emit input.requested or leak payloads for local-only expert_confirmation_request events", async () => {
+    const { host, received } = build();
+    await host.startTurn(controller, {
+      sessionId: "s1",
+      input: { text: "audit" },
+      context: { requestId: "r_exp" },
+    });
+    host.ingest(envelope("s1", "rt_1", { type: "agent_start" }));
+    const beforeCount = received.length;
+    host.ingest(
+      envelope("s1", "rt_1", {
+        type: "expert_confirmation_request",
+        request: {
+          confirmationId: "ec_1",
+          sessionId: "s1",
+          turnId: "rt_1",
+          checkId: "gate",
+          pluginId: "pi.expert-rust-auditor",
+          expertId: "rust-reviewer",
+          expertLabel: "Rust Reviewer",
+          expertVersion: "2.0.0",
+          kind: "expert_confirmation",
+          title: "Local secret summary",
+          summary: "Sensitive local-only expert details",
+          actions: [{ id: "approve", label: "Approve", variant: "primary" }],
+          status: "pending",
+          createdAt: "2026-12-19T00:00:00.000Z",
+        },
+      }),
+    );
+    expect(received.slice(beforeCount).filter((e) => e.kind === "input.requested")).toEqual([]);
+    expect(received.length).toBe(beforeCount);
+    expect(host.getTurn("rt_1").status).toBe("running");
   });
 });
 

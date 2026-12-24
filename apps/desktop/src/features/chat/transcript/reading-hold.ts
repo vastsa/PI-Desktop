@@ -85,8 +85,17 @@ export function useReadingHold(bodyRef: RefObject<HTMLElement | null>) {
     installReadingHub();
     syncReading();
   }, [syncReading]);
-  // Completion found the reader inside the level without a DOM event.
-  const holdReading = useCallback(() => applyReading(true), [applyReading]);
+  /*
+   * Completion found the reader inside the level without a DOM event. The
+   * caller runs this during a render that saw `reading === false`, so the
+   * update is never a no-op. It must not be gated on the last dispatched
+   * value: React can discard that render (a deferred transcript projection is
+   * interruptible) and replay it, and the replay still has to take the hold.
+   */
+  const holdReading = useCallback(() => {
+    readingRef.current = true;
+    setReading(true);
+  }, []);
 
   useEffect(() => {
     installReadingHub();

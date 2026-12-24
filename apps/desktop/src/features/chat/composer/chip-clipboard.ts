@@ -46,6 +46,9 @@ export function pasteChipSelection(
       inserted += character;
       continue;
     }
+    if (reference.kind === "task") {
+      continue;
+    }
     let token = nextChipToken();
     const first = token;
     while (used.has(token)) {

@@ -347,6 +347,72 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone:** Maintenance.
 - **Status:** Candidate regression coverage added.
 
+## E2E-PROVIDER-gemini3-synthetic-tool-thought-signature
+
+- **Preconditions:** A Gemini 3+ provider using Google Generative AI or Google
+  Vertex behind a stubbed transport, with no live credentials or external API
+  calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior turn has
+  real Base64 `thoughtSignature` values. Rebuild the runtime with an assistant
+  row carrying a real `textSignature` followed by a persisted `TaskReport` tool
+  row. Also convert parallel unsigned calls, sequential unsigned steps,
+  cross-provider/cross-model tool calls, real Base64 / URL-safe signatures, and
+  non-Gemini-3+ / non-Gemini Vertex models through `google-shared`.
+- **Expected:** Real Base64 signatures are preserved verbatim, and parallel
+  sibling `functionCall` parts after the first remain unsigned. On Gemini 3+
+  (including rolling `-latest` aliases and versionless Gemini models with
+  `thinkingLevelMap`), the first unsigned `functionCall` in each `model` step
+  emits `thoughtSignature: "skip_thought_signature_validator"` without
+  mutating the in-memory carrier entry. Gemini < 3 and non-Gemini Vertex models
+  (`claude-*`, `gpt-oss-*`) emit no sentinel.
+- **Coverage:** `packages/agent-runtime/src/google-thought-signature.test.ts`
+  and `packages/agent-runtime/src/assistant-provider-replay.test.ts`. Live
+  Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`,
+  `pnpm test:e2e:background-continuation`, `pnpm test:e2e:async-scheduling`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
+## E2E-PROVIDER-anthropic-thinking-synthetic-completion
+
+- **Preconditions:** An `anthropic_messages` provider with thinking enabled,
+  behind a stubbed transport with no live credentials or external API calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior assistant
+  turns carry signed thinking blocks. Rebuild the runtime from a persisted
+  history that ends with a signed assistant row followed by a host-synthesized
+  automatic completion row, then run a manual follow-up turn. Also run a
+  continuation with thinking off, a plugin/MCP tool result whose details copy the
+  completion marker, and a completion-shaped row whose stored text lacks the
+  framing header. Restore a session with a completion row under thinking off,
+  queue a thinking-level switch (and separately a provider switch to an
+  `anthropic_messages` provider) while the first request is in flight, return a
+  real tool call, and capture the next serialized request.
+- **Expected:** With thinking on, the completion reaches the model as the final
+  `user` message carrying the untrusted tool-data framing rebuilt at the
+  projection boundary; no fabricated
+  `tool_use`/`tool_result` pair for the synthetic call is sent, no `:carrier`
+  entry enters the live model context, the previous signed assistant row is
+  replayed unmutated, and its thinking signatures are preserved verbatim. A
+  plugin/MCP tool result with a copied `details` marker stays an ordinary
+  `tool_result`. With
+  thinking off, the tool pair carrier projection is kept. A queued thinking or
+  provider switch re-projects the completion for the outgoing request: the
+  second request carries no fabricated carrier, keeps signed thinking and the
+  real tool call, and delivers the completion as framed user text. Other
+  providers keep the Gemini 3+ sentinel behavior unchanged.
+- **Coverage:** `packages/agent-runtime/src/anthropic-synthetic-completion.test.ts`.
+  Live Anthropic Messages / Anthropic-format gateway verification and Host-backed
+  E2E (`pnpm test:e2e`, `pnpm test:e2e:background-continuation`,
+  `pnpm test:e2e:async-scheduling`) remain separate from these offline unit tests.
+- **Specs:** [Agent runtime](../../03-runtime/02-agent-runtime.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime regression coverage added.
+
 ## Provider & Key
 
 ## E2E-169: Default model picker selects a configured model
@@ -1305,6 +1371,17 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
     toasts.
+  - The guard that ends a turn with a local `CONTEXT_TOO_LARGE` when automatic
+    compaction is disabled has no E2E step because the desktop has no
+    user-reachable switch to disable protection (construction-time override
+    only, see `03-runtime/02-agent-runtime.md`). Its three request surfaces —
+    first-prompt preflight, approved-plan first-request preflight, and the
+    in-loop follow-up request after tool results — are each covered by a
+    runtime test in `packages/agent-runtime/src/runtime.test.ts`: one terminal
+    local `CONTEXT_TOO_LARGE` error and no follow-up provider request or
+    transient retry (issue #2879). `agent-errors.test.ts` and
+    `model-request-context.test.ts` cover the thrown marker and that repeated
+    guard wording from provider text grants no local origin.
   - Settings search finds **Conversation → Context management**. It contains
     exactly one global **Compression strategy** selector, with pi-desktop
     selected and Codex style available. There is no session or project override
@@ -2662,3 +2739,37 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Acceptance:** Offline runtime/contract and isolated process validation.
 - **Milestone:** Maintenance.
 - **Status:** Candidate validation recorded in `docs/project/pi-180-adoption.md`.
+
+## E2E-PI-1110-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.11.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, and patch-gate
+  suites against the installed 1.11.0 packages. Send a Desktop-owned turn and
+  an Anthropic OAuth token request through fixture transports, then compute the
+  identity headers for OpenRouter, NVIDIA, OpenCode, Anthropic, and a pi.dev
+  (Radius) target. Send one turn each for Gemini Helium (models.dev effort
+  options) and Gemini 2.5 Pro (token-budget options) through the Desktop
+  binding to intercepted Google HTTP. Run the offline hosted-search and
+  trusted-extension scenarios against a freshly built sidecar.
+- **Expected:** Desktop-owned paths keep `attribution: null` and `client: ""`.
+  Every request, including pi.dev targets and Anthropic OAuth token requests,
+  carries only `User-Agent: pi/1.11.0 (<platform>; <runtime>; <arch>)` with no
+  client token or attribution headers. Gemini Helium sends `thinkingLevel`
+  without `thinkingBudget`; Gemini 2.5 Pro keeps `thinkingBudget`. Native sessions send
+  pi-coding-agent's identity with Pi attribution and report 1.11.0. Existing
+  Radius credentials without an issuing gateway keep working. Hosted-search
+  capture, replay, local request-error mapping, and the Gemini 3+
+  `thoughtSignature` fallback from the Desktop patches remain intact. No
+  provider credentials or live services are used.
+- **Coverage:** `google-compat.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`,
+  `runtime.test.ts` (Pi client identity), `anthropic-oauth-retry.test.mjs`,
+  `scripts/pi-patch-hash.test.mjs`, `pnpm check:pi-patches`,
+  `pnpm check:pi-dependencies`, plus the existing `test:e2e:hosted-search` and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-1110-adoption.md`.

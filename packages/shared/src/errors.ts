@@ -150,11 +150,13 @@ export const ErrorCodes = {
    */
   AGENT_SIDECAR_CRASHED: "AGENT_SIDECAR_CRASHED",
   /**
-   * The Node agent sidecar died after its JavaScript heap hit the configured
-   * cap (`--max-old-space-size`): the turn's context, tool output, or stream
-   * grew past what the runtime process can hold. Diagnosed from the child's
-   * stderr tail (`Reached heap limit` / `heap out of memory`); retrying the
-   * same turn fails the same way until the input shrinks.
+   * The shared Node agent sidecar died after its JavaScript heap hit the
+   * configured cap (`--max-old-space-size`). One process serves every open
+   * session, so the exhaustion cannot be attributed to a single conversation:
+   * every active turn on the process settles as aborted with this code.
+   * Diagnosed from the child's stderr tail (`Reached heap limit` /
+   * `heap out of memory`); the user-facing copy names the shared runtime and
+   * an interrupted turn rather than a per-conversation limit (issue #3131).
    */
   AGENT_SIDECAR_OOM: "AGENT_SIDECAR_OOM",
   PROMPT_ENHANCEMENT_EMPTY: "PROMPT_ENHANCEMENT_EMPTY",
@@ -332,4 +334,19 @@ export const ErrorCodes = {
   PLAN_WORKSPACE_REQUIRED: "PLAN_WORKSPACE_REQUIRED",
   PLAN_ALREADY_ACTIVE: "PLAN_ALREADY_ACTIVE",
   PLAN_INTERNAL: "PLAN_INTERNAL",
+  PLAN_FILE_MODIFIED: "PLAN_FILE_MODIFIED",
+  PLAN_EXITED_KEEP_FILE: "PLAN_EXITED_KEEP_FILE",
+  MODES_RETIRED: "MODES_RETIRED",
+  EPOCH_MIGRATED: "EPOCH_MIGRATED",
+  TASK_SLOT_OCCUPIED: "TASK_SLOT_OCCUPIED",
+  EXPERT_UNAVAILABLE: "EXPERT_UNAVAILABLE",
+  EXPERT_LOCKED: "EXPERT_LOCKED",
+  EXPERT_UNSUPPORTED_SURFACE: "EXPERT_UNSUPPORTED_SURFACE",
+  EXPERT_BASE_MODE_RESTRICTED: "EXPERT_BASE_MODE_RESTRICTED",
+  EXPERT_BASE_MODE_NOT_ALLOWED: "EXPERT_BASE_MODE_NOT_ALLOWED",
+  EXPERT_CHECK_BLOCKED: "EXPERT_CHECK_BLOCKED",
+  EXPERT_CHECK_FAILED: "EXPERT_CHECK_FAILED",
+  EXPERT_REVISION_REQUIRED: "EXPERT_REVISION_REQUIRED",
+  EXPERT_CONFIRMATION_PENDING: "EXPERT_CONFIRMATION_PENDING",
+  EXPERT_CONFIRMATION_STALE: "EXPERT_CONFIRMATION_STALE",
 } as const;

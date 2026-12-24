@@ -3,18 +3,52 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-REQUEST-LIFECYCLE
+
+Run `node scripts/e2e-async-scheduling.mjs` with the built Desktop, real Host
+and sidecar, an isolated profile and the local streaming fixture. Queue input
+while delegates run. Assert the next request reads the integrated answer,
+only the last eligible response notifies, and Stop All preserves spent usage
+without late reports. Mix three separately released workers and a yielded
+shell command before two FIFO prompts. Check three groups with 35/5/5 tokens.
+Drive 40 batches with 41 findings, expand and collapse a single process, reload
+and restart the app. Require all physical turn IDs, a single 405-token total
+matching the ledger, one notification and a readable final response.
+Stop only the parent, remove a queued message, promote another and stop one
+worker. Require the surviving report to join its original request (15/5 tokens).
+Restart with a held queue and require one dispatch after controller attachment.
+Release four yielded commands with the same exit code: three error reports
+must reach the model, the fourth intent must fail without another prompt,
+and only the queued answer can notify (40/5 tokens). A healthy daemon must
+allow the queue to drain before it exits, without billing for shutdown (10/5).
+Run `scripts/e2e-background-continuation.mjs` with and without `--finite` to
+distinguish finite delivery from a healthy resident process.
+
 ## E2E-SESSION-ARTIFACTS-host
 
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
 and built Shared package. Use only the isolated profile and synthetic files.
-Create three sessions in one project. Write a generator via the native tool,
+Create eight sessions in one project. Write a generator via the native tool,
 run it concurrently with identical call IDs, and release a yielded command
-after its origin turn and another prompt have ended. Require isolated output
-directories, dynamic binary and same-name text versions, no credentials or
-scratch drafts, and no Bash Review change. Delete live output, edit the script
+after its origin turn and another prompt have ended. Each run emits `.env`, a
+hard link, a directory link (a junction on Windows) and a scratch draft target;
+require isolated output directories, dynamic binary and same-name text
+versions, removal of credentials and links without following them, untouched
+scratch targets, and no Bash Review change. Delete live output, edit the script
 outside the tool and restart. Assert exact retained bytes, cross-session
 denial, pagination, empty-round filtering, and no list or preview access to
-truncated history. The other session must still see its original versions.
+truncated history. After truncation, require the discarded session's artifact
+versions, object rows/files and output directories to be reclaimed while the
+other session still sees its original versions and outputs. A managed output
+over 16 MiB keeps `tooLarge` metadata, stays locatable at its original path
+while present, and reports `notFound` after removal. Drive a real background
+Bash that writes intermediate output, ends its turn, then delete an unrelated
+later round: the live output must survive, and after release the final file
+must be recorded and locatable. Block object publication so a capture cannot
+be recorded: the raw output must remain after reconciliation, and capture must
+succeed again after the storage fault is removed. Separately hide the origin turn of a live
+background task: retain its output until settlement or cancellation, then reclaim it and leave
+the list empty.
 Also run a permitted native write in a turn without a user prompt. The write
 and Review must succeed without storing or announcing a session artifact.
 
@@ -587,6 +621,71 @@ journeys cover successful reads, saves and directory browsing.
   `sidebar-preferences.test.mjs`); rendered scenario Draft, with primary
   promotion covered by `node scripts/e2e-project-edit.mjs`
 
+## E2E-PROJECT-shared-secondary-roots
+
+- **Preconditions**: One project owns a folder as primary and has a saved chat
+  there. A second project has a different primary. A third project already
+  uses the first project's folder as a secondary root. An older chat is bound
+  to an exclusive secondary folder. An independent project has a saved chat in a
+  folder no project group owns, and another folder is empty.
+- **Steps**:
+  1. In Settings → Projects, edit the second project and add the first
+     project's primary folder. Inspect its membership and access labels.
+     Remove the pending folder and add it again.
+  2. Try to save with the shared folder as primary. Keep it as a secondary
+     folder, save again, and reopen the editor.
+  3. Run an absolute-path Write in the shared folder from the second project's
+     session. Compare it with a Write in an unrelated root of the first project.
+     Open the older chat and check its group context and file references.
+  4. With both projects mapped for sync, compare their root identities.
+     In the LAN WebUI reverse project order, archive the owner and try sending
+     to its chat. Restore the owner. Try removing the borrowing project's
+     primary from the sidebar with the shared folder next in line.
+  5. Search for the first project's chat in Projects. Compare the two project
+     counts and conversation lists, then delete the second project while the
+     first project's chat has active work.
+  6. Edit the second project, add the independent project's folder, inspect its
+     folder label, and save. Replace it with the empty folder and save. Open the
+     third project's editor, check the label of the folder it borrows, then
+     delete the first project and reopen the third project.
+  7. Try to add the older chat's exclusive folder to a second project, then
+     promote that folder to primary in the project that uses it and add it
+     again.
+- **Expected**: The editor names the primary owner and other secondary project.
+  The access hint appears while a new secondary folder is pending. It clears
+  when the folder is removed or marked primary. The primary conflict names the
+  owner, the secondary save succeeds, and reopening shows the folder memberships
+  without the access hint. A folder that is still an independent project is
+  labeled as that project's primary folder, and saving it as an additional
+  folder is refused with a message naming it, while an empty folder saves
+  normally. A folder another project already uses as an additional folder is
+  refused the same way until it becomes a primary folder, after which both
+  projects register it and the folder keeps the owner's context. Detaching a root
+  another project still registers, or demoting it from the primary root, is
+  refused until that project drops it. The
+  shared root
+  permits in-place writes under the
+  session's permission mode, while an unrelated path follows the external-path
+  approval flow. The older chat still resolves its sole group's instructions,
+  memory, and roots. Search and totals include the shared root, with the chat
+  listed under its primary owner. Deleting the borrowing project
+  preserves the owner's project, session, and running turn. Deleting the owner
+  removes its chats with it and leaves the folder registered by every borrowing
+  project, which then resolves that folder's context to its sole remaining
+  member. Sync keeps distinct
+  primary identities. The phone always lists the chat under its owner and
+  blocks sending while that owner is archived. A failed sidebar promotion
+  identifies the owner. On Windows a case-distinct secondary never inherits
+  the other spelling's private roots.
+- **Specs linked**: 03-runtime/06-host-rpc-protocol.md (Projects),
+  04-ux/08-component-spec.md (project editor).
+- **Acceptance**: C (project editing), D (workspace identity), F (persistence).
+- **Milestone**: M5
+- **Status**: Host RPC and archive model regressions, with the editor's
+  membership labels, write-access hint and primary-folder conflict exercised by
+  the Electron project-edit probe; the ownership refusal copy mapping is
+  covered by the renderer unit tests instead of that probe.
+
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 
 - **Preconditions**: A legacy or stored single-root local project has an idle
@@ -744,9 +843,12 @@ journeys cover successful reads, saves and directory browsing.
   dotted host with a port (for example, `example.com:8080`), then verify an
   explicit HTTP(S) URL and a rejected `javascript:` URL.
   2) Navigate site links; use back/forward/reload/stop. 3) Trigger a
-  `window.open` popup and a permission-requesting page (e.g. notification
-  prompt). 4) Open global search, then rename a session from the left sidebar;
-  close it and open Settings. Return to chat
+  `window.open` popup with window features (a local mock login page that opens
+  a sized popup, completes a callback, and closes itself, plus a cancel path),
+  the same popup request from a hidden/background page and from a page without
+  user activation, an ordinary `target=_blank` link, and a
+  permission-requesting page (e.g. notification prompt). 4) Open global search,
+  then rename a session from the left sidebar; close it and open Settings. Return to chat
   and trigger an inline tool permission card. 5) Switch to another panel tab
   and back; close the panel. 6) Use open-external. 7) From both an existing page
   and a blank Browser tab, enter an existing HTML file inside the workspace by
@@ -758,9 +860,20 @@ journeys cover successful reads, saves and directory browsing.
   From an HTTP page, try the same outside file link and enter a missing local
   file path.
 - **Expected**: Scheme-less input normalizes to http; nav state (URL bar,
-  back/forward enablement, load spinner) mirrors the page. Popups open in
-  the default browser (never in-app) only when the URL parses as http(s) or
-  mailto; popups using `file:`, `javascript:`, and custom schemes are denied.
+  back/forward enablement, load spinner) mirrors the page. An HTTP(S)
+  `window.open` request with window features opens a sandboxed child window in
+  the same browser session: the opener receives a window handle, the popup can
+  finish or cancel a mock login and close itself, and the opener resumes after
+  close. The popup is parented to the app window, starts hidden, becomes
+  visible only after a trusted user activation in the presented pane, hides
+  while another page or session is shown, and closes when the opener navigates
+  or the tab closes. A hidden/background page or a request without user
+  activation never presents a window, and a second popup is denied while one
+  remains open. The popup cannot navigate to non-HTTP(S) URLs or open further
+  in-app windows. Ordinary new-window links and plain `window.open` calls
+  follow Link open destination (work-panel tab or default browser); `mailto:` opens
+  externally; popups using `file:`, `javascript:`, and custom schemes are
+  denied.
   Permission requests are denied; top-level navigation allows HTTP(S),
   in-workspace file links, and existing local file links from a local file
   page. HTTP pages cannot navigate to files outside the workspace. Missing
@@ -781,7 +894,7 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` §13a, `04-ux/08-component-spec.md`, `05-security/01-security.md`, ADR 0019, ADR 0168, ADR 0328
 - **Acceptance**: Quality, Security
 - **Milestone**: M5
-- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation; the address-bar and overlay workflow remains manual.
+- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation and `scripts/e2e-browser-login-popup.mjs` covers the login popup (foreground success/cancel, session switch hide/show, background and no-gesture admission, close on opener navigation); the address-bar and overlay workflow remains manual.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 
@@ -3246,6 +3359,10 @@ session data is used.
   for eligible local parent Agent sessions (explicit `false` disables it);
   yielded finite commands auto-deliver terminal outcomes while explicit daemons
   auto-deliver only on abnormal failure (`failed`).
+  For a local Agent request with three subagents and five staggered background
+  tests, check that the model receives guidance to omit `runInBackground` for
+  the tests. Verify successful `on_settle` results can resume the parent
+  after the last subagent report without polling or another user message.
   Main refuses a pending automatic turn in PTC without appending a tool result.
   Host also denies automatic continuation registration in PTC regardless of the
   caller's mode hint.

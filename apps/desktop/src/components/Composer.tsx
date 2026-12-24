@@ -18,6 +18,7 @@ import {
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   keybindingDisplayParts,
   normalizeLargePasteThreshold,
   resolveKeybinding,
@@ -25,7 +26,8 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
-import { isActivePlanExecution, pendingRevisionPlan } from "../lib/plan-mode-state";
+import { api } from "../lib/api";
+import { isActivePlanExecution, isSessionInPlanDrafting, pendingRevisionPlan } from "../lib/plan-mode-state";
 import { headAsk, queuedAskCount } from "../lib/pending-asks";
 import type { QueuedPrompt } from "../lib/queued-prompts";
 import { composerModelDisplayName, sameComposerModelId } from "../lib/composer-models";
@@ -35,11 +37,14 @@ import {
 } from "../lib/session-thinking";
 import { ComposerAutocomplete } from "./ComposerAutocomplete";
 import { AskToolCard } from "./AskToolCard";
-import { PlanApprovalBar } from "./PlanApprovalBar";
+import { ExitWritingPlan, PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
 import { useSessionModeRun } from "../features/modes/use-session-mode-run";
 import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
+import { ExpertUnavailableBanner } from "../features/experts/ExpertUnavailableBanner";
+import { ExpertConfirmationCard } from "../features/experts/ExpertConfirmationCard";
+import { useComposerExpertState } from "../features/experts/useComposerExpertState";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
@@ -54,6 +59,8 @@ import { editorSelectionRange } from "../features/chat/composer/editor";
 import { useComposerAttachments } from "../features/chat/composer/hooks/useComposerAttachments";
 import { useComposerCompletions } from "../features/chat/composer/hooks/useComposerCompletions";
 import { useComposerDraft } from "../features/chat/composer/hooks/useComposerDraft";
+import { useComposerTaskChip } from "../features/chat/composer/hooks/useComposerTaskChip";
+import { stripTaskChipFromDraft } from "../features/chat/composer/task-chip";
 import { useComposerInputHistory } from "../features/chat/composer/hooks/useComposerInputHistory";
 import { usePluginComposerBridge } from "../features/chat/composer/hooks/usePluginComposerBridge";
 import { useComposerSuggestion } from "../features/chat/composer/hooks/useComposerSuggestion";
@@ -132,6 +139,8 @@ export function Composer({
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
+  const liveContextWindows = useAppStore((s) => s.liveContextWindows);
+  const setLiveContextWindow = useAppStore((s) => s.setLiveContextWindow);
   const liveMessages = useAppStore((s) => s.messages);
   const sessionCompactions = useAppStore((s) =>
     s.activeSessionId ? s.sessionCompactions[s.activeSessionId] : undefined,
@@ -145,9 +154,23 @@ export function Composer({
         providers,
         sessionCompactions,
         activeSessionSummary,
+        liveContextWindows,
       ),
-    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary],
+    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary, liveContextWindows],
   );
+  const loadProviderModels = useAppStore((s) => s.loadProviderModels);
+  useEffect(() => {
+    return api.onProviderContextChanged(({ providerId, modelId, contextWindow, baseUrl, probeStartedAt }) => {
+      setLiveContextWindow(providerId, modelId, contextWindow, { baseUrl, probeStartedAt });
+    });
+  }, [setLiveContextWindow]);
+  useEffect(() => {
+    const providerId = activeSessionSummary?.providerId;
+    const provider = providers.find((candidate) => candidate.id === providerId);
+    if (!providerId || !provider) return;
+    if (!isLocalEngineBaseUrl(provider.baseUrl)) return;
+    void loadProviderModels(providerId);
+  }, [activeSessionSummary?.providerId, activeSessionSummary?.modelId, loadProviderModels, providers]);
   const configureActiveSession = useAppStore((s) => s.configureActiveSession);
   const showToast = useAppStore((s) => s.showToast);
   const composerPrefill = useAppStore((s) => s.composerPrefill);
@@ -173,6 +196,7 @@ export function Composer({
       : EMPTY_QUEUED_PROMPTS,
   );
 
+  const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const composerTransformInvalidateRef = useRef<() => void>(() => {});
@@ -223,6 +247,11 @@ export function Composer({
     insertNewlineInEditor,
     handleInput,
   } = draft;
+  const taskChip = useComposerTaskChip({
+    draft,
+    t,
+    invalidateComposerTransforms,
+  });
   const inputHistory = useComposerInputHistory({
     draftKey,
     referenceSessionId,
@@ -292,6 +321,7 @@ export function Composer({
     allowIdleRotation: value.length === 0 && !composing && !revisionPlan && !suggestion,
     messages: liveMessages,
     waitingForFirstResponse,
+    currentTurnId: agentStatus?.currentTurnId,
   });
   const shortcutDefinition = KEYBOARD_SHORTCUTS.find(
     (shortcut) => shortcut.id === "openPluginLauncher",
@@ -316,23 +346,21 @@ export function Composer({
   const placeholderText = revisionPlan
     ? t("plan.revisionPrompt")
     : isRunning
-      ? runtimeMetrics?.ttftMs === undefined
-        ? t("chat.placeholderRuntimeWaiting")
-        : runtimeMetrics.tps === undefined
-          ? t("chat.placeholderRuntimeMetricsTpsWaiting", {
-              seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-            })
-          : t(
-              runtimeMetrics.estimated
-                ? "chat.placeholderRuntimeMetricsEstimated"
-                : "chat.placeholderRuntimeMetrics",
-              {
-                seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-                tps: runtimeMetrics.tps,
-              },
-            )
+      ? t(
+          runtimeMetrics?.estimated
+            ? "chat.placeholderRuntimeMetricsEstimated"
+            : "chat.placeholderRuntimeMetrics",
+          {
+            seconds: ((runtimeMetrics?.ttftMs ?? 0) / 1000).toFixed(1),
+            tps: runtimeMetrics?.tps ?? 0,
+          },
+        )
       : compactHintText;
-  const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
+  const placeholderRotationKey = revisionPlan
+    ? `${variant}-revision`
+    : isRunning
+      ? `${variant}-runtime`
+      : `${variant}-idle-${composerPlaceholder.compactIndex}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);
   const appliedHeightRef = useRef<number | null>(null);
   const appliedOverflowRef = useRef<string | null>(null);
@@ -386,14 +414,27 @@ export function Composer({
   }, [value]);
 
 
-  const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const activeSession = activeSessionSummary;
   const draftConfiguration = useAppStore((s) => s.draftConfiguration);
-  const mode: Mode = activeSession
-    ? activeSession.mode
-    : (draftConfiguration?.mode ?? settings?.defaultMode ?? "agent");
+  const {
+    activeExpertConfirmation,
+    expertConfirmationPending,
+    expertUnavailable,
+    allowedBaseModes,
+    mode,
+    sessionTaskKind,
+  } = useComposerExpertState({
+    activeSessionId,
+    activeSession,
+    durableGoal,
+    draftMode: draftConfiguration?.mode,
+    defaultMode: settings?.defaultMode,
+  });
   // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
   const planningLive =
-    isRunning && planningState === "planning" && mode === "plan";
+    isRunning &&
+    planningState === "planning" &&
+    (mode === "plan" || isSessionInPlanDrafting(activeSession));
   // Permission mode (D115/D132): inherited sessions still resolve through the
   // global setting, but the composer presents only the effective mode.
   const globalPermissionMode: PermissionMode =
@@ -492,10 +533,13 @@ export function Composer({
       ) &&
       (provider.hasSecret || provider.authKind === "none");
   const enterToSend = settings?.enterToSend ?? true;
-  const hasDraftContent = Boolean(value.trim() || activeFileReferences.length);
+  const nonTaskReferences = activeFileReferences.filter((reference) => reference.kind !== "task");
+  const draftBodyWithoutTaskChip = stripTaskChipFromDraft(value, activeFileReferences).value;
+  const hasDraftContent = Boolean(draftBodyWithoutTaskChip.trim() || nonTaskReferences.length);
 
   useEffect(() => {
     if (!controlsBlocked) return;
+    setPlusOpen(false);
     setModeOpen(false);
     setPermissionOpen(false);
   }, [controlsBlocked]);
@@ -520,9 +564,10 @@ export function Composer({
     activeSessionId,
     modelReady,
     invalidateComposerTransforms,
-    sendBlocked,
-    localCommandsAllowed: localToolsAllowed && !approvalPending,
-    steeringAllowed: sessionAllows(capabilitySession, "canSteer"),
+    sendBlocked: sendBlocked || expertUnavailable,
+    localCommandsAllowed: localToolsAllowed && !approvalPending && !expertUnavailable,
+    steeringAllowed: sessionAllows(capabilitySession, "canSteer") && !expertConfirmationPending,
+    expertConfirmationPending,
     pasting,
     activeFileReferences,
     t,
@@ -531,6 +576,7 @@ export function Composer({
     sendQueuedNow,
     queuedPrompts,
     showToast,
+    onActivateTaskChip: taskChip.activateTaskChip,
     recordHistory: inputHistory.record,
     draft: {
       ref,
@@ -575,6 +621,7 @@ export function Composer({
     applyEditorDraft,
     handleInput,
     invalidateComposerTransforms,
+    onActivateTaskChip: taskChip.activateTaskChip,
   });
 
   // Plugin draft and attachment actions reach this composer while it takes input.
@@ -621,9 +668,19 @@ export function Composer({
         {activeSessionId && (!durableGoal || activeModeRun?.modeId !== "goal") ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />
+        ) : activeSessionId && !runActive && localToolsAllowed && activeSession?.task?.kind === "plan" && activeSession.task.phase === "writing" ? (
+          <ExitWritingPlan key={activeSessionId} sessionId={activeSessionId} />
         ) : null}
         {pendingAsk ? (
           <AskToolCard key={pendingAsk.requestId} request={pendingAsk} queued={queuedAsks} />
+        ) : null}
+        <ExpertUnavailableBanner t={t} sessionId={activeSessionId} />
+        {activeExpertConfirmation ? (
+          <ExpertConfirmationCard
+            key={activeExpertConfirmation.confirmationId}
+            t={t}
+            confirmation={activeExpertConfirmation}
+          />
         ) : null}
         {nativeReadOnly ? (
           <div className="composer-status" role="status">
@@ -686,6 +743,7 @@ export function Composer({
               completions.handleInput(source, caret, composing);
             }}
             onHistoryNavigate={inputHistory.navigate}
+            onBackspaceLeadingTaskChip={taskChip.handleBackspaceLeadingTaskChip}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={(event) => {
               setComposing(false);
@@ -707,6 +765,11 @@ export function Composer({
             modelId={modelId}
             thinkingLevel={thinkingLevel}
             composerPermissionMode={composerPermissionMode}
+            plusOpen={plusOpen}
+            setPlusOpen={setPlusOpen}
+            activeTaskKind={taskChip.activeTaskKind}
+            sessionTaskKind={sessionTaskKind}
+            onToggleTaskChip={taskChip.toggleTaskChip}
             modeOpen={modeOpen}
             setModeOpen={setModeOpen}
             permissionOpen={permissionOpen}
@@ -714,6 +777,10 @@ export function Composer({
             controlsBlocked={controlsBlocked}
             localToolsAllowed={localToolsAllowed}
             attachmentsAllowed={attachmentsAllowed}
+            boundExpert={activeSession?.expert ?? null}
+            allowedBaseModes={allowedBaseModes}
+            projectPath={activeSession?.projectPath ?? workspacePath}
+            remoteWorkspace={usesRemoteWorkspace(activeSessionSummary, activeSessionId, workspaceRemote)}
             stopAllowed={sessionAllows(capabilitySession, "canStop")}
             pasting={pasting}
             pickAndAttach={pickAndAttach}
@@ -727,7 +794,7 @@ export function Composer({
             value={value}
             modelReady={modelReady}
             revisingPlan={Boolean(revisionPlan)}
-            sendBlocked={sendBlocked}
+            sendBlocked={sendBlocked || expertUnavailable}
             composerTransforms={composerTransforms}
             activeTransformKey={composerTransformController.activeTransformKey}
             undoTransform={composerTransformController.undo?.transform ?? null}

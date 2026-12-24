@@ -16,6 +16,8 @@ mod model_configuration;
 mod model_system;
 pub(crate) mod rounds;
 pub use model_configuration::configure_model;
+mod truncate;
+pub use truncate::truncate_from;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
 
@@ -128,16 +130,11 @@ fn validate_thinking_level(level: &str) -> Result<()> {
 
 /// Wire format is unchanged from v1: RFC3339 timestamps, `projectPath`
 /// resolved from the projects table, flat tool fields on messages. Storage is
-/// schema v7 (D119): transcript content lives in per-session JSONL files and
-/// SQLite keeps session metadata plus per-message index rows (`seq`, `text`
-/// for FTS, promoted filter columns).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
     pub title: String,
-    /// Number of messages in the current canonical transcript. This is the
-    /// current value of the session's last_seq allocator after rewrites.
     #[serde(default)]
     pub message_count: i64,
     pub project_path: Option<String>,
@@ -148,23 +145,22 @@ pub struct SessionSummary {
     pub thinking_level: String,
     #[serde(default = "default_permission_mode")]
     pub permission_mode: String,
-    /// The `/fast` switch for this session's main turns (ADR 0334). Requests
-    /// use the priority tier only when the model binding also allows it.
     #[serde(default)]
     pub fast_mode: bool,
     pub updated_at: String,
     pub created_at: String,
-    /// True when this session is the transcript owned by a scheduled-task run.
-    /// Automation transcripts are entered from the Scheduled page, so the
-    /// sidebar and session search hide them (issue #1291). The value is derived
-    /// from `task_runs.session_id` on read; no session column stores it, and
-    /// deleting the task frees its sessions back into the ordinary lists.
     #[serde(default)]
     pub scheduled_run: bool,
-    /// The session's isolated worktree (ADR 0329); absent for every other
-    /// session. Filled in by the list and single-summary reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::session_worktrees::lifecycle::WorktreeSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert: Option<crate::session_experts::SessionExpertBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<crate::session_experts::SessionTaskSlot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -821,46 +817,8 @@ fn truncate_display_text(text: String, limit: usize) -> (String, bool) {
     )
 }
 
-fn preview_value(value: Value, limit: usize) -> Value {
-    fn walk(value: Value, budget: &mut usize) -> Value {
-        if *budget == 0 {
-            return Value::String("[truncated for display]".into());
-        }
-        match value {
-            Value::String(text) => {
-                let (clipped, _) = truncate_display_text(text, *budget);
-                *budget = (*budget).saturating_sub(clipped.chars().count());
-                Value::String(clipped)
-            }
-            Value::Array(items) => {
-                let mut output = Vec::with_capacity(items.len().min(32));
-                for item in items {
-                    if *budget == 0 || output.len() >= 256 {
-                        output.push(Value::String("[truncated for display]".into()));
-                        break;
-                    }
-                    output.push(walk(item, budget));
-                }
-                Value::Array(output)
-            }
-            Value::Object(object) => {
-                let mut output = serde_json::Map::new();
-                for (key, item) in object {
-                    if *budget == 0 || output.len() >= 256 {
-                        output.insert("_truncated".into(), Value::Bool(true));
-                        break;
-                    }
-                    output.insert(key, walk(item, budget));
-                }
-                Value::Object(output)
-            }
-            other => other,
-        }
-    }
-
-    let mut budget = limit.max(1);
-    walk(value, &mut budget)
-}
+mod display_preview;
+use display_preview::{preview_result, preview_value};
 
 fn cap_record_block_value(value: &mut Value, budget: &mut usize) {
     let original = std::mem::take(value);
@@ -899,7 +857,12 @@ fn cap_record_blocks_for_display(record: &mut MessageRecord, limit: usize) {
             Some("tool_call") => {
                 for key in ["args", "result"] {
                     if let Some(value) = object.get_mut(key) {
-                        *value = preview_value(std::mem::take(value), limit);
+                        let preview = if key == "result" {
+                            preview_result
+                        } else {
+                            preview_value
+                        };
+                        *value = preview(std::mem::take(value), limit);
                     }
                 }
                 if let Some(text) = object.get_mut("text") {
@@ -927,7 +890,7 @@ fn record_to_ui_for_display(mut record: MessageRecord, limit: usize) -> UiMessag
         message.tool_args = Some(preview_value(args, limit));
     }
     if let Some(result) = message.tool_result.take() {
-        message.tool_result = Some(preview_value(result, limit));
+        message.tool_result = Some(preview_result(result, limit));
     }
     if let Some(error) = message.error.take() {
         message.error = Some(preview_value(error, limit));
@@ -1323,14 +1286,20 @@ fn session_created_at(db: &Database, session_id: &str) -> Result<String> {
 const SUMMARY_SELECT: &str =
     "SELECT s.id, s.title, s.last_seq, p.path, s.model_id, s.provider_id, s.mode,
             s.thinking_level, s.permission_mode, s.updated_at, s.created_at,
-            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run,
-            s.fast_mode
+            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 1) AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 0) AS scheduled_run,
+            s.fast_mode, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id,
+            s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path,
+            pa.request_id AS pending_plan_id
      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+     LEFT JOIN plan_approvals pa ON pa.session_id = s.id AND pa.status = 'pending'
      WHERE s.deleted_at IS NULL";
 
 pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
+    let id: String = row.get(0)?;
+    let (epoch, base_mode, expert, task) =
+        crate::session_experts::hydrate_orthogonal_meta(row, &id)?;
     Ok(SessionSummary {
-        id: row.get(0)?,
+        id,
         title: row.get(1)?,
         message_count: row.get(2)?,
         project_path: row.get(3)?,
@@ -1341,22 +1310,22 @@ pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sess
         permission_mode: row.get(8)?,
         updated_at: ms_to_ts(row.get(9)?),
         created_at: ms_to_ts(row.get(10)?),
-        // Read by name: search and listing build their own column lists, so the
-        // alias keeps this mapper independent of any one query's column order.
         scheduled_run: row.get("scheduled_run")?,
         fast_mode: row.get("fast_mode")?,
         worktree: None,
+        epoch,
+        base_mode,
+        expert,
+        task,
     })
 }
 
-/// Attach isolated-worktree badges. Sessions without a worktree are untouched.
 fn attach_worktrees(db: &Database, summaries: &mut [SessionSummary]) -> Result<()> {
     let mut worktrees = crate::session_worktrees::lifecycle::summaries(db)?;
-    if worktrees.is_empty() {
-        return Ok(());
-    }
-    for summary in summaries {
-        summary.worktree = worktrees.remove(&summary.id);
+    if !worktrees.is_empty() {
+        for summary in summaries {
+            summary.worktree = worktrees.remove(&summary.id);
+        }
     }
     Ok(())
 }
@@ -1492,12 +1461,14 @@ pub fn create_session_with_mode_snapshot(
         Some(id) => db.project_path(id)?,
         None => None,
     };
+    let base_mode = crate::session_experts::normalize_base_mode(Some(&mode)).to_string();
     db.conn()
         .prepare_cached(
             "INSERT INTO sessions (
                 id, title, project_id, provider_id, model_id, mode, thinking_level,
-                permission_mode, title_source, fast_mode, created_at, updated_at, mode_snapshot_hash
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+                permission_mode, title_source, fast_mode, created_at, updated_at,
+                mode_snapshot_hash, epoch, base_mode, task_kind
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, 2, ?13, 'none')",
         )?
         .execute(params![
             id,
@@ -1511,7 +1482,8 @@ pub fn create_session_with_mode_snapshot(
             title_source,
             fast_mode,
             now,
-            prepared.as_ref().and_then(|value| value.snapshot_hash())
+            prepared.as_ref().and_then(|value| value.snapshot_hash()),
+            base_mode,
         ])?;
     if let Some(transaction) = transaction {
         transaction.commit()?;
@@ -1529,10 +1501,12 @@ pub fn create_session_with_mode_snapshot(
         fast_mode,
         updated_at: ms_to_ts(now),
         created_at: ms_to_ts(now),
-        // The run row that owns this transcript is written after creation.
         scheduled_run: false,
-        // A new or forked session starts without a worktree (ADR 0329).
         worktree: None,
+        epoch: Some(2),
+        base_mode: Some(base_mode),
+        expert: None,
+        task: Some(crate::session_experts::SessionTaskSlot::None),
     })
 }
 
@@ -1910,10 +1884,12 @@ pub fn fork_session_through(
                 "INSERT INTO sessions (
                     id, title, project_id, provider_id, model_id, mode, thinking_level,
                     permission_mode, fast_mode, mode_snapshot_hash, source, pinned, last_seq,
-                    created_at, updated_at
+                    created_at, updated_at, epoch, base_mode,
+                    expert_plugin_id, expert_id, expert_bound_version, task_kind
                  )
-                 SELECT ?1, ?2, project_id, provider_id, model_id, mode, thinking_level,
-                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4
+                 SELECT ?1, ?2, project_id, provider_id, model_id, base_mode, thinking_level,
+                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4,
+                        2, base_mode, expert_plugin_id, expert_id, expert_bound_version, 'none'
                  FROM sessions WHERE id = ?5",
             )?
             .execute(params![id, title, records.len() as i64, now, source_id])?;
@@ -1930,9 +1906,15 @@ pub fn fork_session_through(
         transcripts::remove_session_files(db.data_dir(), &id);
         return Err(error);
     }
+    if let Err(error) = crate::session_experts::fork_session_state(db, source_id, &id) {
+        let _ = delete_session(db, &id);
+        return Err(error);
+    }
     files.commit();
     visualization_files.commit();
-
+    let base_mode = source.summary.base_mode.clone().unwrap_or_else(|| {
+        crate::session_experts::normalize_base_mode(Some(&source.summary.mode)).to_string()
+    });
     let summary = SessionSummary {
         id,
         title,
@@ -1940,16 +1922,18 @@ pub fn fork_session_through(
         project_path: source.summary.project_path,
         model_id: source.summary.model_id,
         provider_id: source.summary.provider_id,
-        mode: source.summary.mode,
+        mode: base_mode.clone(),
         thinking_level: source.summary.thinking_level,
         permission_mode: source.summary.permission_mode,
         fast_mode: source.summary.fast_mode,
         updated_at: created_at.clone(),
         created_at,
-        // A fork is the user's own conversation, not the automation's transcript.
         scheduled_run: false,
-        // A new or forked session starts without a worktree (ADR 0329).
         worktree: None,
+        epoch: Some(2),
+        base_mode: Some(base_mode),
+        expert: source.summary.expert,
+        task: Some(crate::session_experts::SessionTaskSlot::None),
     };
     let messages = records.into_iter().map(record_to_ui).collect();
     Ok(ForkSessionResult::Created(Box::new(SessionDetail {
@@ -2087,8 +2071,7 @@ pub fn configure_session_with_mode_snapshot(
     if changed == 0 {
         return Ok(None);
     }
-    // Only the summary goes back; reading it through `get_session` parsed the
-    // whole transcript on every model, mode or permission switch.
+    crate::session_experts::sync_base_mode(db, id, &mode)?;
     session_summary(db, id)
 }
 
@@ -2098,9 +2081,8 @@ pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
         .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
         .execute(params![id])?;
     if n > 0 {
-        // Here rather than in the RPC handler so every deletion path (UI,
-        // failed scheduled-run cleanup) also drops the transcript files.
         transcripts::remove_session_files(db.data_dir(), id);
+        crate::session_experts::remove_session_state(db.data_dir(), id);
     }
     Ok(n > 0)
 }
@@ -2182,37 +2164,92 @@ pub fn auto_title_context(db: &Database, id: &str) -> Result<Option<AutoTitleCon
         return Ok(None);
     }
 
-    let first_user: Option<(i64, Option<String>, String)> = db
+    let first_user: Option<BoundedUserPromptRow> = db
         .conn()
         .query_row(
-            "SELECT seq, turn_id, text FROM messages
+            "SELECT seq, turn_id,
+                substr(text, 1, 1000),
+                length(text),
+                instr(text, char(10)),
+                instr(text, char(10) || char(10)),
+                instr(text, char(13)),
+                CASE
+                  WHEN instr(text, 'Call the `Skill` tool with each of these ids before answering this request, in order: ') = 1
+                       AND instr(text, char(10) || char(10)) > 0
+                       AND instr(text, char(10)) = instr(text, char(10) || char(10))
+                  THEN substr(text, instr(text, char(10) || char(10)) + 2, 1000)
+                  ELSE NULL
+                END,
+                CASE
+                  WHEN instr(text, 'Call the `Skill` tool with each of these ids before answering this request, in order: ') = 1
+                       AND instr(text, char(10) || char(10)) > 126
+                       AND instr(text, char(10)) = instr(text, char(10) || char(10))
+                  THEN substr(text, instr(text, char(10) || char(10)) - 40, 40)
+                  WHEN instr(text, 'Call the `Skill` tool with each of these ids before answering this request, in order: ') = 1
+                       AND instr(text, char(10)) = 0
+                       AND instr(text, char(13)) = 0
+                       AND length(text) > 126
+                  THEN substr(text, length(text) - 39, 40)
+                  ELSE NULL
+                END
+             FROM messages
              WHERE session_id = ?1 AND role = 'user' AND text IS NOT NULL
+               AND (user_round = 1 OR user_round IS NULL)
              ORDER BY seq ASC LIMIT 1",
             params![id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| {
+                Ok(BoundedUserPromptRow {
+                    seq: row.get(0)?,
+                    turn_id: row.get(1)?,
+                    head: row.get(2)?,
+                    total_len: row.get(3)?,
+                    first_nl: row.get(4)?,
+                    first_dbl_nl: row.get(5)?,
+                    first_cr: row.get(6)?,
+                    tail_after_dbl_nl: row.get(7)?,
+                    wrapper_end: row.get(8)?,
+                })
+            },
         )
         .optional()?;
-    let Some((user_seq, turn_id, user_prompt)) = first_user else {
+    let Some(first_user) = first_user else {
         return Ok(None);
     };
+    let user_seq = first_user.seq;
+    let turn_id = first_user.turn_id.clone();
+    let user_prompt = resolve_auto_title_user_prompt(&first_user);
     if user_prompt.trim().is_empty() {
         return Ok(None);
     }
-    let assistant_reply: Option<String> = db
-        .conn()
-        .query_row(
-            "SELECT text FROM messages
-             WHERE session_id = ?1 AND role = 'assistant' AND text IS NOT NULL AND seq > ?2
+    let assistant_reply = {
+        let mut stmt = db.conn().prepare_cached(
+            "SELECT id, substr(text, 1, 500) FROM messages
+             WHERE session_id = ?1 AND role = 'assistant' AND text IS NOT NULL
+               AND trim(text, ' ' || char(9, 10, 13)) != ''
+               AND seq > ?2
                AND (?3 IS NULL OR turn_id = ?3)
-             ORDER BY seq ASC LIMIT 1",
-            params![id, user_seq, turn_id],
-            |row| row.get(0),
-        )
-        .optional()?;
+               AND seq < COALESCE((SELECT MIN(seq) FROM messages WHERE session_id = ?1
+                   AND role = 'user' AND (user_round = 1 OR user_round IS NULL) AND seq > ?2), 9223372036854775807)
+             ORDER BY seq ASC",
+        )?;
+        let mut rows = stmt.query(params![id, user_seq, turn_id])?;
+        let mut found = None;
+        while let Some(row) = rows.next()? {
+            let msg_id: String = row.get(0)?;
+            let text: String = row.get(1)?;
+            if !text.trim().is_empty() {
+                if transcripts::message_ownership(db.data_dir(), id, &msg_id)?
+                    != transcripts::MessageOwnership::Root
+                {
+                    continue;
+                }
+                found = Some(truncate_title_context(&text, 500));
+                break;
+            }
+        }
+        found
+    };
     let user_prompt = truncate_title_context(&user_prompt, 1_000);
-    let assistant_reply = assistant_reply
-        .map(|reply| truncate_title_context(&reply, 500))
-        .filter(|reply| !reply.trim().is_empty());
     Ok(Some(AutoTitleContext {
         session_id: id.to_string(),
         expected_title: title,
@@ -2222,6 +2259,348 @@ pub fn auto_title_context(db: &Database, id: &str) -> Result<Option<AutoTitleCon
             .zip(model_id)
             .map(|(provider, model)| format!("{provider}/{model}")),
     }))
+}
+
+const AUTO_TITLE_SKILL_WRAPPER_PREFIX: &str =
+    "Call the `Skill` tool with each of these ids before answering this request, in order: ";
+const AUTO_TITLE_SKILL_WRAPPER_SUFFIX: &str = ". Follow the loaded skill instructions.";
+
+struct BoundedUserPromptRow {
+    seq: i64,
+    turn_id: Option<String>,
+    head: String,
+    total_len: i64,
+    first_nl: i64,
+    first_dbl_nl: i64,
+    first_cr: i64,
+    tail_after_dbl_nl: Option<String>,
+    wrapper_end: Option<String>,
+}
+
+fn parse_canonical_skill_ids(ids_raw: &str) -> Option<Vec<String>> {
+    let Ok(ids) = serde_json::from_str::<Vec<String>>(&format!("[{ids_raw}]")) else {
+        return None;
+    };
+    if ids.is_empty() || ids.iter().any(|id| id.trim().is_empty()) {
+        return None;
+    }
+    let canonical = ids
+        .iter()
+        .filter_map(|id| serde_json::to_string(id).ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+    (canonical == ids_raw).then_some(ids)
+}
+
+fn extract_canonical_skill_ids_prefix(ids_prefix: &str) -> Option<Vec<String>> {
+    if !ids_prefix.starts_with('"') {
+        return None;
+    }
+    let mut ids = Vec::new();
+    let mut rest = ids_prefix;
+    loop {
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let Some(Ok(id)) = stream.next() else {
+            break;
+        };
+        let consumed = stream.byte_offset();
+        if id.trim().is_empty() {
+            return None;
+        }
+        let Ok(encoded) = serde_json::to_string(&id) else {
+            return None;
+        };
+        if &rest[..consumed] != encoded {
+            return None;
+        }
+        ids.push(id);
+        rest = &rest[consumed..];
+        if let Some(after_sep) = rest.strip_prefix(", ") {
+            rest = after_sep;
+        } else {
+            break;
+        }
+    }
+    (!ids.is_empty()).then_some(ids)
+}
+
+fn resolve_auto_title_user_prompt(row: &BoundedUserPromptRow) -> String {
+    let Some(head_after_prefix) = row.head.strip_prefix(AUTO_TITLE_SKILL_WRAPPER_PREFIX) else {
+        return row.head.clone();
+    };
+    let has_valid_wrapper_end = row.wrapper_end.as_deref().is_some_and(|end| {
+        end.starts_with('"')
+            && end.len() == 1 + AUTO_TITLE_SKILL_WRAPPER_SUFFIX.len()
+            && &end[1..] == AUTO_TITLE_SKILL_WRAPPER_SUFFIX
+    });
+
+    if row.first_nl > 0
+        && row.first_dbl_nl == row.first_nl
+        && (row.first_cr == 0 || row.first_cr > row.first_dbl_nl)
+    {
+        let first_line_chars = (row.first_dbl_nl - 1) as usize;
+        let ids = if first_line_chars <= 1_000 {
+            let first_line: String = row.head.chars().take(first_line_chars).collect();
+            let Some(ids_raw) = first_line
+                .strip_prefix(AUTO_TITLE_SKILL_WRAPPER_PREFIX)
+                .and_then(|rest| rest.strip_suffix(AUTO_TITLE_SKILL_WRAPPER_SUFFIX))
+            else {
+                return row.head.clone();
+            };
+            parse_canonical_skill_ids(ids_raw)
+        } else if has_valid_wrapper_end {
+            extract_canonical_skill_ids_prefix(head_after_prefix)
+        } else {
+            None
+        };
+        let Some(ids) = ids else {
+            return row.head.clone();
+        };
+        if let Some(tail) = row.tail_after_dbl_nl.as_deref() {
+            let body = tail.trim_start();
+            if !body.is_empty() {
+                return body.to_string();
+            }
+        }
+        return ids.join(", ");
+    }
+
+    if row.first_nl == 0 && row.first_cr == 0 {
+        let ids = if row.total_len <= 1_000 {
+            let Some(ids_raw) = head_after_prefix.strip_suffix(AUTO_TITLE_SKILL_WRAPPER_SUFFIX)
+            else {
+                return row.head.clone();
+            };
+            parse_canonical_skill_ids(ids_raw)
+        } else if has_valid_wrapper_end {
+            extract_canonical_skill_ids_prefix(head_after_prefix)
+        } else {
+            None
+        };
+        if let Some(ids) = ids {
+            return ids.join(", ");
+        }
+    }
+
+    row.head.clone()
+}
+
+fn strip_outer_code_fence(value: &str) -> &str {
+    let trimmed = value.trim();
+    let fence_char = if trimmed.starts_with("```") {
+        '`'
+    } else if trimmed.starts_with("~~~") {
+        '~'
+    } else {
+        return trimmed;
+    };
+    let fence_len = trimmed.chars().take_while(|&c| c == fence_char).count();
+    let Some((_, after_first_line)) = trimmed.split_once('\n') else {
+        return trimmed;
+    };
+    let mut body = after_first_line.trim_end();
+    if let Some((before_last, last_line)) = body.rsplit_once('\n') {
+        let last_trimmed = last_line.trim();
+        if last_trimmed.chars().count() >= fence_len
+            && last_trimmed.chars().all(|c| c == fence_char)
+        {
+            body = before_last;
+        }
+    }
+    body.trim()
+}
+
+fn is_tool_call_json_object(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    let has_name_in = |obj: &serde_json::Map<String, Value>| {
+        ["name", "tool", "tool_name", "toolName"].iter().any(|key| {
+            obj.get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        })
+    };
+    let has_payload_in = |obj: &serde_json::Map<String, Value>| {
+        ["arguments", "args", "parameters", "params", "input"]
+            .iter()
+            .any(|key| obj.contains_key(*key))
+    };
+    let has_name = has_name_in(map);
+    let has_payload = has_payload_in(map);
+    if has_name && has_payload {
+        return true;
+    }
+    let nested_keys = [
+        "function",
+        "function_call",
+        "functionCall",
+        "tool_call",
+        "toolCall",
+        "tool_use",
+        "toolUse",
+    ];
+    let has_nested = nested_keys
+        .iter()
+        .any(|key| map.get(*key).and_then(Value::as_object).is_some());
+    for key in nested_keys {
+        if let Some(nested) = map.get(key).and_then(Value::as_object) {
+            if has_name_in(nested) && has_payload_in(nested) {
+                return true;
+            }
+        }
+    }
+    if map.get("type").and_then(Value::as_str).is_some_and(|t| {
+        matches!(
+            t.trim().to_ascii_lowercase().as_str(),
+            "function" | "tool_use" | "tool_call" | "function_call"
+        )
+    }) && (has_nested || has_name || has_payload)
+    {
+        return true;
+    }
+    ["tool_calls", "toolCalls", "function_calls", "functionCalls"]
+        .iter()
+        .any(|key| {
+            map.get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|arr| !arr.is_empty())
+        })
+}
+
+fn looks_like_truncated_tool_call_json(lower: &str) -> bool {
+    if !lower.starts_with('{') && !lower.starts_with('[') {
+        return false;
+    }
+    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    let has_name_key = [
+        "\"name\":\"",
+        "\"tool\":\"",
+        "\"tool_name\":\"",
+        "\"toolname\":\"",
+    ]
+    .iter()
+    .any(|k| compact.contains(k));
+    let has_payload_key = [
+        "\"arguments\":",
+        "\"args\":",
+        "\"parameters\":",
+        "\"params\":",
+        "\"input\":",
+    ]
+    .iter()
+    .any(|k| compact.contains(k));
+    if has_name_key && has_payload_key {
+        return true;
+    }
+    let has_nested_wrapper = [
+        "\"function\":{",
+        "\"function_call\":{",
+        "\"functioncall\":{",
+        "\"tool_call\":{",
+        "\"toolcall\":{",
+        "\"tool_use\":{",
+        "\"tooluse\":{",
+    ]
+    .iter()
+    .any(|k| compact.contains(k));
+    if has_nested_wrapper && (has_name_key || has_payload_key) {
+        return true;
+    }
+    if (compact.contains("\"type\":\"function\"")
+        || compact.contains("\"type\":\"tool_use\"")
+        || compact.contains("\"type\":\"tool_call\"")
+        || compact.contains("\"type\":\"function_call\""))
+        && (has_nested_wrapper || has_name_key || has_payload_key)
+    {
+        return true;
+    }
+    [
+        "\"tool_calls\":[",
+        "\"toolcalls\":[",
+        "\"function_calls\":[",
+        "\"functioncalls\":[",
+    ]
+    .iter()
+    .any(|k| compact.contains(k))
+}
+
+fn looks_like_tag_call_payload(after: &str) -> bool {
+    let trimmed = after.trim_start();
+    trimmed.starts_with('{')
+        || trimmed.starts_with('[')
+        || trimmed.starts_with("<function")
+        || trimmed.starts_with("<invoke")
+        || trimmed.starts_with("<parameter")
+        || trimmed.starts_with("<arg")
+        || trimmed.starts_with("\"name\":")
+        || trimmed.starts_with("name:")
+}
+
+fn is_tool_call_like_auto_title(value: &str) -> bool {
+    let stripped = strip_outer_code_fence(value)
+        .trim()
+        .trim_matches(|c| {
+            matches!(
+                c,
+                '"' | '\'' | '“' | '”' | '‘' | '’' | '`' | '「' | '」' | '『' | '』'
+            )
+        })
+        .trim();
+    if stripped.is_empty() {
+        return false;
+    }
+    let lower = stripped.to_ascii_lowercase();
+
+    for (open, close) in [
+        ("<tool call>", "</tool call>"),
+        ("<tool_call>", "</tool_call>"),
+        ("<tool-call>", "</tool-call>"),
+        ("<function_call>", "</function_call>"),
+        ("<function call>", "</function call>"),
+        ("<function_calls>", "</function_calls>"),
+        ("<tool_use>", "</tool_use>"),
+    ] {
+        if lower == open || lower == close {
+            return true;
+        }
+        if let Some(pos) = lower.find(open) {
+            let after = &lower[pos + open.len()..];
+            if looks_like_tag_call_payload(after) || after.contains(close) {
+                return true;
+            }
+        }
+    }
+    if lower.contains("<function=")
+        || lower.contains("<invoke name=")
+        || lower.contains("<|dsml|")
+        || lower.contains("<｜dsml｜")
+        || lower.contains("<|tool_call")
+    {
+        return true;
+    }
+    if let Some(pos) = lower.find("[tool_calls]") {
+        let after = lower[pos + "[tool_calls]".len()..].trim_start();
+        if after.is_empty() || after.starts_with('[') || after.starts_with('{') {
+            return true;
+        }
+    }
+
+    if stripped.starts_with('{') || stripped.starts_with('[') {
+        if let Ok(parsed) = serde_json::from_str::<Value>(stripped) {
+            if let Some(arr) = parsed.as_array() {
+                if !arr.is_empty() && arr.iter().all(is_tool_call_json_object) {
+                    return true;
+                }
+            } else if is_tool_call_json_object(&parsed) {
+                return true;
+            }
+        } else if looks_like_truncated_tool_call_json(&lower) {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn truncate_title_context(value: &str, limit: usize) -> String {
@@ -2237,6 +2616,9 @@ pub fn set_automatic_session_title(
     title: &str,
 ) -> Result<bool> {
     let title = normalize_session_title(title)?;
+    if is_tool_call_like_auto_title(&title) {
+        return Ok(false);
+    }
     let n = db
         .conn()
         .prepare_cached(
@@ -2900,18 +3282,7 @@ pub fn append_compaction(
 }
 
 fn compaction_valid_for_records(compaction: &CompactionRecord, records: &[MessageRecord]) -> bool {
-    let Some(through_index) = records
-        .iter()
-        .position(|record| record.id == compaction.through_message_id)
-    else {
-        return false;
-    };
-    compaction.first_kept_message_id.as_ref().is_none_or(|id| {
-        records
-            .iter()
-            .position(|record| &record.id == id)
-            .is_some_and(|index| index <= through_index)
-    })
+    compaction.anchored_in(|id| records.iter().position(|record| record.id == id))
 }
 
 /// Rewrite a session's whole transcript from `messages` and reseat the index
@@ -2961,97 +3332,10 @@ fn rewrite_transcript(db: &Database, session_id: &str, messages: &[UiMessage]) -
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
     tx.commit()?;
+    crate::session_artifacts::prune_after_rewrite(db, session_id);
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TruncateFromResult {
-    pub ok: bool,
-    pub kept_count: i64,
-    pub discarded_count: i64,
-    pub aborted_turn_id: Option<String>,
-}
-
-/// Cut the live transcript at a named message (or a count) under the RPC lock.
-///
-/// Regenerating from Electron used to ship the kept prefix back through
-/// `session.replaceMessages`. That JSON-RPC line is one NDJSON record, so an
-/// 80 MB transcript both exceeds the 64 MiB stdin cap and races the 130 s
-/// client deadline. This call reads, rewrites the prefix inside host-core, and
-/// drops the discarded tail without archiving old answer versions. No
-/// transcript snapshot crosses the process boundary.
-pub fn truncate_from(
-    db: &Database,
-    session_id: &str,
-    from_message_id: Option<&str>,
-    truncate_before: Option<i64>,
-) -> Result<TruncateFromResult> {
-    let Some(detail) = get_session(db, session_id)? else {
-        return Err(anyhow!("NOT_FOUND: session not found"));
-    };
-    let messages = detail.messages;
-    let cut = match from_message_id.map(str::trim).filter(|id| !id.is_empty()) {
-        Some(message_id) => messages
-            .iter()
-            .position(|message| message.id == message_id)
-            .ok_or_else(|| anyhow!("NOT_FOUND: truncateFromMessageId is not in this session"))?,
-        None => match truncate_before {
-            Some(count) if count >= 0 => (count as usize).min(messages.len()),
-            Some(_) => {
-                return Err(anyhow!(
-                    "INVALID_PARAMS: truncateBefore must be non-negative"
-                ));
-            }
-            None => {
-                return Err(anyhow!(
-                    "INVALID_PARAMS: fromMessageId or truncateBefore required"
-                ));
-            }
-        },
-    };
-    let discarded = &messages[cut..];
-    if discarded
-        .first()
-        .is_some_and(|message| message.session_message.is_some())
-    {
-        return Err(anyhow!(
-            "PERMISSION_DENIED: session messages cannot be edited or regenerated"
-        ));
-    }
-    let kept = &messages[..cut];
-
-    let aborted_turn_id = abort_running_turn(db, session_id)?;
-    rewrite_transcript(db, session_id, kept)?;
-    let _ = transcripts::remove_inflight(db.data_dir(), session_id);
-    Ok(TruncateFromResult {
-        ok: true,
-        kept_count: kept.len() as i64,
-        discarded_count: discarded.len() as i64,
-        aborted_turn_id,
-    })
-}
-
-fn abort_running_turn(db: &Database, session_id: &str) -> Result<Option<String>> {
-    let turn_id: Option<String> = db
-        .conn()
-        .prepare_cached("SELECT id FROM turns WHERE session_id = ?1 AND status = 'running'")?
-        .query_row(params![session_id], |row| row.get(0))
-        .optional()?;
-    let Some(turn_id) = turn_id else {
-        return Ok(None);
-    };
-    end_turn_settling(
-        db,
-        &turn_id,
-        "aborted",
-        Some("TURN_ABORTED"),
-        None,
-        false,
-        false,
-    )?;
-    Ok(Some(turn_id))
-}
 /// Persist the rollback state on the tool message that owns a review snapshot.
 /// The tool result remains the message-local source of truth after restart.
 pub fn update_tool_review_state(
@@ -4585,6 +4869,371 @@ mod tests {
     }
 
     #[test]
+    fn auto_title_context_strips_skill_wrapper_and_skips_empty_tool_placeholders() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let wrapped = "Call the `Skill` tool with each of these ids before answering this request, in order: \"alpha-skill\", \"beta-skill\". Follow the loaded skill instructions.\n\nFix auto-title generation";
+        append_message(
+            &db,
+            &session.id,
+            &user_msg("u1", wrapped, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut empty_step = user_msg("a1", "", "2026-01-01T00:00:02Z");
+        empty_step.role = "assistant".into();
+        append_message(&db, &session.id, &empty_step, None).unwrap();
+        let mut ws_step = user_msg("a2", "  \n\t ", "2026-01-01T00:00:03Z");
+        ws_step.role = "assistant".into();
+        append_message(&db, &session.id, &ws_step, None).unwrap();
+        let mut real_reply = user_msg("a3", "Updated the title pipeline.", "2026-01-01T00:00:04Z");
+        real_reply.role = "assistant".into();
+        append_message(&db, &session.id, &real_reply, None).unwrap();
+        append_message(
+            &db,
+            &session.id,
+            &user_msg("u2", "follow-up", "2026-01-01T00:00:05Z"),
+            None,
+        )
+        .unwrap();
+        let mut turn2_reply = user_msg("a4", "Turn 2 reply", "2026-01-01T00:00:06Z");
+        turn2_reply.role = "assistant".into();
+        append_message(&db, &session.id, &turn2_reply, None).unwrap();
+
+        let context = auto_title_context(&db, &session.id).unwrap().unwrap();
+        assert_eq!(context.user_prompt, "Fix auto-title generation");
+        assert_eq!(
+            context.assistant_reply.as_deref(),
+            Some("Updated the title pipeline.")
+        );
+
+        let stored: String = db
+            .conn()
+            .query_row("SELECT text FROM messages WHERE id = 'u1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, wrapped);
+
+        // Turn 1 with only empty assistant placeholders must not cross into Turn 2.
+        let no_reply_session = create_session(&db, None, None, None, None, None).unwrap();
+        let skill_only = "Call the `Skill` tool with each of these ids before answering this request, in order: \"alpha-skill\". Follow the loaded skill instructions.";
+        append_message(
+            &db,
+            &no_reply_session.id,
+            &user_msg("u10", skill_only, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut empty_turn1 = user_msg("a10", "", "2026-01-01T00:00:02Z");
+        empty_turn1.role = "assistant".into();
+        append_message(&db, &no_reply_session.id, &empty_turn1, None).unwrap();
+        append_message(
+            &db,
+            &no_reply_session.id,
+            &user_msg("u11", "next turn", "2026-01-01T00:00:03Z"),
+            None,
+        )
+        .unwrap();
+        let mut turn2_only = user_msg("a11", "Should not leak", "2026-01-01T00:00:04Z");
+        turn2_only.role = "assistant".into();
+        append_message(&db, &no_reply_session.id, &turn2_only, None).unwrap();
+
+        let ctx2 = auto_title_context(&db, &no_reply_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx2.user_prompt, "alpha-skill");
+        assert!(ctx2.assistant_reply.is_none());
+
+        // Hand-written single newline after the wrapper line must NOT be stripped.
+        let single_nl_session = create_session(&db, None, None, None, None, None).unwrap();
+        let single_nl = "Call the `Skill` tool with each of these ids before answering this request, in order: \"alpha-skill\". Follow the loaded skill instructions.\nHand-written single-newline body";
+        append_message(
+            &db,
+            &single_nl_session.id,
+            &user_msg("u20", single_nl, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let ctx3 = auto_title_context(&db, &single_nl_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx3.user_prompt, single_nl);
+
+        // Long Skill wrapper (>1000 chars) + long body still preserves 1000 chars of user intent.
+        let long_wrapper_session = create_session(&db, None, None, None, None, None).unwrap();
+        let many_skills = (0..90)
+            .map(|i| format!("\"very-long-skill-identifier-{i:02}-padding-padding\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let long_body = "x".repeat(1_200);
+        let long_wrapped = format!(
+            "Call the `Skill` tool with each of these ids before answering this request, in order: {many_skills}. Follow the loaded skill instructions.\n\n{long_body}"
+        );
+        assert!(long_wrapped.find("\n\n").unwrap() > 4_400);
+        append_message(
+            &db,
+            &long_wrapper_session.id,
+            &user_msg("u30", &long_wrapped, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let ctx4 = auto_title_context(&db, &long_wrapper_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx4.user_prompt, "x".repeat(1_000));
+
+        // Hand-written canonical first line of EXACTLY 1,000 chars + single newline + body
+        // must NOT be misclassified as pure Skill-only due to 1,000-char SQL projection.
+        let exact_1000_session = create_session(&db, None, None, None, None, None).unwrap();
+        let fixed_overhead =
+            AUTO_TITLE_SKILL_WRAPPER_PREFIX.len() + AUTO_TITLE_SKILL_WRAPPER_SUFFIX.len() + 2;
+        let pad_id = "s".repeat(1_000 - fixed_overhead);
+        let exact_1000_line = format!(
+            "{AUTO_TITLE_SKILL_WRAPPER_PREFIX}\"{pad_id}\"{AUTO_TITLE_SKILL_WRAPPER_SUFFIX}"
+        );
+        assert_eq!(exact_1000_line.chars().count(), 1_000);
+        let handwritten_1000 = format!("{exact_1000_line}\nhandwritten");
+        append_message(
+            &db,
+            &exact_1000_session.id,
+            &user_msg("u31", &handwritten_1000, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let ctx_exact = auto_title_context(&db, &exact_1000_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx_exact.user_prompt, exact_1000_line);
+
+        // Delegated subagent assistant replies after an empty root placeholder must be skipped.
+        let delegated_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &delegated_session.id,
+            &user_msg("u40", "Investigate crash", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut root_empty = user_msg("a40", "", "2026-01-01T00:00:02Z");
+        root_empty.role = "assistant".into();
+        append_message(&db, &delegated_session.id, &root_empty, None).unwrap();
+        let mut delegated_reply =
+            user_msg("a41", "Private subagent output", "2026-01-01T00:00:03Z");
+        delegated_reply.role = "assistant".into();
+        delegated_reply.parent_tool_call_id = Some("task-1".into());
+        append_message(&db, &delegated_session.id, &delegated_reply, None).unwrap();
+        // Also test a large (>1 MiB) root reply to verify streaming ownership check works without full-line buffering.
+        let big_root_text = format!("Root summary reply {}", "z".repeat(1_048_576));
+        let mut root_final = user_msg("a42", &big_root_text, "2026-01-01T00:00:04Z");
+        root_final.role = "assistant".into();
+        append_message(&db, &delegated_session.id, &root_final, None).unwrap();
+        let ctx5 = auto_title_context(&db, &delegated_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ctx5.assistant_reply.as_deref(),
+            Some(big_root_text.chars().take(500).collect::<String>().as_str())
+        );
+
+        // Fail-closed: if the transcript JSONL is missing, delegated replies in SQLite index
+        // must NOT be treated as confirmed root replies.
+        let missing_jsonl_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &missing_jsonl_session.id,
+            &user_msg("u50", "Check logs", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut m_empty = user_msg("a50", "", "2026-01-01T00:00:02Z");
+        m_empty.role = "assistant".into();
+        append_message(&db, &missing_jsonl_session.id, &m_empty, None).unwrap();
+        let mut m_delegated = user_msg("a51", "Private delegated text", "2026-01-01T00:00:03Z");
+        m_delegated.role = "assistant".into();
+        m_delegated.parent_tool_call_id = Some("task-2".into());
+        append_message(&db, &missing_jsonl_session.id, &m_delegated, None).unwrap();
+        let transcript_file =
+            transcripts::transcript_path(db.data_dir(), &missing_jsonl_session.id).unwrap();
+        std::fs::remove_file(&transcript_file).unwrap();
+        transcripts::layout::invalidate(db.data_dir(), &missing_jsonl_session.id);
+        let ctx6 = auto_title_context(&db, &missing_jsonl_session.id)
+            .unwrap()
+            .unwrap();
+        assert!(ctx6.assistant_reply.is_none());
+
+        // Fail-closed: if the delegated line is missing from JSONL while the root reply line is present,
+        // unknown ownership skips the missing delegated row and still selects the confirmed root reply.
+        let missing_line_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &missing_line_session.id,
+            &user_msg("u60", "Check crash", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut ml_empty = user_msg("a60", "", "2026-01-01T00:00:02Z");
+        ml_empty.role = "assistant".into();
+        append_message(&db, &missing_line_session.id, &ml_empty, None).unwrap();
+        let mut ml_delegated = user_msg(
+            "a61",
+            "Private missing-line delegated text",
+            "2026-01-01T00:00:03Z",
+        );
+        ml_delegated.role = "assistant".into();
+        ml_delegated.parent_tool_call_id = Some("task-3".into());
+        append_message(&db, &missing_line_session.id, &ml_delegated, None).unwrap();
+        let mut ml_root = user_msg("a62", "Confirmed root reply", "2026-01-01T00:00:04Z");
+        ml_root.role = "assistant".into();
+        append_message(&db, &missing_line_session.id, &ml_root, None).unwrap();
+        let ml_path =
+            transcripts::transcript_path(db.data_dir(), &missing_line_session.id).unwrap();
+        let filtered_jsonl = std::fs::read_to_string(&ml_path)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.contains("\"id\":\"a61\""))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&ml_path, filtered_jsonl).unwrap();
+        transcripts::layout::invalidate(db.data_dir(), &missing_line_session.id);
+        let ctx7 = auto_title_context(&db, &missing_line_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ctx7.assistant_reply.as_deref(),
+            Some("Confirmed root reply")
+        );
+
+        // Privacy guard: malformed `meta` containing a synthetic sentinel must fail closed
+        // and emit only error category + line/column without logging the raw sentinel value.
+        let sentinel = "SYNTHETIC_META_SENTINEL_9941";
+        let bad_meta_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &bad_meta_session.id,
+            &user_msg("u70", "Check meta", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut bad_meta_msg = user_msg("a70", "Candidate assistant text", "2026-01-01T00:00:02Z");
+        bad_meta_msg.role = "assistant".into();
+        append_message(&db, &bad_meta_session.id, &bad_meta_msg, None).unwrap();
+        let bm_path = transcripts::transcript_path(db.data_dir(), &bad_meta_session.id).unwrap();
+        let rewritten = std::fs::read_to_string(&bm_path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                if line.contains("\"id\":\"a70\"") {
+                    let mut entry: Value = serde_json::from_str(line).unwrap();
+                    if let Some(obj) = entry.as_object_mut() {
+                        obj.insert("meta".into(), json!(sentinel));
+                    }
+                    serde_json::to_string(&entry).unwrap()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&bm_path, rewritten).unwrap();
+        transcripts::layout::invalidate(db.data_dir(), &bad_meta_session.id);
+
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        #[derive(Clone)]
+        struct BufWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for BufWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let writer = BufWriter(captured.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish();
+        let ownership = tracing::subscriber::with_default(subscriber, || {
+            transcripts::message_ownership(db.data_dir(), &bad_meta_session.id, "a70").unwrap()
+        });
+        assert_eq!(ownership, transcripts::MessageOwnership::Unknown);
+        let log_text = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+        assert!(
+            log_text.contains("unverifiable transcript ownership line"),
+            "{log_text}"
+        );
+        assert!(log_text.contains("category=Data"), "{log_text}");
+        assert!(log_text.contains("line=1"), "{log_text}");
+        assert!(log_text.contains("column="), "{log_text}");
+        assert!(
+            !log_text.contains(sentinel),
+            "raw meta sentinel leaked into log: {log_text}"
+        );
+        let ctx8 = auto_title_context(&db, &bad_meta_session.id)
+            .unwrap()
+            .unwrap();
+        assert!(ctx8.assistant_reply.is_none());
+    }
+
+    #[test]
+    fn automatic_title_rejects_tool_calls_without_blocking_normal_or_manual_titles() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        for bad in [
+            "<tool call> {\"name\":\"Skill\",\"arguments\":{\"id\":\"a",
+            "<tool_call><function=Read><parameter=p>a</parameter></function></tool_call>",
+            "{\"name\":\"Skill\",\"arguments\":{\"id\":\"alpha-skill\"}}",
+            "{\"name\":\"Skill\",\"arguments\":{\"id\":\"a",
+            "{\"functionCall\":{\"name\":\"Read\",\"args\":{}}}",
+            "{\"function_call\":{\"name\":\"ls\",\"arguments\":\"{}\"}}",
+            "<|DSML|function_calls><|DSML|invoke name=\"Skill\"></|DSML|function_calls>",
+        ] {
+            assert!(
+                !set_automatic_session_title(&db, &session.id, "New task", bad).unwrap(),
+                "expected auto title rejection for {bad}"
+            );
+        }
+        let (title, source): (String, String) = db
+            .conn()
+            .query_row(
+                "SELECT title, title_source FROM sessions WHERE id = ?1",
+                params![session.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "New task");
+        assert_eq!(source, TITLE_SOURCE_DEFAULT);
+
+        for good in [
+            "Fix Skill tool call handling",
+            "Fix auto-title tool-call handling",
+            "Debug <tool_call> title regression",
+            "<ToolCallCard> rendering fix",
+            "<tool call> format parser fix",
+        ] {
+            let s = create_session(&db, None, None, None, None, None).unwrap();
+            assert!(
+                set_automatic_session_title(&db, &s.id, "New task", good).unwrap(),
+                "expected legitimate title acceptance for {good}"
+            );
+            assert_eq!(
+                get_session(&db, &s.id).unwrap().unwrap().summary.title,
+                good
+            );
+        }
+
+        assert!(rename_session(&db, &session.id, "User custom <tool call> title").unwrap());
+        assert!(
+            !set_automatic_session_title(&db, &session.id, "New task", "Late auto title").unwrap()
+        );
+    }
+
+    #[test]
     fn create_session_returns_canonical_project_path() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
@@ -4631,10 +5280,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "off".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-02T00:00:00Z".into(),
         };
@@ -4685,10 +5337,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "off".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-01T00:00:00Z".into(),
         };
@@ -5949,10 +6604,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "medium".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-01T00:00:00Z".into(),
         };
@@ -6388,7 +7046,11 @@ mod tests {
         assert_eq!(fork.summary.project_path, source.project_path);
         assert_eq!(fork.summary.provider_id.as_deref(), Some("provider-1"));
         assert_eq!(fork.summary.model_id.as_deref(), Some("model-1"));
-        assert_eq!(fork.summary.mode, "plan");
+        assert_eq!(fork.summary.mode, "agent");
+        assert_eq!(
+            fork.summary.task,
+            Some(crate::session_experts::SessionTaskSlot::None)
+        );
         assert_eq!(fork.summary.thinking_level, "high");
         assert_eq!(fork.summary.permission_mode, "auto");
         assert_eq!(fork.messages.len(), 2);

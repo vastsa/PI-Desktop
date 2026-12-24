@@ -31,6 +31,8 @@ import { readSessionCollaboration } from "../services/session-collaboration";
 import { localNativeProjectPaths, searchSessionsAcrossSources } from "../services/session-search";
 import type { IpcRegistrar } from "./types";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts.js";
+import type { ExpertServices } from "../experts";
+import { validateSessionBaseModeSwitch, validateSessionCreateExpert } from "../experts/expert-launch";
 
 type RuntimeSession = {
   id?: string;
@@ -95,6 +97,7 @@ function modelConfigSelectionKey(value: unknown): string | null {
 }
 
 export type SessionIpcDependencies = {
+  requestActivity?: () => Record<string, string[]>;
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
@@ -115,12 +118,15 @@ export type SessionIpcDependencies = {
   stripWinLongPrefix: (path: string) => string;
   /** Resolves the definition snapshot attached to a mode selection. */
   modeCatalog: Pick<ModeCatalogService, "snapshotFor">;
+  getExpertServices?: () => ExpertServices | null;
   /** Release what other surfaces keep for a deleted session (plugin view pages). */
   onSessionDeleted?: (sessionId: string) => void;
+  cancelSubagentDeliveries?: (sessionId: string) => void;
   onSessionMoved?: (sessionId: string) => void;
 };
 
 export function registerSessionIpc({
+  requestActivity,
   registrar,
   getHost,
   getSidecar,
@@ -137,7 +143,9 @@ export function registerSessionIpc({
   forgetTranscriptRewriteHistory,
   stripWinLongPrefix,
   modeCatalog,
+  getExpertServices,
   onSessionDeleted,
+  cancelSubagentDeliveries,
   onSessionMoved,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
@@ -149,6 +157,17 @@ export function registerSessionIpc({
       return fn(...args);
     });
   };
+
+  async function retireRuntime(sessionId: string) {
+    const worker = getSidecar();
+    if (!worker) return cancelSubagentDeliveries?.(sessionId);
+    worker.clearProjectInstructionRoot(sessionId);
+    worker.clearVendorAuthBindings(sessionId);
+    await worker.call("agent.disposeSession", { sessionId }).catch(() => {
+      logger.app("session", "warn", "could not dispose previous session runtime", { sessionId });
+    });
+    cancelSubagentDeliveries?.(sessionId);
+  }
 
   /**
    * The shared gate for transcript-rewrite entrances — replacement and
@@ -187,13 +206,7 @@ export function registerSessionIpc({
       } else {
         await persistenceOutbox.prepareSessionReplacement(sessionId, () => currentHost);
       }
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(sessionId);
-        sidecar.clearVendorAuthBindings(sessionId);
-        await sidecar
-          .call("agent.disposeSession", { sessionId })
-          .catch(() => undefined);
-      }
+      await retireRuntime(sessionId);
       const result = await run();
       if (options.didRewrite?.(result) === false) rewriteFence.rollback();
       else rewriteFence.commit();
@@ -235,17 +248,15 @@ export function registerSessionIpc({
           .call<{ sessions: RuntimeSession[] }>("native.session.list", { projectPaths })
           .catch(() => ({ sessions: [] as RuntimeSession[] }))
       : { sessions: [] as RuntimeSession[] };
+    const requestTurnIds = requestActivity?.() ?? {};
     return {
-      ...result,
+      ...result, requestTurnIds,
       // Native Pi turns run in the sidecar and are absent from activeTurns; a
       // reloaded renderer must still see them as running to offer Stop.
-      runningSessionIds: [
-        ...activeTurns.keys(),
-        ...native.sessions.flatMap((session) =>
-          typeof session.id === "string" && !activeTurns.has(session.id) && nativeTurnRunning(session)
-            ? [session.id]
-            : []),
-      ],
+      runningSessionIds: [...new Set([
+        ...activeTurns.keys(), ...Object.keys(requestTurnIds),
+        ...native.sessions.flatMap(session => typeof session.id === "string" && nativeTurnRunning(session) ? [session.id] : []),
+      ])],
       sessions: [
         ...result.sessions.map((session) => ({
           ...enrichSession(session, providers, defaults),
@@ -264,12 +275,10 @@ export function registerSessionIpc({
     }
     const currentHost = host;
     const mode = input.mode ?? "agent";
+    validateSessionCreateExpert({ expert: input.expert, projectPath: typeof input.projectPath === "string" ? input.projectPath : null, mode, registry: getExpertServices?.()?.registry });
     const modeSnapshot = await modeCatalog.snapshotFor(mode);
     const { providers, defaults } = await sessionCapabilityContext();
-    const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>(
-      "session.create",
-      { ...input, mode, modeSnapshot },
-    );
+    const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>("session.create", { ...input, mode, modeSnapshot });
     logger.app("session", "info", "session created", { sessionId: res.session?.id });
     if (!res.session) return res;
     return { ...res, session: enrichSession(res.session, providers, defaults) };
@@ -281,28 +290,18 @@ export function registerSessionIpc({
     ) => {
       const sessionId = String(input.sessionId ?? "").trim();
       if (sessionId.startsWith("native-pi:")) {
-        // Native forks read the canonical JSONL and publish a new child file in
-        // the sidecar; the Rust host and the Desktop queue are never involved.
+        // Native forks read the canonical JSONL and publish a new child file in the sidecar.
         if (!sidecar) throw new Error("sidecar unavailable");
         const title = typeof input.title === "string" ? input.title.trim().replace(/\s+/g, " ").slice(0, 200) : "";
-        const throughMessageId =
-          typeof input.throughMessageId === "string" ? input.throughMessageId.trim() : "";
+        const throughMessageId = typeof input.throughMessageId === "string" ? input.throughMessageId.trim() : "";
         if (throughMessageId.length > 256) {
-          throw Object.assign(new Error("throughMessageId is too long"), {
-            errorCode: ErrorCodes.INVALID_ARGUMENT,
-          });
+          throw Object.assign(new Error("throughMessageId is too long"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
         }
-        const result = await sidecar.call<{ session?: RuntimeSession | null }>(
-          "native.session.fork",
-          {
-            id: sessionId,
-            ...(title ? { title } : {}),
-            ...(throughMessageId ? { throughMessageId } : {}),
-          },
-        );
+        const result = await sidecar.call<{ session?: RuntimeSession | null }>("native.session.fork", {
+          id: sessionId, ...(title ? { title } : {}), ...(throughMessageId ? { throughMessageId } : {}),
+        });
         logger.app("session", "info", "native session forked", {
-          sessionId: (result.session as { id?: string } | null)?.id,
-          data: { sourceSessionId: sessionId },
+          sessionId: (result.session as { id?: string } | null)?.id, data: { sourceSessionId: sessionId },
         });
         return result;
       }
@@ -461,13 +460,7 @@ export function registerSessionIpc({
       await persistenceOutbox.dropSession(id);
       forgetTranscriptRewriteHistory(id);
       // Retire the runtime before releasing this session identity.
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(id);
-        sidecar.clearVendorAuthBindings(id);
-        await sidecar
-          .call("agent.disposeSession", { sessionId: id })
-          .catch(() => undefined);
-      }
+      await retireRuntime(id);
       sessionProjects.delete(id);
       onSessionDeleted?.(id);
       logger.app("session", "info", "session deleted", { sessionId: id });
@@ -542,13 +535,12 @@ export function registerSessionIpc({
       if (sidecar) {
         sidecar.clearProjectInstructionRoot(sessionId);
         sidecar.clearVendorAuthBindings(sessionId);
-        await sidecar
-          .call("agent.disposeSession", { sessionId })
-          .catch(() => undefined);
-        if (movedProjectPath) {
-          sidecar.setProjectInstructionRoot(sessionId, movedProjectPath);
-        }
+        await sidecar.call("agent.disposeSession", { sessionId }).catch(() => {
+          logger.app("session", "warn", "could not dispose previous project runtime", { sessionId });
+        });
+        if (movedProjectPath) sidecar.setProjectInstructionRoot(sessionId, movedProjectPath);
       }
+      cancelSubagentDeliveries?.(sessionId);
       const { providers, defaults } = await sessionCapabilityContext();
       logger.app("session", "info", "session project moved", {
         sessionId,
@@ -663,13 +655,17 @@ export function registerSessionIpc({
     ) => {
       rejectNativeMutation(id, "configuration");
       if (!host) throw new Error("host unavailable");
-      // Every mode other than the builtin Agent and Plan carries the parsed
-      // definition; the Host persists it as the session's policy snapshot.
-      const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
-      const result = await host.call<{ session?: RuntimeSession | null }>(
-        "session.configure",
-        { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) },
-      );
+      const releaseOp = await acquireSessionOperation(id);
+      let result: { session?: RuntimeSession | null };
+      try {
+        await validateSessionBaseModeSwitch({
+          host, registry: getExpertServices?.()?.registry, sessionId: id, nextMode: config.mode, isTurnRunning: activeTurns.has(id),
+        });
+        const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
+        result = await host.call<{ session?: RuntimeSession | null }>("session.configure", { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) });
+      } finally {
+        releaseOp();
+      }
       if (!result.session) return result;
       await sidecar?.call("agent.invalidateCacheWarming", { sessionId: id }).catch(() => undefined);
       const { providers, defaults } = await sessionCapabilityContext();

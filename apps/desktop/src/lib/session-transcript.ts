@@ -30,7 +30,14 @@ export function optimisticUserMessage(
   // an image chip is one: it also records where its path sits, so the row shows
   // the image in place before the durable echo arrives (D288).
   const rendered = fileReferences.flatMap((reference) => {
-    if (reference.kind === "directory" || reference.kind === "agent" || reference.kind === "skill") return [];
+    if (
+      reference.kind === "directory" ||
+      reference.kind === "agent" ||
+      reference.kind === "skill" ||
+      reference.kind === "task"
+    ) {
+      return [];
+    }
     const kind =
       reference.kind ??
       (IMAGE_PATH_PATTERN.test(reference.path) ? ("image" as const) : ("file" as const));
@@ -90,7 +97,7 @@ export function projectMessageEnd(
   const empty =
     !(event.message.content || "").trim() &&
     !(event.message.thinking || "").trim();
-  return failed && empty && !event.message.error
+  return failed && empty && !event.message.error && !event.message.usage && !event.message.responseDurationMs && !event.message.responseOutputTokens
     ? removeLiveSessionMessage(next, event.message.id)
     : upsertLiveSessionMessage(next, event.message);
 }
@@ -103,6 +110,7 @@ export function settleTranscriptAfterError(
     .filter((message) => !(
       message.role === "assistant" &&
       message.status === "aborted" &&
+      !message.usage && !message.responseDurationMs && !message.responseOutputTokens && !message.error &&
       !message.content.trim() &&
       !(message.thinking || "").trim()
     ))

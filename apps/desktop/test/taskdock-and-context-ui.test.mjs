@@ -699,6 +699,13 @@ describe("TaskDock 3-tab rendering & product invariants", () => {
     assert.match(threeSides, /class="dock-live-label">13 running<\/span>/);
   });
 
+  test("Dock shows the refusal code separately from a completed worker", () => {
+    const html = renderTaskDock({ tasks: [], todos: [], activeTab: "subagents", collapsed: false,
+      subagents: [makeSubagent("d1", "completed", { issue: "delivery_rejected", deliveryErrorCode: "FORBIDDEN" })] });
+    assert.match(html, /data-state="completed"/);
+    assert.match(html, /dock-subagent-issue[^]*FORBIDDEN/);
+  });
+
   test("Subagents tab renders SubagentAvatar, running status/tool, WorkPanel is-selected highlight, and Stop ONLY on running subagents", () => {
     const subagents = [
       makeSubagent("run-1", "running", { agentName: "researcher", activeTool: "Read" }),
@@ -917,6 +924,132 @@ describe("context-visibility hasNewContext invariants", () => {
 // 5. SubagentTranscriptTab.tsx & ComposerToolbar.tsx SSR checks
 // ---------------------------------------------------------------------------
 describe("SubagentTranscriptTab cross-turn running & ComposerToolbar StopAllButton (SSR)", () => {
+  function task(id, details, resume) {
+    return {
+      id, role: "tool", toolName: "Task", toolCallId: id, toolStatus: "success", content: "",
+      toolArgs: { agent: "fixer", task: `Inspect ${id}`, resume }, toolResult: { details },
+    };
+  }
+
+  function renderTab(delegationId, messages, subagents = [], locale = "en") {
+    resetStores();
+    Object.assign(modules.useAppStore.getInitialState(), { messages, runningSessions: { [SESSION_ID]: true } });
+    Object.assign(modules.useLiveSubagentsStore.getInitialState(), { bySession: { [SESSION_ID]: subagents } });
+    return renderWithLocale(createElement(modules.SubagentTranscriptTab, { delegationId }), locale);
+  }
+
+  for (const status of ["stopped", "aborted"]) {
+    test(`shows an explicit ${status} reason without treating it as execution failure`, () => {
+      const error = { code: "DELEGATION_ABORTED", message: "Parent turn ended." };
+      const html = status === "stopped"
+        ? renderTab("d1", [task("first", { delegationId: "d1", status, error })])
+        : renderTab("d1", [], [makeSubagent("d1", status, { errorCode: error.code, error: error.message })]);
+      assert.match(html, /Parent turn ended\./);
+      assert.match(html, /DELEGATION_ABORTED/);
+      assert.doesNotMatch(html, /data-status="failed"/);
+    });
+  }
+
+  test("a resumed chain shows each run's terminal reason and output even without child messages", () => {
+    const initial = task("first", {
+      delegationId: "d1", status: "failed", error: { code: "PROVIDER_RATE_LIMITED", message: "Retries exhausted." },
+      reportKind: "diagnostic", report: "No usable report.",
+    });
+    const resumed = task("second", { delegationId: "d2", status: "running" }, "d1");
+    const report = {
+      id: "batch", role: "tool", toolName: "TaskReport", toolStatus: "success", content: "",
+      toolResult: { details: { delegations: [
+        { delegationId: "peer", status: "completed", reportKind: "final", report: "Unrelated report" },
+        { delegationId: "d2", status: "failed", error: { code: "SUBAGENT_OUTPUT_TRUNCATED", message: "Output limit reached." },
+          reportKind: "partial", report: "Edited <login> but not tested." },
+      ] } },
+    };
+    const html = renderTab("d1", [initial, resumed, report]);
+    const [first, second] = html.split("Inspect second");
+    assert.match(first, /Failed/);
+    assert.match(first, /PROVIDER_RATE_LIMITED/);
+    assert.match(first, /Retries exhausted\./);
+    assert.match(first, /No usable report\./);
+    assert.doesNotMatch(first, /Partial output|Output limit/);
+    assert.match(second, /SUBAGENT_OUTPUT_TRUNCATED/);
+    assert.match(second, /Output limit reached\./);
+    assert.match(second, /Partial output[\s\S]*Edited &lt;login&gt; but not tested\./);
+    assert.doesNotMatch(second, /PROVIDER_RATE_LIMITED|No usable report|Unrelated report|stop-btn/);
+  });
+
+  test("a missing Task row can still show a saved report or a live reason without claiming delivery", () => {
+    const live = makeSubagent("d1", "completed", {
+      issue: "delivery_rejected", deliveryErrorCode: "FORBIDDEN", reportKind: "final", report: "Saved changes.",
+    });
+    const html = renderTab("d1", [], [live]);
+    assert.match(html, /Completed/);
+    assert.match(html, /FORBIDDEN/);
+    assert.match(html, /Saved changes\./);
+    assert.doesNotMatch(html, /Failed|stop-btn|no longer available/);
+    const missing = renderTab("d1", [], [makeSubagent("d1", "completed", { issue: "report_missing" })], "zh-CN");
+    assert.match(missing, /报告正文未找回/);
+    const timeout = renderTab("d2", [], [makeSubagent("d2", "timed_out", {
+      error: "Deadline exceeded.", errorCode: "TASK_TIMEOUT", report: "First section", reportKind: "partial",
+    })]);
+    assert.match(timeout, /Timed out/);
+    assert.match(timeout, /TASK_TIMEOUT/);
+    assert.match(timeout, /Deadline exceeded\./);
+    assert.match(timeout, /Partial output[\s\S]*First section/);
+  });
+
+  test("a synchronous Task rejection stays on its own call and does not inherit the prior reason", () => {
+    const rejected = task("not-started", { errorCode: "SUBAGENT_RETRY_NOT_APPROVED", error: "Retry declined." }, "d1");
+    const html = renderTab("not-started", [
+      task("first", { delegationId: "d1", status: "failed", error: { code: "OLD", message: "Earlier failure" } }),
+      { ...rejected, toolStatus: "error" },
+    ]);
+    const [, last] = html.split("Inspect not-started");
+    assert.match(last, /SUBAGENT_RETRY_NOT_APPROVED/);
+    assert.match(last, /Retry declined\./);
+    assert.doesNotMatch(last, /Earlier failure|OLD/);
+  });
+
+  test("the selected prior run cannot mask the latest live status or keep a stale stop control", () => {
+    const messages = [task("first", { delegationId: "d1", status: "completed" }),
+      task("second", { delegationId: "d2", status: "running" }, "d1")];
+    const live = [makeSubagent("d1", "completed", { issue: "delivery_unconfirmed" }),
+      makeSubagent("d2", "running", { issue: "outcome_unconfirmed" })];
+    const html = renderTab("d1", messages, live, "zh-CN");
+    const [first, second] = html.split("Inspect second");
+    assert.match(first, /无法确认主代理是否接收/);
+    assert.match(second, /无法确认最终结果/);
+    assert.doesNotMatch(second, /无法确认主代理是否接收|stop-btn/);
+    assert.equal(modules.dockState.sidesFor([], [], live).runningSubagents, 0);
+  });
+
+  test("partial output already in the assistant reply appears once and keeps the failure context", () => {
+    const html = renderTab("d1", [
+      task("first", {
+        delegationId: "d1", status: "failed", reportKind: "partial", report: "Tests still pending.",
+        error: { code: "SUBAGENT_OUTPUT_TRUNCATED", message: "Output limit reached." },
+      }),
+      { id: "reply", role: "assistant", parentToolCallId: "first", content: "Tests still pending." },
+    ]);
+    assert.equal(html.split("Tests still pending.").length, 2);
+    assert.match(html, /Partial output/);
+    assert.match(html, /SUBAGENT_OUTPUT_TRUNCATED/);
+  });
+
+  test("an old running roster cannot override a refreshed issue or a later report without a Task row", () => {
+    const list = { id: "list", role: "tool", toolName: "TaskList", toolStatus: "success", content: "",
+      toolResult: { details: { delegations: [{ delegationId: "d1", status: "running" }] } } };
+    const lost = makeSubagent("d1", "running", { issue: "outcome_unconfirmed" });
+    const unknown = renderTab("d1", [list], [lost]);
+    assert.match(unknown, /could not be confirmed/);
+    assert.doesNotMatch(unknown, /stop-btn/);
+    const report = { ...list, id: "batch", toolName: "TaskReport", toolResult: { details: { delegations: [{
+      delegationId: "d1", status: "failed", error: { code: "SUBAGENT_NO_REPORT", message: "No usable output." },
+    }] } } };
+    const settled = renderTab("d1", [list, report], [lost]);
+    assert.match(settled, /SUBAGENT_NO_REPORT/);
+    assert.doesNotMatch(settled, /could not be confirmed|stop-btn/);
+  });
+
   test("SubagentTranscriptTab keeps running status and Stop button when parentRunning is false but live store is running", () => {
     resetStores();
     const taskCall = {
@@ -1205,7 +1338,7 @@ import { SessionContextToggle } from "./features/chat/context/SessionContextCard
 import { registerContextPane } from "./features/chat/context/context-pane";
 import { SubagentTranscriptTab } from "./components/workpanel/SubagentTranscriptTab";
 import { ComposerToolbar } from "./features/chat/composer/ComposerToolbar";
-import { useLiveSubagentsStore } from "./features/chat/subagents/live-subagents-store";
+import { loadLiveSubagents, useLiveSubagentsStore } from "./features/chat/subagents/live-subagents-store";
 import { useAppStore } from "./stores/app-store";
 
 const SESSION_ID = "interactive-ui-session";
@@ -1286,7 +1419,10 @@ let mockSubagents = [
 
 window.piDesktop = {
   platform: "darwin",
-  on: () => () => {},
+  on: (channel, listener) => {
+    if (channel === IPC.event.subagentsChanged) window.pushSubagents = listener;
+    return () => {};
+  },
   invoke: async (channel, args) => {
     ipcCalls.push({ channel, args });
     switch (channel) {
@@ -1655,6 +1791,25 @@ window.runProbe = async () => {
 
   // Also verify SubagentTranscriptTab removes Stop button once live store marks it completed
   check(!document.querySelector("#subagent-tab-host .stop-btn"), "SubagentTranscriptTab hides Stop once subagent completes");
+
+  // Refresh after losing the runtime, then receive a real settlement via the push subscription.
+  flushSync(() => {
+    tabByText("Subagents").click();
+    useAppStore.setState({ messages: [], runningSessions: { [SESSION_ID]: true } });
+  });
+  mockSubagents = [{ ...mockSubagents[0], issue: "outcome_unconfirmed" }];
+  loadLiveSubagents(SESSION_ID, { force: true });
+  const details = () => document.querySelector("#subagent-tab-host").textContent;
+  await until(() => details().includes("could not be confirmed"), "a refreshed issue must survive missing transcript history");
+  check(subagentRows()[0].textContent.includes("could not be confirmed"), "dock does not show the issue");
+  check(!subagentRows()[0].textContent.includes("Grep") && !subagentRows()[0].querySelector(".is-stop"), "unknown task looks live");
+  check(!stopAllBtn() && !document.querySelector("#subagent-tab-host .stop-btn"), "unknown task is stoppable");
+  flushSync(() => window.pushSubagents({ sessionId: SESSION_ID, subagents: [{
+    ...mockSubagents[0], status: "failed", issue: undefined, errorCode: "SUBAGENT_OUTPUT_TRUNCATED",
+    error: "Output limit reached.", report: "Only the first page.", reportKind: "partial",
+  }] }));
+  check(details().includes("SUBAGENT_OUTPUT_TRUNCATED") && details().includes("Only the first page."), "missing late result");
+  check(!details().includes("could not be confirmed") && !subagentRows()[0].textContent.includes("could not be confirmed"), "stale warning");
 };
 `;
 
@@ -1807,7 +1962,7 @@ describe("TaskReport lifecycle isolation, live cross-turn status, and TodoTimeli
 
     const withLive = topology.collectDelegationStatuses([{ kind: "tool", message: startMsg }], {
       turnLive: false,
-      liveDelegationIds: new Set(["del-live"]),
+      liveSubagents: new Map([["del-live", makeSubagent("del-live", "running")]]),
     });
     assert.equal(withLive.get("del-live"), "running");
   });

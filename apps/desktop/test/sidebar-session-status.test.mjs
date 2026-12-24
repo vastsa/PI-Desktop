@@ -7,6 +7,7 @@ import fs from "node:fs";
 import test from "node:test";
 import {
   latestSessionOutcomes,
+  sidebarRowStatus,
   sidebarSessionStatus,
 } from "../src/lib/sidebar-session-status.ts";
 import { loadStylesSync } from "./helpers/styles.mjs";
@@ -123,4 +124,13 @@ test("renders semantic, shape-distinct sidebar status indicators", () => {
     main,
     /PI_DESKTOP_CAPTURE_STATUS_ONLY[\s\S]*prefers-reduced-motion[\s\S]*SIDEBAR_STATUS_PROBE[\s\S]*pi-sidebar-status-/,
   );
+});
+
+test("a live subagent keeps the row running without outranking permission", () => {
+  assert.equal(sidebarRowStatus("selected", true), "running");
+  assert.equal(sidebarRowStatus("completed", true), "running");
+  assert.equal(sidebarRowStatus(null, true), "running");
+  assert.equal(sidebarRowStatus("permission", true), "permission");
+  assert.equal(sidebarRowStatus("failed", false), "failed");
+  assert.equal(sidebarRowStatus(null, false), null);
 });

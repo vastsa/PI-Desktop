@@ -30,11 +30,22 @@ export function withModelToolDeclarations(
   return { ...context, messages, tools };
 }
 
+/**
+ * Hard-limit guard failure thrown before a provider request is built when
+ * automatic compaction is disabled. The type is the marker that keeps the
+ * failure classifiable as local and terminal after pi-agent-core forwards only
+ * its message text (issue #2879); the message stays the user-visible wording.
+ */
+export class LocalContextLimitError extends Error {
+  constructor() {
+    super("CONTEXT_TOO_LARGE: context exceeds the model context window while automatic compaction is disabled");
+    this.name = "LocalContextLimitError";
+  }
+}
+
 export function checkModelRequestBudget(budget: ContextBudget, enabled: boolean): void {
   if (budget.tokens < budget.hardLimit) return;
-  if (!enabled) {
-    throw new Error("CONTEXT_TOO_LARGE: context exceeds the model context window while automatic compaction is disabled");
-  }
+  if (!enabled) throw new LocalContextLimitError();
   throw new Error("CONTEXT_COMPACTION_FAILED: checkpoint remained above the safe model context budget");
 }
 

@@ -122,6 +122,7 @@ export function ScheduledPage() {
               task={editor === "new" ? undefined : editor}
               initial={editor === "new" && template ? scheduledTemplateDraft(t, template) : undefined}
               projects={projects}
+              sessions={workspace.sessions}
               currentWorkspacePath={currentWorkspacePath}
               busy={busy}
               save={save}
@@ -185,6 +186,8 @@ export function ScheduledPage() {
                 providerName={
                   providers.find((item) => item.id === selectedTask.providerId)?.name ?? null
                 }
+                sessions={workspace.sessions}
+                sessionsLoaded={workspace.sessionsLoaded}
               />
             ) : (
               <Panel className="page-card page-empty">

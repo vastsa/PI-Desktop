@@ -110,7 +110,7 @@ and transient 5xx envelopes retain their existing classifications.
 | `TURN_ABORTED` | no | turn aborted by user/system |
 | `BACKGROUND_STOP_FAILED` | yes | transcript rewrite could not confirm that running subagents and pending background continuations stopped; the rewrite was aborted and may be retried after background work settles |
 | `AGENT_SIDECAR_CRASHED` | no | the Node agent sidecar process died mid-turn; the owning turn settles as aborted with this code instead of an unrelated plan-approval code (issue #1077) |
-| `AGENT_SIDECAR_OOM` | no | the sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; the same turn fails the same way until the input shrinks (issue #1077) |
+| `AGENT_SIDECAR_OOM` | no | the shared sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; every active turn on the process settles as aborted with this code, and the user-facing copy describes shared-runtime exhaustion and an interrupted turn instead of blaming one conversation (issues #1077, #3131) |
 | `MODEL_NOT_CONFIGURED` | no | no usable model selected, or provider rejects the selected model as unknown |
 | `PROVIDER_ERROR` | yes | upstream provider failure; retryable 5xx gateway errors get up to ten same-turn retries, while malformed 400/422 requests, adapter-refused options, HTTP 402, and explicit billing, credit, spend, usage, or disk exhaustion (including `insufficient_quota` and insufficient-credits wording) are terminal |
 | `PROVIDER_UNAUTHORIZED` | no | bad/missing provider credentials |
@@ -127,6 +127,7 @@ and transient 5xx envelopes retain their existing classifications.
 | `SUBAGENT_IDLE_TIMEOUT` | no | withdrawn (D328): idle watchdogs are not armed; the code remains for stored results |
 | `SUBAGENT_DURATION_TIMEOUT` | no | withdrawn (D328): duration watchdogs are not armed; the code remains for stored results |
 | `SUBAGENT_CONTEXT_OVERFLOW` | no | a delegate's own model context exceeded its safe budget and neither automatic turn-boundary compaction nor the degraded retry that keeps only the task brief and the most recent messages brought it back below the limit; the failure names the actionable recovery instead of the provider's overflow text |
+| `SUBAGENT_RETRY_NOT_APPROVED` | no | the next attempt on a repeatedly failing delegation chain was not approved; no work started, summarize existing results instead of automatically retrying |
 | `SUBAGENT_OUTPUT_TRUNCATED` | no | a delegate's report ended at the model output-token limit; the partial report is preserved for diagnosis, but the run is failed rather than presented as a completed delegation |
 | `SUBAGENT_PARENT_FAILED` | no | parent failure interrupted a running delegate; its chain remains manually resumable with Task, subject to the existing history and read-budget gates |
 ### 3.3 Workspace / tools / permissions
@@ -197,6 +198,11 @@ and transient 5xx envelopes retain their existing classifications.
 | `PLAN_EXECUTION_CONFLICT` | no | the execution row changed underneath a version-guarded update |
 | `PLAN_EXECUTION_FAILED` | maybe | the approved execution ended in an error |
 | `PLAN_INTERNAL` | maybe | a Plan/Goal host failure with no finer classification |
+| `PLAN_FILE_MODIFIED` | no | a Plan draft file changed on disk between review and approval; re-read before confirming |
+| `PLAN_EXITED_KEEP_FILE` | no | user exited Plan mode via `task.exitPlan` while keeping the `.pi/plan/*.md` file on disk; pending approvals and queued/running executions were closed |
+| `EPOCH_MIGRATED` | no | legacy pre-Epoch-2 pending Plan approval or execution archived by the Schema v40 → v41 migration |
+| `MODES_RETIRED` | no | legacy custom `~/.pi/modes/` write/management IPC channel was invoked; custom modes are retired in favor of Session Experts |
+| `TASK_SLOT_OCCUPIED` | no | the session's exclusive active task slot (`plan` or `goal`) is already held; complete or terminate it before starting another |
 | `WRITE_DISABLED_IN_CHAT` | no | historical (pre-D188 Chat profile); registered for stored transcripts, no longer emitted |
 | `BASH_DISABLED_IN_CHAT` | no | historical (pre-D188 Chat profile); registered for stored transcripts, no longer emitted |
 
@@ -400,6 +406,24 @@ means the host will retry, and it never widens a scope.
 | `COMPUTER_PLATFORM_UNSUPPORTED` | no | this platform or session type offers no supported inspection, synthesis, or capture path |
 | `COMPUTER_CAPTURE_UNAVAILABLE` | no | an `a11y-only` grant or an unavailable capture backend forbids pixels |
 | `COMPUTER_TIMEOUT` | yes | a bounded inspection, wait, synthesis, or capture stage timed out |
+
+### 3.11 Session Experts (ADR session-experts-and-task-slots)
+
+Session Expert admission, base-mode policy, pre-finish check, and confirmation
+errors emitted by Electron Main, the agent sidecar, and Rust host-core.
+
+| code | retriable | meaning |
+|---|---|---|
+| `EXPERT_UNAVAILABLE` | no | the plugin or expert version bound to this session is uninstalled, disabled, or no longer resolvable; sending is blocked until restored or a new session is opened |
+| `EXPERT_LOCKED` | no | the session's expert binding is immutable after the first message has been sent |
+| `EXPERT_UNSUPPORTED_SURFACE` | no | Session Experts are local-only in the current release and cannot run on remote or unsupported surfaces |
+| `EXPERT_BASE_MODE_RESTRICTED` | no | the bound expert requires a restricted base-mode subset (e.g. `agent`-only) that excludes the requested mode |
+| `EXPERT_BASE_MODE_NOT_ALLOWED` | no | switching to or launching with the requested base mode is forbidden by the bound expert's manifest policy |
+| `EXPERT_CHECK_BLOCKED` | no | an expert `beforeTurnFinish` check explicitly blocked final turn commitment (or the 256-revision loop guard halted the turn) |
+| `EXPERT_CHECK_FAILED` | no | an expert `beforeTurnFinish` check returned a malformed decision or failed strict schema validation (missing/empty fields, oversized text, invalid/duplicate actions, or unsafe `previewFilePath`) |
+| `EXPERT_REVISION_REQUIRED` | yes | an expert `beforeTurnFinish` check rejected the candidate and requested an in-turn revision before committing |
+| `EXPERT_CONFIRMATION_PENDING` | no | the session has an unresolved expert confirmation card; steering and conflicting actions wait until the user responds |
+| `EXPERT_CONFIRMATION_STALE` | no | the confirmation response no longer matches the active session, turn, or confirmation revision |
 
 ## 4. Mapping rules
 

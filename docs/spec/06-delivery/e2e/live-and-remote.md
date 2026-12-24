@@ -900,10 +900,20 @@ fixtures; do not use a user's running instance.
   their project, and running sessions stay listed. No conversation exists until
   the new-conversation page needs one; a failed start keeps the draft and its
   file, and its retry creates exactly one conversation that sends both.
+  Open the session context card from the conversation bar: it shows the branch,
+  the changed-file preview with **All N** expanding in place and the todo
+  checklist, fetched only when opened. Escape and an outside press close it and
+  return focus to the toggle. An unreadable source keeps the rest of the card
+  with **Try again**. The phone drop-down spans the page gutters, while a
+  tablet and a desktop window anchor a compact card to the bar's right edge,
+  without horizontal scroll or sub-44px targets.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the new-conversation page (model choice, first send, project switch,
-  failed start and retry) with a fixture Desktop; the Desktop side, streaming
-  and concurrent sends stay manual.
+  failed start and retry) and the phone session context card (fetch only while
+  open, preview, expand-all, folding, Escape and outside dismissal with focus
+  return, a partial failure with retry and ignoring a late reply) with a
+  fixture Desktop; the Desktop side, streaming, other viewport widths and
+  concurrent sends stay manual.
 - **Acceptance:** B, C, D; W03, W04, W05.
 
 ### E2E-272: Resolve eligible tool requests on a trusted device
@@ -993,13 +1003,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 
 1. Keep LAN off. Check that public access starts off, rejects a short or
    mismatched password, then displays only the selected loopback upstream.
+   Let an action leave an error, then open the password dialog: it shows no
+   stale error until this attempt produces its own.
 2. Open the HTTPS site with no preconfigured external address. Submit a wrong
    password, then the correct one, list projects and sign out. Confirm no
    pairing code or script-readable cookie. Repeat on another domain, IP and
    port: each works with a new login, never with another authority's cookie.
-3. Check missing/wrong scheme, foreign Origin, CSRF, login throttling and
-   recovery. Verify public tool approvals default off. Rotate the password
-   with a stream open: it closes and old credentials and cookies fail.
+3. Check missing/wrong scheme, foreign Origin, CSRF, and per-client login
+   throttling: five wrong passwords from one forwarded client address answer
+   429 `LOGIN_LIMIT` for that address only, while another `X-Forwarded-For`
+   address still signs in; without the header every client shares the
+   loopback bucket. Confirm the count recovers after the window slides and
+   that a correct login clears it. Verify public tool approvals default off.
+   Rotate the password with a stream open: it closes and old credentials and
+   cookies fail.
 4. Run both listeners, restart with the public port occupied, then retry.
    Verify LAN pairings still work, public sessions do not survive restart,
    and disabling public access forgets its verifier without disabling LAN.
@@ -1030,7 +1047,8 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
   a project and a conversation, organize a row with a secondary click, start a
-  new conversation and disconnect. Record device/browser/OS and Desktop
+  new conversation, open the session context card, fold and expand its groups,
+  dismiss it and disconnect. Record device/browser/OS and Desktop
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
@@ -1039,9 +1057,13 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
   covers the page, and is absent on phones, narrower windows and pairing.
+  The session context card stays inside the viewport with ≥44 CSS px controls
+  and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the phone journey at 390 CSS px (drawer, Search, lists, new
-  conversation) and the rail journey at 1280 CSS px with a fixture Desktop; real devices, screen readers and timing stay manual.
+  conversation, session context card), the context card at tablet (820) and
+  desktop (1280) widths, and the rail journey at 1280 CSS px with a fixture
+  Desktop; real devices, screen readers and timing stay manual.
 - **Acceptance:** C, D; W07.
 
 ### E2E-277: Send files and images from the LAN browser

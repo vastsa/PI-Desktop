@@ -46,5 +46,16 @@ pub(crate) fn index_legacy_users(state: &Mutex<AppState>, session: &str) -> Resu
         }
         transaction.commit()?;
     }
+    // Rows absent from the transcript (or with no matching user record) were
+    // classified once already: mark them 0 so every artifact query returns at
+    // the "no legacy rows" guard without re-reading the transcript.
+    {
+        let current = state.blocking_lock();
+        current.db.conn().execute(
+            "UPDATE messages SET user_round=0
+             WHERE session_id=?1 AND role='user' AND user_round IS NULL",
+            [session],
+        )?;
+    }
     Ok(())
 }

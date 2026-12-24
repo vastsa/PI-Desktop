@@ -40,8 +40,20 @@ lifetimes:
      `DesktopAgentRuntime` rebuilds. Settled subagents automatically deliver their
      reports to the main AI via Electron Main's `SubagentContinuationCoordinator`,
      merging concurrent completions in a ~350ms window into a single continuation turn.
-   - Both continuation coordinators share a consecutive-continuation circuit breaker
-     (reset on user prompts) and emit focus-aware Layer 1 status notifications.
+   - A shared continuation budget cut off legitimate reports (#3074). Neither
+     successful turns nor automatic deliveries consume a budget. Only Bash
+     retains a receive-side repeated-error guard. A subagent's terminal failure
+     is a result to deliver, not a reason to suppress that or a sibling result.
+     After three identical specific failures in one explicit resume chain, ask
+     before its next dispatch instead. This also keeps ordinary tool errors,
+     business findings and delivery failures out of the retry decision.
+   - Keep the report body in the tool result. Freeze membership and message
+     identity on first attempt because Host deduplicates, not overwrites,
+     existing messages. Track prompt acceptance separately from item ACKs.
+     A surviving Main can recover trusted sidecar settlements or report a
+     confirmed interruption. Ambiguous results are visible, not replayed as
+     new tasks. Ordinary settlement no longer emits per-batch alerts; see
+     [request boundaries](request-lifecycle-across-automatic-turns.md).
    - Users never click manual handoff ("send to AI") or "cancel continuation" controls;
      they only stop individual items or stop everything.
 3. **Dual Stop semantics**:
@@ -70,3 +82,6 @@ lifetimes:
   attributed to `originTurnId` so accounting survives parent turn completion.
 - Scheduled runs and staged Goal/Mode runs defer premature finalization while active
   subagents or yielded finite Bash commands remain pending for the session.
+- Repeated fresh tasks and successful but unproductive work are not detected
+  by this policy. Users retain stop authority. Receipts live in Main; this
+  does not promise exactly-once recovery after application or machine exit.

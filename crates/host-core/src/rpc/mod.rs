@@ -4,6 +4,7 @@ mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
 mod context_strategy;
+mod experts_rpc;
 mod file_batches;
 mod gen_ui;
 mod goals_rpc;
@@ -11,6 +12,7 @@ mod market_browse_rpc;
 mod market_install_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
+mod project_group_rpc;
 mod project_remove_rpc;
 mod remote_tools;
 mod response_limits;
@@ -18,6 +20,7 @@ mod review_actions_rpc;
 mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
+mod session_append;
 mod session_artifacts_rpc;
 mod session_configuration;
 mod session_display;
@@ -43,6 +46,8 @@ mod marketplace_rpc_tests;
 mod plugin_reviews_rpc_tests;
 #[cfg(test)]
 mod review_rpc_tests;
+#[cfg(test)]
+mod shared_root_tests;
 #[cfg(test)]
 mod turn_permission_tests;
 #[cfg(test)]
@@ -1403,9 +1408,11 @@ fn shell_changed_result(
 
 fn plan_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
-    let error_code = message
-        .split_whitespace()
-        .next()
+    let token = message.split_whitespace().next();
+    if token == Some(crate::task_slot::TASK_SLOT_OCCUPIED_CODE) {
+        return experts_rpc::task_slot_occupied_err(message);
+    }
+    let error_code = token
         .filter(|code| code.starts_with("PLAN_"))
         .unwrap_or("PLAN_INTERNAL")
         .to_string();
@@ -1441,27 +1448,47 @@ fn resolve_persisted_project_workspace(
     }
 }
 
+enum SessionToolWorkspace {
+    Project(String),
+    Standalone(String),
+}
+
 fn resolve_tool_workspace(
     state: &AppState,
     session_id: &str,
 ) -> Result<Option<String>, JsonRpcError> {
+    Ok(Some(match session_tool_workspace(state, session_id)? {
+        SessionToolWorkspace::Project(path) | SessionToolWorkspace::Standalone(path) => path,
+    }))
+}
+
+fn session_tool_workspace(
+    state: &AppState,
+    session_id: &str,
+) -> Result<SessionToolWorkspace, JsonRpcError> {
     match sessions::session_summary(&state.db, session_id) {
         Ok(Some(summary)) => {
             // An isolated session's root is its worktree and never falls back
             // to the main checkout (ADR 0329).
             match crate::session_worktrees::lifecycle::tool_root(&state.db, session_id) {
-                Ok(Some(root)) => return Ok(Some(root.to_string_lossy().into_owned())),
+                Ok(Some(root)) => {
+                    return Ok(SessionToolWorkspace::Standalone(
+                        root.to_string_lossy().into_owned(),
+                    ))
+                }
                 Ok(None) => {}
                 Err(error) => return Err(worktree_rpc::to_rpc(error)),
             }
             if let Some(project_path) = summary.project_path {
-                return Ok(Some(project_path));
+                return Ok(SessionToolWorkspace::Project(project_path));
             }
             let scratch = scratch::session_dir(&state.data_dir, session_id)
                 .ok_or_else(|| rpc_err(1000, "temporary session has an invalid id", "INTERNAL"))?;
             std::fs::create_dir_all(&scratch)
                 .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-            Ok(Some(scratch.to_string_lossy().into_owned()))
+            Ok(SessionToolWorkspace::Standalone(
+                scratch.to_string_lossy().into_owned(),
+            ))
         }
         // A tool request must name a persisted session: an unknown id never
         // inherits the mutable global workspace.
@@ -1481,10 +1508,11 @@ fn resolve_tool_workspace_for_call(
     session_id: &str,
     args: &Value,
 ) -> Result<Option<String>, JsonRpcError> {
-    let primary = resolve_tool_workspace(state, session_id)?;
-    let Some(primary_path) = primary.as_deref() else {
-        return Ok(primary);
+    let primary = match session_tool_workspace(state, session_id)? {
+        SessionToolWorkspace::Project(path) => path,
+        SessionToolWorkspace::Standalone(path) => return Ok(Some(path)),
     };
+    let primary_path = primary.as_str();
     if primary_path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
         let remote = state
             .db
@@ -1494,14 +1522,14 @@ fn resolve_tool_workspace_for_call(
         return Ok(Some(remote.path));
     }
     let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
-        return Ok(primary);
+        return Ok(Some(primary));
     };
     if !Path::new(raw_path).is_absolute() {
-        return Ok(primary);
+        return Ok(Some(primary));
     }
     let group = state
         .db
-        .project_group_for_path(primary_path)
+        .session_project_group_for_path(primary_path)
         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
     // Resolve the spelling before containment. macOS can expose the same
     // directory as `/var` and `/private/var`, while the database stores the
@@ -1516,7 +1544,7 @@ fn resolve_tool_workspace_for_call(
             return Ok(Some(root.path.clone()));
         }
     }
-    Ok(primary)
+    Ok(Some(primary))
 }
 
 /// Read/search tools are low risk inside their normal roots, but an explicit
@@ -1707,22 +1735,8 @@ async fn execute_plugin_tool(
         let mut st = state.lock().await;
         st.plugin_execs.insert(execution_id.clone(), otx);
     }
-    emit_notification(
-        tx,
-        "plugins.execute",
-        json!({
-            "executionId": execution_id,
-            "sessionId": p.session_id,
-            "turnId": p.turn_id,
-            "toolCallId": p.tool_call_id,
-            "toolName": p.tool_name,
-            "ptcBinding": p.ptc_binding,
-            "args": p.args,
-            "mode": session_mode,
-            "planSafeActions": p.plan_safe_actions,
-        }),
-    )
-    .await;
+    let payload = experts_rpc::build_plugin_execute_payload(&execution_id, p, session_mode);
+    emit_notification(tx, "plugins.execute", payload).await;
 
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), orx).await;
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -2000,6 +2014,10 @@ pub(crate) async fn handle_request(
         return modes_rpc::handle(state, &tx, method, params).await;
     }
 
+    if method.starts_with("experts.") || method.starts_with("task.") {
+        return experts_rpc::handle(state, &tx, method, params).await;
+    }
+
     match method {
         "visualizations.readFragment" => gen_ui::read_fragment(state, params).await,
         "tools.remoteComplete" | "tools.workspaceExecute" | "tools.workspaceAbort" => {
@@ -2033,7 +2051,7 @@ pub(crate) async fn handle_request(
                     if let Ok(Some(path)) = st.db.project_path(pid) {
                         if !path.is_empty() {
                             if path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
-                                if let Ok(Some(group)) = st.db.project_group_for_path(&path) {
+                                if let Ok(Some(group)) = st.db.primary_group_for_path(&path) {
                                     st.workspace.set_remote(&group);
                                 }
                             } else {
@@ -2109,101 +2127,9 @@ pub(crate) async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "groups": groups }))
         }
-        "project.group.createRemote" => {
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
-            let remote: crate::db::RemoteWorkspace =
-                serde_json::from_value(params.get("remote").cloned().unwrap_or(Value::Null))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let group = st
-                .db
-                .create_remote_project_group(name, remote)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
-        }
-        "project.group.create" => {
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
-            let folders = params
-                .get("folders")
-                .and_then(Value::as_array)
-                .ok_or_else(|| rpc_err(1002, "folders required", "INVALID_PARAMS"))?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            let st = state.lock().await;
-            let group = st
-                .db
-                .create_project_group(name, &folders)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
-        }
-        "project.group.update" => {
-            let group_id = params
-                .get("groupId")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
-            let folders = params
-                .get("folders")
-                .and_then(Value::as_array)
-                .ok_or_else(|| rpc_err(1002, "folders required", "INVALID_PARAMS"))?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            let primary = params.get("primary").and_then(Value::as_str);
-            let mut st = state.lock().await;
-            // The active project's id survives an explicit relocation while its
-            // stored path changes; detect that to follow it with the workspace.
-            let active_project = match st.workspace.path.as_deref() {
-                Some(path) => st
-                    .db
-                    .project_id_at_path(path)
-                    .and_then(|id| match id {
-                        Some(id) => Ok(st.db.project_path(id)?.map(|path| (id, path))),
-                        None => Ok(None),
-                    })
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
-                None => None,
-            };
-            let group = st
-                .db
-                .update_project_group(group_id, name, &folders, primary)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            if let Some((id, before)) = active_project {
-                let relocated = st
-                    .db
-                    .project_path(id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                    .filter(|after| {
-                        after != &before && group.roots.iter().any(|root| &root.path == after)
-                    });
-                if let Some(path) = relocated {
-                    // Mirror `workspace.set`: hashline anchors belong to the old
-                    // root, and the current project id follows the new path.
-                    st.hashline.drop_all();
-                    let ws = st.workspace.set(PathBuf::from(&path));
-                    let pid = st
-                        .db
-                        .ensure_project(&ws.path, true)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                    st.db
-                        .kv_set("app", "currentProjectId", &json!(pid))
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                }
-            }
-            Ok(json!({ "group": group }))
-        }
+        "project.group.createRemote" => project_group_rpc::create_remote(state, params).await,
+        "project.group.create" => project_group_rpc::create(state, params).await,
+        "project.group.update" => project_group_rpc::update(state, params).await,
         "project.group.rename" => {
             let id = params
                 .get("groupId")
@@ -2351,7 +2277,7 @@ pub(crate) async fn handle_request(
             let ws = if path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
                 let group = st
                     .db
-                    .project_group_for_path(path)
+                    .primary_group_for_path(path)
                     .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
                     .filter(|group| group.remote.is_some())
                     .ok_or_else(|| rpc_err(1007, "remote project not found", "NOT_FOUND"))?;
@@ -2758,7 +2684,11 @@ pub(crate) async fn handle_request(
             } else {
                 None
             };
-            let session = sessions::create_session_with_mode_snapshot(
+            let project_path_str = params.get("projectPath").and_then(|v| v.as_str());
+            let expert_binding =
+                crate::session_experts::parse_expert_binding_param(&params, project_path_str)
+                    .map_err(experts_rpc::map_err)?;
+            let mut session = sessions::create_session_with_mode_snapshot(
                 &st.db,
                 sessions::SessionCreateOptions {
                     title: params
@@ -2777,10 +2707,7 @@ pub(crate) async fn handle_request(
                         .get("modelId")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                    project_path: params
-                        .get("projectPath")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
+                    project_path: project_path_str.map(str::to_string),
                     thinking_level,
                     permission_mode,
                     fast_mode,
@@ -2788,6 +2715,12 @@ pub(crate) async fn handle_request(
                 params.get("modeSnapshot"),
             )
             .map_err(modes_rpc::error)?;
+            crate::session_experts::bind_created_session(
+                &st.db,
+                &mut session,
+                expert_binding.as_ref(),
+            )
+            .map_err(experts_rpc::map_err)?;
             let Some(project) = isolated_project else {
                 let session = remote_tools::decorate_session(
                     &st.db,
@@ -2852,6 +2785,8 @@ pub(crate) async fn handle_request(
                 ),
             };
             let st = state.lock().await;
+            crate::session_experts::ensure_move_project_allowed(&st.db, session_id, project_path)
+                .map_err(experts_rpc::map_err)?;
             // An isolated session's worktree belongs to its project's repository.
             let isolated = crate::session_worktrees::registry::for_owner(&st.db, session_id, None)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
@@ -2982,19 +2917,16 @@ pub(crate) async fn handle_request(
                     .ok_or_else(|| rpc_err(1002, "message required", "INVALID_PARAMS"))?,
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
+            let turn_id = params.get("turnId").and_then(Value::as_str);
             let st = state.lock().await;
-            let inserted_user_message_id = sessions::append_message_with_receipt(
+            session_append::append(
                 &st.db,
                 session_id,
                 &message,
-                turn_id.as_deref(),
+                turn_id,
+                params.get("retryFromTurnId"),
+                params.get("retryFromTurnIds"),
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true, "insertedUserMessageId": inserted_user_message_id }))
         }
         "session.saveInflightMessage" => {
             let session_id = params
@@ -3712,6 +3644,9 @@ pub(crate) async fn handle_request(
             let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let version = params.get("version").and_then(|v| v.as_i64());
             let target = params.get("targetPermissionMode").and_then(|v| v.as_str());
+            let ack_sha = params
+                .get("acknowledgeModifiedSha256")
+                .and_then(|v| v.as_str());
             let resolution = {
                 let guard = state.lock().await;
                 let st = &*guard;
@@ -3721,7 +3656,7 @@ pub(crate) async fn handle_request(
                     None
                 };
                 st.plans
-                    .resolve(
+                    .resolve_with_ack(
                         &st.db,
                         crate::plans::PlanResolveParams {
                             workspace_root: workspace.as_deref(),
@@ -3733,9 +3668,13 @@ pub(crate) async fn handle_request(
                             action,
                             target_permission_mode: target,
                         },
+                        ack_sha,
                     )
                     .map_err(plan_rpc_err)?
             };
+            if let Some(resp) = experts_rpc::plan_file_modified_response(&resolution) {
+                return Ok(resp);
+            }
             let state_name = if resolution.status == plans::STATUS_APPROVED {
                 "inactive"
             } else {
@@ -4186,21 +4125,10 @@ pub(crate) async fn handle_request(
                             command_shell_id.clone(),
                         )
                     } else {
-                        let reason = if external_path_permission {
-                            "Accesses a path outside the session workspace"
-                        } else {
-                            match p.tool_name.as_str() {
-                                "Write" | "Edit" => "Modifies files in your workspace",
-                                "Bash" => "Runs a shell command in your workspace",
-                                name if name.starts_with("mcp_") => {
-                                    "MCP server tool requires approval"
-                                }
-                                name if name.starts_with("plugin_") => {
-                                    "Plugin-provided tool requires approval"
-                                }
-                                _ => "High-risk tool requires approval",
-                            }
-                        };
+                        let reason = PermissionManager::approval_reason(
+                            &p.tool_name,
+                            external_path_permission,
+                        );
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
@@ -4311,12 +4239,7 @@ pub(crate) async fn handle_request(
                     } else if sessions::is_contract_mode(authorization.permission_mode())
                         && !PermissionManager::plan_mode_allows(&p.tool_name)
                     {
-                        match p.tool_name.as_str() {
-                            "Write" => "WRITE_DISABLED_IN_PLAN",
-                            "Edit" => "EDIT_DISABLED_IN_PLAN",
-                            name if name.starts_with("plugin_") => "PLUGIN_DISABLED_IN_PLAN",
-                            _ => "TOOL_DISABLED_IN_PLAN",
-                        }
+                        PermissionManager::contract_denial_code(&p.tool_name)
                     } else {
                         "TOOL_DENIED"
                     };
@@ -6964,11 +6887,7 @@ mod tests {
         let canonical =
             crate::db::canonical_project_path(&solo_path).expect("canonical project path");
         let st = state.lock().await;
-        assert!(st
-            .db
-            .stored_project_group_for_path(&canonical)
-            .unwrap()
-            .is_none());
+        assert!(st.db.primary_group_for_path(&canonical).unwrap().is_none());
         assert!(st
             .db
             .list_projects()
@@ -8000,7 +7919,7 @@ mod tests {
         assert_eq!(
             state
                 .db
-                .project_group_for_path(&resolved)
+                .primary_group_for_path(&primary.to_string_lossy())
                 .unwrap()
                 .unwrap()
                 .id,
@@ -8016,6 +7935,55 @@ mod tests {
             crate::workspace::simple_canonicalize(Path::new(&fallback)).unwrap(),
             crate::workspace::simple_canonicalize(&primary).unwrap()
         );
+
+        let member_session = sessions::create_session(
+            &state.db,
+            Some("Existing secondary task".into()),
+            Some("agent".into()),
+            None,
+            None,
+            Some(member.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        let resolved = resolve_tool_workspace_for_call(
+            &state,
+            &member_session.id,
+            &json!({ "path": primary.join("README.md") }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            crate::workspace::simple_canonicalize(Path::new(&resolved)).unwrap(),
+            crate::workspace::simple_canonicalize(&primary).unwrap()
+        );
+    }
+
+    #[test]
+    fn temporary_tool_workspace_does_not_inherit_a_group_that_lists_its_scratch() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::open(dir.path()).unwrap();
+        let session =
+            sessions::create_session(&state.db, None, Some("agent".into()), None, None, None)
+                .unwrap();
+        let scratch = resolve_tool_workspace(&state, &session.id)
+            .unwrap()
+            .unwrap();
+        let unrelated = dir.path().join("unrelated");
+        fs::create_dir(&unrelated).unwrap();
+        state
+            .db
+            .create_project_group(
+                "Scratch owner",
+                &[scratch.clone(), unrelated.to_string_lossy().into_owned()],
+            )
+            .unwrap();
+        let resolved = resolve_tool_workspace_for_call(
+            &state,
+            &session.id,
+            &json!({ "path": unrelated.join("file.txt") }),
+        )
+        .unwrap();
+        assert_eq!(resolved, Some(scratch));
     }
 
     #[test]

@@ -207,6 +207,14 @@ impl ModeRun {
         self.active_turn_id.as_deref() == Some(turn_id)
     }
 
+    /// Whether the stored completion report is a blocker that only a new
+    /// report can replace before the run may finish (issue #3135).
+    pub(super) fn has_blocked_report(&self) -> bool {
+        self.completion_report
+            .as_ref()
+            .is_some_and(|report| report.is_blocked())
+    }
+
     pub fn clear_claim(&mut self) {
         self.active_turn_id = None;
         self.active_origin = None;
@@ -252,6 +260,9 @@ pub struct StartParams {
     pub session_id: String,
     pub input: String,
     pub turn_id: String,
+    /// Bind the new run to the session's existing Goal instead of replacing it.
+    #[serde(default)]
+    pub bind_existing_goal: bool,
 }
 
 #[derive(Debug, Deserialize)]

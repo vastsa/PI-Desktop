@@ -57,13 +57,16 @@ app.whenReady().then(async () => {
     const workspace = path.join(__dirname, "workspace");
     await fs.mkdir(workspace);
     const { session } = await host.call("session.create", { title: "Plan history", mode: "plan", projectPath: workspace });
-    const submit = async (owner, title, kind = "plan") => {
+    const submit = async (owner, title, legacyGoalPath) => {
       const { turnId } = await host.call("session.beginTurn", { sessionId: owner.id });
-      const { proposal } = await host.call("plans.submit", { sessionId: owner.id, turnId, toolCallId: title, kind,
+      const { proposal } = await host.call("plans.submit", { sessionId: owner.id, turnId, toolCallId: title, kind: "plan",
         title, markdown: "# Exact " + title + "\\n\\n- retain exact bytes  \\n\\nEND-" + title, question: "Proceed?" });
+      const snapshot = legacyGoalPath
+        ? { ...proposal, kind: "goal", artifact: { ...proposal.artifact, relativePath: legacyGoalPath } }
+        : proposal;
       const message = { id: "tool-" + title, role: "tool", content: "submitted", createdAt: proposal.createdAt,
-        toolName: kind === "goal" ? "SubmitGoal" : "SubmitPlan", toolCallId: title,
-        toolResult: { details: { proposal } }, toolStatus: "success" };
+        toolName: legacyGoalPath ? "SubmitGoal" : "SubmitPlan", toolCallId: title,
+        toolResult: { details: { proposal: snapshot } }, toolStatus: "success" };
       await host.call("session.appendMessage", { sessionId: owner.id, turnId, message });
       if (await fs.readFile(path.join(workspace, proposal.artifact.relativePath), "utf8") !== proposal.markdown) throw new Error("artifact bytes changed");
       return { proposal, message };
@@ -108,10 +111,24 @@ app.whenReady().then(async () => {
       await fs.mkdir(process.env.PI_DESKTOP_E2E_EVIDENCE_DIR, { recursive: true });
       await fs.writeFile(path.join(process.env.PI_DESKTOP_E2E_EVIDENCE_DIR, "plan-history.png"), (await window.webContents.capturePage()).toPNG());
     }
-    const { session: goal } = await host.call("session.create", { title: "Goal history", mode: "goal", projectPath: workspace });
-    const goalSubmission = await submit(goal, "goal", "goal");
+    const { session: goal } = await host.call("session.create", { title: "Legacy Goal history", mode: "plan", projectPath: workspace });
+    const legacyGoalPath = ".pi/goal/legacy-goal.md";
+    const goalSubmission = await submit(goal, "goal", legacyGoalPath);
     await resolve(goalSubmission.proposal, "reject");
     await host.call("session.endTurn", { turnId: goalSubmission.proposal.turnId, createNotification: false });
+    await host.call("task.exitPlan", { sessionId: goal.id });
+    await host.stop();
+    await fs.mkdir(path.join(workspace, ".pi/goal"), { recursive: true });
+    await fs.rename(path.join(workspace, goalSubmission.proposal.artifact.relativePath), path.join(workspace, legacyGoalPath));
+    const { DatabaseSync } = require("node:sqlite");
+    const fixture = new DatabaseSync(path.join(host.dataDir, "pi.sqlite"));
+    try {
+      const legacy = fixture.prepare("UPDATE plan_approvals SET kind = 'goal', artifact_relative_path = ? WHERE request_id = ? AND session_id = ? AND status = 'rejected'");
+      if (legacy.run(legacyGoalPath, goalSubmission.proposal.id, goal.id).changes !== 1) throw new Error("missing legacy Goal fixture");
+    } finally {
+      fixture.close();
+    }
+    await host.start();
     const goals = await probe("planHistoryLoad", goal.id, ["rejected"], "zh-CN");
     await host.call("session.appendCompaction", { sessionId: session.id, compaction: { id: "history-compaction",
       summary: "Earlier planning condensed", throughMessageId: second.message.id, tokensBefore: 100, createdAt: new Date().toISOString() } });

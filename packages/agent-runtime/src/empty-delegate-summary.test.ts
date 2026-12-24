@@ -77,7 +77,7 @@ async function reproduce(
         toolCallId: "old-read",
         toolName: "Read",
         isError: false,
-        content: [{ type: "text", text: "old history ".repeat(1500) }],
+        content: [{ type: "text", text: "old history ".repeat(2_600) }],
         timestamp: 2,
       },
       {

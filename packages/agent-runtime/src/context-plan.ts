@@ -104,10 +104,80 @@ export function estimateText(text: string): number {
   return estimateOutputCapInputTokens({ messages: [{ role: "user", content: text }] });
 }
 
-export function validateReplacement(payload: unknown, hardLimit: number): unknown {
+/** Shorter strings are ids, roles and types: request framing, not content. */
+const CONTENT_MIN_CHARS = 64;
+/** Reasoning signatures and ciphertext, as the pi-ai adapters name them. */
+const SIGNATURE_FIELDS = new Set([
+  "signature", "thoughtSignature", "thinkingSignature", "textSignature", "reasoning_opaque",
+]);
+/** Blocks whose `data` is image bytes or redacted reasoning. */
+const OPAQUE_DATA_TYPES = new Set(["image", "base64", "redacted_thinking", "reasoning.encrypted"]);
+
+/**
+ * Whether a payload string is replayed ciphertext or image bytes, which the
+ * request estimate does not charge as text. Decided by the field the adapter
+ * writes it to: ordinary text can look like base64 too. Hosted search results
+ * also carry `encrypted_content`, but the estimate charges those as text.
+ */
+function isOpaqueField(holder: Record<string, unknown>, field: string, value: string): boolean {
+  if (SIGNATURE_FIELDS.has(field)) return true;
+  if (field === "encrypted_content") return holder.type === "reasoning";
+  if (field === "data") {
+    return OPAQUE_DATA_TYPES.has(String(holder.type)) || typeof holder.mimeType === "string";
+  }
+  return (field === "image_url" || field === "imageUrl" || field === "url") && value.startsWith("data:");
+}
+
+/**
+ * Split a payload into billable text and JSON framing. Opaque values are only
+ * collected when `replayed` is absent; otherwise each one still in the field it
+ * was sent in is free once, and any other is charged as text.
+ */
+function measurePayload(payload: unknown, replayed?: Map<string, number>) {
+  const opaque = new Map<string, number>();
+  const text: string[] = [];
+  const framing = JSON.stringify(payload, function (this: Record<string, unknown>, field, value: unknown) {
+    if (typeof value !== "string" || value.length < CONTENT_MIN_CHARS) return value;
+    if (isOpaqueField(this, field, value)) {
+      const key = `${field}:${value}`;
+      const left = replayed?.get(key) ?? 0;
+      if (!replayed) opaque.set(key, (opaque.get(key) ?? 0) + 1);
+      else if (left > 0) replayed.set(key, left - 1);
+      if (!replayed || left > 0) return "";
+    }
+    text.push(value);
+    return "";
+  });
+  return { text: estimateText(text.join("")), framing: estimateText(framing), opaque };
+}
+
+/**
+ * Tokens a returned payload adds to the request it replaces. Removed text is
+ * credited because the request estimate charged it; removed ciphertext, image
+ * bytes and framing are not, so they cannot pay for new text.
+ */
+function payloadGrowth(payload: unknown, sent: unknown): number {
+  const before = measurePayload(sent);
+  const after = measurePayload(payload, before.opaque);
+  return after.text - before.text + Math.max(0, after.framing - before.framing);
+}
+
+/**
+ * With `sent`, `tokens` is the accepted estimate of the request the extension
+ * received, and only what the extension added is charged on top of it.
+ */
+export function validateReplacement(
+  payload: unknown,
+  hardLimit: number,
+  sent?: { payload: unknown; tokens: number },
+): unknown {
   try {
     const serialized = JSON.stringify(payload);
-    if (!serialized || estimateText(serialized) >= hardLimit) invalid();
+    if (!serialized) invalid();
+    if (sent) {
+      const growth = payloadGrowth(payload, sent.payload);
+      if (growth > 0 && sent.tokens + growth >= hardLimit) invalid();
+    } else if (estimateText(serialized) >= hardLimit) invalid();
     const snapshot: unknown = JSON.parse(serialized);
     if (!isRecord(snapshot)) invalid();
     return snapshot;

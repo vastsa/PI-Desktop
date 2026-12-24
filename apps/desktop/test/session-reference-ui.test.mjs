@@ -113,6 +113,9 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
     }),
   },
   "../../../stores/app-store": { useAppStore },
+  "../../experts/experts-store": {
+    useExpertsStore: (selector) => selector({ resolutions: {} }),
+  },
 });
 
 const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.tsx", import.meta.url), {
@@ -131,6 +134,9 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
       React.createElement("button", { ...props, "aria-label": ariaLabel ?? tooltip }),
   },
   "../../../stores/app-store": { useAppStore },
+  "../../experts/experts-store": {
+    useExpertsStore: (selector) => selector({ resolutions: {} }),
+  },
   "../../../lib/remote-session-safety": {
     isRemoteSession,
     safeSessionSummary,

@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Long tasks no longer stop after eight automatic follow-ups. Subagent reports
+  distinguish partial work from failure diagnostics. After three identical
+  failures on one delegation chain, Desktop asks before retrying it (#3074).
+- Long tasks no longer get stuck compacting. Each context checkpoint is now
+  rewritten as a short handoff instead of growing from the previous one, so
+  compaction stays fast and comes no more often than the work needs. A summary
+  cut off at the output limit is asked for once more instead of being saved,
+  and a checkpoint is only kept when it actually makes the context smaller.
+  When the context refills right after every compaction, or compaction keeps
+  failing, automatic compaction pauses with a message; run `/compact` to retry
+  (#3099).
+- Automatic background Bash and subagent continuations now reach the model as
+  framed untrusted tool data on Anthropic Messages providers with thinking
+  enabled, instead of a fabricated unsigned tool call that strict endpoints
+  rejected and that kept poisoning later turns (#3102).
+- LAN WebUI conversations now show a session context card from the right side
+  of the bar: the branch, the files the session changed and the todo
+  checklist. It fits phones as a full-width drop-down and tablets and desktop
+  windows as a compact floating card, reads context only while open and never
+  exposes local paths.
+- LAN WebUI conversations can now choose the reasoning level. Tap the chip
+  beside the model to pick from the levels the current model accepts; the new
+  conversation page offers the same choice. The level applies to the next turn
+  on both the phone and Desktop.
+- In the built-in Browser, a page-managed login popup opened with window
+  features gets a real window handle in the same browser session, so sign-in
+  flows such as Figma's Google login complete and can close the popup. The
+  popup stays sandboxed and can only navigate to HTTP(S) pages. It appears only
+  for a visible browser page, one at a time, after a trusted user click or
+  key press; it hides with the panel and closes when the page navigates or the
+  tab closes (#3046).
 - Windows can now use SSH password authentication with a compatible OpenSSH
   client. Remote project creation distinguishes denied or missing directories
   from connection failures, including paths entered by hand.
@@ -44,6 +75,19 @@
   already showed, and from then on the two sizes are independent. Portable
   backups and config sync now carry the reply size, reply font, and the
   typography axes marker.
+- Regenerating, retrying or editing a message in a long conversation no longer
+  freezes other conversations and settings while the kept history is rewritten.
+- When the shared AI runtime runs out of memory, every interrupted conversation
+  now says that the shared runtime ran out of memory and the turn was
+  interrupted, that the runtime restarts automatically, and to check what
+  already ran before retrying, instead of blaming each conversation's own
+  length (#3131).
+- After a staged run reports a blocker, finishing it now requires a new
+  completed report. A later report-less CompleteStage call or an ordinary
+  completed turn used to mark the run finished and the goal achieved while the
+  stored blocked report stayed unchanged; both now keep the run waiting until
+  a new report replaces the blocker and its acceptance criteria are reported
+  complete again (#3135).
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the
