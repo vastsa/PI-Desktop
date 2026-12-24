@@ -108,10 +108,6 @@ impl TaskShared {
             text,
         )
     }
-
-    pub(crate) fn render(ring: &VecDeque<String>) -> String {
-        ring.iter().map(String::as_str).collect()
-    }
 }
 
 /// Immutable identity plus the shared cell. `started_at` is fixed at spawn.
@@ -605,7 +601,10 @@ pub async fn task_output(
     registry: &BackgroundTaskRegistry,
     id: &str,
 ) -> Result<Option<serde_json::Value>, String> {
-    output::task_output_incremental(registry, id, None, None).await
+    let Some(task) = registry.tasks.get(id) else {
+        return Ok(None);
+    };
+    Ok(Some(output::read_output(task, None, None).await))
 }
 
 /// Best-effort stop used by `AppState::shutdown`, which cannot await. The
