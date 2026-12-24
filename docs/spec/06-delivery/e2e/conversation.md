@@ -1,5 +1,14 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-3151: Chronological continuations and request totals
+
+Exercise foreground commands and parallel tools as controls, then Bash and
+Task completions with both direct steering and Send now. Repeat with two
+checkpoints and both receipts. Inspect DOM order while running, on receipt,
+on settlement and after remount in both display modes. The final answer
+must follow every earlier divider and follow-up. Verify a single request
+total, in-place tool results and a separate unrelated request on replay.
+
 ## E2E-1177: Malformed Markdown stays local
 
 - **Preconditions**: A session contains a completed Task and a stored checkpoint.
@@ -4600,11 +4609,15 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-AGENT-alt-enter-steers-active-turn: Enter follows up and Alt+Enter steers the active turn
 
-Steer a long-running local foreground command. Verify cancellation, partial
-output and the waiting status, and require confirmed settlement before the next
+Steer a long-running local foreground command. Verify normal output and the
+waiting status, and require confirmed settlement before the next
 model request. Repeat with delayed settlement beyond the Stop grace period, an
 unconfirmed shell failure, a remote tool, parallel and queued calls, a background
 command, a delegate, and an explicit Stop. Accepted input is delivered once.
+Race a pending write approval against steering. When invalidation wins, check
+that the prompt disappears, late approval cannot write and the model receives
+one skipped result. When dispatch wins, check the real result. Compare direct
+and promoted input, the durable echo and the next outbound request separately.
 
 - **Preconditions**: A session with a configured model and a controllable
   streaming response/tool; an image-capable model for the attachment case.

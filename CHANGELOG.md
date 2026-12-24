@@ -5,6 +5,14 @@
 - Settings → About now previews all eleven 0.25.2 highlights in one stack.
   Previewing the cards during beta does not dismiss the stable release notes.
 
+- Steering and Send now wait for running tools instead of stopping them.
+  Pending calls can be skipped before dispatch, and the conversation shows
+  what an accepted follow-up is waiting for (#3153, #3154).
+
+- Background replies now stay after your follow-ups and context checkpoints.
+  Earlier tools keep their results, and the request shows one usage total
+  across automatic continuations (#3151, #3152).
+
 - Scrolling up with the mouse wheel no longer snaps back to the latest message
   when the window is briefly busy, in conversations and in subagent panels
   (#3132).
