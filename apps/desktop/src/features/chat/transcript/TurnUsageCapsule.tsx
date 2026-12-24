@@ -254,25 +254,38 @@ export function TurnUsageCapsule({
         }}
         onClick={show}
       >
-        <CompositionBar breakdown={breakdown} />
-        <span className="turn-usage-speed">{speed}</span>
-        <span className="turn-usage-separator" aria-hidden="true">
-          ·
-        </span>
-        <span className="turn-usage-total">{compactTotal}</span>
-        {inlineCost ? (
-          <>
-            <span className="turn-usage-separator" aria-hidden="true">
-              ·
-            </span>
-            <span className="turn-usage-cost-value">{inlineCost.text}</span>
-          </>
-        ) : null}
-        <IconChevronDown size={11} />
+        <TurnUsageSummary breakdown={breakdown} speed={speed} compactTotal={compactTotal} inlineCost={inlineCost?.text} />
       </Button>
       {popover && typeof document !== "undefined"
         ? portalToBody(popover)
         : null}
+    </>
+  );
+}
+
+export function TurnUsageSummary({ breakdown, speed, compactTotal, inlineCost }: {
+  breakdown: TurnUsageBreakdown;
+  speed: string;
+  compactTotal: string;
+  inlineCost?: string;
+}) {
+  return (
+    <>
+      <CompositionBar breakdown={breakdown} />
+      <span className="turn-usage-speed">{speed}</span>
+      <span className="turn-usage-separator" aria-hidden="true">
+        ·
+      </span>
+      <span className="turn-usage-total">{compactTotal}</span>
+      {inlineCost ? (
+        <>
+          <span className="turn-usage-separator" aria-hidden="true">
+            ·
+          </span>
+          <span className="turn-usage-cost-value">{inlineCost}</span>
+        </>
+      ) : null}
+      <IconChevronDown size={11} />
     </>
   );
 }
