@@ -14,6 +14,9 @@ import { repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 import { createReportSeries } from "./e2e/async-scheduling-series.mjs";
 import { createRetryScenario } from "./e2e/async-scheduling-retry.mjs";
+import { createMixedScenario } from "./e2e/async-scheduling-mixed.mjs";
+import { shellScenario } from "./e2e/async-scheduling-shell.mjs";
+import { createInterruptionScenario } from "./e2e/async-scheduling-interrupt.mjs";
 
 const root = repositoryRoot();
 const keep = process.argv.includes("--keep");
@@ -31,11 +34,17 @@ const workers = new Map();
 const stopWorkers = new Map();
 const abortedWorkers = new Set();
 const continuationRequests = [];
+const queuedRequests = [];
 let statusRequests = 0;
 const unexpectedRequests = [];
 const series = createReportSeries();
+const mixed = createMixedScenario();
+const breaker = shellScenario(false);
+const resident = shellScenario(true);
+const interruption = createInterruptionScenario();
 const retry = createRetryScenario();
 let fixtureError;
+const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
 
 const server = createServer(async (req, res) => {
   if (fixtureError) return res.writeHead(500).end();
@@ -63,6 +72,7 @@ const server = createServer(async (req, res) => {
           created: 1,
           model: body.model,
           choices: [{ index: 0, delta: value, finish_reason: finish }],
+          ...(finish ? { usage } : {}),
         })}\n\n`,
       );
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
@@ -71,7 +81,14 @@ const server = createServer(async (req, res) => {
       delta({}, finish ?? (reply.tool_calls ? "tool_calls" : "stop"));
       res.end("data: [DONE]\n\n");
     };
-    if (retry.respond(body.messages, send) || series.respond(body.messages, send)) return;
+    if ([breaker, resident, interruption, retry, series, mixed].some(scenario => scenario.respond(body.messages, send))) return;
+    if (lastUser.includes("Fixture queued follow-up")) {
+      assert.ok(body.messages.some(message => message.role === "assistant" &&
+        JSON.stringify(message.content).includes("Both background delegate reports received.")), "FIFO must see the delivered answer");
+      queuedRequests.push(lastUser);
+      send({ content: "Follow-up consumed the final answer." });
+      return;
+    }
 
     const stopLabel = lastUser.includes("Fixture stop worker A")
       ? "stop-A"
@@ -265,6 +282,7 @@ async function releaseWorker(label, report) {
       created: 1,
       model: "deepseek-flash",
       choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage,
     })}\n\n`,
   );
   res.end("data: [DONE]\n\n");
@@ -351,27 +369,29 @@ if (process.platform === "win32") {
 delete env.ELECTRON_RUN_AS_NODE;
 
 let output = "";
-const child = spawn(
-  resolveElectronBinary(root).electronBinary,
-  [
-    `--remote-debugging-port=${ports[0]}`,
-    `--inspect=${ports[1]}`,
-    `--user-data-dir=${join(scratch, "profile")}`,
-    ".",
-  ],
-  {
-    cwd: join(root, "apps/desktop"),
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: process.platform !== "win32",
-  },
-);
-for (const stream of [child.stdout, child.stderr]) {
-  stream.on("data", (chunk) => {
-    output += chunk;
-  });
+function launch() {
+  const processHandle = spawn(
+    resolveElectronBinary(root).electronBinary,
+    [
+      `--remote-debugging-port=${ports[0]}`,
+      `--inspect=${ports[1]}`,
+      `--user-data-dir=${join(scratch, "profile")}`,
+      ".",
+    ],
+    {
+      cwd: join(root, "apps/desktop"),
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    },
+  );
+  for (const stream of [processHandle.stdout, processHandle.stderr]) {
+    stream.on("data", chunk => { output = (output + chunk).slice(-16000); });
+  }
+  return processHandle;
 }
 
+let child = launch();
 let main;
 let page;
 try {
@@ -428,6 +448,8 @@ try {
     `window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(setup.sessionId)}))`,
   );
   const sessionId = setup.sessionId;
+  const completions = async (id) => (await invoke("notificationList", {})).data.notifications
+    .filter(item => item.sessionId === id && item.kind === "task.completed");
   const status = async () => (await invoke("agentGetStatus", sessionId)).data.status;
   const subagentSnapshot = async () => (await invoke("subagentsList", sessionId)).data;
   const sessionDetail = async () => (await invoke("sessionGet", { id: sessionId })).data.session;
@@ -478,6 +500,13 @@ try {
     );
   }
 
+  const sessionsWhileWaiting = await invoke("sessionList", {});
+  assert.ok(sessionsWhileWaiting.data.runningSessionIds.includes(sessionId), "reload must retain request activity");
+  assert.deepEqual(sessionsWhileWaiting.data.requestTurnIds[sessionId], [checks[0].turnId]);
+  assert.equal((await completions(sessionId)).length, 0, "waiting for workers is not success");
+  const queued = await invoke("agentQueuePush", { sessionId, content: "Fixture queued follow-up" });
+  assert.equal(queued.data.position, 1, "ordinary input waits even though the foreground is idle");
+  assert.equal(queuedRequests.length, 0);
   await releaseWorker("A", "Fixture worker A report alpha.");
   await new Promise((resolve) => setTimeout(resolve, 80));
   await releaseWorker("B", "Fixture worker B report beta.");
@@ -509,6 +538,17 @@ try {
   const reportText = JSON.stringify(reportRows);
   assert.match(reportText, /Fixture worker A report alpha\./);
   assert.match(reportText, /Fixture worker B report beta\./);
+  await until(async () => queuedRequests.length === 1 && (await sessionDetail()).messages.some(message =>
+    message.content === "Follow-up consumed the final answer."), "queued request reads the integrated result");
+  await until(() => page.evaluate(`document.querySelectorAll('.message-row.assistant-turn').length === 2`),
+    "one execution group per request, not per turn");
+  assert.equal((await invoke("agentQueueList", { sessionId })).data.entries.length, 0);
+  assert.equal(queuedRequests.length, 1);
+  await until(async () => (await completions(sessionId)).length === 1, "only the end of the queue announces success");
+  const completedRows = (await sessionDetail()).messages;
+  const queuedAnswer = completedRows.find(message => message.content === "Follow-up consumed the final answer.");
+  assert.equal((await completions(sessionId))[0].turnId, queuedAnswer.turnId);
+  assert.equal(reportRows[0].toolResult.details.requestId, checks[0].turnId);
   assert.equal(continuationRequests.length, 1, "duplicate automatic continuation must not run");
   assert.equal(unexpectedRequests.length, 0, JSON.stringify(unexpectedRequests.slice(0, 1)));
   await new Promise((resolve) => setTimeout(resolve, 1_200));
@@ -537,6 +577,8 @@ try {
     return hasFinal && stopWorkers.size === 2 && (await status())?.isRunning === false;
   }, "Stop all parent turn ended with two running delegates");
   const beforeStopAll = await subagentSnapshot();
+  const stopUsage = (await sessionDetail()).messages.filter(row => row.role === "assistant" && row.usage && !row.parentToolCallId);
+  assert.ok(stopUsage.length > 0 && stopUsage.at(-1).usage.outputTokens === 2);
   assert.equal(beforeStopAll.pendingDeliveryCount, 0);
   assert.equal(
     beforeStopAll.subagents.filter((item) => item.status === "running").length,
@@ -575,6 +617,9 @@ try {
   assert.equal(continuationRequests.length, 1, "Stop all must not auto-deliver reports");
   assert.equal(unexpectedRequests.length, 0, "Stop all deliveries must stay suppressed");
   const afterStopAll = await sessionDetail();
+  assert.equal((await completions(sessionId)).length, 1, "Stop All cannot create another success");
+  assert.deepEqual(afterStopAll.messages.filter(row => row.role === "assistant" && row.usage && !row.parentToolCallId).map(row => row.usage),
+    stopUsage.map(row => row.usage));
   assert.equal(
     afterStopAll.messages.some(
       (message) => message.role === "tool" && String(message.content).includes("Fixture stop worker"),
@@ -595,6 +640,14 @@ try {
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(retryId)})`);
   await retry.run({ invoke, page, sessionId: retryId, until });
   console.log("PASS four partial reports, retry once via composer, decline next retry without a fifth worker");
+  await resident.run({ invoke, page, until, completions, workspace, setup });
+  console.log("PASS resident daemon permits FIFO and normal exit adds no billed turn");
+  await breaker.run({ invoke, page, until, completions, workspace, setup });
+  console.log("PASS repeated shell failure trips the breaker without success or FIFO starvation");
+  await mixed.run({ invoke, page, until, completions, workspace, setup });
+  console.log("PASS mixed Bash and three separate TaskReport batches hold FIFO through the final answer");
+  await interruption.run({ invoke, page, until, completions, workspace, setup });
+  console.log("PASS turn-only abort, removal, promotion, single worker stop and original answer keep separate usage");
 
   const created = await invoke("sessionCreate", {
     title: "Consecutive explorer batches",
@@ -608,6 +661,76 @@ try {
   const seriesId = created.data.session.id;
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
   await series.run({ invoke, sessionId: seriesId, until });
+  await until(async () => !(await invoke("sessionList", {})).data.runningSessionIds.includes(seriesId), "request drained");
+  assert.equal((await completions(seriesId)).length, 1, "forty batches produce one success");
+  const seriesRows = (await invoke("sessionGet", { id: seriesId })).data.session.messages;
+  const seriesReports = seriesRows.filter(message => message.toolName === "TaskReport");
+  assert.equal(seriesReports.length, 40);
+  assert.equal(new Set(seriesReports.map(message => message.toolResult.details.requestId)).size, 1);
+  assert.equal(seriesReports.at(-1).toolResult.details.requestId, seriesRows.find(message => message.toolName === "Task").turnId);
+  const pane = `document.querySelector('[data-session-pane="${seriesId}"][data-visible="true"]')`;
+  const verifyUsage = async rows => {
+    const parent = rows.filter(row => row.role === "assistant" && !row.parentToolCallId && !row.nestedParentToolCallId && row.usage);
+    const ledger = new Map(parent.flatMap(row => row.usage.operations ?? [row.usage]).map(operation => [operation.operationId, operation]));
+    assert.equal(parent.length, 81, "forty tool-call replies, forty launch replies and the final synthesis");
+    assert.ok(!ledger.has(undefined));
+    assert.equal(ledger.size, 81);
+    const tokens = [...ledger.values()].reduce((sum, record) => sum + record.totalTokens, 0);
+    assert.equal(tokens, ledger.size * usage.total_tokens);
+    await until(async () => {
+      const totals = await page.evaluate(`Array.from(${pane}.querySelectorAll('.message-row.assistant-turn > .message-col .turn-usage-total'), node => node.textContent)`);
+      assert.deepEqual(totals, [String(tokens)], "one request capsule must agree with the physical usage ledger");
+      return true;
+    }, "hydrate the full request across bounded history pages");
+    return tokens;
+  };
+  await until(() => page.evaluate(`${pane}?.querySelectorAll('.message-row.assistant-turn').length === 1 &&
+    ${pane}.querySelectorAll('.turn-process').length === 1`), "one disclosure for all forty stages");
+  const toggle = `${pane}.querySelector('.turn-process > .tool-activity-header')`;
+  const tokens = await verifyUsage(seriesRows);
+  for (const expanded of [true, false]) {
+    await page.evaluate(`${toggle}.click()`);
+    await until(() => page.evaluate(`${toggle}.getAttribute('aria-expanded') === '${expanded}'`), "toggle the entire request");
+    await until(() => page.evaluate(`Array.from(${pane}.querySelectorAll('.assistant-turn-fragment')).some(answer =>
+      !answer.closest('.turn-process') && answer.checkVisibility() && answer.innerText.includes('40 batches, 41 findings'))`),
+      "the final answer stays visible outside the process disclosure");
+  }
+  const beforeReload = await page.evaluate("performance.timeOrigin");
+  await page.call("Page.reload", { ignoreCache: true });
+  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && !!window.__PI_DESKTOP__`), "renderer reload");
+  await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
+  await until(() => page.evaluate(`${pane}?.querySelectorAll('.assistant-turn').length === 1 &&
+    ${pane}.querySelectorAll('.turn-process').length === 1 && ${pane}.innerText.includes('40 batches, 41 findings')`), "restore one request after reload");
+  assert.equal((await completions(seriesId)).length, 1);
+  assert.equal(await verifyUsage((await invoke("sessionGet", { id: seriesId })).data.session.messages), tokens);
+  await interruption.prepareRestart({ invoke, until, workspace, setup });
+  main.ws.close();
+  page.ws.close();
+  await terminateChildTree(child);
+  child = launch();
+  main = await connect(ports[1], "node");
+  page = await connect(ports[0], "page");
+  await until(() => page.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`), "restart with the same isolated profile");
+  const restored = (await invoke("sessionGet", { id: seriesId })).data.session.messages;
+  assert.deepEqual(restored.map(row => [row.id, row.turnId]), seriesRows.map(row => [row.id, row.turnId]));
+  await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
+  await until(async () => {
+    const state = await page.evaluate(`({groups:${pane}?.querySelectorAll('.message-row.assistant-turn').length,
+      answered:${pane}?.innerText.includes('40 batches, 41 findings'), active:document.querySelector('[data-session-pane][data-visible="true"]')?.dataset.sessionPane})`);
+    assert.equal(state.active, seriesId);
+    assert.equal(state.groups, 1);
+    assert.equal(state.answered, true);
+    return true;
+  }, "restore the grouped answer after restarting all processes");
+  assert.equal(await verifyUsage((await invoke("sessionGet", { id: seriesId })).data.session.messages), tokens);
+  assert.equal((await completions(seriesId)).length, 1);
+  assert.ok(!(await invoke("sessionList", {})).data.runningSessionIds.includes(seriesId));
+  console.log(`PASS reload and full restart preserve one notification and ${tokens} request tokens`);
+  await interruption.verifyRestart({ invoke, until });
+  console.log("PASS restart holds the durable queue for controller attach and delivers once");
+  assert.equal(queuedRequests.length, 1);
   if (fixtureError) throw fixtureError;
   assert.equal(unexpectedRequests.length, 0, "no unexpected requests during automatic delivery");
   assert.equal(continuationRequests.length, 1, "no late continuation in the Stop all session");

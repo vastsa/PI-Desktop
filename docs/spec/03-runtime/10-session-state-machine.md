@@ -46,6 +46,11 @@ compare-and-swap, so a stale window can never overwrite a newer decision.
 Completion evidence is model-reported: the Host audits the structure of a
 checkpoint, it does not independently verify that the work was done.
 
+After Agent Host accepts a due goal's continuation, Desktop clears its
+resumption deadline. If the clear fails, Desktop reports the error without
+pausing the goal or writing a replacement deadline. The run claim guards
+against a duplicate turn if the deadline is still due on the next tick.
+
 Mode and permission changes through the generic UI/session API remain idle-only.
 Desktop model-only configuration is the narrow exception in spec 13 §4: it
 preserves the durable turn/execution and applies at the next normal request.
@@ -104,8 +109,8 @@ turn that has ended.
    running/waiting_permission. The renderer's Send-while-running path pushes
    the next prompt into the Host-owned turn queue (schema v15, D375 / D386 /
    ADR 0213) through `agent/queue/push` and mirrors the durable entries from
-   `agent/event/queueChanged`; the Agent Host module releases one entry after
-   `agent_end`, holds a restored queue until the owner attaches, and moves an
+   `agent/event/queueChanged`; the Agent Host module releases one ordinary
+   entry after request settlement, holds a restored queue until the owner attaches, and moves an
    entry to the head on `agent/queue/prioritize`, so normal user sends do not
    surface `AGENT_BUSY`.
 3. A graceful stop completes the current assistant/tool boundary as a normal
@@ -119,14 +124,23 @@ turn that has ended.
 5. A local permission remains in `waiting_permission` until explicit allow,
    deny, cancellation, or host shutdown; an explicit deny then moves to tool
    denied and the agent may continue or end based on runtime handling
-6. Session status returns to idle after terminal turn states are persisted
+6. A session stays busy across finite background work, recovery, result
+   handoff and automatic turns. A physical terminal with `requestPending`
+   keeps the session running and retains delegate permissions. `requestTurnIds`
+   identifies active groups on start, terminal and session-list bootstrap.
+   `request_idle` releases a drained wait without inferring a successful reply.
+   Stopping the foreground alone does not revoke workers. Stop All suppresses
+   delivery; a late receipt must not create another completion.
+   A circuit breaker warning remains visible in the focused session even when
+   a success notification would be suppressed. A rejected intent retries only
+   the terminal write on transient Host failure, never the model prompt.
 7. Changing the renderer's active project/session does not transition or abort
    any background session
 8. A tool transition retains the originating session's persisted project root,
    or that session's own scratch root when it is temporary; it never adopts the
    newly active project's root
 9. `session.endTurn` moves only a `running` turn to terminal. In that same
-   transaction, unseen `completed` inserts `task.completed`, unseen `error`
+   transaction, an eligible unseen final `completed` inserts `task.completed`, unseen `error`
    inserts `task.failed`, and a result already visible in the focused current
    chat or any `aborted` turn inserts no notification (D117). Repeated terminal
    calls are no-ops. Renderer terminal lifecycle events update the transcript
@@ -234,7 +248,8 @@ transcript-file line first, index transaction second.
 3. waiting_permission is visible in UI status
 4. sessions in two retained project tabs may run independently without
    transcript-event or workspace-root crossover
-5. each unseen completed/failed turn produces exactly one notification record
+5. each unseen successful request produces at most one completion notification;
+   suppress intermediate successes while ordinary queued work follows, retain errors,
    while a visible-current result or aborted turn produces none
 6. a fork starts as an independent idle session; a busy Desktop source can
    fork only a completed assistant prefix outside its running turn
@@ -259,6 +274,8 @@ transcript-file line first, index transaction second.
     and process recovery are fail closed, and restart does not replay pending,
     queued, or running work
 13. The shipped Goal run requires evidence for completion through `CompleteStage`.
+    A stored blocked completion report is replaced only by a new report; a
+    report-less completion cannot finish that run.
     Scheduled Plan and Goal dispatch are rejected with
     `PLAN_REQUIRES_INTERACTIVE_SESSION`. A checkpoint (`goals.checkpoint`)
     can park a run:

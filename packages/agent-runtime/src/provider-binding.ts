@@ -1,3 +1,4 @@
+import { googleWireCompat } from "./google-compat.js";
 import { transcriptCompat } from "./transcript-compat.js";
 /**
  * Provider/model wiring shared by the session runtime and its subagents.
@@ -453,7 +454,7 @@ export function buildProviderModel(
           }
         : thinkingProtocolCompat
           ? { ...(catalogModel.compat ?? {}), ...thinkingProtocolCompat }
-          : catalogModel.compat;
+          : googleWireCompat(catalogModel, binding.api) ?? catalogModel.compat;
   return {
     ...catalogModel,
     id: provider.modelId,

@@ -34,8 +34,10 @@ async fn rpc_bash_created_visualization_survives_relocation_fork_and_source_dele
         ),
         _ => format!("mkdir -p '{}'; printf '%s' '<p>chart</p>' > '{}'", quote(&root), quote(&chart)),
     };
+    // This checks persistence and fork ownership, not native shell startup latency.
+    // Windows CI may need longer than 10 seconds to start its first shell.
     let result = tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(if cfg!(windows) { 60 } else { 10 }),
         handle_request(
             state.clone(),
             "tools.execute",

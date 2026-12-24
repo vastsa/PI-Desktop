@@ -3,6 +3,27 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-REQUEST-LIFECYCLE
+
+Run `node scripts/e2e-async-scheduling.mjs` with the built Desktop, real Host
+and sidecar, an isolated profile and the local streaming fixture. Queue input
+while delegates run. Assert the next request reads the integrated answer,
+only the last eligible response notifies, and Stop All preserves spent usage
+without late reports. Mix three separately released workers and a yielded
+shell command before two FIFO prompts. Check three groups with 35/5/5 tokens.
+Drive 40 batches with 41 findings, expand and collapse a single process, reload
+and restart the app. Require all physical turn IDs, a single 405-token total
+matching the ledger, one notification and a readable final response.
+Stop only the parent, remove a queued message, promote another and stop one
+worker. Require the surviving report to join its original request (15/5 tokens).
+Restart with a held queue and require one dispatch after controller attachment.
+Release four yielded commands with the same exit code: three error reports
+must reach the model, the fourth intent must fail without another prompt,
+and only the queued answer can notify (40/5 tokens). A healthy daemon must
+allow the queue to drain before it exits, without billing for shutdown (10/5).
+Run `scripts/e2e-background-continuation.mjs` with and without `--finite` to
+distinguish finite delivery from a healthy resident process.
+
 ## E2E-SESSION-ARTIFACTS-host
 
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
@@ -2472,7 +2493,11 @@ are withdrawn with ADR 0165.
   `@apps/desktop/src/App.tsx`. 7) Add a workspace directory link to an
   outside `page.md`, a second in-root `page.md`, and a link to an in-root file;
   check the exact linked path and a shorthand `page.md`. Repeat with a session
-  scratch directory link, and check a dangling link.
+  scratch directory link, and check a dangling link. 8) On Windows, click
+  inline and reference-style Markdown links to files under `.tmp` and
+  `_reports` directories, including Unicode names and spaces, in project and
+  temporary sessions. Include an angle-bracket UNC destination with a dotted
+  directory and a spaced Unicode filename.
 - **Expected**:
   - Opening the session paints the transcript without throwing.
   - Each chat path opens `apps/desktop/src/App.tsx` in the File Manager
@@ -2484,6 +2509,9 @@ are withdrawn with ADR 0165.
     targets, while an outside absolute path and a `~/` path stay plain text.
   - An absolute path under the workspace resolves to its workspace-relative
     target.
+  - Native Windows link destinations retain separators before punctuation;
+    `C:\work\.tmp\report.md` opens the same file as its inline-code path, and
+    UNC destinations retain both leading separators and the `.tmp` separator.
   - The markdown-file `../` link opens `docs/spec/00-baseline.md`, not a
     workspace-root `spec/00-baseline.md`.
   - A `../../../outside.ts` link from `docs/adr` stays inert.
@@ -3331,6 +3359,10 @@ session data is used.
   for eligible local parent Agent sessions (explicit `false` disables it);
   yielded finite commands auto-deliver terminal outcomes while explicit daemons
   auto-deliver only on abnormal failure (`failed`).
+  For a local Agent request with three subagents and five staggered background
+  tests, check that the model receives guidance to omit `runInBackground` for
+  the tests. Verify successful `on_settle` results can resume the parent
+  after the last subagent report without polling or another user message.
   Main refuses a pending automatic turn in PTC without appending a tool result.
   Host also denies automatic continuation registration in PTC regardless of the
   caller's mode hint.

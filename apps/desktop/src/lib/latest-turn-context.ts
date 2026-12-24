@@ -15,6 +15,7 @@ import { getAssistantTurnSummary } from "./transcript-summary";
 export type LatestTurnContextInspector = {
   usage: MessageUsage;
   turnUsage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   contextWindow: number;
   contextWindowEstimated?: boolean;
   tools: UiMessage[];
@@ -117,8 +118,8 @@ export function latestTurnContextInspector(
     const entry = entries[index];
     if (entry.kind !== "assistant-turn") continue;
     const summary = getAssistantTurnSummary(entry);
-    latestTurn ??= summary;
-    if (summary.usage) {
+    if (summary.latestUsageMessage?.id === latestUsageMessage.id ||
+        entry.modelMessages?.some(row => row.id === latestUsageMessage.id)) {
       latestTurn = summary;
       break;
     }
@@ -126,6 +127,7 @@ export function latestTurnContextInspector(
   const result: LatestTurnContextInspector = {
     usage: latestUsage,
     turnUsage: latestTurn?.usage ?? latestUsage,
+    legacyUsage: latestTurn?.legacyUsage,
     contextWindow: effectiveContextWindow ?? DEFAULT_CONTEXT_WINDOW,
     ...(effectiveContextWindow === undefined ? { contextWindowEstimated: true } : {}),
     tools: latestTurn?.tools ?? [],
@@ -138,6 +140,8 @@ export function latestTurnContextInspector(
   const previous = inspectors.get(owner);
   if (previous && previous.usage === result.usage &&
     sameUsage(previous.turnUsage, result.turnUsage) &&
+    previous.legacyUsage?.length === result.legacyUsage?.length &&
+    (!previous.legacyUsage || previous.legacyUsage.every((record, index) => record === result.legacyUsage?.[index])) &&
     previous.contextWindow === result.contextWindow &&
     previous.contextWindowEstimated === result.contextWindowEstimated &&
     previous.compactedContextTokens === result.compactedContextTokens &&

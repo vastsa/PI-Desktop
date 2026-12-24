@@ -151,7 +151,8 @@ recency only breaks ties between equally relevant matches.
   Close behavior never creates or destroys the tray — D216 owns it, so the icon is resident under
   either choice. The choice is persisted, revisitable in Settings → General, and applied by both
   the close button and the close shortcut. Explicit quit (Cmd+Q, application-menu Quit, tray Quit)
-  is a separate themed confirmation step (D363): a tray-hidden main window is restored first;
+  exits directly when idle (D363). When work is active or uncertain, restore a hidden window
+  and ask once.
   Escape, backdrop click, or Cancel leaves the app running, while Confirm runs the ordered shutdown.
   A D230 window-close Quit does not ask again. Automated boot, supervision, and capture probes skip
   the dialog, as does the restart that installs an already-downloaded update — its installer is
@@ -1672,7 +1673,9 @@ Project drag/drop follows these patterns:
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
   Source coordinates come from the actual link destination, independent of its
-  displayed label. Positioned files activate source mode and reveal the requested
+  displayed label. Inline code in a Markdown link label wraps with the surrounding
+  prose and never creates a second preview action. Standalone code references
+  keep their preview action. Positioned files activate source mode and reveal the requested
   line/column in File Manager without changing ordinary Markdown preview preferences.
   Repeated clicks reveal the position again and retain unsaved document drafts.
   Plugin read refusals remain visible and do not trigger a host read workaround.
@@ -1818,7 +1821,10 @@ Project drag/drop follows these patterns:
   action before retrying. Requests remain single-flight after their hold ends.
 - The first upward scroll **gesture** (wheel / trackpad / touch / scrollbar /
   keyboard) pauses auto-scroll and shows the "↓ Scroll to bottom" button;
-  queued stream or resize follow work must not reverse that movement
+  queued stream or resize follow work must not reverse that movement. An upward
+  wheel keeps its intent across rendered frames, not only a fixed time, so a
+  scroll event a busy main thread delivers late still pauses follow (#3132).
+  Ctrl+wheel, horizontal wheel and nested-scroller input carry no such intent
 - Programmatic follow scrolling and layout-driven clamps never release follow:
   a scroll event with no preceding user input (for example a scrollTop clamp
   when the composer collapses after send or an indicator row unmounts) is

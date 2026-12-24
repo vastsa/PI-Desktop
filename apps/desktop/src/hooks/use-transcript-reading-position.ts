@@ -64,22 +64,25 @@ export function useTranscriptReadingPosition({
     pendingRef.current = undefined;
     requestRef.current?.abort();
   }, [clearRememberTimer]);
-  const remember = useCallback(() => {
+  const remember = useCallback((messageHint?: string) => {
     clearRememberTimer();
     const scroller = scrollRef.current;
     const content = contentRef.current;
     if (!sessionId || !visible || !scroller || !content || pendingRef.current) return;
-    const position = captureTranscriptReadingPosition(scroller, content, pinnedRef.current, windowSize);
+    const position = captureTranscriptReadingPosition(scroller, content, pinnedRef.current, windowSize, messageHint);
     if (position) sessionReadingState(sessionId).position = position;
   }, [clearRememberTimer, contentRef, pinnedRef, scrollRef, sessionId, visible, windowSize]);
-  const scheduleRemember = useCallback(() => {
+  const scheduleRemember = useCallback((trackedPosition?: TranscriptReadingPosition) => {
     if (!sessionId || !visible || pendingRef.current) return;
-    clearRememberTimer();
+    // A pane may hide before the trailing timer fires, making its DOM
+    // geometry unavailable. Sample its live position now, using the history
+    // anchor as a fast-path hint instead of scanning every mounted row.
+    remember(trackedPosition?.messageId ?? getTranscriptReadingPosition(sessionId)?.messageId);
     rememberTimerRef.current = window.setTimeout(() => {
       rememberTimerRef.current = null;
       callbacks.current.remember();
     }, 120);
-  }, [clearRememberTimer, sessionId, visible]);
+  }, [remember, sessionId, visible]);
   const callbacks = useRef({ remember, onMissing });
   callbacks.current = { remember, onMissing };
 
@@ -150,16 +153,16 @@ export function useTranscriptReadingPosition({
   useLayoutEffect(() => {
     if (!visible) return;
     const content = contentRef.current;
-    const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(remember) : null;
+    const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => remember()) : null;
     if (content) observer?.observe(content);
     remember();
     return () => {
       observer?.disconnect();
-      if (rememberTimerRef.current !== null) {
-        remember();
-      }
+      // Hide has already invalidated the scroller's geometry. The latest
+      // scroll bookmark was saved synchronously; never overwrite it here.
+      clearRememberTimer();
     };
-  }, [contentRef, remember, visible]);
+  }, [clearRememberTimer, contentRef, remember, visible]);
 
   return { initialPosition, pendingRef, remember, scheduleRemember, cancel };
 }

@@ -11,6 +11,7 @@
 import { isContextOverflow, type AssistantMessage } from "@earendil-works/pi-ai";
 import { ErrorCodes, isCertificateVerificationError } from "@pi-desktop/shared";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
+import { LocalContextLimitError } from "./model-request-context.js";
 
 export type ClassifiedAgentError = {
   code: string;
@@ -627,6 +628,15 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
     // stream timings and last HTTP status of the previous request say nothing
     // about it (#2494).
     return result("CONTEXT_COMPACTION_FAILED", false, { origin: "local" });
+  }
+  // The hard-limit guard throws `LocalContextLimitError` when automatic
+  // compaction is disabled (#2879). The request was never sent, and re-sending
+  // the identical prompt cannot shrink the context, so the shared transient
+  // retry budget must not claim it. Only the thrown marker grants local
+  // origin: provider text that happens to start with the same prefix never
+  // does, even when its wording also classifies as an overflow.
+  if (err instanceof LocalContextLimitError) {
+    return result("CONTEXT_TOO_LARGE", false, { origin: "local" });
   }
   // Network failures never carry an HTTP status; probe before status logic so
   // "fetch failed" causes don't fall through to the generic bucket. The cause

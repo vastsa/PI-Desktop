@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { adoptStandbyLocation, pluginViewTransport } from "./plugin-view-standby";
+import { adoptInitialViewLocation, pluginViewTransport } from "./plugin-view-standby";
 import { createPluginUserGestureState, PLUGIN_USER_GESTURE_EVENTS } from "../shared/plugin-user-gesture";
 import { COMPOSER_FILE_DRAG_TYPE } from "@pi-desktop/shared/file-line-reference";
 import {
@@ -96,10 +96,15 @@ const bridge = {
   send: (channel: string, payload?: Record<string, unknown>) =>
     pluginViewTransport.send(channel, payload, isGestureActive()),
   on: (event: string, handler: (...args: unknown[]) => void) => {
-    const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => handler(...args);
+    let subscribed = true;
+    const deliver = (...args: unknown[]) => { if (subscribed) handler(...args); };
+    const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => deliver(...args);
     ipcRenderer.on(`pi-plugin-panel-event:${event}`, wrapped);
-    const unsubscribe = () => ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
-    adoptStandbyLocation(event, handler);
+    const unsubscribe = () => {
+      subscribed = false;
+      ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
+    };
+    adoptInitialViewLocation(event, deliver);
     return unsubscribe;
   },
   /**

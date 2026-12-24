@@ -3745,7 +3745,7 @@ importConfirm: "Imported extensions run inside the agent process with the same a
     AGENT_BUSY: "This chat is already working. Wait for it to finish, or stop it first.",
     TURN_ABORTED: "Stopped.",
     AGENT_SIDECAR_CRASHED: "The AI runtime crashed while working on this. The turn was stopped; try again.",
-    AGENT_SIDECAR_OOM: "This conversation outgrew the AI runtime's memory. Start a new chat or reduce what the agent is working with, then try again.",
+    AGENT_SIDECAR_OOM: "The shared AI runtime ran out of memory, so the turn was interrupted; other conversations may be affected too. The runtime restarts automatically. Check what already ran before you try again.",
     workspaceActivationFailed: "Unable to activate project workspace",
     sessionNotFound: "Session not found",
     noActiveSession: "No active session",

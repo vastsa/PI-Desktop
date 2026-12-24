@@ -3567,7 +3567,7 @@ export const ptBR = {
     AGENT_BUSY: "Já há uma tarefa em andamento nesta conversa. Aguarde a conclusão ou interrompa-a primeiro.",
     TURN_ABORTED: "Interrompida.",
     AGENT_SIDECAR_CRASHED: "O runtime de IA falhou durante o processamento. O turno foi interrompido; tente novamente.",
-    AGENT_SIDECAR_OOM: "Esta conversa ultrapassou a memória do runtime de IA. Inicie uma nova conversa ou reduza o que o agente está processando e tente novamente.",
+    AGENT_SIDECAR_OOM: "A memória do runtime de IA compartilhado se esgotou, então o turno foi interrompido; outras conversas também podem ser afetadas. O runtime reinicia automaticamente. Verifique o que já foi executado antes de tentar novamente.",
     workspaceActivationFailed: "Não foi possível ativar o espaço de trabalho do projeto",
     sessionNotFound: "Sessão não encontrada",
     noActiveSession: "Nenhuma sessão ativa",

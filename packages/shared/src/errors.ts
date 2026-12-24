@@ -150,11 +150,13 @@ export const ErrorCodes = {
    */
   AGENT_SIDECAR_CRASHED: "AGENT_SIDECAR_CRASHED",
   /**
-   * The Node agent sidecar died after its JavaScript heap hit the configured
-   * cap (`--max-old-space-size`): the turn's context, tool output, or stream
-   * grew past what the runtime process can hold. Diagnosed from the child's
-   * stderr tail (`Reached heap limit` / `heap out of memory`); retrying the
-   * same turn fails the same way until the input shrinks.
+   * The shared Node agent sidecar died after its JavaScript heap hit the
+   * configured cap (`--max-old-space-size`). One process serves every open
+   * session, so the exhaustion cannot be attributed to a single conversation:
+   * every active turn on the process settles as aborted with this code.
+   * Diagnosed from the child's stderr tail (`Reached heap limit` /
+   * `heap out of memory`); the user-facing copy names the shared runtime and
+   * an interrupted turn rather than a per-conversation limit (issue #3131).
    */
   AGENT_SIDECAR_OOM: "AGENT_SIDECAR_OOM",
   PROMPT_ENHANCEMENT_EMPTY: "PROMPT_ENHANCEMENT_EMPTY",

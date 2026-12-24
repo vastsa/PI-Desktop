@@ -40,7 +40,7 @@ function deferred() {
 const SESSION = "s1";
 const FIRST_TURN = "initial";
 
-function fixture({ onTurnEnded } = {}) {
+function fixture({ onTurnEnded, hasPendingBackgroundWork } = {}) {
   const activeTurns = new Map([[SESSION, FIRST_TURN]]);
   const persistedQueue = new Map();
   const prompts = [];
@@ -174,6 +174,7 @@ function fixture({ onTurnEnded } = {}) {
     },
     isQuitting: () => quitting,
     onTurnEnded,
+    hasPendingBackgroundWork,
   });
 
   bridge.ingest({
@@ -427,6 +428,44 @@ for (const status of ["completed", "error", "aborted"]) {
   });
 }
 
+test("a failed source settlement retries the same durable turn before releasing its background work", async () => {
+  const state = fixture({ hasPendingBackgroundWork: async () => true });
+  await state.bridge.queue.push({ sessionId: SESSION, content: "after result" });
+  const finishing = state.finish();
+  await setImmediate();
+  state.writes[0].reject(new Error("transient database failure"));
+  await setImmediate();
+  assert.equal(state.writes.length, 2);
+  assert.equal(state.writes[1].turnId, FIRST_TURN);
+  assert.equal(state.writes[1].createNotification, false);
+  state.writes[1].resolve({ ok: true });
+  await finishing;
+  assert.deepEqual(state.prompts, []);
+  assert.equal(state.announcements.length, 1);
+});
+
+test("a durable source failure preserves B and C until the host accepts the same settlement", async () => {
+  let pending = true;
+  const state = fixture({ hasPendingBackgroundWork: async () => pending });
+  for (const content of ["B", "C"]) await state.bridge.queue.push({ sessionId: SESSION, content });
+  const finishing = state.finish();
+  for (const index of [0, 1]) {
+    await setImmediate();
+    state.writes[index].reject(new Error("host unavailable"));
+  }
+  await finishing;
+  pending = false;
+  const retry = state.bridge.requests.reconcile(SESSION);
+  await setImmediate();
+  assert.deepEqual(state.bridge.queue.list(SESSION).map(row => row.content), ["B", "C"]);
+  assert.equal(state.writes[2].turnId, FIRST_TURN);
+  state.writes[2].resolve({ ok: true });
+  await retry;
+  await setImmediate();
+  assert.deepEqual(state.prompts.map(row => row.content), ["B"]);
+  assert.deepEqual(state.bridge.queue.list(SESSION).map(row => row.content), ["C"]);
+});
+
 test("a settled persistence failure does not leave the queue asleep", async () => {
   const f = fixture();
   await f.bridge.queue.push({ sessionId: SESSION, content: "follow-up" });
@@ -628,6 +667,56 @@ async function endTurn(f, sessionId, turnId, status, options = {}) {
 const RUNNING_TASK_SUBAGENT = [
   { delegationId: "d1", agentName: "Task", status: "running", taskTurnId: "child-turn", stopRequested: false },
 ];
+
+test("finite work holds FIFO across two automatic turns without starving delivery", async () => {
+  let pending = true;
+  const fixtureState = fixture({ hasPendingBackgroundWork: async () => pending });
+  const { bridge, prompts } = fixtureState;
+  await bridge.queue.push({ sessionId: SESSION, content: "B" });
+  const first = await endTurn(fixtureState, SESSION, FIRST_TURN, "completed");
+  assert.deepEqual(prompts, []);
+  assert.equal(first.createNotification, false);
+  await bridge.queue.push({ sessionId: SESSION, content: "C" });
+  for (const id of ["job1", "job2"]) {
+    await bridge.startBackgroundContinuation(SESSION, { kind: "bash", host: fixtureState.runtimeState.host, id });
+    assert.equal(bridge.queue.list(SESSION).length, 2);
+    pending = id === "job1";
+    const write = await endTurn(fixtureState, SESSION, `runtime-${prompts.length}`, "completed");
+    assert.equal(write.createNotification, false);
+  }
+  assert.equal(prompts[2].content, "B");
+  await endTurn(fixtureState, SESSION, "runtime-3", "completed");
+  assert.equal(prompts[3].content, "C");
+  assert.equal((await endTurn(fixtureState, SESSION, "runtime-4", "completed")).createNotification, true);
+  assert.equal(prompts.length, 4);
+});
+
+test("delivery handoff suppresses success until the final reply without queued input", async () => {
+  let pending = true;
+  const state = fixture({ hasPendingBackgroundWork: async () => pending });
+  assert.equal((await endTurn(state, SESSION, FIRST_TURN, "completed")).createNotification, false);
+  pending = false;
+  assert.equal((await endTurn(state, SESSION, "final", "completed")).createNotification, true);
+});
+
+test("deferred agent_end reaches the renderer only after activeTurns releases ownership", async () => {
+  const state = fixture({ hasPendingBackgroundWork: async () => false });
+  state.bridge.requests.defer({
+    sessionId: SESSION,
+    turnId: FIRST_TURN,
+    ts: 1,
+    event: { type: "agent_end", messageIds: [] },
+  });
+  const finishing = state.finish("completed");
+  await setImmediate();
+  assert.equal(state.writes.length, 1);
+  assert.equal(state.activeTurns.has(SESSION), true);
+  assert.equal(state.rendererEvents.some((event) => event.event.type === "agent_end"), false);
+  state.writes[0].resolve({ ok: true });
+  await finishing;
+  assert.equal(state.activeTurns.has(SESSION), false);
+  assert.equal(state.rendererEvents.some((event) => event.event.type === "agent_end" && event.requestPending === false), true);
+});
 
 test("a completed main turn announces nothing while its Task subagent still runs", async () => {
   const f = fixture();

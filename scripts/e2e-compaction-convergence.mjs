@@ -27,12 +27,12 @@ const temporary = await mkdtemp(join(tmpdir(), "pi-compaction-convergence-"));
 const createdAt = "2026-01-01T00:00:00.000Z";
 
 // The reported session: 265 000 window, 128 000 max output, reasoning on.
-// hardLimit 198 750, automatic threshold 178 875, summary cap 8 192 tokens.
+// hardLimit 251 750, PI-Desktop automatic threshold 225 250, summary cap 8 192 tokens.
 const WINDOW = 265_000;
 const MAX_OUTPUT = 128_000;
-const THRESHOLD = 178_875;
+const THRESHOLD = 225_250;
 const SUMMARY_CAP = 8_192;
-const HIGH_USAGE = 182_000;
+const HIGH_USAGE = 230_000;
 const CHARS_PER_TOKEN = 3.5;
 const CORRECTION = "previous attempt at this summary was rejected";
 const PAUSED = "Automatic context compaction is paused";
@@ -258,7 +258,7 @@ try {
       return {
         // The context climbs over the rounds (each also carries a 120 KB log);
         // the last one crosses the threshold.
-        usage: round < ROUNDS ? 30_000 + round * 25_000 : 190_000,
+        usage: round < ROUNDS ? 30_000 + round * 25_000 : HIGH_USAGE,
         calls: [
           ...slice(files.edited).map((path) => ({ name: "Write", args: { path, content: `export const generation = ${generation};\n` } })),
           ...slice(files.read).map((path) => ({ name: "Read", args: { path } })),

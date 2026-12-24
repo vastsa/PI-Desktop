@@ -60,6 +60,11 @@ fn text(value: &str, limit: usize, field: &str) -> Result<()> {
 }
 
 impl CompletionReport {
+    /// Whether this report records a blocker instead of completion.
+    pub(super) fn is_blocked(&self) -> bool {
+        self.status == CompletionStatus::Blocked
+    }
+
     /// Validate again at the Host boundary, independently of the runtime schema.
     pub(super) fn parse(value: Value) -> Result<Self> {
         if serde_json::to_vec(&value)?.len() > MAX_REPORT_BYTES {

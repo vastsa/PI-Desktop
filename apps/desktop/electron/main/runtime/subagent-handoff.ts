@@ -13,12 +13,15 @@ export type ReportBatch = {
   deliveries: SubagentDeliveryItem[];
   source: DeliveryClient;
   written?: UiMessage;
+  attempted?: UiMessage;
+  attemptedTurnIds?: string[];
   dispatch?: { sidecar: object; turnId: string };
   acceptedTurnId?: string;
   rejected?: string;
   cancelled?: boolean;
   recovered?: boolean;
-  attempts: number;
+  deliveryRetries: number;
+  receiptRetries: number;
   retryAt: number;
 };
 
@@ -36,7 +39,10 @@ export function bindReportBatch(batch: ReportBatch, host: object, sidecar: objec
 
 export function newBatch(sessionId: string, source: DeliveryClient, deliveries: SubagentDeliveryItem[]): ReportBatch {
   const ids = deliveries.map(item => item.delegationId);
-  return { key: subagentBatchKey(sessionId, ids), sessionId, source, deliveries, ids, retryAt: 0, attempts: 0 };
+  return {
+    key: subagentBatchKey(sessionId, ids), sessionId, source, deliveries, ids,
+    retryAt: 0, deliveryRetries: 0, receiptRetries: 0,
+  };
 }
 
 export function assertReportCurrent(origin: SubagentOrigin, sidecar: object, sessionId: string) {
@@ -49,6 +55,7 @@ export function assertReportCurrent(origin: SubagentOrigin, sidecar: object, ses
 export async function persistTaskReport(
   origin: SubagentOrigin, sessionId: string, turnId: string, host: DeliveryClient,
   sidecar: object, isCurrent: () => boolean, emit: (event: AgentEventEnvelope) => void,
+  requestId?: string,
 ): Promise<UiMessage> {
   const check = () => {
     assertReportCurrent(origin, sidecar, sessionId);
@@ -56,10 +63,26 @@ export async function persistTaskReport(
   };
   check();
   const batch = attempts.get(origin)?.batch;
-  const message = batch?.written ?? subagentBatchCompletionMessage(turnId, origin.deliveries);
-  if (!batch?.written) {
-    await host.call("session.appendMessage", { sessionId, message, turnId });
-    if (batch) batch.written = message;
+  const prior = batch?.written ?? batch?.attempted;
+  const priorTurnIds = batch?.written?.turnId
+    ? [batch.written.turnId]
+    : [...new Set([...(batch?.attemptedTurnIds ?? []), ...(prior?.turnId ? [prior.turnId] : [])])];
+  const message = prior ? { ...prior, turnId } : subagentBatchCompletionMessage(turnId, origin.deliveries, requestId);
+  if (prior?.turnId !== turnId) {
+    if (batch) {
+      batch.attempted = message;
+      batch.attemptedTurnIds = [...new Set([...priorTurnIds, turnId])];
+    }
+    const result = await host.call<{ rebound?: boolean }>("session.appendMessage", {
+      sessionId, message, turnId,
+      ...(prior ? { retryFromTurnId: prior.turnId } : {}),
+      ...(priorTurnIds.length > 1 ? { retryFromTurnIds: priorTurnIds } : {}),
+    });
+    if (prior && !result?.rebound) throw new Error("TaskReport retry binding not confirmed");
+    if (batch) {
+      batch.written = message;
+      batch.attemptedTurnIds = [turnId];
+    }
     check();
     emit({ sessionId, turnId, ts: Date.now(), event: { type: "message_end", message } });
   }

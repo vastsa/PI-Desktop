@@ -22,6 +22,7 @@ import {
   composerContextUsage,
   calculateTokenRate,
   contextOccupancyTokens,
+  contextUsageLevel,
   contextUsageView,
   resolveContextUsageDisplay,
 } from "../lib/context-usage";
@@ -38,6 +39,7 @@ const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS;
 export function ContextUsageInspector({
   usage,
   turnUsage,
+  legacyUsage,
   contextWindow,
   contextWindowEstimated = false,
   tools,
@@ -48,6 +50,7 @@ export function ContextUsageInspector({
 }: {
   usage: MessageUsage;
   turnUsage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   contextWindow: number;
   contextWindowEstimated?: boolean;
   tools: UiMessage[];
@@ -151,12 +154,9 @@ export function ContextUsageInspector({
     (total, row) => total + row.totalTokens,
     0,
   );
-  const level =
-    context.remainingPercent <= 10
-      ? "critical"
-      : context.remainingPercent <= 25
-        ? "warning"
-        : "comfortable";
+  const level = contextUsageLevel(
+    (context.remainingTokens * 100) / (context.usedTokens + context.remainingTokens),
+  );
   // One accessible sentence serves both display modes: the localized `state`
   // phrase carries "remaining"/"used", so the key stays literal for the
   // tooltip contract while `percent`/`count` stay numeric.
@@ -375,6 +375,7 @@ export function ContextUsageInspector({
         open={open}
         sessionId={sessionId ?? undefined}
         turnUsage={turnUsage}
+        legacyUsage={legacyUsage}
         refreshKey={`${session?.updatedAt ?? ""}:${isSessionRunning}:${turnUsage.totalTokens}:${turnUsage.cost?.total ?? ""}`}
       />
       <ContextStatistics key={sessionId} request={usage} turn={turnUsage} session={sessionTiming.usage}

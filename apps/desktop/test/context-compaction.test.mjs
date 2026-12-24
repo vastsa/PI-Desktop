@@ -96,7 +96,8 @@ test("turn_end remains a per-tool-turn boundary rather than a terminal run state
     store,
     /event\.type === "agent_end" \|\|\s*event\.type === "turn_end"/,
   );
-  assert.match(store, /case "agent_end":[\s\S]*?set\(\{ isRunning: false \}\)/);
+  assert.match(events, /case "agent_end":\s*set\(\{ isRunning: !!envelope\.requestPending \}\)/);
+  assert.match(events, /event\.type === "request_idle"[\s\S]*?isRunning: false/);
   assert.match(store, /case "turn_end":\s*break/);
 });
 
@@ -107,7 +108,8 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   const guard = modelRequestContext.slice(modelRequestContext.indexOf("export function checkModelRequestBudget("),
     modelRequestContext.indexOf("/** Await before Pi"));
   assert.match(guard, /if \(budget\.tokens < budget\.hardLimit\) return;/);
-  assert.match(guard, /if \(!enabled\) \{\s*throw new Error\("CONTEXT_TOO_LARGE:/);
+  assert.match(guard, /if \(!enabled\) throw new LocalContextLimitError\(\);/);
+  assert.match(modelRequestContext, /class LocalContextLimitError extends Error[\s\S]*?CONTEXT_TOO_LARGE:/);
   assert.match(guard, /CONTEXT_COMPACTION_FAILED: checkpoint remained above/);
   assert.match(modelRequestContext, /if \(!outcome\.ok\) \{[\s\S]*?throw new Error\(`CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
   assert.match(modelRequestContext, /checkModelRequestBudget\(input\.budget\(context\), input\.enabled\)/);
@@ -167,7 +169,7 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   assert.match(subagent, /error\.code === "CONTEXT_TOO_LARGE"/);
   // Fallback alternatives are re-evaluated against their own window before
   // switching; one that cannot fit is skipped with the reason recorded.
-  assert.match(subagent, /contextBudgetFor\(binding\.model, carried\)/);
+  assert.match(subagent, /contextBudgetFor\(binding\.model, carried, this\.opts\.contextStrategy\)/);
   assert.match(
     subagent,
     /budget\.tokens >= budget\.hardLimit[\s\S]*?recordModelFailure\(identity/,
@@ -187,7 +189,7 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   // A resumed chain is seeded within the delegate's own budget (decision 7):
   // the oldest tool call/result pairs leave first, and a stripped carrier
   // stops claiming "toolUse".
-  assert.match(runtime, /budget: contextBudgetLimitsFor\(model\)/);
+  assert.match(runtime, /budget: contextBudgetLimitsFor\(model, this\.coordinator\.id\)/);
   assert.match(delegationHistory, /truncateSeededMessages/);
   assert.match(delegationHistory, /\.\.\.message, content, stopReason: "stop"/);
   // The compaction itself uses the runtime-owned preparation, the session's

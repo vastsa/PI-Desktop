@@ -135,6 +135,7 @@ export function useTranscriptHistoryPaging({ scrollRef, contentRef, visible, sou
       held.point = contentPoint(scroller, content, held.position);
     }
     held.top = scroller.scrollTop;
+    return held.position;
   }, [captureHold, contentRef, readingHold, scrollRef]);
   const restore = useCallback((rowResized = false) => {
     const held = readingHold();

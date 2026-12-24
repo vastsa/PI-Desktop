@@ -97,7 +97,7 @@ export function createSubagentRecovery(deps: {
         parentToolCallId: item.parentToolCallId ?? row?.parentToolCallId, issue,
         deliveryErrorCode: batch.rejected,
       });
-      if (issue === "delivery_rejected" || batch.cancelled) runs.delete(id);
+      if (batch.rejected || batch.cancelled) runs.delete(id);
       dirty = true;
     }
     if (dirty) changed(batch.sessionId);
@@ -195,5 +195,8 @@ export function createSubagentRecovery(deps: {
       }
     }
   }
-  return { status, lifecycle, show, list, cancel, exited, key, dispose() { runs.clear(); views.clear(); snapshots.clear(); } };
+  function recovering(sessionId: string) {
+    return [...runs.values()].some(run => run.summary.sessionId === sessionId && run.owner !== deps.getSidecar());
+  }
+  return { status, lifecycle, show, list, cancel, exited, recovering, key, hasOutstandingWork: () => runs.size > 0, dispose() { runs.clear(); views.clear(); snapshots.clear(); } };
 }

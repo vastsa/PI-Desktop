@@ -3631,7 +3631,7 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
     AGENT_BUSY: "Bu sohbet zaten çalışıyor. Bitmesini bekleyin veya önce durdurun.",
     TURN_ABORTED: "Durduruldu.",
     AGENT_SIDECAR_CRASHED: "AI çalışma ortamı bu işlem sırasında çöktü. Tur durduruldu; tekrar deneyin.",
-    AGENT_SIDECAR_OOM: "Bu sohbet AI çalışma ortamının bellek sınırını aştı. Yeni bir sohbet başlatın veya aracının işlediği içeriği azaltıp tekrar deneyin.",
+    AGENT_SIDECAR_OOM: "Paylaşılan AI çalışma ortamının belleği tükendi, bu yüzden tur kesildi; diğer sohbetler de etkilenmiş olabilir. Çalışma ortamı otomatik olarak yeniden başlar. Tekrar denemeden önce hangi işlemlerin yürütüldüğünü kontrol edin.",
     workspaceActivationFailed: "Proje çalışma alanı etkinleştirilemedi",
     sessionNotFound: "Oturum bulunamadı",
     noActiveSession: "Etkin oturum yok",

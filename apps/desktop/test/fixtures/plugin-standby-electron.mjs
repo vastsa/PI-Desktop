@@ -21,9 +21,16 @@ async function run() {
   const htmlPath = fileURLToPath(new URL('../view.html', import.meta.url));
   const req = { pluginId: 'pi.file-manager', viewId: 'manager', htmlPath, locale: 'en', theme: 'dark', composerFileLines: true };
   const calls = [];
+  let holdBootstrap = false;
+  let bootstrapStarted = Promise.withResolvers();
+  let bootstrap = Promise.withResolvers();
   ipcMain.handle('pi-plugin-panel-invoke', (e, channel) => {
     assert.equal(host.pluginIdForSender(e.sender.id), req.pluginId);
     calls.push(channel);
+    if (holdBootstrap && channel === 'bootstrap') {
+      bootstrapStarted.resolve();
+      return bootstrap.promise;
+    }
     return 'fixture';
   });
   const pageForView = () => webContents.getAllWebContents().find(w => w !== window.webContents && !w.isDestroyed());
@@ -84,7 +91,7 @@ async function run() {
     assert.equal(coldUrl.searchParams.get('piViewOpenRequestId'), 'restore-cold');
     assert.equal(window.contentView.children.length, initialChildren);
     visible(true); assert.equal(window.contentView.children.length, initialChildren + 1);
-    host.closePlugin(req.pluginId);
+    await host.dispose();
     host.open({ ...req, location: 'old.md', requestId: 'cold-old' });
     host.open({ ...req, location: 'latest.md', requestId: 'cold-latest' });
     const racing = pageForView();
@@ -92,6 +99,36 @@ async function run() {
     const latestUrl = new URL(racing.getURL());
     assert.equal(latestUrl.searchParams.get('piViewOpen'), 'latest.md');
     assert.equal(latestUrl.searchParams.get('piViewOpenRequestId'), 'cold-latest');
+
+    await host.dispose();
+    holdBootstrap = true;
+    host.open({ ...req, location: 'notes/original.md', requestId: 'original-url' });
+    const initializing = pageForView();
+    await within('ordinary document load', once(initializing, 'did-finish-load'));
+    await within('ordinary view begins bootstrap', bootstrapStarted.promise);
+    host.open({ ...req, location: 'notes/superseded.md', requestId: 'plan:superseded' });
+    host.open({ ...req, location: 'notes/a.md', requestId: 'plan:during-bootstrap' });
+    // A renderer may acknowledge the IPC before the guest has subscribed.
+    // Restoring that tab must still leave its first command deliverable.
+    host.open({ ...req, location: 'notes/a.md', requestId: 'plan:during-bootstrap', restoreOnly: true });
+    assert.equal(await initializing.executeJavaScript('window.deliveries.length'), 0, 'the page processed the open before bootstrap was released');
+    bootstrap.resolve('fixture');
+    assert.equal(await within('plan arrives before first location subscription', initializing.executeJavaScript('window.firstLocation')), 'notes/a.md');
+    assert.equal(await initializing.executeJavaScript('window.deliveries.length'), 2);
+    assert.equal(await initializing.executeJavaScript('window.deliveries.at(-1).requestId'), 'plan:during-bootstrap', 'the retained URL must not replace the newer plan');
+
+    await host.dispose();
+    bootstrapStarted = Promise.withResolvers();
+    bootstrap = Promise.withResolvers();
+    host.open(req);
+    const cancelled = pageForView();
+    await within('cancelled view load', once(cancelled, 'did-finish-load'));
+    await within('cancelled view begins bootstrap', bootstrapStarted.promise);
+    host.open({ ...req, location: 'notes/a.md', requestId: 'cancel-before-replay' });
+    await cancelled.executeJavaScript('window.cancelFirstOpen = true');
+    bootstrap.resolve('fixture');
+    await within('subscription cancelled', cancelled.executeJavaScript('window.ready'));
+    assert.equal(await cancelled.executeJavaScript('window.deliveries.length'), 0);
   } finally { await host.dispose(); window.destroy(); }
 }
 

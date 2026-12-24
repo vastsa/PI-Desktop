@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@earendil-works/pi-agent-core";
-import { prepareModelRequestContext, validateModelRequestContext } from "./model-request-context.js";
+import { prepareModelRequestContext, validateModelRequestContext, LocalContextLimitError } from "./model-request-context.js";
 import { contextBudgetFor } from "./context-budget.js";
 import { classifyAgentError } from "./agent-errors.js";
 
@@ -9,7 +9,7 @@ function fixture() {
   let tokens = 95;
   let compactions = 0;
   const setTokens = (value: number) => { tokens = value; };
-  const budget = () => ({ ...contextBudgetFor({ contextWindow: 1000, maxTokens: 100 }, []), tokens, hardLimit: 100 });
+  const budget = () => ({ ...contextBudgetFor({ contextWindow: 1000, maxTokens: 100 }, []), tokens, hardLimit: 100, autoCompactAt: 90 });
   const preparation = {
     enabled: true, requested: false, budget,
     compact: async () => { compactions++; setTokens(95); return { ok: true }; },
@@ -29,7 +29,17 @@ describe("final selected-model context", () => {
     const f = fixture(); f.setTokens(80);
     f.validation.prepare = value => { f.setTokens(85); return value; };
     f.validation.remind = value => { f.setTokens(101); return value; };
-    expect(() => validateModelRequestContext({ ...f.validation, enabled: false })).toThrow("CONTEXT_TOO_LARGE");
+    let thrown: unknown;
+    try {
+      validateModelRequestContext({ ...f.validation, enabled: false });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(LocalContextLimitError);
+    expect(thrown).toHaveProperty("message", expect.stringContaining("CONTEXT_TOO_LARGE"));
+    expect(classifyAgentError(thrown)).toMatchObject({
+      code: "CONTEXT_TOO_LARGE", retriable: false, details: { origin: "local" },
+    });
     expect(f.compactions()).toBe(0);
   });
   it.each(["failed", "throw", "oversized"])("compaction outcome %s is terminal and local", async kind => {

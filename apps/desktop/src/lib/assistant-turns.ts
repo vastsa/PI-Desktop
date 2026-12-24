@@ -10,7 +10,8 @@ import {
 } from "@pi-desktop/shared";
 import { getToolAction, isDelegationStartTool } from "./tool-display";
 import { sameScriptCalls, scriptActivity } from "./script-activity";
-import { messageContentFacts } from "./transcript-summary";
+import { getAssistantTurnSummary, messageContentFacts } from "./transcript-summary";
+import { continuationSource } from "./continuation-source";
 import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
 export type AssistantActivityItem =
@@ -391,17 +392,37 @@ export function buildTranscriptEntries(
   };
 
   let previousRootTurnId: string | undefined;
+  const owners = new Map<string, AssistantTurnEntry>();
+  const continuations = new Set<string>();
+  for (const message of messages) {
+    const source = continuationSource(message);
+    if (source) {
+      continuations.add(source.requestId);
+      continuations.add(source.sourceTurnId);
+    }
+  }
+  const delivered = new Set<string>();
   for (const message of messages) {
     if (message.parentToolCallId || scripts.attached.has(message)) continue;
     const isVisible = isVisibleMessage(message);
     const isHiddenMetrics = !isVisible && isHiddenMetricsAssistantMessage(message);
     if (!isVisible && !isHiddenMetrics) continue;
 
-    if (isVisible) visible.push(message);
-
     const rootTurnId = typeof message.turnId === "string" ? message.turnId.trim() : undefined;
+    const source = continuationSource(message);
+    if (source && delivered.has(message.id)) continue;
+    if (source) delivered.add(message.id);
+    if (isVisible) visible.push(message);
     if (rootTurnId) {
       if (previousRootTurnId && rootTurnId !== previousRootTurnId) closeTurn();
+      if (source) continuations.add(rootTurnId);
+      if (!turn && continuations.has(rootTurnId) && message.role !== "user" && message.role !== "system") {
+        turn = owners.get(rootTurnId) ?? (source && (owners.get(source.sourceTurnId) ?? owners.get(source.requestId)));
+        if (turn) {
+          turnModelMessages = turn.modelMessages ?? assistantTurnModelMessages(turn);
+          turnHasHiddenModelMessage = true;
+        }
+      }
       previousRootTurnId = rootTurnId;
     }
     if (isHiddenMetrics) {
@@ -410,6 +431,10 @@ export function buildTranscriptEntries(
       turnHasHiddenModelMessage = true;
     } else {
       appendMessage(message);
+    }
+    if (turn && rootTurnId) {
+      owners.set(rootTurnId, turn);
+      if (source && !owners.has(source.requestId)) owners.set(source.requestId, turn);
     }
     const marks = anchored.get(message.id);
     if (!marks) continue;
@@ -670,42 +695,19 @@ export function assistantTurnTools(entry: AssistantTurnEntry): UiMessage[] {
 export function assistantTurnResponseDuration(
   entry: AssistantTurnEntry,
 ): number | undefined {
-  const durations = assistantTurnModelMessages(entry).flatMap((message) =>
-    message.status !== "streaming" &&
-    typeof message.responseDurationMs === "number" &&
-    Number.isFinite(message.responseDurationMs) &&
-    message.responseDurationMs > 0
-      ? [message.responseDurationMs]
-      : [],
-  );
-  if (durations.length === 0) return undefined;
-  return durations.reduce((total, duration) => total + duration, 0);
+  return getAssistantTurnSummary(entry).responseDurationMs;
 }
 
 export function assistantTurnResponseOutputTokens(
   entry: AssistantTurnEntry,
 ): number | undefined {
-  const counts = assistantTurnModelMessages(entry).flatMap((message) => {
-    if (message.status === "streaming") return [];
-    const value = message.usage?.outputTokens ?? message.responseOutputTokens;
-    return typeof value === "number" && Number.isFinite(value) && value > 0
-      ? [value]
-      : [];
-  });
-  if (counts.length === 0) return undefined;
-  return counts.reduce((total, count) => total + count, 0);
+  return getAssistantTurnSummary(entry).responseOutputTokens;
 }
 
 export function assistantTurnResponseOutputIsEstimated(
   entry: AssistantTurnEntry,
 ): boolean {
-  return assistantTurnModelMessages(entry).some(
-    (message) =>
-      message.status !== "streaming" &&
-      (!message.usage || message.usage.outputTokens <= 0) &&
-      typeof message.responseOutputTokens === "number" &&
-      message.responseOutputTokens > 0,
-  );
+  return getAssistantTurnSummary(entry).responseOutputEstimated;
 }
 
 export { getAssistantTurnContent as assistantTurnContent } from "./transcript-summary";

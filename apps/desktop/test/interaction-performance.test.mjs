@@ -406,11 +406,12 @@ test("transcript scrolling avoids needless cancellation, anchor restoration, and
   );
   assert.match(transcript, /const browserScrollPendingRef = useRef\(false\)/);
   assert.match(transcript, /if \(browserScrollPendingRef\.current\) \{\s*browserScrollPendingRef\.current = false;\s*stopSmoothScroll\(scrollRef\.current\);\s*\}/);
-  assert.match(transcript, /if \(wasPinned && !pinnedRef\.current\) trackHistoryPosition\(windowSize\);/);
-  assert.match(transcript, /scheduleRememberReadingPosition\(\);/);
+  assert.match(transcript, /const readingPosition = wasPinned && !pinnedRef\.current\s*\? trackHistoryPosition\(windowSize\)\s*:\s*trackedPosition;/);
+  assert.match(transcript, /scheduleRememberReadingPosition\(readingPosition\);/);
+  assert.match(readingPositionHook, /remember\(trackedPosition\?\.messageId \?\? getTranscriptReadingPosition\(sessionId\)\?\.messageId\);/);
   assert.match(historyPaging, /const restore = useCallback\(\(rowResized = false\) => \{/);
   assert.match(historyPaging, /if \(!holdRef\.current && !changed && !rowResized\) return false;/);
   assert.match(historyPaging, /restore\(entries\.some\(\(\{ target \}\) => target !== content && target !== scroller\)\);/);
   assert.match(readingPositionHook, /const scheduleRemember = useCallback/);
-  assert.match(readingPositionHook, /if \(rememberTimerRef\.current !== null\) \{\s*remember\(\);\s*\}/);
+  assert.match(readingPositionHook, /observer\?\.disconnect\(\);\s*(?:\/\/[^\n]*\n\s*)*clearRememberTimer\(\);/);
 });
