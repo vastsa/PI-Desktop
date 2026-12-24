@@ -178,6 +178,12 @@ pairing only binds a desktop device to the Host it started.
   replayed, a failed attempt waits out a cooldown before the next automatic try,
   and an explicit user reconnect may retry immediately. The artifact trust path
   is unchanged: same release, same published SHA-256, same remote verification.
+- Live SSH pairing uses the private `pi-host/admin.sock` and requires the same
+  owner as the data directory. The only pairing request is `{"op":"pairing.issue"}`.
+  The running Host controls token lifetime and returns its live loopback address
+  and a fresh single-use token over SSH. Never replay the startup token, log the
+  response, start a second credential writer or stop the owner to retry. A
+  missing published checksum prohibits installation even if the owner exits.
 - Revoking the device token on the Host, or removing the Host from the
   desktop, ends the pairing; a new pairing needs a new SSH bootstrap.
 - Provider configuration is copied only after explicit selection and consent,

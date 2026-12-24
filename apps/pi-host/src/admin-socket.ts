@@ -82,16 +82,23 @@ async function claim(dataDir: string): Promise<() => Promise<void>> {
   throw new ImportFailure("ADMIN_BUSY");
 }
 
-/** One owner-only Unix channel, one allowed operation, one active import. */
+export type LivePairing = {
+  ready: { hostId: string; host: string; port: number; version: string; pairingProtocol: 1 };
+  pairing: { token: string; expiresAt: string };
+};
+type SocketReply = AdminResponse | { ok: true; live: LivePairing };
+
+/** Only the owner can request a new device token exchange or import providers. */
 export async function startAdminSocket(options: {
   dataDir: string; getHost: () => HostCaller | null; log?: Log; timeoutMs?: number;
+  issuePairing?: () => Promise<LivePairing>;
 }): Promise<AdminSocket> {
   await prepareAdminDirectory(options.dataDir);
   const release = await claim(options.dataDir);
   const path = adminSocketPath(options.dataDir);
   const sockets = new Set<Socket>();
   const controllers = new Set<AbortController>();
-  let active: Promise<AdminResponse> | undefined;
+  let active: Promise<SocketReply> | undefined;
   let stopping = false;
   let ready = false;
   const timeoutMs = options.timeoutMs ?? IMPORT_DEADLINE_MS;
@@ -109,15 +116,23 @@ export async function startAdminSocket(options: {
       sockets.delete(socket);
     });
     socket.on("error", () => undefined); // errors are represented by the bounded response/closed channel
-    void readCapped(socket, ADMIN_MAX_BYTES, timeoutMs).then(async (raw): Promise<AdminResponse> => {
+    void readCapped(socket, ADMIN_MAX_BYTES, timeoutMs).then(async (raw): Promise<SocketReply> => {
       if (controller.signal.aborted || stopping) throw new ImportFailure("TIMEOUT");
       let payload: ProviderImportPayload;
       try {
         const request: unknown = JSON.parse(raw);
+        if (request && typeof request === "object" && "op" in request && request.op === "pairing.issue" && Object.keys(request).length === 1) {
+          if (!options.issuePairing || !options.getHost()) throw new ImportFailure("ADMIN_UNAVAILABLE");
+          if (active) throw new ImportFailure("ADMIN_BUSY");
+          active = options.issuePairing()
+            .then((live): SocketReply => ({ ok: true, live }))
+            .catch((): SocketReply => ({ ok: false, code: "ADMIN_UNAVAILABLE" }));
+          try { return await active; } finally { active = undefined; }
+        }
         if (!request || typeof request !== "object" || Array.isArray(request) || Object.keys(request).some((key) => !["op", "payload"].includes(key))
           || !("op" in request) || request.op !== "providers.import" || !("payload" in request)) throw new ImportFailure("INVALID_REQUEST");
         payload = parseProviderImportPayload(request.payload);
-      } catch { throw new ImportFailure("INVALID_REQUEST"); }
+      } catch (error) { throw error instanceof ImportFailure ? error : new ImportFailure("INVALID_REQUEST"); }
       if (active) throw new ImportFailure("ADMIN_BUSY");
       const host = options.getHost();
       if (!host) throw new ImportFailure("ADMIN_UNAVAILABLE");
@@ -134,8 +149,8 @@ export async function startAdminSocket(options: {
     }).catch((error: unknown): AdminResponse => ({ ok: false, code: importFailureCode(error) }))
       .then((response) => {
         if (socket.destroyed) return;
-        if (!response.ok) log("warn", "provider import failed", { code: response.code });
-        else log("info", "providers imported", { imported: response.summary.imported.length, skipped: response.summary.skipped.length });
+        if (!response.ok) log("warn", "admin request failed", { code: response.code });
+        else if ("summary" in response) log("info", "providers imported", { imported: response.summary.imported.length, skipped: response.summary.skipped.length });
         socket.end(`${JSON.stringify(response)}\n`);
         socket.destroySoon();
       });

@@ -96,6 +96,23 @@ describe("RACP-WS handshake and authentication", () => {
     await expect(h.connect(OWNER_TOKEN)).rejects.toMatchObject({ code: "REMOTE_CONNECTION_FAILED" });
   });
 
+  it("keeps the first device connected while a second device pairs independently", async () => {
+    const h = await harness();
+    const pair = async (deviceLabel: string) => {
+      const issued = await h.authenticator.issuePairingToken(60_000);
+      const connection = await h.connect(issued.token);
+      const device = await connection.client.request<{ deviceToken: string }>("connection/pair", { deviceLabel });
+      await expect(h.connect(issued.token)).rejects.toMatchObject({ code: "REMOTE_AUTH_FAILED" });
+      return h.connect(device.deviceToken);
+    };
+    const first = await pair("laptop");
+    const second = await pair("desktop");
+    expect(first.client.initialized?.principal.subject).not.toBe(second.client.initialized?.principal.subject);
+    for (const { client } of [first, second, first]) {
+      await expect(client.request("session/list")).resolves.toMatchObject({ sessions: expect.any(Array) });
+    }
+  });
+
   it("exchanges a single-use pairing token for an owner device credential", async () => {
     const h = await harness();
     const issued = await h.authenticator.issuePairingToken(60_000);

@@ -82,6 +82,25 @@ async function cli(dataDir: string, input: string) {
   return { code, stdout };
 }
 
+describe.runIf(process.platform !== "win32")("live SSH pairing", () => {
+  it("issues separate tokens without logging them or accepting caller-specified settings", async () => {
+    const logs: unknown[] = [];
+    let issued = 0;
+    const ready = { hostId: "running", host: "127.0.0.1", port: 5555, version: "1.0.0", pairingProtocol: 1 } as const;
+    const server = await startAdminSocket({
+      dataDir: await directory(), getHost: () => new HostFixture(), log: (...args) => logs.push(args),
+      issuePairing: async () => ({ ready, pairing: { token: `secret-${++issued}`, expiresAt: new Date().toISOString() } }),
+    });
+    servers.push(server);
+    const request = (extra = {}) => rawRequest(server.path, JSON.stringify({ op: "pairing.issue", ...extra }));
+    expect(await request({ payload: {} })).toEqual({ ok: false, code: "INVALID_REQUEST" });
+    for (const token of ["secret-1", "secret-2"]) {
+      expect(await request()).toMatchObject({ ok: true, live: { ready, pairing: { token } } });
+    }
+    expect(JSON.stringify(logs)).not.toContain("secret-");
+  });
+});
+
 describe("provider import over the real owner-only admin socket", () => {
   it("CLI imports selected models, stores keys through host RPC and is idempotent across restart", async () => {
     const { dataDir, host, server, logs } = await fixture();
