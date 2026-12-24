@@ -18,7 +18,7 @@ import "../../styles/stable-examples.css";
 const localChange = [1050, 2750];
 const steps: Partial<Record<StableTopic, readonly number[]>> = {
   tasks: [1050, 3000],
-  experts: [930, 2440, 2830, 5020, 5380, 8280, 8510, 10610],
+  experts: [850, 2520, 4620, 6170],
   ptc: [1050, 3000, 4250],
   compression: [1050, 3550],
   model: localChange,

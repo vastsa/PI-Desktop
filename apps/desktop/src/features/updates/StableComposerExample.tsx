@@ -60,7 +60,7 @@ function DraftExpert({ profile, zh }: { profile: boolean; zh: boolean }) {
     <span className="composer-expert-chip is-removable">
       <ExpertAvatar {...expert} className="composer-expert-chip-avatar" />
       <span className="composer-expert-chip-name">{formatExpertChipName(expert.label)}</span>
-      {profile && <span className="composer-expert-chip-remove"><IconX size={11} /></span>}
+      <span className="composer-expert-chip-remove" aria-hidden>{profile && <IconX size={11} />}</span>
     </span>
     {profile && <div className="composer-expert-hover-card is-open">
       <ExpertCardContent {...expert} t={t} status="draft" pluginName="Release Guard"
@@ -72,26 +72,19 @@ function DraftExpert({ profile, zh }: { profile: boolean; zh: boolean }) {
   </div>;
 }
 
-// Only the expert story crosses surfaces. Measure the actual translated
-// controls, not a guessed offset, and keep eight pixels around the subject.
-const shots: Record<string, { selector: string; scale: number; duration: number; x?: number; y?: number }> = {
-  wide: { selector: ".composer-shell", scale: 0.71, duration: 0 },
-  approach: { selector: ".composer-left", scale: 1.28, x: 0.44, y: 0.8, duration: 910 },
-  menu: { selector: ".composer-plus-menu", scale: 1.26, y: 0.44, duration: 840 },
-  catalog: { selector: ".composer-plus-menu", scale: 1.1, duration: 700 },
-  toolbar: { selector: ".composer-left", scale: 1.24, y: 0.74, duration: 850 },
-  profile: { selector: ".composer-expert-hover-card", scale: 1.23, y: 0.41, duration: 910 },
-};
-
-// Keep the previous framing while the menu opens or a selection lands.
-const sequence = [
-  shots.wide, shots.approach, shots.approach, shots.menu, shots.menu,
-  shots.catalog, shots.catalog, shots.toolbar, shots.profile,
+// Keep the same magnification from the + menu through the profile. The
+// taller catalog needs a vertical adjustment, not another zoom in and out.
+const shots = [
+  { selector: ".composer-shell", y: 0.5, duration: 0 },
+  { selector: ".composer-plus-menu", y: 0.43, duration: 320 },
+  { selector: ".composer-plus-menu", y: 0.5, duration: 250 },
+  { selector: ".composer-left", y: 0.74, duration: 300 },
+  { selector: ".composer-expert-hover-card", y: 0.41, duration: 310 },
 ];
 
 function useExpertCamera(step: number | undefined) {
   const ref = useRef<HTMLDivElement>(null);
-  const shot = step === undefined ? undefined : sequence[step];
+  const shot = step === undefined ? undefined : shots[step];
   useLayoutEffect(() => {
     const root = ref.current;
     const stage = root?.parentElement;
@@ -105,13 +98,20 @@ function useExpertCamera(step: number | undefined) {
       const previous = box.width / root.offsetWidth;
       const width = target.width / previous;
       const height = target.height / previous;
-      // In compact windows reserve enough space below the card for its chip.
-      const maxHeight = stage.clientHeight - (shot === shots.profile ? 54 : 16);
-      const scale = Math.min(shot.scale, (stage.clientWidth - 16) / width, maxHeight / height);
-      const anchor = (size: number, extent: number, fraction = 0.5) =>
-        Math.max(extent / 2 + 8, Math.min(size - extent / 2 - 8, size * fraction));
-      const x = anchor(stage.clientWidth, width * scale, shot.x) - scale * ((target.left - box.left) / previous + width / 2);
-      const y = anchor(stage.clientHeight, height * scale, shot.y) - scale * ((target.top - box.top) / previous + height / 2);
+      const chip = root.querySelector(".composer-expert-chip")?.getBoundingClientRect();
+      // Frame the chip along with the profile, including the hover bridge.
+      const below = chip ? Math.max(0, chip.bottom - target.bottom) / previous : 0;
+      const available = stage.clientHeight - 24;
+      // Reserve the tallest menu and enough room for the localized toolbar.
+      const scale = Math.min(
+        1.08,
+        (stage.clientWidth - 24) / Math.max(width, 360),
+        available / Math.max(height + below, 252),
+      );
+      const centerY = Math.max(height * scale / 2 + 12,
+        Math.min(stage.clientHeight - (height / 2 + below) * scale - 12, stage.clientHeight * shot.y));
+      const x = stage.clientWidth / 2 - scale * ((target.left - box.left) / previous + width / 2);
+      const y = centerY - scale * ((target.top - box.top) / previous + height / 2);
       root.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
     };
     frame();
@@ -133,7 +133,7 @@ export function StableComposerExample({ topic, zh, step }: {
   const experts = topic === "experts";
   const ptc = topic === "ptc";
   const camera = useExpertCamera(experts ? step : undefined);
-  const plusOpen = tasks ? step === 1 : experts && step >= 2 && step < 6;
+  const plusOpen = tasks ? step === 1 : experts && (step === 1 || step === 2);
   const modeOpen = ptc && step === 1;
   const mode = ptc && step >= 2 ? "ptc" : "agent";
   const prompt = tasks ? (zh ? "帮我安排下个版本的发布步骤。" : "Plan the next release.")
@@ -149,8 +149,8 @@ export function StableComposerExample({ topic, zh, step }: {
         <div className="composer-left">
           <div className="composer-plus">
             <span className={`icon-btn icon-btn-square ${plusOpen ? "active" : ""}`}><IconPlus size={15} /></span>
-            {plusOpen && <div className="composer-plus-menu is-open">
-              {step >= 4 ? <Catalog zh={zh} /> : <PlusMenu tasks={tasks} />}
+            {plusOpen && <div key={step} className="composer-plus-menu is-open">
+              {experts && step === 2 ? <Catalog zh={zh} /> : <PlusMenu tasks={tasks} />}
             </div>}
           </div>
           <div className="composer-mode">
@@ -166,7 +166,7 @@ export function StableComposerExample({ topic, zh, step }: {
             </div>}
           </div>
           <span className="icon-btn mode-chip"><IconShield size={14} /><span className="text-sm">{t("chat.permissionAsk")}</span><IconChevronDown size={12} /></span>
-          {experts && step >= 6 && <DraftExpert profile={step === 8} zh={zh} />}
+          {experts && step >= 3 && <DraftExpert profile={step === 4} zh={zh} />}
         </div>
         <div className="composer-right">
           {experts && <>GPT-5.4 <IconChevronDown size={12} /></>}

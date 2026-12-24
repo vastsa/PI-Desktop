@@ -35,10 +35,30 @@
 .stable-example[data-topic="ptc"] .stable-composer { inset: auto 20px 48px; }
 .stable-example[data-topic="experts"] .stable-composer {
   inset: 0 auto auto 0;
-  width: 660px;
+  width: 520px;
   transform-origin: top left;
   transition-property: transform;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-timing-function: cubic-bezier(.28, .08, .24, 1);
+}
+/* Reveal once the camera has brought the new surface into view. */
+@keyframes stable-expert-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.stable-example[data-topic="experts"] :is(.composer-plus-menu, .composer-expert-hover-card, .composer-expert-chip) {
+  animation: stable-expert-reveal 120ms var(--motion-ease-out) 180ms both;
+}
+.stable-example[data-topic="experts"][data-step="2"] .composer-plus-menu {
+  animation-delay: 160ms;
+}
+.stable-example[data-topic="experts"] .composer-left > :is(.composer-mode, .mode-chip),
+.stable-example[data-topic="experts"] .composer-plus > .icon-btn {
+  transition: opacity 90ms var(--motion-ease-out) 100ms;
+}
+.stable-example[data-topic="experts"][data-step="2"] .composer-left > :is(.composer-mode, .mode-chip),
+.stable-example[data-topic="experts"][data-step="2"] .composer-plus > .icon-btn {
+  opacity: 0;
+  transition-delay: 0ms;
 }
 .stable-composer .composer-shell,
 .stable-composer .composer-toolbar,
@@ -46,6 +66,8 @@
 .stable-composer .composer-input-wrap { padding: 14px 16px 4px; }
 .stable-composer .composer-input { min-height: 52px; }
 .stable-example[data-topic="experts"] .composer-input { min-height: 62px; }
+.stable-example[data-topic="experts"] .composer-input { transition: opacity 120ms var(--motion-ease-out); }
+.stable-example[data-topic="experts"]:has(.composer-plus-menu, .composer-expert-hover-card) .composer-input { opacity: 0; }
 .stable-example:not([data-topic="experts"]) .stable-composer:has(.composer-plus-menu, .composer-mode-menu, .stable-ptc-tip) .composer-input { visibility: hidden; }
 .stable-composer .composer-mode,
 .stable-composer .composer-plus,
@@ -78,7 +100,7 @@
 .stable-version { margin-left: 6px; font-size: var(--text-xs); opacity: .65; }
 .stable-composer .composer-expert-chip-name { display: inline; }
 .stable-composer .composer-expert-chip-remove { width: 16px; margin-left: 1px; opacity: 1; visibility: visible; }
-.stable-composer .composer-expert-hover-card { bottom: calc(100% + 8px); transition: none; }
+.stable-composer .composer-expert-hover-card { bottom: calc(100% + 8px); left: auto; right: 0; transition: none; }
 .stable-example[data-topic="tasks"] .composer-plus-menu { bottom: calc(100% + 5px); }
 .stable-example[data-topic="tasks"] .composer-plus-item { padding: 6px 10px; }
 .stable-plan {
@@ -162,6 +184,7 @@
 }
 @media (max-height: 640px) {
   .update-card-stage:has(.stable-example) { height: 232px; }
+  .update-card-stage:has(.stable-example[data-topic="experts"]) { height: min(276px, 46vh); }
   .update-card-stage:has(.stable-example[data-topic="usage"]) { height: 256px; }
   .stable-example:not([data-topic="experts"]) { zoom: .77; }
 }
