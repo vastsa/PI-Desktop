@@ -721,6 +721,8 @@
 }
 
 .conversation-topbar .ct-project-trigger {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
   max-width: 100%;
   margin: -2px -4px;
   padding: 2px 4px;

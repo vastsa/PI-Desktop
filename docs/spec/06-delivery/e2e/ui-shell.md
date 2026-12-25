@@ -3895,7 +3895,11 @@ PowerShell-launched fixture; activation must not restore the native outline.
 
 - **Preconditions:** A built desktop and matching host-core binary; isolated
   profile and data directory with one local session; no real provider calls.
-- **Steps:** Open the work panel from the titlebar, toggle the sidebar, maximize
+- **Steps:** Select the local session, enter inline title editing and blur without
+  changes. Before and during editing, check the conversation width handles
+  against the titlebar. On Windows, query `WM_NCHITTEST` on the actual main
+  window at blank sidebar and conversation header points and control centers.
+  Open the work panel from the titlebar, toggle the sidebar, maximize
   and restore the panel, maximize and restore the native window, close the panel,
   visit Settings and return, reopen the panel, minimize/restore the window, then
   click Close with close-to-tray configured in the disposable profile. Also
@@ -3905,6 +3909,9 @@ PowerShell-launched fixture; activation must not restore the native outline.
   closing dock animations and hit-test both edges of each conversation action.
 - **Expected:** Windows/Linux minimize, maximize/restore, and close stay visible
   and hit-testable at the window edge. Native actions work with the panel open.
+  Both width handles start below the header. Windows returns `HTCAPTION` for
+  blank header points and `HTCLIENT` for the project picker, title or editor,
+  toolbar actions, panel toggle and window controls.
   The New Task and Search buttons stay clickable across their width, with at
   least 8px between the action group and the work-panel toggle in every frame.
   Preview sidebar navigation remains clickable. On macOS no duplicate renderer

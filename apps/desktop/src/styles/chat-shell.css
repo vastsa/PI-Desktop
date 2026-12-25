@@ -443,7 +443,7 @@
  * hit zones from meeting at the pane seams. */
 .chat-width-handles {
   position: absolute;
-  inset: 0 0 var(--composer-dock-height, 168px);
+  inset: var(--ds-toolbar-height) 0 var(--composer-dock-height, 168px);
   z-index: 7;
   pointer-events: none;
 }

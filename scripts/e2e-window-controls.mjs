@@ -87,6 +87,50 @@ async function click(selector, waitForPaint = true) {
   }
   if (waitForPaint) await settle();
 }
+async function checkTitlebarHits() {
+  const geometry = await evaluate(`(() => {
+    const bar = document.querySelector('.conversation-topbar').getBoundingClientRect();
+    const handles = [...document.querySelectorAll('.chat-width-handle')].map(handle =>
+      handle.getBoundingClientRect());
+    const points = [];
+    for (const selector of ['.sidebar-header', '.conversation-topbar']) {
+      const rect = document.querySelector(selector).getBoundingClientRect();
+      for (const fraction of [0.3, 0.5, 0.7]) {
+        points.push({ selector, x: rect.left + rect.width * fraction, y: rect.bottom - 4, expected: 2 });
+      }
+    }
+    for (const handle of handles) {
+      const x = handle.left + handle.width / 2;
+      if (x > bar.left + 8 && x < bar.right - 8) {
+        points.push({ selector: 'caption above width handle', x, y: bar.bottom - 4, expected: 2 });
+      }
+    }
+    for (const control of document.querySelectorAll('.ct-project-trigger, .ct-title-trigger, .ct-title-input, .ct-right button, .app-work-panel-toggle, .window-control-btn')) {
+      const rect = control.getBoundingClientRect();
+      if (rect.width && rect.height) points.push({ selector: control.className,
+        x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, expected: 1 });
+    }
+    const titleControls = [...document.querySelectorAll('.ct-title-wrap button, .ct-title-wrap input')];
+    return {
+      handles: handles.map(handle => handle.top), bottom: bar.bottom, points, scale: devicePixelRatio,
+      titleRegions: titleControls.map(control => getComputedStyle(control).getPropertyValue('app-region')),
+    };
+  })()`);
+  assert.equal(geometry.handles.length, 2);
+  assert.ok(geometry.handles.every(top => top >= geometry.bottom),
+    `Chat resize exclusions overlap the caption: ${JSON.stringify(geometry.handles)} vs ${geometry.bottom}`);
+  assert.deepEqual(geometry.titleRegions, ["no-drag", "no-drag"], "Project and title controls must stay clickable");
+  if (process.platform !== "win32") return;
+  const { stdout } = await execFileAsync("pwsh.exe", [
+    "-NoLogo", "-NoProfile", "-File",
+    fileURLToPath(new URL("./e2e/probe-titlebar-hits.ps1", import.meta.url)),
+    String(child.pid), JSON.stringify({ points: geometry.points, scale: geometry.scale }),
+  ]);
+  const hits = JSON.parse(stdout);
+  assert.equal(hits.length, geometry.points.length);
+  assert.deepEqual(hits.filter(point => point.actual !== point.expected), [], "Main window WM_NCHITTEST");
+  console.log("PASS native Windows titlebar and controls");
+}
 async function checkControls(label) {
   const result = await evaluate(`(() => {
     const buttons = [...document.querySelectorAll('.window-control-btn')];
@@ -341,6 +385,12 @@ try {
   await waitFor(() => evaluate(`document.querySelector('.app-work-panel-toggle')?.disabled === false`), "active session");
   await settle();
   await checkControls("panel closed");
+  await checkTitlebarHits();
+  await click(".ct-title-trigger");
+  await waitFor(() => evaluate(`!!document.querySelector('.ct-title-input')`), "inline title editor");
+  await checkTitlebarHits();
+  await evaluate(`document.querySelector('.ct-title-input').blur()`);
+  await waitFor(() => evaluate(`!!document.querySelector('.ct-title-trigger')`), "title editor closed");
   await checkConversationActionSpacing();
   await checkWindowsRoundedCorners("normal window corner behavior");
   await checkNativeWindowResizes(["left-min", "bottom-min"]);

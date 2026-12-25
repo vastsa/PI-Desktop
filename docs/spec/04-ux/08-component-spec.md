@@ -373,8 +373,11 @@ titles are host-owned. The editor closes if the active session changes.
   frameless drag band
 - Border: border-subtle bottom on every route-owned titlebar surface
 - The 46px frameless band uses `-webkit-app-region: drag` with `no-drag` on
-  interactive controls. macOS reserves the left 88px for traffic lights when
-  the sidebar is collapsed. Windows/Linux reserve the right 120px for native
+  interactive controls, including the project picker and the title in both
+  display and edit modes. Conversation width handles start below the band so
+  their hit targets cannot cut holes in the caption. macOS reserves the left
+  88px for traffic lights when the sidebar is collapsed. Windows/Linux reserve
+  the right 120px for native
   window controls (112px of hit targets plus an 8px visual buffer). The
   conversation titlebar follows the pane edges and keeps at least 8px
   between its action group and the viewport-fixed work-panel
