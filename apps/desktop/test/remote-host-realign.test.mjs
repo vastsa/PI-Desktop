@@ -276,6 +276,66 @@ function bootFor(dir, fixture, { capabilities, router } = {}) {
   });
 }
 
+test("reconnect reports an occupied supervisor socket without trying to install", async () => {
+  const { dir, cleanup } = await tmpDir();
+  const fixture = sshFixture();
+  fixture.tunnels().execWithInput = async () => ({ code: 0, stdout: "PI_HOST_IN_USE\n", stderr: "" });
+  const boot = bootFor(dir, fixture);
+  try {
+    await boot.registry.upsert(sshRecord());
+    await assert.rejects(boot.reconnectHost("ssh-box"), {
+      errorCode: "HOST_BOOTSTRAP_FAILED", data: { step: "host-in-use" },
+    });
+    assert.equal(fixture.state.bootstraps, 0);
+    assert.equal((await boot.list())[0].status, "action-required");
+  } finally {
+    await boot.closeAll();
+    await cleanup();
+  }
+});
+
+for (const [step, key] of [
+  ["host-in-use", "remote:hostInUse"],
+  ["database-too-new", "remote:databaseTooNew"],
+  ["database-check-failed", "remote:databaseCheckFailed"],
+  ["download-failed", "remote:upgradeRequired"],
+]) {
+  test(`reconnect maps ${step} to ${key} and keeps the original credentials usable`, async () => {
+    const { remoteHostErrorKey } = await import("../src/lib/remote-host-errors.ts");
+    const { dir, cleanup } = await tmpDir();
+    const fixture = sshFixture();
+    const transport = fixture.bootstrap();
+    const succeed = transport.execWithInput;
+    transport.execWithInput = async () => {
+      const stdout = `PI_HOST_FAILED ${JSON.stringify({ code: "HOST_BOOTSTRAP_FAILED", step })}\n`;
+      const result = { code: 1, stdout, stderr: "private diagnostic" };
+      if (step === "database-check-failed") return result;
+      throw Object.assign(new Error("ssh exited"), result);
+    };
+    const boot = bootFor(dir, fixture);
+    try {
+      await boot.registry.upsert(sshRecord());
+      await assert.rejects(boot.reconnectHost("ssh-box"), error => {
+        // register.ts wraps error.data as IPC details.
+        const wire = { code: error.errorCode, details: error.data };
+        assert.equal(remoteHostErrorKey(wire), key);
+        if (step !== "download-failed") assert.deepEqual(wire.details, { step });
+        return true;
+      });
+      const [stored] = await boot.registry.list();
+      assert.equal(stored.deviceToken, "paired-token");
+      assert.equal(stored.metadata.piHostRealignment.succeeded, false);
+      if (step !== "download-failed") assert.equal((await boot.list())[0].status, "action-required");
+      transport.execWithInput = succeed;
+      await boot.reconnectHost("ssh-box");
+      assert.equal((await boot.list())[0].status, "connected");
+    } finally {
+      await boot.closeAll();
+      await cleanup();
+    }
+  });
+}
+
 test("a host left behind by an upgrade is realigned on connect and re-paired in place", async () => {
   const { dir, cleanup } = await tmpDir();
   const fixture = sshFixture();
@@ -444,7 +504,9 @@ test("reconnect upgrades an idle legacy installation without starting it before 
     try { db.exec(`PRAGMA user_version=${version}`); } finally { db.close(); }
   };
   setVersion(9999);
-  await assert.rejects(boot.reconnectHost("ssh-box"));
+  await assert.rejects(boot.reconnectHost("ssh-box"), {
+    errorCode: "HOST_BOOTSTRAP_FAILED", data: { step: "database-too-new" },
+  });
   assert.match(outputs.at(-1), /database-too-new/);
   assert.equal(await readFile(entry, "utf8"), legacy);
   await assert.rejects(readFile(join(base, ".bootstrap/pi-host.pid")), { code: "ENOENT" });

@@ -24,6 +24,7 @@
  * action that explicitly asks for a reconnect bypasses the throttle.
  */
 import type { RemoteHostBootstrapRequest, RemoteHostSshMetadata } from "@pi-desktop/shared";
+import { actionableBootstrapStep, bootstrapRecoveryError } from "./host-bootstrap-recovery.js";
 import { sshMetadataOf } from "./remote-host-metadata.js";
 import type { RemoteHostRecord } from "./remote-host-registry.js";
 import type { SshBootstrapOutcome } from "./ssh-bootstrap.js";
@@ -71,8 +72,8 @@ export type RemoteHostRealignResult = {
 export type RemoteHostRealigner = {
   /** Pure decision; `force` is the user asking for an explicit reconnect. */
   decide(record: RemoteHostRecord, options?: { force?: boolean }): RealignDecision;
-  /** `null` means nothing was attempted or the attempt failed; callers then
-   * surface the original readiness failure unchanged. */
+  /** Throws a sanitized bootstrap error when a specific remedy is known.
+   * Otherwise `null` preserves the original readiness failure. */
   realign(
     record: RemoteHostRecord,
     options?: { force?: boolean; signal?: AbortSignal },
@@ -211,6 +212,12 @@ export function createRemoteHostRealigner(
           hostKey: record.hostKey,
           error: String(error),
         });
+        // A specific recovery step supersedes the original version mismatch.
+        // Keep cleanup and cooldown persistence above, and raw SSH output local.
+        if (!outcome && !signal?.aborted) {
+          const step = actionableBootstrapStep(error);
+          if (step) throw bootstrapRecoveryError(step);
+        }
         return null;
       }
     },

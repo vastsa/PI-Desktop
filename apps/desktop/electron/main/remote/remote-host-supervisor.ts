@@ -1,3 +1,4 @@
+import { bootstrapRecoveryError } from "./host-bootstrap-recovery.js";
 import { shellQuote, type PiHostReadyLine } from "./pi-host-bootstrap-script.js";
 import { REMOTE_DEPLOY_LOCK_SCRIPT } from "./remote-deploy-lock.js";
 import type { SshTransport } from "./ssh-transport.js";
@@ -108,7 +109,7 @@ PI_IDLE
     case "$decision" in
       identity) echo PI_HOST_IDENTITY_CHANGED; exit 0 ;;
       realign) echo PI_HOST_IDLE_REALIGN; exit 0 ;;
-      busy) die host-in-use ;;
+      busy) echo PI_HOST_IN_USE; exit 0 ;;
       start) ;;
       *) die invalid-host-metadata ;;
     esac
@@ -178,6 +179,7 @@ export async function ensureRemoteHostReady(
     maxOutputBytes: 16 * 1024,
   });
   if (result.code !== 0) throw failure("Remote Host startup check failed");
+  if (result.stdout.trim() === "PI_HOST_IN_USE") throw bootstrapRecoveryError("host-in-use");
   if (result.stdout.trim() === "PI_HOST_IDENTITY_CHANGED") {
     throw failure("Remote Host identity changed", "HOST_AUTH_FAILED");
   }
