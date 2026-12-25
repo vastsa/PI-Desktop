@@ -187,12 +187,16 @@ export async function completeOneShot(
   }
   if (result.stopReason === "error") {
     const classified = withProviderFetchFailure(
-      classifyAgentError(result.errorMessage || "Completion failed."),
+      classifyAgentError(
+        result.errorMessage || result.errorDetails || (result as { cause?: unknown }).cause !== undefined
+          ? result
+          : "Completion failed.",
+      ),
       providerFailure,
     );
     throw completeError(
       classified.code,
-      classified.message,
+      classified.message.trim() ? classified.message : "Completion failed.",
       classified.details,
       classified.retriable,
     );
