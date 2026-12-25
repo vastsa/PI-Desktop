@@ -3698,6 +3698,14 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M5
 - **Status**: Draft (run only in a capable environment when this surface changes)
 
+## E2E-102e-many: Anthropic image replay across turns
+
+- **Steps**: Use an `anthropic-messages` recording endpoint. Send 20 images
+  including a 3001 px screenshot and a 3000 px image. Add one tool-result
+  image and continue the session.
+- **Expected**: Both screenshots are present at 20. At 21 only the 3001 px
+  screenshot becomes an in-place size notice. History retains the original.
+
 ## E2E-102f: Oversized image references do not block session startup
 
 - **Preconditions**: A project contains an image larger than the 10 MB inline
