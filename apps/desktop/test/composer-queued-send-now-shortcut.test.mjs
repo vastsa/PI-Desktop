@@ -1,110 +1,118 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { IPC } from "@pi-desktop/shared";
 import { slotSsr } from "./helpers/slot-ssr.mjs";
-import {
-  readComposerModule,
-  readComposerSource,
-} from "./helpers/source-contracts.mjs";
 
-async function loadQueuedPrompts(t) {
-  const server = await createServer({
-    root: fileURLToPath(new URL("..", import.meta.url)),
-    configFile: false,
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: "custom",
-    optimizeDeps: { noDiscovery: true, include: [] },
-  });
-  t.after(() => server.close());
-  return server.ssrLoadModule("/src/lib/queued-prompts.ts");
-}
+const sessionId = "session-a";
+const row = { id: "waiting", sessionId, content: "ordinary", createdAt: "2026-01-01T00:00:00Z" };
+const image = { kind: "image", path: "/scratch/photo.png", name: "photo.png" };
 
-function queuedFixture(overrides) {
-  return {
-    id: "prompt-1",
-    sessionId: "session-a",
-    content: "follow up",
-    draft: { text: "", fileReferences: [] },
-    createdAt: 1,
-    ...overrides,
-  };
-}
-
-test("next sendable queued prompt skips saving and already promoted rows", async (t) => {
-  const { nextSendableQueuedPrompt } = await loadQueuedPrompts(t);
-
-  assert.equal(nextSendableQueuedPrompt([]), undefined);
-
-  const waiting = queuedFixture({ id: "prompt-waiting" });
-  assert.equal(
-    nextSendableQueuedPrompt([
-      queuedFixture({ id: "pending:1" }),
-      queuedFixture({ id: "prompt-promoted", priority: 0 }),
-      waiting,
-    ]),
-    waiting,
-  );
-
-  assert.equal(
-    nextSendableQueuedPrompt([
-      queuedFixture({ id: "pending:1" }),
-      queuedFixture({ id: "prompt-promoted", priority: 0 }),
-    ]),
-    undefined,
-  );
-});
-
-test("the composer submit path promotes a waiting row only for an empty steer", async (t) => {
+test("the steer shortcut acts only on the draft; only Send now promotes a waiting row", async (t) => {
   const ssr = await slotSsr(t);
   const { useComposerSubmit } = await ssr.load("/src/features/chat/composer/hooks/useComposerSubmit.ts");
+  const { useAppStore } = await ssr.load("/src/stores/app-store.ts");
+  const previousWindow = globalThis.window;
+  t.after(() => { globalThis.window = previousWindow; });
   const calls = [];
-  const waiting = queuedFixture({ id: "prompt-waiting" });
-  const queuedPrompts = [
-    queuedFixture({ id: "pending:1" }),
-    queuedFixture({ id: "prompt-promoted", priority: 0 }),
-    waiting,
-  ];
-  const makeSubmit = (overrides = {}) => useComposerSubmit({
-    value: "", draftKey: "session-a", activeSessionId: "session-a",
+  let reject = false;
+  let entries = [row];
+  globalThis.window = { piDesktop: { invoke: async (channel, request) => {
+    if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
+    calls.push([channel, request]);
+    if (reject) return { ok: false, error: { code: "CONFLICT", message: "not accepted" } };
+    if (channel === IPC.invoke.agentQueuePush) return { ok: true, data: { ...row, ...request, id: "new" } };
+    if (channel === IPC.invoke.agentQueuePrioritize) return { ok: true, data: {} };
+    if (channel === IPC.invoke.agentSteer) return { ok: true, data: { accepted: true, turnId: "turn" } };
+    throw new Error(`Unexpected IPC: ${channel}`);
+  } } };
+  const session = { id: sessionId, source: "desktop", title: "Task" };
+  useAppStore.setState({ activeSessionId: sessionId, sessions: [session], showToast() {} });
+  const state = useAppStore.getState();
+  state.applyQueueChanged({ sessionId, entries });
+  const restored = [];
+  const accepted = [];
+  const submit = (value, fileReferences = [], options = {}) => useComposerSubmit({
+    value, draftKey: sessionId, activeSessionId: sessionId,
     modelReady: true, sendBlocked: false, steeringAllowed: true,
-    invalidateComposerTransforms() {}, pasting: false, activeFileReferences: [],
-    t: (key) => key, showToast() {}, queuedPrompts,
-    sendPrompt: async (...args) => { calls.push(["prompt", ...args]); return true; },
-    steerPrompt: async (...args) => { calls.push(["steer", ...args]); return true; },
-    sendQueuedNow: async (id) => calls.push(["queued", id]),
+    invalidateComposerTransforms() {}, pasting: false, activeFileReferences: fileReferences,
+    t: (key) => key, showToast() {},
+    sendPrompt: state.sendPrompt, steerPrompt: state.steerPrompt,
     draft: {
       ref: { current: null }, draftRevision: () => 1,
-      draftSnapshot: (text) => ({ text, fileReferences: [] }),
-      clearDraftForKey: (...args) => calls.push(["clear", ...args]),
-      restoreDraftForKey: (...args) => calls.push(["restore", ...args]),
+      draftSnapshot: (text) => ({ text, fileReferences }),
+      clearDraftForKey() {}, restoreDraftForKey: (_, snapshot) => restored.push(snapshot),
     },
-    ...overrides,
+    recordHistory: snapshot => accepted.push(snapshot),
+    ...options,
+  }).submit(true);
+
+  await t.test("empty, whitespace and blocked drafts never touch the queue", async () => {
+    await submit("");
+    await submit("   ");
+    await submit("blocked", [], { sendBlocked: true });
+    await submit("blocked", [], { steeringAllowed: false, expertConfirmationPending: true });
+    assert.deepEqual(calls.splice(0), []);
+    await state.sendQueuedNow(row.id);
+    assert.deepEqual(calls.splice(0), [[IPC.invoke.agentQueuePrioritize, { turnId: row.id }]]);
+    state.applyQueueChanged({ sessionId, entries });
   });
-
-  await makeSubmit().submit(true);
-  assert.deepEqual(calls, [["queued", waiting.id]]);
-
-  calls.length = 0;
-  await makeSubmit().submit();
-  assert.deepEqual(calls, []);
-
-  calls.length = 0;
-  await makeSubmit({ sendBlocked: true }).submit(true);
-  assert.deepEqual(calls, []);
-
-  calls.length = 0;
-  await makeSubmit({ value: "draft text" }).submit(true);
-  assert.equal(calls[0]?.[0], "clear");
-  assert.equal(calls[1]?.[0], "steer");
-  assert.equal(calls.some((call) => call[0] === "queued"), false);
-});
-
-test("the composer hands the session queue and Send now to the submit hook", async () => {
-  const composer = await readComposerSource();
-  const submitOptions =
-    composer.match(/useComposerSubmit\(\{[\s\S]*?\n {2}\}\);/)?.[0] ?? "";
-  assert.ok(submitOptions.length > 0, "useComposerSubmit options not found");
-  assert.match(submitOptions, /\n {4}sendQueuedNow,\n/);
-  assert.match(submitOptions, /\n {4}queuedPrompts,\n/);
+  await t.test("idle with a queue pushes only the new draft at priority, preserving attachments", async () => {
+    await submit("correction", [image]);
+    const sent = calls.splice(0);
+    assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
+    assert.equal(sent[0][1].immediateSend, true);
+    assert.equal(sent[0][1].sessionId, sessionId);
+    assert.deepEqual(sent[0][1].attachments, [image]);
+    assert.deepEqual(accepted.pop(), { text: "correction", fileReferences: [image] });
+  });
+  await t.test("a valid foreground turn takes precedence over the existing queue and pending steering", async () => {
+    useAppStore.setState({ runningSessions: { [sessionId]: true }, agentStatuses: {
+      [sessionId]: { currentTurnId: "turn", activity: { phase: "steering-pending", since: 1 } },
+    } });
+    await submit("again");
+    const sent = calls.splice(0);
+    assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentSteer]);
+    assert.equal(sent[0][1].expectedTurnId, "turn");
+    assert.equal(sent[0][1].content, "again");
+    reject = true;
+    await submit("declined", [image]);
+    reject = false;
+    assert.deepEqual(calls.splice(0).map(([channel]) => channel), [IPC.invoke.agentSteer]);
+    assert.deepEqual(restored.pop(), { text: "declined", fileReferences: [image] });
+    await state.sendPrompt("ordinary follow-up");
+    const ordinary = calls.splice(0);
+    assert.deepEqual(ordinary.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
+    assert.ok(!Object.hasOwn(ordinary[0][1], "immediateSend"));
+    useAppStore.setState({ runningSessions: {}, agentStatuses: {} });
+  });
+  entries = [];
+  state.applyQueueChanged({ sessionId, entries });
+  await t.test("a pending report after agent_end has no current turn, queue, or live task metadata", async () => {
+    useAppStore.setState({ runningSessions: { [sessionId]: true }, agentStatuses: {}, isRunning: true });
+    restored.length = accepted.length = 0;
+    reject = true;
+    await submit("retry", [image]);
+    reject = false;
+    const sent = calls.splice(0);
+    assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
+    assert.equal(sent[0][1].immediateSend, true);
+    assert.deepEqual(restored, [{ text: "retry", fileReferences: [image] }]);
+    assert.deepEqual(accepted, []);
+    assert.equal(useAppStore.getState().queuedPrompts[sessionId], undefined);
+    await submit("retry", [image]);
+    assert.equal(calls.splice(0)[0]?.[1].immediateSend, true);
+    useAppStore.setState({ runningSessions: {}, isRunning: false });
+  });
+  await t.test("no promotion through pending plans or non-desktop and restricted sessions", async () => {
+    state.applyQueueChanged({ sessionId, entries: [row] });
+    useAppStore.setState({ pendingPlans: { [sessionId]: { status: "pending" } } });
+    await submit("blocked");
+    useAppStore.setState({ pendingPlans: {} });
+    for (const restriction of [{ source: "remote" }, { source: "pi-native" },
+      { capabilities: { canPrompt: false } }, { capabilities: { canAttach: false } }, { capabilities: { canSteer: false } }]) {
+      useAppStore.setState({ sessions: [{ ...session, ...restriction }] });
+      await submit("blocked", [image]);
+    }
+    assert.deepEqual(calls, []);
+  });
 });

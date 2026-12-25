@@ -210,7 +210,14 @@ function TranscriptBody({
     !pendingPermission &&
     !askPending &&
     !approvalPending;
-  const showRunActivity = showStatus && hasSpecializedActivity;
+  // Only the accepted id owns the hint, never a newer optimistic row. Keep
+  // the lane fallback for legacy events or a transcript still catching up.
+  const pending = showStatus && specializedActivity?.phase === "steering-pending" ? specializedActivity : undefined;
+  const pendingAtTail = pending?.messageId && tailEntry?.kind === "message" &&
+    tailEntry.message.role === "user" && tailEntry.message.id === pending.messageId;
+  const pendingInHistory = pending?.messageId && !pendingAtTail && historyEntries.some((entry) =>
+    entry.kind === "message" && entry.message.role === "user" && entry.message.id === pending.messageId);
+  const showRunActivity = showStatus && hasSpecializedActivity && !pendingAtTail && !pendingInHistory;
   const showWorking =
     showStatus &&
     planningState !== "planning" &&
@@ -322,13 +329,14 @@ function TranscriptBody({
             // view, which is exactly the jitter this avoids.
             <div className="transcript-hydration-spacer" aria-hidden />
           ) : null}
-          <TranscriptHistory entries={historyEntries} isRunning={isRunning} liveDelegations={liveDelegations} liveTurnId={liveTurnId} activeEntries={activeEntries} />
+          <TranscriptHistory entries={historyEntries} isRunning={isRunning} liveDelegations={liveDelegations}
+            liveTurnId={liveTurnId} activeEntries={activeEntries} pendingSteering={pendingInHistory ? pending : undefined} />
           {tailEntry ? (
             <TranscriptTail
               entry={tailEntry}
               isRunning={isRunning}
               isActive={transcriptRunning && tailEntry.kind === "assistant-turn" && (activeEntries?.has(tailEntry.id) ?? !liveTurnId)}
-              runtimeActivity={specializedActivity}
+              runtimeActivity={specializedActivity?.phase !== "steering-pending" || pendingAtTail ? specializedActivity : undefined}
             />
           ) : null}
           {hasMoreAfter && !automaticContinuation ? (

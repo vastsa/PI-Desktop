@@ -335,8 +335,9 @@ existing runtime. They do not run launch configuration, `runtimeFor`, or
 `session.beginTurn`. Steering cannot change the active model, permission mode,
 workspace, or approved execution. Slash text is literal input on this channel.
 
-After acceptance, `steering-pending` reports the oldest queued input's `since`
-and optional `toolName` until the runtime consumes it. Compaction keeps its own
+After acceptance, `steering-pending` reports the latest pending input's `since`,
+optional `messageId` (the transcript anchor) and optional `toolName` until
+consumption. Older senders may omit the anchor. Compaction keeps its own
 activity. This is neither a cancellation nor a provider receipt. The response
 may include `messageId` when Main had to replace the optimistic id. Retract
 only the provisional object on replacement or refusal. A matching authoritative
@@ -639,6 +640,7 @@ headless Agent Host module admits, orders, and drains the durable entries
 
 ```ts
 type AgentQueuePushRequest = {
+  immediateSend?: boolean; // Desktop draft: admit and prioritize under one Host admission lock
   sessionId: string;
   content: string;
   attachments?: AgentPromptAttachment[];

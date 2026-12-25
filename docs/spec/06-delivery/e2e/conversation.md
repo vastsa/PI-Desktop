@@ -1425,8 +1425,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   row. Repeat with a captured file-reference draft. 12) Withhold a local Host
   queue-save request until its existing RPC deadline expires, then retry.
   13) With an empty composer and two waiting rows, press the steering shortcut
-  (`⌥/Alt+Enter`): verify the first row is promoted, press it again to promote
-  the second, then repeat with only a saving row present. 14) Repeat with a
+  (`⌥/Alt+Enter`) twice: verify neither row moves. Repeat with only a saving
+  row present. 14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
   both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
   transcript append confirmation, and restart the Host. Reopen A and verify the
@@ -1463,9 +1463,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   exactly its captured draft; neither row reappears after refresh. A local Host
   admission timeout clears the pending row, reports the error, and restores
   the rejected composer draft; retry can queue normally. With an empty composer
-  the steering shortcut promotes the first waiting row exactly as its Send now
-  action does, skipping rows that are saving or already promoted; with a draft
-  present it steers the draft and leaves the queue untouched. A Send now row
+  the steering shortcut never promotes anything. With a draft present it
+  prioritizes only that draft and leaves existing rows in order. A Send now row
   stays visible in both queues until its transcript append is confirmed. After
   a restart with an unconfirmed append, the row restores as "Check before
   resending" and keeps the queue paused across attach; a matching transcript
@@ -4668,6 +4667,15 @@ and promoted input, the durable echo and the next outbound request separately.
 - **Expected**: Enter queues an ordinary follow-up. Alt+Enter creates a user
   row in the current turn with no queue row or new public `agent_start`.
   Started tools finish, then the next request contains the corrections/images.
+  In a controlled clock, alternate Alt+Enter, row Send now and Alt+Enter at
+  0, 1,500 and 3,400 ms. Check one waiting hint on the latest message in both
+  transcript modes. With tools settled, no new model request precedes 5,400 ms;
+  the next request includes all three distinct inputs in order. An intervening
+  ordinary send stays queued through automatic report delivery and does not
+  extend the window. Repeat during background-only waiting: a priority draft
+  opens a foreground turn while the ordinary row waits. Stop before dispatch
+  and check no delayed request escapes. Fail a queued task and verify that the
+  next row still runs after definitive settlement.
   The ordinary FIFO starts only after durable turn finalization. IME and
   newline actions never submit; idle Alt+Enter sends normally. A stale/closed
   target keeps the draft in its own session and never fails the active turn.

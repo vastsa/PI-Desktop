@@ -278,6 +278,7 @@ export type AppState = {
     content: string,
     draft?: ComposerDraftSnapshot,
     sessionId?: string,
+    immediateSend?: boolean,
   ) => Promise<boolean>;
   removeQueuedPrompt: (promptId: string) => void;
   /** Move one waiting row past its neighbour; promoted rows stay locked. */

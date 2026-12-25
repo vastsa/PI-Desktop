@@ -1051,11 +1051,11 @@ of their own targets.
   Check before resending.
   Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
-  message has already started and direct the user to Stop. With the composer
-  empty, the steering shortcut in §3.5 promotes the first waiting row the same
-  way, so Send now never requires the pointer.
-- Without Send now, the next FIFO row starts automatically after the active
-  turn completes, fails, or is aborted. A terminal event can arrive before
+  message has already started and direct the user to Stop. Only an explicit
+  Send now action on a row promotes that existing entry.
+- Without Send now, the next FIFO row waits for the full request, including
+  pending background reports and their automatic continuations. A definitive
+  failure does not pause subsequent rows. A terminal event can arrive before
   persistence releases the session; finalization must wake the queue again
   after releasing ownership. No additional send or session switch is required.
 - Abort remains immediate and never clears the queue. Queued prompts survive
@@ -1067,14 +1067,15 @@ of their own targets.
 - `Alt+Enter` submits the visible draft to the current turn immediately. On
   macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
   precedence over an open autocomplete menu. An idle composer sends normally.
-- With an empty composer the same shortcut sends the first waiting follow-up
-  now, exactly as that row's Send now action does, so a prompt queued during the
-  turn is not stranded above the composer. Rows still awaiting Host admission
-  and already promoted rows are skipped. A visible draft always takes
-  precedence over the queue, and a blocked composer promotes nothing. Like the
-  row action, this does not depend on the session's steering capability: where
-  steering is unavailable the Host keeps the promoted row queued, so the
-  shortcut sends the next queued follow-up as soon as the turn ends.
+- With an empty composer the shortcut does nothing, regardless of the queue.
+  A non-empty draft takes priority over ordinary waiting rows. If only
+  background results are pending, admit and promote the draft as Send now;
+  a new foreground turn may start without canceling that background work.
+  When no work or queue is pending, send normally without a delay.
+- Immediate drafts and promoted rows share a two-second trailing quiet window
+  in their target turn. Echo each input independently. Show only one waiting
+  hint for the newest accepted input. Ordinary sends neither join nor extend
+  the window.
 - `Shift+Enter` and `Alt+Shift+Enter` insert a newline. An Enter confirming an
   IME candidate (`isComposing` or key code 229) never sends or steers.
 - Steering appears as a user message in the current transcript, clears the

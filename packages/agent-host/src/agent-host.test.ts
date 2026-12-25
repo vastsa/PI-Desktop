@@ -1047,6 +1047,56 @@ describe("AgentHost turns", () => {
     expect(JSON.parse(JSON.stringify(params))[TRUSTED_BACKGROUND_CONTINUATION]).toBeUndefined();
   });
 
+  it.each(["draft", "row"])("starts an immediate %s while ordinary FIFO waits for background results", async (source) => {
+    const { host, runtime } = build();
+    (runtime as RuntimePort).isWaitingForResults = () => true;
+    const input = (text: string) => ({ sessionId: "s1", input: { text }, context: { requestId: text } });
+    await host.enqueueTurn(owner, input("later"));
+    if (source === "draft") {
+      await host.enqueueTurn(owner, input("now"), "send-now");
+    } else {
+      const row = await host.enqueueTurn(owner, input("now"));
+      await host.prioritizeTurn(owner, row.turn.id);
+    }
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(1));
+    expect(runtime.prompts[0]).toMatchObject({ content: "now", immediateSend: true });
+    host.ingest(envelope("s1", "rt_1", { type: "agent_start" }));
+    await host.enqueueTurn(owner, input("also now"), "send-now");
+    await vi.waitFor(() => expect(runtime.steers).toHaveLength(1));
+    expect(runtime.steers[0]).toMatchObject({ content: "also now", turnId: "rt_1" });
+    expect(host.queueEntries("s1").map(row => row.content)).toContain("later");
+  });
+
+  it("keeps the admitted draft visible once when promotion storage fails", async () => {
+    const queueStore = Object.assign(new MemoryQueueStore(), {
+      async prioritize() { throw new Error("store unavailable"); },
+    });
+    const changes: string[] = [];
+    const { host, runtime } = build({ queueStore, onQueueChange: id => changes.push(id) });
+    (runtime as RuntimePort).isWaitingForResults = () => true;
+    const result = await host.enqueueTurn(owner, {
+      sessionId: "s1", input: { text: "saved" }, context: { requestId: "saved" },
+    }, "send-now");
+    expect(result.accepted).toBe(true);
+    expect(changes).toContain("s1");
+    expect(host.queueEntries("s1").map(row => [row.content, row.priority])).toEqual([["saved", undefined]]);
+    expect(runtime.prompts).toHaveLength(0);
+  });
+
+  it("continues FIFO after a failed start without marking ordinary prompts immediate", async () => {
+    const { host, runtime } = build();
+    let waiting = true;
+    (runtime as RuntimePort).isWaitingForResults = () => waiting;
+    for (const text of ["fails", "next"]) {
+      await host.enqueueTurn(owner, { sessionId: "s1", input: { text }, context: { requestId: text } });
+    }
+    runtime.failNext = true;
+    waiting = false;
+    host.kick("s1");
+    await vi.waitFor(() => expect(runtime.prompts.map(row => row.content)).toEqual(["next"]));
+    expect(runtime.prompts[0]?.immediateSend).toBeUndefined();
+  });
+
   it("only trusted delivery passes waiting FIFO and keeps its permission policy", async () => {
     const { host, runtime } = build({ permissionMode: "ask" });
     let pending = true;

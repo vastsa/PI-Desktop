@@ -150,6 +150,8 @@ export type QueuedTurnSummary = {
 };
 
 export type AgentQueuePushRequest = {
+  /** Admit this draft with the same priority as a manually promoted row. */
+  immediateSend?: boolean;
   sessionId: string;
   content: string;
   startGoal?: boolean;

@@ -688,32 +688,29 @@ export class AgentHost {
     this.hub.ack(subscriptionId, sequence);
   }
 
-  async startTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
-    this.requireRole(principal, "turn/start");
-    await this.start();
-    const requestedMessageId = params.input.userMessageId;
-    const reservation = requestedMessageId && USER_MESSAGE_ID_PATTERN.test(requestedMessageId)
-      ? this.claimTranscriptMessageId(params.sessionId, requestedMessageId, "admission")
-      : undefined;
-    try {
-      return await this.withAdmission(params.sessionId, () =>
-        this.startTurnAdmitted(principal, params, false, undefined, reservation));
-    } finally {
-      if (reservation) this.releaseAdmissionReservation(params.sessionId, reservation.messageId);
-    }
+  startTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
+    return this.admitTurn(principal, params, false);
   }
 
-  /** Append to the shared Host queue even when no turn is currently running. */
-  async enqueueTurn(principal: Principal, params: StartTurnParams, onAccepted?: () => Promise<void>): Promise<StartTurnResult> {
+  /** Append even when idle. Promotion and admission share the same session lock. */
+  enqueueTurn(principal: Principal, params: StartTurnParams, action?: "send-now" | (() => Promise<void>)): Promise<StartTurnResult> {
+    return this.admitTurn(principal, params, true, action);
+  }
+
+  private async admitTurn(principal: Principal, params: StartTurnParams, forceQueue: boolean, action?: "send-now" | (() => Promise<void>)): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
+    if (action === "send-now") this.requireRole(principal, "turn/prioritize");
     await this.start();
+    if (action === "send-now") await this.requirePromotedDeliveriesReconciled(this.state(params.sessionId));
     const requestedMessageId = params.input.userMessageId;
     const reservation = requestedMessageId && USER_MESSAGE_ID_PATTERN.test(requestedMessageId)
       ? this.claimTranscriptMessageId(params.sessionId, requestedMessageId, "admission")
       : undefined;
     try {
       const result = await this.withAdmission(params.sessionId, () =>
-        this.startTurnAdmitted(principal, params, true, onAccepted, reservation));
+        this.startTurnAdmitted(principal, params, forceQueue, action, reservation));
+      if (!forceQueue) return result;
+      if (action === "send-now") await this.retryPromotedDelivery(this.state(params.sessionId));
       await this.drain(params.sessionId);
       return {
         ...result,
@@ -729,7 +726,7 @@ export class AgentHost {
     principal: Principal,
     params: StartTurnParams,
     forceQueue = false,
-    onQueued?: () => Promise<void>,
+    onQueued?: "send-now" | (() => Promise<void>),
     messageIdReservation?: TranscriptMessageReservation,
   ): Promise<StartTurnResult> {
     const summary = await this.requireSession(params.sessionId);
@@ -822,10 +819,14 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      if (onQueued === "send-now" && await this.queue.promoteTurn(state.id, turn, principal, "new-draft")) {
+        this.renumberQueue(state);
+        // admitTurn awaits the drain outside this lock; don't launch a competing pass.
+        if (!this.hasUncertainPromotedDelivery(state.id)) this.queue.resume(state.id);
+      }
       this.emit(state, "turn.queued", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
       this.notifyQueue(state.id);
-      // Only a newly durable entry triggers acceptance side effects, never a retry.
-      await onQueued?.();
+      if (typeof onQueued === "function") await onQueued();
     } else {
       let userMessageId = messageIdReservation?.messageId;
       if (userMessageId && (
@@ -1018,18 +1019,10 @@ export class AgentHost {
     const state = this.stateForTurn(turnId);
     await this.requirePromotedDeliveriesReconciled(state);
     await this.withAdmission(state.id, async () => {
-      const turn = state.turns.get(turnId)!;
-      if (turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
-        throw racpError("CONFLICT", "only a queued turn can be prioritized");
-      }
-      if (!(await this.queue.promote(state.id, turn.id))) {
-        throw racpError("CONFLICT", "the turn is already prioritized");
-      }
-      turn.priorityPrincipal = { subject: principal.subject, pairedDevice: principal.pairedDevice };
-      this.afterQueueMove(state, turn.id);
+      await this.queue.promoteTurn(state.id, state.turns.get(turnId), principal, "existing");
+      this.afterQueueMove(state, turnId);
     });
-    // Runtime delivery stays outside admission so slow steering cannot block
-    // cancellation or admission of other inputs.
+    // Keep runtime delivery outside the admission lock.
     await this.retryPromotedDelivery(state);
     return this.toRacpTurn(state, this.ensureTurn(state, turnId));
   }
@@ -1422,6 +1415,7 @@ export class AgentHost {
           const started = await this.runtime.prompt({
             sessionId,
             content: record.content,
+            ...(record.priority !== undefined && !record.startGoal && !record.sessionMessageId ? { immediateSend: true } : {}),
             startGoal: record.startGoal === true,
             ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
             ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),

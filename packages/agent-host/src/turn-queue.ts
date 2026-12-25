@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { racpError } from "./errors.js";
-import type { QueueReorderDirection, QueueStore, QueuedTurnRecord } from "./ports.js";
+import type { Principal, QueueReorderDirection, QueueStore, QueuedTurnRecord } from "./ports.js";
+import type { TurnRecord } from "./turn-state.js";
 
 /** A retry compares the original admission input, not a mutable Host preview. */
 export function hashInput(input: { text: string } & Pick<QueuedTurnRecord, "attachments" | "startGoal" | "sessionMessageId">): string {
@@ -209,6 +210,26 @@ export class TurnQueue {
     record.steerAttempted ??= false;
     record.priority = nextPriority(queue);
     this.bySession.set(sessionId, orderQueue(queue));
+    return true;
+  }
+
+  async promoteTurn(
+    sessionId: string, turn: TurnRecord | undefined, principal: Principal, source: "existing" | "new-draft",
+  ): Promise<boolean> {
+    if (!turn || turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
+      throw racpError("CONFLICT", "only a queued turn can be prioritized");
+    }
+    let promoted: boolean;
+    try {
+      promoted = await this.promote(sessionId, turn.id);
+    } catch (error) {
+      if (source === "existing") throw error;
+      // The push is already durable. Rejecting it would restore a duplicate draft.
+      console.warn("Draft saved but immediate promotion failed", turn.id);
+      return false;
+    }
+    if (!promoted) throw racpError("CONFLICT", "the turn is already prioritized");
+    turn.priorityPrincipal = { subject: principal.subject, pairedDevice: principal.pairedDevice };
     return true;
   }
 

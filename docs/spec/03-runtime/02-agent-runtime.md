@@ -100,9 +100,15 @@ continue admitting work independently.
 
 `steer` validates the current turn identity before changing any state, then
 queues user input through pi-agent-core's native steering queue in `all` mode.
-The current provider request and any started tool batch finish first; all
-accepted input is included at the next model-request boundary within the same
-durable turn. A live provider request is not rewritten or aborted. Main owns
+Accept, echo, start persistence and invalidate pending calls immediately.
+The next model request waits for both safe tool settlement and 2,000 ms of
+silence since the last accepted immediate input in this session and turn.
+The two waits overlap. A promoted prompt opening its own turn starts the same
+window before the first model request. Further accepted corrections reset it;
+ordinary FIFO entries do not. Keep IDs and attachments independent and include
+the batch in acceptance order. Later arrivals after consumption use the next
+window. Stop, terminal failure and disposal must not dispatch a stale batch.
+A live provider request is not rewritten or aborted. Main owns
 attachment validation and transcript persistence as for ordinary prompts.
 
 Skip unstarted calls in the previous decision, including calls awaiting Host

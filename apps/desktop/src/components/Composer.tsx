@@ -573,8 +573,6 @@ export function Composer({
     t,
     sendPrompt: revisionPlan ? (content, draft) => sendPlanRevision(revisionPlan, content, draft) : sendPrompt,
     steerPrompt,
-    sendQueuedNow,
-    queuedPrompts,
     showToast,
     onActivateTaskChip: taskChip.activateTaskChip,
     recordHistory: inputHistory.record,
@@ -730,7 +728,7 @@ export function Composer({
             inputBlocked={inputBlocked}
             pasting={pasting}
             enterToSend={enterToSend}
-            runActive={runActive}
+            runActive={runActive || queuedPrompts.length > 0}
             composerAc={completions.ac}
             suggestion={suggestion}
             onCopy={copySelection}
