@@ -280,7 +280,7 @@
  */
 .settings-page-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
   margin: 0 0 28px;
 }
@@ -301,7 +301,7 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .settings-page-subtitle {
@@ -313,6 +313,7 @@
 
 .settings-section-title {
   display: flex;
+  min-height: 38px;
   align-items: center;
   gap: 10px;
   margin: 0;

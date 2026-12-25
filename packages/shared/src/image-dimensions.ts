@@ -158,14 +158,15 @@ export function probeBase64ImageDimensions(data: string): ImageDimensions | unde
  */
 export function imageExceedsInlineDimensions(
   dimensions: ImageDimensions | undefined,
+  maxEdge = MAX_INLINE_IMAGE_EDGE_PX,
 ): dimensions is ImageDimensions {
   return (
     dimensions !== undefined &&
-    Math.max(dimensions.width, dimensions.height) > MAX_INLINE_IMAGE_EDGE_PX
+    Math.max(dimensions.width, dimensions.height) > maxEdge
   );
 }
 
 /** Text that takes an omitted image's place so the model knows it existed. */
-export function omittedImageNotice(dimensions: ImageDimensions): string {
-  return `[Image omitted: ${dimensions.width}x${dimensions.height} px exceeds the ${MAX_INLINE_IMAGE_EDGE_PX} px longest-edge limit for model input.]`;
+export function omittedImageNotice(dimensions: ImageDimensions, maxEdge = MAX_INLINE_IMAGE_EDGE_PX): string {
+  return `[Image omitted: ${dimensions.width}x${dimensions.height} px exceeds the ${maxEdge} px longest-edge limit for model input.]`;
 }
