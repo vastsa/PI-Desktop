@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The sidebar now marks a conversation that is waiting for your answer with a
+  blue dot instead of the orange working dot. The mark stays until the question
+  is answered or cancelled (#2813).
+
 - Drag a model's context size in the Composer to limit its window without
   changing its configured maximum. New sessions remember the limit, and
   running turns pick it up at the next model request. Double-click to reset

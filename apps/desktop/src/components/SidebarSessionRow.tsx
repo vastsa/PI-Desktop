@@ -73,6 +73,7 @@ const statusLabels = {
   selected: "nav.sessionSelected",
   completed: "nav.sessionCompleted",
   failed: "nav.sessionFailed",
+  asking: "nav.sessionAsking",
   permission: "sessionCollaboration.statusPermission",
 } as const;
 

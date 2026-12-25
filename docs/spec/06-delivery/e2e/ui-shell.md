@@ -1974,6 +1974,25 @@ and one automatic display even if the beta preview was opened.
   `sidebar-pinned-rendering.test.mjs` and headless-Electron layout coverage in
   `sidebar-project-label.test.mjs`.
 
+## E2E-SIDEBAR-waiting-for-answer
+
+- **Preconditions**: Two conversations in the sidebar; the model in one of them
+  can call the question tool.
+- **Steps**: 1) Let conversation A ask two questions in separate requests while
+  conversation B works. 2) Open B and look at A's row. 3) Hover A's mark.
+  4) Return to A and answer the first question, then the second. 5) Repeat with
+  a permission request pending in A at the same time.
+- **Expected**: A shows a still blue dot and B the orange working dot. A's mark
+  is titled "Waiting for your answer" and stays while B is open, while A is
+  open, and while A owns a running subagent. It remains after the first answer
+  and returns to the working dot after the second. A pending permission shows
+  the permission mark instead.
+- **Specs linked**: `04-ux/07-ui-design-system.md` §4.5.
+- **Acceptance**: Quality (sidebar status).
+- **Milestone**: M5.
+- **Status**: Documented; precedence in `sidebar-session-status.test.mjs`, and
+  the real sidebar row in `sidebar-collaboration-user-path.test.mjs`.
+
 ## US-UI-59 Session-rooted background tools
 - Start a visible turn in project A, switch to project B while it runs, and
   inspect both sidebar status indicators.

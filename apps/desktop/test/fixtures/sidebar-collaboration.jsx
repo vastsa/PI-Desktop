@@ -130,6 +130,12 @@ async function flat() {
   </div></div>));
   await settle();
   checkOrdinary(parentRow()); checkOrdinary(row("waiting", projectList()));
+  const mark = () => $(".thread-item-status", parentRow());
+  set({ runningSessions: { parent: true }, pendingAsks: { parent: [{ requestId: "ask" }] } });
+  check(mark().matches(".asking") && mark().title === "Waiting for your answer", "A background question must replace the working dot");
+  set({ pendingAsks: {} });
+  check(mark().matches(".running"), "Answering the question must restore the working dot");
+  set({ runningSessions: {} });
   for (const plugin of [{ enabled: true }, { ...scoped, enabled: false }, { ...scoped, scope: { mode: "projects", projects: ["/elsewhere"] } }]) {
     set({ plugins: [plugin] }); await settle();
     check(reads === 0 && !creator("parent") && row("waiting", projectList()), "Absent, disabled or out-of-scope opt-in read or grouped rows");

@@ -251,6 +251,7 @@ export function Sidebar({
   const hasActiveMessages = useAppStore((state) => state.messages.length > 0);
   const sessionOutcomes = useAppStore((s) => s.sessionOutcomes);
   const pendingPermissions = useAppStore((s) => s.pendingPermissions);
+  const pendingAsks = useAppStore((s) => s.pendingAsks);
   const setPage = useAppStore((s) => s.setPage);
   const page = useAppStore((s) => s.page);
   const settings = useAppStore((s) => s.settings);
@@ -2159,6 +2160,7 @@ export function Sidebar({
           running: running || Boolean(hasRunningWorker),
           selected: active,
           outcome: attention === "failed" ? "failed" : sessionOutcomes[id],
+          hasPendingAsk: Boolean(pendingAsks[id]?.length),
           hasPendingPermission: Boolean(pendingPermissions[id]?.length) || attention === "permission",
         })}
       />
