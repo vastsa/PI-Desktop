@@ -148,6 +148,15 @@ Bundled Skills are active by default and can be disabled globally in Settings
 catalogs; a stale direct load is rejected. This switch does not change agent
 tool availability.
 
+The bundled `pi-desktop/issue` assistant is available without a plugin workspace.
+Its instructions require an explicit feedback request. It drafts a bug report,
+suggestion or existing-thread reply in the author's language, without posting.
+A pasted excerpt suffices when a link cannot be read. Authors can skip questions
+or end early with unknowns marked. New reports default to the repository's
+GitHub form fields, with missing required answers flagged outside the copy.
+A single Markdown draft is optional. Follow-ups contain only the reply.
+The skill grants no GitHub or local data access.
+
 ## 9. Ideographic comma opens the slash menu (D405)
 
 A Chinese IME produces `、` (U+3001) where the ASCII `/` is meant, so reaching

@@ -3236,14 +3236,30 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   remains available after imagegen is disabled.
 - **Steps**:
   1. Open Settings > Agent > Skills and inspect the Built-in skills group.
-     Confirm `pi-desktop/imagegen` and `pi-desktop/plugin-development` are
-     listed and enabled by default.
+     Confirm `pi-desktop/imagegen`, `pi-desktop/issue` and
+     `pi-desktop/plugin-development` are listed and enabled by default.
+     Select `issue` from `/` and submit a short feedback request. Check that
+     the prompt requests `pi-desktop/issue` and the tool loads the bundled
+     instructions. Disable it, restart, open a new session and inspect both
+     catalogs and a stale direct load. Re-enable it and repeat after restart.
+     Evaluate the loaded instructions separately using the
+     [dialogue rubric](../../../../evals/skills/pi-desktop-issue/README.md):
+     - `聊天很卡` → clarify the affected action in Chinese. After `只是打开长会话，先整理`,
+       draft the observation without guessing a cause or repeating the question.
+     - `I need favorites` → clarify the goal. After `Actually just quick access`,
+       consider existing global pins before proposing a new feature.
+     - With GitHub unavailable, paste an existing thread and a synthetic private
+       value. Expect only the redacted follow-up, no publication or login request.
   2. Turn off `pi-desktop/imagegen` and open a new session in the ordinary
      workspace. Inspect its skill catalog and Composer's `/` menu.
   3. Invoke the local `Skill` tool with the stale imagegen id.
   4. Turn imagegen back on and open another session. Restart the app and
      inspect the setting and a new session catalog again.
-- **Expected**: The disabled imagegen skill is absent from the prompt catalog
+- **Expected**: With `pi-desktop/issue` off, the toggle stays off after restart,
+  neither the prompt catalog nor `/` offers the assistant, and a stale direct
+  load reports it disabled. Turning it back on restores the toggle, both entries
+  and a successful load in a fresh session after restart.
+  The disabled imagegen skill is absent from the prompt catalog
   and the `skill:pi-desktop/imagegen` slash entry. A stale direct `Skill` load
   reports that the built-in skill is disabled. Re-enabling restores both
   entries on a new session, and the setting survives restart. The
