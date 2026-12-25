@@ -294,6 +294,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / C / Quality — Gemini 3+ unsigned tool-call thought signature fallback | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | B / C / Quality — Gemini Pro unsupported minimal thinking level | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
 | B / C / Quality — Deterministic client request errors fail without retry | E2E-PROVIDER-non-retriable-client-request-errors |
+| B / C / Quality — Gemini tool schema required-only `$ref` loops | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
 | B / C / Quality — Anthropic thinking synthetic completion user delivery | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
@@ -385,6 +386,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Gemini 3+ thought signature fallback) | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | M6+ (Gemini Pro unsupported minimal thinking level) | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
 | M6+ (Non-retriable client request errors) | E2E-PROVIDER-non-retriable-client-request-errors |
+| M6+ (Gemini tool schema required-only `$ref` loops) | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
 | M6+ (Anthropic thinking synthetic completion) | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |
