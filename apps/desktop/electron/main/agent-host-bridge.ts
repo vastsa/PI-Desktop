@@ -329,19 +329,29 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         },
         context: { requestId: `desktop-queue-${Date.now().toString(36)}` },
       };
+      const sendNow = request.immediateSend === true && !request.sessionMessageId;
       const result = await forIpc(() => request.startGoal
-        ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, async () => {
-          try {
-            await onGoalAccepted?.();
-          } catch (error) {
-            // Acceptance is already durable. Keep the queued Goal available;
-            // dispatch rechecks replacement before starting its new run.
-            options.log("warn", "accepted Goal replacement could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
-          }
-        })
-        : request.immediateSend === true && !request.sessionMessageId
+        ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, {
+            ...(sendNow ? { sendNow: true } : {}),
+            onQueued: async () => {
+              try {
+                await onGoalAccepted?.();
+              } catch (error) {
+                // Acceptance is already durable. Keep the queued Goal available;
+                // dispatch rechecks replacement before starting its new run.
+                options.log("warn", "accepted Goal replacement could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
+              }
+            },
+          })
+        : sendNow
           ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, "send-now")
           : agentHost.startTurn(DESKTOP_PRINCIPAL, params));
+      if (result.promotion === "degraded") {
+        options.log("warn", "draft queued but immediate promotion degraded", {
+          sessionId: request.sessionId,
+          turnId: result.turn.id,
+        });
+      }
       const entry = agentHost.queueEntries(request.sessionId).find((candidate) => candidate.turn.id === result.turn.id);
       return entry ? toQueueSummary(entry) : {
         id: result.turn.id,

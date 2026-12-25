@@ -187,3 +187,20 @@ test("only a promoted draft opens a prompt with the internal quiet-window marker
     assert.equal(prompts[0].request.permissionMode, undefined);
   }
 });
+
+test("a Goal send-now push keeps its priority and still runs Goal acceptance", async () => {
+  const { bridge, prompts, setBusy } = fixture({ sessionPermissionMode: "ask" });
+  setBusy(true);
+  let accepted = 0;
+  const entry = await bridge.queue.push({
+    sessionId: "s1",
+    content: "goal now",
+    startGoal: true,
+    immediateSend: true,
+  }, async () => {
+    accepted += 1;
+  });
+  assert.equal(entry.priority, 1);
+  assert.equal(accepted, 1);
+  assert.equal(prompts.length, 0, "a busy session keeps the promoted Goal queued");
+});

@@ -1067,20 +1067,57 @@ describe("AgentHost turns", () => {
     expect(host.queueEntries("s1").map(row => row.content)).toContain("later");
   });
 
-  it("keeps the admitted draft visible once when promotion storage fails", async () => {
-    const queueStore = Object.assign(new MemoryQueueStore(), {
-      async prioritize() { throw new Error("store unavailable"); },
-    });
-    const changes: string[] = [];
-    const { host, runtime } = build({ queueStore, onQueueChange: id => changes.push(id) });
+  it("does not pass immediate-send semantics for a non-paired boundary promotion", async () => {
+    const { host, runtime } = build();
     (runtime as RuntimePort).isWaitingForResults = () => true;
+    const input = (text: string) => ({ sessionId: "s1", input: { text }, context: { requestId: text } });
+    await host.enqueueTurn(owner, input("later"));
+    const row = await host.enqueueTurn(owner, input("now"));
+    await host.prioritizeTurn(controller, row.turn.id);
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(1));
+    expect(runtime.prompts[0]).toMatchObject({ content: "now" });
+    expect(runtime.prompts[0]?.immediateSend).toBeUndefined();
+  });
+
+  it("promotes a Goal send-now draft and still runs its acceptance callback", async () => {
+    const { host, runtime } = build();
+    (runtime as RuntimePort).isWaitingForResults = () => true;
+    await host.enqueueTurn(owner, { sessionId: "s1", input: { text: "later" }, context: { requestId: "later" } });
+    const acceptedGoal = vi.fn(async () => {});
     const result = await host.enqueueTurn(owner, {
-      sessionId: "s1", input: { text: "saved" }, context: { requestId: "saved" },
-    }, "send-now");
+      sessionId: "s1", input: { text: "goal now", startGoal: true }, context: { requestId: "goal" },
+    }, { sendNow: true, onQueued: acceptedGoal });
     expect(result.accepted).toBe(true);
-    expect(changes).toContain("s1");
-    expect(host.queueEntries("s1").map(row => [row.content, row.priority])).toEqual([["saved", undefined]]);
-    expect(runtime.prompts).toHaveLength(0);
+    expect(acceptedGoal).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(1));
+    expect(runtime.prompts.map(prompt => prompt.content)).toEqual(["goal now"]);
+    expect(runtime.prompts[0]).toMatchObject({ content: "goal now", startGoal: true });
+    expect(runtime.prompts[0]?.immediateSend).toBeUndefined();
+    expect(host.queueEntries("s1").map(row => [row.content, row.priority])).toEqual([["later", undefined]]);
+  });
+
+  it("reports a degraded promotion when its storage write fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const queueStore = Object.assign(new MemoryQueueStore(), {
+        async prioritize() { throw new Error("store unavailable"); },
+      });
+      const changes: string[] = [];
+      const { host, runtime } = build({ queueStore, onQueueChange: id => changes.push(id) });
+      (runtime as RuntimePort).isWaitingForResults = () => true;
+      const result = await host.enqueueTurn(owner, {
+        sessionId: "s1", input: { text: "saved" }, context: { requestId: "saved" },
+      }, "send-now");
+      expect(result).toMatchObject({ accepted: true, promotion: "degraded" });
+      expect(changes).toContain("s1");
+      expect(host.queueEntries("s1").map(row => [row.content, row.priority])).toEqual([["saved", undefined]]);
+      expect(runtime.prompts).toHaveLength(0);
+      expect(warn).toHaveBeenCalledWith("Draft saved but immediate promotion failed", {
+        sessionId: "s1", turnId: expect.any(String), reason: "store unavailable",
+      });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("continues FIFO after a failed start without marking ordinary prompts immediate", async () => {

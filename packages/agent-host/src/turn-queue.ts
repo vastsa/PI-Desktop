@@ -215,7 +215,7 @@ export class TurnQueue {
 
   async promoteTurn(
     sessionId: string, turn: TurnRecord | undefined, principal: Principal, source: "existing" | "new-draft",
-  ): Promise<boolean> {
+  ): Promise<"promoted" | "degraded"> {
     if (!turn || turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
       throw racpError("CONFLICT", "only a queued turn can be prioritized");
     }
@@ -223,14 +223,20 @@ export class TurnQueue {
     try {
       promoted = await this.promote(sessionId, turn.id);
     } catch (error) {
+      // Only the external queue store can fail here. The push is already
+      // durable, so rejecting it would restore a duplicate draft: retain the
+      // row as an ordinary queue entry and report the degraded promotion.
       if (source === "existing") throw error;
-      // The push is already durable. Rejecting it would restore a duplicate draft.
-      console.warn("Draft saved but immediate promotion failed", turn.id);
-      return false;
+      console.warn("Draft saved but immediate promotion failed", {
+        sessionId,
+        turnId: turn.id,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return "degraded";
     }
     if (!promoted) throw racpError("CONFLICT", "the turn is already prioritized");
     turn.priorityPrincipal = { subject: principal.subject, pairedDevice: principal.pairedDevice };
-    return true;
+    return "promoted";
   }
 
   /** Remember whether this promoted row was handed to steering delivery. */
