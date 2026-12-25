@@ -26,6 +26,15 @@ distinguish finite delivery from a healthy resident process.
 
 ## E2E-SESSION-ARTIFACTS-host
 
+Run `pnpm test:e2e:background-continuation` against a local fixture provider.
+Persist a user prompt, end the physical turn, then release the background
+process. In the automatic turn write and read back a report in `PI_OUTPUT_DIR`.
+Verify the chat link resolves to the original file and the list, target and
+preview agree. Insert a newer user round before a batched TaskReport from
+the continuation. Both reports must belong to the original prompt, not the
+newest round. Restart the Host, confirm access, then truncate the original
+round and require both link resolution and version lookup to fail.
+
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
 and built Shared package. Use only the isolated profile and synthetic files.
 Create eight sessions in one project. Write a generator via the native tool,
@@ -45,7 +54,8 @@ while present, and reports `notFound` after removal. Drive a real background
 Bash that writes intermediate output, ends its turn, then delete an unrelated
 later round: the live output must survive, and after release the final file
 must be recorded and locatable. Block object publication so a capture cannot
-be recorded: the raw output must remain after reconciliation, and capture must
+be recorded: require `artifactError.code = ARTIFACT_UNAVAILABLE` alongside
+exit code zero. The raw output must remain after reconciliation, and capture must
 succeed again after the storage fault is removed. Separately hide the origin turn of a live
 background task: retain its output until settlement or cancellation, then reclaim it and leave
 the list empty.

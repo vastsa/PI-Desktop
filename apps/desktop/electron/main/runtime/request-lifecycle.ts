@@ -10,6 +10,12 @@ type Wait = {
   settling?: Promise<unknown>;
 };
 
+function continuationSource(origin?: TrustedBackgroundContinuation) {
+  if (origin?.kind !== "subagent") return origin?.sourceTurnId;
+  const source = origin.deliveries[0]?.originTurnId;
+  return origin.deliveries.every(item => item.originTurnId === source) ? source : undefined;
+}
+
 export function createRequestLifecycle(deps: {
   busy: (sessionId: string) => boolean;
   released: (sessionId: string, turnId: string) => void;
@@ -21,6 +27,13 @@ export function createRequestLifecycle(deps: {
   const roots = new Map<string, Map<string, string>>();
   const late = new Map<string, Set<string>>();
   const cancelled = new Map<string, Set<string>>();
+
+  function continuationRoot(sessionId: string, origin?: TrustedBackgroundContinuation) {
+    const source = continuationSource(origin);
+    if (!source) return undefined;
+    const retained = origin?.kind === "subagent" ? undefined : origin?.requestId;
+    return roots.get(sessionId)?.get(source) ?? retained ?? source;
+  }
 
   function forget(sessionId: string) {
     clearTimeout(waiting.get(sessionId)?.timer);
@@ -63,6 +76,7 @@ export function createRequestLifecycle(deps: {
   }
 
   return {
+    continuationRoot,
     retrySettlement(sessionId: string, turnId: string, retry: () => Promise<unknown>) {
       const wait = waiting.get(sessionId);
       if (wait?.turnId === turnId) wait.retry = retry;
@@ -74,20 +88,23 @@ export function createRequestLifecycle(deps: {
       cancelled.set(sessionId, suppressed);
     },
     assertAdmission(sessionId: string, origin?: TrustedBackgroundContinuation) {
-      const source = origin?.kind === "subagent" ? origin.deliveries[0]?.originTurnId : origin?.sourceTurnId;
-      if (source && cancelled.get(sessionId)?.has(source)) {
+      const suppressed = cancelled.get(sessionId);
+      const blocked = origin?.kind === "subagent"
+        ? origin.deliveries.some(item => item.originTurnId && suppressed?.has(item.originTurnId))
+        : origin?.sourceTurnId && suppressed?.has(origin.sourceTurnId);
+      if (blocked) {
         throw Object.assign(new Error("Background delivery cancelled"), { errorCode: "PERMISSION_DENIED" });
       }
       if (waiting.get(sessionId)?.retry) {
         throw Object.assign(new Error("Source settlement pending"), { errorCode: "AGENT_BUSY" });
       }
     },
-    bind(sessionId: string, turnId: string, origin?: TrustedBackgroundContinuation) {
+    bind(sessionId: string, turnId: string, origin?: TrustedBackgroundContinuation, requestId = continuationRoot(sessionId, origin)) {
       const previous = waiting.get(sessionId);
       latestTurn.set(sessionId, turnId);
       const owners = roots.get(sessionId) ?? new Map<string, string>();
-      const source = origin?.kind === "subagent" ? origin.deliveries[0]?.originTurnId : origin?.sourceTurnId;
-      const root = source ? owners.get(source) ?? source : turnId;
+      const source = continuationSource(origin);
+      const root = requestId ?? turnId;
       if (origin && (!source || !owners.has(source))) {
         const suppressed = late.get(sessionId) ?? new Set<string>();
         suppressed.add(root);

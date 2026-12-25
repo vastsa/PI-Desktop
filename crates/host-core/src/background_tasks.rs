@@ -58,6 +58,7 @@ pub enum BackgroundTaskState {
 #[derive(Debug)]
 pub(crate) struct TaskShared {
     pub(crate) state: BackgroundTaskState,
+    pub(crate) artifact_failed: bool,
     pub(crate) exit_code: Option<i32>,
     pub(crate) stdout: VecDeque<String>,
     pub(crate) stderr: VecDeque<String>,
@@ -331,18 +332,7 @@ pub(crate) async fn spawn_background_task_with_continuation(
         runner,
         on_changed,
     );
-    if let Some(turn_id) = launch.source_turn {
-        if continuations::can_auto_register(&st, session_id, turn_id) {
-            st.background_tasks.continuations.insert(
-                task.id.clone(),
-                continuations::Continuation {
-                    source_turn_id: turn_id.to_owned(),
-                    state: continuations::ContinuationState::Pending,
-                    on_abnormal_exit_only: true,
-                },
-            );
-        }
-    }
+    continuations::register(&mut st, &task, launch.source_turn);
     // A start is a state change too. Without this bump the renderer would only
     // learn about the task once it finished, so the running-tasks bar would stay
     // empty for exactly as long as the process was alive.
@@ -388,6 +378,7 @@ fn register_task(
         started_at,
         shared: Arc::new(Mutex::new(TaskShared {
             state: BackgroundTaskState::Running,
+            artifact_failed: false,
             exit_code: None,
             stdout: VecDeque::new(),
             stderr: VecDeque::new(),
@@ -573,7 +564,13 @@ async fn supervise(
             BackgroundTaskState::Stopped => Outcome::Stopped,
             _ => Outcome::Failed,
         };
-        capture.finish(Some(task.id.clone()), outcome).await;
+        if capture
+            .finish(Some(task.id.clone()), outcome)
+            .await
+            .is_err()
+        {
+            task.shared.lock().await.artifact_failed = true;
+        }
     }
     {
         let mut shared = task.shared.lock().await;
