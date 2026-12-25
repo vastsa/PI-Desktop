@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/computer-use",
-  "version": "0.25.2-beta.5",
+  "version": "0.25.2-beta.6",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
