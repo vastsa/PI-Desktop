@@ -4397,6 +4397,18 @@ there is no separate top-bar model selector.
   group heading uses its non-secret account label when present, so duplicate
   vendor accounts remain distinguishable without appending the label to a
   model row.
+- Adjustable model rows expose the host context budget as a trailing scrub:
+  a persistent icon and divider prefix stay fixed while the value cell swaps
+  between the total context and, on hover, focus, or active adjustment, the
+  percentage with the effective window. At rest an uncapped model reads
+  `100%|1.05M`; a capped model reads `900K/1.05M` with the original ceiling
+  struck through. Hover/focus reads `100%|1.05M` or `75%|750K`. K labels stay
+  whole and M labels keep two decimals. The value cell holds the widest case
+  and its digits never reflow the model row. Horizontal drag moves 2.2 px per
+  1% and paints an active row highlight; pointer commits coalesce per
+  animation frame and flush on release, cancel, pointer-capture loss, or
+  window blur. Wheel steps 1%, Shift+arrows step 5%, Home/End jump to the
+  floor/100%, and double-click resets to 100%.
 
 ### 12.5 Accessibility
 

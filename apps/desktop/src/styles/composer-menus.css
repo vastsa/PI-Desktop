@@ -887,23 +887,107 @@
   margin-right: 26px;
   padding: 3px 5px;
   border-radius: var(--radius-xs);
-  cursor: ew-resize;
+  cursor: grab;
   touch-action: none;
   user-select: none;
   white-space: nowrap;
 }
 
-.model-context-scrub:is([data-capped], :hover, :focus-visible) {
+.model-context-scrub:is([data-capped], :hover, :focus-visible, [data-adjusting]) {
   color: var(--ds-text-primary);
   background: var(--ds-tile-deep);
 }
 
-.model-context-scrub:hover::before {
-  position: absolute;
-  right: 100%;
-  content: "↔";
-  background: var(--ds-bg-elevated-opaque);
+.model-context-scrub[data-dragging] {
+  cursor: grabbing;
+  background: var(--ds-bg-active);
 }
+
+.composer-model-row:has(.model-context-scrub[data-dragging]) {
+  background: var(--ds-bg-active);
+  border-radius: var(--radius-2xs);
+}
+
+/*
+  Two mutually exclusive faces share one grid cell: at rest the icon plus the
+  ceiling (or current/struck-ceiling once capped), and on hover, focus, or
+  while adjusting the percent and current window. An invisible widest-case
+  ghost holds the column, so digit changes and the hover swap never reflow
+  the model name or row meta.
+*/
+.model-context-scrub-value,
+.model-context-hud-value {
+  display: inline-grid;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.model-context-scrub-value {
+  align-items: center;
+  justify-items: end;
+}
+
+.model-context-hud-value {
+  align-items: baseline;
+  justify-items: start;
+}
+
+.model-context-scrub-value > *,
+.model-context-hud-value > * {
+  grid-area: 1 / 1;
+}
+
+.model-context-scrub-frame {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.model-context-scrub-rest,
+.model-context-scrub-hover,
+.model-context-hud-live,
+.model-context-hud-ghost {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.model-context-scrub-hover { visibility: hidden; }
+
+.model-context-scrub:is(:hover, :focus-visible, [data-adjusting]) .model-context-scrub-rest:not(.model-context-scrub-ghost) {
+  visibility: hidden;
+}
+
+.model-context-scrub:is(:hover, :focus-visible, [data-adjusting]) .model-context-scrub-hover:not(.model-context-scrub-ghost) {
+  visibility: visible;
+}
+
+.model-context-scrub-ghost,
+.model-context-hud-ghost {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.model-context-value-percent {
+  min-width: 4ch;
+  text-align: right;
+}
+
+.model-context-value-window {
+  display: inline-block;
+  text-align: right;
+}
+
+.model-context-value-sep,
+.model-context-total-slash,
+.model-context-total-ceiling {
+  color: var(--ds-text-faint);
+}
+
+.model-context-total-icon { flex: none; }
+
+.model-context-total-ceiling { text-decoration: line-through; }
 
 .model-context-track {
   position: absolute;
