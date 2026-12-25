@@ -1906,7 +1906,9 @@ by current eligibility.
 
   Project-bound rows in Recent keep their project label ahead of an
   ellipsizing session title, so long titles cannot consume the label's width.
-  The label retains its full name on hover. This sizing applies only to
+  In both Recent and Pinned, session actions replace the project name on
+  hover, focus, or while the menu is open without shifting the title. On
+  no-hover devices the actions take precedence. Recent sizing applies only to
   unpinned project rows in Recent; pinned rows, path-less sessions, and rows
   inside project groups keep their existing layout and session semantics.
 

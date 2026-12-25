@@ -511,6 +511,25 @@
   white-space: nowrap;
 }
 
+/* Keep the label's width and accessible name while actions are visible. */
+.thread-item[data-project-label] .thread-item-project {
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.thread-item[data-project-label]:is(:hover, :focus-within, :has(.thread-item-meta.is-menu-open)) .thread-item-project {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .thread-item[data-project-label] .thread-item-project {
+    opacity: 0;
+  }
+}
+
+.sidebar[data-window-blur="true"] .thread-item[data-project-label]:hover:not(:has(.thread-item-meta.is-menu-open)) .thread-item-project {
+  opacity: 1;
+}
+
 /* Recent rows share one line between task and project identity. Let a long
    task title take only the space left after the project label. */
 .thread-item.recent-project-session .thread-item-project {
