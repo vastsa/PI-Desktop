@@ -7,6 +7,7 @@ mod apply;
 mod parse;
 #[cfg(test)]
 mod provenance_tests;
+mod scan;
 mod store;
 mod tag;
 
@@ -15,8 +16,7 @@ pub use apply::{apply_edit, canonical_key, encode_success, record_post_write, To
 pub use parse::{mv_dest, parse_ops};
 pub use store::{sweep, HashlineStore};
 pub use tag::{
-    looks_binary_bytes, normalize_file, section_header, split_lines, strip_write_markup,
-    tag_of_lf_text, NormalizedFile,
+    normalize_file, section_header, split_lines, strip_write_markup, tag_of_lf_text, NormalizedFile,
 };
 
 use serde_json::{json, Map, Value};
@@ -28,89 +28,84 @@ pub struct HashlineContext<'a> {
     pub store: &'a HashlineStore,
 }
 
-pub struct ReadWindow {
+#[derive(Default)]
+pub(super) struct ReadWindow {
     pub content: String,
-    #[allow(dead_code)]
     pub tag: String,
+    pub file_bytes: u64,
+    pub total: usize,
     pub line_count: usize,
     pub clipped_lines: usize,
     pub budget_capped: bool,
     pub has_more: bool,
-    pub seen_lines: BTreeSet<u32>,
 }
 
-pub fn format_read_window(
-    display_path: &str,
-    file: &NormalizedFile,
-    tag: &str,
+pub(super) fn read_window(
+    ctx: Option<&HashlineContext<'_>>,
+    path: &Path,
+    display: &str,
     offset: usize,
     limit: usize,
-    max_line_chars: usize,
-    max_bytes: usize,
-) -> ReadWindow {
-    let lines = split_lines(&file.text);
-    let total = lines.len();
-    let mut kept: Vec<String> = Vec::new();
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<Option<ReadWindow>> {
+    use super::{BUDGET_SEARCH, MAX_LINE_CHARS};
+    let mut window = ReadWindow::default();
     let mut seen = BTreeSet::new();
-    let mut clipped_lines = 0usize;
-    let mut bytes = 0usize;
-    let mut budget_capped = false;
-    let header = section_header(display_path, tag);
-    bytes += header.len() + 1;
-
-    let start = offset.min(total);
-    let mut idx = start;
-    while idx < total && kept.len() < limit {
-        let line_no = idx + 1;
-        let (text, clipped) = clip_chars(&lines[idx], max_line_chars);
-        let rendered = format!("{line_no}:{text}");
-        let size = rendered.len() + usize::from(!kept.is_empty());
-        if bytes + size > max_bytes {
-            budget_capped = true;
-            break;
+    let mut line = String::new();
+    let mut chars = 0;
+    let mut clipped = false;
+    // The final tag has fixed width and is only available after EOF.
+    let header_bytes = section_header(display, "0000").len() + 1;
+    let scan = scan::file(path, cancelled, |number, part, end| {
+        if number <= offset || window.line_count >= limit || window.budget_capped {
+            return;
         }
-        bytes += size;
+        if !clipped {
+            let room = MAX_LINE_CHARS - chars;
+            if let Some((at, _)) = part.char_indices().nth(room) {
+                line.push_str(&part[..at]);
+                clipped = true;
+            } else {
+                line.push_str(part);
+                chars += part.chars().count();
+            }
+        }
+        if !end {
+            return;
+        }
+        let separator = if window.line_count == 0 { "" } else { "\n" };
+        let rendered = format!("{separator}{number}:{line}");
+        if header_bytes + window.content.len() + rendered.len() > BUDGET_SEARCH.max_bytes {
+            window.budget_capped = true;
+            return;
+        }
         if clipped {
-            clipped_lines += 1;
-        } else {
-            seen.insert(line_no as u32);
+            window.clipped_lines += 1;
+        } else if let Ok(n) = u32::try_from(number) {
+            seen.insert(n);
         }
-        kept.push(rendered);
-        idx += 1;
-    }
-    let has_more = budget_capped || idx < total;
-    let mut content = header;
-    content.push('\n');
-    content.push_str(&kept.join("\n"));
-    ReadWindow {
-        content,
-        tag: tag.to_string(),
-        line_count: kept.len(),
-        clipped_lines,
-        budget_capped,
-        has_more,
-        seen_lines: seen,
-    }
-}
-
-fn clip_chars(text: &str, max_chars: usize) -> (String, bool) {
-    match text.char_indices().nth(max_chars) {
-        Some((idx, _)) => (text[..idx].to_string(), true),
-        None => (text.to_string(), false),
-    }
-}
-
-pub fn record_read(
-    ctx: Option<&HashlineContext<'_>>,
-    canonical_path: &str,
-    file: &NormalizedFile,
-    tag: &str,
-    seen_lines: BTreeSet<u32>,
-) {
+        window.content.push_str(&rendered);
+        window.line_count += 1;
+        line.clear();
+        chars = 0;
+        clipped = false;
+    })?;
+    let Some(scan) = scan else { return Ok(None) };
+    window.content = format!("{}\n{}", section_header(display, &scan.tag), window.content);
+    window.has_more = window.line_count < scan.total.saturating_sub(offset);
+    window.total = scan.total;
+    window.file_bytes = scan.bytes;
+    window.tag = scan.tag;
     if let Some(ctx) = ctx {
-        ctx.store
-            .record(ctx.session_id, canonical_path, file, tag, Some(seen_lines));
+        ctx.store.record_snapshot(
+            ctx.session_id,
+            &canonical_key(path),
+            scan.snapshot.as_deref(),
+            &window.tag,
+            Some(seen),
+        );
     }
+    Ok(Some(window))
 }
 
 pub fn record_write(
@@ -128,32 +123,40 @@ pub fn record_write(
     );
 }
 
-pub fn record_grep_file(
+pub(super) fn record_grep_file(
     ctx: Option<&HashlineContext<'_>>,
-    canonical_path: &Path,
-    display_path: &str,
-    matched_lines: Option<&[u64]>,
-) -> Option<(String, String)> {
-    let bytes = std::fs::read(canonical_path).ok()?;
-    if looks_binary_bytes(&bytes) {
-        return None;
-    }
-    let file = normalize_file(&bytes);
-    let tag = tag_of_lf_text(&file.text);
+    path: &Path,
+    mut hits: std::collections::BTreeMap<usize, &str>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    // Both search backends may clip a hit. Only grant provenance if the
+    // displayed text matches the entire normalized line of this version.
+    let scan = scan::file(path, cancelled, |number, part, end| {
+        if let Some(rest) = hits.get_mut(&number) {
+            if let Some(suffix) = rest.strip_prefix(part) {
+                *rest = suffix;
+                if end && suffix.is_empty() {
+                    if let Ok(n) = u32::try_from(number) {
+                        seen.insert(n);
+                    }
+                }
+            } else {
+                hits.remove(&number);
+            }
+        }
+    })
+    .ok()??;
     if let Some(ctx) = ctx {
-        let seen = match matched_lines {
-            Some(lines) => Some(lines.iter().map(|n| *n as u32).collect()),
-            None => Some(BTreeSet::new()),
-        };
-        ctx.store.record(
+        ctx.store.record_snapshot(
             ctx.session_id,
-            &canonical_key(canonical_path),
-            &file,
-            &tag,
-            seen,
+            &canonical_key(path),
+            scan.snapshot.as_deref(),
+            &scan.tag,
+            Some(seen),
         );
     }
-    Some((display_path.to_string(), tag))
+    Some(scan.tag)
 }
 
 pub fn attach_tags(mut out: Value, tags: Map<String, Value>) -> Value {
