@@ -380,6 +380,8 @@ export type AppState = {
   }) => SessionSummary[];
   getSortedProjects: () => ProjectWorkspace[];
   refreshProviders: () => Promise<void>;
+  setModelContextPercent: (providerId: string, modelId: string, percent: number) => Promise<boolean>;
+  pendingModelContextSave: (sessionId: string) => Promise<boolean> | undefined;
   /** Load a provider's model list into the cache (no-op when cached). */
   loadProviderModels: (providerId: string) => Promise<void>;
   refreshPlugins: () => Promise<void>;

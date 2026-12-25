@@ -13,6 +13,7 @@ import {
 } from "@pi-desktop/shared";
 import {
   capabilitiesFromModelConfig,
+  modelConfigWithContextPercent,
   modelConfigWithBinding,
   type ModelConfig,
   visionFromModelConfig,
@@ -139,9 +140,9 @@ export function createProviderCatalogRuntime({
     const resolvedLimits = storedModel
       ? resolveBindingLimits(modelConfig, storedModel)
       : { catalogConfig: modelConfig, binding: storedModel };
-    const effectiveModelConfig = modelConfigWithBinding(
-      resolvedLimits.catalogConfig,
-      resolvedLimits.binding,
+    const effectiveModelConfig = modelConfigWithContextPercent(
+      modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding),
+      storedModel?.contextWindowPercent,
     );
     return {
       modelConfig: effectiveModelConfig,

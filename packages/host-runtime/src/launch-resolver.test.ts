@@ -56,6 +56,16 @@ const provider: HostProviderRecord = {
 };
 
 describe("createHeadlessLaunchResolver", () => {
+  it("launches with the same saved context cap after a new session selects the model", async () => {
+    const row = { ...provider, models: [{ ...provider.models![0]!, contextWindow: 1_000_000, contextWindowPercent: 20 }] };
+    const { host } = hostWith([row], { p1: "fixture" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    for (const sessionId of ["existing", "new"]) {
+      const launch = await resolver.resolve(sessionId, { providerId: row.id, modelId: "gpt-a" }, {});
+      expect(launch.sidecarParams.provider.modelConfig).toMatchObject({ contextWindow: 200_000, ceilingContextWindow: 1_000_000 });
+    }
+    expect(row.models[0]!.contextWindow).toBe(1_000_000);
+  });
   it("resolves the session's provider, its secret, the shell, skills and project memory", async () => {
     const { host, calls } = hostWith([provider], { p1: "sk-test" });
     const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });

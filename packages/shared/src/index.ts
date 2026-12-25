@@ -49,6 +49,7 @@ export * from "./theme.js";
 export * from "./thinking-levels.js";
 export * from "./command-shells.js";
 export * from "./context-compaction.js";
+export * from "./context-window.js";
 export * from "./rpc-timeouts.js";
 export * from "./rpc-limits.js";
 export * from "./ndjson.js";

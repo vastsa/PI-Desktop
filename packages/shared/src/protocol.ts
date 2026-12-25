@@ -327,6 +327,7 @@ export const IPC = {
     providersReorder: "pi-desktop/providers/reorder",
     providersCreate: "pi-desktop/providers/create",
     providersUpdate: "pi-desktop/providers/update",
+    providersSetModelContextPercent: "pi-desktop/providers/setModelContextPercent",
     providersDelete: "pi-desktop/providers/delete",
     /**
      * Set or clear one provider's API key. Separate from `providersUpdate`

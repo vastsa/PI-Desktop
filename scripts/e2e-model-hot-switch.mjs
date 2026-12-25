@@ -17,6 +17,7 @@ const scratch = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "pi-m
 const workspace = join(scratch, "workspace"), home = join(scratch, "home");
 await mkdir(workspace); await mkdir(home);
 const requests = [];
+const inheritedTimeline = [];
 let toolStarts = 0, toolResponse, sequence = 0, output = "", providerFailure;
 const run = promisify(execFile);
 const server = createServer(async (req, res) => {
@@ -37,7 +38,16 @@ const server = createServer(async (req, res) => {
       id: `fixture-${++sequence}`, object: "chat.completion.chunk", created: 1, model: body.model,
       choices: [{ index: 0, delta: value, finish_reason: finish }], ...(usage ? { usage } : {}),
     })}\n\n`);
-    if (body.model === "model-a") {
+    if (requests.length > 2 && body.model === "model-a") {
+      const summary = JSON.stringify(body.messages).includes("context summarization assistant");
+      const text = summary ? ["## Goal\nContinue the inherited conversation.", "## Constraints & Preferences\n- Use the original model.",
+        "## Progress\n### Done\n- [x] First step done.\n### In Progress\n- [ ] Final step.\n### Blocked\n(none)",
+        "## Key Decisions\n- Keep the configured cap.", "## Next Steps\n1. Finish.", "## Critical Context\n- Ready."].join("\n\n") : "Fixture completed.";
+      const promptTokens = inheritedTimeline.length === 0 ? 118_000 : 200;
+      inheritedTimeline.push(summary ? "summary" : "turn");
+      delta({ role: "assistant", content: text });
+      delta({}, "stop", { prompt_tokens: promptTokens, completion_tokens: 10, total_tokens: promptTokens + 10 });
+    } else if (body.model === "model-a") {
       assert.equal(requests.length, 1, "A must never be replayed");
       assert.ok(body.tools.some(tool => tool.function?.name === "Bash"));
       const command = process.platform === "win32"
@@ -127,8 +137,9 @@ try {
   const { provider } = await invoke("providersCreate", { name: "Hot switch local fixture", vendorKey: "custom",
     type: "openai_compatible", protocol: "openai_compatible", baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
     authKind: "api_key_and_base_url", defaultModelId: "model-a", secretValue: "local-fixture", apiStyle: "chat_completions" });
-  await invoke("providersUpdate", { id: provider.id, models: ["model-a", "model-b"].map(id => ({ id,
-    contextWindow: 128000, maxTokens: 8192, thinkingLevels: ["off"], defaultThinkingLevel: "off" })) });
+  await invoke("providersUpdate", { id: provider.id, models: ["model-a", "model-b", "small"].map((id, index) => ({ id,
+    contextWindow: [1_000_000, 400_000, 128_000][index], contextWindowSource: "user",
+    maxTokens: 8192, thinkingLevels: ["off"], defaultThinkingLevel: "off" })) });
   await invoke("settingsSet", { language: "en", defaultPermissionMode: "auto",
     ...(process.platform === "win32" ? { defaultCommandShell: "windows-powershell" } : {}) });
   const { session } = await invoke("sessionCreate", { title: "Model hot switch local fixture", mode: "agent",
@@ -136,17 +147,70 @@ try {
   receipt.sessionId = session.id;
   await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)}))`);
   await page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
-  await until(() => page.evaluate("!!document.querySelector('.composer-input[contenteditable=true]')"), "Composer input");
-  await page.evaluate("document.querySelector('.composer-input').focus()");
-  await page.call("Input.insertText", { text: "hot-switch-original-prompt: run the fixture tool once, then finish." });
-  await until(() => page.evaluate("!!document.querySelector('.send-btn:not(:disabled)')"), "send enabled");
-  await page.evaluate("document.querySelector('.send-btn').click()");
+  await until(() => page.evaluate(`document.querySelector('.composer-model-thinking-model')?.textContent === 'model-a' &&
+    !!document.querySelector('.composer-input[contenteditable=true]')`), "Composer bound to model A");
+  const openModels = async () => {
+    await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
+    await until(() => page.evaluate("document.activeElement.matches('.composer-model-menu input')"), "model search initial focus");
+    await page.evaluate(`document.querySelector('.composer-model-rail-item[title="Hot switch local fixture"]')?.click()`);
+    await until(() => page.evaluate(`!!document.querySelector('.composer-model-list [role=menuitemradio][title="model-b"]')`), "model B menu item");
+    await page.evaluate(`Promise.all(document.getAnimations().filter(animation => animation.effect?.target?.closest('.composer-model-menu')).map(animation => animation.finished))`);
+  };
+  await openModels();
+  const slider = id => `document.querySelector('.composer-model-row:has([title="${id}"]) [role=slider]')`;
+  const value = id => page.evaluate(`${slider(id)}?.getAttribute('aria-valuenow')`);
+  const stored = async id => (await invoke("providersList")).providers.find(row => row.id === provider.id).models.find(model => model.id === id);
+  assert.equal(await value("model-b"), "100");
+  assert.equal(await page.evaluate(`document.querySelector('.composer-model-row:has([title="small"]) .composer-model-option-ctx')?.textContent`), "128K");
+  assert.equal(await value("small"), undefined);
+  const point = await page.evaluate(`(() => { const rect = ${slider("model-b")}.getBoundingClientRect(); return { x: rect.left + rect.width/2, y: rect.top + rect.height/2 }; })()`);
+  const mouse = (type, extra) => page.call("Input.dispatchMouseEvent", { type, ...point, ...extra });
+  await mouse("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
+  await mouse("mouseMoved", { x: point.x - 110, button: "left", buttons: 1 });
+  await until(async () => await value("model-b") === "50", "drag B to 50%");
+  assert.match(await page.evaluate("document.querySelector('.model-context-hud').textContent"), /50% · 200K \/ 400K/);
+  await mouse("mouseReleased", { x: point.x - 110, button: "left", clickCount: 1 });
+  await until(() => page.evaluate("!document.querySelector('.model-context-hud')"), "drag HUD dismissed");
+  await mouse("mouseWheel", { deltaY: 20, deltaX: 0 });
+  await until(async () => await value("model-b") === "49", "wheel step");
+  await page.evaluate(`${slider("model-b")}.focus()`);
+  for (const [key, modifiers, expected] of [["Home", 0, 32], ["ArrowRight", 8, 37], ["ArrowLeft", 0, 36], ["End", 0, 100]]) {
+    await page.call("Input.dispatchKeyEvent", { type: "keyDown", key, modifiers });
+    await until(async () => await value("model-b") === String(expected), `keyboard ${key}`);
+  }
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Home" });
+  await until(async () => (await stored("model-b")).contextWindowPercent === 32, "B preference persisted");
+  await mouse("mousePressed", { button: "left", buttons: 1, clickCount: 2 });
+  await mouse("mouseReleased", { button: "left", clickCount: 2 });
+  await until(async () => !("contextWindowPercent" in await stored("model-b")), "B double-click reset");
+  assert.equal((await invoke("sessionGet", session.id)).session.modelId, "model-a");
+  await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
+  const send = async text => {
+    await until(() => page.evaluate(`(() => {
+        const editor = document.querySelector('.composer-input[contenteditable=true]');
+        if (!editor) return false;
+        if (!editor.textContent.includes(${JSON.stringify(text)})) {
+          editor.focus();
+          editor.textContent = ${JSON.stringify(text)};
+          editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: editor.textContent }));
+          return false;
+        }
+        return !!document.querySelector('.send-btn:not(:disabled)');
+      })()`), "send enabled");
+    await page.evaluate("document.querySelector('.send-btn').click()");
+  };
+  await send("hot-switch-original-prompt: run the fixture tool once, then finish.");
   await until(() => toolStarts === 1, "actual Bash tool reached barrier");
   assert.equal(requests.length, 1, "switch barrier precedes the second model request");
-  await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
-  await page.evaluate("document.querySelector('.composer-model-rail-item[title=\"Hot switch local fixture\"]').click()");
-  await until(() => page.evaluate("!!document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]')"), "model B menu item");
+  await openModels();
+  await page.evaluate(`${slider("model-a")}.focus()`);
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Home" });
+  await until(() => page.evaluate("!!document.querySelector('.model-context-dot')"), "capped chip");
+  await until(async () => (await invoke("agentGetStatus", session.id)).status.modelSwitch?.modelId === "model-a", "same-model cap queued");
+  const capped = await stored("model-a");
+  assert.deepEqual([capped.contextWindow, capped.contextWindowSource, capped.contextWindowPercent, capped.maxTokens], [1_000_000, "user", 13, 8192]);
   await page.evaluate("document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]').click()");
+  await until(async () => (await invoke("agentGetStatus", session.id)).status.modelSwitch?.modelId === "model-b", "B supersedes cap");
   await until(() => page.evaluate("Array.from(document.querySelectorAll('[role=status]')).some(e => e.textContent === 'Queued')"), "queued model indicator");
   const pending = await invoke("agentGetStatus", session.id);
   assert.equal(pending.status.modelSwitch.state, "queued");
@@ -175,6 +239,20 @@ try {
   assert.deepEqual(requests.map(({ body }) => body.model), ["model-a", "model-b"]);
   assert.equal(toolStarts, 1);
   receipt.usage = usage; receipt.requestModels = requests.map(({ body }) => body.model); receipt.toolStarts = toolStarts;
+  const { session: next } = await invoke("sessionCreate", { title: "Inherited model cap", mode: "agent",
+    providerId: provider.id, modelId: "model-a", projectPath: workspace, permissionMode: "auto" });
+  await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(next.id)}))`);
+  await until(() => page.evaluate("!!document.querySelector('.model-context-dot')"), "new session inherited the cap");
+  const completed = count => page.evaluate(`window.__hotSwitchEvents.filter(e => e.sessionId === ${JSON.stringify(next.id)} && e.event.type === 'agent_end').length >= ${count}`);
+  await send("First step of inherited context fixture.");
+  await until(() => completed(1), "first inherited turn");
+  await until(() => page.evaluate(`document.querySelector('.context-inspector-ring-value')?.textContent === '9%'`), "118K of 130K used");
+  assert.deepEqual(inheritedTimeline, ["turn"]);
+  await send("Finish the inherited context fixture.");
+  await until(() => completed(2), "compacted inherited turn");
+  assert.deepEqual(inheritedTimeline, ["turn", "summary", "turn"]);
+  assert.equal(requests.at(-1).body.model, "model-a");
+  receipt.inheritedTimeline = inheritedTimeline;
   passed = true;
 } catch (error) {
   receipt.error = String(error);
@@ -191,8 +269,8 @@ try {
     const alive = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `@(Get-Process -Id ${ownedPids.join(",")} -ErrorAction SilentlyContinue).Count`], { timeout: 10000 });
     assert.equal(Number(alive.stdout.trim()), 0, "all owned descendants must exit before profile cleanup");
-  } else if (child.exitCode === null) {
-    process.kill(-child.pid, "SIGTERM");
+  } else if (child.exitCode === null && child.signalCode === null) {
+    process.kill(-child.pid, "SIGKILL");
     await until(() => child.exitCode !== null || child.signalCode !== null, "Electron process exit", true);
   }
   server.closeAllConnections(); await new Promise(resolve => server.close(resolve));

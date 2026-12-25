@@ -166,6 +166,9 @@
 .usage-call-body > div { overflow: hidden; min-height: 0; }
 .usage-call-body[aria-hidden="false"] { grid-template-rows: 1fr; opacity: 1; }
 .usage-call-body .usage-metric[data-sub="false"]:not(:first-child) { margin-top: 4px; }
+.context-capacity-track { position: relative; }
+.context-capacity-track i { position: absolute; inset-block: 0; width: 2px; background: var(--ds-warning); }
+.context-inspector-summary-row[data-compaction-due] { color: var(--ds-warning); }
 .context-capacity-track span { background: var(--ds-text-secondary); border-radius: inherit; }
 .context-inspector-popover > * { flex-shrink: 0; }
 .context-inspector-kpis + .context-inspector-kpis { margin-top: 8px; }

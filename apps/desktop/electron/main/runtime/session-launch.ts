@@ -520,9 +520,16 @@ export function createSessionLaunchRuntime({
       providers: providers.providers,
       getSecret: async (id: string) =>
         (await runtimeState.host!.call<{ value?: string }>("providers.getSecret", { id })).value,
-      resolveVendorBinding: (pinned, pinnedModelId) =>
-        vendorOAuth.bindingFor(pinned.id, pinnedModelId),
+      resolveVendorBinding: async (pinned, pinnedModelId) => {
+        const vendor = await vendorOAuth.bindingFor(pinned.id, pinnedModelId);
+        const row = providers.providers.find(candidate => candidate.id === pinned.id);
+        if (!vendor || !row || !bindingForModel(row, pinnedModelId)?.contextWindowPercent) return vendor;
+        return { ...vendor, modelConfig: effectiveSubagentModelConfig(row, pinnedModelId, vendor.modelConfig).modelConfig };
+      },
       resolveModel: async (pinned, pinnedModelId) => {
+        if (pinned.id === provider.id && modelWireIdsEqual(pinnedModelId, modelId)) {
+          return { modelConfig, capabilities: thinkingCapabilities };
+        }
         const catalogModelConfig = catalogModelConfigFor(modelsDevCatalog, {
           providerId: pinned.id,
           vendorKey: pinned.vendorKey,
@@ -530,15 +537,9 @@ export function createSessionLaunchRuntime({
           apiStyle: pinned.apiStyle,
           modelId: pinnedModelId,
         });
-        const configuredProvider = providers.providers.find(
-          (candidate) => candidate.id === pinned.id,
-        );
+        const configuredProvider = providers.providers.find(candidate => candidate.id === pinned.id);
         return configuredProvider
-          ? effectiveSubagentModelConfig(
-              configuredProvider,
-              pinnedModelId,
-              catalogModelConfig,
-            )
+          ? effectiveSubagentModelConfig(configuredProvider, pinnedModelId, catalogModelConfig)
           : {
               modelConfig: catalogModelConfig,
               capabilities: capabilitiesFromModelConfig(catalogModelConfig),
@@ -601,13 +602,9 @@ export function createSessionLaunchRuntime({
             modelId: binding.id,
           });
         }
-        const effective = effectiveSubagentModelConfig(
-          row,
-          binding.id,
-          catalogModelConfig,
-        );
-        const mc = effective.modelConfig;
-        const caps = effective.capabilities;
+        const { modelConfig: mc, capabilities: caps } = row.id === provider.id && modelWireIdsEqual(binding.id, modelId)
+          ? { modelConfig, capabilities: thinkingCapabilities }
+          : effectiveSubagentModelConfig(row, binding.id, catalogModelConfig);
         subagentBindings.providers[key] = {
           id: row.id,
           name: row.name,
@@ -618,8 +615,7 @@ export function createSessionLaunchRuntime({
           ...(row.authKind ? { authKind: row.authKind } : {}),
           ...(row.apiStyle ? { apiStyle: row.apiStyle } : {}),
           ...optionalProviderHeaders(row.headers),
-          supportsReasoning: caps.supportsReasoning,
-          supportedThinkingLevels: [...caps.supportedThinkingLevels],
+          supportsReasoning: caps.supportsReasoning, supportedThinkingLevels: [...caps.supportedThinkingLevels],
           ...(mc ? { modelConfig: mc } : {}),
         };
         subagentModelKeys.push(key);

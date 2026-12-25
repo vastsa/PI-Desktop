@@ -2459,8 +2459,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   actual remaining capacity regardless of display mode (`> 30 %` normal
   `--ds-accent`, `> 15 %` and `≤ 30 %` yellow `--ds-caution`, `> 10 %` and
   `≤ 15 %` orange `--ds-warning`, `≤ 10 %` red `--ds-error`), without making
-  color the only signal or exposing auto-compaction threshold numbers,
-  remaining-until-compaction counts, or progress tick marks.
+  color the only signal. Do not show remaining-until-compaction counts or
+  progress tick marks. Only for a reduced model window, mark the model chip
+  and show the percentage, original ceiling and effective window in details.
+  Show the trigger line for enabled built-in compaction strategies and warn
+  when the next request is due for compaction. Uncapped details omit it.
   Clicking the trigger (or activating it from the keyboard) toggles a
   non-modal panel whose heading follows the same display-mode figure,
   followed by used/window counts, a capacity bar, turn total and speed, a cost

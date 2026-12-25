@@ -63,8 +63,8 @@ function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function renderWithRemaining(remainingPercent, compactedContextTokens) {
-  const contextWindow = 100_000;
+function renderWithRemaining(remainingPercent, compactedContextTokens, capped = false) {
+  const contextWindow = capped ? 200_000 : 100_000;
   const usedTokens = Math.round(((100 - remainingPercent) / 100) * contextWindow);
   const cacheReadTokens = Math.min(1_000, usedTokens);
   const usage = {
@@ -79,6 +79,8 @@ function renderWithRemaining(remainingPercent, compactedContextTokens) {
         usage={usage}
         turnUsage={{ inputTokens: 100, outputTokens: 20, totalTokens: 120 }}
         contextWindow={contextWindow}
+        ceilingContextWindow={capped ? 1_000_000 : undefined}
+        contextWindowPercent={capped ? 20 : undefined}
         tools={[]}
         compactedContextTokens={compactedContextTokens}
       />,
@@ -169,6 +171,13 @@ window.ringProbe = async () => {
   check(!/auto[- ]?compact|threshold|until compaction|压缩阈值|距离压缩/i.test(popoverText),
     "popover must not display compaction threshold or remaining-until-compaction: " + popoverText);
   check(!document.querySelector(".context-capacity-track [data-threshold]"), "must not render threshold tick marks");
+  renderWithRemaining(13, undefined, true);
+  check(popover.textContent.includes("200K (20%)") && popover.textContent.includes("Model ceiling"), "cap and ceiling missing");
+  check(popover.querySelector("[data-threshold='170000']") && popover.querySelector("[data-compaction-due]"), "missing PI warning");
+  flushSync(() => useAppStore.setState({ settings: { contextStrategy: "codex" } }));
+  check(popover.querySelector("[data-threshold='180000']") && !popover.querySelector("[data-compaction-due]"), "Codex threshold did not update");
+  renderWithRemaining(25);
+  check(!popover.querySelector("[data-threshold]"), "reset kept the capped marker");
   // Escape closes popover
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   await new Promise((resolve) => setTimeout(resolve, 20));
