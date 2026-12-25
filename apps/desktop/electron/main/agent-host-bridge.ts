@@ -87,6 +87,7 @@ export const DESKTOP_PRINCIPAL: Principal = {
 /** In-process marker for queue delivery retries; renderer IPC cannot supply it. */
 export const TRUSTED_STEERING_DELIVERY: unique symbol = Symbol("pi-desktop.trustedSteeringDelivery");
 export const TRUSTED_AGENT_HOST_MESSAGE_ID: unique symbol = Symbol("pi-desktop.trustedAgentHostMessageId");
+export const PROMOTED_PROMPT: unique symbol = Symbol("pi-desktop.promotedPrompt");
 /** Set when `agent.steer` failed after the sidecar may already have accepted it. */
 export const STEERING_OUTCOME_UNKNOWN: unique symbol = Symbol("pi-desktop.steeringOutcomeUnknown");
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,6 +158,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         // to each tool decision, including decisions for delegates.
         const promptRequest = {
           sessionId: request.sessionId,
+          ...(request.immediateSend ? { [PROMOTED_PROMPT]: true } : {}),
           content: request.content,
           ...(request.startGoal === undefined ? {} : { startGoal: request.startGoal }),
           ...(dispatchId ? { sessionMessageId: dispatchId } : {}),
@@ -327,19 +329,31 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         },
         context: { requestId: `desktop-queue-${Date.now().toString(36)}` },
       };
+      const sendNow = request.immediateSend === true && !request.sessionMessageId;
       const result = await forIpc(() => request.startGoal
-        ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, async () => {
-          try {
-            await onGoalAccepted?.();
-          } catch (error) {
-            // Acceptance is already durable. Keep the queued Goal available;
-            // dispatch rechecks replacement before starting its new run.
-            options.log("warn", "accepted Goal replacement could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
-          }
-        })
-        : agentHost.startTurn(DESKTOP_PRINCIPAL, params));
+        ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, {
+            ...(sendNow ? { sendNow: true } : {}),
+            onQueued: async () => {
+              try {
+                await onGoalAccepted?.();
+              } catch (error) {
+                // Acceptance is already durable. Keep the queued Goal available;
+                // dispatch rechecks replacement before starting its new run.
+                options.log("warn", "accepted Goal replacement could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
+              }
+            },
+          })
+        : sendNow
+          ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, "send-now")
+          : agentHost.startTurn(DESKTOP_PRINCIPAL, params));
+      if (result.promotion === "degraded") {
+        options.log("warn", "draft queued but immediate promotion degraded", {
+          sessionId: request.sessionId,
+          turnId: result.turn.id,
+        });
+      }
       const entry = agentHost.queueEntries(request.sessionId).find((candidate) => candidate.turn.id === result.turn.id);
-      return entry ? toQueueSummary(entry) : {
+      const summary: QueuedTurnSummary = entry ? toQueueSummary(entry) : {
         id: result.turn.id,
         sessionId: request.sessionId,
         content: request.content,
@@ -351,6 +365,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         position: 0,
         createdAt: new Date().toISOString(),
       };
+      return result.promotion === "degraded" ? { ...summary, promotion: "degraded" } : summary;
     },
     list(sessionId: string): QueuedTurnSummary[] {
       return agentHost.queueEntries(sessionId).map(toQueueSummary);

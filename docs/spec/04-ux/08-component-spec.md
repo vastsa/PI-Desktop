@@ -3786,9 +3786,14 @@ reasoning-level control.
   while background delegates keep running; it does not request `agent/stop`.
   The input joins at the next model-request boundary after the current tool
   batch settles. Refused input or an input with a different effective permission mode retains
-  its durable queue entry until the next turn. When idle it starts immediately.
-  With the composer empty, the steering shortcut promotes the first waiting row
-  the same way, skipping rows that are still saving or already promoted.
+  its durable queue entry until the next turn. With no active turn, a promoted
+  prompt starts its turn immediately. In both paths the model request waits
+  until two seconds after the last immediate input and safe tool settlement.
+  An empty composer never promotes a row. Only the selected row's Send now
+  action can promote it. During a burst, anchor one waiting hint to the latest
+  accepted message, not one per message or per transcript display group. If
+  that message is not mounted yet, keep one unanchored waiting hint at the
+  transcript tail instead of duplicating it, then move it to the row when present.
 - A pending queue row is locked until Host admission returns its durable id: move
   up/down, Send now, edit, and remove are disabled. All five tooltips explain
   that it is saving; Send now also displays the localized Saving label. Direct edit/remove actions leave the pending row and draft

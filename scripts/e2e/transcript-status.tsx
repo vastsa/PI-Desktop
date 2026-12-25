@@ -118,6 +118,7 @@ export async function transcriptStatusProbe() {
             enterToSend: true,
             onboardingDismissed: true,
             showThinking: mode,
+            transcriptDisplayMode: mode ? "command-first" : "fully-folded",
           },
           agentStatuses: {},
           pendingPlans: {},
@@ -180,6 +181,29 @@ export async function transcriptStatusProbe() {
       activity({ phase: "steering-pending", since: Date.now() });
       check(indicator("run-activity-indicator")?.textContent?.includes(i18n.t("chat.steeringWaitingReply")),
         `${mode}: accepted is not model consumption`);
+      const first = { ...user, id: "first", steering: true, content: "First correction" };
+      const latest = { ...first, id: "latest", content: "Second correction" };
+      const pending = { phase: "steering-pending", since: Date.now(), messageId: first.id } as const;
+      const oneHintAfter = (id: string) => {
+        const hint = indicator("run-activity-indicator");
+        const label = i18n.t("chat.steeringWaitingReply");
+        check(hint?.previousElementSibling?.getAttribute("data-message-id") === id &&
+          hint.textContent === label && host.textContent?.split(label).length === 2,
+          `${mode}: one untimed waiting hint follows accepted row ${id}`);
+      };
+      activity(pending);
+      await render({ messages: [user, first, latest] });
+      oneHintAfter(first.id);
+      activity({ ...pending, messageId: latest.id, since: pending.since + 1 });
+      oneHintAfter(latest.id);
+      await render({ messages: [user, first, latest, answer, tool] });
+      oneHintAfter(latest.id);
+      await render({ askPending: true });
+      check(!indicator("run-activity-indicator"), `${mode}: question takes precedence over steering`);
+      await render({ askPending: false });
+      activity({ phase: "waiting-model", since: Date.now() });
+      check(!host.textContent?.includes(i18n.t("chat.steeringWaitingReply")), `${mode}: consumption clears steering`);
+      await render({ messages: [user] });
       await render({ isRunning: false });
       check(!host.querySelector(".transcript-runtime-status") &&
         host.querySelectorAll(".message-row.user button:disabled").length === 0,

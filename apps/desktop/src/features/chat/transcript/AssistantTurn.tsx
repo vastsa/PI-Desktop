@@ -24,7 +24,7 @@ import {
   MessageMeta,
   MessageTimestamp,
 } from "./shared";
-import { activityItemsEqual } from "./ActivityGroup";
+import { activityItemsEqual, RunActivityIndicator } from "./ActivityGroup";
 import { MessageRow } from "./MessageRow";
 import { assistantTurnMenuItems } from "./menu-items";
 import {
@@ -146,7 +146,12 @@ export function TranscriptEntryView({
   if (entry.kind === "compaction") {
     return <CompactionRow mark={entry.mark} />;
   }
-  return <MessageRow message={entry.message} isRunning={isRunning} />;
+  return (
+    <>
+      <MessageRow message={entry.message} isRunning={isRunning} />
+      {runtimeActivity?.phase === "steering-pending" && <RunActivityIndicator activity={runtimeActivity} />}
+    </>
+  );
 }
 
 function transcriptEntryKey(entry: TranscriptEntry): string {
@@ -162,6 +167,7 @@ type TranscriptHistoryProps = {
   /** The running session's live turn, when it renders inside the history list (#1949). */
   liveTurnId?: string;
   activeEntries?: ReadonlySet<string>;
+  pendingSteering?: Extract<AgentActivity, { phase: "steering-pending" }>;
 };
 
 /**
@@ -178,6 +184,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
   liveDelegations,
   liveTurnId,
   activeEntries,
+  pendingSteering,
 }: TranscriptHistoryProps) {
   return (
     <>
@@ -188,6 +195,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
           isRunning={isRunning}
           isActive={entry.kind === "assistant-turn" && (activeEntries?.has(entry.id) ?? entry.id === liveTurnId)}
           delegationsLive={entry.kind === "assistant-turn" && liveDelegations?.has(entry.id)}
+          runtimeActivity={entry.kind === "message" && entry.message.id === pendingSteering?.messageId ? pendingSteering : undefined}
         />
       ))}
     </>
@@ -195,6 +203,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
 }, (previous, next) => {
   if (
     previous.isRunning !== next.isRunning ||
+    previous.pendingSteering !== next.pendingSteering ||
     previous.liveDelegations !== next.liveDelegations ||
     previous.liveTurnId !== next.liveTurnId ||
     previous.activeEntries !== next.activeEntries ||

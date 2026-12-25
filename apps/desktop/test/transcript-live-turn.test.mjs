@@ -8,6 +8,7 @@ import { catalogs } from "@pi-desktop/i18n";
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
 import { readTranscriptModule } from "./helpers/source-contracts.mjs";
+import { slotSsr } from "./helpers/slot-ssr.mjs";
 
 const [transcript, assistantTurn] = await Promise.all([
   readTranscriptModule("ChatTranscript.tsx"),
@@ -90,5 +91,44 @@ test("a non-tail live turn renders running and open until its rows settle", asyn
     );
   } finally {
     await vite.close();
+  }
+});
+
+test("a single untimed wait follows the latest accepted steering, not a newer optimistic message", async (t) => {
+  const ssr = await slotSsr(t);
+  const { ChatTranscript } = await ssr.load("/src/features/chat/transcript/ChatTranscript.tsx");
+  const { useAppStore } = await ssr.load("/src/stores/app-store.ts");
+  const sessionId = "pending";
+  const createdAt = "2026-10-29T00:00:00Z";
+  const messages = ["first", "second"].map(id => ({ id, role: "user", content: id, steering: true, createdAt }));
+  const tool = { id: "tool", role: "tool", content: "", toolName: "Bash", toolStatus: "running", createdAt };
+  const render = (activity, props = {}) => {
+    Object.assign(useAppStore.getInitialState(), { agentStatuses: { [sessionId]: { sessionId, activity, isRunning: true } } });
+    return ssr.render(createElement(ChatTranscript, { sessionId, isRunning: true, messages, ...props }));
+  };
+  for (const transcriptDisplayMode of ["command-first", "fully-folded"]) {
+    Object.assign(useAppStore.getInitialState(), { settings: { transcriptDisplayMode } });
+    const first = { phase: "steering-pending", messageId: "first", since: 1 };
+    const second = { ...first, messageId: "second", since: 2 };
+    const hint = catalogs.en.chat.steeringWaitingReply;
+    const history = render(first);
+    assert.equal(history.split(hint).length, 2);
+    assert.ok(history.indexOf(hint) < history.indexOf('data-message-id="second"'));
+    for (const rows of [messages, [...messages, tool]]) {
+      const current = render(second, { messages: rows });
+      assert.equal(current.split(hint).length, 2);
+      assert.ok(current.indexOf(hint) > current.indexOf('data-message-id="second"'));
+      assert.doesNotMatch(current, /working-elapsed/);
+    }
+    // A temporarily unmounted anchor keeps one stable tail fallback instead of
+    // duplicating the hint or attaching it to another message.
+    const unmounted = render({ ...second, messageId: "not-mounted" });
+    assert.equal(unmounted.split(hint).length, 2);
+    assert.ok(unmounted.indexOf(hint) > unmounted.indexOf('data-message-id="second"'));
+    assert.doesNotMatch(unmounted, /working-elapsed/);
+    for (const props of [{ askPending: true }, { isRunning: false }, { readingWindow: true }]) {
+      assert.ok(!render(second, props).includes(hint));
+    }
+    assert.ok(!render({ phase: "waiting-model", since: 3 }).includes(hint));
   }
 });

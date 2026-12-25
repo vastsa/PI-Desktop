@@ -138,9 +138,6 @@ export function TurnProcess({
     // rest describe an instant at the start of a request, and naming them would
     // make the row flicker instead of telling the reader anything.
     const runningPhase = phase.kind === "running" ? phase.phase : undefined;
-    if (runningPhase === "steering-pending" && activity?.phase === "steering-pending") {
-      return activity.toolName ? t("chat.steeringWaitingTool", { tool: activity.toolName }) : t("chat.steeringWaitingReply");
-    }
     const phaseKey = runningPhase ? LIVE_PHASE_KEYS[runningPhase] : undefined;
     return t(phaseKey ?? (thinkingNow ? "chat.thinking" : "chat.processRunning"));
   })();

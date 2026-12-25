@@ -18,7 +18,7 @@ import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
 import { PERMISSION_CEILING_UNAVAILABLE, assertTurnCeilingRecorded, executionFromResponse, isPermissionCeiling, resolveSessionMessageInput, sessionMessageIdForPrompt, turnCeilingParams, type TurnClaim } from "@pi-desktop/host-runtime";
 import type { AgentExtensionBridge } from "../agent-extensions";
-import { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY, type AgentHostBridge } from "../agent-host-bridge";
+import { PROMOTED_PROMPT, STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY, type AgentHostBridge } from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
@@ -328,15 +328,13 @@ export function registerAgentIpc({
     });
   }
 
-  handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
+  handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest & { [PROMOTED_PROMPT]?: boolean }) => {
     // Pin the admission generation across awaits, independent of other IPC calls.
     const host = getHost(), sidecar = getSidecar();
     const agentHostBridge = getAgentHostBridge();
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
-    const trustedMessageId = (req as AgentPromptRequest & { [TRUSTED_AGENT_HOST_MESSAGE_ID]?: unknown })[
-      TRUSTED_AGENT_HOST_MESSAGE_ID
-    ];
+    const trustedMessageId = (req as AgentPromptRequest & { [TRUSTED_AGENT_HOST_MESSAGE_ID]?: unknown })[TRUSTED_AGENT_HOST_MESSAGE_ID];
     const agentHostMessageId = typeof trustedMessageId === "string" && trustedMessageId === req.messageId
       ? trustedMessageId : undefined;
     const sessionMessageId = sessionMessageIdForPrompt(req);
@@ -870,6 +868,7 @@ export function registerAgentIpc({
         "agent.prompt",
         {
           ...launch.sidecarParams,
+          ...(req[PROMOTED_PROMPT] ? { immediateSend: true } : {}),
           mode: preparedMode?.modeTurn ? preparedMode.definition.id : promptMode,
           baseMode: launch.sidecarParams.baseMode ?? (launch.sidecarParams.mode === "ptc" ? "ptc" : "agent"),
           ...(modeDefinition ? { modeDefinition: toSidecarModeDefinition(modeDefinition) } : {}),
