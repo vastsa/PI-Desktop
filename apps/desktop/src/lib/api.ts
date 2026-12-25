@@ -1122,10 +1122,9 @@ export const api = {
   createProvider: (input: ProviderCreateInput) =>
     invoke<{ provider: ProviderPublic }>(IPC.invoke.providersCreate, input),
   updateProvider: (input: ProviderUpdateInput) =>
-    invoke<{ provider: ProviderPublic | null }>(
-      IPC.invoke.providersUpdate,
-      input,
-    ),
+    invoke<{ provider: ProviderPublic | null }>(IPC.invoke.providersUpdate, input),
+  setModelContextPercent: (input: { providerId: string; modelId: string; percent: number }) =>
+    invoke<{ provider: ProviderPublic }>(IPC.invoke.providersSetModelContextPercent, input),
   deleteProvider: (id: string) => invoke(IPC.invoke.providersDelete, id),
   /**
    * Set or clear one provider's API key. The only write a plugin-declared row

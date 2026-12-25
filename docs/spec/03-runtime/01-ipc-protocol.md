@@ -2855,6 +2855,16 @@ semantics are unchanged. Native terminal completion follows SDK settlement,
 not intermediate retry/compaction loop ends. Native abort never invokes
 `replaceSessionMessages` and reloads durable detail after abort returns.
 
+### Model context preference
+
+`pi-desktop/providers/setModelContextPercent({ providerId, modelId, percent })`
+accepts a whole percentage from 1 through 100 and returns `{ provider }` with
+public fields only. Main validates the request and supplies trusted catalog
+or account metadata for missing bindings. Host `providers.setModelContextPercent`
+owns the write. The route is not available through MCP control. Saving does
+not start a turn; applying to a running local session uses the existing
+request-boundary model configuration flow.
+
 ### Provider ordering
 
 `pi-desktop/providers/reorder({ id, targetId, placement: "before" | "after" })`

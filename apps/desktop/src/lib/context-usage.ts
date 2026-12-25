@@ -1,16 +1,20 @@
 import {
+  applyContextWindowPercent,
+  builtinAutoCompactionThresholdFor,
+  resolveEffectiveInputLimit,
   contextOccupancyTokens,
   effectiveContextWindow,
   modelWireIdsEqual,
   summarizeModelCalls,
   type ContextUsageDisplay,
   type MessageUsage,
-  type ModelBinding,
+  type LiveContextWindowEntry,
   type ModelInfo,
   type ProviderPublic,
   type ToolTokenUsage,
   type UiMessage,
 } from "@pi-desktop/shared";
+import { liveContextWindowForProvider } from "./live-context.ts";
 
 export { contextOccupancyTokens };
 
@@ -72,35 +76,38 @@ function providerContextWindow(provider: ProviderPublic | undefined): number | u
   return value > 0 ? value : undefined;
 }
 
-/**
- * The saved binding for a model, reduced to the fields the window resolver
- * needs. The provenance travels with the value, so a catalog snapshot follows
- * models.dev while a hand-edited number stays the user's.
- */
-function bindingContextWindow(
+export function modelContextCapacity(
   provider: ProviderPublic | undefined,
   modelId: string | undefined,
-): Pick<ModelBinding, "contextWindow" | "contextWindowSource"> | undefined {
-  if (!provider || !modelId) return undefined;
-  const binding = provider.models?.find((candidate) =>
-    candidate.id.trim().toLowerCase() === modelId.trim().toLowerCase(),
-  );
-  if (!binding) return undefined;
-  const value = positiveTokenCount(binding.contextWindow);
-  return value > 0
-    ? {
-        contextWindow: value,
-        contextWindowSource: binding.contextWindowSource,
-      }
-    : undefined;
+  metadata?: ModelInfo,
+  live?: Record<string, LiveContextWindowEntry>,
+) {
+  const binding = modelId ? provider?.models?.find(model => modelWireIdsEqual(model.id, modelId)) : undefined;
+  const reported = provider && modelId && binding?.contextWindowSource !== "user"
+    ? liveContextWindowForProvider(live, provider.id, modelId, provider) : undefined;
+  const configured = effectiveContextWindow(modelContextWindow(metadata), binding?.contextWindow, binding?.contextWindowSource);
+  const fallback = !modelId || !provider?.models?.length ? providerContextWindow(provider) : undefined;
+  const window = reported ?? configured ?? fallback;
+  if (!window) return undefined;
+  const published = metadata?.catalogSource === "models.dev" ? metadata.limit?.context : undefined;
+  const ceiling = !reported && published && published > 0 ? Math.min(window, published) : window;
+  const cap = applyContextWindowPercent(ceiling, binding?.contextWindowPercent);
+  const inputLimit = resolveEffectiveInputLimit({ limit: metadata?.limit }, cap.effectiveWindow);
+  return { ...cap, ceiling, inputLimit };
 }
 
-export function resolveKnownContextWindow(
+export function autoCompactLine(inputLimit: number, strategy?: string, enabled = true) {
+  return enabled && (!strategy || strategy === "pi-desktop" || strategy === "codex")
+    ? builtinAutoCompactionThresholdFor(inputLimit, strategy) : undefined;
+}
+
+export function resolveContextCapacity(
   providerId: string | undefined,
   modelId: string | undefined,
   providerModels: Record<string, ModelInfo[]>,
   providers: ProviderPublic[],
-): number | undefined {
+  live?: Record<string, LiveContextWindowEntry>,
+) {
   const provider = providers.find((candidate) => candidate.id === providerId);
   const catalogModel = modelId
     ? providerId
@@ -109,20 +116,11 @@ export function resolveKnownContextWindow(
           .flat()
           .find((model) => modelWireIdsEqual(model.modelId, modelId))
     : undefined;
-  const catalogWindow = modelContextWindow(catalogModel);
-  const configured = bindingContextWindow(provider, modelId);
-  const configuredWindow = effectiveContextWindow(
-    catalogWindow,
-    configured?.contextWindow,
-    configured?.contextWindowSource,
-  );
-  if (configuredWindow) return configuredWindow;
+  return modelContextCapacity(provider, modelId, catalogModel, live);
+}
 
-  // An enriched provider window may describe a different configured model.
-  const providerWindow = !modelId || !provider?.models?.length
-    ? providerContextWindow(provider)
-    : undefined;
-  return providerWindow;
+export function resolveKnownContextWindow(...args: Parameters<typeof resolveContextCapacity>) {
+  return resolveContextCapacity(...args)?.effectiveWindow;
 }
 
 export function resolveContextWindow(

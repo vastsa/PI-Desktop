@@ -1,4 +1,5 @@
 import { currentWorkPanelContext } from "./work-panel-slice";
+import { createModelContextPreferences } from "../runtime/model-context-preferences";
 import { receiveFileManagerEntry } from "../../lib/project-file-manager-tab";
 import { rememberModelInList, saveRecentModels } from "../../lib/recent-models";
 import type { AppNotification, LiveContextWindowEntry } from "@pi-desktop/shared";
@@ -28,6 +29,8 @@ export function createCatalogSlice({
   AppState,
   | "rememberModel"
   | "refreshProviders"
+  | "setModelContextPercent"
+  | "pendingModelContextSave"
   | "loadProviderModels"
   | "setLiveContextWindow"
   | "refreshPlugins"
@@ -43,6 +46,7 @@ export function createCatalogSlice({
 > {
   let pluginViewRefresh: object | undefined;
   return {
+    ...createModelContextPreferences({ get, set }),
     rememberModel: (model) => {
       const recentModels = rememberModelInList(get().recentModels, model);
       set({ recentModels });

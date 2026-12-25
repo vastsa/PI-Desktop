@@ -22,6 +22,7 @@ import {
   composerContextUsage,
   calculateTokenRate,
   contextOccupancyTokens,
+  autoCompactLine,
   contextUsageLevel,
   contextUsageView,
   resolveContextUsageDisplay,
@@ -42,6 +43,9 @@ export function ContextUsageInspector({
   legacyUsage,
   contextWindow,
   contextWindowEstimated = false,
+  ceilingContextWindow,
+  contextWindowPercent,
+  inputLimit,
   tools,
   responseDurationMs,
   responseOutputTokens,
@@ -53,6 +57,9 @@ export function ContextUsageInspector({
   legacyUsage?: MessageUsage[];
   contextWindow: number;
   contextWindowEstimated?: boolean;
+  ceilingContextWindow?: number;
+  contextWindowPercent?: number;
+  inputLimit?: number;
   tools: UiMessage[];
   responseDurationMs?: number;
   responseOutputTokens?: number;
@@ -113,6 +120,8 @@ export function ContextUsageInspector({
     resolveContextUsageDisplay(state.settings?.contextUsageDisplay),
   );
   const display = contextUsageView(context, usageDisplay);
+  const threshold = useAppStore(state => ceilingContextWindow ? autoCompactLine(inputLimit ?? contextWindow,
+    state.settings?.contextStrategy, state.settings?.contextCompaction?.enabled) : undefined);
   const turnTotal = contextOccupancyTokens(turnUsage);
   const throughput = calculateTokenRate(
     responseOutputTokens ?? turnUsage.outputTokens,
@@ -340,7 +349,7 @@ export function ContextUsageInspector({
         <strong>
           {t("chat.usageContextTokens", {
             used: formatCompactTokenCount(context.usedTokens),
-            window: `${contextWindowEstimated ? "≈ " : ""}${formatCompactTokenCount(contextWindow)}`,
+            window: `${contextWindowEstimated ? "≈ " : ""}${formatCompactTokenCount(contextWindow)}${contextWindowPercent ? ` (${contextWindowPercent}%)` : ""}`,
           })}
         </strong>
         <span className="context-inspector-window-percent">
@@ -349,7 +358,15 @@ export function ContextUsageInspector({
       </div>
       <div className="context-capacity-track" aria-hidden="true">
         <span style={{ width: `${Math.min(context.usedPercent, 100)}%` }} />
+        {threshold && <i data-threshold={threshold} style={{ left: `${100 * threshold / contextWindow}%` }} />}
       </div>
+      {ceilingContextWindow && <div className="context-inspector-summary-row">
+        <span>{t("chat.contextCeiling")}</span><strong>{formatCompactTokenCount(ceilingContextWindow)}</strong>
+      </div>}
+      {threshold && <div className="context-inspector-summary-row" data-compaction-due={context.usedTokens >= threshold || undefined}>
+        <span>{t(context.usedTokens >= threshold ? "chat.contextCompactNext" : "chat.contextCompactAt")}</span>
+        <strong>{formatCompactTokenCount(threshold)}</strong>
+      </div>}
       <div className="context-inspector-kpis">
         <div>
           <span>{t("chat.usageTurnTotal")}</span>

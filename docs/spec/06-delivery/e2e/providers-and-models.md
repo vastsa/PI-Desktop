@@ -2,6 +2,16 @@
 
 ## E2E-MODEL-active-request-switch
 
+- **Context preference coverage (#3124)**: Configure A at 1000K and B at
+  400K. Drag B to 50%, exercise the wheel, keyboard and double-click reset,
+  and verify A remains selected. During A's blocked tool, press Home on A;
+  check the 13% floor, unchanged user ceiling and output limit, queued
+  status and chip. Switch to B before releasing the tool. Then start a new
+  session on A: 118,010 occupied tokens leave 9% of 130K. The next send
+  produces one summary before the next ordinary request. The runtime matrix
+  also checks locked small windows and the exact trigger boundary for both
+  built-in strategies.
+
 - **Preconditions**: Build Desktop with the Pi dependencies pinned in
   `pnpm-lock.yaml` and a native Host that supports paginated context restore.
   Use an isolated temporary home, data directory and Chromium profile, an

@@ -6,8 +6,7 @@ import type {
   ProviderPublic,
   UiMessage,
 } from "@pi-desktop/shared";
-import { liveContextWindowForProvider } from "./live-context";
-import { DEFAULT_CONTEXT_WINDOW, resolveKnownContextWindow } from "./context-usage";
+import { DEFAULT_CONTEXT_WINDOW, resolveContextCapacity } from "./context-usage";
 import { getSessionMessageSnapshot } from "./session-transcript-updates";
 import { getTranscriptProjection } from "./transcript-projection";
 import { getRequestSummary } from "./transcript-summary";
@@ -17,6 +16,9 @@ export type LatestTurnContextInspector = {
   turnUsage: MessageUsage;
   legacyUsage?: MessageUsage[];
   contextWindow: number;
+  ceilingContextWindow?: number;
+  contextWindowPercent?: number;
+  inputLimit?: number;
   contextWindowEstimated?: boolean;
   tools: UiMessage[];
   responseDurationMs?: number;
@@ -89,28 +91,14 @@ export function latestTurnContextInspector(
         ? currentModel
         : latestUsageMessage
     : latestUsageMessage;
-  const knownContextWindow = resolveKnownContextWindow(
-    windowModel?.providerId, windowModel?.modelId, providerModels, providers,
+  const current = currentModel?.providerId && currentModel.modelId
+    ? resolveContextCapacity(currentModel.providerId, currentModel.modelId, providerModels, providers, liveContextWindows)
+    : undefined;
+  const previousModelCapacity = resolveContextCapacity(
+    windowModel?.providerId, windowModel?.modelId, providerModels, providers, liveContextWindows,
   );
-  const windowProviderId = windowModel?.providerId;
-  const windowModelId = windowModel?.modelId;
-  const provider = windowProviderId
-    ? providers.find((candidate) => candidate.id === windowProviderId)
-    : undefined;
-  const binding = windowProviderId && windowModelId
-    ? provider?.models?.find((candidate) =>
-        candidate.id.trim().toLowerCase() === windowModelId.trim().toLowerCase())
-    : undefined;
-  const liveContextWindow = windowProviderId && windowModelId &&
-    binding?.contextWindowSource !== "user"
-    ? liveContextWindowForProvider(
-        liveContextWindows,
-        windowProviderId,
-        windowModelId,
-        provider,
-      )
-    : undefined;
-  const effectiveContextWindow = liveContextWindow ?? knownContextWindow;
+  const capacity = current && (current.capped || previousModelCapacity?.capped) ? current : previousModelCapacity;
+  const effectiveContextWindow = capacity?.effectiveWindow;
 
   const { entries } = getTranscriptProjection(messages, compactions);
   let latestTurn: ReturnType<typeof getRequestSummary> | undefined;
@@ -129,6 +117,8 @@ export function latestTurnContextInspector(
     turnUsage: latestTurn?.usage ?? latestUsage,
     legacyUsage: latestTurn?.legacyUsage,
     contextWindow: effectiveContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+    inputLimit: capacity?.inputLimit,
+    ...(capacity?.capped ? { ceilingContextWindow: capacity.ceiling, contextWindowPercent: capacity.percent } : {}),
     ...(effectiveContextWindow === undefined ? { contextWindowEstimated: true } : {}),
     tools: latestTurn?.tools ?? [],
     responseDurationMs: latestTurn?.responseDurationMs,
@@ -143,6 +133,8 @@ export function latestTurnContextInspector(
     previous.legacyUsage?.length === result.legacyUsage?.length &&
     (!previous.legacyUsage || previous.legacyUsage.every((record, index) => record === result.legacyUsage?.[index])) &&
     previous.contextWindow === result.contextWindow &&
+    previous.inputLimit === result.inputLimit && previous.ceilingContextWindow === result.ceilingContextWindow &&
+    previous.contextWindowPercent === result.contextWindowPercent &&
     previous.contextWindowEstimated === result.contextWindowEstimated &&
     previous.compactedContextTokens === result.compactedContextTokens &&
     previous.responseDurationMs === result.responseDurationMs &&

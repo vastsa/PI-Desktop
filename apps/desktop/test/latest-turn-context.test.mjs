@@ -24,6 +24,39 @@ const providerModels = {
 };
 const providers = [{ id: "provider", contextWindow: 64_000, models: [] }];
 
+test("the same transcript follows the selected cap, reset, threshold and checkpoint occupancy", async () => {
+  const { autoCompactLine, composerContextUsage, contextUsageLevel } = await import("../src/lib/context-usage.ts");
+  const current = { providerId: "provider", modelId: "new" };
+  const messages = [message("u", "user", "start"), message("a", "assistant", "done", {
+    ...current, usage: { inputTokens: 167_000, outputTokens: 1_000, totalTokens: 168_000 },
+  })];
+  const inspect = (percent, compactions) => latestTurnContextInspector(messages, providerModels, [{
+    id: "provider", models: [{ id: "new", contextWindow: 1_000_000, contextWindowSource: "catalog", contextWindowPercent: percent }],
+  }], compactions, current);
+  const narrowed = inspect(20);
+  assert.equal(narrowed.ceilingContextWindow, 1_000_000);
+  assert.equal(composerContextUsage(narrowed).remainingPercent, 16);
+  const tight = inspect(15);
+  assert.equal(contextUsageLevel(composerContextUsage(tight).remainingPercent), "critical");
+  assert.equal(autoCompactLine(tight.inputLimit), 127_500);
+  assert.equal(autoCompactLine(tight.inputLimit, "codex"), 135_000);
+  assert.equal(autoCompactLine(tight.inputLimit, "codex", false), undefined);
+  assert.equal(composerContextUsage(inspect(15, [{ throughMessageId: "a", contextTokens: 30_000 }])).remainingPercent, 80);
+  assert.equal(inspect(100).contextWindow, 1_000_000);
+  assert.equal(inspect(100).ceilingContextWindow, undefined);
+});
+
+test("a prior model's cap does not follow a switch to an uncapped model", () => {
+  const messages = [message("a", "assistant", "done", {
+    providerId: "provider", modelId: "old", usage: { inputTokens: 150_000, outputTokens: 500 },
+  })];
+  const result = latestTurnContextInspector(messages, providerModels, [{
+    id: "provider", models: [{ id: "old", contextWindow: 1_000_000, contextWindowPercent: 20 }],
+  }], undefined, { providerId: "provider", modelId: "catalog-model" });
+  assert.equal(result.contextWindow, 256_000);
+  assert.equal(result.contextWindowPercent, undefined);
+});
+
 function message(id, role, content, extra = {}) {
   return {
     id,

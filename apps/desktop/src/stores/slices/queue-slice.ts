@@ -481,6 +481,8 @@ export function createQueueSlice({
           materializedKey = key;
         }
         if (!sessionId) throw new Error(i18n.t("errors.noActiveSession"));
+        const contextSave = get().pendingModelContextSave?.(sessionId);
+        if (contextSave && !await contextSave) return false;
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
         const staged = [...new Set(nonTaskReferences.filter(item => !item.plugin && isDraftAttachmentPath(item.path)).map(item => item.path))];
         if (draft && staged.length) {
