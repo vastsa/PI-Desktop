@@ -26,6 +26,15 @@ distinguish finite delivery from a healthy resident process.
 
 ## E2E-SESSION-ARTIFACTS-host
 
+Run `pnpm test:e2e:background-continuation` against a local fixture provider.
+Persist a user prompt, end the physical turn, then release the background
+process. In the automatic turn write and read back a report in `PI_OUTPUT_DIR`.
+Verify the chat link resolves to the original file and the list, target and
+preview agree. Insert a newer user round before a batched TaskReport from
+the continuation. Both reports must belong to the original prompt, not the
+newest round. Restart the Host, confirm access, then truncate the original
+round and require both link resolution and version lookup to fail.
+
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
 and built Shared package. Use only the isolated profile and synthetic files.
 Create eight sessions in one project. Write a generator via the native tool,
@@ -45,7 +54,8 @@ while present, and reports `notFound` after removal. Drive a real background
 Bash that writes intermediate output, ends its turn, then delete an unrelated
 later round: the live output must survive, and after release the final file
 must be recorded and locatable. Block object publication so a capture cannot
-be recorded: the raw output must remain after reconciliation, and capture must
+be recorded: require `artifactError.code = ARTIFACT_UNAVAILABLE` alongside
+exit code zero. The raw output must remain after reconciliation, and capture must
 succeed again after the storage fault is removed. Separately hide the origin turn of a live
 background task: retain its output until settlement or cancellation, then reclaim it and leave
 the list empty.
@@ -2493,7 +2503,11 @@ are withdrawn with ADR 0165.
   `@apps/desktop/src/App.tsx`. 7) Add a workspace directory link to an
   outside `page.md`, a second in-root `page.md`, and a link to an in-root file;
   check the exact linked path and a shorthand `page.md`. Repeat with a session
-  scratch directory link, and check a dangling link.
+  scratch directory link, and check a dangling link. 8) On Windows, click
+  inline and reference-style Markdown links to files under `.tmp` and
+  `_reports` directories, including Unicode names and spaces, in project and
+  temporary sessions. Include an angle-bracket UNC destination with a dotted
+  directory and a spaced Unicode filename.
 - **Expected**:
   - Opening the session paints the transcript without throwing.
   - Each chat path opens `apps/desktop/src/App.tsx` in the File Manager
@@ -2505,6 +2519,9 @@ are withdrawn with ADR 0165.
     targets, while an outside absolute path and a `~/` path stay plain text.
   - An absolute path under the workspace resolves to its workspace-relative
     target.
+  - Native Windows link destinations retain separators before punctuation;
+    `C:\work\.tmp\report.md` opens the same file as its inline-code path, and
+    UNC destinations retain both leading separators and the `.tmp` separator.
   - The markdown-file `../` link opens `docs/spec/00-baseline.md`, not a
     workspace-root `spec/00-baseline.md`.
   - A `../../../outside.ts` link from `docs/adr` stays inert.
@@ -3180,6 +3197,25 @@ permission-request UI below has isolated fixture automation.
 - **Automation**: `computer::tests::an_unsupported_platform_refuses_every_operation`
   in host-core covers the fallback backend every unported platform uses.
 - **Status**: NOT RUN — needs one run per platform, including Wayland.
+
+## E2E-TOOLS-bash-stderr-tail
+
+- In an isolated Agent workspace with Node on PATH, run a foreground Bash
+  script that writes 600 lines of 1023 `x` characters plus LF to stderr,
+  then `FINAL_ERROR\n` to stderr, then 600 KiB to stdout starting with
+  `START`. Exit with code 1. Use cmd on Windows for raw native streams.
+- Check the returned fields, excluding the command. Expect exit code 1,
+  `truncated: true`, the stdout prefix and the stderr diagnostic. Both
+  markers must name partial files of at most 512 KiB with those same ends.
+  Repeat with 200 lines and no stdout. The stderr file is now complete.
+  Repeat with 200,001 short lines and with one 600 KiB line ending in the
+  diagnostic followed by blank lines. Both partial copies retain the error.
+- With 4,000 short lines followed by `FINAL_ERROR\n\n`, expect the preview
+  to identify lines 2-4001 of 4002. With one 524,289-byte ASCII line, expect
+  `omitted 1 byte from the start (1 line affected)`.
+- For the handoff, pause after the oversized stderr using a release file.
+  Verify the running job includes the diagnostic, release it to print a
+  short second message to stderr, and verify both messages after exit.
 
 ## E2E-TOOLS-session-background-jobs
 

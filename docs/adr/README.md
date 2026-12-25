@@ -42,13 +42,15 @@ git history.
 | lan-webui-tool-approvals | [A trusted LAN device can decide its own pending tool requests](lan-webui-tool-approvals.md) | Accepted |
 | lan-webui-permission-parity | [Apply Desktop tool permissions to paired LAN turns](lan-webui-permission-parity.md) | Accepted |
 | lan-webui-attachments | [Send LAN browser attachments with the chat turn](lan-webui-attachments.md) | Accepted |
+| manual-goal-admission | [Recover a manual Goal resume after unavailable admission](manual-goal-admission.md) | Accepted |
 | turn-permission-ceiling | [Host-core enforces the remote permission ceiling per turn](turn-permission-ceiling.md) | Accepted |
 | codemode-sandbox-boundary | [Codemode sandbox execution boundary](codemode-sandbox-boundary.md) | Accepted |
 | scheduled-goal-resume | [Validate a scheduled Goal resumption in Host Core](scheduled-goal-resume.md) | Accepted |
 | ptc-mode | [PTC as a built-in execution mode](ptc-mode.md) | Accepted |
 | mode-definitions | [User-definable modes as staged workflows](mode-definitions.md) | Proposed |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
-| steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Accepted |
+| steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Superseded |
+| cooperative-steering | [Steering invalidates pending work, not running tools](cooperative-steering.md) | Accepted |
 | bundled-file-manager-ssh-agent | [Bundled File Manager uses the desktop SSH agent](bundled-file-manager-ssh-agent.md) | Accepted |
 | windows-ssh-askpass | [Windows native SSH askpass](windows-ssh-askpass.md) | Accepted (amends ADR 0293) |
 | file-manager-line-references | [File Manager line references](file-manager-line-references.md) | Implemented candidate |

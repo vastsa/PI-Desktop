@@ -1039,8 +1039,8 @@ of their own targets.
   with Saving tooltips and a Saving label on Send now; edit/remove leave both
   the queue and composer draft unchanged.
 - Send now promotes its row in click order and asks the Host to deliver it as
-  steering input into the active turn. Local foreground shell and read calls
-  receive cancellation; background delegates keep running. The input joins at
+  steering input into the active turn. Started operations and background
+  delegates keep running. The input joins at
   the next model-request boundary after the current tool batch settles.
   An idle Send now dispatches immediately. If promotion races the Host's first
   active-turn event or steering is temporarily refused, the Host retries at the
@@ -1079,9 +1079,9 @@ of their own targets.
   IME candidate (`isComposing` or key code 229) never sends or steers.
 - Steering appears as a user message in the current transcript, clears the
   draft immediately, and reaches the next model request after current operations
-  settle. It creates no FIFO row. Local foreground shell and read calls receive
-  cancellation; background commands and delegates continue. Other operations
-  settle normally. Show a waiting status while a tool remains active.
+  settle. It creates no FIFO row. Show the pending tool or next request while
+  waiting, distinguish skipped calls from failures, and do not present a local
+  echo or an accepted correction as a model acknowledgement.
 - Submission captures the session and current turn identity. If that target
   ends, rejects input, or is awaiting approval, the draft is restored in its
   own session and a concise error is shown. New text typed after submission
@@ -1822,7 +1822,10 @@ Project drag/drop follows these patterns:
   action before retrying. Requests remain single-flight after their hold ends.
 - The first upward scroll **gesture** (wheel / trackpad / touch / scrollbar /
   keyboard) pauses auto-scroll and shows the "↓ Scroll to bottom" button;
-  queued stream or resize follow work must not reverse that movement
+  queued stream or resize follow work must not reverse that movement. An upward
+  wheel keeps its intent across rendered frames, not only a fixed time, so a
+  scroll event a busy main thread delivers late still pauses follow (#3132).
+  Ctrl+wheel, horizontal wheel and nested-scroller input carry no such intent
 - Programmatic follow scrolling and layout-driven clamps never release follow:
   a scroll event with no preceding user input (for example a scrollTop clamp
   when the composer collapses after send or an indicator row unmounts) is
@@ -2170,5 +2173,14 @@ output, preserving whitespace and wrapping long lines within the dock. The
 command is visible as soon as the row expands, even when output is empty.
 
 ## Background completion continuation
+
+Visible user and system rows and installed checkpoint dividers close the
+current display segment permanently. Join an automatic reply only to an
+adjacent open segment with a trusted source. An absent checkpoint anchor
+waits for its page. Within a request, copy and rendering use local parts;
+the final segment owns actions and the request-wide operation ledger. A
+settled Bash snapshot updates its matching launch card by source turn and
+job ID, without mutating the original protocol result. A late usage record
+belongs to its actual model call, not to the most recent user row.
 
 Agent behavior → Execution offers a default-off “Continue after background jobs” switch. Enabling it permits the assistant to arrange follow-up using the current permission mode, without separate per-job approval. The task dock labels running intents “Continue when finished” and finished intents “Waiting to resume”. Pending rows survive reload and expose “Cancel continuation”; they cannot be dismissed while still pending. Cancellation withdraws only continuation, leaving the process and log accessible. Other states distinguish started, received, cancelled and failed. Completion never switches the active conversation or steals focus.

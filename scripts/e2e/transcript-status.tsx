@@ -174,6 +174,12 @@ export async function transcriptStatusProbe() {
       }
       activity({ phase: "waiting-model", since: Date.now() });
       oneStatus("run-activity-indicator", `${mode}: first wait receives phase changes`);
+      activity({ phase: "steering-pending", since: Date.now(), toolName: "Bash" });
+      check(indicator("run-activity-indicator")?.textContent?.includes(i18n.t("chat.steeringWaitingTool", { tool: "Bash" })),
+        `${mode}: steering names the pending operation without announcing cancellation`);
+      activity({ phase: "steering-pending", since: Date.now() });
+      check(indicator("run-activity-indicator")?.textContent?.includes(i18n.t("chat.steeringWaitingReply")),
+        `${mode}: accepted is not model consumption`);
       await render({ isRunning: false });
       check(!host.querySelector(".transcript-runtime-status") &&
         host.querySelectorAll(".message-row.user button:disabled").length === 0,

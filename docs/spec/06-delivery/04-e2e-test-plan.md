@@ -292,6 +292,8 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / C — Model switching during a running turn | E2E-MODEL-active-request-switch |
 | B / C / Quality — Task thinking override | E2E-SUBAGENT-task-thinking-override |
 | B / C / Quality — Gemini 3+ unsigned tool-call thought signature fallback | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
+| B / C / Quality — Gemini Pro unsupported minimal thinking level | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
+| B / C / Quality — Deterministic client request errors fail without retry | E2E-PROVIDER-non-retriable-client-request-errors |
 | B / C / Quality — Anthropic thinking synthetic completion user delivery | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
@@ -381,6 +383,8 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ | E2E-011f, E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation, E2E-QUEUE-send-now-wakes-subagents |
 | M6+ (Task thinking override) | E2E-SUBAGENT-task-thinking-override |
 | M6+ (Gemini 3+ thought signature fallback) | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
+| M6+ (Gemini Pro unsupported minimal thinking level) | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
+| M6+ (Non-retriable client request errors) | E2E-PROVIDER-non-retriable-client-request-errors |
 | M6+ (Anthropic thinking synthetic completion) | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |

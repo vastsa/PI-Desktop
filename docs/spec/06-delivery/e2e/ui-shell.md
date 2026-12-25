@@ -1074,6 +1074,10 @@ Status: Automated (unit / component / Electron E2E):
     existing shadows/focus rings. Prose ink mixes follow `--ds-text-primary`,
     and the `one-dark-pro` / `one-light` Shiki plate and its ink stay with the
     Shiki theme by design. This batch does not change plugin APIs.
+  - On built-in themes (no `data-plugin-theme`), `.thread-scroll` has no
+    full-viewport `mask-image` and `.composer-dock-docked::before` paints the
+    bottom fade scrim; when `data-plugin-theme` is active, the scrim hides and
+    `.thread-scroll` restores its two-stop `--composer-dock-height` mask.
 - **Specs linked**: `04-ux/07-ui-design-system.md`, `04-ux/08-component-spec.md`
 - **Acceptance**: D148
 - **Milestone**: M5
@@ -1547,6 +1551,19 @@ Status: Automated (unit / component / Electron E2E):
 - The chat home shows no first-run checklist.
 
 ## US-UI-24b Release update cards and modal cooperation
+
+On 0.25.2 beta, open Settings → About and check that 0.25.2 is upcoming.
+Open its single 11-card stack, step back and forward, close at 11/11 and
+reopen at 1/11. Verify no stable seen id was saved. Repeat in English and
+Simplified Chinese with reduced motion. On stable, expect no upcoming badge
+and one automatic display even if the beta preview was opened.
+- In normal motion, verify Plan selection, expert submenu avatars and versions,
+  the selected draft chip and its hover card, the PTC explanation, queued model,
+  open compression choices, picked HTML attachment and scheduled chat. Check
+  that each holds the result, with no menu outside the stage or focus change.
+  Usage shows speed, cache rate and estimated cost together; changes, artifacts
+  and mobile comparisons are also static. Revisit a card to restart it. In
+  reduced motion, expect only the final states. No draft or settings change.
 - With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
   English and Simplified Chinese. Check the usage total (6,420), 14 days,
   Codex style, joined status and example Chrome profile. Examples are inert:

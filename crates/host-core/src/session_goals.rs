@@ -21,6 +21,8 @@ use anyhow::{anyhow, Result};
 use crate::db::{now_ms, Connection, Database};
 use crate::mode_runs::{self, claimed_run_only, ControlAction, ControlParams, ModeRun, RunState};
 
+use model::ResumedGoalRun;
+
 pub use audit::{audit_goal_artifact, GoalAudit};
 pub use model::{
     CheckpointParams, DueSnapshot, GoalBudget, GoalStatus, ResumeDueParams, SessionGoal,
@@ -275,6 +277,7 @@ pub struct GoalStatusChange {
     pub goal: SessionGoal,
     pub continue_run: bool,
     pub changed_run: Option<ModeRun>,
+    pub resumed_run: Option<ResumedGoalRun>,
 }
 
 /// Pause, resume or close a Goal and its open execution in one Host transaction.
@@ -283,10 +286,28 @@ pub fn change_goal_status(
     session_id: &str,
     status: GoalStatus,
     expected_revision: i64,
+    expected_idle_run: Option<ResumedGoalRun>,
 ) -> Result<GoalStatusChange> {
     let tx = db.conn().unchecked_transaction()?;
     let mut goal = require_goal(&tx, session_id)?;
     check_revision(&goal, expected_revision)?;
+    // A failed manual dispatch may only restore the pause it just undid.
+    // A turn claim changes the run revision without changing the goal.
+    if let Some(expected) = expected_idle_run {
+        if status != GoalStatus::Paused
+            || goal.status != GoalStatus::Active
+            || goal.next_due_at.is_some()
+            || !mode_runs::open_run(db, session_id)?.is_some_and(|run| {
+                run.mode_id == "goal"
+                    && run.id == expected.id
+                    && run.revision == expected.revision
+                    && run.state == RunState::Running
+                    && run.active_turn_id.is_none()
+            })
+        {
+            return Err(goal_error("GOAL_REVISION_CONFLICT"));
+        }
+    }
     if goal.status.is_terminal() {
         return Err(goal_error("GOAL_CLOSED"));
     }
@@ -295,6 +316,7 @@ pub fn change_goal_status(
             goal,
             continue_run: false,
             changed_run: None,
+            resumed_run: None,
         });
     }
     goal.status = status;
@@ -344,6 +366,13 @@ pub fn change_goal_status(
     Ok(GoalStatusChange {
         goal,
         continue_run,
+        resumed_run: changed_run
+            .as_ref()
+            .filter(|_| continue_run)
+            .map(|run| ResumedGoalRun {
+                id: run.id.clone(),
+                revision: run.revision,
+            }),
         changed_run,
     })
 }
@@ -356,7 +385,7 @@ pub fn set_goal_status(
     status: GoalStatus,
     expected_revision: i64,
 ) -> Result<SessionGoal> {
-    Ok(change_goal_status(db, session_id, status, expected_revision)?.goal)
+    Ok(change_goal_status(db, session_id, status, expected_revision, None)?.goal)
 }
 
 /// Clear the persistent Goal and stop its staged execution atomically.

@@ -57,6 +57,10 @@ async fn capture_failure_preserves_original_output_and_later_capture_recovers() 
         .await;
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["content"]["exitCode"], 0, "{result}");
+    assert_eq!(
+        result["content"]["artifactError"]["code"],
+        "ARTIFACT_UNAVAILABLE"
+    );
     let output = PathBuf::from(result["content"]["stdout"].as_str().unwrap());
     assert_eq!(
         fs::read_to_string(output.join("original.txt")).unwrap(),
@@ -85,6 +89,7 @@ async fn capture_failure_preserves_original_output_and_later_capture_recovers() 
         )
         .await;
     assert_eq!(recovery["content"]["exitCode"], 0, "{recovery}");
+    assert!(recovery["content"]["artifactError"].is_null());
     let items = fixture.list(&session, None).await;
     assert_eq!(items["items"].as_array().unwrap().len(), 1, "{items}");
     assert_eq!(items["items"][0]["path"], "later.txt");
@@ -414,6 +419,7 @@ async fn hiding_a_live_background_turn_reclaims_after_settlement() {
     let snapshot = jobs::snapshot(&task, false).await;
     assert_eq!(snapshot["state"], "exited", "{snapshot}");
     assert_eq!(snapshot["exitCode"], 0);
+    assert_eq!(snapshot["artifactError"]["code"], "ARTIFACT_UNAVAILABLE");
     assert!(
         !output.exists(),
         "hidden output is reclaimed after the background task settles"

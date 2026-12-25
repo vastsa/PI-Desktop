@@ -18,6 +18,7 @@ import {
 import { isDelegationStartTool } from "./tool-display";
 import { messageContentFacts } from "./transcript-summary";
 import { continuationSource } from "./continuation-source";
+import { backgroundBashId } from "./request-results";
 
 export type TranscriptProjection = {
   entries: TranscriptEntry[];
@@ -89,6 +90,7 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
     previous.toolArgs !== next.toolArgs || previous.toolResult !== next.toolResult
   )) return false;
   if (previous.toolResult !== next.toolResult && (continuationSource(previous) || continuationSource(next))) return false;
+  if (backgroundBashId(previous) !== backgroundBashId(next)) return false;
   // Tool rows always occupy one activity slot, including their first output.
   // Parent user/system rows likewise do not split when their text changes.
   if (previous.role === "tool" || (!previous.parentToolCallId &&
@@ -215,6 +217,13 @@ function replaceMessages(state: ProjectionState, changes: UiMessage[]): Transcri
       }
     }
   }
+  if (historyChanged) {
+    const replacements = new Map([...turns.values()].filter(turn => turn.continues).map(turn => [turn.id, turn]));
+    if (replacements.size) entries.forEach((entry, index) => {
+      if (entry.kind !== "assistant-turn" || !entry.earlierSegments?.some(segment => replacements.has(segment.id))) return;
+      entries[index] = { ...entry, earlierSegments: entry.earlierSegments.map(segment => replacements.get(segment.id) ?? segment) };
+    });
+  }
   const unchanged = !turns.size && entries.every((entry, index) => entry === previous.entries[index]);
   return {
     entries: unchanged ? previous.entries : entries,
@@ -234,6 +243,14 @@ function incremental(state: ProjectionState, messages: UiMessage[], source: Proj
       const previous = state.messages[blockIndex * SESSION_MESSAGE_BLOCK_SIZE + offset];
       if (previous === next) continue;
       if (!previous || !canReplace(previous, next)) return undefined;
+      if (backgroundBashId(previous)) {
+        for (const location of state.locations.get(previous.id) ?? []) {
+          const entry = state.projection.entries[location.entry];
+          if (entry.kind !== "assistant-turn" || location.part === undefined || location.item === undefined) continue;
+          const part = entry.parts[location.part];
+          if (part.kind === "activity" && part.items[location.item].message !== previous) return undefined;
+        }
+      }
       changes.push(next);
     }
   }

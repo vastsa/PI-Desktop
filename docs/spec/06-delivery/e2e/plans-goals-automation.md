@@ -602,6 +602,26 @@ being fetched on every subsequent poll.
 - **Milestone**: M5
 - **Status**: Documented; provider/UI journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-121A: Manual Goal resume admission recovery
+
+- **Preconditions**: A paused Goal with an idle run and a previous checkpoint,
+  controlled Host/admission responses.
+- **Steps**: Click Resume. Reject the first admission with
+  `AGENT_UNAVAILABLE` and allow one retry, then repeat with both attempts
+  failing. Repeat with `MODE_CONTINUATION_SKIPPED`, `MODE_CLAIM_REJECTED`,
+  `INTERNAL`, or an uncoded transport error. Race the compensation with a
+  new claim, Goal revision or deadline, Host replacement, or application quit.
+- **Expected**: Unavailable admission alone retries once. Terminal non-busy
+  errors restore Pause only while the original idle Goal/run is unchanged.
+  A busy or newly claimed run is not replayed or paused. A refused
+  compensation preserves the original error. Resume can be tried again.
+- **Specs linked**: [Host RPC](../../03-runtime/06-host-rpc-protocol.md),
+  [manual Goal admission ADR](../../../adr/manual-goal-admission.md).
+- **Acceptance**: C (conversation & stream), F (persistence), H (diagnostics)
+- **Milestone**: M6+
+- **Status**: Automated IPC/coordinator and Host RPC regressions; packaged
+  Goal bar journey not yet automated.
+
 ## E2E-121: A user-selected Goal runs to evidence or a blocker
 
 - **Preconditions**: Idle project session, shipped Goal definition, isolated
@@ -926,9 +946,10 @@ not a claim of installed-client or live-provider acceptance.
   proxy and use Host-recorded execution, not a model verdict. Restart preserves
   terminal/waiting state; duplicate settlement cannot recharge accounting.
 - **Companion negatives**: Runtime/Host tests cover invalid/oversized reports,
-  original exit gates, stale/cross-session claims, paused/stopped runs and input
-  edits. The stdio proxy tests retain denies for start/control/update/resolve/
-  settlement and configuration methods. Saved snapshots gain reporting guidance
+  original exit gates, stale/cross-session claims, paused/stopped runs, input
+  edits, and a report-less completion after a stored blocked report. The stdio
+  proxy tests retain denies for start/control/update/resolve/settlement and
+  configuration methods. Saved snapshots gain reporting guidance
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.

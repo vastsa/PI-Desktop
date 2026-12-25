@@ -440,7 +440,9 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
                 let stage = definition.stage(&run.stage_id);
                 if run.advanced_in_turn || stage.is_some_and(|stage| stage.looping) {
                     continue_run = true;
-                } else if stage.is_some_and(|stage| stage.exit.is_empty()) {
+                } else if stage.is_some_and(|stage| stage.exit.is_empty())
+                    && !run.has_blocked_report()
+                {
                     continue_run = matches!(
                         pass_transition(&mut run, definition),
                         Transition::Advanced(_)

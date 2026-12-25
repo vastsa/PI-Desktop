@@ -599,14 +599,21 @@ to later refresh and inference; the vendor picker does not collect them.
   `{ ok, keptCount, discardedCount, abortedTurnId }`. No transcript snapshot
   is in the request or the result. Additive on protocol v11 (ADR 0216)
 
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling? })` —
+- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling?, continuationRequestId? })` —
   starts one durable turn. For a collaboration dispatch, host-core checks the
   target and permission bound, freezes the queued members, binds them to the
   turn and removes its queue entry in one transaction. It returns `turnId`,
   the recorded `permissionCeiling`, and `sessionMessage: { content, origin }`.
   The runtime uses that input for both transcript and model, never an earlier
   queue preview or caller-supplied replacement. Ordinary turns have no
-  `sessionMessage` payload.
+  `sessionMessage` payload. Main supplies `continuationRequestId` only from a
+  trusted automatic handoff. It identifies a same-session top-level user
+  turn for artifact ownership, never a permission grant or replacement for
+  the physical `turnId`. The binding ends at turn settlement or session
+  deletion. `backgroundContinuations.list` ready jobs may carry `requestId`
+  saved at registration alongside the physical `sourceTurnId`. Group only
+  jobs with the same session, source and request. Older callers omit both
+  optional request fields and ordinary turns keep their existing ownership.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` / `session.queueSteerAttempt`
   — the Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v18); push is
@@ -758,6 +765,24 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
   `message.usage`. The user-facing dashboard is plugin `pi.token-insights`
   (D335 / ADR 0173), not a Settings destination.
 
+### Manual Goal resumption
+
+When `goals.setStatus` resumes a Goal run that has no active turn, Host
+returns `continue: true` and `resumedRun: { id, revision }`. Desktop waits
+for Agent Host admission. On `AGENT_UNAVAILABLE`, retry once after 250 ms
+only if the same Host still owns the unchanged active Goal and running
+Goal run, with no deadline or active turn. An active or queued user turn
+takes precedence. Other failures do not trigger an automatic retry.
+
+On any terminal non-busy admission failure (including a second unavailable
+admission), Main requests `goals.setStatus` with
+`status: "paused"`, the resumed Goal's `expectedRevision` and the original
+`resumedRun` as `expectedIdleRun`. Host rejects a stale recovery with
+`GOAL_REVISION_CONFLICT` under the state lock. The Goal bar reports the
+original admission error and refreshes the status even when the guarded Pause
+is refused. The renderer cannot set the run guard.
+See [manual Goal admission](../../adr/manual-goal-admission.md).
+
 ### Plan and Goal state and approvals
 
 The optional `kind` (`plan | goal`, default `plan`) distinguishes Plan from
@@ -886,8 +911,16 @@ Additive `worktree.*` methods; no protocol version bump. Failures use code
 ### Tools
 - `tools.list`
 - `tools.execute`
+- `tools.skipPending`
 - `tools.abort`
 - `tools.output` notifications for ordered `stdout`/`stderr` chunks
+
+`tools.execute` optionally carries a fresh UUID `admissionId`. `tools.skipPending`
+matches `sessionId`, `toolCallId` and this UUID. `{ found }` indicates a pending
+registration, not settlement. Early invalidations are bounded (1024 entries,
+60 seconds). A winning invalidation produces `TOOL_SKIPPED` on the original
+execute response; once dispatch wins, only the real tool result settles it.
+Neither a miss nor an unsupported method authorizes cancelling the tool.
 
 `tools.abort` accepts `sessionId`, `toolCallId`, and the optional `toolName`.
 Current runtimes include the name so Host cancellation is scoped to the exact
@@ -914,6 +947,14 @@ Output chunks do not emit `backgroundTasks.changed`; the event remains a
 lifecycle invalidation, not a high-volume log transport. Clients fetch only the
 selected output preview. A terminal snapshot includes the final drained output,
 and shutdown signals every registered task even during a concurrent output read.
+
+Resolve the task under the registry lock, then release it before waiting for
+the output cell or constructing a response. Byte cursors are independent per
+stream: copy only the retained suffix after each offset, advancing past a split
+UTF-8 character. A cursor older than retained history resets only its stream;
+a current or future cursor returns an empty delta. Model observations use the
+same suffix rule with an 8 KiB per-stream budget. Output polling never appends
+transcript rows or changes delivery ownership.
 
 `backgroundTasks.list` stays session-agnostic: it returns every task in the
 registry newest-first by actual start time (across all task states), each
@@ -1834,6 +1875,12 @@ observation time, not guaranteed future dispatch. `continuationRequested` on a
 daemon launch is not proof of registration. The field is additive to version 1;
 older Hosts may omit it. A missing value never authorizes automatic handoff.
 
+When session artifact registration fails or is incomplete, local Bash and
+native write result content and background job snapshots can include
+`artifactError: { code: "ARTIFACT_UNAVAILABLE", message: string }`. This
+additive diagnostic does not turn a successful mutation into a failed command
+or authorize replay. Its absence is not evidence that a file was produced.
+
 Each method requires an existing local Agent-mode session. Foreign and missing
 job IDs both return NOT_FOUND. Invalid parameters return INVALID_PARAMS; a
 contract-mode session returns PERMISSION_DENIED. Calls never rebind an existing
@@ -1910,7 +1957,10 @@ the existing exit gates must still pass. `blocked` requires a blocker reason and
 unfinished/unverified work, persists `completionReport`, sets `waiting/blocked`
 and returns a blocked outcome without evaluating success gates. Settlement does
 not continue it. The report validates model evidence structure, not its truth.
-Legacy calls without a report and saved definition snapshots remain valid.
+Legacy calls without a report and saved definition snapshots remain valid,
+except that a run whose stored `completionReport` is `blocked` needs a new
+`completed` report to finish: a report-less call returns
+`MODE_INVALID_ARGUMENT` before artifact writes.
 A call with a report must include the claim's frozen `input`; a missing or
 changed input is rejected with `MODE_INPUT_CHANGED` before artifact writes.
 

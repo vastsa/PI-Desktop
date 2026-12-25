@@ -15,6 +15,7 @@ fn task_with_id(id: &str, started_at: Instant, state: BackgroundTaskState) -> Ba
         started_at,
         shared: Arc::new(tokio::sync::Mutex::new(TaskShared {
             state,
+            artifact_failed: false,
             exit_code: None,
             stdout: VecDeque::new(),
             stderr: VecDeque::new(),

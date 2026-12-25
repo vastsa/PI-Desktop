@@ -4436,7 +4436,7 @@ See ADR 0038.
   hard-edged rectangle of the built-in workspace colour across the bottom of the
   chat. No theme region could reach that band: the only lever was
   `--ds-bg-primary` itself, which every other primary surface follows.
-- `.composer-dock-docked` now paints nothing, and `.thread-scroll` masks its own
+- Originally, `.composer-dock-docked` painted nothing, and `.thread-scroll` masked its own
   content out with `linear-gradient(to bottom, #000 calc(100% -
   var(--composer-dock-height) - 16px), transparent calc(100% -
   var(--composer-dock-height) + 2px))`. The gradient resolves against the
@@ -4451,8 +4451,14 @@ See ADR 0038.
   shell) were already opaque and are siblings of `.thread-wrap`, so they are
   unaffected. The scrollport's last 18px of scrollbar now fades instead of being
   covered by the band.
+- Follow-up: built-in solid themes do not need a full-viewport scroller mask.
+  They paint the scroller with `--ds-bg-primary` and use a bottom-only gradient
+  scrim on `.composer-dock-docked::before`, behind the Composer stack. Plugin
+  themes keep the transparent scrollport and original two-stop mask; the dock
+  scrim is hidden so contributed conversation backgrounds remain visible.
 - Renderer CSS and the theme surface regression change only. The theme surface
-  probe pins the dock to fully transparent and asserts the mask tracks
+  probe verifies the transparent dock container in both modes, the built-in
+  scrim instead of a scroller mask, and the plugin mask tracking
   `--composer-dock-height`. There is no scroll state, protocol, persistence,
   theme schema, or permission change. See `04-ux/08-component-spec.md` and
   E2E-CHAT-opaque-floating-decision-and-retry-surfaces.

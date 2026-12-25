@@ -311,6 +311,10 @@ result. Options may be plain strings or `{ label, description? }` objects; the
 selected label remains the answer value. Stopping the turn resolves outstanding
 questions as skipped.
 
+Steering is not Stop. An invalidated pending approval is withdrawn, and a
+late decision cannot dispatch the skipped operation. Even after approval the
+Host checks admission before dispatch. Once claimed, tools settle normally.
+
 A stop sends a typed `tools.abort` request for each in-flight call (ADR
 tool-abort-abandons-host-call). Host-core registers cancellation before
 permission evaluation, so a pending approval or queued admission is cancelled
@@ -420,6 +424,15 @@ replace the working directory, `PI_SCRATCH_DIR`, or any tool grant. Use it for
 final non-project deliveries when the user did not request another path.
 Remote workspaces, setup commands and mode gates do not receive this binding.
 Failure to prepare storage does not prevent the command from running.
+
+`<turn>` is the owning user round's runtime turn. For an automatic Bash or
+TaskReport continuation, use the original request, not the physical turn or
+the latest prompt. Pin the owner before execution. A successful process exit
+or native write is not proof of archival: `artifactError` with code
+`ARTIFACT_UNAVAILABLE` signals missing ownership or incomplete capture on an
+otherwise successful result. Do not claim delivery from that result. A
+settled background job exposes the same diagnostic in its snapshot; its
+process state, exit code and output streams are unchanged.
 
 Collect regular, single-link files at actual process settlement, not when a
 job ID is returned. The same owner follows an explicit background job or a
@@ -790,6 +803,9 @@ Host execution baseline:
   `184px` auto-scrolling output viewport (`role="log"`, pause-on-scroll-up with
   floating `Follow latest` button) reading incremental `stdoutOffset` /
   `stderrOffset` deltas with independent `stdoutReset` / `stderrReset` tracking.
+  Log polling does not focus the preview, reopen a disclosure or move a reader
+  back to the bottom. Same-job progress patches the owning row without walking
+  unrelated history; a delivered terminal snapshot wins over late progress.
   No manual handoff ("send to AI") or "cancel continuation" controls exist;
   users only stop items or stop everything. Existing approval and Ask input
   gating is unchanged.

@@ -7,7 +7,6 @@ import { useStartupGuideRequest } from "../startup/startup-guide-request";
 import {
   nextUpdateCardRelease,
   RELEASE_UPDATE_CARDS,
-  resolveUpdateCards,
   updateCardRequestTarget,
 } from "./update-card-content";
 import { safeExternalUrl, type UpdateCardLink, updateCardsShown } from "./update-card-model";
@@ -51,7 +50,7 @@ export function UpdateCardsHost({ active }: { active: boolean }) {
   const recordedIds = useRef(new Set<string>());
 
   const shown = useMemo(
-    () => (shownId ? resolveUpdateCards({ id: shownId }, language) : null),
+    () => updateCardRequestTarget(shownId, language),
     [shownId, language],
   );
 
@@ -91,7 +90,7 @@ export function UpdateCardsHost({ active }: { active: boolean }) {
   const visible = shown !== null && active && !dialogOpen;
 
   useEffect(() => {
-    if (!visible || !shown || recordedIds.current.has(shown.id)) return;
+    if (!visible || !shown || shown.upcoming || recordedIds.current.has(shown.id)) return;
     recordedIds.current.add(shown.id);
     saveUpdateCardsRecord(
       updateCardsShown({ id: shown.id, cards: shown.copy.cards }, loadUpdateCardsRecord()),

@@ -159,6 +159,51 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Automated coverage:** `packages/agent-runtime/src/agent-errors.test.ts`.
 - **Specs:** `03-runtime/08-error-codes.md` §3.2.
 
+## E2E-PROVIDER-non-retriable-client-request-errors
+
+- **Preconditions:** Isolated Agent runtime classifier, retry stream, and
+  `completeOneShot` with stubbed transports; no credentials, network, or user
+  history.
+- **Steps:** Surface deterministic adapter/binding validation errors (such as
+  an invalid Google `thinkingLevelMap` for `gemini-3.1-pro-preview`, missing
+  Vertex project/location, invalid/missing Azure OpenAI base URL, or missing
+  API implementation/provider registration), missing local provider
+  credentials, and non-network JavaScript runtime errors (`TypeError`,
+  `RangeError`, `ReferenceError`, `URIError`, `EvalError`, both as native
+  instances and flattened strings, including SDK `"Connection error.: <msg>"`
+  wrappers, keyword-shadowed names, loose mid-string `(503)` /
+  `Invalid status code: 500`, messages containing `stream` or `upstream`, empty
+  `errorMessage` with `cause` or `errorDetails`, and via `completeOneShot`).
+  Separately surface `TypeError` fetch transport failures (`fetch failed`,
+  `Failed to fetch`, `Load failed`, `NetworkError`, `Network request failed`,
+  `error sending request for url`, socket connection/close failures,
+  `"Connection error."`, `"Connection error.: ECONNRESET"`, `"other side
+  closed"`, `"connection reset by peer"`), `TypeError: terminated`, `TypeError:
+  Premature close`, `TypeError: request timed out`, `SyntaxError`, generic
+  stream errors (`stream error`, `SSE stream error`, `upstream unavailable`),
+  statusless upstream failures, a genuine HTTP 429 whose body contains
+  `"is not defined"`, and HTTP 502 with a `TypeError` message.
+- **Expected:** Deterministic adapter validation errors and non-network JS
+  runtime errors end immediately on the first attempt as non-retriable
+  `PROVIDER_ERROR` (without entering retry backoff, attaching a `"429: "`
+  prefix, reporting a loose `providerStatus`, or claiming
+  `details.origin: "local"`), and missing local credentials map to
+  non-retriable `PROVIDER_UNAUTHORIZED`. Empty `errorMessage` falls back to a
+  non-empty `cause.message`, the built-in error name on thrown runtime errors,
+  or `"Completion failed."` in `completeOneShot` (and an own `cause: undefined`
+  with no `errorMessage` stays retryable `PROVIDER_ERROR`). Transport
+  `TypeError`s stay retryable `NETWORK_ERROR`; `terminated`, `Premature close`,
+  timeouts, `SyntaxError`, generic stream failures, unrecognized statusless
+  upstream messages, HTTP 429 `"is not defined"` bodies (with the `"429: "`
+  prefix preserved), and HTTP 502 responses remain retryable.
+- **Coverage:** `packages/agent-runtime/src/agent-errors.test.ts`,
+  `packages/agent-runtime/src/provider-retry.test.ts`, and
+  `packages/agent-runtime/src/one-shot-complete.test.ts`.
+- **Specs:** [Error codes](../../03-runtime/08-error-codes.md) §3.2 and §4.
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime classifier/retry/one-shot regression coverage added.
+
 ## E2E-PROVIDER-anthropic-oauth-claude-code-identity
 
 - **Preconditions:** Built desktop, isolated Host data directory and Electron
@@ -370,6 +415,43 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   and `packages/agent-runtime/src/assistant-provider-replay.test.ts`. Live
   Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`,
   `pnpm test:e2e:background-continuation`, `pnpm test:e2e:async-scheduling`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
+## E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level
+
+- **Preconditions:** Google Generative AI or Google Vertex Gemini models using
+  the bundled `models.dev` snapshot or generic custom bindings behind a stubbed
+  transport, with no live credentials or external API calls.
+- **Steps:** Exercise `googleWireCompat` (including rolling
+  `gemini-(pro|flash|flash-lite)-latest` aliases), `googleThinkingLevelMap`
+  (effort-ladder, hybrid, explicit override, `budget_tokens`, `compat`,
+  `reasoning: false`, malformed `effort.values`, narrow/unmapped extended
+  `supportedThinkingLevels`, and two-digit major versions), `completeOneShot`
+  and disabled-thinking `streamSimple` on catalog `gemini-3.1-pro-preview`,
+  custom `gemini-3-pro-preview` / `gemini-3.1-pro-preview` /
+  `gemini-4-pro-preview` / `gemini-pro-latest`, `gemini-3-flash-preview`,
+  `gemini-2.5-pro`, and `gemini-2.5-flash`, and call `createPluginCompletion`
+  with omitted `thinkingLevel` (the `pi.official-enhancements` default) on
+  catalog `gemini-3.1-pro-preview`, `gemini-3-pro-preview`,
+  `gemini-3-pro-custom`, and `gemini-3-flash-preview`.
+- **Expected:** On Google wire APIs, omitted base levels (`off`, `minimal`,
+  `low`, `medium`, `high`) on effort-ladder models are pinned to `null` in
+  `thinkingLevelMap` when another usable level exists, while `budget_tokens`
+  models keep their existing map. Catalog and custom Gemini 3+ Pro models send
+  `thinkingConfig.thinkingLevel: "LOW"` and never `"MINIMAL"` or
+  `thinkingBudget: 0` (even with legacy bindings or a `["minimal"]`-only custom
+  binding, while respecting explicit map entries and never emptying supported
+  levels). `gemini-3-flash-preview` continues sending `"MINIMAL"`, and
+  `gemini-2.5-pro` / `gemini-2.5-flash` keep `thinkingBudget`. Non-Google wire
+  APIs and `models.dev` entries are untouched.
+- **Coverage:** `packages/agent-runtime/src/google-compat.test.ts` and
+  `apps/desktop/test/plugin-complete.test.mjs` (which stubs
+  `resolveAgentRuntimeLaunch` rather than loading `pi.official-enhancements`).
+  Live Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`)
   remain separate from these offline unit tests.
 - **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
 - **Acceptance:** B (model configuration), C (conversation & stream), Quality.

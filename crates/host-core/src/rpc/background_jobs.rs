@@ -123,19 +123,18 @@ pub(super) async fn handle_background_task(
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let stdout_offset = params.get("stdoutOffset").and_then(Value::as_u64);
             let stderr_offset = params.get("stderrOffset").and_then(Value::as_u64);
-            let st = state.lock().await;
-            match crate::background_tasks::output::task_output_incremental(
-                &st.background_tasks,
-                id,
-                stdout_offset,
-                stderr_offset,
+            let task = state
+                .lock()
+                .await
+                .background_tasks
+                .tasks
+                .get(id)
+                .cloned()
+                .ok_or_else(|| rpc_err(1007, "task not found", "NOT_FOUND"))?;
+            Ok(
+                crate::background_tasks::output::read_output(&task, stdout_offset, stderr_offset)
+                    .await,
             )
-            .await
-            {
-                Ok(Some(output)) => Ok(output),
-                Ok(None) => Err(rpc_err(1007, "task not found", "NOT_FOUND")),
-                Err(message) => Err(rpc_err(1000, message, "INTERNAL")),
-            }
         }
         "backgroundTasks.stop" => {
             let id = params

@@ -308,7 +308,7 @@ export function registerAgentIpc({
       }
       if (!result.accepted) releaseMessageId?.();
       else expertServices?.instances.cancelChecks(req.sessionId);
-      return result;
+      return result.accepted && req.messageId && messageId !== req.messageId ? { ...result, messageId } : result;
     } catch (error) {
       // After an uncertain steer RPC the runtime may still persist this id.
       // Keep the reservation until message_start or turn close releases it.
@@ -518,19 +518,19 @@ export function registerAgentIpc({
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
     // beginTurn atomically claims the stable queue key and freezes its surviving receipts.
+    const continuationRequestId = agentHostBridge?.requests?.continuationRoot(req.sessionId, background);
     const turn = await host.call<TurnClaim>("session.beginTurn", {
       sessionId: req.sessionId,
+      ...(continuationRequestId ? { continuationRequestId } : {}),
       providerId: launch.providerId,
       modelId: launch.modelId,
       ...(sessionMessageId ? { sessionMessageId } : {}),
       ...turnCeilingParams(permissionCeiling),
     });
     const durableTurnId = String(turn?.turnId ?? "").trim();
-    if (!durableTurnId) {
-      throw new Error("session.beginTurn returned no turn");
-    }
+    if (!durableTurnId) throw new Error("session.beginTurn returned no turn");
     activeTurns.set(req.sessionId, durableTurnId);
-    const requestId = agentHostBridge?.requests?.bind(req.sessionId, durableTurnId, background);
+    const requestId = agentHostBridge?.requests?.bind(req.sessionId, durableTurnId, background, continuationRequestId);
     expertServices?.instances.markTurnStarted(req.sessionId, durableTurnId);
     // A scheduled runner claims its run before sending this prompt. Bind that
     // claim to the host-created turn now, so a turn ending before the prompt

@@ -2,6 +2,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { hostedSearchReplayProjection } from "@earendil-works/pi-ai/utils/hosted-search";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { orderToolArguments } from "./agent-messages.js";
+import { omitUnpairedHostedSearch } from "./hosted-search-pairing.js";
 import { omitOversizedImages } from "./image-admission.js";
 
 export type CompactionSummaryMessage = {
@@ -158,8 +159,9 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
     }
   }
   // Every provider request passes through here, including restored history
-  // that already holds an image the provider would reject (issue #1913).
-  return omitOversizedImages(converted);
+  // that already holds an image the provider would reject (issue #1913), and
+  // a hosted search whose stream ended before its result arrived.
+  return omitOversizedImages(omitUnpairedHostedSearch(converted));
 }
 
 function asProviderMessage(message: unknown): Message {

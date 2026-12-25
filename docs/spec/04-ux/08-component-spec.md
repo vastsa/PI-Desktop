@@ -2039,6 +2039,10 @@ storage but compose into one assistant turn until the next user message.
 
 ### 7.5a Global session content search
 
+- Closing search retains the query in memory and stops list derivation,
+  command lookup and result loading. Reopening refreshes the results and
+  starts at the first option. A late selection from a closed dialog or
+  superseded query cannot navigate to a match or close the new dialog.
 - The existing global search input matches session titles, project metadata,
   and indexed user/assistant message text across all host-visible sessions.
 - Group matches by session, show the complete matching-message count, and
@@ -2213,7 +2217,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Confirmation is scoped to the message text, workspace path, and session; changing
   any of these discards old results and cancels queued work. Newly created
   files are reconsidered when the message remounts or its scope changes, not
-  by polling. Non-ASCII filenames, spaces, and Windows drive/backslash paths
+  by polling. Native Windows Markdown link destinations preserve single
+  backslash separators before punctuation, including `.tmp` and `_reports`
+  directory names. UNC destinations preserve both leading separators and
+  subsequent path separators; doubled separators retain Markdown escape
+  semantics.
+  Non-ASCII filenames, spaces, and Windows drive/backslash paths
   remain whole candidates. An exact absolute path to an existing file outside
   the managed roots verifies like an in-root one (ADR 0339), dotfile folders
   such as `.ssh` included. Home paths stay plain. A Markdown link whose destination is an absolute path
@@ -2309,11 +2318,15 @@ Single message render — either user (plaintext) or assistant (markdown streami
   background or outer border. Its Sparkles/chevron trigger uses secondary text,
   and the expanded markdown is indented by a subtle theme-token left rule. It
   is never concatenated into answer markdown.
- - Long user messages default to a six-line preview, measured at the rendered
-   width and font. The preview fades at the bottom and has a centered text
-   button with a chevron to show or hide the full message. Six or fewer lines
-   have no button. The choice is renderer-local; search reveals a matching
-   message, and copying and editing still use the complete original text.
+- User messages default to a six-line preview with a bottom fade and a
+  centered text-and-chevron toggle. Within 1,024 UTF-16 units, measure at the
+  rendered width and font and omit the toggle for six or fewer lines.
+  For longer bodies, mount at most 1,024 units while folded and always offer
+  expansion. Count the entire body across paragraphs, including extra length
+  from resolved mention labels. Preserve surrogate pairs and avoid creating
+  links from partial targets. Expansion and search reveal the full text.
+  The choice stays local to the renderer. Selection covers mounted text.
+  Message copy and editing retain their original full-text sources.
 - Hover actions: quiet icon-only action chips under the bubble — Copy on idle
   assistant turns; Fork and Regenerate on completed assistant turns; Edit and
   Delete on user turns. A streaming assistant turn omits its Copy action until
@@ -2758,9 +2771,12 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   `target="_blank"` so main routes through `shell.openExternal` after the
   http(s)/mailto allowlist (D330); in-window navigation stays blocked.
 - **Long transcript behavior**: `.thread-scroll` sets `overflow-anchor: none`
-  (pinned-follow owns the scroll position), `.message-row` and
-  `.tool-activity-group` use `content-visibility: auto` with an intrinsic size so
-  far-offscreen rows skip layout and paint, and offscreen Mermaid diagrams defer
+  (pinned-follow owns the scroll position) and paints an opaque
+  `background: var(--ds-bg-primary)` on built-in solid themes (restoring
+  `background: transparent` + `mask-image` when `[data-plugin-theme]` is
+  active). `.message-row` and `.tool-activity-group` use
+  `content-visibility: auto` with an intrinsic size so far-offscreen rows skip
+  layout and paint, and offscreen Mermaid diagrams defer
   loading and layout until they approach the viewport.
 - **Bounded first commit**: activating a session whose history exceeds the
   initial mount budget mounts only the newest entries in that commit, with a
@@ -3610,12 +3626,14 @@ reasoning-level control.
   `.composer-toolbar` spacing, minimum heights, theme surfaces, and controls.
   Only the parent placement and the localized placeholder copy differ between
   the empty home and a recorded conversation. In a recorded conversation,
-  `.composer-dock-docked` paints no backing of its own: `.thread-scroll` masks
-  its own content out across the trailing reserve the transcript holds below
-  the Composer's measured height, so rows fade at the Composer boundary instead
-  of remaining visible beneath the floating shell or through its rounded outer
-  corners, and the conversation pane's own surface stays visible behind the
-  dock (issue #728, D624).
+  `.composer-dock-docked` keeps a transparent container background. On built-in
+  solid themes, `.composer-dock-docked::before` paints a bottom gradient fade to
+  `--ds-bg-primary` across the composer reserve so `.thread-scroll` avoids a
+  full-viewport `mask-image` offscreen render pass during scrolling and
+  streaming. When a plugin theme (`[data-plugin-theme]`) is active, the scrim
+  hides and `.thread-scroll` masks its own content out across the trailing
+  reserve so custom conversation surfaces stay visible behind the dock (issue
+  #728, D624).
 - Empty draft height: `.composer-input` uses `min-height: 3lh`, so an idle
   composer shows three lines of input before it grows with the draft.
 - Scroll stability: The thread scrollport reserves one stable trailing gutter,

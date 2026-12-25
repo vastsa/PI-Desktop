@@ -43,6 +43,21 @@ export type AssistantTurnSummary = {
 };
 
 const summaries = new WeakMap<readonly AssistantTurnPart[], AssistantTurnSummary>();
+const requestSummaries = new WeakMap<AssistantTurnEntry, AssistantTurnSummary>();
+
+export function getRequestSummary(entry: AssistantTurnEntry): AssistantTurnSummary {
+  if (!entry.earlierSegments) return getAssistantTurnSummary(entry);
+  const cached = requestSummaries.get(entry);
+  if (cached) return cached;
+  const segments = [...entry.earlierSegments, entry];
+  const summary = getAssistantTurnSummary({
+    kind: "assistant-turn", id: entry.id,
+    parts: segments.flatMap(segment => segment.parts),
+    modelMessages: segments.flatMap(assistantTurnModelMessages),
+  });
+  requestSummaries.set(entry, summary);
+  return summary;
+}
 const summariesWithModelMessages = new WeakMap<
   readonly AssistantTurnPart[],
   WeakMap<readonly UiMessage[], AssistantTurnSummary>

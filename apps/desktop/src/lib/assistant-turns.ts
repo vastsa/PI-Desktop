@@ -12,6 +12,7 @@ import { getToolAction, isDelegationStartTool } from "./tool-display";
 import { sameScriptCalls, scriptActivity } from "./script-activity";
 import { getAssistantTurnSummary, messageContentFacts } from "./transcript-summary";
 import { continuationSource } from "./continuation-source";
+import { attachRequestResults } from "./request-results";
 import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
 export type AssistantActivityItem =
@@ -63,6 +64,9 @@ export type AssistantTurnEntry = {
   id: string;
   anchorId?: string;
   parts: AssistantTurnPart[];
+  continues?: true;
+  earlierSegments?: readonly AssistantTurnEntry[];
+  reports?: UiMessage[];
   /**
    * Top-level assistant replies of this turn in stream order, present only
    * when the turn includes at least one filtered-out assistant reply carrying
@@ -392,15 +396,7 @@ export function buildTranscriptEntries(
   };
 
   let previousRootTurnId: string | undefined;
-  const owners = new Map<string, AssistantTurnEntry>();
-  const continuations = new Set<string>();
-  for (const message of messages) {
-    const source = continuationSource(message);
-    if (source) {
-      continuations.add(source.requestId);
-      continuations.add(source.sourceTurnId);
-    }
-  }
+  const requests = new Map<string, AssistantTurnEntry[]>();
   const delivered = new Set<string>();
   for (const message of messages) {
     if (message.parentToolCallId || scripts.attached.has(message)) continue;
@@ -413,16 +409,21 @@ export function buildTranscriptEntries(
     if (source && delivered.has(message.id)) continue;
     if (source) delivered.add(message.id);
     if (isVisible) visible.push(message);
+    let segments = rootTurnId ? requests.get(rootTurnId) : undefined;
     if (rootTurnId) {
-      if (previousRootTurnId && rootTurnId !== previousRootTurnId) closeTurn();
-      if (source) continuations.add(rootTurnId);
-      if (!turn && continuations.has(rootTurnId) && message.role !== "user" && message.role !== "system") {
-        turn = owners.get(rootTurnId) ?? (source && (owners.get(source.sourceTurnId) ?? owners.get(source.requestId)));
-        if (turn) {
-          turnModelMessages = turn.modelMessages ?? assistantTurnModelMessages(turn);
-          turnHasHiddenModelMessage = true;
+      if (source && !segments) {
+        const direct = requests.get(source.sourceTurnId);
+        const root = requests.get(source.requestId);
+        if (!direct || !root || direct === root) {
+          segments = direct ?? root ?? [];
+          requests.set(source.requestId, segments);
+          requests.set(source.sourceTurnId, segments);
         }
       }
+      if (previousRootTurnId && rootTurnId !== previousRootTurnId &&
+          (!source || !turn || segments?.at(-1) !== turn)) closeTurn();
+      segments ??= [];
+      requests.set(rootTurnId, segments);
       previousRootTurnId = rootTurnId;
     }
     if (isHiddenMetrics) {
@@ -432,10 +433,7 @@ export function buildTranscriptEntries(
     } else {
       appendMessage(message);
     }
-    if (turn && rootTurnId) {
-      owners.set(rootTurnId, turn);
-      if (source && !owners.has(source.requestId)) owners.set(source.requestId, turn);
-    }
+    if (turn && segments && segments.at(-1) !== turn) segments.push(turn);
     const marks = anchored.get(message.id);
     if (!marks) continue;
     // The row is a divider, so whatever turn it lands inside ends there and the
@@ -444,6 +442,14 @@ export function buildTranscriptEntries(
     for (const mark of marks) entries.push({ kind: "compaction", mark });
   }
   closeTurn();
+
+  for (const segments of new Set(requests.values())) {
+    attachRequestResults(segments);
+    if (segments.length < 2) continue;
+    const last = segments.at(-1)!;
+    last.earlierSegments = segments.slice(0, -1);
+    for (const segment of last.earlierSegments) segment.continues = true;
+  }
 
   for (const entry of entries) {
     if (entry.kind === "assistant-turn") finishAssistantTurn(entry);
@@ -586,6 +592,9 @@ function reuseTranscriptEntry(
     );
     if (
       previous.anchorId === next.anchorId &&
+      previous.continues === next.continues &&
+      previous.earlierSegments === next.earlierSegments &&
+      previous.reports === next.reports &&
       previous.modelMessages === modelMessages &&
       parts.length === previous.parts.length &&
       parts.every((part, index) => part === previous.parts[index])

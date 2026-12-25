@@ -29,6 +29,7 @@ mod session_scratch;
 mod session_turn_admission;
 mod skill_catalog;
 mod todos;
+pub(crate) mod tool_control;
 mod window_corner_rpc;
 mod window_owner;
 mod window_snap_rpc;
@@ -4020,7 +4021,16 @@ pub(crate) async fn handle_request(
                 }
             };
 
+            let mut admission_key = tool_control::key(&params, &p);
+            let mut skipped = state
+                .lock()
+                .await
+                .tool_admissions
+                .register(&mut admission_key);
             let outcome: Result<Value, JsonRpcError> = async {
+                if tool_cancellation_requested(&skipped) {
+                    return Ok(tool_control::skipped(&p, call_started));
+                }
                 let (
                     auto_decision,
                     workspace_path,
@@ -4188,6 +4198,10 @@ pub(crate) async fn handle_request(
                     }
                 } else if let Some(rx) = pending_rx {
                     tokio::select! {
+                        _ = wait_for_tool_cancellation(&mut skipped) => {
+                            cancel_pending_permission(&state, &p).await;
+                            return Ok(tool_control::skipped(&p, call_started));
+                        },
                         outcome = rx => match outcome {
                             Ok(d) => d,
                             _ => PermissionDecision::Deny,
@@ -4322,6 +4336,7 @@ pub(crate) async fn handle_request(
                 };
                 let mut admission_cancellation = cancellation_receiver.clone();
                 let admitted = tokio::select! {
+                    _ = wait_for_tool_cancellation(&mut skipped) => return Ok(tool_control::skipped(&p, call_started)),
                     result = async {
                         if let Some(resources) = &file_resources {
                             tool_budget.acquire_files(&p.session_id, &p.tool_name, own_worktree,
@@ -4473,13 +4488,20 @@ pub(crate) async fn handle_request(
                         None
                     })
                 };
-                if tool_cancellation_requested(&cancellation_receiver) {
+                let invalidated = !state.lock().await.tool_admissions.claim(&admission_key);
+                if invalidated || tool_cancellation_requested(&cancellation_receiver) {
                     if let Some(pending) = pending_review {
                         review::discard_change(pending);
+                    }
+                    if invalidated {
+                        return Ok(tool_control::skipped(&p, call_started));
                     }
                     return serde_json::to_value(tool_aborted_result(&p, call_started))
                         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"));
                 }
+                let mut capture = session_artifacts_rpc::bind_capture(
+                    &state, &data_dir, &p, &tx, remote_workspace.is_none(), pending_review.is_some(),
+                ).await;
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
                     let (shell_id, cancellation, auto_delivery_enabled) = {
@@ -4542,9 +4564,7 @@ pub(crate) async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
-                        artifact_capture: crate::session_artifacts::Capture::bind(
-                            &state, &data_dir, &p, &tx,
-                        ),
+                        artifact_capture: capture.take(),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
                             && eligible_for_auto_delivery,
@@ -4558,11 +4578,8 @@ pub(crate) async fn handle_request(
                 }
 
                 let mut result = if session_artifacts_rpc::presents_file(&p) {
-                    let capture =
-                        crate::session_artifacts::Capture::bind(&state, &data_dir, &p, &tx)
-                            .filter(|_| !workspace_only && remote_workspace.is_none());
                     session_artifacts_rpc::present(
-                        capture,
+                        capture.take(),
                         &p,
                         ws_path.as_deref(),
                         scratch_path.as_deref(),
@@ -4627,15 +4644,7 @@ pub(crate) async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                session_artifacts_rpc::finalize_review(
-                    &state,
-                    &tx,
-                    &data_dir,
-                    &p,
-                    pending_review,
-                    &mut result,
-                )
-                .await?;
+                session_artifacts_rpc::finalize_review(capture, &p, pending_review, &mut result).await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn
@@ -4723,55 +4732,13 @@ pub(crate) async fn handle_request(
             .await;
             clear_bash_cancellation(&state, &p).await;
             clear_tool_cancellation(&state, &p).await;
+            state.lock().await.tool_admissions.finish(admission_key);
             modes_rpc::record_gate_call(&state, &p, &outcome).await;
             outcome
         }
 
-        "tools.abort" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let tool_call_id = params
-                .get("toolCallId")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
-            let tool_name = params.get("toolName").and_then(Value::as_str);
-            let mut st = state.lock().await;
-            let permission_found = st.cancel_pending_permission(session_id, tool_call_id);
-            let (cancellation_found, queued) = match tool_name {
-                Some("Bash" | "GenerateImages") => st.abort_or_queue_bash(session_id, tool_call_id),
-                Some(name) => st.abort_or_queue_tool(session_id, tool_call_id, name),
-                None => {
-                    let active_tool = st.abort_active_tool(session_id, tool_call_id);
-                    if active_tool {
-                        (true, false)
-                    } else {
-                        st.abort_or_queue_bash(session_id, tool_call_id)
-                    }
-                }
-            };
-            let remote = match sessions::session_summary(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                Some(_) => remote_tools::session_remote_workspace(&st, session_id)?.is_some(),
-                None => false,
-            };
-            if remote {
-                send_notification(
-                    &tx,
-                    "tools.remoteAbort",
-                    json!({ "sessionId": session_id, "toolCallId": tool_call_id }),
-                );
-            }
-            let found = cancellation_found || permission_found;
-            Ok(json!({
-                "ok": true,
-                "found": found,
-                "queued": queued,
-                "aborted": found || queued
-            }))
-        }
+        "tools.abort" => tool_control::abort(state, params, tx).await,
+        "tools.skipPending" => tool_control::skip(state, params).await,
 
         "permissions.evaluate" => {
             let session_id = params
@@ -9231,6 +9198,15 @@ mod tests {
 
     #[tokio::test]
     async fn tools_abort_cancels_a_pending_write_approval_before_it_can_mutate_files() {
+        cancel_pending_write("tools.abort", "TOOL_ABORTED").await;
+    }
+
+    #[tokio::test]
+    async fn steering_skips_a_pending_write_and_revokes_its_approval() {
+        cancel_pending_write("tools.skipPending", "TOOL_SKIPPED").await;
+    }
+
+    async fn cancel_pending_write(method: &str, expected: &str) {
         let data_dir = tempfile::tempdir().unwrap();
         let project = data_dir.path().join("project");
         fs::create_dir_all(&project).unwrap();
@@ -9268,6 +9244,7 @@ mod tests {
                 json!({
                     "sessionId": pending_session_id,
                     "toolCallId": "write-stop-pending-approval",
+                    "admissionId": "4f50cb31-c550-4feb-b06c-832d65097df1",
                     "toolName": "Write",
                     "args": {
                         "path": destination_for_tool,
@@ -9292,10 +9269,11 @@ mod tests {
 
         let aborted = handle_request(
             state.clone(),
-            "tools.abort",
+            method,
             json!({
                 "sessionId": session.id,
                 "toolCallId": "write-stop-pending-approval",
+                "admissionId": "4f50cb31-c550-4feb-b06c-832d65097df1",
                 "toolName": "Write"
             }),
             mpsc::unbounded_channel().0,
@@ -9308,7 +9286,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(result["errorCode"], "TOOL_ABORTED");
+        assert_eq!(result["errorCode"], expected);
         assert!(!destination.exists());
         assert_bash_registry_empty(&state).await;
         assert!(state.lock().await.active_tool_cancellations.is_empty());

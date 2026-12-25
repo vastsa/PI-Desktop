@@ -38,18 +38,7 @@ pub(crate) async fn register_yielded_task(
         BackgroundTaskKind::Yielded,
         started_at,
     );
-    if let Some(turn_id) = source_turn {
-        if continuations::can_auto_register(&st, session_id, turn_id) {
-            st.background_tasks.continuations.insert(
-                task.id.clone(),
-                continuations::Continuation {
-                    source_turn_id: turn_id.to_owned(),
-                    state: continuations::ContinuationState::Pending,
-                    on_abnormal_exit_only: false,
-                },
-            );
-        }
-    }
+    continuations::register(&mut st, &task, source_turn);
     // While holding the registry lock, the newly created task cell is private.
     // Seed and snapshot it before publishing the registration to other callers.
     let [(stdout, out_truncated), (stderr, err_truncated)] = initial_output;
@@ -84,12 +73,20 @@ impl BackgroundTask {
         while !text.is_char_boundary(offset) {
             offset += 1;
         }
-        let dropped = if is_stdout {
-            shared.push_stdout(&text[offset..])
-        } else {
-            shared.push_stderr(&text[offset..])
-        };
-        shared.truncated |= truncated || dropped || offset > 0;
+        // The ring evicts whole chunks. A full foreground snapshot in one
+        // chunk would disappear on the first write after the handoff.
+        shared.truncated |= truncated || offset > 0;
+        while offset < text.len() {
+            let end = text.floor_char_boundary(offset + 8192);
+            let chunk = &text[offset..end];
+            let dropped = if is_stdout {
+                shared.push_stdout(chunk)
+            } else {
+                shared.push_stderr(chunk)
+            };
+            shared.truncated |= dropped;
+            offset = end;
+        }
     }
 
     pub(crate) async fn finish_yielded(

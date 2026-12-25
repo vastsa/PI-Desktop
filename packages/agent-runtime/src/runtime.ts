@@ -24,6 +24,7 @@ import { DESKTOP_AGENT_IDENTITY } from "./agent-identity.js";
 import { resolveMcpToolSelection } from "./mcp-tool-selection.js";
 import { concreteResponseModel } from "./response-model.js";
 import { BatchPlanner, withBatchTurn } from "./batch-planner.js";
+import { SteeringAdmission } from "./steering-admission.js";
 import { TOOL_EXECUTION_SPECS, resolveBatchExecutionMode, toolExecutionMode, withDynamicTaskExecutionMode } from "./tool-execution-policy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { TOOL_ACTIVATION_SECTION, toolDeclarationPolicy, toolActivationSection, restoredToolActivation, syncToolActivation, type ToolDeclarationPolicy } from "./fixed-tool-declarations.js";
@@ -256,7 +257,7 @@ import {
 import { PathMutex } from "./path-lock.js";
 import type { DelegationChainRegistry } from "./delegation-chain.js";
 import { retainedTailForContext } from "./checkpoint-retained-tail.js";
-import { readArchivedTaskRows } from "./session-history-archive.js";
+import { readArchivedChainRows, readArchivedTaskIndex, readArchivedUserPrompts } from "./session-history-archive.js";
 import {
   extractReadFiles,
   isReadOnlyToolName,
@@ -1827,7 +1828,8 @@ export class DesktopAgentRuntime {
    * the seed history at launch plus every row this session's delegates emit. */
   private readonly transcriptHistory: UiMessage[];
   private archivedHistory = false;
-  private archiveLoad?: Promise<void>;
+  private archivedTaskIndexLoaded = false;
+  private archiveIndexLoad?: Promise<void>;
   /** Row ids already in `transcriptHistory` from live delegate events, so a
    * retried stream appends once. */
   private readonly appendedDelegationRowIds = new Set<string>();
@@ -2033,7 +2035,7 @@ export class DesktopAgentRuntime {
    * signal it was handed never fires, or the stop RPC stays pending forever.
    */
   private activeToolAborts = new Set<() => void>();
-  private readonly steeringToolAborts = new Map<string, () => void>();
+  private readonly steeringAdmission = new SteeringAdmission();
   private fileLineReadCalls = new Map<string, { blocked: boolean }>();
   private hostCloseUnsubscribe?: () => void;
   private compactionRequestShape?: CompactionRequestShape;
@@ -2951,7 +2953,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     source: "model" | "script" | "prefetch",
   ): Promise<BeforeToolCallResult | undefined> {
     if (this.pendingSteering.size) {
-      return { block: true, reason: "Skipped because new user input is waiting." };
+      return this.steeringAdmission.block(context.toolCall.id);
     }
     if (this.deferredToolNames.has(context.toolCall.name) && !this.activeDeferredToolNames.has(context.toolCall.name)) {
       return { block: true, reason: `Call ${TOOL_SEARCH_NAME} to activate ${context.toolCall.name} before using it. A tool declaration does not grant execution permission.` };
@@ -3952,14 +3954,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         });
         let abortGraceTimer: ReturnType<typeof setTimeout> | undefined;
         let stopped = false;
-        let steeringAbortRequested = false;
-        const steeringAbort = () => {
-          if (steeringAbortRequested || settled) return;
-          steeringAbortRequested = true;
-          void this.host.call("tools.abort", {
-            sessionId: this.sessionId, toolCallId, toolName,
-          }).catch(() => undefined);
-        };
+        let admissionId: string | undefined;
         const abort = () => {
           if (abortRequested || settled) return;
           abortRequested = true;
@@ -4002,7 +3997,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           signal?.removeEventListener("abort", abort);
           this.activeToolProgressCleanups.delete(cleanup);
           this.activeToolAborts.delete(abort);
-          this.steeringToolAborts.delete(toolCallId);
+          this.steeringAdmission.settle(admissionId);
         };
         this.activeToolProgressCleanups.add(cleanup);
         if (signal?.aborted) {
@@ -4012,6 +4007,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           });
         }
         const delegate = this.delegateExecution.getStore();
+        if (!delegate && this.activeToolCalls.has(toolCallId)) {
+          if (this.pendingSteering.size) {
+            cleanup(false);
+            return this.steeringAdmission.skip(toolCallId);
+          }
+          admissionId = this.steeringAdmission.register(toolCallId);
+        }
         // The assistant batch this call was prepared in, if any. A direct
         // invocation has none and falls back to its own identity below.
         const mutationBatch = this.mutationRecovery.takeCallBatch(
@@ -4022,14 +4024,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           signal.addEventListener("abort", abort, { once: true });
         }
         this.activeToolAborts.add(abort);
-        // Remote cancellation only acknowledges the request, not the remote
-        // operation's settlement. Keep waiting for those calls instead.
-        if (!this.remoteWorkspace && (isBash || canAbandonWait) &&
-            this.activeToolCalls.has(toolCallId) && !delegate &&
-            !(isBash && isRecord(params) && params.runInBackground === true)) {
-          this.steeringToolAborts.set(toolCallId, steeringAbort);
-          if (this.pendingSteering.size) steeringAbort();
-        }
 
         let result: {
           ok: boolean;
@@ -4051,6 +4045,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             }>("tools.execute", {
               sessionId: this.sessionId,
               turnId: dispatchTurnId,
+              ...(admissionId ? { admissionId } : {}),
               toolCallId,
               toolName,
               args: params,
@@ -4105,10 +4100,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // it armed is released here instead.
           if (abortGraceTimer) clearTimeout(abortGraceTimer);
         }
-        // A failed transport or process-lifecycle result does not prove that
-        // the interrupted shell and its descendants have stopped. Only an
-        // explicit whole-turn Stop may release this uncertain operation.
-        const uncertainShell = steeringAbortRequested && isBash &&
+        if (!stopped && result?.errorCode === "TOOL_SKIPPED" && admissionId) return this.steeringAdmission.skip(toolCallId);
+        const uncertainShell = this.pendingSteering.size > 0 && isBash &&
           (executionFailed || (result?.ok === false && result.errorCode === "TOOL_FAILED"));
         const uncertainRemote = this.pendingSteering.size > 0 && Boolean(this.remoteWorkspace) &&
           (executionFailed || result?.ok === false);
@@ -4553,7 +4546,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return { ...tool, execute: async (id, args, signal, update) => {
       if (this.pendingSteering.size &&
           this.activeToolCalls.has(id) && !this.delegateExecution.getStore()) {
-        return { content: [{ type: "text", text: "Skipped because new user input is waiting." }], details: {}, isError: true };
+        return this.steeringAdmission.skip(id);
       }
       return tool.execute(id, args, signal, update);
     } };
@@ -5238,15 +5231,25 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * rows carry `parentToolCallId` for exactly the chain's `Task` calls, so the
    * replay never picks up the parent's own rows or a sibling delegate's.
    */
-  private seedResumedDelegate(
+  private async seedResumedDelegate(
     chain: DelegationChain,
     provider: RuntimeProviderConfig,
-  ): AgentMessage[] | undefined {
+  ): Promise<AgentMessage[] | undefined> {
+    let sourceRows: readonly UiMessage[] = this.transcriptHistory;
+    if (this.archivedHistory) {
+      const archivedRows = await readArchivedChainRows(this.host, this.sessionId, chain);
+      if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
+      const merged = new Map(archivedRows.map((row) => [row.id, row]));
+      for (const row of this.transcriptHistory) {
+        if (!merged.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) merged.set(row.id, row);
+      }
+      sourceRows = Array.from(merged.values());
+    }
     const originalTask =
       chain.originalTask ??
-      originalTaskFromTranscript(this.transcriptHistory, chain);
+      originalTaskFromTranscript(sourceRows, chain);
     if (!originalTask) return undefined;
-    const rows = selectChainRows(this.transcriptHistory, chain);
+    const rows = selectChainRows(sourceRows, chain);
     if (rows.length === 0) return undefined;
     // The seed is truncated against the delegate's own budget (ADR 0299 §7),
     // derived from the same model the resumed run will use, so the first
@@ -5376,8 +5379,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (resume && thinkingOverride !== undefined) return fail("Resuming a subagent cannot change its thinking level. Omit `thinkingLevel` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
-        if (resume || args.userRequest !== undefined) {
-          try { await this.loadArchivedTaskHistory(); }
+        if (resume) {
+          try { await this.loadArchivedTaskIndex(); }
           catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
         }
         if (cancelled()) return fail(parentEnded);
@@ -5426,7 +5429,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (cancelled()) return fail(parentEnded);
           if (!currentPrompt) return fail("The current user's delegation request could not be found. No work was started.");
         }
-        const quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: this.transcriptHistory });
+        let quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: this.transcriptHistory });
+        if (!quote.ok && this.archivedHistory && args.userRequest !== undefined && !(currentPrompt && currentPrompt.mentions.length)) {
+          let archivedUsers: UiMessage[];
+          try { archivedUsers = await readArchivedUserPrompts(this.host, this.sessionId); }
+          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+          if (cancelled()) return fail(parentEnded);
+          quote = validateUserRequest({ value: args.userRequest, agent: definition.name, current: currentPrompt, history: archivedUsers });
+        }
         if (!quote.ok) return fail(quote.reason);
         const brief = composeDelegateBrief({ task, userRequest: quote.userRequest });
 
@@ -5501,7 +5511,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             if (!provider) return fail("The approved model is no longer available for delegation. No work was started.");
           }
         }
-        const initialMessages = resumedChain ? this.seedResumedDelegate(resumedChain, provider) : undefined;
+        let initialMessages: AgentMessage[] | undefined;
+        if (resumedChain) {
+          try { initialMessages = await this.seedResumedDelegate(resumedChain, provider); }
+          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+          if (cancelled()) return fail(parentEnded);
+        }
         if (resume && !initialMessages) {
           if (resumedChain && this.delegationChains.lookup(resume) === resumedChain) this.delegationChains.drop(resumedChain.delegateSessionId);
           return fail(this.noHistoryResumeMessage(resume));
@@ -6080,22 +6095,27 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  private async loadArchivedTaskHistory(): Promise<void> {
-    if (!this.archivedHistory) return;
-    await (this.archiveLoad ??= (async () => {
-      const rows = await readArchivedTaskRows(this.host, this.sessionId);
+  private async loadArchivedTaskIndex(): Promise<void> {
+    if (!this.archivedHistory || this.archivedTaskIndexLoaded) return;
+    await (this.archiveIndexLoad ??= (async () => {
+      const { rows, readSummaries } = await readArchivedTaskIndex(this.host, this.sessionId);
       if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
-      // Archived rows include the full chronological Task stream, not just
-      // a prefix. Preserve live rows which have not reached the host yet.
-      const restored = new Map(rows.map(row => [row.id, row]));
+      // Archived index rows include only top-level Task records and lightweight
+      // read-tool summaries, never full child toolResult bodies. Merge with
+      // live rows that have not reached the host yet without mutating
+      // `this.transcriptHistory`.
+      const merged = new Map(rows.map((row) => [row.id, row]));
       for (const row of this.transcriptHistory) {
-        if (!restored.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) restored.set(row.id, row);
+        if (!merged.has(row.id) || row.toolName !== SUBAGENT_TOOL_NAME) {
+          merged.set(row.id, row);
+          readSummaries.delete(row.id);
+        }
       }
-      this.transcriptHistory.length = 0;
-      for (const row of restored.values()) this.transcriptHistory.push(row);
-      this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
-      this.archivedHistory = false;
-    })().catch(error => { this.archiveLoad = undefined; throw error; }));
+      this.delegationChains.hydrateMissing(
+        rebuildChainsFromTranscript(Array.from(merged.values()), readSummaries),
+      );
+      this.archivedTaskIndexLoaded = true;
+    })().catch((error) => { this.archiveIndexLoad = undefined; throw error; }));
   }
 
   /** `TaskList`: report on the session's delegations (ADR 0089). */
@@ -6108,7 +6128,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       parameters: Type.Object({}),
       executionMode: "sequential",
       execute: async () => {
-        await this.loadArchivedTaskHistory();
+        await this.loadArchivedTaskIndex();
         const delegations = [...this.delegations.values()].sort(
           (left, right) => left.startedAt - right.startedAt,
         );
@@ -7767,7 +7787,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const keptRows = this.transcriptHistory.filter(row => keptIds.has(row.id));
     this.transcriptHistory.splice(0, this.transcriptHistory.length, ...keptRows);
     this.archivedHistory = true;
-    this.archiveLoad = undefined;
+    this.archivedTaskIndexLoaded = false;
+    this.archiveIndexLoad = undefined;
     // A new window means both reminders are available again, matching Codex
     // resetting its `claim_*` flags when the context window turns over.
     this.contextReminderClaimed = false;
@@ -8308,6 +8329,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               this.setAgentTools();
             }
             this.pendingSteering.delete(event.message);
+            if (!this.pendingSteering.size) this.emit({ type: "status", status: this.getStatus() });
             this.delegationRetries.newUserTurn();
             this.backgroundHandoff.reset();
             const prompt = steering.delegationPrompt;
@@ -8726,6 +8748,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const endedAt = Date.now();
           const activeTool = this.activeToolCalls.get(event.toolCallId);
           this.activeToolCalls.delete(event.toolCallId);
+          const skipped = this.steeringAdmission.finish(event.toolCallId);
+          if (this.pendingSteering.size) this.emit({ type: "status", status: this.getStatus() });
           this.bashYieldCalls.delete(event.toolCallId);
           if (
             this.activeToolCalls.size === 0 &&
@@ -8750,7 +8774,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           this.emit({
             type: "tool_end",
             toolCallId: event.toolCallId,
-            result: event.result,
+            result: skipped ? { ...event.result, details: { steeringSkipped: true } } : event.result,
             isError: event.isError,
             ...(toolUsage ? { toolUsage } : {}),
           }, undefined, endedAt);
@@ -9419,10 +9443,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.delegationRetries.invalidate();
     this.agent.steer(queued);
     this.expertFinishGate?.invalidateInFlight();
-    for (const abortTool of this.steeringToolAborts.values()) abortTool();
-    if (this.activeToolCalls.size > 0) {
-      this.setAgentActivity({ phase: "waiting-tool-stop", since: Date.now() });
-    }
+    this.steeringAdmission.invalidate(this.host, this.sessionId);
+    this.emit({ type: "status", status: this.getStatus() });
     // Main persists this echo through the same outbox as assistant messages.
     this.emit({ type: "message_start", message });
     this.emit({
@@ -9440,6 +9462,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.appendLiveEntry(pending.id, message);
     }
     this.pendingSteering.clear();
+    this.steeringAdmission.reset();
 
   }
   private async waitForIdleAndSteering(): Promise<void> {
@@ -9571,6 +9594,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   getStatus(): AgentStatus {
+    const input = this.pendingSteering.keys().next().value;
+    const activity: AgentActivity | undefined = input?.role === "user" && !this.runCancelled && this.agentActivity?.phase !== "compacting"
+      ? { phase: "steering-pending", since: input.timestamp, toolName: this.activeToolCalls.values().next().value?.toolName }
+      : this.agentActivity;
     return {
       sessionId: this.sessionId,
       isRunning:
@@ -9585,7 +9612,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       pendingToolConfirmations: 0,
       planningState: this.planningState,
       ...(this.pendingPlanId ? { pendingPlanId: this.pendingPlanId } : {}),
-      ...(this.agentActivity ? { activity: this.agentActivity } : {}),
+      ...(activity ? { activity } : {}),
     };
   }
 
@@ -9598,7 +9625,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const closingExtensions = runner?.dispose();
     this.streamSink.dispose();
     this.disposed = true;
-    this.archiveLoad = undefined;
+    this.archivedTaskIndexLoaded = false;
+    this.archiveIndexLoad = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
     this.suppressExpertCheckRunEnd = false;

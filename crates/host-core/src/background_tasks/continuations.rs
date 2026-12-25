@@ -17,6 +17,7 @@ pub enum ContinuationState {
 #[derive(Debug)]
 pub struct Continuation {
     pub source_turn_id: String,
+    pub request_id: Option<String>,
     pub state: ContinuationState,
     /// Explicit daemons report back only on abnormal termination (Failed).
     /// Yielded finite commands report every terminal state (Exited/Failed/Stopped).
@@ -37,7 +38,26 @@ pub fn enabled(st: &AppState) -> Result<bool, String> {
         != Some(false))
 }
 
-pub fn can_auto_register(st: &AppState, session_id: &str, turn_id: &str) -> bool {
+pub(super) fn register(st: &mut AppState, task: &BackgroundTask, source: Option<&str>) {
+    let Some(turn_id) = source.filter(|turn| can_auto_register(st, &task.session_id, turn)) else {
+        return;
+    };
+    let request_id = st
+        .continuation_roots
+        .get(&(task.session_id.clone(), turn_id.to_owned()))
+        .cloned();
+    st.background_tasks.continuations.insert(
+        task.id.clone(),
+        Continuation {
+            source_turn_id: turn_id.to_owned(),
+            request_id,
+            state: ContinuationState::Pending,
+            on_abnormal_exit_only: task.kind == BackgroundTaskKind::Daemon,
+        },
+    );
+}
+
+fn can_auto_register(st: &AppState, session_id: &str, turn_id: &str) -> bool {
     if !enabled(st).unwrap_or(false) || !agent_session(st, session_id).unwrap_or(false) {
         return false;
     }

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Reading busy background logs no longer holds up session operations. Output
+  updates reuse existing conversation history and keep the final task result
+  visible if a late progress event arrives (#3155).
+
+- Settings → About now previews all eleven 0.25.2 highlights in one stack.
+  Previewing the cards during beta does not dismiss the stable release notes.
+
+- Steering and Send now wait for running tools instead of stopping them.
+  Pending calls can be skipped before dispatch, and the conversation shows
+  what an accepted follow-up is waiting for (#3153, #3154).
+
+- Background replies now stay after your follow-ups and context checkpoints.
+  Earlier tools keep their results, and the request shows one usage total
+  across automatic continuations (#3151, #3152).
+
+- Scrolling up with the mouse wheel no longer snaps back to the latest message
+  when the window is briefly busy, in conversations and in subagent panels
+  (#3132).
 - Long tasks no longer stop after eight automatic follow-ups. Subagent reports
   distinguish partial work from failure diagnostics. After three identical
   failures on one delegation chain, Desktop asks before retrying it (#3074).
@@ -77,6 +95,17 @@
   typography axes marker.
 - Regenerating, retrying or editing a message in a long conversation no longer
   freezes other conversations and settings while the kept history is rewritten.
+- When the shared AI runtime runs out of memory, every interrupted conversation
+  now says that the shared runtime ran out of memory and the turn was
+  interrupted, that the runtime restarts automatically, and to check what
+  already ran before retrying, instead of blaming each conversation's own
+  length (#3131).
+- After a staged run reports a blocker, finishing it now requires a new
+  completed report. A later report-less CompleteStage call or an ordinary
+  completed turn used to mark the run finished and the goal achieved while the
+  stored blocked report stayed unchanged; both now keep the run waiting until
+  a new report replaces the blocker and its acceptance criteria are reported
+  complete again (#3135).
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the

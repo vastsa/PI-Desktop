@@ -8,6 +8,7 @@ const { getTranscriptProjection } = await import("../src/lib/transcript-projecti
 const { getAssistantTurnSummary } = await import("../src/lib/transcript-summary.ts");
 const { upsertLiveSessionMessage } = await import("../src/lib/session-transcript.ts");
 const { latestTurnContextInspector } = await import("../src/lib/latest-turn-context.ts");
+const { backgroundBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
 const { buildConversationMinimapMarkers } = await import("../src/lib/conversation-minimap.ts");
 
 const usage = { inputTokens: 20, outputTokens: 5, totalTokens: 25 };
@@ -36,6 +37,47 @@ function assertProjection(messages, compactions) {
   assert.deepEqual(actual.history, expected.entries.slice(0, -1));
   return actual;
 }
+
+test("late usage and background output stay with their owners across a steering boundary", () => {
+  const initial = message("initial", "assistant", "running", { turnId: "root" });
+  const shell = message("launch", "tool", "", { toolName: "Bash", toolCallId: "call", turnId: "root",
+    toolResult: { details: { backgroundTaskId: "job", stdout: "early" } } });
+  const receipt = backgroundBatchCompletionMessage(["job"], "resume", [{ job: { kind: "bash", id: "job" },
+    state: "exited", stdout: "done", exitCode: 0, elapsedMs: 397 }], "root");
+  let rows = [initial, shell, message("more", "user", "more", { steering: true, turnId: "root" }), receipt,
+    message("reply", "assistant", "answer", { turnId: "resume", usage: { ...usage, operationId: "second" } })];
+  const before = assertProjection(rows);
+  const original = getAssistantTurnSummary(before.entries[0]).tools[0];
+  assert.equal(original.toolResult.details.stdout, "done");
+  assert.equal(original.toolDurationMs, 397);
+  assert.equal(shell.toolResult.details.stdout, "early");
+  assert.equal(latestTurnContextInspector(rows, {}, []).turnUsage.totalTokens, 25);
+  rows = upsertLiveSessionMessage(rows, { ...initial, usage: { ...usage, operationId: "first" } });
+  const after = assertProjection(rows);
+  assert.equal(latestTurnContextInspector(rows, {}, []).turnUsage.totalTokens, 50);
+  assert.equal(getAssistantTurnSummary(after.entries.at(-1)).usage.totalTokens, 25);
+  assert.equal(getAssistantTurnSummary(before.entries[0]).usage, undefined);
+  rows = upsertLiveSessionMessage(rows, { ...shell, content: "late progress" });
+  assert.equal(getAssistantTurnSummary(assertProjection(rows).entries[0]).tools[0].toolResult.details.stdout, "done");
+});
+
+test("same-job Bash deltas do not revisit unrelated history", () => {
+  let visits = 0;
+  const history = message("history", "tool", "done", { toolCallId: "past" });
+  Object.defineProperty(history, "toolName", { get() { visits++; return "Read"; } });
+  const launch = message("launch", "tool", "", { toolName: "Bash", toolCallId: "call", turnId: "root",
+    toolResult: { details: { backgroundTaskId: "job" } } });
+  let messages = [history, message("prompt", "user", "run"), launch];
+  getTranscriptProjection(messages);
+  visits = 0;
+  for (const stdout of ["initial", "more", "final"]) {
+    messages = upsertLiveSessionMessage(messages, { ...launch, toolResult: { details: { backgroundTaskId: "job", stdout } } });
+    const projection = getTranscriptProjection(messages);
+    assert.equal(getAssistantTurnSummary(projection.entries.at(-1)).tools[0].toolResult.details.stdout, stdout);
+  }
+  assert.equal(visits, 0);
+  assertProjection(messages);
+});
 
 test("a script child's streaming result updates the parent without mutating the prior projection", () => {
   const parent = message("script", "tool", "", { toolName: "codemode", toolCallId: "script", turnId: "turn" });

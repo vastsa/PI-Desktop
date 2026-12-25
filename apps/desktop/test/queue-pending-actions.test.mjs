@@ -376,7 +376,7 @@ test("editing a restored queue preserves attachments when resubmitted", async (t
   }
 });
 
-test("a steer refused because its Skill source changed shows a localized reason and keeps the draft", async () => {
+test("steering reconciles refusals, changed identities and lost receipts with authoritative rows", async () => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom",
@@ -418,6 +418,19 @@ test("a steer refused because its Skill source changed shows a localized reason 
     assert.equal(await slice.steerPrompt("/skill:review inspect"), false);
     assert.equal(retracted.length, 1, "the optimistic steering message is withdrawn");
     assert.deepEqual(toasts, [[i18n.t("chat.steeringSkillChanged"), "error"]]);
+    globalThis.window.piDesktop.invoke = async () => ({ ok: true, data: { accepted: false, turnId: "turn-1" } });
+    assert.equal(await slice.steerPrompt("keep this draft"), false);
+    assert.equal(retracted.length, 2);
+    globalThis.window.piDesktop.invoke = async () => ({ ok: true, data: { accepted: true, turnId: "turn-1", messageId: "reserved" } });
+    assert.equal(await slice.steerPrompt("accepted with a new identity"), true);
+    assert.equal(retracted.length, 3);
+    assert.ok(!retracted.includes("reserved"));
+    globalThis.window.piDesktop.invoke = async (_, request) => {
+      state.messages = [{ id: request.messageId, turnId: "turn-1", steering: true, role: "user" }];
+      throw new Error("lost receipt");
+    };
+    assert.equal(await slice.steerPrompt("already accepted"), true);
+    assert.equal(retracted.length, 3);
   } finally {
     globalThis.window = previousWindow;
     await server.close();
