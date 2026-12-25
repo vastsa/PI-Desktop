@@ -18,6 +18,12 @@ For each requirement, define:
 - acceptance criteria;
 - evidence or assumption.
 
+## Independent outcomes
+
+For complex `SPECIFY` requests, group behavior by independently verifiable user outcomes across layers. Give each outcome its acceptance check and only the prerequisites without which it cannot work. Distinguish required starting data from a dependency on another feature. Keep this in the analysis, not an issue backlog.
+
+For mechanical migrations instead, describe compatibility during expansion, consumer migration and removal. Identify what proves old readers no longer need the old form.
+
 ## Acceptance criteria
 
 Prefer observable Given/When/Then statements.
@@ -53,3 +59,4 @@ List plausible adjacent features explicitly excluded from this request when scop
 ## Traceability
 
 Map each acceptance criterion to the requirement and, when possible, to the relevant code/test area. Avoid claiming a test exists unless inspected.
+Ground each expected result in a confirmed decision, contract or preserved invariant independent of the proposed implementation. If none exists, flag the assumption or unresolved decision. For test design use [verification planning](08-impact-and-verification.md#verification-planning).

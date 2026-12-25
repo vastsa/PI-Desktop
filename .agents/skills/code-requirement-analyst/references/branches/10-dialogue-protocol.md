@@ -17,6 +17,12 @@ When blocked:
 - do not ask unrelated follow-up questions;
 - do not repeat questions already answered.
 
+## Resuming an investigation
+
+Keep the revision or observation date with time-sensitive evidence. On resume, preserve confirmed decisions and compare the prior evidence with the current revision, local changes and relevant external updates. Recheck only affected claims and revise dependent criteria and readiness. If freshness cannot be established, mark those claims unverified.
+
+For a material fact unavailable locally, identify its source and draft the smallest forwardable question for that owner. Keep it separate from decisions for the user; do not contact anyone.
+
 ## After the user answers
 
 1. Map each answer to the corresponding decision.
