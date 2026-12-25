@@ -17,7 +17,8 @@ type DragState = {
   id: number;
   start: number;
   startPercent: number;
-  last: number;
+  last: number | undefined;
+  version: number;
   target: number;
   frame: number;
 };
@@ -54,8 +55,12 @@ export function ModelContextScrub({ t, capacity, options, providerId, modelId }:
   };
   const commitDrag = (pointer: DragState) => {
     if (pointer.target === pointer.last) return;
-    pointer.last = pointer.target;
-    void options.commit(providerId, modelId, pointer.target);
+    const next = pointer.target;
+    const version = ++pointer.version;
+    pointer.last = next;
+    void options.commit(providerId, modelId, next).then(saved => {
+      if (!saved && pointer.version === version) pointer.last = undefined;
+    });
   };
   const finishDrag = (pointerId?: number) => {
     const pointer = drag.current;
@@ -122,6 +127,7 @@ export function ModelContextScrub({ t, capacity, options, providerId, modelId }:
           start: event.clientX,
           startPercent: percent,
           last: percent,
+          version: 0,
           target: percent,
           frame: 0,
         };
@@ -138,7 +144,7 @@ export function ModelContextScrub({ t, capacity, options, providerId, modelId }:
         }
         const next = Math.max(minPercent, Math.min(100,
           pointer.startPercent + Math.round((event.clientX - pointer.start) / 2.2)));
-        if (next === pointer.target) return;
+        if (next === pointer.target && next === pointer.last) return;
         pointer.target = next;
         if (pointer.frame) return;
         pointer.frame = window.requestAnimationFrame(() => {

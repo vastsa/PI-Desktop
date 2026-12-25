@@ -4407,8 +4407,10 @@ there is no separate top-bar model selector.
   and its digits never reflow the model row. Horizontal drag moves 2.2 px per
   1% and paints an active row highlight; pointer commits coalesce per
   animation frame and flush on release, cancel, pointer-capture loss, or
-  window blur. Wheel steps 1%, Shift+arrows step 5%, Home/End jump to the
-  floor/100%, and double-click resets to 100%.
+  window blur. A rejected save restores the durable value and allows the
+  next move to retry the same target during that drag. Wheel steps 1%,
+  Shift+arrows step 5%, Home/End jump to the floor/100%, and double-click
+  resets to 100%.
 
 ### 12.5 Accessibility
 
