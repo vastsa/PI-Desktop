@@ -271,6 +271,8 @@ export type AppState = {
     draft?: ComposerDraftSnapshot,
     targetSessionId?: string,
     onAccepted?: (sessionId: string) => void,
+    /** Alt+Enter on an idle draft promotes ahead of waiting rows after normal checks. */
+    immediateSend?: boolean,
   ) => Promise<boolean>;
   sendPlanRevision: (proposal: PlanProposal, content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: (content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;

@@ -1067,12 +1067,14 @@ of their own targets.
 
 - `Alt+Enter` submits the visible draft to the current turn immediately. On
   macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
-  precedence over an open autocomplete menu. An idle composer with no queued rows sends normally.
+  precedence over an open autocomplete menu. An idle composer with no queued
+  rows sends normally.
 - With an empty composer the shortcut does nothing, regardless of the queue.
   A non-empty draft takes priority over ordinary waiting rows. With no active
-  foreground turn, admit and promote the draft as Send now; a new foreground
-  turn may start without canceling background work or waiting for those rows.
-  When no work or queue is pending, send normally without a delay.
+  foreground turn, run the ordinary send checks first (slash-command dispatch
+  and model readiness), then admit and promote the draft as Send now; a new
+  foreground turn may start without canceling background work or waiting for
+  those rows. When no work or queue is pending, send normally without a delay.
 - Immediate drafts and promoted rows share a two-second trailing quiet window
   in their target turn. Echo each input independently. Show only one waiting
   hint for the newest accepted input. Ordinary sends neither join nor extend

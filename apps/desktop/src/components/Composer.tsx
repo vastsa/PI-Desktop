@@ -588,9 +588,10 @@ export function Composer({
 
   // Both submit entry points (the composer's Enter and the toolbar's Send)
   // leave history browsing before the draft is cleared.
-  const submitFromComposer = (steering?: boolean) => {
+  const submitFromComposer = (steering?: boolean, promoteDraft?: boolean) => {
     inputHistory.exitBrowsing();
-    return submit(revisionPlan ? false : steering);
+    const steeringTurn = revisionPlan ? false : steering;
+    return submit(steeringTurn, !steeringTurn && promoteDraft === true);
   };
 
   // Keep the legacy listener for already-started or IPC-owned Dictation, but
@@ -728,13 +729,13 @@ export function Composer({
             inputBlocked={inputBlocked}
             pasting={pasting}
             enterToSend={enterToSend}
-            runActive={runActive || queuedPrompts.length > 0}
+            runActive={runActive}
             composerAc={completions.ac}
             suggestion={suggestion}
             onCopy={copySelection}
             onPaste={pasteClipboardFiles}
             onAcceptCompletion={completions.acceptCompletion}
-            onSubmit={(steering) => void submitFromComposer(steering)}
+            onSubmit={(steering, promoteDraft) => void submitFromComposer(steering, promoteDraft)}
             onInsertNewline={insertNewlineInEditor}
             onInput={(source, caret, composing) => {
               inputHistory.exitBrowsing();

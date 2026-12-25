@@ -51,7 +51,9 @@ type UseComposerSubmitOptions = {
   >;
 };
 
-export type ComposerSubmitController = { submit: (steering?: boolean) => Promise<void> };
+export type ComposerSubmitController = {
+  submit: (steering?: boolean, promoteDraft?: boolean) => Promise<void>;
+};
 
 const inFlightSubmitKeys = new Set<string>();
 
@@ -81,7 +83,7 @@ export function useComposerSubmit({
   recordHistory,
   draft,
 }: UseComposerSubmitOptions): ComposerSubmitController {
-  const submit = async (steering = false) => {
+  const submit = async (steering = false, promoteDraft = false) => {
     const rawText = draft.ref.current ? readEditorValue(draft.ref.current) : value;
     // An image chip keeps its place in the prompt: main resolves the `@path` it
     // serializes to against the attachment it prepared, so the image block
@@ -247,17 +249,18 @@ export function useComposerSubmit({
             submittedDraft,
             activeSessionId ?? undefined,
             captureAcceptedSession,
+            promoteDraft,
           ),
       () => draft.restoreDraftForKey(submittedDraftKey, submittedDraft),
     );
     if (accepted) remember();
   };
 
-  const guardedSubmit = async (steering = false) => {
+  const guardedSubmit = async (steering = false, promoteDraft = false) => {
     if (inFlightSubmitKeys.has(draftKey)) return;
     inFlightSubmitKeys.add(draftKey);
     try {
-      await submit(steering);
+      await submit(steering, promoteDraft);
     } finally {
       inFlightSubmitKeys.delete(draftKey);
     }

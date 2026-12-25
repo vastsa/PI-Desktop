@@ -18,6 +18,9 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
   let entries = [row];
   globalThis.window = { piDesktop: { invoke: async (channel, request) => {
     if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
+    if (channel === IPC.invoke.composerCommands) return { ok: true, data: { commands: [
+      { name: "compact", title: "Compact", kind: "builtin", id: "builtin.agent.compact" },
+    ] } };
     calls.push([channel, request]);
     if (reject) return { ok: false, error: { code: "CONFLICT", message: "not accepted" } };
     if (channel === IPC.invoke.agentQueuePush) return { ok: true, data: { ...row, ...request, id: "new" } };
@@ -31,26 +34,31 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
   state.applyQueueChanged({ sessionId, entries });
   const restored = [];
   const accepted = [];
-  const submit = (value, fileReferences = [], options = {}) => useComposerSubmit({
-    value, draftKey: sessionId, activeSessionId: sessionId,
-    modelReady: true, sendBlocked: false, steeringAllowed: true,
-    invalidateComposerTransforms() {}, pasting: false, activeFileReferences: fileReferences,
-    t: (key) => key, showToast() {},
-    sendPrompt: state.sendPrompt, steerPrompt: state.steerPrompt,
-    draft: {
-      ref: { current: null }, draftRevision: () => 1,
-      draftSnapshot: (text) => ({ text, fileReferences }),
-      clearDraftForKey() {}, restoreDraftForKey: (_, snapshot) => restored.push(snapshot),
-    },
-    recordHistory: snapshot => accepted.push(snapshot),
-    ...options,
-  }).submit(true);
+  const submit = (value, fileReferences = [], options = {}, steering = false, altEnter = true) => {
+    const controller = useComposerSubmit({
+      value, draftKey: sessionId, activeSessionId: sessionId,
+      modelReady: true, sendBlocked: false, steeringAllowed: true,
+      invalidateComposerTransforms() {}, pasting: false, activeFileReferences: fileReferences,
+      t: (key) => key, showToast() {},
+      sendPrompt: state.sendPrompt, steerPrompt: state.steerPrompt,
+      draft: {
+        ref: { current: null }, draftRevision: () => 1,
+        draftSnapshot: (text) => ({ text, fileReferences }),
+        clearDraftForKey() {}, restoreDraftForKey: (_, snapshot) => restored.push(snapshot),
+      },
+      recordHistory: snapshot => accepted.push(snapshot),
+      ...options,
+    });
+    return controller.submit(steering === true, altEnter && steering !== true);
+  };
 
   await t.test("empty, whitespace and blocked drafts never touch the queue", async () => {
     await submit("");
     await submit("   ");
     await submit("blocked", [], { sendBlocked: true });
-    await submit("blocked", [], { steeringAllowed: false, expertConfirmationPending: true });
+    useAppStore.setState({ runningSessions: { [sessionId]: true }, agentStatuses: { [sessionId]: { currentTurnId: "turn" } } });
+    await submit("blocked", [], { steeringAllowed: false, expertConfirmationPending: true }, true);
+    useAppStore.setState({ runningSessions: {}, agentStatuses: {} });
     assert.deepEqual(calls.splice(0), []);
     await state.sendQueuedNow(row.id);
     assert.deepEqual(calls.splice(0), [[IPC.invoke.agentQueuePrioritize, { turnId: row.id }]]);
@@ -70,13 +78,13 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     useAppStore.setState({ runningSessions: { [sessionId]: true }, agentStatuses: {
       [sessionId]: { currentTurnId: "turn", activity: { phase: "steering-pending", since: 1 } },
     } });
-    await submit("again");
+    await submit("again", [], {}, true);
     const sent = calls.splice(0);
     assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentSteer]);
     assert.equal(sent[0][1].expectedTurnId, "turn");
     assert.equal(sent[0][1].content, "again");
     reject = true;
-    await submit("declined", [image]);
+    await submit("declined", [image], {}, true);
     reject = false;
     assert.deepEqual(calls.splice(0).map(([channel]) => channel), [IPC.invoke.agentSteer]);
     assert.deepEqual(restored.pop(), { text: "declined", fileReferences: [image] });
@@ -92,7 +100,7 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     useAppStore.setState({ runningSessions: { [sessionId]: true }, agentStatuses: {}, isRunning: true });
     restored.length = accepted.length = 0;
     reject = true;
-    await submit("retry", [image]);
+    await submit("retry", [image], {}, true);
     reject = false;
     const sent = calls.splice(0);
     assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
@@ -100,9 +108,25 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     assert.deepEqual(restored, [{ text: "retry", fileReferences: [image] }]);
     assert.deepEqual(accepted, []);
     assert.equal(useAppStore.getState().queuedPrompts[sessionId], undefined);
-    await submit("retry", [image]);
+    await submit("retry", [image], {}, true);
     assert.equal(calls.splice(0)[0]?.[1].immediateSend, true);
     useAppStore.setState({ runningSessions: {}, isRunning: false });
+  });
+  await t.test("idle Alt+Enter keeps slash dispatch and model-ready checks before promoting", async () => {
+    useAppStore.setState({ runningSessions: {}, agentStatuses: {}, isRunning: false });
+    state.applyQueueChanged({ sessionId, entries: [row] });
+    await submit("needs model", [], { modelReady: false });
+    assert.deepEqual(calls.splice(0), []);
+    let compacted = 0;
+    const compactContext = useAppStore.getState().compactContext;
+    useAppStore.setState({ compactContext: async () => { compacted += 1; } });
+    try {
+      await submit("/compact");
+    } finally {
+      useAppStore.setState({ compactContext });
+    }
+    assert.equal(compacted, 1);
+    assert.deepEqual(calls.splice(0), []);
   });
   await t.test("no promotion through pending plans or non-desktop and restricted sessions", async () => {
     state.applyQueueChanged({ sessionId, entries: [row] });

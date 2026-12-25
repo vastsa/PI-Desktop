@@ -401,11 +401,9 @@ export function createQueueSlice({
       if (!sessionId || state.pendingPlans[sessionId]?.status === "pending") return false;
       if (!expectedTurnId || !state.runningSessions[sessionId]) {
         // agent_end leaves the request running while a report is pending,
-        // without a foreground turn. Unrelated daemons do not count. A draft
-        // with waiting rows still promotes ahead of them per interaction §3.5;
-        // an empty composer never reaches this steering path.
+        // without a foreground turn. Unrelated daemons do not count.
         // Admission must be atomic; never follow a rejected direct steer with a push.
-        if (state.runningSessions[sessionId] || state.queuedPrompts[sessionId]?.length) {
+        if (state.runningSessions[sessionId]) {
           return state.enqueuePrompt(content, draft, sessionId, true);
         }
         get().showToast(i18n.t("chat.steeringUnavailable"), { variant: "info" });
@@ -474,7 +472,7 @@ export function createQueueSlice({
       }
     },
 
-    sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
+    sendPrompt: async (content, draft, requestedSessionId, onAccepted, immediateSend) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
       const leadingTask = draft?.fileReferences.find((reference) => reference.kind === "task")?.path;
@@ -542,7 +540,15 @@ export function createQueueSlice({
             get().showToast(i18n.t("chat.nativeSessionBusy"), { variant: "info" });
             return false;
           }
-          const accepted = await get().enqueuePrompt(content, draft, sessionId);
+          const accepted = await get().enqueuePrompt(content, draft, sessionId, immediateSend === true);
+          if (accepted) onAccepted?.(sessionId);
+          return accepted;
+        }
+        if (immediateSend === true && get().queuedPrompts[sessionId]?.length) {
+          // An idle Alt+Enter draft promotes ahead of waiting rows only after
+          // normal send validation and slash dispatch. An empty queue starts
+          // immediately without the server-side promotion path.
+          const accepted = await get().enqueuePrompt(content, draft, sessionId, true);
           if (accepted) onAccepted?.(sessionId);
           return accepted;
         }
