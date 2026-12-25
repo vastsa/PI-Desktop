@@ -923,6 +923,57 @@ describe("steering quiet window", () => {
       }
     } finally { await runtime.dispose(); vi.useRealTimers(); }
   });
+
+  it("waits two seconds before an idle promoted start sends its first request", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, users } = fixture();
+    try {
+      const running = runtime.prompt({ text: "promoted", immediateSend: true }, "initial", "turn");
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(1);
+      await running;
+      expect(users(0)).toEqual(["promoted"]);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("stops an idle promoted start during its quiet window before dispatch", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests } = fixture();
+    try {
+      const running = runtime.prompt({ text: "promoted", immediateSend: true }, "initial", "turn");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(runtime.requestGracefulStop()).toEqual({ requested: true });
+      await running;
+      expect(requests).toHaveLength(0);
+      expect(runtime.getStatus().isRunning).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("aborts next-request preparation after graceful stop without pending steering", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime } = fixture();
+    const agent = (runtime as any).agent;
+    const abort = vi.spyOn(agent, "abort").mockImplementation(() => {});
+    const prepare = vi.spyOn(runtime as any, "prepareUpcomingModelRequest").mockResolvedValue(undefined);
+    try {
+      agent.state.isStreaming = true;
+      expect(runtime.requestGracefulStop()).toEqual({ requested: true });
+      await agent.prepareNextTurnWithContext({
+        toolResults: [],
+        message: { stopReason: "toolUse" },
+      }, undefined);
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalled();
+    } finally {
+      prepare.mockRestore();
+      abort.mockRestore();
+      await runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("background handoff", () => {

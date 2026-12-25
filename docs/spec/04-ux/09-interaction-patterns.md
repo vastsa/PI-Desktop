@@ -1042,7 +1042,8 @@ of their own targets.
   steering input into the active turn. Started operations and background
   delegates keep running. The input joins at
   the next model-request boundary after the current tool batch settles.
-  An idle Send now dispatches immediately. If promotion races the Host's first
+  An idle Send now starts its turn and echoes its input immediately; its first
+  model request still waits for the shared two-second quiet window in §3.5. If promotion races the Host's first
   active-turn event or steering is temporarily refused, the Host retries at the
   next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
@@ -1066,11 +1067,11 @@ of their own targets.
 
 - `Alt+Enter` submits the visible draft to the current turn immediately. On
   macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
-  precedence over an open autocomplete menu. An idle composer sends normally.
+  precedence over an open autocomplete menu. An idle composer with no queued rows sends normally.
 - With an empty composer the shortcut does nothing, regardless of the queue.
-  A non-empty draft takes priority over ordinary waiting rows. If only
-  background results are pending, admit and promote the draft as Send now;
-  a new foreground turn may start without canceling that background work.
+  A non-empty draft takes priority over ordinary waiting rows. With no active
+  foreground turn, admit and promote the draft as Send now; a new foreground
+  turn may start without canceling background work or waiting for those rows.
   When no work or queue is pending, send normally without a delay.
 - Immediate drafts and promoted rows share a two-second trailing quiet window
   in their target turn. Echo each input independently. Show only one waiting

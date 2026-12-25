@@ -56,7 +56,8 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     assert.deepEqual(calls.splice(0), [[IPC.invoke.agentQueuePrioritize, { turnId: row.id }]]);
     state.applyQueueChanged({ sessionId, entries });
   });
-  await t.test("idle with a queue pushes only the new draft at priority, preserving attachments", async () => {
+  await t.test("with no active turn and a waiting queue, Alt+Enter promotes only the new draft at priority", async () => {
+    useAppStore.setState({ runningSessions: {}, agentStatuses: {} });
     await submit("correction", [image]);
     const sent = calls.splice(0);
     assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);

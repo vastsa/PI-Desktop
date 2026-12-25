@@ -210,8 +210,9 @@ function TranscriptBody({
     !pendingPermission &&
     !askPending &&
     !approvalPending;
-  // Only the accepted id owns the hint, never a newer optimistic row. Keep
-  // the lane fallback for legacy events or a transcript still catching up.
+  // Only the accepted id owns the hint, never a newer optimistic row. When
+  // that id is not mounted yet, keep one unanchored lane hint at the tail;
+  // legacy events without an id use the same single fallback.
   const pending = showStatus && specializedActivity?.phase === "steering-pending" ? specializedActivity : undefined;
   const pendingAtTail = pending?.messageId && tailEntry?.kind === "message" &&
     tailEntry.message.role === "user" && tailEntry.message.id === pending.messageId;

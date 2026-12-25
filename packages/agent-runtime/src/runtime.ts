@@ -2494,7 +2494,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         await this.prepareUpcomingModelRequest((turn.toolResults.length || turn.message.stopReason === "toolUse") ? "active_turn" : "completed_turn", [], signal);
         if (this.steeringWindow.latest) await this.steeringWindow.handOff(this.agent);
         // A Stop during preparation missed finishTurn. No call is running here.
-        if (this.gracefulStopRequested && this.pendingSteering.size) this.agent.abort();
+        if (this.gracefulStopRequested) this.agent.abort();
         signal?.throwIfAborted();
         return { context: this.rebuiltAgentContext() };
       },

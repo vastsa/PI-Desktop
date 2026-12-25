@@ -401,7 +401,9 @@ export function createQueueSlice({
       if (!sessionId || state.pendingPlans[sessionId]?.status === "pending") return false;
       if (!expectedTurnId || !state.runningSessions[sessionId]) {
         // agent_end leaves the request running while a report is pending,
-        // without a foreground turn. Unrelated daemons do not count.
+        // without a foreground turn. Unrelated daemons do not count. A draft
+        // with waiting rows still promotes ahead of them per interaction §3.5;
+        // an empty composer never reaches this steering path.
         // Admission must be atomic; never follow a rejected direct steer with a push.
         if (state.runningSessions[sessionId] || state.queuedPrompts[sessionId]?.length) {
           return state.enqueuePrompt(content, draft, sessionId, true);

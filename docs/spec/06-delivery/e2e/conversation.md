@@ -4681,11 +4681,14 @@ and promoted input, the durable echo and the next outbound request separately.
   the next request includes all three distinct inputs in order. An intervening
   ordinary send stays queued through automatic report delivery and does not
   extend the window. Repeat during background-only waiting: a priority draft
-  opens a foreground turn while the ordinary row waits. Stop before dispatch
-  and check no delayed request escapes. Fail a queued task and verify that the
+  opens a foreground turn while the ordinary row waits. From idle, send an
+  immediate draft or press Alt+Enter: the row echoes and the turn starts
+  immediately, the controlled clock shows no model request before 2,000 ms,
+  and Stop before dispatch cancels that request in both paths. Fail a queued
+  task and verify that the
   next row still runs after definitive settlement.
   The ordinary FIFO starts only after durable turn finalization. IME and
-  newline actions never submit; idle Alt+Enter sends normally. A stale/closed
+  newline actions never submit; idle Alt+Enter with no queued rows sends normally. A stale/closed
   target keeps the draft in its own session and never fails the active turn.
   Accepted input is not replayed independently after Stop. Completed replies
   and accepted steering input remain in history after renderer reload and Stop.

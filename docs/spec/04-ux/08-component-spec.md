@@ -3791,7 +3791,9 @@ reasoning-level control.
   until two seconds after the last immediate input and safe tool settlement.
   An empty composer never promotes a row. Only the selected row's Send now
   action can promote it. During a burst, anchor one waiting hint to the latest
-  accepted message, not one per message or per transcript display group.
+  accepted message, not one per message or per transcript display group. If
+  that message is not mounted yet, keep one unanchored waiting hint at the
+  transcript tail instead of duplicating it, then move it to the row when present.
 - A pending queue row is locked until Host admission returns its durable id: move
   up/down, Send now, edit, and remove are disabled. All five tooltips explain
   that it is saving; Send now also displays the localized Saving label. Direct edit/remove actions leave the pending row and draft
