@@ -98,6 +98,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({
     <div
       className={`thread-item ${active ? "active" : ""} ${archived ? "archived" : ""} ${dragging ? "is-dragging" : ""} ${selected ? "selected" : ""} ${recentProject ? "recent-project-session" : ""}`}
       data-sidebar-session-row={id}
+      data-project-label={!temporary && owningProject !== undefined ? true : undefined}
       draggable={draggable}
       onDragStart={event => {
         if (!draggable) event.preventDefault();

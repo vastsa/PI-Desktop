@@ -127,6 +127,9 @@ test("sidebar renders global pins once, outside project folding and history limi
       /<span class="thread-item-title">normal-00 with a deliberately long session title that must not crowd its project<\/span><span class="thread-item-project" title="[^"]+">[^<]+<\/span>/,
     );
     assert.match(recentSection(html), /data-action="session-menu"/);
+    assert.match(recentSection(html), /data-sidebar-session-row="normal-00" data-project-label="true"/);
+    assert.match(pinnedHtml, /data-project-label="true"/);
+    assert.doesNotMatch(blankPathRow, /data-project-label/);
     assert.doesNotMatch(pinnedSection(html), /recent-project-session/);
     assert.doesNotMatch(recentSection(html), /recent-project-session[^\"]*" data-sidebar-session-row="temporary-normal"/);
     const openProject =

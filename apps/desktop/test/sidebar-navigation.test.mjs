@@ -169,6 +169,12 @@ test("sidebar shows a bounded Recent session list before retained projects", () 
   assert.doesNotMatch(sidebarSource, /data-sidebar-project-group="temporary"/);
 });
 
+test("project names yield to session actions on hover, focus and while the menu stays open", () => {
+  assert.match(globalStyles, /\.thread-item\[data-project-label\]:is\(:hover, :focus-within, :has\(\.thread-item-meta\.is-menu-open\)\) \.thread-item-project\s*\{\s*opacity: 0;/);
+  assert.match(globalStyles, /@media \(hover: none\)\s*\{[^@]*\.thread-item\[data-project-label\] \.thread-item-project\s*\{\s*opacity: 0;/);
+  assert.match(globalStyles, /\.sidebar\[data-window-blur="true"\] \.thread-item\[data-project-label\]:hover:not\(:has\(\.thread-item-meta\.is-menu-open\)\) \.thread-item-project\s*\{\s*opacity: 1;/);
+});
+
 test("Recent project labels keep their width ahead of long session titles", () => {
   const recentRows = sidebarSource.match(
     /renderSessionRows\(visibleRecentSessions, \{[^}]*\}\)/,

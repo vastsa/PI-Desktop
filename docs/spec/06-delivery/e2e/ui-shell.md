@@ -1960,10 +1960,10 @@ and one automatic display even if the beta preview was opened.
   supported sidebar width, then compare the Pinned, Temporary, and project
   history rows.
 - **Expected**: The long Recent session title ellipsizes before it needlessly
-  consumes the project label's width; the full project name remains available
-  on hover. The session row remains selectable and its existing actions open.
-  Temporary rows have no Recent project-label sizing, and Pinned and
-  project-history row presentation and semantics are unchanged.
+  consumes the project label's width. In Recent and Pinned, hover or focus
+  replaces the project name with actions without shifting the title. The name
+  stays hidden while the menu is open and returns at rest. Selection still
+  works. Temporary labels and project-history dates behave as before.
 - **Specs linked**: `04-ux/08-component-spec.md` §6.6.
 - **Acceptance**: Quality (sidebar layout and navigation).
 - **Milestone**: M5.
