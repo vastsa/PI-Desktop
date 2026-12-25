@@ -425,6 +425,15 @@ final non-project deliveries when the user did not request another path.
 Remote workspaces, setup commands and mode gates do not receive this binding.
 Failure to prepare storage does not prevent the command from running.
 
+`<turn>` is the owning user round's runtime turn. For an automatic Bash or
+TaskReport continuation, use the original request, not the physical turn or
+the latest prompt. Pin the owner before execution. A successful process exit
+or native write is not proof of archival: `artifactError` with code
+`ARTIFACT_UNAVAILABLE` signals missing ownership or incomplete capture on an
+otherwise successful result. Do not claim delivery from that result. A
+settled background job exposes the same diagnostic in its snapshot; its
+process state, exit code and output streams are unchanged.
+
 Collect regular, single-link files at actual process settlement, not when a
 job ID is returned. The same owner follows an explicit background job or a
 foreground command that yields. Preserve partial files as `failed` or `stopped`.

@@ -247,7 +247,7 @@ export function createBackgroundContinuationCoordinator(deps: {
         received.get(host)?.delete(id);
       }
       const { tasks } = await host.call<{
-        tasks: Array<{ id: string; sessionId: string; sourceTurnId?: string; state?: string; exitCode?: number | null }>;
+        tasks: Array<{ id: string; sessionId: string; sourceTurnId?: string; requestId?: string; state?: string; exitCode?: number | null }>;
       }>("backgroundContinuations.list", {});
       reading = false;
       readFailures = 0;
@@ -264,14 +264,14 @@ export function createBackgroundContinuationCoordinator(deps: {
           retry = true;
           continue;
         }
-        const key = JSON.stringify([task.sessionId, task.sourceTurnId]);
+        const key = JSON.stringify([task.sessionId, task.sourceTurnId, task.requestId]);
         const list = bySource.get(key) ?? [];
         list.push(task);
         bySource.set(key, list);
       }
 
       for (const sessionTasks of bySource.values()) {
-        const { sessionId, sourceTurnId } = sessionTasks[0];
+        const { sessionId, sourceTurnId, requestId } = sessionTasks[0];
         if (disposed || deps.isQuitting() || deps.getHost() !== host) break;
         const ids = sessionTasks.map((t) => t.id);
         const freshCount = ids.filter((id) => !notifiedIds.has(id)).length;
@@ -290,7 +290,8 @@ export function createBackgroundContinuationCoordinator(deps: {
           ? `bash:failed:${sessionTasks.map((t) => String(t.exitCode ?? "unknown")).join(",")}`
           : undefined;
         try {
-          await deps.start(sessionId, { kind: "bash", id: ids[0], ids, host, ...(sourceTurnId ? { sourceTurnId } : {}) });
+          await deps.start(sessionId, { kind: "bash", id: ids[0], ids, host,
+            ...(sourceTurnId ? { sourceTurnId } : {}), ...(requestId ? { requestId } : {}) });
           for (const id of ids) notifiedIds.delete(id);
           deps.circuitBreaker?.recordContinuation(sessionId, failureSignature);
         } catch (error) {

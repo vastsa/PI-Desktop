@@ -19,6 +19,24 @@ function fixture(context) {
 const terminal = turnId => ({ sessionId: "session", turnId, event: { type: "agent_end", messageIds: [] } });
 const bash = sourceTurnId => ({ kind: "bash", sourceTurnId, id: "job", host: {} });
 
+test("artifact admission follows one trusted origin across delayed and batched continuations", context => {
+  const { requests } = fixture(context);
+  requests.bind("session", "first");
+  requests.bind("session", "newer");
+  assert.equal(requests.continuationRoot("session", { ...bash("first"), ids: ["job", "other"] }), "first");
+  requests.bind("session", "resume", bash("first"));
+  const batch = { kind: "subagent", deliveries: [{ originTurnId: "resume" }, { originTurnId: "resume" }] };
+  assert.equal(requests.continuationRoot("session", batch), "first");
+  requests.bind("session", "report", batch);
+  assert.equal(requests.continuationRoot("session", bash("report")), "first");
+  assert.equal(requests.continuationRoot("session", undefined), undefined);
+  assert.equal(requests.continuationRoot("session", { kind: "subagent", deliveries: [] }), undefined);
+  assert.equal(requests.continuationRoot("session", { ...batch, deliveries: [...batch.deliveries, { originTurnId: "newer" }] }), undefined);
+  requests.settle("session", "report", false);
+  assert.equal(requests.bind("session", "late", { ...bash("report"), requestId: "first" }), "first");
+  assert.equal(requests.canAnnounce("session", "late"), false);
+});
+
 test("a newer settlement leaves a delayed terminal available only until session teardown", context => {
   const { requests } = fixture(context);
   requests.bind("session", "old");
@@ -109,7 +127,11 @@ test("Stop All blocks late Bash and subagent admissions even after the next ques
   assert.equal(requests.canAnnounce("session", "source"), false);
   requests.settle("session", "source", false);
   requests.bind("session", "new");
-  for (const origin of [bash("source"), { kind: "subagent", deliveries: [{ originTurnId: "source" }] }]) {
+  for (const origin of [
+    bash("source"),
+    { kind: "subagent", deliveries: [{ originTurnId: "source" }] },
+    { kind: "subagent", deliveries: [{ originTurnId: "new" }, { originTurnId: "source" }] },
+  ]) {
     assert.throws(() => requests.assertAdmission("session", origin), { errorCode: "PERMISSION_DENIED" });
   }
   requests.assertAdmission("session", bash("new"));

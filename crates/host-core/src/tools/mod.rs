@@ -3263,7 +3263,7 @@ async fn run_foreground_bash(
     }
 
     let was_stopped = matches!(stop, BashStop::Aborted);
-    let result = finish_foreground_bash(
+    let mut result = finish_foreground_bash(
         stop,
         timeout_ms,
         stdout,
@@ -3272,15 +3272,7 @@ async fn run_foreground_bash(
         &options.command_shell_id,
     );
     if let Some(capture) = artifact_capture {
-        use crate::session_artifacts::Outcome;
-        let outcome = match &result {
-            Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
-            Err((code, _)) if code == "TOOL_TIMEOUT" || was_stopped => Outcome::Stopped,
-            _ => Outcome::Failed,
-        };
-        capture
-            .finish(job.as_ref().map(|task| task.id.clone()), outcome)
-            .await;
+        bash_launch::settle_outputs(capture, job.as_ref(), &mut result, was_stopped).await;
     }
     if let Some(job) = job {
         let (state, exit_code, error) = match &result {

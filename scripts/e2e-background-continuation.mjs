@@ -1,15 +1,17 @@
 // Deterministic provider, production runtime + Main admission/coordinator, real Host/process.
-// No provider credentials, production profile or user follow-up message.
+// No provider credentials or production profile.
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
 const { createBackgroundContinuationCoordinator } = await import("../apps/desktop/electron/main/runtime/background-continuations.ts");
 const { createAgentHostBridge } = await import("../apps/desktop/electron/main/agent-host-bridge.ts");
 const { registerAgentIpc } = await import("../apps/desktop/electron/main/ipc/agent-ipc.ts");
+const { handleMarkdownFileLinkClick } = await import("../apps/desktop/src/lib/chat-links.ts");
+const { resolveExternalChatRef } = await import("../apps/desktop/electron/main/chat-ref-resolve.ts");
 const { IPC } = await import("../packages/shared/dist/index.js");
 const { DesktopAgentRuntime } = await import("../packages/agent-runtime/dist/runtime.js");
 const { Host, resolveHostBinary } = await import("./e2e/host.mjs");
@@ -20,9 +22,16 @@ const artifacts = join(root, ".cache", "background-continuation");
 await mkdir(artifacts, { recursive: true });
 const scratch = await mkdtemp(join(artifacts, "run-")), workspace = join(scratch, "workspace");
 await mkdir(workspace);
+await writeFile(join(workspace, "report.cjs"), `
+const fs = require("node:fs");
+const report = require("node:path").join(process.env.PI_OUTPUT_DIR, "report.csv");
+fs.writeFileSync(report, "exitCode,7");
+if (fs.readFileSync(report, "utf8") !== "exitCode,7") throw new Error("Report verification failed");
+console.log(report);
+`);
 await writeFile(join(workspace, "test.cjs"), `const fs=require('fs');const timer=setInterval(()=>{if(!fs.existsSync('release'))return;clearInterval(timer);process.stdout.write('final-stdout\\n');process.stderr.write('final-assertion-error\\n');process.exitCode=7;},50);`);
 const host = new Host(resolveHostBinary(), join(scratch, "data"), { quiet: true, env: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter) } });
-let round = 0, job, fixtureFailure, resumed = false, settled = false, runtime, bridge, coordinator, wakeTimer;
+let round = 0, job, reportPath, fixtureFailure, resumed = false, settled = false, runtime, bridge, coordinator, wakeTimer;
 const starts = [], errors = [], messages = [], handlers = new Map(), activeTurns = new Map();
 const provider = createServer(async (req, res) => {
   try {
@@ -49,8 +58,21 @@ const provider = createServer(async (req, res) => {
       assert(result, "the same job result must enter context as tool data");
       assert.match(result.content, /final-assertion-error/); assert.match(result.content, /"exitCode":7/);
       assert.equal(body.messages.filter(message => message.role === "user").length, 1, "no invented user request");
+      delta = { role: "assistant", tool_calls: [{ index: 0, id: "generate-report", type: "function", function: { name: "Bash", arguments: JSON.stringify({ command: "node report.cjs" }) } }] };
+    } else if (step === (finite ? 4 : 3)) {
+      const report = JSON.parse(body.messages.find(message => message.tool_call_id === "generate-report").content);
+      assert.equal(report.exitCode, 0);
+      reportPath = report.stdout.trim();
       resumed = true;
-      delta = { role: "assistant", content: "The original test failed with exit code 7; its final assertion output is available." };
+      delta = { role: "assistant", content: `The original test failed with exit code 7. [Report](<${reportPath}>)` };
+    } else if (step === (finite ? 5 : 4)) {
+      assert(body.messages.some(message => message.role === "tool" && message.content.includes("research") && message.content.includes("review")));
+      delta = { role: "assistant", tool_calls: [{ index: 0, id: "follow-up-report", type: "function", function: { name: "Bash", arguments: JSON.stringify({ command: "node report.cjs" }) } }] };
+    } else if (step === (finite ? 6 : 5)) {
+      const report = JSON.parse(body.messages.find(message => message.tool_call_id === "follow-up-report").content);
+      assert.equal(report.exitCode, 0);
+      assert.equal(report.artifactError, undefined);
+      delta = { role: "assistant", content: "The reviewed report is ready." };
     } else throw new Error("duplicate automatic turn");
     res.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (value, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: `fixture-${step}`, object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`);
@@ -73,6 +95,7 @@ try {
     assert.equal(method, "agent.prompt"); starts.push(params.turnId);
     continuationRun = runtime.prompt({ text: params.content, backgroundCompletion: params.backgroundCompletion }, undefined, params.turnId).then(async () => {
       await endTurn(host, params.turnId); activeTurns.delete(owner.id);
+      bridge.endTurn(owner.id, params.turnId, "completed");
     });
     return { accepted: true, turnId: params.turnId };
   } };
@@ -88,8 +111,11 @@ try {
     emitAgentEvent: envelope => { messages.push(envelope.event); bridge.ingest(envelope); }, setNotificationViewingSessionId() {},
   });
   const first = await beginTurn(host, owner.id); activeTurns.set(owner.id, first);
+  const prompt = finite ? "Run the test and check the final result." : "Start the daemon and handle any failure.";
+  await host.call("session.appendMessage", { sessionId: owner.id, turnId: first,
+    message: { id: "initial-user", role: "user", content: prompt, createdAt: new Date().toISOString() } });
   runtime = new DesktopAgentRuntime({ host, sessionId: owner.id, turnId: first, mode: "agent", projectPath: workspace, commandShell, provider: providerConfig, backgroundJobContinuationEnabled: true, thinkingLevel: "off", subagents: [], onEvent: envelope => { coordinator.observe(envelope); if (envelope.event.type === "error") errors.push(envelope.event); } });
-  await runtime.prompt(finite ? "Run the test and check the final result." : "Start the daemon and handle any failure.", "initial-user", first);
+  await runtime.prompt(prompt, "initial-user", first);
   if (fixtureFailure) throw fixtureFailure;
   assert.equal(round, finite ? 3 : 2, "the busy turn must end before requesting another snapshot");
   assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: job.id })).state, "running");
@@ -108,11 +134,38 @@ try {
   if (fixtureFailure) throw fixtureFailure;
   assert.equal(resumed, true, JSON.stringify(errors)); await continuationRun;
   coordinator.wake(); await new Promise(resolve => setTimeout(resolve, 250));
-  assert.equal(starts.length, 1); assert.equal(round, finite ? 4 : 3); assert.deepEqual(errors, []);
+  assert.equal(starts.length, 1); assert.equal(round, finite ? 5 : 4); assert.deepEqual(errors, []);
+  let clicked;
+  assert(handleMarkdownFileLinkClick({ preventDefault() {} }, encodeURI(reportPath), workspace, undefined, path => { clicked = path; }));
+  const { match } = await resolveExternalChatRef(clicked);
+  assert.equal(match?.absolutePath, await realpath(reportPath));
+  assert.equal(await readFile(match.absolutePath, "utf8"), "exitCode,7");
+  const { items } = await host.call("sessionArtifacts.list", { sessionId: owner.id });
+  assert.deepEqual(items.map(item => [item.turnId, item.path]), [["initial-user", "report.csv"]]);
+  const selector = { sessionId: owner.id, versionId: items[0].versionId };
+  assert.equal(await realpath((await host.call("sessionArtifacts.target", selector)).path), await realpath(reportPath));
+  assert.equal((await host.call("sessionArtifacts.preview", selector)).base64, Buffer.from("exitCode,7").toString("base64"));
   const detail = await host.call("session.get", { id: owner.id });
-  assert.equal(detail.session.messages.filter(message => message.role === "user").length, 0, "Main adds no synthetic user row");
+  assert.equal(detail.session.messages.filter(message => message.role === "user").length, 1, "Main adds no synthetic user row");
   assert(detail.session.messages.some(message => message.role === "tool" && message.toolCallId === `background-completion-${job.id}`));
   assert.equal(detail.session.messages.find(message => message.toolCallId === `background-completion-${job.id}`).toolResult.details.sourceTurnId, first);
+  const newer = await beginTurn(host, owner.id);
+  await host.call("session.appendMessage", { sessionId: owner.id, turnId: newer,
+    message: { id: "newer", role: "user", content: "Another question", createdAt: new Date().toISOString() } });
+  await endTurn(host, newer);
+  bridge.requests.bind(owner.id, newer);
+  const reports = ["research", "review"].map(delegationId => ({
+    delegationId, originTurnId: starts[0], agentName: "worker", status: "completed", turns: 1,
+    toolCalls: 0, durationMs: 1, reportKind: "final", report: "done",
+  }));
+  await bridge.startBackgroundContinuation(owner.id, {
+    kind: "subagent", host, deliveries: reports, id: reports[0].delegationId, ids: reports.map(item => item.delegationId),
+  });
+  await continuationRun;
+  if (fixtureFailure) throw fixtureFailure;
+  const delayed = await host.call("sessionArtifacts.list", { sessionId: owner.id });
+  assert.deepEqual(delayed.items.map(item => item.turnId), ["initial-user", "initial-user"]);
+  assert.deepEqual((await host.call("sessionArtifacts.list", { sessionId: owner.id, recentTurns: 1 })).items, []);
   // Actual settings writes revoke pending intent without touching its process.
   await writeFile(join(workspace, "waiting.cjs"), "setInterval(() => {}, 1000)");
   const source = await beginTurn(host, owner.id);
@@ -138,7 +191,16 @@ try {
   await host.call("backgroundJobs.stop", { sessionId: owner.id, id: disabledLaunch.content.job.id, timeoutMs: 1000 });
   await endTurn(host, source);
   assert.deepEqual((await host.call("backgroundContinuations.list", {})).tasks, []);
-  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default on", "disable revokes without killing process", "disabled launch omits continuation"] }, null, 2));
+  clearInterval(wakeTimer);
+  coordinator.dispose();
+  await host.restart();
+  assert.equal(await readFile(reportPath, "utf8"), "exitCode,7");
+  assert.equal((await host.call("sessionArtifacts.preview", selector)).base64, Buffer.from("exitCode,7").toString("base64"));
+  await host.call("session.truncateFrom", { sessionId: owner.id, fromMessageId: "initial-user" });
+  assert.equal((await host.call("sessionArtifacts.target", selector)).unavailable, "notFound");
+  assert.equal((await resolveExternalChatRef(clicked)).match, null);
+  await assert.rejects(readFile(reportPath), { code: "ENOENT" });
+  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "Bash and batched TaskReport deliveries", "restart and pruning", "default on", "disable revokes without killing process", "disabled launch omits continuation"] }, null, 2));
 } finally {
   clearInterval(wakeTimer); coordinator?.dispose(); await runtime?.dispose(); await host.stop(); await new Promise(resolve => provider.close(resolve));
 }

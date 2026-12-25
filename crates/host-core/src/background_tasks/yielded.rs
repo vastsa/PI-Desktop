@@ -38,18 +38,7 @@ pub(crate) async fn register_yielded_task(
         BackgroundTaskKind::Yielded,
         started_at,
     );
-    if let Some(turn_id) = source_turn {
-        if continuations::can_auto_register(&st, session_id, turn_id) {
-            st.background_tasks.continuations.insert(
-                task.id.clone(),
-                continuations::Continuation {
-                    source_turn_id: turn_id.to_owned(),
-                    state: continuations::ContinuationState::Pending,
-                    on_abnormal_exit_only: false,
-                },
-            );
-        }
-    }
+    continuations::register(&mut st, &task, source_turn);
     // While holding the registry lock, the newly created task cell is private.
     // Seed and snapshot it before publishing the registration to other callers.
     let [(stdout, out_truncated), (stderr, err_truncated)] = initial_output;
