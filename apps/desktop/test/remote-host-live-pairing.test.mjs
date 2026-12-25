@@ -31,6 +31,31 @@ test("an unresponsive owner never authorizes process termination or replacement"
   assert.doesNotMatch(LIVE_HOST_PAIRING, /kill (?!-0 )|nohup|>\s*"\$log"/);
 });
 
+test("the deployment gate distinguishes recycled PIDs from a live legacy Host", async t => {
+  const home = await mkdtemp(join(tmpdir(), "pi-recycled-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const run = command => spawnSync("sh", ["-s"], {
+    cwd: home, encoding: "utf8", env: { ...process.env, OWNER_COMMAND: command },
+    input: `set -eu
+base=.
+pidfile=./pi-host.pid
+log=./pi-host.log
+err=./pi-host.err
+echo $$ > "$pidfile"
+echo $$ > "$base/admin.lock"
+ps() { printf '%s\\n' "$OWNER_COMMAND"; }
+die() { echo "$1"; exit 1; }
+${LIVE_HOST_PAIRING}
+echo idle`,
+  });
+  const recycled = run("node unrelated.js");
+  assert.equal(recycled.status, 0, recycled.stderr);
+  assert.equal(recycled.stdout.trim(), "idle");
+  const active = run("node /home/user/.pi-desktop/pi-host/current/pi-host.js --port 0");
+  assert.equal(active.status, 1);
+  assert.equal(active.stdout.trim(), "host-in-use");
+});
+
 test("SSH bootstrap pairs twice through the same private socket and preserves startup files", {
   skip: process.platform !== "linux",
 }, async t => {

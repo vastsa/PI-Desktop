@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join, relative } from "node:path";
 import {
@@ -73,8 +73,21 @@ async function claim(dataDir: string): Promise<() => Promise<void>> {
         if (!identity.isFile() || identity.uid !== process.getuid?.() || (identity.mode & 0o077) !== 0 || identity.size > 32) throw new ImportFailure("ADMIN_UNAVAILABLE");
         const pid = Number(await file.readFile("utf8"));
         if (!Number.isSafeInteger(pid) || pid <= 0) throw new ImportFailure("ADMIN_BUSY");
-        try { process.kill(pid, 0); throw new ImportFailure("ADMIN_BUSY"); }
-        catch (failure) { if ((failure as NodeJS.ErrnoException).code !== "ESRCH") throw new ImportFailure("ADMIN_BUSY"); }
+        try {
+          process.kill(pid, 0);
+          // Linux can recycle a dead owner's PID. Keep the lock on any
+          // uncertainty, including a live listener or a Host still starting.
+          if (process.platform !== "linux" || pid === process.pid) throw new ImportFailure("ADMIN_BUSY");
+          const args = await readFile(`/proc/${pid}/cmdline`, "utf8");
+          if (!args || args.split("\0").some(arg => /(^|\/)(pi-host|pi-host\.js|cli\.js)$/.test(arg))) {
+            throw new ImportFailure("ADMIN_BUSY");
+          }
+          const socket = adminSocketPath(dataDir);
+          try {
+            await privateSocket(socket);
+            if (await probe(socket) === "live") throw new ImportFailure("ADMIN_BUSY");
+          } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        } catch (failure) { if ((failure as NodeJS.ErrnoException).code !== "ESRCH") throw new ImportFailure("ADMIN_BUSY"); }
       } finally { await file.close(); }
       await unlinkOwned(path, identity);
     }

@@ -9,7 +9,13 @@ for file in "$base/admin.lock" "$pidfile"; do
   [ -s "$file" ] || continue
   pid=$(cat "$file") || die host-in-use
   case "$pid" in ''|*[!0-9]*|0) die host-in-use ;; esac
-  if kill -0 "$pid" 2>/dev/null; then live=1; fi
+  if kill -0 "$pid" 2>/dev/null; then
+    command_line=$(ps -ww -p "$pid" -o command= 2>/dev/null) || die host-process-unreadable
+    [ -n "$command_line" ] || die host-process-unreadable
+    case " $command_line " in
+      *"/pi-host.js "*|*" pi-host.js "*) live=1 ;;
+    esac
+  fi
 done
 if [ "$live" = 1 ] || [ -S "$base/admin.sock" ]; then
   runtime="$base/current/bin/node"

@@ -19,7 +19,7 @@ function failure(message: string, errorCode = "HOST_BOOTSTRAP_FAILED"): Error {
 }
 
 /** Daily startup only: no installation, pairing, credentials reset or restart. */
-export function buildRemoteHostSupervisorScript(readyTimeoutSec = 30): string {
+export function buildRemoteHostSupervisorScript(readyTimeoutSec = 30, expected?: RemoteHostSupervisorOptions): string {
   if (!Number.isInteger(readyTimeoutSec) || readyTimeoutSec < 1 || readyTimeoutSec > 120) {
     throw new Error("Invalid Host ready timeout");
   }
@@ -49,24 +49,70 @@ done
 physical_entry="$(cd "$base/current" && pwd -P)/pi-host.js"
 is_host() {
   kill -0 "$host_pid" 2>/dev/null || return 1
-  command_line=$(ps -p "$host_pid" -o command= 2>/dev/null) || die host-process-unreadable
+  command_line=$(ps -ww -p "$host_pid" -o command= 2>/dev/null) || die host-process-unreadable
   case " $command_line " in
     *" $entry "*|*" $physical_entry "*) return 0 ;;
-    *) die host-pid-mismatch ;;
+    *"/pi-host.js "*|*" pi-host.js "*|"  ") die host-pid-mismatch ;;
+    *) return 1 ;;
   esac
 }
 host_pid=""
-if [ -f "$pidfile" ]; then
-  host_pid=$(cat "$pidfile")
+for owner in "$pidfile" "$base/admin.lock"; do
+  [ ! -L "$owner" ] || die unsafe-state-file
+  [ -f "$owner" ] || continue
+  host_pid=$(cat "$owner")
   case "$host_pid" in ''|*[!0-9]*|0) die invalid-host-pid ;; esac
-fi
-if [ -z "$host_pid" ] || ! is_host; then
+  if is_host; then break; fi
+  host_pid=""
+done
+if [ -z "$host_pid" ]; then
   node="$base/current/bin/node"
   if [ ! -x "$node" ]; then
     node=$(command -v node) || die missing-node
   fi
   major=$("$node" -p 'process.versions.node.split(".")[0]') || die invalid-node
   [ "$major" -ge 22 ] 2>/dev/null || die node-too-old
+  # Do not make an idle legacy bundle its own blocker during realignment.
+  # Never use historic ready lines (or tokens) to establish identity.
+  expected=${shellQuote(expected?.version ?? "")}
+  if [ -n "$expected" ]; then
+    decision=$("$node" - "$base" "$expected" ${shellQuote(expected?.expectedHostId ?? "")} <<'PI_IDLE'
+const fs = require('node:fs');
+const [base, version, hostId] = process.argv.slice(2);
+function read(name) {
+  const path = base + '/' + name;
+  const stat = fs.lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return '';
+  if (!stat.isFile() || stat.size > 4096) throw Error('invalid Host metadata');
+  return fs.readFileSync(path, 'utf8');
+}
+try {
+  const identity = hostId && JSON.parse(read('identity.json') || '{}').hostId;
+  const installed = read('.release.sha256').split(' ')[0];
+  if (hostId && identity !== hostId) console.log('identity');
+  else if (installed.replace(/^v/, '') !== version.replace(/^v/, '')) console.log('realign');
+  else if (!fs.existsSync(base + '/admin.sock')) console.log('start');
+  else {
+    // Missing or recycled PID records do not prove a listener is gone.
+    const socket = require('node:net').createConnection(base + '/admin.sock');
+    socket.setTimeout(2000, () => process.exit(1));
+    socket.once('connect', () => { socket.destroy(); console.log('busy'); });
+    socket.once('error', error => {
+      if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT') console.log('start');
+      else process.exit(1);
+    });
+  }
+} catch { process.exit(1); }
+PI_IDLE
+    ) || die invalid-host-metadata
+    case "$decision" in
+      identity) echo PI_HOST_IDENTITY_CHANGED; exit 0 ;;
+      realign) echo PI_HOST_IDLE_REALIGN; exit 0 ;;
+      busy) die host-in-use ;;
+      start) ;;
+      *) die invalid-host-metadata ;;
+    esac
+  fi
   # Only discard old ready/token lines after the previous Host is down.
   : > "$log"
   : > "$err"
@@ -127,10 +173,16 @@ export async function ensureRemoteHostReady(
   options: RemoteHostSupervisorOptions,
 ): Promise<PiHostReadyLine> {
   const timeout = options.readyTimeoutSec ?? 30;
-  const result = await transport.execWithInput("sh -s", buildRemoteHostSupervisorScript(timeout), {
+  const result = await transport.execWithInput("sh -s", buildRemoteHostSupervisorScript(timeout, options), {
     timeoutMs: (120 + timeout + 15) * 1000,
     maxOutputBytes: 16 * 1024,
   });
   if (result.code !== 0) throw failure("Remote Host startup check failed");
+  if (result.stdout.trim() === "PI_HOST_IDENTITY_CHANGED") {
+    throw failure("Remote Host identity changed", "HOST_AUTH_FAILED");
+  }
+  if (result.stdout.trim() === "PI_HOST_IDLE_REALIGN") {
+    throw failure("Idle remote Host needs verified installation", "HOST_VERSION_MISMATCH");
+  }
   return parseRemoteHostReady(result.stdout, options);
 }

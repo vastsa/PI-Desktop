@@ -277,7 +277,9 @@ export function createSshBootstrap(deps: SshBootstrapDeps): SshBootstrap {
         // 1. Ask the remote machine what it is.
         mark("probe");
         const probe = await transport.exec(
-          'uname -s && uname -m && (base="$HOME/.pi-desktop/pi-host"; if [ -S "$base/admin.sock" ] && [ -s "$base/admin.lock" ] && kill -0 "$(cat "$base/admin.lock")" 2>/dev/null; then echo PI_LIVE_OWNER; fi)',
+          'uname -s && uname -m && (base="$HOME/.pi-desktop/pi-host"; if [ -S "$base/admin.sock" ] && [ -f "$base/admin.lock" ] && [ ! -L "$base/admin.lock" ]; then ' +
+          'pid=$(cat "$base/admin.lock"); case "$pid" in ""|*[!0-9]*|0) ;; *) ' +
+          'if ps -ww -p "$pid" -o command= 2>/dev/null | grep -Eq "(^|[ /])pi-host[.]js( |$)"; then echo PI_LIVE_OWNER; fi ;; esac; fi)',
         );
         signal?.throwIfAborted();
         const remoteTarget = resolveTarget(probe.stdout);

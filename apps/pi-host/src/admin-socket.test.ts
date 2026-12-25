@@ -207,6 +207,19 @@ describe("provider import over the real owner-only admin socket", () => {
       expect((await lstat(path)).isSocket()).toBe(true);
     } finally { await new Promise<void>((resolve) => other.close(() => resolve())); }
   });
+  it.runIf(process.platform === "linux")("recovers a lock whose PID belongs to an unrelated process", async () => {
+    const dataDir = await directory();
+    await prepareAdminDirectory(dataDir);
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+    await once(other, "spawn");
+    try {
+      const lock = join(dataDir, "pi-host/admin.lock");
+      await writeFile(lock, String(other.pid), { mode: 0o600 });
+      servers.push(await startAdminSocket({ dataDir, getHost: () => null }));
+      expect(await readFile(lock, "utf8")).toBe(String(process.pid));
+      expect(process.kill(other.pid!, 0)).toBe(true);
+    } finally { other.kill(); }
+  });
   it("recovers a dead owner's stale socket and lock without a second host process", async () => {
     const dataDir = await directory();
     await prepareAdminDirectory(dataDir);
