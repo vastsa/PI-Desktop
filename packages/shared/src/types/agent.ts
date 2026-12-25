@@ -146,6 +146,8 @@ export type QueuedTurnSummary = {
   position: number;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
+  /** The immediate promotion fell back to an ordinary waiting row. */
+  promotion?: "degraded";
   createdAt: string;
 };
 

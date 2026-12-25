@@ -90,7 +90,12 @@ export function useComposerSubmit({
     // arrives where the user put it instead of trailing the text.
     const inlineContent = serializeInlineComposerFileReferences(rawText, activeFileReferences);
     const serializedContent = serializeComposerFileReferences(rawText, activeFileReferences);
-    if (!serializedContent) return;
+    if (!serializedContent) {
+      if (steering && expertConfirmationPending) {
+        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+      }
+      return;
+    }
     if (sendBlocked || (steering && !steeringAllowed)) {
       if (pasting) showToast(t("chat.pasteInProgress"), { variant: "info" });
       else if (steering && expertConfirmationPending) {

@@ -654,6 +654,7 @@ type QueuedTurnSummary = {
   attachments?: AgentPromptAttachment[];
   position: number;   // 1-based queue position
   priority?: number;  // set only for a promoted entry; the click order
+  promotion?: "degraded"; // immediateSend fell back to an ordinary row
   createdAt: string;
 };
 
@@ -665,7 +666,9 @@ type QueuedTurnSummary = {
 // pi-desktop/agent/event/queueChanged -> { sessionId, entries }
 ```
 
-`push` returns `AGENT_BUSY` with `queueFull` once a session holds eight
+`push` returns `promotion: "degraded"` when a requested `immediateSend`
+write-through promotion failed and the durable row remains an ordinary
+queue entry. It returns `AGENT_BUSY` with `queueFull` once a session holds eight
 entries and `IDEMPOTENCY_CONFLICT` when a key is reused with other input.
 `entries` arrive in delivery order: promoted entries first in ascending
 `priority` (the order they were promoted), then every remaining entry by

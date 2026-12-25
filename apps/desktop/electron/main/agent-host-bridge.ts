@@ -353,7 +353,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         });
       }
       const entry = agentHost.queueEntries(request.sessionId).find((candidate) => candidate.turn.id === result.turn.id);
-      return entry ? toQueueSummary(entry) : {
+      const summary: QueuedTurnSummary = entry ? toQueueSummary(entry) : {
         id: result.turn.id,
         sessionId: request.sessionId,
         content: request.content,
@@ -365,6 +365,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         position: 0,
         createdAt: new Date().toISOString(),
       };
+      return result.promotion === "degraded" ? { ...summary, promotion: "degraded" } : summary;
     },
     list(sessionId: string): QueuedTurnSummary[] {
       return agentHost.queueEntries(sessionId).map(toQueueSummary);

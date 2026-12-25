@@ -15,6 +15,7 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
   t.after(() => { globalThis.window = previousWindow; });
   const calls = [];
   let reject = false;
+  let degraded = false;
   let entries = [row];
   globalThis.window = { piDesktop: { invoke: async (channel, request) => {
     if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
@@ -22,9 +23,14 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
       { name: "compact", title: "Compact", kind: "builtin", id: "builtin.agent.compact" },
       { name: "goal", title: "Goal", kind: "builtin", id: "builtin.task.goal" },
     ] } };
+    if (channel === IPC.invoke.composerImportFiles) return { ok: true, data: { files: request.adopt.map((path) => ({
+      kind: "image", path: `/scratch/${path.split(":").pop()}.png`, name: "pasted.png",
+    })) } };
     calls.push([channel, request]);
     if (reject) return { ok: false, error: { code: "CONFLICT", message: "not accepted" } };
-    if (channel === IPC.invoke.agentQueuePush) return { ok: true, data: { ...row, ...request, id: "new" } };
+    if (channel === IPC.invoke.agentQueuePush) return { ok: true, data: {
+      ...row, ...request, id: "new", ...(degraded ? { promotion: "degraded" } : {}),
+    } };
     if (channel === IPC.invoke.agentQueuePrioritize) return { ok: true, data: {} };
     if (channel === IPC.invoke.agentSteer) return { ok: true, data: { accepted: true, turnId: "turn" } };
     throw new Error(`Unexpected IPC: ${channel}`);
@@ -143,6 +149,67 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     assert.equal(sent[0][1].immediateSend, true);
     assert.equal(sent[0][1].attachments, undefined);
     useAppStore.setState({ sessions: [session] });
+  });
+  await t.test("empty Alt+Enter keeps the expert confirmation hint without touching the queue", async () => {
+    useAppStore.setState({
+      runningSessions: { [sessionId]: true }, agentStatuses: { [sessionId]: { currentTurnId: "turn" } }, sessions: [session],
+    });
+    const toasts = [];
+    await submit("", [], {
+      steeringAllowed: false, expertConfirmationPending: true,
+      showToast: (message) => toasts.push(message),
+    }, true);
+    assert.deepEqual(toasts, ["errors.EXPERT_CONFIRMATION_PENDING"]);
+    assert.deepEqual(calls.splice(0), []);
+    useAppStore.setState({ runningSessions: {}, agentStatuses: {} });
+  });
+  await t.test("background-report fallback waits for pending model save and adopts draft attachments", async () => {
+    useAppStore.setState({
+      runningSessions: { [sessionId]: true }, agentStatuses: {}, isRunning: true, sessions: [session],
+    });
+    entries = [row];
+    state.applyQueueChanged({ sessionId, entries });
+    const previousSave = useAppStore.getState().pendingModelContextSave;
+    let releaseSave;
+    useAppStore.setState({
+      pendingModelContextSave: () => new Promise((resolve) => { releaseSave = () => resolve(true); }),
+    });
+    const draftRef = { kind: "image", path: "pi-draft:pasted", name: "pasted.png" };
+    const pending = submit("report wait", [draftRef], {}, true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(typeof releaseSave, "function");
+    assert.deepEqual(calls.splice(0), []);
+    releaseSave();
+    await pending;
+    const sent = calls.splice(0);
+    assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
+    assert.equal(sent[0][1].immediateSend, true);
+    assert.deepEqual(sent[0][1].attachments, [{ kind: "image", path: "/scratch/pasted.png", name: "pasted.png" }]);
+    useAppStore.setState({
+      pendingModelContextSave: previousSave, runningSessions: {}, agentStatuses: {}, isRunning: false,
+    });
+  });
+  await t.test("a degraded immediate promotion keeps the editable draft snapshot", async () => {
+    useAppStore.setState({ runningSessions: {}, agentStatuses: {}, isRunning: false, sessions: [session] });
+    entries = [row];
+    state.applyQueueChanged({ sessionId, entries });
+    degraded = true;
+    const fileRef = {
+      kind: "file", path: "src/app.ts", name: "app.ts", token: "\uE000", lineRange: { start: 1, end: 2 },
+    };
+    await submit("degraded", [fileRef]);
+    degraded = false;
+    const sent = calls.splice(0);
+    assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
+    assert.equal(sent[0][1].immediateSend, true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    entries = [row, {
+      ...row, id: "new", content: "degraded",
+      attachments: [{ kind: "file", path: "src/app.ts", name: "app.ts" }],
+    }];
+    await state.refreshQueuedPrompts(sessionId);
+    const item = useAppStore.getState().queuedPrompts[sessionId]?.find((candidate) => candidate.id === "new");
+    assert.deepEqual(item?.draft.fileReferences, [fileRef]);
   });
   await t.test("no promotion through pending plans or non-desktop and restricted sessions", async () => {
     state.applyQueueChanged({ sessionId, entries: [row] });

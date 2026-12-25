@@ -217,8 +217,9 @@ export function createQueueSlice({
           ...(attachments.length ? { attachments } : {}),
         })
         .then((entry) => {
-          // Promoted rows cannot be edited and may already have drained.
-          if (!immediateSend) queuedDrafts.set(entry.id, queuedDraft);
+          // Promoted rows cannot be edited and may already have drained. A
+          // degraded promotion stays editable, so keep its original snapshot.
+          if (!immediateSend || entry.promotion === "degraded") queuedDrafts.set(entry.id, queuedDraft);
           set((state) => ({
             queuedPrompts: removeQueuedPrompt(
               state.queuedPrompts,
@@ -406,7 +407,7 @@ export function createQueueSlice({
         // without a foreground turn. Unrelated daemons do not count.
         // Admission must be atomic; never follow a rejected direct steer with a push.
         if (state.runningSessions[sessionId]) {
-          return state.enqueuePrompt(content, draft, sessionId, true);
+          return get().sendPrompt(content, draft, sessionId, undefined, true);
         }
         get().showToast(i18n.t("chat.steeringUnavailable"), { variant: "info" });
         return false;
