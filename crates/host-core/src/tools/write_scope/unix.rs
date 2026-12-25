@@ -70,6 +70,40 @@ impl Parent {
         }
         Ok(())
     }
+    // Check and unlink through the same directory descriptor. POSIX does
+    // not offer an atomic conditional unlink, so keep these calls adjacent.
+    pub(super) fn remove_spill(&self, name: &OsStr, original: &File) -> io::Result<()> {
+        let name = component(name)?;
+        let fd = self.0.as_raw_fd();
+        let expected = original.metadata()?;
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: the directory fd is live, the component is NUL terminated
+        // and a successful fstatat initializes the entire stat structure.
+        if unsafe {
+            libc::fstatat(
+                fd,
+                name.as_ptr(),
+                stat.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let current = unsafe { stat.assume_init() };
+        if current.st_dev as u64 != expected.dev()
+            || current.st_ino as u64 != expected.ino()
+            || current.st_nlink != 1
+        {
+            return Err(io::Error::other("Bash output file replaced"));
+        }
+        // SAFETY: same live directory fd and single component as above.
+        if unsafe { libc::unlinkat(fd, name.as_ptr(), 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     pub(super) fn remove_entry(&self, name: &OsStr) -> io::Result<()> {
         let name = component(name)?;
         // SAFETY: a live parent descriptor and one NUL-terminated component.

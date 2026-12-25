@@ -169,10 +169,7 @@ fn file_id(file: &File, _address: &Path) -> Option<FileId> {
 
 #[cfg(windows)]
 fn file_id(file: &File, address: &Path) -> Option<FileId> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FileIdInfo, GetDriveTypeW, GetFileInformationByHandleEx, FILE_ID_INFO,
-    };
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     let spelling = address.to_string_lossy();
     let bytes = spelling.as_bytes();
     if bytes.len() < 3 || bytes[1] != b':' {
@@ -186,6 +183,15 @@ fn file_id(file: &File, address: &Path) -> Option<FileId> {
     if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3) {
         return None;
     }
+    windows_file_id(file).map(|(volume, id)| FileId(volume, id))
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_file_id(file: &File) -> Option<(u64, u128)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
     let mut info = std::mem::MaybeUninit::<FILE_ID_INFO>::uninit();
     let ok = unsafe {
         GetFileInformationByHandleEx(
@@ -199,7 +205,7 @@ fn file_id(file: &File, address: &Path) -> Option<FileId> {
         return None;
     }
     let info = unsafe { info.assume_init() };
-    Some(FileId(
+    Some((
         info.VolumeSerialNumber,
         u128::from_le_bytes(info.FileId.Identifier),
     ))

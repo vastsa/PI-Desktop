@@ -3196,16 +3196,36 @@ permission-request UI below has isolated fixture automation.
   `START`. Exit with code 1. Use cmd on Windows for raw native streams.
 - Check the returned fields, excluding the command. Expect exit code 1,
   `truncated: true`, the stdout prefix and the stderr diagnostic. Both
-  markers must name partial files of at most 512 KiB with those same ends.
-  Repeat with 200 lines and no stdout. The stderr file is now complete.
+  markers must name complete files with those same ends when disk permits.
+  Repeat with 200 lines and no stdout. Check the entire stderr file.
   Repeat with 200,001 short lines and with one 600 KiB line ending in the
-  diagnostic followed by blank lines. Both partial copies retain the error.
+  diagnostic followed by blank lines. Both files retain every byte.
 - With 4,000 short lines followed by `FINAL_ERROR\n\n`, expect the preview
   to identify lines 2-4001 of 4002. With one 524,289-byte ASCII line, expect
   `omitted 1 byte from the start (1 line affected)`.
 - For the handoff, pause after the oversized stderr using a release file.
   Verify the running job includes the diagnostic, release it to print a
   short second message to stderr, and verify both messages after exit.
+
+## E2E-TOOLS-bash-stream-spill
+
+- Run `node scripts/e2e-bash-spill.mjs` against a built Host with Node on
+  PATH and at least 1 GiB plus room for the test logs available in Scratch.
+- While the foreground process waits for a release file, verify that both
+  output files already exceed the memory capture limit. After exit, compare
+  each file with the original 10 MiB plus markers. Check stdout head and
+  stderr tail, then locate a missing middle diagnostic through Grep and Read.
+- Abort and time out two further commands after spill creation. Verify both
+  unpublished files disappear. Trigger a runner error after stdout has started
+  spilling and check that the unpublished log is removed.
+- Move the active file and replace it with equal-length, unrelated content.
+  Check the original path is omitted on normal exit and the replacement
+  survives both normal exit and abort. Then verify session deletion removes
+  the remaining logs.
+- In the Host tests, keep only stderr open while stdout reaches EOF.
+  Verify that only stderr reports an interruption and a short interrupted
+  stream still reports truncation. Cancel after exit before accepting paths
+  and check that the writer removes its unpublished file.
 
 ## E2E-TOOLS-session-background-jobs
 

@@ -64,6 +64,21 @@ impl Parent {
         self.open(name, false, FILE_READ_DATA, FILE_SHARE_READ, native::OPEN)
     }
 
+    pub(super) fn create_spill(&self, name: &OsStr) -> io::Result<File> {
+        // Refuse volumes without stable IDs before leaving an unclaimable log.
+        let parent = self.0.last().ok_or(io::ErrorKind::NotFound)?;
+        if crate::file_resources::windows_file_id(parent).is_none() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        self.open(
+            name,
+            false,
+            FILE_READ_DATA | FILE_WRITE_DATA,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
+            native::CREATE,
+        )
+    }
+
     pub(super) fn open_write(&self, name: &OsStr, create: bool) -> io::Result<File> {
         self.open(
             name,

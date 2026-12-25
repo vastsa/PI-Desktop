@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Foreground Bash now saves long logs beyond the 512 KiB capture window
+  in session scratch. The preview reports how much was saved if disk space
+  or write speed limits the copy.
+
 - Reading busy background logs no longer holds up session operations. Output
   updates reuse existing conversation history and keep the final task result
   visible if a late progress event arrives (#3155).

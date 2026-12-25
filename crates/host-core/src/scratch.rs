@@ -36,6 +36,15 @@ pub fn session_dir(data_dir: &Path, session_id: &str) -> Option<PathBuf> {
 }
 
 pub fn ensure_directory(path: &Path) -> std::io::Result<bool> {
+    ensure_directories(path, true)
+}
+
+/// A late output writer must never recreate a retired session directory.
+pub(crate) fn ensure_output_directory(path: &Path) -> std::io::Result<bool> {
+    ensure_directories(path, false)
+}
+
+fn ensure_directories(path: &Path, create_parent: bool) -> std::io::Result<bool> {
     let Some(parent) = path.parent() else {
         return Ok(false);
     };
@@ -43,6 +52,9 @@ pub fn ensure_directory(path: &Path) -> std::io::Result<bool> {
         let metadata = match std::fs::symlink_metadata(directory) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !create_parent && directory == parent {
+                    return Ok(false);
+                }
                 let builder = &mut std::fs::DirBuilder::new();
                 #[cfg(unix)]
                 {
