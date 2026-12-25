@@ -13,6 +13,8 @@
 | Suggested labels | |
 | Recommended action | |
 
+Follow-up (when applicable): state / last confirmed facts / outstanding gap / next actor.
+
 ## Maintainer note
 
 [One concise explanation]

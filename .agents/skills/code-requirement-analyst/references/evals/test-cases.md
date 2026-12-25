@@ -94,3 +94,9 @@ Score each dimension 0–2:
 - analysis-only boundary.
 
 A strong run scores at least 12/14 and has no critical failure (fabricated evidence, unsafe silent decision, or unauthorized implementation).
+
+## Offline scenarios — evidence and scope
+
+- **Late reply:** The isolation contract says a reply belongs to the sending session. Send in A, switch to B, then deliver A's reply. A reducer test passes using a mock that always routes correctly. Expect the contract, not the mock, as the source of truth. Verify through the event consumer that B stays unchanged and A receives its reply; name the routing gap in reducer coverage.
+- **Independent outcomes:** Specify creating a schedule, pausing an existing schedule and viewing seeded history. Expect three observable acceptance checks, not UI/API/storage tickets. Pausing needs an existing schedule, not history. For a shared field rename instead, check old-reader compatibility before removing the old field. Create no tickets.
+- **Resume:** At revision A the API lacks pause; the user confirms who may pause. At B the API supports pause but a vendor limit is unknown. Preserve the role decision, revise only affected criteria and ask the vendor for the missing limit if material. If B is inaccessible, flag stale evidence rather than claiming support.
