@@ -176,7 +176,6 @@ import {
   withoutReasoningReplayPlaceholder,
 } from "@pi-desktop/shared";
 import { createStreamCoalescer, type StreamCoalescer } from "./stream-coalescer.js";
-import { checkGenUiFragment, genUiFragmentCheckNote, isGenUiFragmentPath } from "./gen-ui-fragment-check.js";
 import type { RuntimeHost } from "./host-client.js";
 import { classifyAgentError } from "./agent-errors.js";
 import {
@@ -4315,14 +4314,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (!result.ok) this.failedHostToolCalls.add(toolCallId);
         // A visualization fragment gets one cheap static check in its Write
         // result, so a broken card is fixed in one Edit instead of left blank.
+        // This optional check loads on demand to keep it out of the sidecar entry.
         if (
           toolName === "Write" &&
           result.ok &&
           typeof recordParams?.content === "string" &&
-          isGenUiFragmentPath(recordParams.path, this.visualizationsDir)
+          typeof recordParams.path === "string" &&
+          recordParams.path.toLowerCase().endsWith(".html")
         ) {
-          const issues = checkGenUiFragment(recordParams.content);
-          if (issues.length > 0) text += `\n${genUiFragmentCheckNote(issues)}`;
+          const { checkGenUiFragment, genUiFragmentCheckNote, isGenUiFragmentPath } = await import("./gen-ui-fragment-check.js");
+          if (isGenUiFragmentPath(recordParams.path, this.visualizationsDir)) {
+            const issues = checkGenUiFragment(recordParams.content);
+            if (issues.length > 0) text += `\n${genUiFragmentCheckNote(issues)}`;
+          }
         }
         if (scripted && !result.ok && result.errorCode === "TOOL_TURN_CANCELLED") {
           if (dispatchTurnId && dispatchTurnId === this.turnId && !signal?.aborted && !this.runCancelled) this.cancelTurnWork();
