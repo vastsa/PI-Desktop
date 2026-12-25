@@ -10,3 +10,5 @@
 8. 回复草稿、标签建议与实际写操作分开；不发布、不改标签。
 
 批量分析不是每个 Issue 的根因分析。对范围外或无法获取的记录明确说明。
+
+Within the original filter, apply [follow-up](../issue/triage.md#follow-up) to pending threads. Flag new substantive replies for reassessment; include the next actor and remaining gap without expanding the batch or changing labels.
