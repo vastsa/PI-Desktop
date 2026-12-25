@@ -20,6 +20,19 @@ export { contextOccupancyTokens };
 
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 
+/**
+ * Compact context-budget label for the composer's trailing scrub: K values
+ * stay whole (no decimal), M values keep exactly two decimals.
+ */
+export function formatContextBudget(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0K";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  const thousands = Math.round(tokens / 1_000);
+  return thousands >= 1_000
+    ? `${(tokens / 1_000_000).toFixed(2)}M`
+    : `${thousands}K`;
+}
+
 function positiveTokenCount(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.round(value)

@@ -1,4 +1,4 @@
-import { formatTokenCount, type ModelInfo, type ProviderPublic } from "@pi-desktop/shared";
+import type { ModelInfo, ProviderPublic } from "@pi-desktop/shared";
 import type { TFunction } from "i18next";
 import type { CSSProperties, RefObject } from "react";
 import { IconCheck, IconEye, IconSearch, IconSettings, IconSparkles, IconX } from "../../../components/icons";
@@ -10,8 +10,8 @@ import {
   sameComposerModelId,
 } from "../../../lib/composer-models";
 import { providerDisplayName } from "../../../lib/provider-display";
-import { modelContextCapacity } from "../../../lib/context-usage";
-import { contextK, ModelContextScrub, type ContextScrubOptions } from "./ModelContextScrub";
+import { formatContextBudget, modelContextCapacity } from "../../../lib/context-usage";
+import { ModelContextScrub, type ContextScrubOptions } from "./ModelContextScrub";
 import type { ComposerModelSection } from "./hooks/useComposerModelMenu";
 
 export type ComposerModelGroup = {
@@ -85,12 +85,12 @@ function ModelRow({ t, provider, model, index, highlighted, active, showProvider
                   );
                 })}
                 {!scrub && model.contextWindow ? (
-                  <span className="composer-model-option-ctx">{formatTokenCount(model.contextWindow)}</span>
+                  <span className="composer-model-option-ctx">{formatContextBudget(model.contextWindow)}</span>
                 ) : null}
               </>
             )}
             {capacity && !adjustable && <span className="composer-model-option-ctx"
-              title={capacity.adjustable ? undefined : t("chat.contextLocked")}>{contextK(capacity.effectiveWindow)}</span>}
+              title={capacity.adjustable ? undefined : t("chat.contextLocked")}>{formatContextBudget(capacity.effectiveWindow)}</span>}
           </span>
         </span>
         <span className="composer-model-check-slot" aria-hidden="true">
