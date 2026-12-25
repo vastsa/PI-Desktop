@@ -178,6 +178,7 @@ export function useComposerSubmit({
                 taskSnapshot,
                 activeSessionId ?? undefined,
                 captureAcceptedSession,
+                promoteDraft,
               );
               if (staged) {
                 submittedDraft.fileReferences = taskSnapshot.fileReferences.filter(ref => ref.kind !== "task");

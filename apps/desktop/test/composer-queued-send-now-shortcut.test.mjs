@@ -20,6 +20,7 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
     if (channel === IPC.invoke.composerCommands) return { ok: true, data: { commands: [
       { name: "compact", title: "Compact", kind: "builtin", id: "builtin.agent.compact" },
+      { name: "goal", title: "Goal", kind: "builtin", id: "builtin.task.goal" },
     ] } };
     calls.push([channel, request]);
     if (reject) return { ok: false, error: { code: "CONFLICT", message: "not accepted" } };
@@ -127,6 +128,21 @@ test("the steer shortcut acts only on the draft; only Send now promotes a waitin
     }
     assert.equal(compacted, 1);
     assert.deepEqual(calls.splice(0), []);
+  });
+  await t.test("idle Alt+Enter promotes a task slash draft without counting its task chip as an attachment", async () => {
+    useAppStore.setState({
+      runningSessions: {}, agentStatuses: {}, isRunning: false,
+      sessions: [{ ...session, capabilities: { canPrompt: true, canSteer: true, canAttach: false } }],
+    });
+    state.applyQueueChanged({ sessionId, entries: [row] });
+    await submit("/goal ship it");
+    const sent = calls.splice(0);
+    assert.deepEqual(sent.map(([channel]) => channel), [IPC.invoke.agentQueuePush]);
+    assert.equal(sent[0][1].content, "ship it");
+    assert.equal(sent[0][1].startGoal, true);
+    assert.equal(sent[0][1].immediateSend, true);
+    assert.equal(sent[0][1].attachments, undefined);
+    useAppStore.setState({ sessions: [session] });
   });
   await t.test("no promotion through pending plans or non-desktop and restricted sessions", async () => {
     state.applyQueueChanged({ sessionId, entries: [row] });

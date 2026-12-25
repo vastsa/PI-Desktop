@@ -178,14 +178,16 @@ export function createQueueSlice({
       if (!sessionId) return false;
       const target = get().sessions.find((session) => session.id === sessionId);
       if (isRemoteSession(target) || sessionId.startsWith("remote:")) return false;
+      const nonTaskReferences = draft?.fileReferences.filter((reference) => reference.kind !== "task") ?? [];
       if (immediateSend && (
         !target || target.source === "pi-native" ||
         !sessionAllows(target, "canPrompt") || !sessionAllows(target, "canSteer") ||
-        (draft?.fileReferences.length && !sessionAllows(target, "canAttach")) ||
+        (nonTaskReferences.length && !sessionAllows(target, "canAttach")) ||
         get().pendingPlans[sessionId]?.status === "pending" ||
         useExpertsStore.getState().hasPendingConfirmation(sessionId)
       )) return false;
-      const startGoal = target?.mode === "goal";
+      const startGoal = target?.mode === "goal" ||
+        Boolean(draft?.fileReferences.some((reference) => reference.kind === "task" && reference.path === "goal"));
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
       const queuedDraft: ComposerDraftSnapshot = draft
         ? {
