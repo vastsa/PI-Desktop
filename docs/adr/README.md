@@ -35,6 +35,7 @@ git history.
 | async-background-task-and-subagent-scheduling | [Decoupled asynchronous background Bash tasks and cross-turn subagents](async-background-task-and-subagent-scheduling.md) | Accepted |
 | request-lifecycle-across-automatic-turns | [Request boundaries across automatic turns](request-lifecycle-across-automatic-turns.md) | Accepted |
 | desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
+| model-context-percent | [Keep context preferences separate from model ceilings](model-context-percent.md) | Accepted |
 | lan-webui-code-pairing | [A one-time code pairs a LAN WebUI device directly](lan-webui-code-pairing.md) | Accepted |
 | lan-webui-project-access | [Device confirmation grants access to all local LAN WebUI projects](lan-webui-project-access.md) | Superseded |
 | lan-webui-session-model-selection | [Paired LAN WebUI devices can select a session model](lan-webui-session-model-selection.md) | Accepted |
