@@ -1960,15 +1960,19 @@ and one automatic display even if the beta preview was opened.
   supported sidebar width, then compare the Pinned, Temporary, and project
   history rows.
 - **Expected**: The long Recent session title ellipsizes before it needlessly
-  consumes the project label's width. In Recent and Pinned, hover or focus
-  replaces the project name with actions without shifting the title. The name
-  stays hidden while the menu is open and returns at rest. Selection still
-  works. Temporary labels and project-history dates behave as before.
+  consumes the project label's width. In Recent and Pinned, both project names
+  and Temporary labels sit flush at the right edge in the trailing meta slot at
+  rest (matching project-history dates), stay capped at 40% of the row width,
+  hide on hover, focus, or while the menu is open to reveal actions in the same
+  slot without shifting the title, and return at rest or on window blur when
+  the menu is closed. Selection still works. Project-history dates behave as
+  before.
 - **Specs linked**: `04-ux/08-component-spec.md` §6.6.
 - **Acceptance**: Quality (sidebar layout and navigation).
 - **Milestone**: M5.
 - **Status**: Documented; SSR regression coverage in
-  `sidebar-pinned-rendering.test.mjs`.
+  `sidebar-pinned-rendering.test.mjs` and headless-Electron layout coverage in
+  `sidebar-project-label.test.mjs`.
 
 ## US-UI-59 Session-rooted background tools
 - Start a visible turn in project A, switch to project B while it runs, and

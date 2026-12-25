@@ -1906,11 +1906,15 @@ by current eligibility.
 
   Project-bound rows in Recent keep their project label ahead of an
   ellipsizing session title, so long titles cannot consume the label's width.
-  In both Recent and Pinned, session actions replace the project name on
-  hover, focus, or while the menu is open without shifting the title. On
-  no-hover devices the actions take precedence. Recent sizing applies only to
-  unpinned project rows in Recent; pinned rows, path-less sessions, and rows
-  inside project groups keep their existing layout and session semantics.
+  In both Recent and Pinned, the trailing scope label (project name or
+  Temporary) shares the trailing `.thread-item-meta` slot with session actions:
+  it sits flush at the right end of the row at rest like project-history dates,
+  is capped at 40% of the row width, hides on hover, focus, or while the menu
+  is open without shifting the title, and returns on window blur when the menu
+  is closed. On no-hover devices the actions take precedence. Recent sizing
+  applies only to unpinned project rows in Recent; pinned rows, path-less
+  sessions, and rows inside project groups keep their existing layout and
+  session semantics.
 
 ---
 
