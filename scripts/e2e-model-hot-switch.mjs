@@ -151,16 +151,18 @@ try {
     !!document.querySelector('.composer-input[contenteditable=true]')`), "Composer bound to model A");
   const openModels = async () => {
     await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
+    await until(() => page.evaluate("document.activeElement.matches('.composer-model-menu input')"), "model search initial focus");
     await page.evaluate(`document.querySelector('.composer-model-rail-item[title="Hot switch local fixture"]')?.click()`);
     await until(() => page.evaluate(`!!document.querySelector('.composer-model-list [role=menuitemradio][title="model-b"]')`), "model B menu item");
+    await page.evaluate(`Promise.all(document.getAnimations().filter(animation => animation.effect?.target?.closest('.composer-model-menu')).map(animation => animation.finished))`);
   };
   await openModels();
   const slider = id => `document.querySelector('.composer-model-row:has([title="${id}"]) [role=slider]')`;
   const value = id => page.evaluate(`${slider(id)}?.getAttribute('aria-valuenow')`);
   const stored = async id => (await invoke("providersList")).providers.find(row => row.id === provider.id).models.find(model => model.id === id);
   assert.equal(await value("model-b"), "100");
+  assert.equal(await page.evaluate(`document.querySelector('.composer-model-row:has([title="small"]) .composer-model-option-ctx')?.textContent`), "128K");
   assert.equal(await value("small"), undefined);
-  await page.evaluate(`Promise.all(document.getAnimations().filter(animation => animation.effect?.target?.closest('.composer-model-menu')).map(animation => animation.finished))`);
   const point = await page.evaluate(`(() => { const rect = ${slider("model-b")}.getBoundingClientRect(); return { x: rect.left + rect.width/2, y: rect.top + rect.height/2 }; })()`);
   const mouse = (type, extra) => page.call("Input.dispatchMouseEvent", { type, ...point, ...extra });
   await mouse("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
