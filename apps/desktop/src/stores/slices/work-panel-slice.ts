@@ -65,8 +65,12 @@ export function currentWorkPanelContext(state: AppState): WorkPanelContext {
     tabs: state.workPanelTabs,
     activeTabId: state.activeWorkPanelTabId,
   });
+  const dismissed = state.activeSessionId
+    ? state.workPanelContexts[state.activeSessionId]?.dismissed
+    : undefined;
   return {
     open: state.workPanelOpen,
+    ...(dismissed ? { dismissed: true } : {}),
     tabs: tabs.tabs,
     activeTabId: tabs.activeTabId,
     fileRequest: state.workPanelFileRequest,
@@ -191,11 +195,17 @@ export function createWorkPanelSlice({
     const sessionId = state.activeSessionId;
     if (!sessionId) return;
     const context = currentWorkPanelContext(state);
+    const reopened: WorkPanelContext = {
+      open: true,
+      tabs: context.tabs,
+      activeTabId: context.activeTabId,
+      fileRequest: context.fileRequest,
+    };
     set({
       workPanelOpen: true,
       workPanelContexts: {
         ...state.workPanelContexts,
-        [sessionId]: { ...context, open: true },
+        [sessionId]: reopened,
       },
     });
   },
@@ -408,15 +418,20 @@ export function createWorkPanelSlice({
       );
       const activeTab = next.tabs.find((tab) => tab.id === next.activeTabId);
       const fileRequest = nextFileRequest(activeTab) ?? state.workPanelFileRequest;
+      const closedAny = next.tabs !== state.workPanelTabs;
       const nextOpen = nextOpenAfterClose(
         state.workPanelOpen,
         next.tabs,
-        next.tabs !== state.workPanelTabs,
+        closedAny,
       );
+      const dismissed = closedAny && next.tabs.length === 0
+        ? true
+        : state.workPanelContexts[sessionId]?.dismissed;
       const nextContext: WorkPanelContext = {
         // Closing the final tab collapses this session's panel; an explicit
         // reopen reveals the New launcher again.
         open: nextOpen,
+        ...(dismissed ? { dismissed: true } : {}),
         tabs: next.tabs,
         activeTabId: next.activeTabId,
         fileRequest,
@@ -451,8 +466,10 @@ export function createWorkPanelSlice({
     const activeTab = next.tabs.find((tab) => tab.id === next.activeTabId);
     const fileRequest = nextFileRequest(activeTab) ?? current.workPanelFileRequest;
     const nextOpen = nextOpenAfterClose(current.workPanelOpen, next.tabs, true);
+    const dismissed = current.workPanelContexts[sessionId]?.dismissed;
     const nextContext: WorkPanelContext = {
       open: nextOpen,
+      ...(dismissed ? { dismissed: true } : {}),
       tabs: next.tabs,
       activeTabId: next.activeTabId,
       fileRequest,
@@ -486,6 +503,7 @@ export function createWorkPanelSlice({
     const nextOpen = nextOpenAfterClose(current.workPanelOpen, next.tabs, true);
     const nextContext: WorkPanelContext = {
       open: nextOpen,
+      dismissed: true,
       tabs: next.tabs,
       activeTabId: next.activeTabId,
       fileRequest: null,
