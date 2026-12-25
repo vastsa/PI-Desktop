@@ -239,6 +239,26 @@ fn open_pinned<'a>(path: &'a Path, create_from: Option<&Path>) -> io::Result<Sco
     })
 }
 
+/// Use the same no-follow parent traversal as workspace writes. A spill
+/// must not create missing session directories or lock them for its lifetime.
+pub(super) fn create_spill(path: &Path) -> io::Result<fs::File> {
+    let target = open_pinned(path, None)?;
+    #[cfg(unix)]
+    let file = target.parent.open_write(target.name, true)?;
+    #[cfg(windows)]
+    let file = target.parent.create_spill(target.name)?;
+    require_single_link(&file)?;
+    platform::verify_file_address(&file, path)?;
+    Ok(file)
+}
+
+pub(super) fn verify_spill<'a>(path: &'a Path, file: &fs::File) -> io::Result<ScopedTarget<'a>> {
+    let target = open_pinned(path, None)?;
+    require_single_link(file)?;
+    platform::verify_file_address(file, path)?;
+    Ok(target)
+}
+
 pub(crate) struct ArtifactDirectory(platform::Parent);
 
 impl ArtifactDirectory {
@@ -359,6 +379,11 @@ impl ScopedTarget<'_> {
 
     pub(super) fn remove(&self) -> io::Result<()> {
         self.parent.remove_file(self.name, self.path)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn remove_spill(&self, original: &fs::File) -> io::Result<()> {
+        self.parent.remove_spill(self.name, original)
     }
 
     fn remove_entry(&self) -> io::Result<()> {

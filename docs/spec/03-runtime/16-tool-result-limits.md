@@ -16,11 +16,10 @@ re-fetchable on demand (narrow the pattern, advance the offset). 48KB was too
 tight: a default window of ordinary source already overflowed, so almost every
 Read reported `truncated` and the agent re-searched what it had.
 
-Bash output passes two independent ceilings. The **capture** layer bounds what
-the host retains in memory while the process streams, and is what the spill file
-is written from. The **result** budget bounds what reaches the model. Capture is
-deliberately the looser of the two: if it matched the result budget, a spilled
-copy could never be fuller than the excerpt it exists to back.
+Foreground Bash has separate limits for its in-memory capture and the preview
+returned to the model. The larger capture window also serves runner diagnostics
+and background handoff. Files receive raw pipe bytes independently of both
+windows.
 
 | channel | limit | action when exceeded |
 |---|---|---|
@@ -32,7 +31,7 @@ copy could never be fuller than the excerpt it exists to back.
 | Grep matches (`headLimit`) | 200 default | stop with `truncated: true` |
 | Glob entries (`limit`) | 100 default, 1000 max | stop with `truncated: true` |
 | Bash capture retention (`CAPTURE_MAX_BYTES` / `CAPTURE_MAX_LINES`) | 512 KB, 200000 lines | keep the stdout head and stderr tail, report omitted bytes and lines |
-| spilled Bash output (`SPILL_MAX_BYTES`) | 512 KB | save only the captured stream and label partial copies |
+| foreground Bash spill | available Scratch space less 1 GiB and outstanding writes | report the saved prefix or failure |
 | Bash output stream | per-stream sequence | preserve stdout/stderr separation |
 | Bash timeout | 60s default; 1–21,600s override | kill process tree + error |
 | `Edit.ops` payload | 256 KB, 200 ops | `INVALID_ARGUMENT`; further Edit caps in [18](18-line-anchored-edit-contract.md) §12 |
@@ -87,21 +86,44 @@ Checkpoint-only aggregate truncation uses the distinct model-context marker in
 
 ## 3a. Spill files
 
-When Bash output exceeds its budget, the fuller copy (up to `SPILL_MAX_BYTES`)
-is written to `<data_dir>/scratch/<session_id>/tool-output/<label>-<ms>-<seq>.log`
-and named in the marker. That reuses the per-session scratch lifecycle
-(`scratch::remove_session_dir` / `sweep`), so spills die with their session and
-stale ones are swept at startup — no separate retention policy.
+For each foreground stream, crossing either result limit starts a writer at
+`<data_dir>/scratch/<session_id>/tool-output/bash-<stream>-<uuid>.log`.
+The first write includes the raw prefix and the crossing read exactly once.
+Later reads append in order. Equal-to-budget output needs no file. Invalid UTF-8
+can also exceed the preview budget after decoding. Files contain the original
+bytes, including line endings, without preview markers. Text tools still apply
+their usual encoding, binary and line limits.
 
-The file contains decoded output without the marker. Only a complete copy
-gets `Full output saved`. A bounded prefix or suffix gets
-`Partial output saved`, even if writing the file succeeded. When a command yields, the
-background ring receives the captured text in chunks and the truncation flag
-separately, so the next write can evict older chunks individually.
+Each stream queues at most 512 reads of up to 8 KiB plus the initial prefix.
+The pipe loop never waits for disk. Before file creation and each subsequent
+write, check available space on the Scratch filesystem against a 1 GiB reserve
+plus all queued and in-flight spill bytes in the host process. This is a
+best-effort safety margin, not a quota or a reservation against other processes.
+A full queue, low space, probe error or write failure stops appends for that
+stream. Continue draining and updating its preview.
 
-The directory is created on first spill, not on session start, so sessions that
-stayed under budget leave nothing behind. A failed spill costs the hint only,
-never the tool result.
+The marker distinguishes memory omissions from the total bytes and lines
+received. Only a complete, synced, closed file with the expected length gets
+`Full output saved`. For a partial copy, identify the confirmed prefix length
+and reason. If no bytes can be confirmed, explain the failure without a path.
+A pipe error or drain timeout marks only affected streams incomplete, even
+when the received bytes fit the preview. EOF on the other stream stays valid
+unless its data was still queued.
+
+Create the file relative to a pinned parent. After artifact collection, allow
+up to two seconds for both writers and final identity checks together. Verify
+the path still names the original file before reporting it or cleaning it up.
+If identity cannot be established, omit the path and leave the entry alone.
+Windows deletes by verified handle. On Unix, recheck the name relative to
+the pinned parent immediately before unlinking. These two Unix operations
+are separate, so a concurrent change to that final name remains possible.
+
+Accept both files only once the tool result is ready. On runner failure,
+abort (including during finalization), timeout or successful background
+handoff, release the foreground channels. Writers discard abandoned files
+once outstanding I/O returns and ownership can be verified.
+The background ring still receives captured text in chunks and the truncation
+flag separately. Session deletion and the existing startup sweep own cleanup.
 
 Grep can read spill files, because an explicit `path` argument stops parent
 ignore files from applying — the same rule that lets `path` reach into
@@ -210,8 +232,8 @@ counts are the stable signals. The UI truncated chip follows `truncated`.
 - [x] an explicit `path` reaches into an ignored tree (`node_modules`, spill dir)
 - [x] Glob and Grep order results by modification time, newest first
 - [x] truncated results still valid UTF-8 text
-- [x] the capture ceiling sits above the result budget, so a spilled copy can be
-  fuller than the excerpt it backs, and reports the bytes and lines it omitted
+- [x] a foreground spill preserves bytes beyond both capture ceilings while
+  its preview and pending writes remain bounded
 - [ ] stdout and stderr stream separately with stable per-tool sequence values
 - [ ] Bash uses the 60s default and rejects an override outside 1–21,600s
 - [ ] timeout/abort stops the complete process tree and emits no later chunks

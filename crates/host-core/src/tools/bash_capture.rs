@@ -2,14 +2,16 @@
 //! to background jobs, spilled to scratch or selected for the preview.
 use std::collections::VecDeque;
 use std::path::Path;
+use tokio::time::Instant;
 
 use super::{
-    clip_head, truncate_with_spill, Direction, OutputBudget, Utf8Decoder, CAPTURE_MAX_BYTES,
-    CAPTURE_MAX_LINES, INTERNAL_RUNNER_ERROR_PREFIX,
+    bash_spill::Spill, clip_head, fits, truncate_to, Direction, OutputBudget, Utf8Decoder,
+    CAPTURE_MAX_BYTES, CAPTURE_MAX_LINES, INTERNAL_RUNNER_ERROR_PREFIX,
 };
 
 pub(super) struct CapturedOutput {
     budget: OutputBudget,
+    spill: Option<Spill>,
     decoder: Utf8Decoder,
     bytes: VecDeque<u8>,
     newlines: usize,
@@ -17,6 +19,7 @@ pub(super) struct CapturedOutput {
     omitted_newlines: u64,
     omitted_partial_line: bool,
     runner_failed: bool,
+    interrupted: bool,
 }
 
 fn runner_error(text: &str) -> Option<(&str, &str)> {
@@ -28,9 +31,35 @@ fn runner_error(text: &str) -> Option<(&str, &str)> {
 }
 
 impl CapturedOutput {
-    pub(super) fn new(budget: OutputBudget) -> Self {
+    #[cfg(test)]
+    fn new(budget: OutputBudget) -> Self {
+        Self::stream(budget, None, "test")
+    }
+
+    pub(super) fn cancel_spill(&mut self) {
+        self.spill = None;
+    }
+
+    pub(super) fn interrupted(&mut self) {
+        self.interrupted = true;
+    }
+
+    pub(super) async fn drain_spill(&mut self, deadline: Instant) {
+        if let Some(spill) = &mut self.spill {
+            spill.drain(deadline).await;
+        }
+    }
+
+    pub(super) fn accept_spill(&mut self) {
+        if let Some(spill) = &mut self.spill {
+            spill.accept();
+        }
+    }
+
+    pub(super) fn stream(budget: OutputBudget, scratch: Option<&Path>, label: &str) -> Self {
         Self {
             budget,
+            spill: Some(Spill::new(scratch, label)),
             decoder: Utf8Decoder::default(),
             bytes: VecDeque::new(),
             newlines: 0,
@@ -38,17 +67,24 @@ impl CapturedOutput {
             omitted_newlines: 0,
             omitted_partial_line: false,
             runner_failed: false,
+            interrupted: false,
         }
     }
 
     pub(super) fn push(&mut self, bytes: &[u8]) -> String {
         let decoded = self.decoder.push(bytes);
+        if let Some(spill) = &mut self.spill {
+            spill.push(bytes, &decoded, self.budget);
+        }
         self.retain(&decoded);
         decoded
     }
 
     pub(super) fn finish(&mut self) -> String {
         let decoded = self.decoder.finish();
+        if let Some(spill) = &mut self.spill {
+            spill.push(&[], &decoded, self.budget);
+        }
         self.retain(&decoded);
         decoded
     }
@@ -122,17 +158,29 @@ impl CapturedOutput {
         (self.text().to_owned(), self.omitted_bytes > 0)
     }
 
-    pub(super) fn preview(
-        mut self,
-        scratch: Option<&Path>,
-        label: &str,
-    ) -> Result<(String, bool), (String, String)> {
-        let budget = self.budget;
-        if budget.direction == Direction::Tail && (self.omitted_bytes == 0 || self.runner_failed) {
+    #[cfg(test)]
+    pub(super) async fn preview(mut self) -> Result<(String, bool), (String, String)> {
+        let deadline = Instant::now() + super::bash_spill::FINISH_TIMEOUT;
+        self.drain_spill(deadline).await;
+        self.check_runner()?;
+        let result = self.render(deadline).await;
+        self.accept_spill();
+        Ok(result)
+    }
+
+    pub(super) fn check_runner(&mut self) -> Result<(), (String, String)> {
+        if self.budget.direction == Direction::Tail
+            && (self.omitted_bytes == 0 || self.runner_failed)
+        {
             if let Some((code, message)) = runner_error(self.text()) {
                 return Err((code.to_owned(), message.to_owned()));
             }
         }
+        Ok(())
+    }
+
+    pub(super) async fn render(&mut self, deadline: Instant) -> (String, bool) {
+        let budget = self.budget;
         let omission = (self.omitted_bytes > 0).then(|| {
             let end = match budget.direction {
                 Direction::Head => "end",
@@ -143,17 +191,27 @@ impl CapturedOutput {
             let byte_unit = if bytes == 1 { "byte" } else { "bytes" };
             let line_unit = if lines == 1 { "line" } else { "lines" };
             format!(
-                "Capture output exceeded {}KB or {} lines; omitted {bytes} {byte_unit} from the {end} ({lines} {line_unit} affected).",
+                "In-memory output exceeded {}KB or {} lines; omitted {bytes} {byte_unit} from the {end} ({lines} {line_unit} affected).",
                 CAPTURE_MAX_BYTES / 1024, CAPTURE_MAX_LINES,
             )
         });
-        Ok(truncate_with_spill(
-            self.text(),
-            budget,
-            scratch,
-            label,
-            omission.as_deref(),
-        ))
+        if omission.is_none() && fits(self.text(), budget) {
+            let interrupted = self.interrupted;
+            let mut body = self.text().to_owned();
+            if interrupted {
+                body.push_str("\n\n[truncated: pipe read interrupted; output may be incomplete.]");
+            }
+            return (body, interrupted);
+        }
+        let mut hint = omission.map(|note| format!(" {note}")).unwrap_or_default();
+        if self.interrupted {
+            hint.push_str(" Output may be incomplete: pipe read interrupted.");
+        }
+        if let Some(spill) = &mut self.spill {
+            hint.push(' ');
+            hint.push_str(&spill.hint(deadline, self.interrupted).await);
+        }
+        (truncate_to(self.text(), budget, &hint), true)
     }
 }
 
@@ -162,10 +220,9 @@ mod tests {
     use super::*;
     use crate::tools::{clip_tail, BUDGET_SHELL, BUDGET_SHELL_ERR};
 
-    #[test]
-    fn captured_output_reports_what_it_omitted() {
-        // The capture layer is what backs the spill file, so its ceiling and its
-        // omission accounting are asserted here rather than through a tool call,
+    #[tokio::test]
+    async fn captured_output_reports_what_it_omitted() {
+        // Assert capture retention and omission accounting before a tool call,
         // where the per-result budget would clip the evidence away.
         let mut captured = CapturedOutput::new(BUDGET_SHELL);
         let line = "y".repeat(1023);
@@ -182,7 +239,7 @@ mod tests {
             captured.omitted_bytes,
             captured.omitted_newlines
         );
-        let (text, truncated) = captured.preview(None, "test").unwrap();
+        let (text, truncated) = captured.preview().await.unwrap();
         assert!(truncated);
         assert!(
             text.contains(&format!(
@@ -193,7 +250,7 @@ mod tests {
             "marker names the real ceilings"
         );
         // Retention is bounded by bytes, and the ceiling sits above the result
-        // budget so a spilled copy can be fuller than the excerpt it backs.
+        // budget for runner diagnostics and the background handoff.
         const { assert!(CAPTURE_MAX_BYTES > BUDGET_SHELL.max_bytes) };
         const { assert!(CAPTURE_MAX_LINES > BUDGET_SHELL.max_lines) };
     }
@@ -207,61 +264,56 @@ mod tests {
         stream
     }
 
-    #[test]
-    fn stderr_spill_is_full_only_through_the_exact_byte_limit() {
-        let marker = "FINAL_ERROR";
+    #[tokio::test]
+    async fn stderr_spill_survives_capture_eviction() {
         for size in [200 * 1024, CAPTURE_MAX_BYTES, CAPTURE_MAX_BYTES + 1] {
-            let raw = "x".repeat(size - marker.len()) + marker;
+            let raw = "x".repeat(size - 11) + "FINAL_ERROR";
             let dir = tempfile::tempdir().unwrap();
-            let (preview, cut) = capture(&raw).preview(Some(dir.path()), "stderr").unwrap();
-            assert!(cut && preview.ends_with(marker));
-            assert_eq!(
-                preview.contains("Full output saved"),
-                size <= CAPTURE_MAX_BYTES
-            );
-            assert_eq!(
-                preview.contains("Partial output saved"),
-                size > CAPTURE_MAX_BYTES
-            );
+            let mut stream = CapturedOutput::stream(BUDGET_SHELL_ERR, Some(dir.path()), "stderr");
+            for chunk in raw.as_bytes().chunks(8192) {
+                stream.push(chunk);
+            }
+            let (preview, cut) = stream.preview().await.unwrap();
+            assert!(cut && preview.ends_with("FINAL_ERROR"));
+            assert!(preview.contains("Full output saved"));
             let spill = std::fs::read_dir(dir.path().join("tool-output"))
                 .unwrap()
                 .next()
                 .unwrap()
                 .unwrap();
-            let saved = std::fs::read_to_string(spill.path()).unwrap();
-            assert_eq!(saved, &raw[size.saturating_sub(CAPTURE_MAX_BYTES)..]);
+            assert_eq!(std::fs::read_to_string(spill.path()).unwrap(), raw);
         }
     }
 
-    #[test]
-    fn stderr_marker_locates_the_preview_before_trailing_blanks() {
+    #[tokio::test]
+    async fn stderr_marker_locates_the_preview_before_trailing_blanks() {
         let raw = "x\n".repeat(4000) + "FINAL_ERROR\n\n";
-        let (preview, _) = capture(&raw).preview(None, "stderr").unwrap();
+        let (preview, _) = capture(&raw).preview().await.unwrap();
         let (marker, body) = preview.split_once("\n\n").unwrap();
         assert!(marker.contains("kept lines 2-4001 of 4002"));
         assert_eq!(body, "x\n".repeat(3999) + "FINAL_ERROR");
 
         let raw = "FINAL_ERROR\n".to_owned() + &" \t\r\n".repeat(4000);
-        let (preview, _) = capture(&raw).preview(None, "stderr").unwrap();
+        let (preview, _) = capture(&raw).preview().await.unwrap();
         assert!(preview.contains("kept line 1 of 4001"));
         assert!(preview.ends_with("FINAL_ERROR"));
     }
 
-    #[test]
-    fn capture_marker_counts_affected_lines_for_partial_cuts() {
+    #[tokio::test]
+    async fn capture_marker_counts_affected_lines_for_partial_cuts() {
         let raw = "x".repeat(CAPTURE_MAX_BYTES + 1);
-        let (preview, _) = capture(&raw).preview(None, "stderr").unwrap();
+        let (preview, _) = capture(&raw).preview().await.unwrap();
         assert!(preview.contains("omitted 1 byte from the start (1 line affected)"));
 
         let mut stdout = CapturedOutput::new(BUDGET_SHELL);
         stdout.push(raw.as_bytes());
         stdout.push(b"y\nz");
-        let (preview, _) = stdout.preview(None, "stdout").unwrap();
+        let (preview, _) = stdout.preview().await.unwrap();
         assert!(preview.contains("omitted 4 bytes from the end (2 lines affected)"));
     }
 
-    #[test]
-    fn stderr_line_limit_rolls_across_the_background_snapshot() {
+    #[tokio::test]
+    async fn stderr_line_limit_rolls_across_the_background_snapshot() {
         let mut stream = CapturedOutput::new(BUDGET_SHELL_ERR);
         stream.push("x\n".repeat(CAPTURE_MAX_LINES).as_bytes());
         assert!(!stream.snapshot().1);
@@ -271,7 +323,7 @@ mod tests {
         assert_eq!(initial.lines().count(), CAPTURE_MAX_LINES);
         assert!(!initial.contains("[truncated:"));
         assert_eq!(stream.push(b"after"), "after");
-        let (preview, cut) = stream.preview(None, "stderr").unwrap();
+        let (preview, cut) = stream.preview().await.unwrap();
         assert!(cut && preview.ends_with("before\nafter"));
         assert!(preview.contains("omitted 4 bytes from the start (2 lines affected)"));
         assert_eq!(
@@ -280,15 +332,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stderr_clips_the_last_nonempty_line_even_when_spill_fails() {
+    #[tokio::test]
+    async fn stderr_clips_the_last_nonempty_line_even_when_spill_fails() {
         let file = tempfile::NamedTempFile::new().unwrap();
         for ending in ["", "\n", "\r\n\r\n", "\n\n\n", "\n \t\n"] {
             let raw = "错".repeat(210_000) + "FINAL_ERROR" + ending;
-            let mut stream = capture(&raw);
+            let mut stream = CapturedOutput::stream(BUDGET_SHELL_ERR, Some(file.path()), "stderr");
+            for chunk in raw.as_bytes().chunks(8192) {
+                stream.push(chunk);
+            }
             let (saved, cut) = stream.snapshot();
             assert!(cut && saved.len() <= CAPTURE_MAX_BYTES && raw.ends_with(&saved));
-            let (preview, cut) = stream.preview(Some(file.path()), "stderr").unwrap();
+            let (preview, cut) = stream.preview().await.unwrap();
             assert!(cut && !preview.contains("saved to"));
             let body = preview.split_once("\n\n").unwrap().1;
             assert!(body.len() <= BUDGET_SHELL_ERR.max_bytes);
@@ -296,15 +351,40 @@ mod tests {
         }
     }
 
-    #[test]
-    fn runner_failure_survives_eviction_even_with_a_split_prefix() {
+    #[tokio::test]
+    async fn runner_failure_survives_eviction_even_with_a_split_prefix() {
         let mut stream = CapturedOutput::new(BUDGET_SHELL_ERR);
         stream.push(b"PI_DESKTOP_RUN");
         stream.push(b"NER_ERROR\tPROCESS_RESOURCE_EXHAUSTED\tbusy\n");
         stream.push(&vec![b'x'; CAPTURE_MAX_BYTES + 1]);
         assert_eq!(
-            stream.preview(None, "stderr").unwrap_err(),
+            stream.preview().await.unwrap_err(),
             ("PROCESS_RESOURCE_EXHAUSTED".into(), "busy".into())
         );
+    }
+    #[tokio::test]
+    async fn cancellation_after_exit_prevents_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stdout = CapturedOutput::stream(BUDGET_SHELL, Some(dir.path()), "stdout");
+        let stderr = CapturedOutput::new(BUDGET_SHELL_ERR);
+        stdout.push(&vec![b'x'; BUDGET_SHELL.max_bytes + 1]);
+        stdout
+            .drain_spill(Instant::now() + super::super::bash_spill::FINISH_TIMEOUT)
+            .await;
+        let files = dir.path().join("tool-output");
+        assert_eq!(std::fs::read_dir(&files).unwrap().count(), 1);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        tx.send(true).unwrap();
+        let error = crate::tools::finish_bash_output(stdout, stderr, Some(0), "test", Some(rx))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, "TOOL_ABORTED");
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while std::fs::read_dir(&files).unwrap().next().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
     }
 }

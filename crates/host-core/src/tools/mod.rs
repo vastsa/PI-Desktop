@@ -8,10 +8,7 @@ use std::future::{pending, poll_fn, Future};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(not(test))]
@@ -27,6 +24,7 @@ use crate::workspace::{
 };
 
 mod bash_capture;
+mod bash_spill;
 use bash_capture::CapturedOutput;
 mod bash_launch;
 pub(crate) use bash_launch::spawn_bash_runner;
@@ -46,15 +44,8 @@ pub(crate) mod write_scope;
 
 pub use hashline::{HashlineContext, HashlineStore};
 
-/// Ceiling on what the streaming capture retains per stream.
-///
-/// This is the *capture* bound, and it is deliberately larger than the
-/// per-result budgets (`BUDGET_SHELL` and friends). The retained copy is what
-/// spills to scratch, so capping capture at the result budget would leave the
-/// spill file no fuller than the excerpt it exists to back. Bytes do the real
-/// bounding here; the line ceiling is only a backstop against pathological
-/// line counts, which is why it sits well above `BUDGET_SHELL.max_lines`.
-pub const CAPTURE_MAX_BYTES: usize = SPILL_MAX_BYTES;
+/// In-memory preview and background handoff only. Raw spills bypass this window.
+pub const CAPTURE_MAX_BYTES: usize = 512 * 1024;
 pub const CAPTURE_MAX_LINES: usize = 200_000;
 pub const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 pub const MIN_BASH_TIMEOUT_MS: u64 = 1_000;
@@ -670,12 +661,6 @@ pub const BUDGET_SHELL_ERR: OutputBudget = OutputBudget {
     direction: Direction::Tail,
 };
 
-/// Upper bound on a spilled full-output copy. Bounded for two reasons: the
-/// buffer is held in host memory before it lands on disk, and a runaway
-/// command must not fill the user's disk. 512KB covers the realistic "grep the
-/// full log" follow-up.
-pub const SPILL_MAX_BYTES: usize = 512 * 1024;
-
 /// Longest single line any tool hands to the model. Minified bundles and
 /// sourcemaps are routinely one multi-megabyte line; 2000 chars also clipped
 /// ordinary spec tables and JSONL, which then marked the whole Read truncated.
@@ -792,32 +777,7 @@ fn fits(text: &str, budget: OutputBudget) -> bool {
     text.len() <= budget.max_bytes && text.lines().count() <= budget.max_lines
 }
 
-/// Truncate to `budget`, first spilling the fuller copy under `scratch` so the
-/// marker can point the model at something it can Grep instead of re-running
-/// the command. Best-effort: a failed spill costs the hint, never the result.
-fn truncate_with_spill(
-    text: &str,
-    budget: OutputBudget,
-    scratch: Option<&Path>,
-    label: &str,
-    omission: Option<&str>,
-) -> (String, bool) {
-    if omission.is_none() && fits(text, budget) {
-        return (text.to_string(), false);
-    }
-    let spilled = spill_output(scratch, label, text);
-    (
-        truncate_to(text, budget, spilled.as_deref(), omission),
-        true,
-    )
-}
-
-fn truncate_to(
-    text: &str,
-    budget: OutputBudget,
-    spilled: Option<&Path>,
-    omission: Option<&str>,
-) -> String {
+fn truncate_to(text: &str, budget: OutputBudget, hint: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut end = lines.len();
     let window: &[&str] = match budget.direction {
@@ -877,22 +837,6 @@ fn truncate_to(
         }
     }
 
-    let copy = if omission.is_some() {
-        "Partial"
-    } else {
-        "Full"
-    };
-    let hint = match spilled {
-        Some(path) => format!(
-            " {copy} output saved to {} — Grep it, or Read it with offset/limit.",
-            path.display()
-        ),
-        None => " Narrow the request to see more.".to_string(),
-    };
-    let hint = match omission {
-        Some(note) => format!(" {note}{hint}"),
-        None => hint,
-    };
     let marker = match single_line_clip {
         Some(bytes) => format!(
             "[truncated: no complete line fits the {}KB limit; kept {} bytes of a single {}-byte line.{}]",
@@ -951,30 +895,6 @@ fn clip_tail(text: &str, max_bytes: usize) -> &str {
         start += 1;
     }
     &text[start..]
-}
-
-/// Monotonic within the process; the timestamp covers restarts, and the path is
-/// already namespaced per session by the scratch dir.
-static SPILL_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn spill_output(scratch: Option<&Path>, label: &str, text: &str) -> Option<PathBuf> {
-    // Created here rather than up front in execute_tool: a session whose
-    // commands all stayed under budget should not get an empty directory.
-    let dir = scratch?.join("tool-output");
-    std::fs::create_dir_all(&dir).ok()?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_millis())
-        .unwrap_or(0);
-    let seq = SPILL_SEQ.fetch_add(1, Ordering::Relaxed);
-    let path = dir.join(format!("{label}-{stamp}-{seq}.log"));
-    match std::fs::write(&path, text) {
-        Ok(()) => Some(path),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "tool output spill failed");
-            None
-        }
-    }
 }
 
 pub struct BashExecutionOptions {
@@ -2838,30 +2758,30 @@ impl OutputNotifier {
     }
 }
 
-async fn read_pipe<R>(pipe: Option<R>, stream: OutputStream, tx: mpsc::Sender<OutputChunk>)
+async fn read_pipe<R>(
+    pipe: Option<R>,
+    stream: OutputStream,
+    tx: mpsc::Sender<OutputChunk>,
+) -> io::Result<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     let Some(mut pipe) = pipe else {
-        return;
+        return Ok(());
     };
     let mut buffer = [0u8; 8192];
     loop {
-        match pipe.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => {
-                if tx
-                    .send(OutputChunk {
-                        stream,
-                        bytes: buffer[..read].to_vec(),
-                    })
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            Err(_) => break,
+        let read = pipe.read(&mut buffer).await?;
+        if read == 0
+            || tx
+                .send(OutputChunk {
+                    stream,
+                    bytes: buffer[..read].to_vec(),
+                })
+                .await
+                .is_err()
+        {
+            return Ok(());
         }
     }
 }
@@ -3076,8 +2996,8 @@ async fn drain_output(
     stderr: &mut CapturedOutput,
     notifier: &mut OutputNotifier,
     job: Option<&BackgroundTask>,
-    stdout_task: &mut tokio::task::JoinHandle<()>,
-    stderr_task: &mut tokio::task::JoinHandle<()>,
+    stdout_task: &mut tokio::task::JoinHandle<io::Result<()>>,
+    stderr_task: &mut tokio::task::JoinHandle<io::Result<()>>,
     pid: u32,
     ownership: &mut ProcessOwnership,
     control: &mut Option<ChildStdin>,
@@ -3105,14 +3025,25 @@ async fn drain_output(
         };
         stdout_task.abort();
         stderr_task.abort();
-        let _ = stdout_task.await;
-        let _ = stderr_task.await;
         if let Some(error) = termination_error {
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
             return Err(error);
         }
-    } else {
-        let _ = stdout_task.await;
-        let _ = stderr_task.await;
+    }
+    // One detached descendant can hold just one pipe open. A reader that
+    // already reached EOF remains complete unless its data was still queued.
+    if !matches!(stdout_task.await, Ok(Ok(()))) {
+        stdout.interrupted();
+    }
+    if !matches!(stderr_task.await, Ok(Ok(()))) {
+        stderr.interrupted();
+    }
+    while let Ok(chunk) = output_rx.try_recv() {
+        match chunk.stream {
+            OutputStream::Stdout => stdout.interrupted(),
+            OutputStream::Stderr => stderr.interrupted(),
+        }
     }
     Ok(())
 }
@@ -3165,8 +3096,8 @@ async fn run_foreground_bash(
     let mut job: Option<BackgroundTask> = None;
     let mut background_stop = None;
     let mut cancellation = options.cancellation.clone();
-    let mut stdout = CapturedOutput::new(BUDGET_SHELL);
-    let mut stderr = CapturedOutput::new(BUDGET_SHELL_ERR);
+    let mut stdout = CapturedOutput::stream(BUDGET_SHELL, scratch.as_deref(), "bash-stdout");
+    let mut stderr = CapturedOutput::stream(BUDGET_SHELL_ERR, scratch.as_deref(), "bash-stderr");
     let mut notifier = OutputNotifier::new(&options);
     let mut output_tick = tokio::time::interval(OUTPUT_NOTIFICATION_INTERVAL);
     let mut output_closed = false;
@@ -3211,6 +3142,8 @@ async fn run_foreground_bash(
                         }
                         background_stop = Some(stop_rx);
                         job = Some(task);
+                        stdout.cancel_spill();
+                        stderr.cancel_spill();
                         notifier.finish();
                         notifier.tx = None;
                         let _ = early.send(result);
@@ -3279,18 +3212,15 @@ async fn run_foreground_bash(
     }
 
     let was_stopped = matches!(stop, BashStop::Aborted);
-    let result = finish_foreground_bash(
-        stop,
-        timeout_ms,
-        stdout,
-        stderr,
-        scratch.as_deref(),
-        &options.command_shell_id,
-    );
+    let status = foreground_exit_code(stop, timeout_ms, &mut stderr);
+    if status.is_err() {
+        stdout.cancel_spill();
+        stderr.cancel_spill();
+    }
     if let Some(capture) = artifact_capture {
         use crate::session_artifacts::Outcome;
-        let outcome = match &result {
-            Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
+        let outcome = match &status {
+            Ok(Some(0)) => Outcome::Completed,
             Err((code, _)) if code == "TOOL_TIMEOUT" || was_stopped => Outcome::Stopped,
             _ => Outcome::Failed,
         };
@@ -3299,18 +3229,10 @@ async fn run_foreground_bash(
             .await;
     }
     if let Some(job) = job {
-        let (state, exit_code, error) = match &result {
-            Ok(value) => {
-                let code = value["exitCode"]
-                    .as_i64()
-                    .and_then(|code| i32::try_from(code).ok());
-                let state = if code == Some(0) {
-                    BackgroundTaskState::Exited
-                } else {
-                    BackgroundTaskState::Failed
-                };
-                (state, code, None)
-            }
+        cancellation = None;
+        let (state, exit_code, error) = match &status {
+            Ok(Some(0)) => (BackgroundTaskState::Exited, Some(0), None),
+            Ok(code) => (BackgroundTaskState::Failed, *code, None),
             Err((_, error)) if was_stopped => {
                 (BackgroundTaskState::Stopped, None, Some(error.as_str()))
             }
@@ -3318,17 +3240,40 @@ async fn run_foreground_bash(
         };
         job.finish_yielded(state, exit_code, error).await;
     }
-    result
+    finish_bash_output(
+        stdout,
+        stderr,
+        status?,
+        &options.command_shell_id,
+        cancellation,
+    )
+    .await
 }
 
-fn finish_foreground_bash(
+async fn finish_bash_output(
+    mut stdout: CapturedOutput,
+    mut stderr: CapturedOutput,
+    exit_code: Option<i32>,
+    command_shell_id: &str,
+    mut cancel: Option<watch::Receiver<bool>>,
+) -> Result<Value, (String, String)> {
+    // Collect artifacts before verifying paths. A caller may still abort
+    // after process exit, including while either writer is finishing.
+    let result = tokio::select! {
+        biased;
+        _ = wait_for_cancellation(&mut cancel) => return Err(("TOOL_ABORTED".into(), "bash aborted".into())),
+        result = render_bash_output(&mut stdout, &mut stderr, exit_code, command_shell_id) => result,
+    };
+    stdout.accept_spill();
+    stderr.accept_spill();
+    Ok(result)
+}
+
+fn foreground_exit_code(
     stop: BashStop,
     timeout_ms: u64,
-    stdout: CapturedOutput,
-    stderr: CapturedOutput,
-    scratch: Option<&Path>,
-    command_shell_id: &str,
-) -> Result<Value, (String, String)> {
+    stderr: &mut CapturedOutput,
+) -> Result<Option<i32>, (String, String)> {
     match stop {
         BashStop::TimedOut => Err((
             "TOOL_TIMEOUT".into(),
@@ -3348,17 +3293,34 @@ fn finish_foreground_bash(
             let status = waited
                 .map_err(|error| ("TOOL_FAILED".into(), format!("bash wait failed: {error}")))?
                 .map_err(|error| ("TOOL_FAILED".into(), format!("bash failed: {error}")))?;
-            let (stderr, trunc_err) = stderr.preview(scratch, "bash-stderr")?;
-            let (stdout, trunc_out) = stdout.preview(scratch, "bash-stdout")?;
-            Ok(json!({
-                "exitCode": status.code(),
-                "stdout": stdout,
-                "stderr": stderr,
-                "truncated": trunc_out || trunc_err,
-                "commandShellId": command_shell_id,
-            }))
+            stderr.check_runner()?;
+            Ok(status.code())
         }
     }
+}
+
+async fn render_bash_output(
+    stdout: &mut CapturedOutput,
+    stderr: &mut CapturedOutput,
+    exit_code: Option<i32>,
+    command_shell_id: &str,
+) -> Value {
+    let deadline = tokio::time::Instant::now() + bash_spill::FINISH_TIMEOUT;
+    // A stalled writer must leave time for the other file's identity check.
+    let drain_until = deadline - Duration::from_millis(250);
+    tokio::join!(
+        stderr.drain_spill(drain_until),
+        stdout.drain_spill(drain_until)
+    );
+    let ((stderr, trunc_err), (stdout, trunc_out)) =
+        tokio::join!(stderr.render(deadline), stdout.render(deadline));
+    json!({
+        "exitCode": exit_code,
+        "stdout": stdout,
+        "stderr": stderr,
+        "truncated": trunc_out || trunc_err,
+        "commandShellId": command_shell_id,
+    })
 }
 
 fn relative_display(root: &Path, path: &Path) -> String {
@@ -3533,7 +3495,7 @@ pub fn builtin_tool_defs() -> Value {
             "name": "Bash",
             "description": format!(
                 "Run a non-interactive shell command in the workspace. stdout keeps its first {}KB, stderr its \
-                 last {}KB, and anything over budget is spilled to a file named in the truncation marker. \
+                 last {}KB, and the truncation marker names any saved output file. \
                  Use Read/Glob/Grep for reading and searching instead of shell equivalents; when a shell search \
                  is genuinely needed prefer `rg` and exclude build output.",
                 BUDGET_SHELL.max_bytes / 1024,
@@ -3923,14 +3885,14 @@ mod tests {
         assert!(stderr.trim_end().ends_with("FINAL_ERROR"));
         assert!(stdout.starts_with("START"));
         for stream in [stdout, stderr] {
-            assert!(!stream.contains("Full output saved"));
+            assert!(stream.contains("Full output saved"));
         }
         let spills = std::fs::read_dir(scratch.path().join("tool-output")).unwrap();
         let mut count = 0;
         for entry in spills {
             let path = entry.unwrap().path();
             let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.len() <= SPILL_MAX_BYTES);
+            assert!(text.len() >= 614400);
             if stderr.contains(&path.display().to_string()) {
                 assert!(text.trim_end().ends_with("FINAL_ERROR"));
             } else {
@@ -3978,8 +3940,7 @@ mod tests {
         // Minified bundles are one enormous line: keeping nothing would be
         // worse than keeping a clipped prefix.
         let text = "x".repeat(BUDGET_SEARCH.max_bytes * 2);
-        let (out, truncated) = truncate_with_spill(&text, BUDGET_SEARCH, None, "test", None);
-        assert!(truncated);
+        let out = truncate_to(&text, BUDGET_SEARCH, "");
         assert!(out.starts_with(&"x".repeat(1000)));
         assert!(out.contains("no complete line fits"));
         assert!(out.len() < BUDGET_SEARCH.max_bytes + 512);
