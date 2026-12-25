@@ -105,6 +105,8 @@ globalThis.workPanelDragProbe = async (stage) => {
   } else if (stage === "no-tabs") {
     click(".work-panel-tab-close");
     assert(currentTabs().length === 0, "last tab did not close");
+    assert(!useAppStore.getState().workPanelOpen, "last tab did not collapse the panel");
+    flushSync(() => useAppStore.getState().openWorkPanel());
   } else {
     throw new Error("Unknown drag probe stage: " + stage);
   }
