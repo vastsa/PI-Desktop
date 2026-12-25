@@ -104,6 +104,7 @@ window.composerAltProbe = async () => {
 `;
 
 test("ComposerInput Alt+Enter keeps idle normal checks and only steers an active turn", {
+  skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
   timeout: 60_000,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-composer-alt-enter-"));
