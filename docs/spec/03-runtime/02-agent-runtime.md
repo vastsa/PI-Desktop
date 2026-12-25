@@ -1114,7 +1114,10 @@ when the history fits, while over-budget or oversized images become safe
 8000 px (D675). A pixel-limit rejection does not consume the aggregate byte
 budget, so an older image that still fits is inlined. Every provider request also replaces any image block past that
 pixel limit, in user prompts and tool results alike, with a text notice naming
-its size, so a session that already holds one recovers. An image whose message names it inline (`inlinePath`) is
+its size, so a session that already holds one recovers. For `anthropic-messages`
+requests with more than 20 remaining user and tool-result images combined,
+the final request uses a 3000 px longest-edge limit instead. This projection
+leaves stored images unchanged. An image whose message names it inline (`inlinePath`) is
 spliced back into the prompt at that position, so a restored turn keeps the
 order the user wrote. Reads are bounded by the admitted file size. Base64 is
 transient and never restored into durable UI messages or transcript records.

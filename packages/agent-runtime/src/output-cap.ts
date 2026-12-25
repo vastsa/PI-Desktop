@@ -37,6 +37,7 @@ import {
   hostedSearchReplayProjection,
   type HostedSearchReplayOptions,
 } from "@earendil-works/pi-ai/utils/hosted-search";
+import { admitManyImageRequest } from "./image-admission.js";
 import { truncateTextWithMarker } from "./agent-messages.js";
 
 /** Default output budget when a model omits or invalidates `maxTokens`. */
@@ -367,10 +368,13 @@ export function truncateTextWithinOutputCap(
  * is far from the window.
  */
 export function requestTranscript(
-  model: Pick<Model<Api>, "compat">,
+  model: Pick<Model<Api>, "compat"> & { api?: Api },
   context: TranscriptContext,
 ): TranscriptContext {
-  return resolveTranscript(context, supportsMidConversationSystemMessages(model));
+  const transcript = resolveTranscript(context, supportsMidConversationSystemMessages(model));
+  if (model.api !== "anthropic-messages") return transcript;
+  const messages = admitManyImageRequest(transcript.messages);
+  return messages === transcript.messages ? transcript : { ...transcript, messages };
 }
 
 /**
