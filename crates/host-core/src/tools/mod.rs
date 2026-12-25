@@ -1309,7 +1309,11 @@ async fn run_file_tool(
     let hashline = hashline.map(|ctx| (ctx.session_id.to_string(), ctx.store.clone()));
     #[cfg(test)]
     let test_rg = grep_rg::current_test_rg();
+    // The RPC cancellation branch drops this future. Let blocking scans
+    // observe that drop without releasing the file lease early.
+    let (lifetime, _guard) = oneshot::channel::<()>();
     tokio::task::spawn_blocking(move || {
+        let cancelled = || lifetime.is_closed();
         // Dropping the transport future does not stop this closure. It must
         // retain the lease until the actual filesystem body has returned.
         let _file_lease = lease;
@@ -1340,11 +1344,25 @@ async fn run_file_tool(
         let (workspace, roots, hashline) = (workspace.as_deref(), &roots, hashline.as_ref());
         let args = &args;
         match tool_name.as_str() {
-            "Read" => tool_read(workspace, roots, args, allow_external_paths, hashline)
-                .map_err(Into::into),
+            "Read" => tool_read(
+                workspace,
+                roots,
+                args,
+                allow_external_paths,
+                hashline,
+                &cancelled,
+            )
+            .map_err(Into::into),
             "Glob" => tool_glob(workspace, roots, args, allow_external_paths).map_err(Into::into),
-            "Grep" => tool_grep(workspace, roots, args, allow_external_paths, hashline)
-                .map_err(Into::into),
+            "Grep" => tool_grep(
+                workspace,
+                roots,
+                args,
+                allow_external_paths,
+                hashline,
+                &cancelled,
+            )
+            .map_err(Into::into),
             "Write" => tool_write(
                 workspace,
                 roots,
@@ -1690,6 +1708,7 @@ fn tool_read(
     args: &Value,
     allow_external_paths: bool,
     hashline: Option<&HashlineContext<'_>>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
     let path = args
@@ -1752,40 +1771,24 @@ fn tool_read(
         }
     }
 
-    let bytes = std::fs::read(&resolved).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
-        } else {
-            ("TOOL_FAILED".into(), format!("read failed: {e}"))
-        }
-    })?;
-    if hashline::looks_binary_bytes(&bytes) {
-        return Err((
-            "TOOL_BINARY_CONTENT".into(),
-            format!("{display} looks like binary content and was not read as text"),
-        ));
-    }
-
-    let file = hashline::normalize_file(&bytes);
-    let tag = hashline::tag_of_lf_text(&file.text);
-    let total_line_count = hashline::split_lines(&file.text).len();
-    let window = hashline::format_read_window(
-        &display,
-        &file,
-        &tag,
-        offset,
-        limit,
-        MAX_LINE_CHARS,
-        BUDGET_SEARCH.max_bytes,
-    );
-    hashline::record_read(
-        hashline,
-        &hashline::canonical_key(&resolved),
-        &file,
-        &tag,
-        window.seen_lines.clone(),
-    );
-
+    let window = hashline::read_window(hashline, &resolved, &display, offset, limit, cancelled)
+        .map_err(|e| {
+            if cancelled() {
+                ("TOOL_ABORTED".into(), "tool aborted".into())
+            } else if e.kind() == std::io::ErrorKind::NotFound {
+                ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
+            } else {
+                ("TOOL_FAILED".into(), format!("read failed: {e}"))
+            }
+        })?
+        .ok_or_else(|| {
+            (
+                "TOOL_BINARY_CONTENT".to_string(),
+                format!("{display} looks like binary content and was not read as text"),
+            )
+        })?;
+    let total_line_count = window.total;
+    let tag = window.tag;
     let mut notes: Vec<String> = Vec::new();
     if window.line_count == 0 && offset > 0 {
         notes.push(format!(
@@ -1822,7 +1825,7 @@ fn tool_read(
         "offset": offset,
         "lineCount": window.line_count,
         "totalLines": total_line_count,
-        "fileBytes": meta.len(),
+        "fileBytes": window.file_bytes,
     });
     if !notes.is_empty() {
         out["notice"] = json!(notes.join("; "));
@@ -2371,6 +2374,7 @@ fn tool_grep(
     args: &Value,
     allow_external_paths: bool,
     hashline: Option<&HashlineContext<'_>>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
     let pattern = args
@@ -2454,6 +2458,7 @@ fn tool_grep(
             mode,
             value,
             hashline,
+            cancelled,
         ));
     }
 
@@ -2542,6 +2547,7 @@ fn tool_grep(
             truncated,
         ),
         hashline,
+        cancelled,
     ))
 }
 
@@ -2597,58 +2603,36 @@ fn mint_grep_tags(
     mode: &str,
     out: Value,
     hashline: Option<&HashlineContext<'_>>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Value {
     use std::collections::BTreeMap;
-    let mut per_file: BTreeMap<String, Option<Vec<u64>>> = BTreeMap::new();
-    match mode {
-        "content" => {
-            if let Some(matches) = out.get("matches").and_then(|v| v.as_array()) {
-                for hit in matches {
-                    let Some(path) = hit.get("path").and_then(|v| v.as_str()) else {
-                        continue;
-                    };
-                    let line = hit.get("line").and_then(|v| v.as_u64());
-                    let entry = per_file
-                        .entry(path.to_string())
-                        .or_insert_with(|| Some(Vec::new()));
-                    if let (Some(list), Some(line)) = (entry.as_mut(), line) {
-                        list.push(line);
-                    }
-                }
-            }
+    let mut per_file: BTreeMap<&str, BTreeMap<usize, &str>> = BTreeMap::new();
+    let key = match mode {
+        "content" => "matches",
+        "count" => "counts",
+        _ => "files",
+    };
+    for row in out[key].as_array().into_iter().flatten() {
+        let Some(path) = row.as_str().or_else(|| row["path"].as_str()) else {
+            continue;
+        };
+        let hits = per_file.entry(path).or_default();
+        if let (Some(line), Some(text)) = (row["line"].as_u64(), row["text"].as_str()) {
+            hits.insert(line as usize, text);
         }
-        "filesWithMatches" => {
-            if let Some(files) = out.get("files").and_then(|v| v.as_array()) {
-                for file in files {
-                    if let Some(path) = file.as_str() {
-                        per_file.insert(path.to_string(), Some(Vec::new()));
-                    }
-                }
-            }
-        }
-        "count" => {
-            if let Some(counts) = out.get("counts").and_then(|v| v.as_array()) {
-                for row in counts {
-                    if let Some(path) = row.get("path").and_then(|v| v.as_str()) {
-                        per_file.insert(path.to_string(), Some(Vec::new()));
-                    }
-                }
-            }
-        }
-        _ => {}
     }
     let mut tags = serde_json::Map::new();
-    for (display, lines) in per_file {
+    for (display, hits) in per_file {
+        if cancelled() {
+            break;
+        }
         let Ok((resolved, _)) =
-            resolve_tool_path_with_external(root, roots, &display, allow_external_paths)
+            resolve_tool_path_with_external(root, roots, display, allow_external_paths)
         else {
             continue;
         };
-        let matched = lines.as_deref();
-        if let Some((path, tag)) =
-            hashline::record_grep_file(hashline, &resolved, &display, matched)
-        {
-            tags.insert(path, json!(tag));
+        if let Some(tag) = hashline::record_grep_file(hashline, &resolved, hits, cancelled) {
+            tags.insert(display.to_owned(), json!(tag));
         }
     }
     hashline::attach_tags(out, tags)
