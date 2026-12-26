@@ -1,0 +1,497 @@
+import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
+import { zstdDecompressSync } from "node:zlib";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { genericModelConfig } from "./model-capabilities.js";
+import { runPluginAgent, type PluginAgentRunInput, type PluginAgentTool } from "./plugin-agent-run.js";
+import type { RuntimeProviderConfig } from "./provider-binding.js";
+
+type Captured = {
+  headers: IncomingHttpHeaders;
+  body: {
+    model: string;
+    messages?: { role: string; content: unknown; tool_call_id?: string }[];
+    input?: unknown[];
+    tools?: unknown[];
+    prompt_cache_key?: string;
+    max_tokens?: number;
+    max_completion_tokens?: number;
+    reasoning_effort?: string;
+    thinking?: { type: string; budget_tokens?: number };
+  };
+};
+
+function chat(res: ServerResponse, content: string | { name: string; args: string; id?: string }[], usage?: object) {
+  const toolCalls = typeof content !== "string";
+  const delta = toolCalls ? {
+    tool_calls: content.map(({ name, args, id }, index) => ({
+      index, id: id ?? `call_${index}`, type: "function", function: { name, arguments: args },
+    })),
+  } : { content };
+  const chunk = { id: "chat-fixture", object: "chat.completion.chunk", created: 1, model: "fixture" };
+  sse(res, [
+    { ...chunk, choices: [{ index: 0, delta, finish_reason: null }] },
+    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: toolCalls ? "tool_calls" : "stop" }] },
+    ...(usage ? [{ ...chunk, choices: [], usage }] : []),
+    "[DONE]",
+  ]);
+}
+
+function sse(res: ServerResponse, events: (string | ({ type?: string } & Record<string, unknown>))[]) {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.end(events.map(event => typeof event === "string" ? `data: ${event}\n\n`
+    : `${event.type ? `event: ${event.type}\n` : ""}data: ${JSON.stringify(event)}\n\n`).join(""));
+}
+
+const usage = (details?: object) => ({ prompt_tokens: 20, completion_tokens: 4, total_tokens: 24,
+  ...(details ? { prompt_tokens_details: details } : {}),
+});
+const query = (q: string, id?: string) => ({ name: "lookup", args: JSON.stringify({ q }), id });
+const lookup = (execute: PluginAgentTool["execute"]): PluginAgentTool => ({
+  name: "lookup", description: "Look up a public fixture",
+  parameters: { type: "object", required: ["q"], properties: { q: { type: "string" } }, additionalProperties: false },
+  execute,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+describe("headless plugin agent over loopback", () => {
+  const requests: Captured[] = [];
+  let baseUrl: string;
+  let handler: (request: Captured, res: ServerResponse) => void;
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const bytes = Buffer.concat(chunks);
+      const json = req.headers["content-encoding"] === "zstd" ? zstdDecompressSync(bytes) : bytes;
+      const request: Captured = { body: JSON.parse(json.toString()), headers: req.headers };
+      requests.push(request);
+      handler(request, res);
+    });
+  });
+
+  beforeEach(async () => {
+    vi.stubEnv("PI_CACHE_RETENTION", "short");
+    requests.length = 0;
+    handler = (_request, res) => chat(res, "done");
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing listener");
+    baseUrl = `http://127.0.0.1:${address.port}/v1`;
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  });
+
+  function provider(overrides: Partial<RuntimeProviderConfig> = {}): RuntimeProviderConfig {
+    return {
+      id: "row-1", name: "Loopback fixture", vendorKey: "custom", modelId: "fixture", baseUrl,
+      apiKey: "fixture-credential", supportsReasoning: false, supportedThinkingLevels: ["off"], ...overrides,
+    };
+  }
+
+  function input(overrides: Partial<PluginAgentRunInput> = {}): PluginAgentRunInput {
+    const config = overrides.provider ?? provider();
+    return {
+      provider: config, modelId: config.modelId, pluginId: "plugin.example", profile: "host-profile", maxTurns: 4,
+      messages: [{ role: "user", content: "question" }], signal: new AbortController().signal, tools: [], ...overrides,
+    };
+  }
+
+  it("replays only each concurrent run's explicit prefix, model calls, and tool output", async () => {
+    handler = ({ body }, res) => {
+      const messages = body.messages ?? [];
+      const document = String(messages[3]?.content);
+      const count = messages.filter(message => message.role === "tool").length;
+      if (count === 0) chat(res, [query(`${document}:first`, "call_first")], usage({ cached_tokens: 0, cache_write_tokens: 0 }));
+      else if (count === 1) chat(res, [query(`${document}:second`, "call_second")], usage({ cached_tokens: 7 }));
+      else chat(res, `summary ${document}`, usage({ cache_write_tokens: 3 }));
+    };
+    const run = (document: string) => runPluginAgent(input({
+      system: "stable instructions",
+      messages: [
+        { role: "user", content: "stable example" }, { role: "assistant", content: "stable answer" },
+        { role: "user", content: document },
+      ],
+      tools: [lookup(async ({ q }) => `result for ${q}`)],
+    }));
+    const [a, b] = await Promise.all([run("DOCUMENT-A"), run("DOCUMENT-B")]);
+    for (const [result, document, other] of [[a, "DOCUMENT-A", "DOCUMENT-B"], [b, "DOCUMENT-B", "DOCUMENT-A"]] as const) {
+      expect(result).toEqual({ text: `summary ${document}`, turns: 3, toolCalls: 2, stopReason: "completed",
+        usage: { inputTokens: 50, outputTokens: 12, cacheReadTokens: 7, cacheWriteTokens: 3, incomplete: true } });
+      const turns = requests.filter(request => request.body.messages?.[3]?.content === document);
+      expect(turns).toHaveLength(3);
+      const prefix = turns[0]?.body.messages;
+      expect(prefix?.map(message => message.content)).toEqual(["stable instructions", "stable example", "stable answer", document]);
+      for (const request of turns) {
+        expect(request.body.messages?.slice(0, 4)).toEqual(prefix);
+        expect(request.body.tools).toEqual(turns[0]?.body.tools);
+        expect(JSON.stringify(request.body)).not.toContain(other);
+      }
+      expect(turns[2]?.body.messages?.filter(message => message.role === "tool").map(({ tool_call_id, content }) =>
+        [tool_call_id, content])).toEqual([
+        ["call_first", `result for ${document}:first`], ["call_second", `result for ${document}:second`],
+      ]);
+    }
+    const key = requests[0]?.body.prompt_cache_key;
+    expect(key).toMatch(/^pa1_[A-Za-z0-9_-]{43}$/);
+    for (const { body, headers } of requests) {
+      expect(body.prompt_cache_key).toBe(key);
+      expect(headers["x-session-affinity"]).toBe(key);
+      expect(headers["session-id"]).toBeUndefined();
+      expect(headers.session_id).toBeUndefined();
+      expect(body).not.toHaveProperty("previous_response_id");
+    }
+    expect(requests[0]?.body.messages?.slice(0, 3)).toEqual(
+      requests.find(request => request.body.messages?.[3]?.content === "DOCUMENT-B")?.body.messages?.slice(0, 3),
+    );
+  });
+
+  it("separates routing groups and respects model compatibility and cache opt-out", async () => {
+    for (const overrides of [
+      {}, {}, { cacheKey: "private grouping" }, { cacheKey: "private grouping" },
+      { cacheKey: "other grouping" }, { pluginId: "other-plugin" }, { profile: "other-profile" },
+      { provider: provider({ modelId: "other-model" }) }, { provider: provider({ id: "other-row" }) },
+      { provider: provider({ baseUrl: `${baseUrl}/other-route` }) },
+    ]) {
+      expect(await runPluginAgent(input(overrides))).toMatchObject({ text: "done", stopReason: "completed" });
+    }
+    const keys = requests.map(({ body }) => body.prompt_cache_key);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).toBe(keys[3]);
+    expect(new Set(keys).size).toBe(8);
+    expect(keys[2]).not.toContain("private grouping");
+    expect(requests[0]?.body.tools).toBeUndefined();
+    expect(requests[0]?.body.messages).toEqual([{ role: "user", content: "question" }]);
+    expect(requests[0]?.headers.authorization).toBe("Bearer fixture-credential");
+    expect(JSON.stringify(requests[0]?.body)).not.toContain("fixture-credential");
+
+    const config = provider({
+      modelConfig: { ...genericModelConfig("fixture", baseUrl),
+        compat: { promptCacheKeyMode: "disabled", sendSessionAffinityHeaders: false } },
+    });
+    await runPluginAgent(input({ provider: config }));
+    vi.stubEnv("PI_CACHE_RETENTION", "none");
+    await runPluginAgent(input());
+    for (const request of requests.slice(-2)) {
+      expect(request.body.prompt_cache_key).toBeUndefined();
+      expect(request.headers["x-session-affinity"]).toBeUndefined();
+    }
+  });
+
+  it("consumes Responses usage without using a continuation pointer or conversation header", async () => {
+    handler = (_request, res) => sse(res, [{
+      type: "response.completed", response: { id: "mock-response", status: "completed", output: [],
+        usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } } },
+    }]);
+    const config = provider({ apiStyle: "responses" });
+    const result = await runPluginAgent(input({ provider: config }));
+    expect(result).toEqual({ text: "", stopReason: "completed", turns: 1, toolCalls: 0,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, incomplete: false } });
+    expect(requests[0]?.body.prompt_cache_key).toMatch(/^pa1_/);
+    expect(requests[0]?.headers["x-session-affinity"]).toBe(requests[0]?.body.prompt_cache_key);
+    expect(requests[0]?.headers["session-id"]).toBeUndefined();
+    expect(requests[0]?.body).not.toHaveProperty("previous_response_id");
+    expect(requests[0]?.body).not.toHaveProperty("conversation");
+  });
+
+  it("uses Anthropic-native cache controls and preserves the cache breakpoint on replay", async () => {
+    handler = ({ body }, res) => {
+      const initial = body.messages?.length === 1;
+      const block = initial ? { type: "tool_use", id: "toolu_lookup", name: "lookup", input: { q: "fixture" } }
+        : { type: "text", text: "summary" };
+      sse(res, [
+        { type: "message_start", message: { id: "msg_fixture", type: "message", role: "assistant", model: "fixture",
+          content: [], stop_reason: null, usage: { input_tokens: 12, output_tokens: 0, cache_read_input_tokens: 0 } } },
+        { type: "content_block_start", index: 0, content_block: initial ? { ...block, input: {} } : block },
+        ...(initial ? [{ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"q":"fixture"}' } }]
+          : [{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "!" } }]),
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: initial ? "tool_use" : "end_turn", stop_sequence: null },
+          usage: { output_tokens: 3, cache_creation_input_tokens: 4 } },
+        { type: "message_stop" },
+      ]);
+    };
+    const result = await runPluginAgent(input({ provider: provider({ apiStyle: "anthropic_messages" }),
+      tools: [lookup(async () => "retrieved")] }));
+    expect(result).toMatchObject({ text: "summary!", stopReason: "completed", turns: 2, toolCalls: 1,
+      usage: { inputTokens: 24, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 8, incomplete: false } });
+    expect(requests[0]?.body.prompt_cache_key).toBeUndefined();
+    expect(requests[1]?.body.messages?.[0]).toEqual(requests[0]?.body.messages?.[0]);
+    expect(requests[0]?.body.messages?.[0]?.content).toEqual([
+      { type: "text", text: "question", cache_control: { type: "ephemeral" } },
+    ]);
+    expect(requests[1]?.body.tools).toEqual(requests[0]?.body.tools);
+
+    const reasoningProvider = provider({ apiStyle: "anthropic_messages", supportsReasoning: true,
+      supportedThinkingLevels: ["off", "high"], modelConfig: { ...genericModelConfig("fixture", baseUrl), reasoning: true } });
+    const budgets = [3000, 100];
+    for (const maxTokens of budgets) {
+      const capped = await runPluginAgent(input({ provider: reasoningProvider, maxTokens, thinkingLevel: "high",
+        maxTurns: 1, tools: [lookup(async () => "not reached")] }));
+      expect(capped).toMatchObject({ stopReason: "max_turns", turns: 1, toolCalls: 0 });
+      expect(requests.at(-1)?.body.max_tokens ?? Infinity).toBeLessThan(maxTokens);
+    }
+    expect(requests[2]?.body.thinking?.type).toBe("enabled");
+    expect(requests[3]?.body.thinking?.type).toBe("disabled");
+  });
+
+  it("uses native implicit caching on Google without adding cache or affinity fields", async () => {
+    handler = (_request, res) => sse(res, [{
+      candidates: [{ content: { role: "model", parts: [{ text: "done" }] }, finishReason: "STOP" }],
+      usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 3, thoughtsTokenCount: 1, cachedContentTokenCount: 5 },
+    }]);
+    const config = provider({ apiStyle: "google_generative_ai", baseUrl: baseUrl.replace(/\/v1$/, "") });
+    const result = await runPluginAgent(input({ provider: config }));
+    expect(result).toMatchObject({ text: "done", stopReason: "completed",
+      usage: { inputTokens: 7, outputTokens: 4, cacheReadTokens: 5, incomplete: true } });
+    expect(result.usage).not.toHaveProperty("cacheWriteTokens");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.headers["x-session-affinity"]).toBeUndefined();
+    expect(requests[0]?.body).not.toHaveProperty("prompt_cache_key");
+    expect(requests[0]?.body).not.toHaveProperty("cachedContent");
+  });
+
+  it("derives the same cache key after reloading Runtime with no retained state", async () => {
+    await runPluginAgent(input({ cacheKey: "workflow" }));
+    vi.resetModules();
+    const reloaded = await import("./plugin-agent-run.js");
+    expect(await reloaded.runPluginAgent(input({ cacheKey: "workflow" }))).toMatchObject({ stopReason: "completed" });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.body.prompt_cache_key).toMatch(/^pa1_/);
+    expect(requests[1]?.body.prompt_cache_key).toBe(requests[0]?.body.prompt_cache_key);
+  });
+
+  it("partitions stable cache keys by agent and project without exposing their IDs", async () => {
+    for (const [agentId, projectId] of [["agent-A", "project-A"], ["agent-A", "project-A"],
+      ["agent-B", "project-A"], ["agent-A", "project-B"], [undefined, "project-A"], ["agent-A", undefined]]) {
+      expect(await runPluginAgent(input({ agentId, projectId }))).toMatchObject({ stopReason: "completed" });
+    }
+    const keys = requests.map(({ body }) => body.prompt_cache_key);
+    expect(keys[0]).toBe(keys[1]);
+    expect(new Set(keys).size).toBe(5);
+    expect(JSON.stringify(requests)).not.toMatch(/agent-[AB]|project-[AB]/);
+  });
+
+  it("caps requested output and counts cache reads and writes toward the cumulative budget", async () => {
+    const execute = vi.fn(async () => "called once");
+    handler = ({ body }, res) => chat(res, [query("term", `call_${body.messages?.length}`)],
+      { ...usage({ cached_tokens: 7, cache_write_tokens: 3 }), prompt_tokens: 60, total_tokens: 64 });
+    const result = await runPluginAgent(input({ maxTokens: 128, tools: [lookup(execute)] }));
+    expect(result).toMatchObject({ stopReason: "max_tokens", turns: 2, toolCalls: 1,
+      usage: { inputTokens: 100, outputTokens: 8, cacheReadTokens: 14, cacheWriteTokens: 6 } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "term" });
+    const caps = requests.map(({ body }) => body.max_tokens ?? body.max_completion_tokens ?? Infinity);
+    expect(caps[0]).toBeLessThan(128);
+    expect(caps[1]).toBeLessThan(64);
+    expect(caps[1]).toBeGreaterThan(0);
+    expect(await runPluginAgent(input({ maxTokens: 1 }))).toMatchObject({ stopReason: "max_tokens", turns: 0 });
+    expect(requests).toHaveLength(2);
+  });
+
+  it("reports provider truncation without a caller budget and never dispatches partial calls", async () => {
+    const execute = vi.fn(async () => "unexpected");
+    handler = (_, res) => {
+      const chunk = { id: "truncated", object: "chat.completion.chunk", created: 1, model: "fixture" };
+      const delta = { content: "partial", tool_calls: [{ index: 0, id: "cut", type: "function",
+        function: { name: "lookup", arguments: '{"q":"term"}' } }] };
+      sse(res, [{ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] },
+        { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "length" }] }, "[DONE]"]);
+    };
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "max_tokens", turns: 1 });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("pauses before each dispatch, drains queued text after tool results, and accepts a pending final follow-up", async () => {
+    const paused = deferred<void>();
+    const entered = deferred<void>();
+    const duringTool = ["first follow-up"];
+    const events: unknown[] = [];
+    const execute = vi.fn(async () => "tool result");
+    let queue = ["queued at start"];
+    const beforeTurn = vi.fn(async () => {
+      if (!requests.length) {
+        entered.resolve();
+        await paused.promise;
+      }
+      return queue.splice(0);
+    });
+    handler = (_request, res) => {
+      if (requests.length === 1) {
+        queue.push(...duringTool);
+        chat(res, [query("term")]);
+      } else if (requests.length === 2) {
+        const chunk = { id: "chat-fixture", object: "chat.completion.chunk", created: 1, model: "fixture" };
+        sse(res, [
+          ...[{ reasoning_content: "hidden chain" }, { content: "one" }, { content: " two" }].map(delta => ({
+            ...chunk, choices: [{ index: 0, delta, finish_reason: null }],
+          })),
+          { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+          "[DONE]",
+        ]);
+      } else chat(res, "updated");
+    };
+    const running = runPluginAgent(input({ beforeTurn, hasPending: () => queue.length > 0, tools: [lookup(execute)],
+      onEvent: event => {
+        events.push(event);
+        if (event.text === "one") queue = ["last follow-up"];
+      } }));
+    await Promise.race([entered.promise, running]);
+    expect(requests).toHaveLength(0);
+    expect(events).toEqual([]);
+    paused.resolve();
+    expect(await running).toMatchObject({ stopReason: "completed", text: "updated", turns: 3, toolCalls: 1 });
+    expect(beforeTurn).toHaveBeenCalledTimes(3);
+    expect(beforeTurn).toHaveBeenLastCalledWith({ text: "one two", turn: 2 });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(requests[0]?.body.messages?.map(message => message.content)).toEqual(["question", "queued at start"]);
+    expect(requests[1]?.body.messages?.slice(-2).map(message => [message.role, message.content])).toEqual([
+      ["tool", "tool result"], ["user", "first follow-up"],
+    ]);
+    expect(requests[2]?.body.messages?.slice(-2).map(message => [message.role, message.content])).toEqual([
+      ["assistant", "one two"], ["user", "last follow-up"],
+    ]);
+    expect(events).toEqual([
+      { type: "turn", turn: 1 }, { type: "tool", name: "lookup", turn: 1 }, { type: "turn", turn: 2 },
+      { type: "text", text: "one", turn: 2 }, { type: "text", text: " two", turn: 2 },
+      { type: "turn", turn: 3 }, { type: "text", text: "updated", turn: 3 },
+    ]);
+  });
+
+  it("requires both queue callbacks and sufficient budget for a terminal follow-up", async () => {
+    const hasPending = vi.fn(() => true);
+    expect(await runPluginAgent(input({ hasPending }))).toMatchObject({ stopReason: "completed", turns: 1 });
+    expect(hasPending).not.toHaveBeenCalled();
+
+    handler = (_request, res) => chat(res, "done", usage());
+    let queue = ["ab".repeat(200)];
+    const beforeTurn = vi.fn(async () => requests.length > 1 ? queue.splice(0) : []);
+    expect(await runPluginAgent(input({ beforeTurn, hasPending, maxTokens: 40 }))).toMatchObject({
+      stopReason: "max_tokens", turns: 1, text: "done",
+    });
+    expect(beforeTurn).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("does not dispatch or emit events after cancellation while the turn gate is paused", async () => {
+    const entered = deferred<void>();
+    const paused = deferred<string[]>();
+    const controller = new AbortController();
+    const onEvent = vi.fn();
+    const running = runPluginAgent(input({ signal: controller.signal, onEvent, beforeTurn: async () => {
+      entered.resolve();
+      return paused.promise;
+    } }));
+    await entered.promise;
+    controller.abort("timeout");
+    expect(await running).toMatchObject({ stopReason: "timeout", turns: 0 });
+    paused.resolve(["late message"]);
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+  });
+
+  it("does not replay a repeated tool call ID or dispatch after a denied turn check", async () => {
+    const execute = vi.fn(async () => "tool result");
+    handler = (_request, res) => chat(res, [query("term", "reused")]);
+    const beforeTurn = vi.fn(async () => {
+      if (requests.length) throw Object.assign(new Error("private denial"), { code: "DENIED" });
+      return [];
+    });
+    expect(await runPluginAgent(input({ beforeTurn, tools: [lookup(execute)] }))).toMatchObject({
+      stopReason: "denied", turns: 1, toolCalls: 1,
+    });
+    expect(requests).toHaveLength(1);
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({
+      stopReason: "failed", turns: 2, toolCalls: 1,
+    });
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies explicit thinking and attaches only validated images to the last initial user message", async () => {
+    const modelConfig = { ...genericModelConfig("fixture", baseUrl), input: ["text", "image"] as const,
+      reasoning: true, compat: { supportsReasoningEffort: true } };
+    const config = provider({ modelConfig: { ...modelConfig, input: [...modelConfig.input] },
+      supportsReasoning: true, supportedThinkingLevels: ["off", "low", "high"] });
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+    const attachment = { mimeType: "image/png", data };
+    expect(await runPluginAgent(input({ provider: config, thinkingLevel: "high", attachments: [attachment],
+      messages: [{ role: "user", content: "example" }, { role: "assistant", content: "answer" },
+        { role: "user", content: "question" }], beforeTurn: async () => ["queued"],
+    }))).toMatchObject({ stopReason: "completed" });
+    expect(requests[0]?.body.reasoning_effort).toBe("high");
+    expect(requests[0]?.body.messages?.map(message => message.content)).toEqual([
+      "example", "answer", [{ type: "text", text: "question" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }], "queued",
+    ]);
+    for (const overrides of [
+      { attachments: [{ ...attachment, data: "not base64" }] },
+      { attachments: [{ ...attachment, mimeType: "image/svg+xml" }] },
+      { attachments: [{ ...attachment, mimeType: "image/jpeg" }] },
+      { attachments: Array.from({ length: 9 }, () => attachment) },
+      { attachments: [attachment], messages: [{ role: "assistant" as const, content: "no user" }] },
+      { attachments: [attachment], provider: provider() },
+    ]) {
+      expect(await runPluginAgent(input({ provider: config, ...overrides }))).toMatchObject({ stopReason: "failed", turns: 0 });
+    }
+    expect(requests).toHaveLength(1);
+  });
+
+  it("distinguishes missing usage, denied tools, invalid arguments, budget, and sanitized failures", async () => {
+    const execute = vi.fn(async () => "never");
+    handler = (_request, res) => chat(res, [query("term"), { name: "undeclared", args: "{}", id: "call_bad" }], usage());
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "denied", turns: 1, toolCalls: 0,
+      usage: { inputTokens: 20, outputTokens: 4, incomplete: true } });
+    handler = (_request, res) => chat(res, [{ name: "lookup", args: "{}" }]);
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "failed", turns: 1, toolCalls: 0 });
+    handler = (_request, res) => chat(res, [query("term")]);
+    expect(await runPluginAgent(input({ tools: [lookup(execute)], maxTurns: 1 }))).toMatchObject({ stopReason: "max_turns", turns: 1, toolCalls: 0 });
+    expect(execute).not.toHaveBeenCalled();
+    for (const code of ["DENIED", "OTHER"]) {
+      const result = await runPluginAgent(input({ tools: [lookup(async () => {
+        throw Object.assign(new Error("sensitive tool error"), { code });
+      })] }));
+      expect(result).toMatchObject({ stopReason: code === "DENIED" ? "denied" : "failed", turns: 1, toolCalls: 1 });
+      expect(result.usage).toEqual({ inputTokens: 0, outputTokens: 0, incomplete: true });
+      expect(JSON.stringify(result)).not.toContain("sensitive tool error");
+    }
+    handler = (_request, res) => { res.writeHead(500); res.end("private-provider-error"); };
+    const result = await runPluginAgent(input());
+    expect(result).toMatchObject({ stopReason: "failed", turns: 1, toolCalls: 0 });
+    expect(requests).toHaveLength(6);
+    expect(JSON.stringify(result)).not.toContain("private-provider-error");
+  });
+
+  it("cancels an in-flight model request and abandons a timed-out tool without starting later calls", async () => {
+    const controller = new AbortController();
+    const arrived = deferred<void>();
+    handler = () => arrived.resolve();
+    const pendingRequest = runPluginAgent(input({ signal: controller.signal }));
+    await arrived.promise;
+    controller.abort("revoked");
+    expect(await pendingRequest).toMatchObject({ stopReason: "cancelled", turns: 1, toolCalls: 0 });
+    expect(await runPluginAgent(input({ signal: controller.signal }))).toMatchObject({ stopReason: "cancelled", turns: 0 });
+
+    const timed = new AbortController();
+    handler = (_request, res) => chat(res, [query("first", "call_1"), query("later", "call_2")]);
+    const started = deferred<void>();
+    const toolResult = deferred<string>();
+    const execute = vi.fn(() => { started.resolve(); return toolResult.promise; });
+    const running = runPluginAgent(input({ signal: timed.signal, tools: [lookup(execute)] }));
+    await started.promise;
+    timed.abort("timeout");
+    expect(await running).toMatchObject({ stopReason: "timeout", turns: 1, toolCalls: 1 });
+    toolResult.reject(new Error("late tool failure"));
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" });
+    expect(requests).toHaveLength(2);
+  });
+});

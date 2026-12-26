@@ -972,10 +972,13 @@ Subagents are a live list of deduplicated delegations in the loaded transcript,
 not lifecycle polls, the agent catalog or sibling sessions. The list grows to
 five and a half rows, then scrolls in place, without an All action. A running
 avatar has a rotating ring (static with reduced motion); terminal avatars
-distinguish outcomes. Each row shows the model, elapsed time, cumulative tokens
-and average output tokens per elapsed second when recorded. Resumed work
-contributes to the same row; missing measurements are not estimated. Each row
-opens that delegate's transcript in the Work panel.
+distinguish outcomes. Each row shows the model and the latest Task result's
+effective thinking level. Long model names truncate before the level, and the
+tooltip retains both. As in the delegate transcript, `off`, `omit` and unknown
+or missing levels have no suffix. Elapsed time, cumulative tokens and average
+output tokens per elapsed second cover the whole resumed chain when recorded;
+missing measurements are not estimated. Each row opens that delegate's
+transcript in the Work panel.
 
 Session Orchestrator's collaboration group shows all returned sessions in place,
 running first and in provider order within each status tier. It shows a count
@@ -3669,9 +3672,11 @@ reasoning-level control.
 
 ### 11.3a Session TodoDock
 
-- The Composer stack places TodoDock above Plan/Goal approval surfaces when the
-  active session has a non-empty host-owned checklist. An empty checklist does
-  not reserve layout space.
+- The Composer stack places the shared TaskDock above the Goal bar and any
+  mode-run or approval surface. Goal and TaskDock expand and collapse
+  independently. Starting or pausing Goal does not reset the dock's tab,
+  disclosure or completed-item filter. An empty checklist does not reserve
+  layout space.
 - The header keeps progress and current `in_progress` content left-aligned, and
   places an independent expand/collapse button at the right edge. Only that
   button toggles the list; the text area is not interactive. Its arrow points

@@ -37,7 +37,9 @@ const DelegateRow = memo(function DelegateRow({ delegate, now, onOpen }: {
   ].filter(Boolean).join(" · ");
   // Running and completed read from the avatar alone; every other outcome is named.
   const named = status !== "running" && status !== "completed";
-  const tooltip = [name, delegate.task, delegate.model].filter(Boolean).join("\n");
+  const thinking = delegate.thinkingLevel && `${t("chat.reasoningLevel")}: ${delegate.thinkingLevel}`;
+  const modelDetails = [delegate.model, thinking].filter(Boolean).join(" · ");
+  const tooltip = [name, delegate.task, modelDetails].filter(Boolean).join("\n");
   return <li>
     <Button variant="ghost" type="button" className="session-context-delegate" data-status={status}
       title={tooltip} onClick={() => onOpen(delegate)}>
@@ -49,7 +51,10 @@ const DelegateRow = memo(function DelegateRow({ delegate, now, onOpen }: {
           <span className="session-context-delegate-time">{elapsed === null ? "" : formatToolDuration(elapsed / 1000)}</span>
         </span>
         <span className="session-context-delegate-line session-context-delegate-meta">
-          <span className="session-context-delegate-model" title={delegate.model || undefined}>{delegate.model || "—"}</span>
+          <span className="session-context-delegate-model" title={modelDetails || undefined}>{delegate.model || "—"}</span>
+          {delegate.thinkingLevel && <span className="session-context-delegate-thinking" title={thinking}>
+            <span className="sr-only">{t("chat.reasoningLevel")}: </span>{delegate.thinkingLevel}
+          </span>}
           {metrics ? <span className="session-context-delegate-metrics">{metrics}</span> : null}
         </span>
       </span>

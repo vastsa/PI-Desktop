@@ -1343,6 +1343,25 @@ pub fn read_compactions(data_dir: &Path, session_id: &str) -> Result<Vec<Compact
     Ok(read_transcript_with_compactions(data_dir, session_id)?.compactions)
 }
 
+/// Fingerprint the exact JSONL representation of a plugin-owned text chat.
+/// Any other writer (including a compaction or a non-message event) changes
+/// the seal and prevents the broker from rewriting the conversation.
+pub(crate) fn plugin_agent_seal(
+    session_id: &str,
+    created_at: &str,
+    records: &[MessageRecord],
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(header_line(session_id, created_at)?.as_bytes());
+    digest.update(b"\n");
+    for record in records {
+        digest.update(tagged("message", record)?.as_bytes());
+        digest.update(b"\n");
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
 /// Atomically replace the live transcript (compaction, rewrite, import): write
 /// a sibling temp file, fsync, rename over the target.
 pub fn write_transcript(

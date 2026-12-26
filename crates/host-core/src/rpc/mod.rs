@@ -436,10 +436,13 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
         }
     });
 
+    let mut plugin_agent_sweep = tokio::time::interval(Duration::from_secs(15));
+    plugin_agent_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut input_error = None;
     let mut writer_done = false;
     'serve: loop {
         tokio::select! {
+            _ = plugin_agent_sweep.tick() => state.lock().await.prune_plugin_agent_runs(),
             event = input_rx.recv() => {
                 let Some(event) = event else {
                     break 'serve;
@@ -3071,6 +3074,16 @@ pub(crate) async fn handle_request(
             Ok(json!({ "ok": true, "imported": imported, "skipped": !imported }))
         }
 
+        // Internal Electron broker RPCs, never forwarded through a plugin or panel bridge.
+        "pluginAgent.begin"
+        | "pluginAgent.check"
+        | "pluginAgent.execute"
+        | "pluginAgent.end"
+        | "pluginAgent.save" => {
+            let mut st = state.lock().await;
+            crate::plugin_agent::handle(&mut st, method, params).map_err(plugin_session_rpc_err)
+        }
+
         // Plugin sessions are a separate host-owned domain. Electron main is
         // the only caller that can supply pluginId; the plugin process never
         // receives a generic host RPC handle or SQLite access.
@@ -4939,6 +4952,7 @@ pub(crate) async fn handle_request(
                 .plugins
                 .set_enabled(id, false)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            st.prune_plugin_agent_runs();
             // The declaration still exists, so the rows stay and are turned
             // off: a re-enable restores the credential the user already gave.
             if plugin.is_some() {
@@ -4956,6 +4970,7 @@ pub(crate) async fn handle_request(
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
             let ok = context_strategy::uninstall_plugin(&mut st, id)?;
+            st.prune_plugin_agent_runs();
             if ok {
                 if let Err(error) = crate::plugins::remove_plugin_providers(&st.db, &st.secrets, id)
                 {
@@ -5071,6 +5086,7 @@ pub(crate) async fn handle_request(
                 .plugins
                 .revoke_permissions(id, permissions)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            st.prune_plugin_agent_runs();
             Ok(json!({ "plugin": plugin }))
         }
         "plugins.setAutoUpdate" => {

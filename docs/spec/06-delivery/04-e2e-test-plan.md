@@ -199,6 +199,8 @@ The minimum selection is:
   `pnpm test:e2e:supervision`.
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
+- Headless plugin agent runs: `pnpm test:e2e:plugin-agent-run`; see
+  [E2E-plugin-agent-run](e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
 - Renderer UI slots, declarative controls and deferred renderer activation:
   `pnpm test:e2e:plugin-ui-slots` and `pnpm test:e2e:plugin-slot-history --base origin/main`
@@ -256,6 +258,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 
 | Acceptance | Scenarios |
 |---|---|
+| C / Quality — Session context and task visibility during Goal runs | E2E-SESSION-CONTEXT, E2E-TASK-DOCK-tab-content-isolation |
 | C / D / F — Shared secondary project roots | [E2E-PROJECT-shared-secondary-roots](e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots) |
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
 | E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |

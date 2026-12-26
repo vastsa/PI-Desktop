@@ -4707,6 +4707,18 @@ and promoted input, the durable echo and the next outbound request separately.
   the rendered steering journey has not been run
   (do not run E2E locally unless explicitly requested).
 
+## E2E-SESSION-find-in-chat
+
+Open a conversation with a repeated term. Press Cmd/Ctrl+F from the composer.
+Verify the field floats below the fixed titlebar at the conversation's right
+edge, remains clickable as the pane resizes and does not shift messages.
+Enter the term and verify the newest matching message is highlighted. Cycle
+with Enter and Shift+Enter, load an older page and verify the count updates.
+Escape restores composer focus without sending a message. Reopen find, click
+in the transcript or composer and verify Escape still closes find and clears
+its highlight. An IME dismissal must leave find open. Switching sessions
+clears the query. Cmd/Ctrl+K still opens global search.
+
 ## E2E-SESSION-content-search-and-message-navigation
 
 - **Scope**: Desktop global search, host search projections, and original
