@@ -934,6 +934,9 @@ export type PluginTool = {
 
 export type PluginToolExecContext = {
   sessionId?: string;
+  agentId?: string;
+  runId?: string;
+  projectId?: string;
   turnId?: string;
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
@@ -1014,8 +1017,28 @@ export type PluginCompleteResult = {
   };
 };
 
+/** Thinking levels accepted by headless plugin runs. Availability depends on the model. */
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type PluginRunEvent = {
+  runId: string;
+  type: "text" | "turn" | "tool" | "state" | "delegate";
+  text?: string;
+  name?: string;
+  turn?: number;
+  state?: string;
+  target?: string;
+};
+
 export type PluginRunInput = {
+  action?: "start";
+  agentId?: string;
+  /** Headless runs do not activate Plan, Goal, or arbitrary extensions. */
+  mode?: "agent";
+  /** May restrict the run; never grants write access. */
+  permissionMode?: "readOnly" | "acceptEdits";
   modelKey: string;
+  thinkingLevel?: ThinkingLevel;
   /** The entire initial message context, in order. No active chat is inherited. */
   messages: Array<{ role: "user" | "assistant"; content: string }>;
   system?: string;
@@ -1025,10 +1048,28 @@ export type PluginRunInput = {
   tools?: string[];
   /** Maximum model turns, an integer from 1 through 32 (default: 8). */
   maxTurns?: number;
+  maxTokens?: number;
   /** Run-wide time budget in milliseconds, an integer from 1 through 300000 (default: 120000). */
   timeoutMs?: number;
   /** Opt in to saving a temporary chat. Requires the separate `session.import` grant. */
   keepTemporaryChat?: boolean;
+  background?: boolean;
+  session?: {
+    id?: string;
+    projectId?: string;
+    persist?: boolean;
+    visible?: boolean;
+    title?: string;
+  };
+  scope?: { readOnly?: boolean; paths?: string[]; targets?: string[] };
+  context?: {
+    projectInstructions?: boolean;
+    skills?: string[];
+    memory?: boolean;
+    defaultPrompt?: boolean;
+  };
+  attachments?: { mimeType: string; data: string }[];
+  onEvent?: (event: PluginRunEvent) => void;
 };
 
 export type PluginRunResult = {
@@ -1037,7 +1078,7 @@ export type PluginRunResult = {
   /** A save error is separate from the outcome of the run. */
   saveError?: string;
   text: string;
-  stopReason: "completed" | "max_turns" | "timeout" | "denied" | "failed" | "cancelled";
+  stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
   turns: number;
   toolCalls: number;
   usage: {
@@ -1048,6 +1089,18 @@ export type PluginRunResult = {
     /** Some usage was not reported by the provider. An explicit zero is still a report. */
     incomplete: boolean;
   };
+};
+
+export type PluginRunControl =
+  | { action: "stop" | "pause" | "resume" | "status"; runId: string }
+  | { action: "send"; runId: string; messages: { role: "user"; content: string }[] };
+
+export type PluginRunStatus = {
+  runId: string;
+  agentId?: string;
+  sessionId?: string;
+  state: "queued" | "running" | "paused" | "stopping" | "finished";
+  result?: PluginRunResult;
 };
 
 export type PluginServiceContext = {
@@ -1507,8 +1560,12 @@ export type PluginHostApi = {
     setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
-    /** Start an isolated, bounded run using explicit context. Requires `agent.run`. */
-    run: (input: PluginRunInput) => Promise<PluginRunResult>;
+    /** Start or control an isolated, bounded run owned by this plugin. Requires `agent.run`. */
+    run: {
+      (input: PluginRunInput & { background?: false }): Promise<PluginRunResult>;
+      (input: (PluginRunInput & { background: true }) | PluginRunControl): Promise<PluginRunStatus>;
+      (input: PluginRunInput | PluginRunControl): Promise<PluginRunResult | PluginRunStatus>;
+    };
   };
   models: {
     list: () => Promise<PluginModelInfo[]>;
@@ -1722,6 +1779,11 @@ export const PLUGIN_PERMISSIONS = [
   "agent.complete",
   "agent.run",
   "agent.run.mcp",
+  "agent.run.session",
+  "agent.run.project",
+  "agent.run.project.write",
+  "agent.run.tools",
+  "agent.run.delegate",
   "agent.modelContext",
   "composer.transform",
   // One dismissible line in the composer's placeholder layer. A grant here can

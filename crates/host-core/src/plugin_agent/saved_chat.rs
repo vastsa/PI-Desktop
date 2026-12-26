@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::Credentials;
@@ -22,18 +22,18 @@ pub(super) struct Input {
     stop_reason: StopReason,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Role {
+pub(super) enum Role {
     User,
     Assistant,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Message {
-    role: Role,
-    content: String,
+pub(super) struct Message {
+    pub(super) role: Role,
+    pub(super) content: String,
 }
 
 #[derive(Deserialize)]
@@ -41,13 +41,14 @@ struct Message {
 enum StopReason {
     Completed,
     MaxTurns,
+    MaxTokens,
     Timeout,
     Denied,
     Failed,
     Cancelled,
 }
 
-pub(super) fn save(db: &Database, input: Input) -> Result<String> {
+pub(super) fn turn(input: Input) -> Result<(Credentials, Vec<Message>, Value)> {
     if input.messages.is_empty()
         || input.messages.len() >= plugin_sessions::MAX_IMPORT_MESSAGES
         || input.tool_names.len() > 256
@@ -70,41 +71,47 @@ pub(super) fn save(db: &Database, input: Input) -> Result<String> {
     if content_len.is_none_or(|len| len > 4 * 1024 * 1024) {
         bail!("LIMIT_EXCEEDED: plugin agent chat exceeds the save byte limit");
     }
-    let now = chrono::Utc::now().to_rfc3339();
-    let mut messages: Vec<Value> = input
-        .messages
-        .into_iter()
-        .map(|message| {
-            let role = match message.role {
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            };
-            json!({"role": role, "content": message.content, "createdAt": now})
-        })
-        .collect();
+    let mut messages = input.messages;
     if !input.text.is_empty() {
-        messages.push(json!({"role": "assistant", "content": input.text, "createdAt": now}));
+        messages.push(Message {
+            role: Role::Assistant,
+            content: input.text,
+        });
     }
     let stop_reason = match input.stop_reason {
         StopReason::Completed => "completed",
         StopReason::MaxTurns => "max_turns",
+        StopReason::MaxTokens => "max_tokens",
         StopReason::Timeout => "timeout",
         StopReason::Denied => "denied",
         StopReason::Failed => "failed",
         StopReason::Cancelled => "cancelled",
     };
     let tool_names: std::collections::BTreeSet<_> = input.tool_names.into_iter().collect();
+    Ok((
+        input.credentials,
+        messages,
+        json!({"toolNames": tool_names, "stopReason": stop_reason}),
+    ))
+}
+
+pub(super) fn import_item(title: &str, messages: Vec<Message>) -> Value {
+    let now = chrono::Utc::now().to_rfc3339();
+    let messages: Vec<_> = messages
+        .into_iter()
+        .map(|message| json!({"role": message.role, "content": message.content, "createdAt": now}))
+        .collect();
+    json!({"title": title, "createdAt": now, "updatedAt": now, "messages": messages})
+}
+
+pub(super) fn save(db: &Database, input: Input) -> Result<String> {
+    let (credentials, messages, summary) = turn(input)?;
     plugin_sessions::save_agent_chat(
         db,
-        &input.credentials.plugin_id,
-        input.credentials.run_id,
-        json!({
-            "title": "Plugin agent run",
-            "createdAt": now,
-            "updatedAt": now,
-            "messages": messages,
-        }),
-        json!({"toolNames": tool_names, "stopReason": stop_reason}),
+        &credentials.plugin_id,
+        credentials.run_id,
+        import_item("Plugin agent run", messages),
+        summary,
     )
 }
 

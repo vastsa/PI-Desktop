@@ -12,11 +12,13 @@ function fixture() {
   const grants = new Set(["agent.run"]);
   const registry = new Map();
   const audit = [];
-  const gateway = { active: () => true, granted: key => grants.has(key), lookup: name => registry.get(name), audit: row => audit.push(row) };
+  const gateway = { active: () => true, scoped: () => true, declaredLow: () => false,
+    granted: key => grants.has(key), lookup: name => registry.get(name), audit: row => audit.push(row) };
   const runs = new PluginRuns();
   const owner = {};
   const start = (extra, service = async () => answer) => runs.start(owner, "test", { ...input, ...extra }, service, gateway);
-  return { start, grants, registry, gateway, audit, cancel: () => runs.cancel(owner) };
+  const control = (action, runId, extra = {}) => runs.start(owner, "test", { action, runId, ...extra }, assert.fail, gateway);
+  return { start, control, grants, registry, gateway, audit, cancel: () => runs.cancel(owner) };
 }
 
 test("headless admission rejects escalation, implicit context and invalid budgets", async () => {
@@ -36,7 +38,7 @@ test("headless admission rejects escalation, implicit context and invalid budget
 });
 
 test("background tools require the same owner, registration, transport and live grants", async () => {
-  const { start, registry, grants } = fixture();
+  const { start, registry, grants, gateway } = fixture();
   const tool = { pluginId: "test", schema: { type: "object" }, risk: "medium", execute: async () => "ok" };
   const extra = { tools: ["lookup"] };
   registry.set("lookup", tool);
@@ -54,6 +56,10 @@ test("background tools require the same owner, registration, transport and live 
   assert.equal((await invoke(() => grants.delete(tool.mcpPermission))).stopReason, "denied");
   delete tool.mcpPermission;
   tool.risk = "low";
+  await assert.rejects(start(extra), { code: "PERMISSION_DENIED" });
+  grants.add("agent.run.tools");
+  await assert.rejects(start(extra), { code: "PERMISSION_DENIED" });
+  gateway.declaredLow = () => true;
   assert.equal((await invoke(() => registry.set("lookup", { ...tool, pluginId: "other" }))).stopReason, "denied");
   await assert.rejects(start(extra), { code: "PERMISSION_DENIED" });
 });
@@ -63,7 +69,8 @@ test("timeouts, unloading and concurrency are scoped to a plugin generation", as
   const wait = ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   const a = start({}, wait);
   const b = start({}, wait);
-  await assert.rejects(start({}), { code: "RATE_LIMITED" });
+  const third = await start({ background: true });
+  assert.equal(third.state, "queued");
   cancel();
   assert.deepEqual((await Promise.all([a, b])).map(x => x.stopReason), ["cancelled", "cancelled"]);
   assert.equal((await start({ timeoutMs: 1 }, wait)).stopReason, "timeout");
@@ -147,4 +154,109 @@ test("MCP rechecks the background grant after reconnecting, before sending", asy
   });
   assert.equal(result.stopReason, "denied");
   assert.equal(sent, false);
+});
+
+test("controls target one generation; pause, send, resume and FIFO release are independent", async () => {
+  const { start, control, gateway } = fixture();
+  const events = [];
+  gateway.emit = event => events.push(event);
+  const release = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const a = await start({ agentId: "a", background: true }, async channel => {
+    await release.promise;
+    delivered.resolve(await channel.beforeTurn());
+    return { ...answer, runId: channel.runId };
+  });
+  const b = await start({ agentId: "b", background: true }, async ({ signal }) => {
+    await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    return answer;
+  });
+  const c = await start({ agentId: "c", background: true }, async channel => { started.resolve(channel.runId); return answer; });
+  assert.equal(c.state, "queued");
+  assert.equal((await control("pause", a.runId)).state, "paused");
+  release.resolve();
+  await control("send", a.runId, { messages: [{ role: "user", content: "only A" }] });
+  await assert.rejects(fixture().control("stop", a.runId), { code: "NOT_FOUND" });
+  await control("stop", b.runId);
+  assert.equal(await started.promise, c.runId);
+  assert.equal((await control("status", b.runId)).result.stopReason, "cancelled");
+  assert.equal((await control("resume", a.runId)).state, "running");
+  assert.deepEqual(await delivered.promise, ["only A"]);
+  assert.ok(events.some(event => event.runId === c.runId && event.state === "running"));
+});
+
+test("Delegate requires a distinct allowed peer and emits a request, not a recursive run", async () => {
+  const { start, grants, gateway } = fixture();
+  const events = [];
+  gateway.emit = event => events.push(event);
+  const config = { agentId: "a", scope: { targets: ["b"] }, tools: ["Delegate"] };
+  await assert.rejects(start(config), { code: "PERMISSION_DENIED" });
+  grants.add("agent.run.delegate");
+  const submit = target => start(config, async ({ external }) => {
+    await external[0].execute({ target, text: "check" });
+    return answer;
+  });
+  assert.equal((await submit("other")).stopReason, "denied");
+  assert.equal((await submit("b")).stopReason, "completed");
+  assert.deepEqual(events.filter(event => event.type === "delegate").map(e => e.target), ["b"]);
+});
+
+test("abort during save does not report completion or replay a successful model call", async () => {
+  const { start, cancel, grants } = fixture();
+  grants.add("session.import");
+  const saving = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  const host = { call: async method => {
+    if (method === "pluginAgent.save") { saving.resolve(); return saved.promise; }
+    return { token: "ok" };
+  } };
+  let calls = 0;
+  const service = createPluginRunService({ getHost: () => host, dataDir: "profile",
+    resolveSessionModel: async () => ({ binding: { id: "test", modelId: "model", supportedThinkingLevels: [] } }),
+  }, assert.fail, async () => { calls++; return answer; });
+  const pending = start({ keepTemporaryChat: true }, service);
+  await saving.promise;
+  cancel();
+  const result = await pending;
+  saved.resolve({ sessionId: "late" });
+  assert.equal(result.stopReason, "cancelled");
+  assert.equal(result.sessionId, undefined);
+  assert.equal(calls, 1);
+});
+
+test("project search exposes a relative path and cannot override the run's scope", async () => {
+  const { start, control, gateway, grants } = fixture();
+  grants.add("agent.run.project");
+  const config = { session: { projectId: "1" }, scope: { paths: ["src"] } };
+  await assert.rejects(start({ ...config, tools: ["Write"] }), { code: "PERMISSION_DENIED" });
+  grants.add("agent.run.project.write");
+  await assert.rejects(start({ ...config, permissionMode: "readOnly", tools: ["Write"] }), { code: "PERMISSION_DENIED" });
+  await assert.rejects(start({ ...config, context: { memory: true } }), { code: "INVALID_ARGUMENT" });
+  const host = { call: async method => method === "pluginAgent.begin" ? { token: "ok", projectPath: "root", projectId: "1" } : {} };
+  let tools;
+  const service = createPluginRunService({ getHost: () => host, dataDir: "profile",
+    resolveSessionModel: async () => ({ binding: { id: "test", modelId: "model", supportedThinkingLevels: [] } }),
+  }, assert.fail, async request => { tools = request.tools; return answer; });
+  const done = Promise.withResolvers();
+  gateway.emit = e => { if (e.state === "finished") done.resolve(); };
+  const { runId } = await start({ ...config, background: true, tools: ["Grep", "Glob"] }, service);
+  await done.promise;
+  for (const tool of tools) assert.equal(tool.parameters.properties.path?.type, "string");
+  assert.equal((await control("status", runId)).result.text, "answer");
+  gateway.scoped = () => false;
+  await assert.rejects(control("status", runId), { code: "PERMISSION_DENIED" });
+});
+
+test("bounded queue rejects overflow and forbids control payload escalation", async () => {
+  const { start, cancel, control } = fixture();
+  const wait = ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  try {
+    const jobs = await Promise.all(Array.from({ length: 34 }, () => start({ background: true }, wait)));
+    assert.equal(jobs.filter(j => j.state === "queued").length, 32);
+    await assert.rejects(start({ background: true }), { code: "RATE_LIMITED" });
+    await assert.rejects(control("stop", jobs[0].runId, { agentId: "other" }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(control("send", jobs[0].runId, { messages: [{ role: "assistant", content: "fake" }] }), { code: "INVALID_ARGUMENT" });
+    assert.equal((await control("stop", jobs[2].runId)).state, "finished");
+  } finally { cancel(); }
 });

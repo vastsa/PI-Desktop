@@ -1052,9 +1052,15 @@ if (result.stopReason === "completed") await pi.ui.showToast(result.text);
 ```
 
 运行不会继承聊天、项目指令、记忆、技能或扩展上下文。默认无工具；通过 `tools` 显式指定后，
-可用运行专属临时目录中的 `Read`、`Glob`、`Grep`、`Write`、`Edit`，以及本插件自己注册的低风险工具。
-调用本插件声明的 MCP 工具还需 `agent.run.mcp` 和对应的本地或远端 MCP 服务权限。
-需要人工确认的工具会被拒绝，不可在插件工具回调中调用 `agent.run`。
+可用运行专属临时目录中的 `Read`、`Glob`、`Grep`、`Write`、`Edit`。调用本插件声明并注册的低风险工具，
+需要 `agent.run.tools` 和 `agent.tool.register`；调用声明的 MCP 工具需要 `agent.run.mcp` 和对应的服务权限。
+需要人工确认的工具会被拒绝，后台插件工具回调只能调用 `pi.plugin.getSettings`。
+
+设置 `background: true` 即可立即拿到运行 ID，再使用 `status`、`pause`、`resume`、`send` 或 `stop`。
+`onEvent` 接收进度。获准后，`Delegate` 只会针对 `scope.targets` 中允许的目标发送请求，
+由插件在工具回调之外处理，不会自动启动其他智能体。访问项目需要 `agent.run.project`，修改项目文件还需
+`agent.run.project.write`。持久会话需要 `agent.run.session` 和 `agentId`，在聊天列表中显示还需
+`session.import`。后台运行不会触发 `onModelContext`。
 
 默认最多 8 个模型回合，最长 120 秒；`maxTurns` 可设为 1–32 的整数，`timeoutMs` 可设为
 1–300,000 的整数。检查 `stopReason`、`turns`、`toolCalls` 和模型服务报告的 `usage`；缓存计数可为零或缺失，
@@ -1594,7 +1600,7 @@ export default defineExpert({
 |---|---|
 | 低 | `ui.panel`, `ui.view`, `ui.theme`, `ui.settings`, `ui.window.appearance`, `notify` |
 | 中等 | `ui.microphone`, `clipboard.read`, `clipboard.write`, `fs.read`, `composer.transform`, `composer.suggest`, `models.list`, `session.read.own`, `session.update.own`, `usage.read`, `shell.openExternal`, `background.service`, `bus.publish`, `bus.subscribe`, `audio.playback.background`, `keyboard.globalShortcut` |
-| 高 | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.run`, `agent.run.mcp`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
+| 高 | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.run`, `agent.run.mcp`, `agent.run.session`, `agent.run.project`, `agent.run.project.write`, `agent.run.tools`, `agent.run.delegate`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
 
 `keyboard.globalShortcut` 与 `net.websocket` 已实现。`pi.audio.*` 已经存在并且
 可以调用，其方法仍由权限把关，但当前宿主还没有设备后端：获得授权的调用会以

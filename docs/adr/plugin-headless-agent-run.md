@@ -17,17 +17,21 @@ stateful conversation or receiving credentials.
   credentials, and owns run identity and cancellation. Execution starts from
   explicit plugin input and never takes context from a desktop session.
 - A run has an empty tool set unless the plugin names tools. File tools are
-  confined to run-owned scratch storage. Only the caller's own low-risk
-  registered tools and its own explicitly permitted MCP tools are eligible.
-  MCP calls also need the transport grant. The broker rechecks permission and
-  liveness at dispatch, never proxies an interactive approval, and prohibits
-  nested runs from plugin tool callbacks.
+  confined to run-owned scratch storage by default. Separate grants authorize
+  scoped project reads, project writes, the caller's manifest-declared low-risk
+  tools, and its own MCP tools. MCP calls also need the transport grant. The
+  broker rechecks permission and liveness at dispatch, never proxies an
+  interactive approval, and prohibits nested runs from plugin tool callbacks.
+  Background controls apply only to the plugin's own run; `Delegate` emits
+  an allowlisted event and leaves orchestration to the plugin.
 - Provider caching uses stable, isolated groups independent of run identity,
   with no carried conversation state or local answer cache. The provider may
   reuse request prefixes, not substitute a prior run result.
 - Persist nothing by default. `keepTemporaryChat` also requires `session.import`
   and stores a user-visible projection through Host session persistence after
-  the run. A save failure does not replay tool effects or model requests.
+  the run. A separately granted persistent session is owned by the plugin and
+  its `agentId`; making it user-visible still requires `session.import`.
+  A save failure does not replay tool effects or model requests.
 
 ## Consequences
 

@@ -1215,10 +1215,19 @@ if (result.stopReason === "completed") await pi.ui.showToast(result.text);
 Runs do not inherit a chat, project instructions, memory, skills, or extension
 context. They use no tools unless you name them in `tools`. The eligible tools
 are `Read`, `Glob`, `Grep`, `Write`, and `Edit` in a scratch directory; your
-plugin's own low-risk registered tools; and your own declared MCP tools when
-`agent.run.mcp` and the appropriate local or remote transport grant are present.
-Tools that require interactive approval are refused. Do not call `agent.run`
-from a plugin tool callback.
+plugin's own manifest-declared low-risk tools with `agent.run.tools` and
+`agent.tool.register`; and declared MCP tools with `agent.run.mcp` and the
+transport grant. Tools requiring interactive approval are refused. A
+background tool callback can only call `pi.plugin.getSettings`.
+
+Use `background: true` to get a run ID without waiting for completion;
+`status`, `pause`, `resume`, `send`, and `stop` act on that ID. `onEvent`
+reports progress. A granted `Delegate` tool emits a request for an allowed
+`scope.targets` entry; handle it outside the tool callback. It does not run
+another agent. Explicit project access requires `agent.run.project`; edits
+also need `agent.run.project.write`. Persistent runs require `agent.run.session`
+and `agentId`, plus `session.import` if visible in chats. Headless runs never
+activate `onModelContext`.
 
 The default budgets are 8 model turns and 120 seconds; `maxTurns` accepts
 integers 1–32 and `timeoutMs` accepts integers 1–300,000. Inspect `stopReason`,
@@ -1803,7 +1812,7 @@ Undeclared or ungranted API calls fail with `PERMISSION_DENIED`.
 |---|---|
 | Low | `ui.panel`, `ui.view`, `ui.theme`, `ui.settings`, `ui.window.appearance`, `notify` |
 | Medium | `ui.microphone`, `clipboard.read`, `clipboard.write`, `fs.read`, `composer.transform`, `composer.suggest`, `models.list`, `session.read.own`, `session.update.own`, `usage.read`, `shell.openExternal`, `background.service`, `bus.publish`, `bus.subscribe`, `audio.playback.background`, `keyboard.globalShortcut` |
-| High | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.run`, `agent.run.mcp`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
+| High | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.run`, `agent.run.mcp`, `agent.run.session`, `agent.run.project`, `agent.run.project.write`, `agent.run.tools`, `agent.run.delegate`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
 
 `keyboard.globalShortcut` and `net.websocket` are implemented. `pi.audio.*`
 exists and is callable, and its methods keep their permission gate, but this

@@ -98,7 +98,76 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
     std::str::from_utf8(bytes).map_err(|_| invalid("UTF-8 file content"))
 }
 
-pub(crate) fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(crate) struct ProjectPrefix {
+    path: PathBuf,
+    directory: bool,
+}
+
+impl ProjectPrefix {
+    pub(crate) fn permits(&self, path: &Path, directory: bool) -> bool {
+        if self.directory {
+            path.starts_with(&self.path)
+        } else {
+            !directory && path == self.path
+        }
+    }
+
+    pub(crate) fn permits_prefix(&self, prefix: &Self) -> bool {
+        self.permits(&prefix.path, prefix.directory)
+    }
+}
+/// Freeze portable project-relative prefixes. Links and missing entries are
+/// not accepted as scope roots; a permitted directory can contain new files.
+pub(crate) fn project_prefixes(root: &Path, paths: &[String]) -> Result<Vec<ProjectPrefix>> {
+    if paths.len() > 64 {
+        return Err(invalid("scope.paths"));
+    }
+    paths
+        .iter()
+        .map(|input| {
+            if input.len() > 1024 {
+                return Err(invalid("scope.paths"));
+            }
+            let prefix = relative(input, true)?;
+            let path = root.join(&prefix);
+            let directory = std::fs::symlink_metadata(&path)
+                .map_err(scoped_error)?
+                .is_dir();
+            if directory {
+                write_scope::check_artifact_directory(&path, None).map_err(scoped_error)?;
+            } else {
+                write_scope::open_workspace_file(root, &path).map_err(scoped_error)?;
+            }
+            Ok(ProjectPrefix {
+                path: prefix,
+                directory,
+            })
+        })
+        .collect()
+}
+
+fn check_prefix(
+    path: &Path,
+    prefixes: Option<&[ProjectPrefix]>,
+    directory_search: bool,
+) -> Result<()> {
+    if prefixes.is_some_and(|prefixes| {
+        !prefixes
+            .iter()
+            .any(|prefix| prefix.permits(path, directory_search))
+    }) {
+        bail!("PERMISSION_DENIED: path is outside the plugin agent project scope");
+    }
+    Ok(())
+}
+
+pub(crate) fn execute(
+    root: &Path,
+    name: &str,
+    args: &Value,
+    prefixes: Option<&[ProjectPrefix]>,
+) -> Result<String> {
     if !args.is_object() {
         return Err(invalid("args"));
     }
@@ -107,10 +176,16 @@ pub(crate) fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
             Some(_) => string(args, "path", 1024)?,
             None => ".",
         };
-        let base = root.join(relative(input, true)?);
-        return search(root, &base, name, string(args, "pattern", 1024)?);
+        let relative = relative(input, true)?;
+        let base = root.join(&relative);
+        let is_file =
+            name == "Grep" && std::fs::symlink_metadata(&base).is_ok_and(|entry| entry.is_file());
+        check_prefix(&relative, prefixes, !is_file)?;
+        return search(root, &base, name, string(args, "pattern", 1024)?, is_file);
     }
-    let path = root.join(relative(string(args, "path", 1024)?, false)?);
+    let relative = relative(string(args, "path", 1024)?, false)?;
+    check_prefix(&relative, prefixes, false)?;
+    let path = root.join(relative);
     match name {
         "Read" => Ok(utf8(&read(root, &path)?)?.to_owned()),
         "Write" => {
@@ -143,7 +218,13 @@ pub(crate) fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
     }
 }
 
-fn search(root: &Path, base: &Path, name: &str, pattern: &str) -> Result<String> {
+fn search(
+    root: &Path,
+    base: &Path,
+    name: &str,
+    pattern: &str,
+    base_is_file: bool,
+) -> Result<String> {
     if pattern.is_empty() {
         return Err(invalid("pattern"));
     }
@@ -170,9 +251,6 @@ fn search(root: &Path, base: &Path, name: &str, pattern: &str) -> Result<String>
     };
     // Grep also accepts a single regular file. Opening a file is always
     // handle-relative and rejects hard links, regardless of enumeration.
-    let base_is_file = name == "Grep"
-        && base != root
-        && std::fs::symlink_metadata(base).is_ok_and(|metadata| metadata.is_file());
     if !base_is_file {
         write_scope::check_artifact_directory(base, None).map_err(scoped_error)?;
     }
@@ -183,7 +261,7 @@ fn search(root: &Path, base: &Path, name: &str, pattern: &str) -> Result<String>
         .follow_links(false)
         .follow_root_links(false)
         .min_depth(usize::from(!base_is_file))
-        .max_depth(16)
+        .max_depth(if base_is_file { 0 } else { 16 })
         .into_iter()
         .filter_entry(|entry| !entry.file_name().eq_ignore_ascii_case(".git"));
     for (index, entry) in scan.enumerate() {

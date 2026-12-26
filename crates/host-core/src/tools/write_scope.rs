@@ -255,6 +255,12 @@ pub(crate) fn pin_artifact_directory(
     Ok(ArtifactDirectory(open_pinned(&anchor, Some(base))?.parent))
 }
 
+pub(crate) fn pin_existing_artifact_directory(directory: &Path) -> io::Result<ArtifactDirectory> {
+    Ok(ArtifactDirectory(
+        open_pinned(&directory.join(".anchor"), None)?.parent,
+    ))
+}
+
 pub(crate) fn check_artifact_directory(
     directory: &Path,
     create_from: Option<&Path>,

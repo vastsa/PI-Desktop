@@ -3074,7 +3074,11 @@ pub(crate) async fn handle_request(
         }
 
         // Internal Electron broker RPCs, never forwarded through a plugin or panel bridge.
-        "pluginAgent.begin" | "pluginAgent.execute" | "pluginAgent.end" | "pluginAgent.save" => {
+        "pluginAgent.begin"
+        | "pluginAgent.check"
+        | "pluginAgent.execute"
+        | "pluginAgent.end"
+        | "pluginAgent.save" => {
             let mut st = state.lock().await;
             crate::plugin_agent::handle(&mut st, method, params).map_err(plugin_session_rpc_err)
         }

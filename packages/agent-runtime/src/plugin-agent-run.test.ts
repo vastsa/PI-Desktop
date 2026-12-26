@@ -13,6 +13,10 @@ type Captured = {
     input?: unknown[];
     tools?: unknown[];
     prompt_cache_key?: string;
+    max_tokens?: number;
+    max_completion_tokens?: number;
+    reasoning_effort?: string;
+    thinking?: { type: string; budget_tokens?: number };
   };
 };
 
@@ -228,6 +232,18 @@ describe("headless plugin agent over loopback", () => {
       { type: "text", text: "question", cache_control: { type: "ephemeral" } },
     ]);
     expect(requests[1]?.body.tools).toEqual(requests[0]?.body.tools);
+
+    const reasoningProvider = provider({ apiStyle: "anthropic_messages", supportsReasoning: true,
+      supportedThinkingLevels: ["off", "high"], modelConfig: { ...genericModelConfig("fixture", baseUrl), reasoning: true } });
+    const budgets = [3000, 100];
+    for (const maxTokens of budgets) {
+      const capped = await runPluginAgent(input({ provider: reasoningProvider, maxTokens, thinkingLevel: "high",
+        maxTurns: 1, tools: [lookup(async () => "not reached")] }));
+      expect(capped).toMatchObject({ stopReason: "max_turns", turns: 1, toolCalls: 0 });
+      expect(requests.at(-1)?.body.max_tokens ?? Infinity).toBeLessThan(maxTokens);
+    }
+    expect(requests[2]?.body.thinking?.type).toBe("enabled");
+    expect(requests[3]?.body.thinking?.type).toBe("disabled");
   });
 
   it("uses native implicit caching on Google without adding cache or affinity fields", async () => {
@@ -254,6 +270,166 @@ describe("headless plugin agent over loopback", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0]?.body.prompt_cache_key).toMatch(/^pa1_/);
     expect(requests[1]?.body.prompt_cache_key).toBe(requests[0]?.body.prompt_cache_key);
+  });
+
+  it("partitions stable cache keys by agent and project without exposing their IDs", async () => {
+    for (const [agentId, projectId] of [["agent-A", "project-A"], ["agent-A", "project-A"],
+      ["agent-B", "project-A"], ["agent-A", "project-B"], [undefined, "project-A"], ["agent-A", undefined]]) {
+      expect(await runPluginAgent(input({ agentId, projectId }))).toMatchObject({ stopReason: "completed" });
+    }
+    const keys = requests.map(({ body }) => body.prompt_cache_key);
+    expect(keys[0]).toBe(keys[1]);
+    expect(new Set(keys).size).toBe(5);
+    expect(JSON.stringify(requests)).not.toMatch(/agent-[AB]|project-[AB]/);
+  });
+
+  it("caps requested output and counts cache reads and writes toward the cumulative budget", async () => {
+    const execute = vi.fn(async () => "called once");
+    handler = ({ body }, res) => chat(res, [query("term", `call_${body.messages?.length}`)],
+      { ...usage({ cached_tokens: 7, cache_write_tokens: 3 }), prompt_tokens: 60, total_tokens: 64 });
+    const result = await runPluginAgent(input({ maxTokens: 128, tools: [lookup(execute)] }));
+    expect(result).toMatchObject({ stopReason: "max_tokens", turns: 2, toolCalls: 1,
+      usage: { inputTokens: 100, outputTokens: 8, cacheReadTokens: 14, cacheWriteTokens: 6 } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "term" });
+    const caps = requests.map(({ body }) => body.max_tokens ?? body.max_completion_tokens ?? Infinity);
+    expect(caps[0]).toBeLessThan(128);
+    expect(caps[1]).toBeLessThan(64);
+    expect(caps[1]).toBeGreaterThan(0);
+    expect(await runPluginAgent(input({ maxTokens: 1 }))).toMatchObject({ stopReason: "max_tokens", turns: 0 });
+    expect(requests).toHaveLength(2);
+  });
+
+  it("pauses before each dispatch, drains queued text after tool results, and accepts a pending final follow-up", async () => {
+    const paused = deferred<void>();
+    const entered = deferred<void>();
+    const duringTool = ["first follow-up"];
+    const events: unknown[] = [];
+    const execute = vi.fn(async () => "tool result");
+    let queue = ["queued at start"];
+    const beforeTurn = vi.fn(async () => {
+      if (!requests.length) {
+        entered.resolve();
+        await paused.promise;
+      }
+      return queue.splice(0);
+    });
+    handler = (_request, res) => {
+      if (requests.length === 1) {
+        queue.push(...duringTool);
+        chat(res, [query("term")]);
+      } else if (requests.length === 2) {
+        const chunk = { id: "chat-fixture", object: "chat.completion.chunk", created: 1, model: "fixture" };
+        sse(res, [
+          ...[{ reasoning_content: "hidden chain" }, { content: "one" }, { content: " two" }].map(delta => ({
+            ...chunk, choices: [{ index: 0, delta, finish_reason: null }],
+          })),
+          { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+          "[DONE]",
+        ]);
+      } else chat(res, "updated");
+    };
+    const running = runPluginAgent(input({ beforeTurn, hasPending: () => queue.length > 0, tools: [lookup(execute)],
+      onEvent: event => {
+        events.push(event);
+        if (event.text === "one") queue = ["last follow-up"];
+      } }));
+    await Promise.race([entered.promise, running]);
+    expect(requests).toHaveLength(0);
+    expect(events).toEqual([]);
+    paused.resolve();
+    expect(await running).toMatchObject({ stopReason: "completed", text: "updated", turns: 3, toolCalls: 1 });
+    expect(beforeTurn).toHaveBeenCalledTimes(3);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(requests[0]?.body.messages?.map(message => message.content)).toEqual(["question", "queued at start"]);
+    expect(requests[1]?.body.messages?.slice(-2).map(message => [message.role, message.content])).toEqual([
+      ["tool", "tool result"], ["user", "first follow-up"],
+    ]);
+    expect(requests[2]?.body.messages?.slice(-2).map(message => [message.role, message.content])).toEqual([
+      ["assistant", "one two"], ["user", "last follow-up"],
+    ]);
+    expect(events).toEqual([
+      { type: "turn", turn: 1 }, { type: "tool", name: "lookup", turn: 1 }, { type: "turn", turn: 2 },
+      { type: "text", text: "one", turn: 2 }, { type: "text", text: " two", turn: 2 },
+      { type: "turn", turn: 3 }, { type: "text", text: "updated", turn: 3 },
+    ]);
+  });
+
+  it("requires both queue callbacks and sufficient budget for a terminal follow-up", async () => {
+    const hasPending = vi.fn(() => true);
+    expect(await runPluginAgent(input({ hasPending }))).toMatchObject({ stopReason: "completed", turns: 1 });
+    expect(hasPending).not.toHaveBeenCalled();
+
+    handler = (_request, res) => chat(res, "done", usage());
+    let queue = ["ab".repeat(200)];
+    const beforeTurn = vi.fn(async () => requests.length > 1 ? queue.splice(0) : []);
+    expect(await runPluginAgent(input({ beforeTurn, hasPending, maxTokens: 40 }))).toMatchObject({
+      stopReason: "max_tokens", turns: 1, text: "done",
+    });
+    expect(beforeTurn).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("does not dispatch or emit events after cancellation while the turn gate is paused", async () => {
+    const entered = deferred<void>();
+    const paused = deferred<string[]>();
+    const controller = new AbortController();
+    const onEvent = vi.fn();
+    const running = runPluginAgent(input({ signal: controller.signal, onEvent, beforeTurn: async () => {
+      entered.resolve();
+      return paused.promise;
+    } }));
+    await entered.promise;
+    controller.abort("timeout");
+    expect(await running).toMatchObject({ stopReason: "timeout", turns: 0 });
+    paused.resolve(["late message"]);
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+  });
+
+  it("does not replay a repeated tool call ID or dispatch after a denied turn check", async () => {
+    const execute = vi.fn(async () => "tool result");
+    handler = (_request, res) => chat(res, [query("term", "reused")]);
+    const beforeTurn = vi.fn(async () => {
+      if (requests.length) throw Object.assign(new Error("private denial"), { code: "DENIED" });
+      return [];
+    });
+    expect(await runPluginAgent(input({ beforeTurn, tools: [lookup(execute)] }))).toMatchObject({
+      stopReason: "denied", turns: 1, toolCalls: 1,
+    });
+    expect(requests).toHaveLength(1);
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({
+      stopReason: "failed", turns: 2, toolCalls: 1,
+    });
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies explicit thinking and attaches only validated images to the last initial user message", async () => {
+    const modelConfig = { ...genericModelConfig("fixture", baseUrl), input: ["text", "image"] as const,
+      reasoning: true, compat: { supportsReasoningEffort: true } };
+    const config = provider({ modelConfig: { ...modelConfig, input: [...modelConfig.input] },
+      supportsReasoning: true, supportedThinkingLevels: ["off", "low", "high"] });
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+    const attachment = { mimeType: "image/png", data };
+    expect(await runPluginAgent(input({ provider: config, thinkingLevel: "high", attachments: [attachment],
+      messages: [{ role: "user", content: "example" }, { role: "assistant", content: "answer" },
+        { role: "user", content: "question" }], beforeTurn: async () => ["queued"],
+    }))).toMatchObject({ stopReason: "completed" });
+    expect(requests[0]?.body.reasoning_effort).toBe("high");
+    expect(requests[0]?.body.messages?.map(message => message.content)).toEqual([
+      "example", "answer", [{ type: "text", text: "question" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }], "queued",
+    ]);
+    for (const overrides of [
+      { attachments: [{ ...attachment, data: "not base64" }] },
+      { attachments: [{ ...attachment, mimeType: "image/svg+xml" }] },
+      { attachments: [{ ...attachment, mimeType: "image/jpeg" }] },
+      { attachments: Array.from({ length: 9 }, () => attachment) },
+      { attachments: [attachment], messages: [{ role: "assistant" as const, content: "no user" }] },
+      { attachments: [attachment], provider: provider() },
+    ]) {
+      expect(await runPluginAgent(input({ provider: config, ...overrides }))).toMatchObject({ stopReason: "failed", turns: 0 });
+    }
+    expect(requests).toHaveLength(1);
   });
 
   it("distinguishes missing usage, denied tools, invalid arguments, budget, and sanitized failures", async () => {

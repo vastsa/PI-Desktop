@@ -3101,6 +3101,12 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       "agent.complete": "Run a one-shot completion with your models",
       "agent.run": "Run background agent tasks with your models",
       "agent.run.mcp": "Use this plugin's MCP tools in background agent tasks",
+      "agent.run.session": "Save or continue plugin-run sessions",
+      "agent.run.project": "Read project data in agent runs",
+      "agent.run.project.write": "Edit project files in agent runs",
+      "agent.run.tools": "Use this plugin’s registered tools in agent runs",
+      "agent.run.delegate": "Send delegation requests from agent runs",
+      "session.import": "Import sessions into your chats",
       "composer.transform": "Transform text in the Composer",
       "composer.suggest": "Offer a suggestion in the Composer",
       "agent.extension": "Run code inside the agent",
@@ -3165,6 +3171,12 @@ importConfirm: "Imported extensions run inside the agent process with the same a
         "Can spend your model quota on multi-step tasks and use selected tools without opening a chat. It does not automatically read your conversations. Saving a run as a chat requires a separate permission.",
       "agent.run.mcp":
         "Can invoke the MCP tools this plugin declares without asking at each call. The corresponding local or remote MCP server permission is still required. Calls can send data to the server and have effects outside the app.",
+      "agent.run.session": "Can store run history and continue its own sessions. Making a run visible in chats also requires the session import permission.",
+      "agent.run.project": "Can use files and explicitly requested context from the selected project.",
+      "agent.run.project.write": "Can change files in the authorized project scope. Project access is still required.",
+      "agent.run.tools": "Can invoke this plugin’s declared low-risk tools. Tool registration permission is still required.",
+      "agent.run.delegate": "Can send delegation events to this plugin for allowlisted targets. It does not start another agent automatically.",
+      "session.import": "Can add plugin-owned sessions to your chat list. This does not grant access to your other chats.",
       "composer.transform":
         "Lets this plugin transform text you explicitly select in the Composer. It receives the draft and selected model key, but no conversation history or attachments.",
       "composer.suggest":

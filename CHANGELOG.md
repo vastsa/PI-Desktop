@@ -6,6 +6,11 @@
   grant the new `agent.run` permission. Runs use only the supplied context,
   have no tools by default, and leave no chat history unless the plugin opts
   in and has permission to save a temporary chat (#3117).
+- Plugins can start runs without waiting, listen for progress, and stop,
+  pause, resume, or send user text to their own runs. Separate permissions
+  cover project access, registered tools, delegation events, and persistent
+  plugin sessions. Showing those sessions in chats requires session import
+  permission (#3195).
 
 - Alt+Enter now sends the current draft ahead of waiting prompts even while
   only background work remains. Empty shortcuts leave the queue alone. Send

@@ -199,6 +199,8 @@ The minimum selection is:
   `pnpm test:e2e:supervision`.
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
+- Headless plugin agent runs: `pnpm test:e2e:plugin-agent-run`; see
+  [E2E-plugin-agent-run](e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
 - Renderer UI slots, declarative controls and deferred renderer activation:
   `pnpm test:e2e:plugin-ui-slots` and `pnpm test:e2e:plugin-slot-history --base origin/main`

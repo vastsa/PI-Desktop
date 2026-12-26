@@ -1,3 +1,5 @@
+import { resolveRunSystem } from "./plugin-run-context";
+import { record, reject } from "./plugin-run-input";
 import { runPluginAgent, type RuntimeProviderConfig } from "@pi-desktop/agent-runtime";
 import type { PluginRunResult } from "@pi-desktop/plugin-sdk";
 import { OAUTH_AUTH_KIND, type AppSettings } from "@pi-desktop/shared";
@@ -13,15 +15,16 @@ const files = new Map<string, [string, string[]]>([
   ["Grep", ["Search text files by pattern", ["pattern"]]],
 ]);
 
-function fileTool(name: string, execute: BackgroundTool["execute"]): BackgroundTool {
+function fileTool(name: string, project: boolean, execute: BackgroundTool["execute"]): BackgroundTool {
   const definition = files.get(name);
   if (!definition) throw new Error("Unknown background tool");
   const [description, required] = definition;
+  const fields = name === "Glob" || name === "Grep" ? [...required, "path"] : required;
   return {
-    name, description: description + " in the isolated scratch directory. Use relative paths.",
+    name, description: description + (project ? " in the authorized project." : " in the isolated scratch directory.") + " Use relative paths.",
     parameters: {
       type: "object", additionalProperties: false, required,
-      properties: Object.fromEntries(required.map(key => [key, { type: "string" }])),
+      properties: Object.fromEntries(fields.map(key => [key, { type: "string" }])),
     },
     execute,
   };
@@ -50,7 +53,8 @@ export function createPluginRunService(
   saved: (pluginId: string, sessionId: string) => void,
   run = runPluginAgent,
 ): PluginRunService {
-  return async ({ pluginId, runId, input, signal, check, cleanupFailed, external, fileNames, toolNames }) => {
+  return async request => {
+    const { pluginId, runId, input, signal, check, cleanupFailed, external, fileNames, toolNames } = request;
     const host = getHost();
     const parsed = parsePluginModelKey(input.modelKey);
     if (!host || !parsed) throw new Error("Plugin model unavailable");
@@ -62,7 +66,7 @@ export function createPluginRunService(
     assertLive();
     // Resolve only the binding. Regular launch also reads skills and project instructions.
     const { binding } = await duringSetup(signal, resolveSessionModel(runId,
-      { ...parsed, thinkingLevel: "off", fastMode: false }, settings, parsed));
+      { ...parsed, thinkingLevel: input.thinkingLevel ?? "off", fastMode: false }, settings, parsed));
     assertLive();
     if (binding.extensionAgentKey || binding.id !== parsed.providerId || binding.modelId !== parsed.modelId) {
       throw new Error("Unexpected model binding");
@@ -81,31 +85,85 @@ export function createPluginRunService(
         cleanupFailed();
       }
     };
-    const { token } = await duringSetup(signal,
-      host.call<{ token: string }>("pluginAgent.begin", { pluginId, runId, tools: fileNames }), release);
-    const identity = { pluginId, runId, token };
+    const { session, scope, agentId } = input;
+    const grant = await duringSetup(signal, host.call<{
+      token: string; sessionId?: string; projectId?: string; projectPath?: string; visible?: boolean;
+      pathsRestricted?: boolean;
+      messages?: typeof input.messages;
+    }>("pluginAgent.begin", {
+      pluginId, runId, agentId, session,
+      tools: (input.context?.projectInstructions || input.context?.skills?.length) && !fileNames.includes("Read") ? [...fileNames, "Read"] : fileNames,
+      scope: scope && { readOnly: scope.readOnly, paths: scope.paths },
+    }), release);
+    const identity = { pluginId, runId, token: grant.token };
     try {
+      request.bind(grant.sessionId, grant.projectId, grant.projectPath);
       assertLive();
-      const tools = [...external, ...fileNames.map(name => fileTool(name, async args => {
+      const projectContext = input.context?.projectInstructions || input.context?.memory || input.context?.skills?.length;
+      if ((scope?.paths && !grant.projectPath) || (projectContext && (!grant.projectPath || grant.pathsRestricted))) reject("DENIED");
+      const readInstructions = async (path: string) => {
+        assertLive();
+        try {
+          const response = await host.call<{ text: string }>("pluginAgent.execute", {
+            ...identity, name: "Read", args: { path },
+          });
+          return response.text.trim();
+        } catch (error) {
+          if (record(error) && error.errorCode === "NOT_FOUND") return "";
+          throw error;
+        }
+      };
+      const system = await duringSetup(signal, resolveRunSystem(input, grant.projectPath, host, assertLive, readInstructions, identity));
+      const authorize = async () => {
+        await request.boundary();
+        assertLive();
+        try {
+          await duringSetup(signal, host.call("pluginAgent.check", identity));
+        } catch {
+          reject("DENIED");
+        }
+        assertLive();
+      };
+      const tools = [...external.map(tool => ({ ...tool, execute: async (args: Record<string, unknown>) => {
+        await authorize();
+        return tool.execute(args);
+      } })), ...fileNames.map(name => fileTool(name, Boolean(grant.projectPath), async args => {
+        await request.boundary();
         assertLive();
         toolNames.push(name);
-        const response = await host.call<{ text: string }>("pluginAgent.execute", { ...identity, name, args });
-        assertLive();
-        return response.text;
+        try {
+          const response = await host.call<{ text: string }>("pluginAgent.execute", { ...identity, name, args });
+          assertLive();
+          return response.text;
+        } catch (error) {
+          if (record(error) && error.errorCode === "PERMISSION_DENIED") reject("DENIED");
+          throw error;
+        }
       }))];
+      const submitted = [...input.messages];
       const result: PluginRunResult = { runId, ...await run({
-        pluginId, profile: dataDir, modelId: binding.modelId, provider,
-        messages: input.messages, system: input.system, cacheKey: input.cacheKey,
-        maxTurns: input.maxTurns ?? 8, signal, tools,
+        pluginId, agentId, projectId: grant.projectId, profile: dataDir, modelId: binding.modelId, provider,
+        messages: [...(grant.messages ?? []), ...submitted], system, cacheKey: input.cacheKey,
+        maxTurns: input.maxTurns ?? 8, signal, tools, maxTokens: input.maxTokens,
+        thinkingLevel: input.thinkingLevel, attachments: input.attachments,
+        onEvent: request.emit, hasPending: request.hasPending,
+        beforeTurn: async () => {
+          await authorize();
+          const texts = await request.beforeTurn();
+          for (const content of texts) submitted.push({ role: "user", content });
+          return texts;
+        },
       }) };
-      if (input.keepTemporaryChat) {
+      request.seal();
+      if (input.keepTemporaryChat || session?.persist || session?.id) {
         try {
           assertLive();
-          const { sessionId } = await host.call<{ sessionId: string }>("pluginAgent.save", {
-            ...identity, messages: input.messages, text: result.text, toolNames, stopReason: result.stopReason,
-          });
+          const { sessionId } = await duringSetup(signal, host.call<{ sessionId: string }>("pluginAgent.save", {
+            ...identity, messages: submitted, text: result.text, toolNames: [...new Set(toolNames)], stopReason: result.stopReason,
+          }));
+          assertLive();
           result.sessionId = sessionId;
-          saved(pluginId, sessionId);
+          if (input.keepTemporaryChat || grant.visible) saved(pluginId, sessionId);
         } catch {
           result.saveError = result.sessionId ? "REFRESH_FAILED" : "SAVE_FAILED";
         }

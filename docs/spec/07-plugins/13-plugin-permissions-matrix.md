@@ -55,7 +55,7 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `session.artifacts.preview` | high | `pi.session.artifacts.preview`, `saveAs` | Confirm at install | Also requires `session.artifacts.read`. Verified historical bytes only. Export through the host save dialog, never to a plugin-supplied destination. |
 | `session.observe` | medium | `session:turnStarted`, `session:userMessagePersisted` | Confirm at install | Session, turn, and persisted message identifiers only; plugin process only, subject to the session's project scope. No transcript or Composer access. |
 | `session.autoTitle` | high | `pi.session.getAutoTitleContext`, `pi.session.setAutoTitle` | Confirm at install | First user prompt (≤1,000 chars) and first assistant reply (≤500 chars) only, for default-titled sessions; title writes are compare-and-set. It does not grant transcript reads |
-| `session.import` | high | `pi.session.import`, `pi.session.importBatch`, `pi.agent.run({ keepTemporaryChat: true })` | Confirm at install | Imports only into the calling plugin's declared session sources; bounded and rate-limited. Also required to retain the plugin's own headless run as a temporary chat |
+| `session.import` | high | `pi.session.import`, `pi.session.importBatch`, visible sessions in `pi.agent.run` | Confirm at install | Imports only into the calling plugin's declared session sources; bounded and rate-limited. Also required for `keepTemporaryChat` and visible persistent run sessions |
 | `session.read.own` | medium | `pi.session.list`, `pi.session.get`, `pi.session.listMessages` | Confirm at install | Reads only sessions imported by the calling plugin; no cross-plugin access |
 | `session.update.own` | medium | `pi.session.rename` | Confirm at install | Renames only the calling plugin's active imported sessions |
 | `session.delete.own` | high | `pi.session.delete` | Confirm at install | Trash/purge only the calling plugin's imported sessions; rate-limited |
@@ -66,6 +66,11 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `agent.complete` | high | `pi.agent.complete` | Confirm at install | Host-owned one-shot; spends user quota; `includeSessionContext` also needs `session.read` |
 | `agent.run` | high | `pi.agent.run` | Confirm at install | Spends user quota on bounded background runs. Explicit context and tool selection only; no implicit conversation read or write |
 | `agent.run.mcp` | high | Plugin-owned MCP tools explicitly named in `pi.agent.run` | Confirm at install | Also requires `agent.run` and the corresponding local or remote MCP transport grant. No other plugins' or user-configured MCP tools |
+| `agent.run.session` | high | Persistent sessions in `pi.agent.run` | Confirm at install | Requires `agentId`; only continues its own sessions for that agent. Visible sessions also need `session.import` |
+| `agent.run.project` | high | Project files and explicit project context in `pi.agent.run` | Confirm at install | Limited to the selected project and permitted scope; no write access |
+| `agent.run.project.write` | high | Project file changes in `pi.agent.run` | Confirm at install | Also requires `agent.run.project`; path and read-only constraints still apply |
+| `agent.run.tools` | high | Own low-risk registered tools in `pi.agent.run` | Confirm at install | Also requires `agent.tool.register`; tools must be manifest-declared and explicitly named |
+| `agent.run.delegate` | high | Event-only `Delegate` tool in `pi.agent.run` | Confirm at install | Requires `onEvent`, `agentId`, and a target in `scope.targets`; does not start another agent |
 | `speech.adapter.register` | high | `pi.speech.registerAdapter` / `unregisterAdapter` | Confirm at install | Registers a speech protocol. Handles stay in the guest; HTTP plans are executed by the host with the bound provider key and must stay on that origin. Built-in protocol ids are reserved |
 
 The Default policy column is the intended policy. The current host does not
@@ -207,6 +212,12 @@ plugin's row (Files), so "Edit files" is followed by the list.
 | `agent.complete` | Run a one-shot completion with your models | 用你的模型发起一次补全 |
 | `agent.run` | Run background agent tasks with your models | 用你的模型运行后台智能体任务 |
 | `agent.run.mcp` | Use this plugin's MCP tools in background agent tasks | 在后台智能体任务中使用此插件的 MCP 工具 |
+| `agent.run.session` | Save or continue plugin-run sessions | 保存或继续插件运行会话 |
+| `agent.run.project` | Read project data in agent runs | 在智能体运行中读取项目数据 |
+| `agent.run.project.write` | Edit project files in agent runs | 在智能体运行中编辑项目文件 |
+| `agent.run.tools` | Use this plugin’s registered tools in agent runs | 在智能体运行中使用此插件注册的工具 |
+| `agent.run.delegate` | Send delegation requests from agent runs | 从智能体运行中发送委派请求 |
+| `session.import` | Import sessions into your chats | 将会话导入聊天列表 |
 | `composer.transform` | Transform text in the Composer | 转换输入框中的文本 |
 | `composer.suggest` | Offer a suggestion in the Composer | 在输入框中给出建议 |
 | `speech.adapter.register` | Register a speech adapter | 注册语音适配器 |

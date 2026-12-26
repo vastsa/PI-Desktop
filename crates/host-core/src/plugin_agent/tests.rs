@@ -20,6 +20,24 @@ impl Host {
             ("test.agent", vec![RUN_PERMISSION, "agent.run.mcp"]),
             ("test.other", vec![RUN_PERMISSION]),
             ("test.complete", vec!["agent.complete", SAVE_PERMISSION]),
+            (
+                "test.durable",
+                vec![
+                    RUN_PERMISSION,
+                    durable::SESSION_PERMISSION,
+                    project::PROJECT_PERMISSION,
+                    project::WRITE_PERMISSION,
+                    SAVE_PERMISSION,
+                ],
+            ),
+            (
+                "test.reader",
+                vec![
+                    RUN_PERMISSION,
+                    durable::SESSION_PERMISSION,
+                    project::PROJECT_PERMISSION,
+                ],
+            ),
         ] {
             let root = dir.path().join(id);
             fs::create_dir(&root).unwrap();
@@ -361,4 +379,402 @@ async fn revocation_expiry_shutdown_and_restart_clean_runs() {
     assert!(transcripts::list_transcript_sessions(&reopened.data_dir)
         .unwrap()
         .is_empty());
+}
+
+impl Host {
+    async fn open_run(
+        &self,
+        plugin: &str,
+        agent: &str,
+        session: Value,
+        scope: Value,
+        tools: &[&str],
+    ) -> Result<(Value, Value), String> {
+        let run_id = Uuid::new_v4();
+        let opened = self
+            .rpc(
+                "pluginAgent.begin",
+                json!({
+                    "runId": run_id, "pluginId": plugin, "agentId": agent, "tools": tools,
+                    "session": session, "scope": scope,
+                }),
+            )
+            .await?;
+        let credentials = json!({"runId": run_id, "pluginId": plugin, "token": opened["token"]});
+        Ok((credentials, opened))
+    }
+
+    async fn save_turn(&self, run: &Value, prompt: &str, reply: &str) -> Result<Value, String> {
+        let mut request = run.clone();
+        request["messages"] = json!([{"role": "user", "content": prompt}]);
+        request["text"] = json!(reply);
+        request["toolNames"] = json!([]);
+        request["stopReason"] = json!("max_tokens");
+        self.rpc("pluginAgent.save", request).await
+    }
+
+    async fn project(&self, root: &Path) -> String {
+        self.state
+            .lock()
+            .await
+            .db
+            .ensure_project(root.to_str().unwrap(), false)
+            .unwrap()
+            .to_string()
+    }
+}
+
+#[tokio::test]
+async fn hidden_chat_continues_after_restart_and_isolated_by_plugin_and_agent() {
+    let host = Host::new();
+    let plugin = "test.durable";
+    let (first, opened) = host
+        .open_run(plugin, "bot", json!({"persist": true}), Value::Null, &[])
+        .await
+        .unwrap();
+    let id = opened["sessionId"].clone();
+    let resume = json!({"id": id});
+    assert_eq!(opened["visible"], false);
+    assert_eq!(opened["messages"], json!([]));
+    assert_eq!(
+        host.rpc("pluginAgent.check", first.clone()).await.unwrap(),
+        json!({})
+    );
+    assert_eq!(
+        host.save_turn(&first, "one", "reply one").await.unwrap()["sessionId"],
+        id
+    );
+    assert_eq!(
+        host.save_turn(&first, "ignored retry", "ignored")
+            .await
+            .unwrap()["sessionId"],
+        id
+    );
+    let error = host
+        .open_run(plugin, "bot", resume.clone(), Value::Null, &[])
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("CONFLICT"), "{error}");
+    for (caller, agent) in [(plugin, "other bot"), ("test.reader", "bot")] {
+        let error = host
+            .open_run(caller, agent, resume.clone(), Value::Null, &[])
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("PERMISSION_DENIED"), "{error}");
+    }
+    {
+        let mut restarted = AppState::open(host.dir.path()).unwrap();
+        restarted.handshook = true;
+        restarted
+            .plugins
+            .load_dev(host.dir.path().join(plugin).to_str().unwrap())
+            .unwrap();
+        *host.state.lock().await = restarted;
+    }
+    assert!(host.rpc("pluginAgent.check", first).await.is_err());
+    let (second, opened) = host
+        .open_run(plugin, "bot", resume.clone(), Value::Null, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        opened["messages"],
+        json!([{"role":"user","content":"one"},{"role":"assistant","content":"reply one"}])
+    );
+    assert_eq!(
+        host.save_turn(&second, "two", "reply two").await.unwrap()["sessionId"],
+        id
+    );
+    host.rpc("pluginAgent.end", second).await.unwrap();
+    let (_, opened) = host
+        .open_run(plugin, "bot", resume, Value::Null, &[])
+        .await
+        .unwrap();
+    assert_eq!(opened["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(opened["messages"][3]["content"], "reply two");
+    let state = host.state.lock().await;
+    let count: i64 = state
+        .db
+        .conn()
+        .query_row("SELECT count(*) FROM sessions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    assert!(
+        !transcripts::transcript_path(host.dir.path(), id.as_str().unwrap())
+            .unwrap()
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn project_access_checks_live_grants_read_only_and_inherited_prefixes() {
+    let host = Host::new();
+    let project_root = tempdir().unwrap();
+    let root = project_root.path();
+    fs::create_dir(root.join("allowed")).unwrap();
+    fs::write(root.join("allowed/note.txt"), "public").unwrap();
+    fs::write(root.join("private.txt"), "private").unwrap();
+    let project_id = host.project(root).await;
+    let request = json!({"projectId": project_id, "persist": true});
+    let scope = json!({"paths":["allowed"]});
+    let reader = "test.reader";
+    let (read, opened) = host
+        .open_run(
+            reader,
+            "bot",
+            request.clone(),
+            scope.clone(),
+            &["Read", "Grep"],
+        )
+        .await
+        .unwrap();
+    assert_eq!(opened["projectId"], project_id);
+    assert_eq!(opened["pathsRestricted"], true);
+    assert_eq!(
+        host.rpc("pluginAgent.check", read.clone()).await.unwrap()["projectPath"],
+        opened["projectPath"]
+    );
+    let mut restricted = read.clone();
+    restricted["includeMemory"] = json!(true);
+    assert!(host.rpc("pluginAgent.check", restricted).await.is_err());
+    assert_eq!(
+        host.tool(&read, "Read", json!({"path":"allowed/note.txt"}))
+            .await
+            .unwrap()["text"],
+        "public"
+    );
+    assert!(host
+        .tool(&read, "Read", json!({"path":"private.txt"}))
+        .await
+        .is_err());
+    for bad in ["../private.txt", "C:\\Windows", "allowed/../private.txt"] {
+        assert!(host
+            .open_run(
+                reader,
+                "bot",
+                request.clone(),
+                json!({"paths": [bad]}),
+                &["Read"]
+            )
+            .await
+            .is_err());
+    }
+    assert!(host
+        .open_run(reader, "bot", request.clone(), scope.clone(), &["Write"])
+        .await
+        .unwrap_err()
+        .contains(project::WRITE_PERMISSION));
+    let hidden_id = opened["sessionId"].clone();
+    host.save_turn(&read, "prompt", "reply").await.unwrap();
+    host.rpc("pluginAgent.end", read).await.unwrap();
+    let resume = json!({"id": hidden_id});
+    assert!(host
+        .open_run(
+            reader,
+            "bot",
+            resume.clone(),
+            json!({"paths":["."]}),
+            &["Read"]
+        )
+        .await
+        .is_err());
+    let other_root = tempdir().unwrap();
+    let other_project = host.project(other_root.path()).await;
+    assert!(host
+        .open_run(
+            reader,
+            "bot",
+            json!({"id": hidden_id, "projectId": other_project}),
+            Value::Null,
+            &[]
+        )
+        .await
+        .is_err());
+    let (read, reopened) = host
+        .open_run(
+            reader,
+            "bot",
+            resume.clone(),
+            json!({"readOnly": true}),
+            &["Read", "Write"],
+        )
+        .await
+        .unwrap();
+    assert_eq!(reopened["projectId"], project_id);
+    assert_eq!(reopened["pathsRestricted"], true);
+    assert_eq!(reopened["messages"].as_array().unwrap().len(), 2);
+    assert!(host
+        .tool(
+            &read,
+            "Write",
+            json!({"path":"allowed/note.txt", "content":"denied"})
+        )
+        .await
+        .unwrap_err()
+        .contains("read-only"));
+    host.save_turn(&read, "tighten", "ok").await.unwrap();
+    host.rpc("pluginAgent.end", read).await.unwrap();
+    let error = host
+        .open_run(reader, "bot", resume, json!({"readOnly": false}), &["Read"])
+        .await
+        .unwrap_err();
+    assert!(error.contains("cannot be widened"), "{error}");
+    let (write, _) = host
+        .open_run(
+            "test.durable",
+            "bot",
+            request,
+            scope,
+            &["Write", "Edit", "Read"],
+        )
+        .await
+        .unwrap();
+    host.tool(
+        &write,
+        "Write",
+        json!({"path":"allowed/note.txt", "content":"new text"}),
+    )
+    .await
+    .unwrap();
+    host.tool(
+        &write,
+        "Edit",
+        json!({"path":"allowed/note.txt", "old_string":"new", "new_string":"changed"}),
+    )
+    .await
+    .unwrap();
+    assert!(host
+        .tool(
+            &write,
+            "Write",
+            json!({"path":"private.txt", "content":"denied"})
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("allowed/note.txt")).unwrap(),
+        "changed text"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("private.txt")).unwrap(),
+        "private"
+    );
+    fs::hard_link(root.join("private.txt"), root.join("allowed/link.txt")).unwrap();
+    assert!(host
+        .tool(&write, "Read", json!({"path":"allowed/link.txt"}))
+        .await
+        .is_err());
+    assert!(host
+        .tool(
+            &write,
+            "Write",
+            json!({"path":"allowed/link.txt", "content":"denied"})
+        )
+        .await
+        .is_err());
+    host.rpc(
+        "plugins.revokePermissions",
+        json!({"id":"test.durable","permissions":[project::WRITE_PERMISSION]}),
+    )
+    .await
+    .unwrap();
+    assert!(host.rpc("pluginAgent.check", write).await.is_err());
+}
+
+#[tokio::test]
+async fn visible_chat_continues_in_its_project_and_refuses_other_or_edited_chats() {
+    let host = Host::new();
+    let root = tempdir().unwrap();
+    let project_id = host.project(root.path()).await;
+    let request =
+        json!({"projectId": project_id, "persist": true, "visible": true, "title":"Bot chat"});
+    let plugin = "test.durable";
+    assert!(host
+        .open_run("test.reader", "bot", request.clone(), Value::Null, &[])
+        .await
+        .unwrap_err()
+        .contains(SAVE_PERMISSION));
+    assert!(host
+        .open_run(
+            plugin,
+            "bot",
+            json!({"persist": true, "visible": true}),
+            Value::Null,
+            &[]
+        )
+        .await
+        .is_err());
+    let (first, opened) = host
+        .open_run(plugin, "bot", request, Value::Null, &[])
+        .await
+        .unwrap();
+    let id = opened["sessionId"].as_str().unwrap();
+    assert_eq!(opened["visible"], true);
+    host.save_turn(&first, "one", "first reply").await.unwrap();
+    host.rpc("pluginAgent.end", first).await.unwrap();
+    let resume = json!({"id": id});
+    assert!(host
+        .open_run(plugin, "other", resume.clone(), Value::Null, &[])
+        .await
+        .is_err());
+    let (second, continued) = host
+        .open_run(plugin, "bot", resume.clone(), Value::Null, &[])
+        .await
+        .unwrap();
+    assert_eq!(continued["projectId"], project_id);
+    assert_eq!(continued["messages"][1]["content"], "first reply");
+    assert_eq!(
+        host.save_turn(&second, "two", "second reply")
+            .await
+            .unwrap()["sessionId"],
+        id
+    );
+    host.rpc("pluginAgent.end", second).await.unwrap();
+    let (third, continued) = host
+        .open_run(plugin, "bot", resume.clone(), Value::Null, &[])
+        .await
+        .unwrap();
+    assert_eq!(continued["messages"].as_array().unwrap().len(), 4);
+    host.rpc("session.appendMessage", json!({"sessionId": id,"message": {
+        "id": Uuid::new_v4(), "role":"user","content":"desktop edit","createdAt":"2026-08-01T00:00:00Z"
+    }})).await.unwrap();
+    assert!(host
+        .save_turn(&third, "three", "not committed")
+        .await
+        .unwrap_err()
+        .starts_with("CONFLICT"));
+    host.rpc("pluginAgent.end", third).await.unwrap();
+    assert!(host
+        .open_run(plugin, "bot", resume, Value::Null, &[])
+        .await
+        .is_err());
+    let ordinary = sessions::create_session_with_options(
+        &host.state.lock().await.db,
+        sessions::SessionCreateOptions {
+            project_path: Some(root.path().to_string_lossy().into_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(host
+        .open_run(plugin, "bot", json!({"id": ordinary.id}), Value::Null, &[])
+        .await
+        .is_err());
+    let state = host.state.lock().await;
+    let (title, actual_project): (String, i64) = state
+        .db
+        .conn()
+        .query_row(
+            "SELECT title, project_id FROM sessions WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "Bot chat");
+    assert_eq!(actual_project.to_string(), project_id);
+    let history = transcripts::read_transcript(host.dir.path(), id).unwrap();
+    assert_eq!(history.len(), 5);
+    assert_eq!(
+        sessions::record_to_ui(history.into_iter().last().unwrap()).content,
+        "desktop edit"
+    );
 }

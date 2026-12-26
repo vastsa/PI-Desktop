@@ -1,4 +1,4 @@
-import type { Api } from "@earendil-works/pi-ai";
+import type { Api, Usage } from "@earendil-works/pi-ai";
 import { isRecord } from "./agent-messages.js";
 
 export type PluginAgentUsage = {
@@ -74,6 +74,19 @@ export function trackPluginAgentTurnUsage(api: Api) {
         // Counters are cumulative. Anthropic can put them in message_start and message_delta.
         if (value !== undefined) counts[key] = value;
       }
+    },
+    countForBudget: (replyUsage: Usage, estimatedInput: number, estimatedOutput: number) => {
+      // Raw counts can distinguish missing from zero. For other adapters use
+      // their normalized nonzero counters before falling back to estimates.
+      const cache = (counts.cacheReadTokens ?? replyUsage.cacheRead) + (counts.cacheWriteTokens ?? replyUsage.cacheWrite);
+      const uncached = api === "anthropic-messages" || api === "pi-messages";
+      const input = counts.inputTokens !== undefined
+        ? uncached ? counts.inputTokens + cache : Math.max(counts.inputTokens, cache)
+        : replyUsage.input > 0 ? replyUsage.input + cache : Math.max(estimatedInput, cache);
+      const reasoning = counts.reasoningTokens ?? 0;
+      const output = counts.outputTokens !== undefined ? counts.outputTokens + reasoning
+        : replyUsage.output || Math.max(estimatedOutput, reasoning);
+      return input + output;
     },
     addTo: (total: PluginAgentUsage) => {
       for (const key of keys) {

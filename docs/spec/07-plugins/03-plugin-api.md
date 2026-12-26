@@ -1315,57 +1315,101 @@ uses.
 
 ### agent.run (requires `agent.run`)
 
-`pi.agent.run(input: PluginRunInput): Promise<PluginRunResult>` uses the user's
-configured model without disclosing credentials. `modelKey` is the opaque
-model binding key, and `messages` is the ordered initial context of `{ role:
-"user" | "assistant", content: string }` rows. An omitted `system` adds no
-Desktop system prompt. The run does not inherit an active session, memory,
-project instructions, skills, extension context, or prior run state.
+`pi.agent.run` uses the user's configured model without disclosing credentials.
+`PluginRunInput` is the start options type, with `action: "start"` optional.
+A foreground start (omitted or `false` `background`) resolves to
+`PluginRunResult`; `background: true` and all `PluginRunControl` actions return
+`PluginRunStatus`. A dynamic boolean produces the union in TypeScript.
+`modelKey` is required, including when continuing a stored session.
 
-- `tools` defaults to none. Explicitly named tools may be `Read`, `Glob`,
-  `Grep`, `Write`, and `Edit` confined to a run-specific scratch directory,
-  or the calling plugin's own low-risk tools registered with `agent.tool.register`.
-  Use `pluginToolName(pluginId, toolName)` for registered tools and
-  `pluginToolName(pluginId, pluginMcpToolKey(serverId, toolName))` for tools
-  discovered from a declared MCP server. Its tools additionally require
-  `agent.run.mcp` and the corresponding transport
-  grant (`mcp.server.local` or `mcp.server.remote`). User-configured MCP tools,
-  other plugins' tools, shell, desktop control, and interactive approvals are
-  unavailable. Plugin tool callbacks cannot start nested runs. Authorization,
-  scope, and run liveness are checked before dispatch. No run can stand in
-  for user approval.
-- `maxTurns` bounds model turns (integer 1–32, default 8), and `timeoutMs`
-  bounds the run duration (integer 1–300,000, default 120,000). Completion,
-  failure, timeout, revocation, and unload stop further dispatch and release
-  run-owned resources. Cleanup cannot reverse completed external effects.
-- `cacheKey` optionally partitions provider prompt caching by workflow. By
-  default the group is stable for the same plugin, host user configuration,
-  and model route. The host derives a bounded opaque identifier scoped to that
-  group; it is independent of the fresh `runId`, including across restarts.
-  Only compatible routes receive a cache identifier and explicit provider
-  caching opt-outs are honored. Identical system text and tool definitions
-  preserve the request prefix, including during tool continuations. Cached
-  prefixes never restore messages, responses, tool results, or provider
-  conversation state. Actual hits are provider-dependent.
-- `keepTemporaryChat` defaults to `false`; the run does not create a project,
-  session, or history in that case. Opt-in saving requires `session.import`.
-  At most one visible temporary chat is saved per run, with displayable
-  messages, sanitized tool summaries, and the final status; no hidden
-  reasoning, credentials, or scratch directory are retained. The returned
-  `sessionId` indicates a save; `saveError` reports a save failure separately
-  and does not rerun the task.
+- `messages` is ordered `{ role: "user" | "assistant", content: string }`
+  input. No active chat, Desktop prompt, project instructions, skills, memory,
+  or extension context is inherited. Use `system`, `context` (`defaultPrompt`,
+  `projectInstructions`, `skills`, `memory`), and image `attachments` for
+  explicit input. `thinkingLevel` accepts `off`, `minimal`, `low`, `medium`,
+  `high`, `xhigh`, and `max` subject to model support. Only `mode: "agent"`
+  is supported. `permissionMode: "readOnly"` restricts the run; `"acceptEdits"`
+  grants no write privileges. No Plan/Goal, arbitrary extension loading, or
+  automatic `onModelContext` hook is supported.
+- `tools` defaults to none. `Read`, `Glob`, `Grep`, `Write`, and `Edit` may
+  use run-owned scratch storage. Project access requires `agent.run.project`;
+  writes also require `agent.run.project.write`. `scope.readOnly` and relative
+  `scope.paths` constrain native file tools, not side effects of external tools.
+  `context.projectInstructions`, `context.skills`, and `context.memory` need
+  an authorized project and unrestricted path scope, including on session
+  continuation. `context.skills` accepts up to 16 explicitly named, enabled
+  project-local skills.
+- The caller's manifest-declared low-risk tools require `agent.run.tools`
+  and `agent.tool.register`. Name them with `pluginToolName(pluginId, toolName)`;
+  for its declared MCP tools use `pluginToolName(pluginId, pluginMcpToolKey(
+  serverId, toolName))`. MCP still requires `agent.run.mcp` and the matching
+  local or remote transport grant. Other plugins' tools, user-configured MCP,
+  shell, desktop control, and interactive approvals are unavailable. Background
+  plugin tool bodies may call only `pi.plugin.getSettings`; no nested runs or
+  controls. Tool context can carry `agentId`, `runId`, and `projectId`.
+- `session.persist: true` requires `agentId` and `agent.run.session`; continue
+  by passing the same `agentId` and that plugin-owned persistent `session.id`.
+  Agent IDs identify the plugin's bots, not separate security principals.
+  `session.projectId` binds the project, `session.title` names a new session,
+  and `session.visible: true` requires a registered local project and
+  `session.import`. Use the saved session ID only after a successful save.
+  A visible transcript edited outside the broker cannot be resumed by the
+  plugin. Existing file restrictions may be narrowed but not widened.
+  Alternatively,
+  `keepTemporaryChat: true` uses `session.import` to save one visible temporary
+  chat and cannot be combined with `session`. No history is saved by default.
+  `saveError` is separate from the outcome; retries can repeat external effects.
+- `onEvent` receives `PluginRunEvent` (`text`, `turn`, `tool`, `state`, or
+  `delegate`), with `runId` and optional `text`, `name`, `turn`, `state`, and
+  `target`. The event-only tool `Delegate` takes `{ target, text }` and
+  requires explicit selection, `agent.run.delegate`, `agentId`, `onEvent`,
+  and a target in `scope.targets`. For incoming collaboration, the owning
+  plugin receives the event and orchestrates follow-up outside the tool
+  callback. The host does not start another agent, invoke a recursive callback,
+  transfer permissions, or route to a user conversation.
 
-The call rejects before execution for invalid input (`INVALID_ARGUMENT`), a
-missing grant or ineligible tool (`PERMISSION_DENIED`), or an exhausted
-admission budget (`RATE_LIMITED`). A run that started reports its stop reason
-in the result.
+**Controls.** Pass `{ action: "stop" | "pause" | "resume" | "status", runId }`
+or `{ action: "send", runId, messages }` for a run owned by the caller.
+`send` queues user text only and does not mutate an active model request.
+Pause is cooperative at the next model/tool boundary. Status includes `runId`,
+optional `agentId` and `sessionId`, `state` (`queued`, `running`, `paused`,
+`stopping`, `finished`), and optional final `result`. The last 32 finished
+background results are retained in memory for up to 10 minutes. Active runs
+are not restarted when the app restarts.
 
-The result also includes `runId`, `text`, `stopReason` (`completed`,
-`max_turns`, `timeout`, `denied`, `failed`, or `cancelled`), model `turns`,
-`toolCalls`, and `usage`. Usage aggregates provider-reported `inputTokens`
-and `outputTokens` and includes `cacheReadTokens` or `cacheWriteTokens` when
-reported, including zero. `incomplete` indicates missing or partial usage;
-cache hits are never inferred from prompt similarity.
+**Limits.** Each plugin can run two tasks concurrently and start up to eight
+per rolling 60 seconds. Excess starts queue, up to 32. Active and queued
+requests share a 32 MiB base64 image limit per plugin. Exceeding either bound rejects
+with `RATE_LIMITED`.
+
+| Input | Limit |
+| --- | --- |
+| `messages` | 1–512 messages, 200,000 total content characters; only `user` messages for `send` |
+| `system` / `cacheKey` | At most 32,768 characters / 1–256 characters when present |
+| `tools` | Up to 32 unique names, each 1–128 ASCII letters, digits, dots, underscores, or hyphens |
+| IDs | 1–128 characters from the same ASCII set |
+| Image `attachments` | Up to 8 PNG, JPEG, WebP, or GIF images; 8 MiB total base64-encoded data |
+| `maxTurns` | Integer 1–32, default 8 |
+| `maxTokens` | Optional positive safe integer; cumulative token budget. Estimates fill missing usage for admission, not reported counters. An in-flight request can overshoot. |
+| `timeoutMs` | Integer 1–300,000, default 120,000; includes queueing and pauses |
+
+Invalid input rejects with `INVALID_ARGUMENT`; missing grants or ineligible
+tools are denied. Authorization, scope, and liveness are rechecked at dispatch.
+Timeout, stop, revocation, and unload stop further dispatch and release run-owned
+resources. Cleanup cannot undo external effects.
+
+**Caching and results.** `cacheKey` partitions provider prompt caching by
+workflow, not conversation identity. The default group is stable per plugin, agent, project,
+host user configuration, and model route. Supported routes may reuse request
+prefixes; they never restore past messages, responses, tool results, or
+provider conversation state. Opt-outs are honored and hits are not guaranteed.
+`PluginRunResult` includes `runId`, `text`, `stopReason` (`completed`,
+`max_turns`, `max_tokens`, `timeout`, `denied`, `failed`, or `cancelled`),
+model `turns`, `toolCalls`, and aggregate provider `usage`. Optional cache
+counters include explicit zero; `usage.incomplete` flags missing reports.
+A saved run can also report `sessionId` and `saveError`.
+
+See [E2E coverage](../06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
 
 ### clipboard / shell
 ```ts
@@ -1980,6 +2024,9 @@ export async function onModelContext(
   context: { signal: AbortSignal },
 ): Promise<{ text: string } | void> { /* ... */ }
 ```
+
+This hook is for managed chat turns; headless `pi.agent.run` does not invoke
+it, including when a run uses a persistent session.
 
 The managed session's first model request freezes the contributions for that
 durable turn. Up to eight eligible plugins are asked in parallel; each answer

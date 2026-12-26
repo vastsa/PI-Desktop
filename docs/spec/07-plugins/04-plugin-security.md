@@ -15,6 +15,10 @@ Main risks:
 5. Phishing via the UI
 6. Spending the user's model quota (`agent.complete` / `agent.run`), sending in-flight conversation data to another model (`agent.complete` + `session.read`), or invoking an MCP tool in the background (`agent.run.mcp` plus its transport grant)
 7. Triggering work in another durable session or spoofing its sender/provenance
+8. Persisting or revealing headless run history, exposing project data, or
+   changing project files without the corresponding `agent.run.*` grants.
+   Headless `Delegate` only reports requests for an allowlisted target to the
+   owning plugin. It grants no cross-session access or recursive execution.
 
 ## 2. Default-deny principle
 

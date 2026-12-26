@@ -20,6 +20,8 @@ function cacheGroup(input: {
   pluginId: string;
   profile: string;
   cacheKey?: string;
+  agentId?: string;
+  projectId?: string;
   provider: RuntimeProviderConfig;
   model: Model<Api>;
 }): string {
@@ -27,6 +29,8 @@ function cacheGroup(input: {
   return `pa1_${createHash("sha256").update(JSON.stringify([
     input.pluginId, input.profile, provider.id, provider.vendorKey ?? null,
     model.api, canonicalEndpointUrl(model.baseUrl), model.id, input.cacheKey ?? null,
+    ...(input.agentId !== undefined || input.projectId !== undefined
+      ? [input.agentId ?? null, input.projectId ?? null] : []),
   ])).digest("base64url")}`;
 }
 

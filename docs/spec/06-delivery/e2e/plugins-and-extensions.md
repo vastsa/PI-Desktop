@@ -2431,11 +2431,26 @@ window; opening a normal panel afterward must still work.
      restart, with no credentials, hidden reasoning, or scratch state. Force a
      save failure and verify `saveError` does not replace the run outcome or
      replay the model/tool work. Recheck one-shot and ordinary chat behavior.
+  6. Start background work, observe queued/running/finished status, send user
+     text, pause and resume across a model/tool boundary, then stop a second
+     run. Check plugin ownership, concurrency/start-rate/queue limits, timeout
+     while waiting, token limits, and result expiry.
+  7. Try project reads, writes, an owned tool, persistence, and visible chats
+     with required grants missing, then grant only the needed capability.
+     Verify explicit project scope and read-only restrictions still apply.
+     Continue a persistent session with its original plugin and `agentId`;
+     reject other ownership. Verify `Delegate` emits an event only for an
+     allowed target and does not launch another agent.
 - **Specs linked**: `07-plugins/03-plugin-api.md`,
   `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
 - **Acceptance**: G (plugin agent tools), F (persistence), Security
 - **Milestone**: M5
-- **Status**: Draft (isolated candidate scenario; no live provider required)
+- **Status**: Partially automated by `pnpm test:e2e:plugin-agent-run`
+  ([loopback fixture](../../../../scripts/e2e-plugin-agent-run.mjs)): process
+  bridge, cache grouping across restart, isolation, the legacy save path,
+  streamed output, event-based delegation, project documents and memory,
+  private continuation after restart, cross-agent denial, and visible project chats.
+  Remaining review/interaction steps are not implied by the fixture.
 
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable
 

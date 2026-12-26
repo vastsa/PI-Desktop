@@ -3216,6 +3216,9 @@ export class PluginRuntime {
         };
         const name = String(descriptor.name ?? "");
         if (!name) throw apiError("INVALID_ARGUMENT", "tool.name is required");
+        if (descriptor.risk !== undefined && !["low", "medium", "high"].includes(descriptor.risk)) {
+          throw apiError("INVALID_ARGUMENT", "Invalid plugin tool risk");
+        }
         const fullName = pluginToolName(pluginId, name);
         const planSafeActions = normalizePlanSafeActions(
           descriptor.planSafeActions,
@@ -3277,6 +3280,7 @@ export class PluginRuntime {
                       name,
                       args: toolArgs,
                       sessionId,
+                      ...(ctx?.background ? { runId: ctx.runId, agentId: ctx.agentId, projectId: ctx.projectId } : {}),
                       turnId: ctx?.turnId,
                       mode: ctx?.mode,
                       modelKey: ctx?.modelKey,
@@ -3603,8 +3607,11 @@ export class PluginRuntime {
         if (this.inFlightTool(pluginId)) throw apiError("PERMISSION_DENIED", "Nested runs are unavailable");
         if (!this.services.runAgent) throw apiError("UNSUPPORTED", "agent.run unavailable");
         return this.runs.start(loaded, pluginId, args[0], this.services.runAgent, {
-          active: () => !this.disposed && !loaded.disposing && this.loaded.get(pluginId) === loaded &&
-            this.services.pluginActiveInProject?.(pluginId, null) === true,
+          active: () => !this.disposed && !loaded.disposing && this.loaded.get(pluginId) === loaded,
+          scoped: path => this.services.pluginActiveInProject?.(pluginId, path) === true,
+          declaredLow: name => loaded.manifest.contributes?.agentTools?.some(t => t.name === name && t.risk === "low") === true,
+          emit: typeof args[1] === "string" && args[1].length <= 32
+            ? event => loaded.child?.postMessage({ t: "run-event", key: args[1], event }) : undefined,
           granted: permission => loaded.permissions.has(permission),
           lookup: name => this.tools.get(name),
           audit: entry => this.services.audit?.(entry),
