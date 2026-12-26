@@ -183,8 +183,8 @@ export function createHostSessionPort(getHost: () => HostRpc | null): SessionPor
       return result.contains;
     },
     async history(sessionId, { limit, beforeItemId }) {
-      const host = getHost();
-      if (!host) return { items: [], hasMore: false };
+      // A restarting host has no authoritative page, even for an empty cursor.
+      const host = requireHostRpc(getHost);
 
       let messageLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1_000, Math.floor(limit))) : 1;
       for (;;) {

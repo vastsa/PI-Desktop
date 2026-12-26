@@ -49,6 +49,7 @@ function isDuplicateMessageIdError(error: unknown): boolean {
 export class TurnPersistence {
   private readonly chains = new Map<string, Promise<boolean>>();
   private readonly pendingMessages = new Map<string, number>();
+  private readonly failedTurns = new Set<string>();
   private pendingCount = 0;
   private disposed = false;
 
@@ -78,6 +79,10 @@ export class TurnPersistence {
     const previous = this.chains.get(entry.sessionId) ?? Promise.resolve(true);
     const run = previous
       .then(() => this.write(entry, options))
+      .then(written => {
+        if (!written && entry.message && entry.turnId) this.failedTurns.add(entry.turnId);
+        return written;
+      })
       .finally(() => {
         this.pendingCount -= 1;
         if (messageKey) {
@@ -89,6 +94,11 @@ export class TurnPersistence {
       });
     this.chains.set(entry.sessionId, run);
     return run;
+  }
+
+  async finish(sessionId: string, turnId: string): Promise<boolean> {
+    await this.chains.get(sessionId);
+    return !this.failedTurns.delete(turnId);
   }
 
   /** Wait until every queued append has been attempted. */

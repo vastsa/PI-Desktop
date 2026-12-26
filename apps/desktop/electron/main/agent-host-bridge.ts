@@ -407,17 +407,8 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     retryPendingQueueAttachment: (sessionId: string) =>
       forIpc(() => agentHost.retryPendingQueueAttachment(sessionId)),
     startBackgroundContinuation(sessionId: string, continuation: TrustedBackgroundContinuation) {
-      return agentHost.startTurn(DESKTOP_PRINCIPAL, {
-        [TRUSTED_BACKGROUND_CONTINUATION]: continuation,
-        sessionId, admission: "reject_if_busy",
-        input: { text: "Background job result ready" },
-        context: {
-          requestId: `background-continuation-${continuation.id}`,
-          ...(continuation.kind === "subagent"
-            ? { idempotencyKey: `task-report-${subagentBatchKey(sessionId, continuation.ids)}` }
-            : {}),
-        },
-      });
+      return agentHost.startBackgroundContinuation(DESKTOP_PRINCIPAL, sessionId, continuation,
+        continuation.kind === "subagent" ? subagentBatchKey(sessionId, continuation.ids) : undefined);
     },
     startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string) {
       return forIpc(() => agentHost.startTurn(DESKTOP_PRINCIPAL, {

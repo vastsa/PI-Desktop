@@ -73,6 +73,11 @@ export class FileCredentialStore implements DeviceCredentialStore {
     return result;
   }
 
+  async canContinue(subject: string): Promise<boolean> {
+    const device = (await this.load()).devices.find(row => row.deviceId === subject);
+    return !!device && !device.revokedAt && device.roles.some(role => role === "owner" || role === "controller");
+  }
+
   async findDeviceByTokenHash(tokenHash: string): Promise<DeviceRecord | null> {
     const state = await this.load();
     return state.devices.find((device) => device.tokenHash === tokenHash) ?? null;

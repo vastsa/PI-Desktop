@@ -113,6 +113,10 @@ export class TurnEventPipeline {
   }
 
   /** Write the session's pending reply checkpoint now; the last text before a crash. */
+  finishPersistence(sessionId: string, turnId: string) {
+    return this.persistence.finish(sessionId, turnId);
+  }
+
   flushCheckpoint(sessionId: string): Promise<void> {
     return this.checkpointer.flush(sessionId);
   }

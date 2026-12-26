@@ -14,6 +14,8 @@ export type TurnRecord = RacpTurn & {
   /** The runtime's own turn id when it differs from the RACP id (queued turns). */
   runtimeTurnId?: string;
   principalSubject?: string;
+  /** Authenticated at admission only. Never inferred from a restored queue row. */
+  queuedPairedDevice?: boolean;
   /** Host-enforced ceiling of the admitting principal (spec §7.3). */
   permissionCeiling?: RacpPermissionMode;
   /** Caller allowed to deliver this promoted input into the active turn. */

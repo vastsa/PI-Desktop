@@ -170,6 +170,8 @@ describe("RACP-WS turns, events, and approvals", () => {
     expect(new Set(sequenced).size).toBe(sequenced.length);
     expect(events.map((event) => event.kind)).toEqual(["turn.started", "item.started", "item.delta", "item.completed", "turn.completed", "session.changed"]);
     expect(events.find((event) => event.kind === "item.delta")?.afterSequence).toBe(2);
+    await expect(client.request("request/get", { sessionId: "s1", requestId: "rt_1" }))
+      .rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
     const turn = await client.request<{ turn: RacpTurn }>("turn/get", { turnId: "rt_1" });
     expect(turn.turn.status).toBe("completed");
     expect(client.cursorFor("s1")).toEqual({ epoch: events[0]!.epoch, sequence: 5 });

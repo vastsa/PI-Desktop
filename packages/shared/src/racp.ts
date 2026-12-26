@@ -180,6 +180,17 @@ export const RacpRemoteErrorSchema = Type.Object({
 });
 export type RacpRemoteError = Static<typeof RacpRemoteErrorSchema>;
 
+/** Process-local logical request, keyed by the first public turn ID. */
+export const RacpRequestSnapshotSchema = Type.Object({
+  sessionId: Type.String({ minLength: 1 }),
+  requestId: Type.String({ minLength: 1 }),
+  status: Type.Union([RacpTurnStatusSchema, Type.Literal("waiting_background"), Type.Literal("settling")]),
+  activeTurnId: Type.Optional(Type.String()),
+  deliveredIntoTurnId: Type.Optional(Type.String()),
+  errorCode: Type.Optional(Type.String()),
+});
+export type RacpRequestSnapshot = Static<typeof RacpRequestSnapshotSchema>;
+
 export const RacpTurnSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
   sessionId: Type.String({ minLength: 1 }),
@@ -457,6 +468,7 @@ export const RacpClientCapabilitiesSchema = Type.Object({
 });
 
 export const RacpServerCapabilitiesSchema = Type.Object({
+  requestStatus: Type.Optional(Type.Boolean()),
   eventReplay: Type.Boolean(),
   snapshot: Type.Boolean(),
   approvals: Type.Boolean(),
@@ -587,6 +599,7 @@ export const RACP_OPERATIONS = {
   "events/unsubscribe": { role: "viewer", profile: "v1", mutation: false },
   "events/ack": { role: "viewer", profile: "v1", mutation: false },
   "turn/start": { role: "controller", profile: "v1", mutation: true },
+  "request/get": { role: "viewer", profile: "v1", mutation: false },
   "turn/get": { role: "viewer", profile: "v1", mutation: false },
   "turn/stop": { role: "controller", profile: "v1", mutation: true },
   "turn/interrupt": { role: "controller", profile: "v1", mutation: true },
@@ -680,6 +693,7 @@ export const RACP_HTTP_ROUTES: Partial<Record<RacpOperation, { method: "GET" | "
   "session/attach": { method: "POST", path: "/v1/sessions/{sessionId}:attach" },
   "session/history": { method: "GET", path: "/v1/sessions/{sessionId}/history" },
   "turn/start": { method: "POST", path: "/v1/sessions/{sessionId}/turns" },
+  "request/get": { method: "GET", path: "/v1/sessions/{sessionId}/requests/{requestId}" },
   "turn/get": { method: "GET", path: "/v1/turns/{turnId}" },
   "turn/stop": { method: "POST", path: "/v1/turns/{turnId}:stop" },
   "turn/interrupt": { method: "POST", path: "/v1/turns/{turnId}:interrupt" },
@@ -915,6 +929,7 @@ export const RACP_SCHEMAS = {
   WorkspacePluginFilesResult: WorkspacePluginFilesResultSchema,
   RequestContext: RacpRequestContextSchema,
   Session: RacpSessionSchema,
+  RequestSnapshot: RacpRequestSnapshotSchema,
   Turn: RacpTurnSchema,
   Cursor: RacpCursorSchema,
   EventEnvelope: RacpEventEnvelopeSchema,

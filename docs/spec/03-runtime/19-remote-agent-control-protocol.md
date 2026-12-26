@@ -557,6 +557,7 @@ to this same catalog.
 | `events/ack` | viewer | Acknowledge the highest applied durable sequence |
 | `turn/start` | controller | Admit a turn immediately or into the Host queue; return `turnId` |
 | `turn/get` | viewer | Return the current turn state |
+| `request/get` | viewer | Read logical completion when the server advertises `requestStatus` |
 | `turn/stop` | controller | Finish the current assistant/tool boundary, then end the turn; idempotent |
 | `turn/interrupt` | controller | Abort the turn now; cancels a queued turn; idempotent |
 | `turn/cancel` | controller | Remove a queued turn that has not started; idempotent |
@@ -836,6 +837,23 @@ changed by the ceiling. A desktop device paired through the SSH bootstrap
 holds `owner` and is exempt from the ceiling by default; the Host policy
 `applyCeilingToPairedDevices` re-applies it
 (`05-security/02-remote-control-security.md` §4.3).
+
+#### Logical request status (optional)
+
+A server with `capabilities.requestStatus: true` accepts `request/get` with
+`{sessionId, requestId}`. Use the first public `turn.id` from admission as
+`requestId`, including when queued. It is independent of the RPC context.
+A reconnecting observer may poll this read without submitting another prompt.
+Unsupported servers may return METHOD_NOT_FOUND or CAPABILITY_UNAVAILABLE.
+
+The result contains `request` with `sessionId`, `requestId`, `status` and
+optional `activeTurnId`, `deliveredIntoTurnId` and `errorCode`. The status
+uses the turn vocabulary plus `settling` (checking durable completion) and
+`waiting_background` (awaiting finite work). A steering delivery follows its
+target. Only completed, failed, interrupted and canceled are terminal.
+A physical `turn.completed` may precede more automatic turns. No extra event
+kind is emitted. A missing, expired or cross-session ID yields NOT_FOUND.
+The server does not reconstruct live request authority from cold history.
 
 ### 7.4 `turn/stop`, `turn/interrupt`, and `turn/cancel`
 
@@ -1128,6 +1146,7 @@ with the unscheduled browser milestone.
 | Session history | `GET /v1/sessions/{sessionId}/history` |
 | Start turn | `POST /v1/sessions/{sessionId}/turns` |
 | Get turn | `GET /v1/turns/{turnId}` |
+| Get request | `GET /v1/sessions/{sessionId}/requests/{requestId}` |
 | Stop / interrupt / cancel turn | `POST /v1/turns/{turnId}:stop` / `:interrupt` / `:cancel` |
 | Prioritize turn | `POST /v1/turns/{turnId}:prioritize` |
 | Session event stream | `GET /v1/sessions/{sessionId}/events` |
