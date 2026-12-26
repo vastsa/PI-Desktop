@@ -51,6 +51,14 @@ function text(result: { content: Array<{ type: string; text?: string }> }): stri
 type Result = { isError?: boolean; terminate?: boolean; content: Array<{ type: string; text?: string }> };
 
 describe(GOAL_CHECKPOINT_TOOL_NAME, () => {
+  it.each([{}, { resumeInMinutes: 5 }])("hands off without parking when automatic results are pending: %o", async params => {
+    const { tool, endTurn } = harness([Object.assign(new Error("pending"), { errorCode: "GOAL_BACKGROUND_PENDING" })]);
+    const result = await tool.execute("call-1", params);
+    expect(result).toMatchObject({ terminate: true, details: { errorCode: "GOAL_BACKGROUND_PENDING" } });
+    expect(text(result)).toContain("No completion or checkpoint was recorded");
+    expect(endTurn).toHaveBeenCalledOnce();
+  });
+
   it("hands the progress note and the resume window to goals.checkpoint and ends the turn", async () => {
     const { host, tool, endTurn } = harness();
     const result = (await tool.execute("call-1", {

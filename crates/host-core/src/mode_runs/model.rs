@@ -329,6 +329,7 @@ pub struct ResolveParams {
 #[serde(rename_all = "lowercase")]
 pub enum TurnOutcome {
     Completed,
+    Handoff,
     Error,
     Aborted,
 }

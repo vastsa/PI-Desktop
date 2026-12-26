@@ -25,6 +25,7 @@ import type {
   ModeUpdateRequest,
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
+import type { createRequestLifecycle } from "./request-lifecycle";
 import { goalPromptMode } from "./goal-start";
 import { hasSavedPtcMode } from "./legacy-ptc";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
@@ -60,7 +61,12 @@ export function modeContinuationOrigin(request: object): Exclude<ModeTurnOrigin,
 
 export type PreparedModeTurn = { modeTurn?: ModeTurnContext; definition: ModeDefinition };
 
-export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string };
+export type ModeTurnEnd = {
+  reason: "completed" | "aborted" | "error";
+  usage?: MessageUsage;
+  errorCode?: string;
+  background?: { session: boolean; request: boolean };
+};
 
 function totalTokens(usage: MessageUsage | undefined): number {
   if (!usage) return 0;
@@ -88,12 +94,13 @@ export function createModeRunCoordinator(deps: {
    * (finish as an ordinary turn of the mode the session returned to).
    */
   notifyTurn: (sessionId: string, turnId: string, input: ModeTurnNotice) => Promise<void>;
-  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
+  hasPendingBackgroundWork?: (sessionId: string, sources?: Set<string>) => Promise<boolean>;
+  getRequests?: () => ReturnType<typeof createRequestLifecycle> | undefined;
   logger: { app: (...args: any[]) => void };
   isQuitting: () => boolean;
 }) {
   /** Durable turn id → the run it holds a claim on. */
-  const turnRuns = new Map<string, { sessionId: string; runId: string; returnTo: string }>();
+  const turnRuns = new Map<string, { sessionId: string; runId: string; returnTo: string; goal: boolean }>();
   const pendingContinuations = new Set<string>();
 
   function host(): HostCaller {
@@ -119,7 +126,26 @@ export function createModeRunCoordinator(deps: {
     }, 0);
   }
 
+  async function pendingWork(sessionId: string, turnId?: string) {
+    const sources = new Set<string>();
+    const session = await deps.hasPendingBackgroundWork?.(sessionId, sources).catch((error: unknown) => {
+      deps.logger.app("session", "warn", "Goal background check failed", { sessionId, data: String(error) });
+      sources.clear();
+      return true;
+    }) ?? false;
+    return { session, request: session && (!turnId || (deps.getRequests?.()?.ownsPending(sessionId, turnId, sources) ?? true)) };
+  }
+
   return {
+    async guardGoalSettlement(params: Record<string, unknown>) {
+      const { sessionId, turnId, runId } = params;
+      if (typeof turnId !== "string") return;
+      const entry = turnRuns.get(turnId);
+      if (!entry?.goal || entry.sessionId !== sessionId || entry.runId !== runId) return;
+      if ((await pendingWork(entry.sessionId, turnId)).request) {
+        throw Object.assign(new Error("Waiting for automatic background results"), { errorCode: "GOAL_BACKGROUND_PENDING" });
+      }
+    },
     async definitionForPrompt(modeId: string): Promise<ModeDefinition | undefined> {
       const definition = await deps.catalog.definition(modeId);
       // Agent and Plan use the runtime's builtin instructions unless the user
@@ -133,7 +159,7 @@ export function createModeRunCoordinator(deps: {
     /** A Host-started turn may only open while the run waits for one. */
     async canContinue(sessionId: string): Promise<boolean> {
       const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
-      return Boolean(run && run.state === "running" && !run.activeTurnId);
+      return Boolean(run && run.state === "running" && !run.activeTurnId && !deps.getRequests?.()?.waiting(sessionId));
     },
 
     /** Resume a Goal already transitioned by the Host status RPC. */
@@ -152,21 +178,30 @@ export function createModeRunCoordinator(deps: {
       turnId: string;
       sessionMode: string;
       content: string;
-      origin: ModeTurnOrigin;
+      origin: ModeTurnOrigin | "background";
       startGoal?: boolean;
       activeGoalTask?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
-      const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
+      const background = input.origin === "background";
+      const requests = deps.getRequests?.();
+      const owner = background ? requests?.goalRunFor(input.sessionId, input.turnId) : undefined;
+      const origin = input.origin === "background" ? "host" : input.origin;
+      const sessionMode = goalPromptMode(input.sessionMode, !background && input.startGoal);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
       const goalTaskActive = input.activeGoalTask === true;
-      if (sessionMode !== "ptc" && isPlainMode(sessionMode) && input.origin === "user" && !newGoal && !goalTaskActive) return undefined;
+      const plainInput = (origin === "user" || (background && !owner)) && !newGoal && !goalTaskActive;
+      if (sessionMode !== "ptc" && isPlainMode(sessionMode) && plainInput) return undefined;
       const hostCaller = host();
       const { run, ptcSnapshot } = await hostCaller.call<ModeRunResult>("modes.get", {
         sessionId: input.sessionId, ...(sessionMode === "ptc" ? { includePtcSnapshot: true } : {}),
       });
       const legacyPtc = sessionMode === "ptc" && hasSavedPtcMode({ run, ptcSnapshot });
-      if (sessionMode === "ptc" && !legacyPtc && input.origin === "user" && !newGoal && !goalTaskActive) return undefined;
-      if (legacyPtc && !goalTaskActive && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
+      if (background && (owner || goalTaskActive || run?.modeId === "goal") &&
+          (!owner || run?.id !== owner || run.modeId !== "goal" || run.state !== "running")) {
+        throw Object.assign(new Error("Background result does not own a running Goal"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+      }
+      if (sessionMode === "ptc" && !legacyPtc && plainInput) return undefined;
+      if (legacyPtc && plainInput && ptcSnapshot && run?.modeId !== "ptc" && !ptcSnapshot.stages.length) {
         return { definition: { ...ptcSnapshot, legacyPtc: true } };
       }
       let selected: ModeDefinition | undefined;
@@ -213,7 +248,7 @@ export function createModeRunCoordinator(deps: {
           runId: run.id,
           expectedRevision: run.revision,
           turnId: input.turnId,
-          origin: input.origin,
+          origin,
         });
       }
       if (!claim.claimed || !claim.run) {
@@ -221,7 +256,9 @@ export function createModeRunCoordinator(deps: {
         return undefined;
       }
       const definition = claim.definition ?? selected;
-      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id, returnTo: definition?.returnTo ?? "plan" });
+      const goal = claim.run.modeId === "goal";
+      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id, returnTo: definition?.returnTo ?? "plan", goal });
+      if (goal && !background) requests?.bindGoal(input.sessionId, input.turnId, claim.run.id);
       if (!definition) {
         await this.abandonTurn(input.sessionId, input.turnId);
         throw Object.assign(new Error("Mode run snapshot is unavailable"), { errorCode: "MODE_NOT_FOUND" });
@@ -233,7 +270,7 @@ export function createModeRunCoordinator(deps: {
         modeTurn: {
           runId: claim.run.id,
           stageId: claim.run.stageId,
-          origin: input.origin,
+          origin,
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
@@ -316,31 +353,20 @@ export function createModeRunCoordinator(deps: {
     async settleTurn(sessionId: string, turnId: string, end: ModeTurnEnd): Promise<void> {
       const entry = turnRuns.get(turnId);
       if (!entry || entry.sessionId !== sessionId) {
-        const { run } = await this.get(sessionId);
-        if (run && run.state === "running" && !run.activeTurnId) {
-          const stillWaiting =
-            typeof deps.hasPendingBackgroundWork === "function" &&
-            (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
-          if (!stillWaiting) scheduleContinuation(sessionId, "host");
-        }
+        if (!end.background?.session && end.errorCode !== "MODE_CONTINUATION_SKIPPED") await this.resumeIfDeferred(sessionId);
         return;
       }
+      const pending = end.reason === "completed" ? end.background ?? await pendingWork(sessionId, turnId) : undefined;
       turnRuns.delete(turnId);
       const result = await host().call<ModeSettleResult>("modes.settleTurn", {
         sessionId,
         runId: entry.runId,
         turnId,
         tokens: totalTokens(end.usage),
-        outcome: end.reason,
+        outcome: entry.goal && pending?.request ? "handoff" : end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
       });
-      if (result.continue) {
-        const deferForBackground =
-          end.reason === "completed" &&
-          typeof deps.hasPendingBackgroundWork === "function" &&
-          (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
-        if (!deferForBackground) scheduleContinuation(sessionId, "host");
-      }
+      if (result.continue && !pending?.session) scheduleContinuation(sessionId, "host");
     },
 
     async get(sessionId: string): Promise<ModeRunResult> {
@@ -452,13 +478,17 @@ export function createModeRunCoordinator(deps: {
     },
 
     /** Resume a mode run whose continuation was deferred while waiting on background work. */
-    async resumeIfDeferred(sessionId: string): Promise<void> {
+    async resumeIfDeferred(sessionId: string, cancelledGoals?: ReadonlySet<string>): Promise<void> {
       const { run } = await this.get(sessionId).catch(() => ({ run: null }));
       if (!run || run.state !== "running" || run.activeTurnId) return;
-      const stillWaiting =
-        typeof deps.hasPendingBackgroundWork === "function" &&
-        (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
-      if (!stillWaiting) scheduleContinuation(sessionId, "host");
+      if (run.modeId === "goal" && cancelledGoals?.has(run.id)) {
+        await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "pause" }).catch(error => {
+          deps.logger.app("session", "warn", "Could not pause a cancelled Goal", { sessionId, data: String(error) });
+        });
+        return;
+      }
+      if (cancelledGoals === undefined && (await pendingWork(sessionId)).session) return;
+      scheduleContinuation(sessionId, "host");
     },
 
     /**

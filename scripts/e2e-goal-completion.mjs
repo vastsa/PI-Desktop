@@ -15,6 +15,7 @@ import { TurnEventPipeline } from "../packages/host-runtime/dist/turn-events.js"
 
 register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
 const { createModeRunCoordinator } = await import("../apps/desktop/electron/main/runtime/mode-runs.ts");
+const { sessionHasPendingBackgroundWork } = await import("../apps/desktop/electron/main/runtime/subagent-continuations.ts");
 const { createModeCatalogService } = await import("../apps/desktop/electron/main/runtime/mode-catalog.ts");
 const { createSessionCoordination } = await import("../apps/desktop/electron/main/runtime/session-coordination.ts");
 const { createPlanRuntime } = await import("../apps/desktop/electron/main/runtime/plans.ts");
@@ -30,6 +31,9 @@ const entry = resolve(process.env.PI_DESKTOP_SIDECAR_ENTRY ?? fileURLToPath(new 
 const binary = resolveHostBinary();
 
 async function scenario(kind) {
+  const checkpoint = kind === "pending-checkpoint";
+  const pending = checkpoint || kind === "pending-completion";
+  const toolName = checkpoint ? "GoalCheckpoint" : "CompleteStage";
   const dir = join(root, kind);
   const dataDir = join(dir, "data");
   const workspace = join(dir, "workspace");
@@ -51,10 +55,10 @@ async function scenario(kind) {
       for await (const part of request) raw += part;
       const body = JSON.parse(raw);
       assert.equal(request.url, "/v1/chat/completions");
-      assert.ok(body.tools.some((tool) => tool.function?.name === "CompleteStage"));
+      assert.ok(body.tools.some((tool) => tool.function?.name === toolName));
       requests += 1;
       const delta = requests === 1
-        ? { role: "assistant", tool_calls: [{ index: 0, id: "completion-call", type: "function", function: { name: "CompleteStage", arguments: JSON.stringify(completedArgs) } }] }
+        ? { role: "assistant", tool_calls: [{ index: 0, id: "completion-call", type: "function", function: { name: toolName, arguments: JSON.stringify(completedArgs) } }] }
         : { role: "assistant", content: "Unexpected extra model request" };
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.end(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta, finish_reason: requests === 1 ? "tool_calls" : "stop" }], usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 } })}\n\ndata: [DONE]\n\n`);
@@ -104,6 +108,7 @@ async function scenario(kind) {
     }
     const port = { async call(method, params) {
       const answer = await host.call(method, params);
+      if (pending && method === "backgroundContinuations.list") answer.pending.push({ sessionId, sourceTurnId: turnId });
       if (method === "modes.settleTurn") settlements.push(answer);
       return answer;
     } };
@@ -111,11 +116,14 @@ async function scenario(kind) {
     const coordination = createSessionCoordination({ activeTurns, getMainWindow: () => null, getViewingSessionId: () => null });
     const bridge = createAgentHostBridge({ channels: IPC.invoke, getHost: () => port, isSessionBusy: coordination.isSessionBusy,
       invoke: async () => { throw new Error("No extra turn is authorized by this fixture"); }, log() {} });
+    const hasPendingBackgroundWork = (id, sources) => sessionHasPendingBackgroundWork(id, () => sidecar, () => port, [], sources);
     const runs = createModeRunCoordinator({ getHost: () => port, catalog: createModeCatalogService({ dir: join(dataDir, "modes") }),
+      hasPendingBackgroundWork, getRequests: () => bridge.requests,
       logger: { app() {} }, isQuitting: () => false, startContinuation: async () => { continuations += 1; },
       abortTurn: async () => {}, notifyTurn: async () => {},
     });
     const plans = createPlanRuntime({
+      hasPendingBackgroundWork,
       runtimeState: { host: port, agentHostBridge: bridge }, planState: { approvedExecutionDrain: null }, logger: { app() {} },
       sendToRenderer() {}, coordination, scheduledRunsBySession: new Map(), activeToolCalls: new Map(), planSubmissionTurnIds: new Set(),
       approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(), approvedExecutionTurns: new Map(),
@@ -125,6 +133,7 @@ async function scenario(kind) {
       onTurnEnded: (...args) => runs.settleTurn(...args),
     });
     const turnId = await beginTurn(host, sessionId);
+    bridge.requests.bind(sessionId, turnId);
     activeTurns.set(sessionId, turnId);
     coordination.recordTurnStart(sessionId, turnId);
     const prepared = await runs.prepareTurn({ sessionId, turnId, sessionMode: definition.id, origin: resumedSnapshot ? "host" : "user", content: "Verify the completion fixture" });
@@ -134,7 +143,8 @@ async function scenario(kind) {
     const report = kind === "blocked"
       ? { status: "blocked", outcomes: [{ criterion: "Approval", outcome: "unverified", evidence: "Only the user can approve the missing prerequisite" }], remainingWork: ["Verify after user approval"], blockerReason: "A required user decision is missing" }
       : { status: "completed", outcomes: [{ criterion: "Completion fixture", outcome: "met", evidence: "The scripted fixture reached the authorized completion step" }], remainingWork: [] };
-    completedArgs = { summary: `Fixture ${kind}`, ...(kind === "blocked" ? {} : { artifacts: { goal: markdown } }), ...(kind === "legacy" ? {} : { report }) };
+    completedArgs = checkpoint ? { note: "Waiting for build", resumeInMinutes: 5 }
+      : { summary: `Fixture ${kind}`, ...(kind === "blocked" ? {} : { artifacts: { goal: markdown } }), ...(kind === "legacy" ? {} : { report }) };
     const finished = Promise.withResolvers();
     const ended = Promise.withResolvers();
     let finalization;
@@ -154,6 +164,7 @@ async function scenario(kind) {
       }, log() {},
     });
     sidecar = new AgentSidecar({ launch: { command: process.execPath, args: [entry], cwd: workspace, env: { ...process.env, ...env } }, onStderr() {} });
+    sidecar.guardModeSettlement = runs.guardGoalSettlement;
     sidecar.setHost({
       async call(method, params) {
         if (kind === "fault" && method === "modes.completeStage") throw Object.assign(new Error("fixture unavailable completion RPC"), { code: -32601 });
@@ -193,7 +204,16 @@ async function scenario(kind) {
     assert.equal(settled.run.activeTurnId, undefined);
     assert.equal(await runs.canContinue(sessionId), false);
     assert.equal(continuations, 0, "Main must not schedule another autonomous round");
-    if (kind === "blocked") {
+    if (pending) {
+      assert.equal(settled.run.state, "running");
+      assert.equal(settled.run.roundsCompleted, 0);
+      assert.equal(bridge.requests.waiting(sessionId), true);
+      const { goal } = await host.call("goals.get", { sessionId });
+      assert.equal(goal.status, "active");
+      assert.equal(goal.nextDueAt, null);
+      assert.deepEqual(stageOutcomes, []);
+      assert.deepEqual(errors, []);
+    } else if (kind === "blocked") {
       assert.equal(settled.run.state, "waiting");
       assert.equal(settled.run.waitReason, "blocked");
       assert.deepEqual(settled.run.completionReport, report);
@@ -216,12 +236,16 @@ async function scenario(kind) {
     assert.equal(again.continue, false);
     assert.equal(again.run.tokensUsed, settled.run.tokensUsed);
     assert.equal(again.run.roundsCompleted, settled.run.roundsCompleted);
+    bridge.requests.dispose();
     await sidecar.dispose(); sidecar = undefined;
     await pipeline.dispose(); pipeline = undefined;
     await host.dispose();
     host = await startHost();
     const restored = (await host.call("modes.get", { sessionId })).run;
-    if (kind === "blocked" || kind === "fault") {
+    if (pending) {
+      assert.equal(restored.state, "paused");
+      assert.equal(restored.roundsCompleted, 0);
+    } else if (kind === "blocked" || kind === "fault") {
       assert.equal(restored.state, "waiting");
       assert.equal(restored.waitReason, kind === "blocked" ? "blocked" : "error");
       assert.equal(restored.activeTurnId, undefined);
@@ -238,5 +262,5 @@ async function scenario(kind) {
 }
 
 try {
-  for (const kind of ["finished", "legacy", "blocked", "fault", "gate", "snapshot"]) await scenario(kind);
+  for (const kind of ["pending-completion", "pending-checkpoint", "finished", "legacy", "blocked", "fault", "gate", "snapshot"]) await scenario(kind);
 } finally { await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); }

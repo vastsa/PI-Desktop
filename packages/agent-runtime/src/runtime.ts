@@ -2530,7 +2530,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (this.recoveryPending && this.pendingSteering.size) return { action: "end" };
         if (!this.gracefulStopRequested) {
           if (this.pendingSteering.size && this.acceptingSteering) return { action: "continue" };
-          if (this.mode === "agent" && !this.pendingSteering.size && !this.runCancelled &&
+          if (this.modeState.supportsBackgroundHandoff() && !this.pendingSteering.size && !this.runCancelled &&
             this.backgroundHandoff.shouldEnd(toolResults)) return { action: "end" };
           return;
         }
@@ -2998,7 +2998,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (!this.fileLineReadCalls.has(context.toolCall.id)) await this.registerBatchCall(context);
       // A later tool in the same model response may depend on Bash finishing.
       // Yield only when the next action can see and respond to the running job.
-      if (source === "model" && context.toolCall.name === "Bash" && this.mode === "agent"
+      if (source === "model" && context.toolCall.name === "Bash" && this.modeState.supportsBackgroundHandoff() && !this.modeState.usesPtc()
           && !this.remoteWorkspace && !this.delegateToolCalls.has(context.toolCall.id)
           && toolCalls.at(-1)?.id === context.toolCall.id) {
         this.bashYieldCalls.add(context.toolCall.id);
@@ -6166,7 +6166,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const resumable = this.delegationChains.resumableList({
           runningDelegationIds,
         });
-        const reportPending = this.mode === "agent" && (delegations.some(record =>
+        const reportPending = this.modeState.supportsBackgroundHandoff() && (delegations.some(record =>
           record.status === "running" && !record.suppressDelivery && !record.reportDelivered) ||
           this.subagentScheduler.outstandingDeliveryCount(this.sessionId) > 0);
         const text = [

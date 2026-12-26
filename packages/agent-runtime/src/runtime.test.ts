@@ -976,6 +976,13 @@ describe("steering quiet window", () => {
   });
 });
 
+function goalHandoffPrompt(text: string) {
+  return { text, modeTurn: {
+    runId: "goal-run", stageId: "work", origin: "user" as const, enteredStage: true,
+    input: text, artifactPaths: { goal: ".pi/goals/run.md" },
+  } };
+}
+
 describe("background handoff", () => {
   const inspect = (call: string, id = "build") => toolCall(call, "BashOutput", { id });
   const launch = toolCall("launch", "Bash", { command: "pnpm test" });
@@ -1004,6 +1011,16 @@ describe("background handoff", () => {
     Object.assign(runtime, { models: { streamSimple: scriptedStream(batches, requests) } });
     return { runtime, requests, host };
   }
+
+  it("hands off finite Bash and stops repeated polling in an Agent-backed Goal", async () => {
+    const { runtime, requests, host } = fixture([[launch], [inspect("first")], [inspect("again")]]);
+    runtime.setMode("goal", builtinModeDefinition("goal"));
+    try {
+      await runtime.prompt(goalHandoffPrompt("Check the build"), "prompt", "turn");
+      expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({ toolName: "Bash", yieldAfterInitialWait: true }));
+      expect(requests).toHaveLength(3);
+    } finally { await runtime.dispose(); }
+  });
 
   it("ends repeated snapshot-only batches after list to detail, without cancelling or consuming the job", async () => {
     const { runtime, requests, host } = fixture([
@@ -12947,8 +12964,13 @@ describe("DesktopAgentRuntime subagents", () => {
     await secondRuntime.dispose();
   });
 
-  it("yields on repeated TaskList calls without stopping the delegate", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
+  it.each(["agent", "goal"])("yields on repeated TaskList calls without stopping the delegate in %s", async mode => {
+    const text = "Find it asynchronously";
+    const host = { call: vi.fn(async (method: string) => {
+      if (method === "session.get") return { session: { messages: [{ id: "prompt", role: "user", content: text }] } };
+    }) };
+    const runtime = createRuntime({ subagents: [explorer], host });
+    if (mode === "goal") runtime.setMode("goal", builtinModeDefinition("goal"));
     subagentRuns.deferred = true;
     const requests: AgentMessage[][] = [];
     Object.assign(runtime, { models: { streamSimple: scriptedStream([
@@ -12956,10 +12978,10 @@ describe("DesktopAgentRuntime subagents", () => {
       [toolCall("initial", "TaskList", {})], [toolCall("again", "TaskList", {})],
     ], requests) } });
     try {
-      await runtime.prompt("Find it asynchronously");
-      expect(requests).toHaveLength(3);
+      await runtime.prompt(mode === "goal" ? goalHandoffPrompt(text) : text, "prompt", "turn");
       expect(toolResults(requests[1]).at(-1)?.text).toMatch(/end this turn/i);
       expect(toolResults(requests[2]).at(-1)?.text).toMatch(/do not poll/i);
+      expect(requests).toHaveLength(3);
       expect(runtime.getStatus().activeSubagentCount).toBe(1);
     } finally {
       subagentRuns.deferred = false;

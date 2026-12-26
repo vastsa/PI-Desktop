@@ -21,6 +21,12 @@ across the handoff, without representing idle workers as an occupied model.
 An explicit promotion remains a separate decision. The renderer uses source
 metadata only to project history, never to authorize a continuation.
 
+Use that same boundary for Goal rounds. Main binds the root to its claimed
+Goal run and reports an intermediate `handoff` to Host settlement, rather
+than charging a round and refunding it after delivery. An intermediate charge
+could exhaust the last round and prevent the very continuation needed to
+finish it. Token accounting and hard token limits remain per physical turn.
+
 ## Alternatives
 
 A session-wide spinner alone cannot identify a waiting request after a second

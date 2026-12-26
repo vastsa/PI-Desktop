@@ -570,7 +570,7 @@ export function registerAgentIpc({
         turnId: durableTurnId,
         sessionMode: typeof session.mode === "string" ? session.mode : "agent",
         content: sessionMessage?.content ?? req.content,
-        origin: modeOrigin ?? "user",
+        origin: background ? "background" : modeOrigin ?? "user",
         startGoal: req.startGoal,
         activeGoalTask: session.task?.kind === "goal" && session.task.phase === "running",
       });
@@ -924,7 +924,7 @@ export function registerAgentIpc({
       });
       throw e;
     }
-    if (result.accepted && !modeOrigin && preparedMode?.definition.id === "goal") {
+    if (result.accepted && !modeOrigin && !background && preparedMode?.definition.id === "goal") {
       await modeRuns.resetGoalInput(req.sessionId).catch((error: unknown) => {
         logger.app("session", "warn", "accepted Goal input mode reset failed", { sessionId: req.sessionId, data: String(error) });
       });

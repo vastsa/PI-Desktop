@@ -138,6 +138,7 @@ export type StartupDependencies = {
   getSidecar?: () => unknown;
   invokeSessionCollaboration?: (input: McpControlInvokeInput) => Promise<unknown>;
   onSessionQueueChange?: () => void;
+  onRequestIdle?: (sessionId: string, cancelledGoals: ReadonlySet<string>) => void;
 };
 
 /**
@@ -298,9 +299,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       getHost,
       isSessionBusy,
       isQuitting: deps.isQuitting,
-      onRequestIdle: (sessionId, turnId) => sendToRenderer(IPC.event.agentMessage, {
-        sessionId, turnId, ts: Date.now(), event: { type: "request_idle" },
-      }),
+      onRequestIdle: (sessionId, turnId, cancelledGoals) => {
+        sendToRenderer(IPC.event.agentMessage, { sessionId, turnId, ts: Date.now(), event: { type: "request_idle" } });
+        deps.onRequestIdle?.(sessionId, cancelledGoals);
+      },
       hasPendingTranscriptMessage: deps.hasPendingTranscriptMessage,
       onQueueChange: (event) => {
         sendToRenderer(IPC.event.agentQueueChanged, event);

@@ -728,7 +728,6 @@ const sessionCollaboration = createSessionCollaborationService({
 const onBackgroundWorkDrained = (sessionId: string) => {
   void mainState.agentHostBridge?.requests.reconcile(sessionId);
   void planRuntime.reconcileScheduledRun(sessionId);
-  void modeServices.runs.resumeIfDeferred(sessionId);
 };
 const continuationServices = createAsyncContinuationServices({
   getHost, getSidecar, acquireSessionOperation,
@@ -852,9 +851,9 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 
 let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
+  guardModeSettlement: modeServices.runs.guardGoalSettlement,
   observeBackgroundResult: backgroundContinuations.observe,
-  subagentContinuations,
-  runtimeState,
+  subagentContinuations, runtimeState,
   steeringReplies,
   logger,
   sendToRenderer,
@@ -1227,6 +1226,7 @@ registerApplicationStartup({
   bootBackends,
   planUiProbe,
   resumeDueGoals: goalResumptions.tick,
+  onRequestIdle: (sessionId, cancelledGoals) => void modeServices.runs.resumeIfDeferred(sessionId, cancelledGoals),
   applyApplicationMenuSettings,
   applyDeveloperMode,
   applyMacosWindowTranslucency,

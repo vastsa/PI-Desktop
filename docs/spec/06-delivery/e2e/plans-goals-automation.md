@@ -806,13 +806,17 @@ compaction injection.
 - Run `scripts/e2e-goal-run-repairs.mjs` with `PI_DESKTOP_HOST_BIN` pointing at
   the candidate Host and `PI_SCRATCH_DIR` plus `PI_DESKTOP_AGENTS_DIR` pointing
   at isolated test state. Production Main prompt IPC, coordinator, finalization
-  and persistent queue run against real host-core; only the model sidecar
-  boundary is controlled. No provider request is made.
+  and persistent queue run against real host-core; the model sidecar, pending
+  work and Bash result are controlled. No provider request is made.
 - Send a Goal and observe Agent input while its Goal claim remains running.
   Complete its first turn; automatic continuation retains the original run,
   snapshot and Auto permission. Send a second explicit Goal during that turn:
   acceptance is durable before the old Goal stops, old usage/rounds settle
   before queue release, and a distinct new run starts with the second input.
+  Limit that run to one round and end its source turn with pending work.
+  Deliver TaskReport, then a nested BashOutput. Check the same root and run,
+  Host-origin claims, no claim held between turns, round counts `0, 0, 1`,
+  token totals `5, 10, 15`, and exhaustion only after the final reply.
   Stop it, and verify no further continuation. Restored transcript assistant
   rows retain distinct turn ids and contain only the two actual user inputs.
   Each Goal claim atomically freezes durable acceptance criteria and its dedicated acceptance revision;
@@ -937,6 +941,7 @@ not a claim of installed-client or live-provider acceptance.
 - **Steps**: Submit a completed report with the Goal artifact, a legacy
   summary/artifact call, a blocked report with unfinished evidence, and a
   completion-channel failure. Also complete a stage with a real Bash exit gate.
+  With a pending automatic result, try both completion and a timed checkpoint.
   Repeat settlement and restart the isolated Host for each scenario.
 - **Expected**: Success reaches `finished`; blocked remains non-success
   `waiting/blocked` with durable outcomes/reason; infrastructure failure emits
@@ -945,6 +950,8 @@ not a claim of installed-client or live-provider acceptance.
   and schedules no next autonomous round. Gate results traverse the production
   proxy and use Host-recorded execution, not a model verdict. Restart preserves
   terminal/waiting state; duplicate settlement cannot recharge accounting.
+  With pending work, neither tool commits a transition or timer. The Goal
+  stays running with zero rounds charged and recovers paused on restart.
 - **Companion negatives**: Runtime/Host tests cover invalid/oversized reports,
   original exit gates, stale/cross-session claims, paused/stopped runs, input
   edits, and a report-less completion after a stored blocked report. The stdio

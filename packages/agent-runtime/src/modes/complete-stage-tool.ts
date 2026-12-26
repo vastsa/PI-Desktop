@@ -18,6 +18,7 @@ import {
   type ModeTurnContext,
 } from "@pi-desktop/shared";
 import type { RuntimeHost } from "../host-client.js";
+import { GOAL_HANDOFF } from "../background-handoff.js";
 import { completionReportSchema, parseCompletionReport } from "./completion-report.js";
 
 export const COMPLETE_STAGE_TOOL_NAME = "CompleteStage";
@@ -231,6 +232,10 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
       };
       const hostFailure = (error: unknown, gateText?: string): ToolResult => {
         const errorCode = hostErrorCode(error) ?? "MODE_COMPLETE_STAGE_FAILED";
+        if (errorCode === "GOAL_BACKGROUND_PENDING") {
+          if (ownsContext()) deps.endTurn();
+          return textResult(GOAL_HANDOFF, { errorCode, gates }, { terminate: true });
+        }
         const terminal = TERMINAL_HOST_ERRORS.has(errorCode);
         const fatal = !terminal && !CORRECTABLE_HOST_ERRORS.has(errorCode);
         const message = `${COMPLETE_STAGE_TOOL_NAME} failed (${errorCode}): ${errorMessage(error)}`;

@@ -74,6 +74,27 @@ test("a duplicate terminal during persistence cannot consume the next request's 
   assert.equal(requests.settle("session", "second", false)?.turnId, "second");
 });
 
+test("only the originating Goal owns a chain across promotion, cancellation and teardown", async context => {
+  const { requests, released } = fixture(context);
+  requests.bind("session", "source");
+  requests.bindGoal("session", "source", "original");
+  requests.bind("session", "report", { kind: "subagent", deliveries: [{ originTurnId: "source" }] });
+  requests.bind("session", "promoted");
+  requests.bindGoal("session", "promoted", "replacement");
+  requests.bind("session", "output", bash("report"));
+  assert.equal(requests.goalRunFor("session", "output"), "original");
+  assert.equal(requests.ownsPending("session", "output", new Set(["source"])), true);
+  assert.equal(requests.ownsPending("session", "promoted", new Set(["report"])), false);
+  assert.equal(requests.ownsPending("session", "promoted", new Set()), true);
+  requests.settle("session", "output", true, async () => false);
+  requests.cancel("session");
+  assert.equal(requests.goalRunFor("session", "output"), undefined);
+  await requests.reconcile("session");
+  assert.deepEqual(released, [["session", "output", new Set(["original", "replacement"])]]);
+  requests.bind("session", "late", bash("report"));
+  assert.equal(requests.goalRunFor("session", "late"), undefined);
+});
+
 test("a promoted question cannot own the original chain or revive late successes", context => {
   const { requests } = fixture(context);
   requests.bind("session", "first");
@@ -118,6 +139,16 @@ test("a promoted question leaves only the correct waiting execution groups activ
   assert.deepEqual(requests.activity().session, result.requestTurnIds);
   requests.forget("session");
   assert.deepEqual(requests.activity(), {});
+});
+
+test("a partial pending-work read cannot attribute all work to an unrelated root", async () => {
+  const { sessionHasPendingBackgroundWork } = await import("../electron/main/runtime/subagent-continuations.ts");
+  const sources = new Set();
+  const pending = await sessionHasPendingBackgroundWork("session", () => ({ call: async () => ({
+    hasActiveOrPending: true, pendingTurnIds: ["other"],
+  }) }), () => ({ call: async () => { throw new Error("Host unavailable"); } }), [], sources);
+  assert.equal(pending, true);
+  assert.equal(sources.size, 0);
 });
 
 test("Stop All blocks late Bash and subagent admissions even after the next question starts", context => {
@@ -167,5 +198,5 @@ test("a failed read holds only its session and concurrent drain signals release 
   assert.equal(requests.waiting("other"), false);
   unavailable = false;
   await Promise.all([requests.reconcile("session"), requests.reconcile("session")]);
-  assert.deepEqual(released, [["session", "first"]]);
+  assert.deepEqual(released, [["session", "first", new Set()]]);
 });

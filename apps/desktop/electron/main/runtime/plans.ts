@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
+import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
 import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown } from "@pi-desktop/host-runtime";
 import type { RuntimeState } from "./context";
+import type { ModeTurnEnd } from "./mode-runs";
 import type {
   SessionCoordination,
   TurnEndedPayload,
@@ -76,7 +77,7 @@ export type PlanRuntimeDependencies = {
    * Every finalized turn, whether or not its durable end persisted. Mode runs
    * release their claim here so a failed persistence cannot strand a run.
    */
-  onTurnEnded?: (sessionId: string, turnId: string, end: { reason: TurnEndReason; usage?: MessageUsage; errorCode?: string }) => Promise<void>;
+  onTurnEnded?: (sessionId: string, turnId: string, end: ModeTurnEnd) => Promise<void>;
   /** Single-owner hooks keeping Expert turn tracking aligned with every turn start/finalization. */
   onTurnStarted?: (sessionId: string, turnId: string) => void;
   onTurnFinalized?: (sessionId: string, turnId: string) => void;
@@ -230,13 +231,18 @@ function finishTurn(
 
   const runFinalization = async (): Promise<void> => {
     let terminal: AgentEventEnvelope | undefined;
+    let background: ModeTurnEnd["background"];
     try {
       const bridge = runtimeState.agentHostBridge;
       const sources = new Set<string>();
       const pending = hasPendingBackgroundWork ? await hasPendingBackgroundWork(id, sources).catch((error: unknown) => {
         logger.app("session", "warn", "Request work check failed", { sessionId: id, data: String(error) });
+        sources.clear();
         return true;
       }) : false;
+      if (hasPendingBackgroundWork) {
+        background = { session: pending, request: pending && (bridge?.requests?.ownsPending(id, turnId, sources) ?? true) };
+      }
       const current = ownsLiveTurn() && bridge === runtimeState.agentHostBridge;
       const announce = bridge?.requests?.canAnnounce(id, turnId) ?? true;
       if (current) {
@@ -371,6 +377,7 @@ function finishTurn(
       try {
         await onTurnEnded(id, turnId, {
           reason,
+          ...(background ? { background } : {}),
           ...(turnUsage ? { usage: turnUsage } : {}),
           ...(errorCode ? { errorCode } : {}),
         });
