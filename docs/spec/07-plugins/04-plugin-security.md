@@ -13,8 +13,12 @@ Main risks:
 3. Stealing API keys / session content
 4. Hijacking agent tools
 5. Phishing via the UI
-6. Spending the user's model quota, or sending the conversation to another model (`agent.complete` / `session.read`)
+6. Spending the user's model quota (`agent.complete` / `agent.run`), sending in-flight conversation data to another model (`agent.complete` + `session.read`), or invoking an MCP tool in the background (`agent.run.mcp` plus its transport grant)
 7. Triggering work in another durable session or spoofing its sender/provenance
+8. Persisting or revealing headless run history, exposing project data, or
+   changing project files without the corresponding `agent.run.*` grants.
+   Headless `Delegate` only reports requests for an allowlisted target to the
+   owning plugin. It grants no cross-session access or recursive execution.
 
 ## 2. Default-deny principle
 
@@ -36,9 +40,9 @@ Main risks:
 ### Must
 1. Plugin UI is isolated from the host UI DOM
 2. Plugins cannot directly require host modules
-3. The secret store is not open to general plugin APIs. Host-owned completions
-   (`agent.complete`) resolve credentials in Electron main and never pass keys,
-   refresh tokens, or `ModelAuth` to the plugin process. The high-risk
+3. The secret store is not open to general plugin APIs. Host-owned model calls
+   (`agent.complete`, `agent.run`) resolve credentials in Electron main and never
+   pass keys, refresh tokens, or `ModelAuth` to the plugin process. The high-risk
    `provider.oauth` callback is the narrow exception: it can read only the
    encrypted OAuth credential for its own declared provider contribution
 4. The plugin-private data directory is separate from the host core library
@@ -50,6 +54,11 @@ Main risks:
    cannot provide those identities. Host-core owns the target Session ID,
    delivery ledger, permission ceiling, turn binding, callback, cancellation,
    and transcript provenance.
+7. Headless runs never inherit the active session or project. Their file tools
+   are confined to a per-run scratch directory, and outside tools require
+   explicit selection and authorization. A cache group is not a session,
+   authority token, or provider conversation pointer. See the
+   [headless run API](03-plugin-api.md#agent-run-requires-agent-run).
 
 ### Host-rendered scenic Settings destinations
 
