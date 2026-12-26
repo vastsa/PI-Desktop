@@ -34,6 +34,7 @@ import {
   ipcInvoke,
   SEC_OPS_TOOLS,
   readJsonIfExistsOrSessionKv,
+  readMessagesWithReply,
   seedRichWorkspaces,
   sleep,
   startConfigurableStub,
@@ -765,8 +766,10 @@ async function main() {
     const sawFeedbackWithNote = confirmReqs.some((r) =>
       r.feedbackMessages.some((msg) => msg.includes("<expert-check-feedback") && msg.includes(userNote)),
     );
-    const sessionAfterConfirm = await getSession(app.renderer, rustSessionId, 200);
-    const msgsAfterConfirm = sessionAfterConfirm?.messages ?? [];
+    const msgsAfterConfirm = await readMessagesWithReply(
+      async () => (await getSession(app.renderer, rustSessionId, 200))?.messages,
+      "V2-VERIFIED",
+    );
     const userMsgsAfterConfirm = msgsAfterConfirm.filter((m) => m.role === "user");
     const lastAssistantConfirm = [...msgsAfterConfirm].reverse().find((m) => m.role === "assistant");
     const hasFakeFeedbackUserMsg = userMsgsAfterConfirm.some(
@@ -852,8 +855,11 @@ async function main() {
       throw new Error(`SCENARIO:AFTER_ABORT prompt failed: ${JSON.stringify(followUpPromptRes)}`);
     }
     await waitForTurnIdle(app.renderer, secSessionId, 30_000);
-    const sessionAfterAbortFollowUp = await getSession(app.renderer, secSessionId, 50);
-    const lastAssistantAfterAbort = [...(sessionAfterAbortFollowUp?.messages ?? [])]
+    const msgsAfterAbortFollowUp = await readMessagesWithReply(
+      async () => (await getSession(app.renderer, secSessionId, 50))?.messages,
+      "Post-abort recovery",
+    );
+    const lastAssistantAfterAbort = [...msgsAfterAbortFollowUp]
       .reverse()
       .find((m) => m.role === "assistant");
     check(
@@ -896,8 +902,11 @@ async function main() {
     await waitForTurnIdle(app.renderer, secSessionId, 10_000);
     const steerElapsedMs = Date.now() - t0Steer;
 
-    const sessionAfterSteer = await getSession(app.renderer, secSessionId, 100);
-    const lastAssistantSteer = [...(sessionAfterSteer?.messages ?? [])]
+    const msgsAfterSteer = await readMessagesWithReply(
+      async () => (await getSession(app.renderer, secSessionId, 100))?.messages,
+      "STEER-FINAL",
+    );
+    const lastAssistantSteer = [...msgsAfterSteer]
       .reverse()
       .find((m) => m.role === "assistant");
     check(

@@ -311,6 +311,7 @@
 
     running     dot + ripple    — work in flight, breathing halo
     permission  dot + halo      — needs the user; the row is tinted too
+    asking      still blue dot  — waiting for the user's answer
     selected    accent bar      — the session on screen
     completed   filled chip ✓   — settled
     failed      filled chip !   — settled, needs a look
@@ -352,6 +353,15 @@
   box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--ds-purple) 24%, transparent);
   content: "";
   animation: sidebar-status-ping 1.4s cubic-bezier(0, 0, 0.2, 1) 2;
+}
+
+.thread-item-status.asking::before {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--ds-blue);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ds-blue) 18%, transparent);
+  content: "";
 }
 
 .thread-item-status.selected::before {
@@ -398,9 +408,9 @@
   stroke: none;
 }
 
-/* A running row lifts its title to primary ink so live work stands out from
-   history without adding another mark. */
-.thread-item:has(> .thread-item-status.running) .thread-item-title {
+/* A running or asking row lifts its title to primary ink so live work stands
+   out from history without adding another mark. */
+.thread-item:has(> .thread-item-status:is(.running, .asking)) .thread-item-title {
   color: var(--ds-text-primary);
 }
 

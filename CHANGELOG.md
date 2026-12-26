@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The sidebar now marks a conversation that is waiting for your answer with a
+  blue dot instead of the orange working dot. The mark stays until the question
+  is answered or cancelled (#2813).
+
 - Alt+Enter now sends the current draft ahead of waiting prompts even while
   only background work remains. Empty shortcuts leave the queue alone. Send
   now and corrections share a two-second pause after the last input and show

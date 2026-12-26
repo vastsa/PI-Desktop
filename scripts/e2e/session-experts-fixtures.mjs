@@ -339,6 +339,18 @@ export function hasSettledParent(messages) {
   );
 }
 
+// An idle runtime can precede its final reply reaching the stored transcript.
+// On timeout, return the last read so the caller's check reports what it saw.
+export async function readMessagesWithReply(readMessages, marker, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const messages = (await readMessages()) ?? [];
+    const reply = messages.findLast((message) => message.role === "assistant");
+    if (reply?.content?.includes(marker) || Date.now() >= deadline) return messages;
+    await sleep(100);
+  }
+}
+
 export async function waitForIdle(renderer, sessionId, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

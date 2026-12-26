@@ -35,7 +35,12 @@ import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin
 import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { startSessionExpertsStub, TOOLS } from "./e2e/session-experts-stub.mjs";
-import { hasSettledParent, readSessionExpertKv, waitForTurnRelease } from "./e2e/session-experts-fixtures.mjs";
+import {
+  hasSettledParent,
+  readMessagesWithReply,
+  readSessionExpertKv,
+  waitForTurnRelease,
+} from "./e2e/session-experts-fixtures.mjs";
 
 const root = repositoryRoot();
 const runRoot = mkdtempSync(join(realpathSync(tmpdir()), "pi-experts-e2e-"));
@@ -546,7 +551,7 @@ async function main() {
     );
     await control.waitForTurn(rustV2SessionId, 45_000);
 
-    const rustV2Msgs = await control.messages(rustV2SessionId);
+    const rustV2Msgs = await readMessagesWithReply(() => control.messages(rustV2SessionId), "V2-VERIFIED");
     const ptcRequests = stub.requests.filter((r) => r.prompt.includes("SCENARIO:RUST_V2_PTC"));
     const directToolExpanded = ptcRequests.some((r) => r.directTools.includes(TOOLS.rustV2Scan));
     const ffiLeakedToMain = ptcRequests.some((r) => r.directTools.includes(TOOLS.rustV2Ffi));
