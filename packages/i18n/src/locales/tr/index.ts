@@ -509,7 +509,7 @@ export const tr = {
     moveQueuedPromptDown: "Aşağı taşı",
     editQueuedPrompt: "Düzenle",
     editQueuedPromptBusy: "Bu sıradaki iletiyi düzenlemeden önce giriş alanını temizle",
-    sendWhileRunning: "Takip mesajı gönder · {{shortcut}} ile yönlendir",
+    sendWhileRunning: "Sıraya ekle · {{shortcut}} ile bu taslağı şimdi gönder",
     steeringUnavailable: "Bu tur artık yönlendirme kabul edemiyor. Taslağınız korundu.",
     steeringSkillChanged: "Bu Skill tur başladıktan sonra değişti. Tur bittiğinde yeniden gönderin.",
     nativeSessionBusy: "Bu yerel Pi oturumu hâlâ yanıtlıyor. Göndermeden önce durdurun veya yanıtın bitmesini bekleyin.",

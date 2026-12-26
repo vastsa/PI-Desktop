@@ -6,6 +6,11 @@
   blue dot instead of the orange working dot. The mark stays until the question
   is answered or cancelled (#2813).
 
+- Alt+Enter now sends the current draft ahead of waiting prompts even while
+  only background work remains. Empty shortcuts leave the queue alone. Send
+  now and corrections share a two-second pause after the last input and show
+  one waiting hint without combining the individual messages.
+
 - Drag a model's context size in the Composer to limit its window without
   changing its configured maximum. New sessions remember the limit, and
   running turns pick it up at the next model request. Double-click to reset

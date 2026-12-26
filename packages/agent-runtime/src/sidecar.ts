@@ -183,6 +183,7 @@ type RuntimeParams = {
   contextStrategy?: string;
   attachmentsDir?: string;
   userMessageId?: string;
+  immediateSend?: boolean;
   sessionMessage?: SessionMessageOrigin;
   attachments?: RuntimePromptAttachment[];
 };
@@ -544,15 +545,13 @@ async function handle(method: string, params: any, admission?: ReportAdmission):
       const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
       admission?.check();
       const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn, admission));
-      const userMessageId =
-        typeof params.userMessageId === "string" && params.userMessageId
-          ? params.userMessageId
-          : undefined;
+      const userMessageId = typeof params.userMessageId === "string" && params.userMessageId ? params.userMessageId : undefined;
       // The per-turn permission ceiling (spec §7.3) is recorded on the
       // durable turn by host-core and enforced on every `tools.execute`; the
       // runtime carries no copy of it.
       const prompt: RuntimePrompt = {
         text: content,
+        immediateSend: params.immediateSend === true,
         cacheWarmingEligible: params.cacheWarmingEligible === true,
         ...(params.backgroundCompletion ? { backgroundCompletion: params.backgroundCompletion } : {}),
         mcpServerIds: parseMcpServerIds(params.mcpServerIds),

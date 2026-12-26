@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
-const { createAgentHostBridge, DESKTOP_PRINCIPAL } = await import(
+const { createAgentHostBridge, DESKTOP_PRINCIPAL, PROMOTED_PROMPT } = await import(
   "../electron/main/agent-host-bridge.ts"
 );
 const { IPC } = await import("@pi-desktop/shared");
@@ -175,4 +175,32 @@ test("a queued remote turn keeps its ceiling in the durable queue record", async
   assert.equal(queued.turn.status, "queued");
   assert.equal(pushed.at(-1)?.permissionCeiling, "ask");
   assert.equal(prompts.length, 0, "nothing runs while the session is busy");
+});
+
+test("only a promoted draft opens a prompt with the internal quiet-window marker", async () => {
+  for (const immediateSend of [false, true]) {
+    const { bridge, prompts } = fixture({ sessionPermissionMode: "ask" });
+    await bridge.queue.push({ sessionId: "s1", content: "draft", immediateSend });
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].channel, IPC.invoke.agentPrompt);
+    assert.equal(prompts[0].request[PROMOTED_PROMPT], immediateSend || undefined);
+    assert.equal(prompts[0].request.permissionMode, undefined);
+  }
+});
+
+test("a Goal send-now push keeps its priority and still runs Goal acceptance", async () => {
+  const { bridge, prompts, setBusy } = fixture({ sessionPermissionMode: "ask" });
+  setBusy(true);
+  let accepted = 0;
+  const entry = await bridge.queue.push({
+    sessionId: "s1",
+    content: "goal now",
+    startGoal: true,
+    immediateSend: true,
+  }, async () => {
+    accepted += 1;
+  });
+  assert.equal(entry.priority, 1);
+  assert.equal(accepted, 1);
+  assert.equal(prompts.length, 0, "a busy session keeps the promoted Goal queued");
 });

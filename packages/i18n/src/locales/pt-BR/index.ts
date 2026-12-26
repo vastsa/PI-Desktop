@@ -500,7 +500,7 @@ export const ptBR = {
     moveQueuedPromptDown: "Mover para baixo",
     editQueuedPrompt: "Editar",
     editQueuedPromptBusy: "Limpe o campo de entrada antes de editar esta mensagem na fila",
-    sendWhileRunning: "Enviar acompanhamento · {{shortcut}} para orientar o agente",
+    sendWhileRunning: "Adicionar à fila · {{shortcut}} para enviar este rascunho agora",
     steeringUnavailable: "Não é mais possível orientar esta rodada. Seu rascunho foi mantido.",
     steeringSkillChanged: "Esta Skill mudou depois que a rodada começou. Envie-a novamente quando a rodada terminar.",
     nativeSessionBusy: "Esta sessão nativa do Pi ainda está respondendo. Interrompa-a ou aguarde a resposta terminar antes de enviar.",
