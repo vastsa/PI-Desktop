@@ -310,8 +310,48 @@ index 295c45fd089ca274a8bc3ad63b87fdc8e5d3b60e..33a3c9048fe0253199a232c9da341a25
      // Last so model and request sampling parameters override named request fields.
      const samplingParams = resolveSamplingParams(model, reasoningEffort ?? "off", options?.samplingParams);
      if (samplingParams) {
+diff --git a/dist/api/google-interactions.js b/dist/api/google-interactions.js
+index cf695f5dd673f42897e575d26d86d74da4b9e26c..5cd693cd5cf21542e7149645fbd9858b3f4ab88a 100644
+--- a/dist/api/google-interactions.js
++++ b/dist/api/google-interactions.js
+@@ -20,7 +20,7 @@ import { getSystemMessageText } from "../utils/text.js";
+ import { collapseSystemMessages, getCurrentTools, getInitialSystemMessage, withoutInitialSystemMessage, } from "../utils/transcript.js";
+ import { getJsonSchemaToolParameters } from "./constrained-sampling.js";
+ import { classifyGoogleInteractionsError } from "./google-interactions-errors.js";
+-import { resolveGoogleThinkingLevel } from "./google-shared.js";
++import { relaxRequiredRefLoops, resolveGoogleThinkingLevel } from "./google-shared.js";
+ import { buildBaseOptions } from "./simple-options.js";
+ import { transformMessages } from "./transform-messages.js";
+ /**
+@@ -169,7 +169,7 @@ function buildRequest(model, context, options) {
+                 type: "function",
+                 name: tool.name,
+                 description: tool.description,
+-                parameters: getJsonSchemaToolParameters(tool, false),
++                parameters: relaxRequiredRefLoops(getJsonSchemaToolParameters(tool, false)),
+             })),
+         }),
+         ...(Object.keys(generationConfig).length > 0 && { generation_config: generationConfig }),
+diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts
+index 3aae1d422b9db894d5be659c7eb695542b9017f4..e1e547281b3331f9d42bf2851ec67a2147947ccb 100644
+--- a/dist/api/google-shared.d.ts
++++ b/dist/api/google-shared.d.ts
+@@ -57,6 +57,13 @@ export declare function requiresToolCallId<T extends GoogleApiType>(model: Model
+  * Convert internal messages to Gemini Content[] format.
+  */
+ export declare function convertMessages<T extends GoogleApiType>(model: Model<T>, context: TranscriptContext): Content[];
++/**
++ * Break recursive local `$ref` cycles made solely of mandatory edges so Gemini's
++ * JSON Schema validator accepts them. Non-cyclic schemas, already-safe recursive
++ * schemas (optional property, nullable value, or zero-length-capable array items),
++ * and callers' input objects are left untouched.
++ */
++export declare function relaxRequiredRefLoops<T>(schema: T): T;
+ /**
+  * Convert tools to Gemini function declarations format.
+  *
 diff --git a/dist/api/google-shared.js b/dist/api/google-shared.js
-index 18ace8abc86f2b1ea028f42bc2cbbcf7e94fac85..b275755b81ddb1822bdd67a6ca9af851ce5917ef 100644
+index 18ace8abc86f2b1ea028f42bc2cbbcf7e94fac85..1bda987fe885d002fd2d098d9bd39483c329fb37 100644
 --- a/dist/api/google-shared.js
 +++ b/dist/api/google-shared.js
 @@ -136,12 +136,16 @@ export function retainThoughtSignature(existing, incoming) {
@@ -376,6 +416,1855 @@ index 18ace8abc86f2b1ea028f42bc2cbbcf7e94fac85..b275755b81ddb1822bdd67a6ca9af851
                      const part = {
                          functionCall: {
                              name: block.name,
+@@ -403,6 +429,1839 @@ function rewriteConstAsEnum(schema, isNameMap = false) {
+     }
+     return result;
+ }
++const ARRAY_INDEX_PATTERN = /^(?:0|[1-9]\d*)$/;
++const EMPTY_LIST = Object.freeze([]);
++const DEFINITIVE_TRUE = Object.freeze({ nullable: true, minCutDepth: Infinity, maxCutDepth: -1 });
++const DEFINITIVE_FALSE = Object.freeze({ nullable: false, minCutDepth: Infinity, maxCutDepth: -1 });
++const JSON_SCHEMA_OBJECT_CONTAINERS = [
++    "additionalProperties",
++    "unevaluatedProperties",
++    "additionalItems",
++    "unevaluatedItems",
++    "contains",
++    "if",
++    "then",
++    "else",
++    "not",
++    "propertyNames",
++    "contentSchema",
++];
++const JSON_SCHEMA_ARRAY_CONTAINERS = ["prefixItems", "anyOf", "oneOf"];
++const JSON_SCHEMA_NAME_MAP_CONTAINERS = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"];
++function isPlainObject(value) {
++    return typeof value === "object" && value !== null && !Array.isArray(value);
++}
++function hasOwn(obj, key) {
++    return Object.prototype.hasOwnProperty.call(obj, key);
++}
++function addDepEdge(map, key, dep) {
++    let set = map.get(key);
++    if (!set) {
++        set = new Set();
++        map.set(key, set);
++    }
++    set.add(dep);
++}
++function propagateTaint(seeds, visited, depMap, onVisit) {
++    const queue = [];
++    for (let i = 0; i < seeds.length; i += 1) {
++        const seed = seeds[i];
++        if (!visited.has(seed)) {
++            visited.add(seed);
++            queue.push(seed);
++            onVisit(seed);
++        }
++    }
++    for (let q = 0; q < queue.length; q += 1) {
++        const deps = depMap.get(queue[q]);
++        if (!deps)
++            continue;
++        for (const next of deps) {
++            if (visited.has(next))
++                continue;
++            visited.add(next);
++            queue.push(next);
++            onVisit(next);
++        }
++    }
++    return queue;
++}
++function internOwnerSet(ctx, owners) {
++    if (owners.length === 0)
++        return EMPTY_LIST;
++    if (owners.length === 1) {
++        const only = owners[0];
++        let id = ctx.ownerIds.get(only);
++        if (id === undefined) {
++            id = ctx.nextOwnerId++;
++            ctx.ownerIds.set(only, id);
++        }
++        const key = String(id);
++        let interned = ctx.ownerSetIntern.get(key);
++        if (!interned) {
++            interned = Object.freeze([only]);
++            ctx.ownerSetIntern.set(key, interned);
++        }
++        return interned;
++    }
++    const idToObj = new Map();
++    const ids = [];
++    for (let i = 0; i < owners.length; i += 1) {
++        const owner = owners[i];
++        let id = ctx.ownerIds.get(owner);
++        if (id === undefined) {
++            id = ctx.nextOwnerId++;
++            ctx.ownerIds.set(owner, id);
++        }
++        if (!idToObj.has(id)) {
++            idToObj.set(id, owner);
++            ids.push(id);
++        }
++    }
++    ids.sort((a, b) => a - b);
++    const key = ids.join(",");
++    let interned = ctx.ownerSetIntern.get(key);
++    if (!interned) {
++        interned = Object.freeze(ids.map((id) => idToObj.get(id)));
++        ctx.ownerSetIntern.set(key, interned);
++    }
++    return interned;
++}
++function decodeLocalRefSegments(ref) {
++    if (typeof ref !== "string" || !ref.startsWith("#")) {
++        return undefined;
++    }
++    let fragment;
++    try {
++        // RFC 6901 §6: percent-decode the entire URI fragment before splitting into JSON Pointer tokens.
++        fragment = decodeURIComponent(ref.slice(1));
++    }
++    catch {
++        return undefined;
++    }
++    if (fragment === "") {
++        return [];
++    }
++    if (!fragment.startsWith("/")) {
++        return undefined;
++    }
++    return fragment
++        .slice(1)
++        .split("/")
++        .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
++}
++function hasLocalRef(rootNode) {
++    const seenSchema = new Set();
++    const seenNameMap = new Set();
++    const stack = [{ node: rootNode, isNameMap: false }];
++    while (stack.length > 0) {
++        const { node, isNameMap } = stack.pop();
++        if (Array.isArray(node)) {
++            if (seenSchema.has(node))
++                continue;
++            seenSchema.add(node);
++            for (let i = node.length - 1; i >= 0; i -= 1) {
++                stack.push({ node: node[i], isNameMap: false });
++            }
++            continue;
++        }
++        if (!isPlainObject(node))
++            continue;
++        const seen = isNameMap ? seenNameMap : seenSchema;
++        if (seen.has(node))
++            continue;
++        seen.add(node);
++        if (!isNameMap && decodeLocalRefSegments(node.$ref) !== undefined) {
++            return true;
++        }
++        const entries = Object.entries(node);
++        for (let i = entries.length - 1; i >= 0; i -= 1) {
++            const [key, value] = entries[i];
++            if (isNameMap || JSON_SCHEMA_SUBSCHEMAS.has(key)) {
++                stack.push({ node: value, isNameMap: false });
++            }
++            else if (JSON_SCHEMA_NAME_MAPS.has(key)) {
++                stack.push({ node: value, isNameMap: true });
++            }
++        }
++    }
++    return false;
++}
++function cloneJsonSchema(rootValue) {
++    const memo = new WeakMap();
++    const work = [];
++    const cloneShallow = (value) => {
++        if (Array.isArray(value)) {
++            const cached = memo.get(value);
++            if (cached !== undefined)
++                return cached;
++            const copy = [];
++            memo.set(value, copy);
++            work.push({ src: value, dst: copy, isArray: true });
++            return copy;
++        }
++        if (isPlainObject(value)) {
++            const cached = memo.get(value);
++            if (cached !== undefined)
++                return cached;
++            const copy = {};
++            memo.set(value, copy);
++            work.push({ src: value, dst: copy, isArray: false });
++            return copy;
++        }
++        return value;
++    };
++    const rootCopy = cloneShallow(rootValue);
++    while (work.length > 0) {
++        const { src, dst, isArray } = work.pop();
++        if (isArray) {
++            for (let i = 0; i < src.length; i += 1) {
++                dst.push(cloneShallow(src[i]));
++            }
++        }
++        else {
++            for (const [key, entry] of Object.entries(src)) {
++                // Preserve names such as __proto__ as own enumerable data properties.
++                Object.defineProperty(dst, key, {
++                    value: cloneShallow(entry),
++                    enumerable: true,
++                    writable: true,
++                    configurable: true,
++                });
++            }
++        }
++    }
++    return rootCopy;
++}
++function encodeJsonPointerSegment(segment) {
++    return segment.replace(/~/g, "~0").replace(/\//g, "~1");
++}
++function joinJsonPointer(base, segment) {
++    const encoded = encodeJsonPointerSegment(segment);
++    return base === "#" ? `#/${encoded}` : `${base}/${encoded}`;
++}
++function resolveLocalRef(root, ref) {
++    const segments = decodeLocalRefSegments(ref);
++    if (!segments) {
++        return undefined;
++    }
++    let current = root;
++    let canonical = "#";
++    for (const segment of segments) {
++        if (Array.isArray(current)) {
++            if (!ARRAY_INDEX_PATTERN.test(segment))
++                return undefined;
++            const index = Number(segment);
++            if (index >= current.length)
++                return undefined;
++            current = current[index];
++        }
++        else if (isPlainObject(current)) {
++            if (!hasOwn(current, segment))
++                return undefined;
++            current = current[segment];
++        }
++        else {
++            return undefined;
++        }
++        canonical = joinJsonPointer(canonical, segment);
++    }
++    return isPlainObject(current) || typeof current === "boolean"
++        ? { pointer: canonical, target: current }
++        : undefined;
++}
++function resolveLocalRefCached(root, ref, refCache, refCacheByTarget) {
++    if (refCache && refCache.has(ref)) {
++        const cached = refCache.get(ref);
++        return cached === null ? undefined : cached;
++    }
++    const resolved = resolveLocalRef(root, ref);
++    if (refCache) {
++        refCache.set(ref, resolved ?? null);
++    }
++    if (resolved && isPlainObject(resolved.target) && refCacheByTarget) {
++        addDepEdge(refCacheByTarget, resolved.target, ref);
++    }
++    return resolved;
++}
++function typeAllowsNull(typeValue) {
++    return typeValue === "null" || (Array.isArray(typeValue) && typeValue.includes("null"));
++}
++function tryFastNullable(schema, seenDepth, memo, localCache, visitedOut, nullableTaintedNodes) {
++    if (typeof schema === "boolean")
++        return schema ? DEFINITIVE_TRUE : DEFINITIVE_FALSE;
++    if (!isPlainObject(schema))
++        return DEFINITIVE_FALSE;
++    if (nullableTaintedNodes && nullableTaintedNodes.has(schema)) {
++        return { nullable: false, minCutDepth: Infinity, maxCutDepth: -1, hitTainted: true };
++    }
++    if (visitedOut)
++        visitedOut.add(schema);
++    const cached = memo.get(schema);
++    if (cached !== undefined)
++        return cached ? DEFINITIVE_TRUE : DEFINITIVE_FALSE;
++    const activeDepth = seenDepth.get(schema);
++    if (activeDepth !== undefined) {
++        return { nullable: false, minCutDepth: activeDepth, maxCutDepth: activeDepth };
++    }
++    const localHit = localCache.get(schema);
++    if (localHit !== undefined)
++        return localHit;
++    if (hasOwn(schema, "const") && schema.const !== null) {
++        memo.set(schema, false);
++        return DEFINITIVE_FALSE;
++    }
++    if (Array.isArray(schema.enum) && !schema.enum.includes(null)) {
++        memo.set(schema, false);
++        return DEFINITIVE_FALSE;
++    }
++    return undefined;
++}
++function createNullableFrame(schema, depth, trackDeps) {
++    return {
++        schema,
++        depth,
++        minCutDepth: Infinity,
++        maxCutDepth: -1,
++        compatible: true,
++        phase: "not",
++        index: 0,
++        anyCut: Infinity,
++        anyMaxCut: -1,
++        nullableCount: 0,
++        definitiveNullableCount: 0,
++        oneOfCut: Infinity,
++        oneOfMaxCut: -1,
++        ifCut: Infinity,
++        ifMaxCut: -1,
++        ifThenRes: null,
++        ifElseRes: null,
++        touchedNonMonotoneCut: false,
++        awaiting: null,
++        awaitingChild: null,
++        depChildren: trackDeps ? [] : null,
++        definitiveOneOfWitnesses: trackDeps ? [] : null,
++    };
++}
++function markDefinitiveFalse(frame, witnesses) {
++    frame.compatible = false;
++    frame.minCutDepth = Infinity;
++    frame.maxCutDepth = -1;
++    frame.touchedNonMonotoneCut = false;
++    frame.phase = "done";
++    if (frame.depChildren) {
++        frame.depChildren = witnesses ? witnesses.filter(isPlainObject) : [];
++    }
++}
++function recordTentativeFalse(frame, minCut, maxCut) {
++    frame.compatible = false;
++    if (minCut < frame.minCutDepth)
++        frame.minCutDepth = minCut;
++    if (maxCut >= 0 && maxCut > frame.maxCutDepth)
++        frame.maxCutDepth = maxCut;
++}
++function checkNullableSchema(root, schema, seenDepth, memo, depth, refCache, visitedOut, refCacheByTarget, nullableRevDeps, nullableTaintedNodes) {
++    const localCache = new Map();
++    const localCacheBuckets = new Map();
++    const evictLocalCacheAt = (evictDepth) => {
++        const bucket = localCacheBuckets.get(evictDepth);
++        if (!bucket)
++            return;
++        for (let i = 0; i < bucket.length; i += 1) {
++            localCache.delete(bucket[i]);
++        }
++        localCacheBuckets.delete(evictDepth);
++    };
++    const fastRoot = tryFastNullable(schema, seenDepth, memo, localCache, visitedOut, nullableTaintedNodes);
++    if (fastRoot !== undefined)
++        return fastRoot;
++    const stack = [createNullableFrame(schema, depth, Boolean(nullableRevDeps))];
++    seenDepth.set(schema, depth);
++    let lastResult = null;
++    const abortOnTainted = () => {
++        for (let i = 0; i < stack.length; i += 1) {
++            const active = stack[i].schema;
++            seenDepth.delete(active);
++            if (nullableTaintedNodes)
++                nullableTaintedNodes.add(active);
++        }
++        return { nullable: false, minCutDepth: Infinity, maxCutDepth: -1, hitTainted: true };
++    };
++    const invokeChild = (frame, childSchema, tag) => {
++        const fast = tryFastNullable(childSchema, seenDepth, memo, localCache, visitedOut, nullableTaintedNodes);
++        if (fast?.hitTainted)
++            return false;
++        if (frame.depChildren && isPlainObject(childSchema))
++            frame.depChildren.push(childSchema);
++        frame.awaiting = tag;
++        frame.awaitingChild = childSchema;
++        if (fast !== undefined) {
++            lastResult = fast;
++            return true;
++        }
++        const childDepth = frame.depth + 1;
++        seenDepth.set(childSchema, childDepth);
++        stack.push(createNullableFrame(childSchema, childDepth, Boolean(nullableRevDeps)));
++        return true;
++    };
++    const applyRequiredNullable = (frame, res, child, onContinue) => {
++        if (!res.nullable) {
++            if (res.minCutDepth === Infinity) {
++                markDefinitiveFalse(frame, [child]);
++                return;
++            }
++            recordTentativeFalse(frame, res.minCutDepth, res.maxCutDepth);
++        }
++        onContinue();
++    };
++    while (stack.length > 0) {
++        const frame = stack[stack.length - 1];
++        const s = frame.schema;
++        if (frame.awaiting !== null) {
++            const res = lastResult;
++            lastResult = null;
++            const tag = frame.awaiting;
++            const child = frame.awaitingChild;
++            frame.awaiting = null;
++            frame.awaitingChild = null;
++            if (res.touchedNonMonotoneCut)
++                frame.touchedNonMonotoneCut = true;
++            if (tag === "not") {
++                if (res.nullable && res.minCutDepth === Infinity) {
++                    markDefinitiveFalse(frame, [child]);
++                }
++                else if (res.minCutDepth < Infinity) {
++                    frame.touchedNonMonotoneCut = true;
++                    recordTentativeFalse(frame, res.minCutDepth, res.maxCutDepth);
++                    frame.phase = "afterNot";
++                }
++                else {
++                    frame.phase = "afterNot";
++                }
++            }
++            else if (tag === "ref") {
++                applyRequiredNullable(frame, res, child, () => {
++                    frame.phase = "allOf";
++                    frame.index = 0;
++                });
++            }
++            else if (tag === "allOf") {
++                applyRequiredNullable(frame, res, child, () => {
++                    frame.index += 1;
++                });
++            }
++            else if (tag === "anyOf") {
++                if (res.nullable) {
++                    frame.phase = "oneOf";
++                    frame.index = 0;
++                    continue;
++                }
++                if (res.minCutDepth < Infinity) {
++                    if (res.minCutDepth < frame.anyCut)
++                        frame.anyCut = res.minCutDepth;
++                    if (res.maxCutDepth > frame.anyMaxCut)
++                        frame.anyMaxCut = res.maxCutDepth;
++                }
++                frame.index += 1;
++            }
++            else if (tag === "oneOf") {
++                if (res.nullable) {
++                    frame.nullableCount += 1;
++                    if (res.minCutDepth === Infinity) {
++                        frame.definitiveNullableCount += 1;
++                        if (frame.definitiveOneOfWitnesses && isPlainObject(child))
++                            frame.definitiveOneOfWitnesses.push(child);
++                    }
++                }
++                if (res.minCutDepth < Infinity) {
++                    frame.touchedNonMonotoneCut = true;
++                    if (res.minCutDepth < frame.oneOfCut)
++                        frame.oneOfCut = res.minCutDepth;
++                    if (res.maxCutDepth > frame.oneOfMaxCut)
++                        frame.oneOfMaxCut = res.maxCutDepth;
++                }
++                if (frame.definitiveNullableCount > 1) {
++                    markDefinitiveFalse(frame, frame.definitiveOneOfWitnesses);
++                    continue;
++                }
++                frame.index += 1;
++            }
++            else if (tag === "if") {
++                if (res.minCutDepth < Infinity) {
++                    frame.touchedNonMonotoneCut = true;
++                    frame.ifCut = res.minCutDepth;
++                    frame.ifMaxCut = res.maxCutDepth;
++                    if (hasOwn(s, "then")) {
++                        frame.phase = "ifUncertainThen";
++                    }
++                    else {
++                        frame.ifThenRes = DEFINITIVE_TRUE;
++                        frame.phase = hasOwn(s, "else") ? "ifUncertainElse" : "ifUncertainResolve";
++                    }
++                }
++                else if (res.nullable && hasOwn(s, "then")) {
++                    frame.phase = "then";
++                }
++                else if (!res.nullable && hasOwn(s, "else")) {
++                    frame.phase = "else";
++                }
++                else {
++                    frame.phase = "done";
++                }
++            }
++            else if (tag === "ifUncertainThen") {
++                frame.ifThenRes = res;
++                frame.phase = hasOwn(s, "else") ? "ifUncertainElse" : "ifUncertainResolve";
++            }
++            else if (tag === "ifUncertainElse") {
++                frame.ifElseRes = res;
++                frame.phase = "ifUncertainResolve";
++            }
++            else if (tag === "then" || tag === "else") {
++                applyRequiredNullable(frame, res, child, () => {
++                    frame.phase = "done";
++                });
++            }
++        }
++        if (frame.phase === "not") {
++            if (hasOwn(s, "not")) {
++                if (!invokeChild(frame, s.not, "not"))
++                    return abortOnTainted();
++                continue;
++            }
++            frame.phase = "afterNot";
++        }
++        if (frame.phase === "afterNot") {
++            if (s.nullable === true) {
++                // Keep OpenAPI nullable: true unconditional so a tentative `not` cut never falls through to `type`.
++                frame.phase = "done";
++                continue;
++            }
++            if (s.type !== undefined && !typeAllowsNull(s.type)) {
++                markDefinitiveFalse(frame);
++                continue;
++            }
++            frame.phase = "ref";
++        }
++        if (frame.phase === "ref") {
++            if (typeof s.$ref === "string") {
++                const resolved = resolveLocalRefCached(root, s.$ref, refCache, refCacheByTarget);
++                if (resolved) {
++                    if (!invokeChild(frame, resolved.target, "ref"))
++                        return abortOnTainted();
++                    continue;
++                }
++                markDefinitiveFalse(frame);
++                continue;
++            }
++            frame.phase = "allOf";
++            frame.index = 0;
++        }
++        if (frame.phase === "allOf") {
++            if (Array.isArray(s.allOf) && frame.index < s.allOf.length) {
++                if (!invokeChild(frame, s.allOf[frame.index], "allOf"))
++                    return abortOnTainted();
++                continue;
++            }
++            frame.phase = "anyOf";
++            frame.index = 0;
++        }
++        if (frame.phase === "anyOf") {
++            if (Array.isArray(s.anyOf)) {
++                if (frame.index < s.anyOf.length) {
++                    if (!invokeChild(frame, s.anyOf[frame.index], "anyOf"))
++                        return abortOnTainted();
++                    continue;
++                }
++                if (frame.anyCut === Infinity) {
++                    markDefinitiveFalse(frame, frame.depChildren);
++                    continue;
++                }
++                recordTentativeFalse(frame, frame.anyCut, frame.anyMaxCut);
++            }
++            frame.phase = "oneOf";
++            frame.index = 0;
++        }
++        if (frame.phase === "oneOf") {
++            if (Array.isArray(s.oneOf)) {
++                if (frame.index < s.oneOf.length) {
++                    if (!invokeChild(frame, s.oneOf[frame.index], "oneOf"))
++                        return abortOnTainted();
++                    continue;
++                }
++                if (frame.oneOfCut === Infinity) {
++                    if (frame.nullableCount !== 1) {
++                        markDefinitiveFalse(frame, frame.depChildren);
++                        continue;
++                    }
++                }
++                else {
++                    recordTentativeFalse(frame, frame.oneOfCut, frame.oneOfMaxCut);
++                }
++            }
++            frame.phase = "if";
++        }
++        if (frame.phase === "if") {
++            if (hasOwn(s, "if") && (hasOwn(s, "then") || hasOwn(s, "else"))) {
++                if (!invokeChild(frame, s.if, "if"))
++                    return abortOnTainted();
++                continue;
++            }
++            frame.phase = "done";
++        }
++        if (frame.phase === "ifUncertainThen") {
++            if (!invokeChild(frame, s.then, "ifUncertainThen"))
++                return abortOnTainted();
++            continue;
++        }
++        if (frame.phase === "ifUncertainElse") {
++            if (!invokeChild(frame, s.else, "ifUncertainElse"))
++                return abortOnTainted();
++            continue;
++        }
++        if (frame.phase === "ifUncertainResolve") {
++            const t = frame.ifThenRes ?? DEFINITIVE_TRUE;
++            const e = frame.ifElseRes ?? DEFINITIVE_TRUE;
++            if (!t.nullable && t.minCutDepth === Infinity && !e.nullable && e.minCutDepth === Infinity) {
++                markDefinitiveFalse(frame, [s.then, s.else]);
++            }
++            else if (t.nullable && t.minCutDepth === Infinity && e.nullable && e.minCutDepth === Infinity) {
++                frame.phase = "done";
++            }
++            else {
++                recordTentativeFalse(frame, Math.min(frame.ifCut, t.minCutDepth, e.minCutDepth), Math.max(frame.ifMaxCut, t.maxCutDepth, e.maxCutDepth));
++                frame.phase = "done";
++            }
++        }
++        if (frame.phase === "then") {
++            if (!invokeChild(frame, s.then, "then"))
++                return abortOnTainted();
++            continue;
++        }
++        if (frame.phase === "else") {
++            if (!invokeChild(frame, s.else, "else"))
++                return abortOnTainted();
++            continue;
++        }
++        if (frame.phase === "done") {
++            if (nullableRevDeps && frame.depChildren) {
++                for (let i = 0; i < frame.depChildren.length; i += 1) {
++                    addDepEdge(nullableRevDeps, frame.depChildren[i], s);
++                }
++            }
++            seenDepth.delete(s);
++            evictLocalCacheAt(frame.depth);
++            if (frame.minCutDepth >= frame.depth) {
++                if (!frame.touchedNonMonotoneCut) {
++                    memo.set(s, frame.compatible);
++                    lastResult = frame.compatible ? DEFINITIVE_TRUE : DEFINITIVE_FALSE;
++                }
++                else {
++                    lastResult = { nullable: frame.compatible, minCutDepth: Infinity, maxCutDepth: -1, touchedNonMonotoneCut: true };
++                }
++            }
++            else {
++                const ancestorMaxCut = Math.min(frame.maxCutDepth, frame.depth - 1);
++                lastResult = frame.touchedNonMonotoneCut
++                    ? { nullable: false, minCutDepth: frame.minCutDepth, maxCutDepth: ancestorMaxCut, touchedNonMonotoneCut: true }
++                    : { nullable: false, minCutDepth: frame.minCutDepth, maxCutDepth: ancestorMaxCut };
++                if (ancestorMaxCut >= 0) {
++                    localCache.set(s, lastResult);
++                    let bucket = localCacheBuckets.get(ancestorMaxCut);
++                    if (!bucket) {
++                        bucket = [];
++                        localCacheBuckets.set(ancestorMaxCut, bucket);
++                    }
++                    bucket.push(s);
++                }
++            }
++            stack.pop();
++        }
++    }
++    return lastResult;
++}
++function checkNullableForEdge(ctx, schema) {
++    const res = checkNullableSchema(ctx.root, schema, new Map(), ctx.nullableMemo, 0, ctx.refCache, ctx.nullableVisited, ctx.refCacheByTarget, ctx.nullableRevDeps, ctx.nullableTaintedNodes);
++    return res.nullable || Boolean(res.hitTainted);
++}
++function collectSchemaDag(ctx, startNode, startPointer, memo, revDeps, includeBranches, getOwnItem, mergeItems) {
++    const { root, refCache, refCacheByTarget, structTaintedNodes } = ctx;
++    if (!isPlainObject(startNode) || structTaintedNodes?.has(startNode))
++        return EMPTY_LIST;
++    const cached = memo.get(startNode);
++    if (cached !== undefined)
++        return cached;
++    const onStack = new Set();
++    const callStack = [];
++    const pushNode = (node, pointer) => {
++        const neighbors = [];
++        const addNeighbor = (child, childPointer) => {
++            if (!isPlainObject(child))
++                return;
++            if (revDeps)
++                addDepEdge(revDeps, child, node);
++            neighbors.push({ node: child, pointer: childPointer });
++        };
++        if (typeof node.$ref === "string") {
++            const target = resolveLocalRefCached(root, node.$ref, refCache, refCacheByTarget);
++            if (target && isPlainObject(target.target)) {
++                addNeighbor(target.target, pointer !== undefined ? target.pointer : undefined);
++            }
++        }
++        const arrayKeys = includeBranches ? ["allOf", "anyOf", "oneOf"] : ["allOf"];
++        for (const key of arrayKeys) {
++            const list = node[key];
++            if (!Array.isArray(list))
++                continue;
++            const listPointer = pointer !== undefined ? joinJsonPointer(pointer, key) : undefined;
++            for (let i = 0; i < list.length; i += 1) {
++                addNeighbor(list[i], listPointer !== undefined ? joinJsonPointer(listPointer, String(i)) : undefined);
++            }
++        }
++        if (includeBranches) {
++            for (const key of ["then", "else"]) {
++                addNeighbor(node[key], pointer !== undefined ? joinJsonPointer(pointer, key) : undefined);
++            }
++            for (const key of ["dependentSchemas", "dependencies"]) {
++                const container = node[key];
++                if (!isPlainObject(container))
++                    continue;
++                const containerPointer = pointer !== undefined ? joinJsonPointer(pointer, key) : undefined;
++                for (const [name, child] of Object.entries(container)) {
++                    addNeighbor(child, containerPointer !== undefined ? joinJsonPointer(containerPointer, name) : undefined);
++                }
++            }
++        }
++        onStack.add(node);
++        callStack.push({ node, pointer, neighbors, i: 0 });
++    };
++    pushNode(startNode, startPointer);
++    while (callStack.length > 0) {
++        const frame = callStack[callStack.length - 1];
++        if (frame.i < frame.neighbors.length) {
++            const nb = frame.neighbors[frame.i++];
++            if (structTaintedNodes?.has(nb.node) || memo.has(nb.node) || onStack.has(nb.node))
++                continue;
++            pushNode(nb.node, nb.pointer);
++            continue;
++        }
++        callStack.pop();
++        const u = frame.node;
++        onStack.delete(u);
++        if (structTaintedNodes && (structTaintedNodes.has(u) || frame.neighbors.some((nb) => structTaintedNodes.has(nb.node)))) {
++            structTaintedNodes.add(u);
++            memo.delete(u);
++            continue;
++        }
++        const ownItem = getOwnItem(u, frame.pointer);
++        let firstNonEmpty = undefined;
++        let multipleSources = false;
++        const seenLists = new Set();
++        for (const nb of frame.neighbors) {
++            const nbList = memo.get(nb.node);
++            if (nbList !== undefined && nbList.length > 0 && !seenLists.has(nbList)) {
++                seenLists.add(nbList);
++                if (firstNonEmpty === undefined)
++                    firstNonEmpty = nbList;
++                else
++                    multipleSources = true;
++            }
++        }
++        memo.set(u, ownItem === undefined && !multipleSources ? (firstNonEmpty ?? EMPTY_LIST) : mergeItems(ownItem, seenLists));
++    }
++    return memo.get(startNode) ?? EMPTY_LIST;
++}
++function collectOwnRequiredOwners(ctx, startNode) {
++    const { definedPropNames, ownOwnersMemo, ownOwnersRevDeps } = ctx;
++    return collectSchemaDag(
++        ctx,
++        startNode,
++        undefined,
++        ownOwnersMemo,
++        ownOwnersRevDeps,
++        false,
++        (node) => (Array.isArray(node.required) &&
++            node.required.length > 0 &&
++            (!definedPropNames || node.required.some((propName) => typeof propName === "string" && definedPropNames.has(propName)))
++            ? node
++            : undefined),
++        (ownItem, seenLists) => {
++            const merged = ownItem !== undefined ? [ownItem] : [];
++            for (const list of seenLists) {
++                for (const item of list)
++                    merged.push(item);
++            }
++            return internOwnerSet(ctx, merged);
++        },
++    );
++}
++function collectAllOfRequiredOwners(ctx, node, inherited) {
++    const own = collectOwnRequiredOwners(ctx, node);
++    if (inherited.length === 0)
++        return own;
++    if (own.length === 0 || own === inherited)
++        return inherited;
++    return internOwnerSet(ctx, [...inherited, ...own]);
++}
++function collectPropertyContainers(ctx, startPointer, startNode) {
++    return collectSchemaDag(
++        ctx,
++        startNode,
++        startPointer,
++        ctx.propContainersMemo,
++        ctx.propContainersRevDeps,
++        true,
++        (node, pointer) => (isPlainObject(node.properties)
++            ? { propsPointer: joinJsonPointer(pointer, "properties"), properties: node.properties }
++            : undefined),
++        (ownItem, seenLists) => {
++            const seenPointers = new Set();
++            const merged = [];
++            const pushContainer = (c) => {
++                if (!seenPointers.has(c.propsPointer)) {
++                    seenPointers.add(c.propsPointer);
++                    merged.push(c);
++                }
++            };
++            if (ownItem !== undefined)
++                pushContainer(ownItem);
++            for (const list of seenLists) {
++                for (const c of list)
++                    pushContainer(c);
++            }
++            return merged;
++        },
++    );
++}
++function resolvePointerAlias(pointerAliases, pointer) {
++    let current = pointer;
++    const seen = new Set();
++    while (pointerAliases.has(current) && !seen.has(current)) {
++        seen.add(current);
++        current = pointerAliases.get(current);
++    }
++    return current;
++}
++function indexSchemaTree(ctx, rootNode, rootPointer, rootParentNode, rootParentKey, rootInheritedRequiredOwners) {
++    const { nodesByPointer, pointerAliases, visitedObjects, inheritFwdDeps, structTaintedNodes } = ctx;
++    const ancestors = new Set();
++    const work = [{
++            kind: "enter",
++            node: rootNode,
++            pointer: rootPointer,
++            parentNode: rootParentNode,
++            parentKey: rootParentKey,
++            inheritedRequiredOwners: rootInheritedRequiredOwners,
++        }];
++    while (work.length > 0) {
++        const frame = work.pop();
++        if (frame.kind === "exit") {
++            ancestors.delete(frame.node);
++            continue;
++        }
++        const { node, pointer, parentNode, parentKey, inheritedRequiredOwners, isAdditionalPropertiesKeyword } = frame;
++        if (!isPlainObject(node) ||
++            nodesByPointer.has(pointer) ||
++            pointerAliases.has(pointer) ||
++            ancestors.has(node) ||
++            (structTaintedNodes && structTaintedNodes.has(node))) {
++            continue;
++        }
++        const isBareApRef = ctx.structuralOnly &&
++            Boolean(isAdditionalPropertiesKeyword) &&
++            typeof node.$ref === "string" &&
++            Object.keys(node).length === 1;
++        if (!isBareApRef) {
++            let byInherited = visitedObjects.get(node);
++            if (byInherited) {
++                const existingPointer = byInherited.get(inheritedRequiredOwners);
++                if (existingPointer !== undefined) {
++                    pointerAliases.set(pointer, existingPointer);
++                    continue;
++                }
++            }
++            else {
++                byInherited = new Map();
++                visitedObjects.set(node, byInherited);
++            }
++            byInherited.set(inheritedRequiredOwners, pointer);
++        }
++        ancestors.add(node);
++        work.push({ kind: "exit", node });
++        const requiredOwners = ctx.structuralOnly
++            ? EMPTY_LIST
++            : collectAllOfRequiredOwners(ctx, node, inheritedRequiredOwners);
++        if (structTaintedNodes && structTaintedNodes.has(node))
++            continue;
++        nodesByPointer.set(pointer, { node, parentNode, parentKey, requiredOwners, inheritedRequiredOwners, isAdditionalPropertiesKeyword: Boolean(isAdditionalPropertiesKeyword) });
++        const children = [];
++        const addChild = (child, childPointer, cParentNode, cParentKey, cOwners, isAp = false) => {
++            if (!isPlainObject(child))
++                return;
++            if (cOwners !== EMPTY_LIST && inheritFwdDeps)
++                addDepEdge(inheritFwdDeps, node, child);
++            children.push({
++                kind: "enter",
++                node: child,
++                pointer: childPointer,
++                parentNode: cParentNode,
++                parentKey: cParentKey,
++                inheritedRequiredOwners: cOwners,
++                isAdditionalPropertiesKeyword: isAp,
++            });
++        };
++        for (const key of JSON_SCHEMA_NAME_MAP_CONTAINERS) {
++            const container = node[key];
++            if (!isPlainObject(container))
++                continue;
++            const containerPointer = joinJsonPointer(pointer, key);
++            const childOwners = key === "dependentSchemas" || key === "dependencies" ? requiredOwners : EMPTY_LIST;
++            for (const [name, child] of Object.entries(container)) {
++                addChild(child, joinJsonPointer(containerPointer, name), container, name, childOwners);
++            }
++        }
++        const items = node.items;
++        const itemsPointer = joinJsonPointer(pointer, "items");
++        if (isPlainObject(items)) {
++            addChild(items, itemsPointer, node, "items", EMPTY_LIST);
++        }
++        else if (Array.isArray(items)) {
++            for (let i = 0; i < items.length; i += 1) {
++                addChild(items[i], joinJsonPointer(itemsPointer, String(i)), items, i, EMPTY_LIST);
++            }
++        }
++        for (const key of JSON_SCHEMA_ARRAY_CONTAINERS) {
++            const list = node[key];
++            if (!Array.isArray(list))
++                continue;
++            const listPointer = joinJsonPointer(pointer, key);
++            const branchOwners = key === "anyOf" || key === "oneOf" ? requiredOwners : EMPTY_LIST;
++            for (let i = 0; i < list.length; i += 1) {
++                addChild(list[i], joinJsonPointer(listPointer, String(i)), list, i, branchOwners);
++            }
++        }
++        if (Array.isArray(node.allOf)) {
++            const allOfPointer = joinJsonPointer(pointer, "allOf");
++            for (let i = 0; i < node.allOf.length; i += 1) {
++                addChild(node.allOf[i], joinJsonPointer(allOfPointer, String(i)), node.allOf, i, requiredOwners);
++            }
++        }
++        for (const key of JSON_SCHEMA_OBJECT_CONTAINERS) {
++            const childOwners = key === "then" || key === "else" ? requiredOwners : EMPTY_LIST;
++            addChild(node[key], joinJsonPointer(pointer, key), node, key, childOwners, key === "additionalProperties");
++        }
++        for (let i = children.length - 1; i >= 0; i -= 1) {
++            work.push(children[i]);
++        }
++    }
++}
++function collectDefinedPropertyNames(root) {
++    const names = new Set();
++    const seen = new Set();
++    const stack = [root];
++    while (stack.length > 0) {
++        const current = stack.pop();
++        if (Array.isArray(current)) {
++            if (seen.has(current))
++                continue;
++            seen.add(current);
++            for (let i = current.length - 1; i >= 0; i -= 1) {
++                const item = current[i];
++                if (typeof item === "object" && item !== null)
++                    stack.push(item);
++            }
++            continue;
++        }
++        if (!isPlainObject(current) || seen.has(current))
++            continue;
++        seen.add(current);
++        if (isPlainObject(current.properties)) {
++            for (const key of Object.keys(current.properties)) {
++                names.add(key);
++            }
++        }
++        for (const value of Object.values(current)) {
++            if (typeof value === "object" && value !== null)
++                stack.push(value);
++        }
++    }
++    return names;
++}
++function createScanContext(root, trackRefMetadata, structuralOnly = false) {
++    return {
++        root,
++        structuralOnly,
++        definedPropNames: structuralOnly ? undefined : collectDefinedPropertyNames(root),
++        nodesByPointer: new Map(),
++        pointerAliases: new Map(),
++        visitedObjects: new Map(),
++        nullableMemo: new Map(),
++        ownOwnersMemo: new Map(),
++        propContainersMemo: new Map(),
++        propContainersIndex: new WeakMap(),
++        refCache: new Map(),
++        ownerIds: new Map(),
++        ownerSetIntern: new Map(),
++        nextOwnerId: 1,
++        nullableVisited: trackRefMetadata ? new Set() : undefined,
++        nullableTaintedNodes: trackRefMetadata ? new Set() : undefined,
++        structTaintedNodes: trackRefMetadata ? new Set() : undefined,
++        ownOwnersRevDeps: trackRefMetadata ? new Map() : undefined,
++        propContainersRevDeps: trackRefMetadata ? new Map() : undefined,
++        inheritFwdDeps: trackRefMetadata ? new Map() : undefined,
++        nullableRevDeps: trackRefMetadata ? new Map() : undefined,
++        refRevDeps: trackRefMetadata ? new Map() : undefined,
++        refCacheByTarget: trackRefMetadata || structuralOnly ? new Map() : undefined,
++    };
++}
++function buildOwnersByProp(requiredOwners) {
++    const map = new Map();
++    for (let i = 0; i < requiredOwners.length; i += 1) {
++        const owner = requiredOwners[i];
++        const req = owner.required;
++        if (!Array.isArray(req))
++            continue;
++        for (let j = 0; j < req.length; j += 1) {
++            const propName = req[j];
++            if (typeof propName !== "string")
++                continue;
++            let list = map.get(propName);
++            if (!list) {
++                map.set(propName, [owner]);
++            }
++            else if (list[list.length - 1] !== owner) {
++                list.push(owner);
++            }
++        }
++    }
++    return map;
++}
++function mandatoryOutgoingEdges(ctx, pointer, entry) {
++    const { root, nodesByPointer, pointerAliases, refCache, refCacheByTarget, refRevDeps, structTaintedNodes } = ctx;
++    const { node, parentNode, parentKey, requiredOwners, isAdditionalPropertiesKeyword } = entry;
++    const edges = [];
++    let ownersByProp = undefined;
++    const getOwnersByProp = () => {
++        if (ownersByProp === undefined)
++            ownersByProp = buildOwnersByProp(requiredOwners);
++        return ownersByProp;
++    };
++    if (typeof node.$ref === "string") {
++        const resolved = resolveLocalRefCached(root, node.$ref, refCache, refCacheByTarget);
++        if (resolved && isPlainObject(resolved.target)) {
++            if (refRevDeps)
++                addDepEdge(refRevDeps, resolved.target, node);
++            if (!structTaintedNodes || !structTaintedNodes.has(resolved.target)) {
++                if (!nodesByPointer.has(resolved.pointer) && !pointerAliases.has(resolved.pointer)) {
++                    indexSchemaTree(ctx, resolved.target, resolved.pointer, undefined, undefined, EMPTY_LIST);
++                }
++                edges.push({
++                    to: resolved.pointer,
++                    breakAction: {
++                        kind: "ref-backedge",
++                        refNode: node,
++                        parentNode,
++                        parentKey,
++                        isAdditionalPropertiesKeyword,
++                        target: resolved.target,
++                    },
++                });
++                if (!ctx.structuralOnly) {
++                    const targetOwnOwners = collectOwnRequiredOwners(ctx, resolved.target);
++                    if ((!structTaintedNodes || !structTaintedNodes.has(resolved.target)) && requiredOwners.length > targetOwnOwners.length) {
++                        const targetOwnerSet = new Set(targetOwnOwners);
++                        const extraPropNames = new Set();
++                        for (let i = 0; i < requiredOwners.length; i += 1) {
++                            const owner = requiredOwners[i];
++                            if (targetOwnerSet.has(owner))
++                                continue;
++                            const req = owner.required;
++                            if (!Array.isArray(req))
++                                continue;
++                            for (let j = 0; j < req.length; j += 1) {
++                                if (typeof req[j] === "string")
++                                    extraPropNames.add(req[j]);
++                            }
++                        }
++                        if (extraPropNames.size > 0) {
++                            const byProp = getOwnersByProp();
++                            if (ctx.propContainersRevDeps)
++                                addDepEdge(ctx.propContainersRevDeps, resolved.target, node);
++                            const containers = collectPropertyContainers(ctx, resolved.pointer, resolved.target);
++                            if (!structTaintedNodes || !structTaintedNodes.has(resolved.target)) {
++                                const emitPropEdge = (propsPointer, properties, propName) => {
++                                    const propSchema = properties[propName];
++                                    if (!isPlainObject(propSchema))
++                                        return;
++                                    const requiringOwners = byProp.get(propName);
++                                    if (requiringOwners && requiringOwners.length > 0 && !checkNullableForEdge(ctx, propSchema)) {
++                                        const propPointer = joinJsonPointer(propsPointer, propName);
++                                        if (!nodesByPointer.has(propPointer) && !pointerAliases.has(propPointer)) {
++                                            indexSchemaTree(ctx, propSchema, propPointer, properties, propName, EMPTY_LIST);
++                                        }
++                                        edges.push({
++                                            to: propPointer,
++                                            nullableGated: true,
++                                            breakAction: { kind: "required-property", owners: requiringOwners, propName, viaRefNode: node },
++                                        });
++                                    }
++                                };
++                                let propIndex = containers.length > 1 ? ctx.propContainersIndex.get(containers) : undefined;
++                                if (containers.length > 1) {
++                                    if (propIndex === undefined) {
++                                        ctx.propContainersIndex.set(containers, null);
++                                    }
++                                    else if (propIndex === null) {
++                                        propIndex = new Map();
++                                        for (const container of containers) {
++                                            for (const propName of Object.keys(container.properties)) {
++                                                let bucket = propIndex.get(propName);
++                                                if (!bucket) {
++                                                    bucket = [];
++                                                    propIndex.set(propName, bucket);
++                                                }
++                                                bucket.push(container);
++                                            }
++                                        }
++                                        ctx.propContainersIndex.set(containers, propIndex);
++                                    }
++                                }
++                                if (propIndex) {
++                                    const iterateExtra = extraPropNames.size <= propIndex.size;
++                                    const candidates = iterateExtra ? extraPropNames : propIndex.keys();
++                                    for (const propName of candidates) {
++                                        if (!iterateExtra && !extraPropNames.has(propName))
++                                            continue;
++                                        const matched = propIndex.get(propName);
++                                        if (!matched)
++                                            continue;
++                                        for (const { propsPointer, properties } of matched) {
++                                            emitPropEdge(propsPointer, properties, propName);
++                                        }
++                                    }
++                                }
++                                else {
++                                    for (const { propsPointer, properties } of containers) {
++                                        const propKeys = Object.keys(properties);
++                                        const iterateExtra = extraPropNames.size <= propKeys.length;
++                                        const candidates = iterateExtra ? extraPropNames : propKeys;
++                                        for (const propName of candidates) {
++                                            if (iterateExtra ? !hasOwn(properties, propName) : !extraPropNames.has(propName))
++                                                continue;
++                                            emitPropEdge(propsPointer, properties, propName);
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++    if (!ctx.structuralOnly) {
++        if (requiredOwners.length > 0 && isPlainObject(node.properties)) {
++            const propsPointer = joinJsonPointer(pointer, "properties");
++            const byProp = getOwnersByProp();
++            for (const [propName, propSchema] of Object.entries(node.properties)) {
++                if (!isPlainObject(propSchema))
++                    continue;
++                const requiringOwners = byProp.get(propName);
++                if (requiringOwners && requiringOwners.length > 0 && !checkNullableForEdge(ctx, propSchema)) {
++                    edges.push({
++                        to: joinJsonPointer(propsPointer, propName),
++                        nullableGated: true,
++                        breakAction: { kind: "required-property", owners: requiringOwners, propName },
++                    });
++                }
++            }
++        }
++        const minItems = typeof node.minItems === "number" ? node.minItems : 0;
++        const items = node.items;
++        const prefixItemsLen = Array.isArray(node.prefixItems) ? node.prefixItems.length : 0;
++        const pushMinItemsEdge = (childSchema, childPointer) => {
++            if (isPlainObject(childSchema) && !checkNullableForEdge(ctx, childSchema)) {
++                edges.push({ to: childPointer, nullableGated: true, breakAction: { kind: "array-min-items", owner: node } });
++            }
++        };
++        if (isPlainObject(items)) {
++            if (minItems > prefixItemsLen)
++                pushMinItemsEdge(items, joinJsonPointer(pointer, "items"));
++        }
++        else if (Array.isArray(items)) {
++            const itemsPointer = joinJsonPointer(pointer, "items");
++            for (let i = 0; i < Math.min(items.length, minItems); i += 1) {
++                pushMinItemsEdge(items[i], joinJsonPointer(itemsPointer, String(i)));
++            }
++        }
++        if (Array.isArray(node.prefixItems)) {
++            const prefixPointer = joinJsonPointer(pointer, "prefixItems");
++            for (let i = 0; i < Math.min(node.prefixItems.length, minItems); i += 1) {
++                pushMinItemsEdge(node.prefixItems[i], joinJsonPointer(prefixPointer, String(i)));
++            }
++        }
++        if (Array.isArray(items) && minItems > items.length) {
++            pushMinItemsEdge(node.additionalItems, joinJsonPointer(pointer, "additionalItems"));
++        }
++        const tupleLen = Array.isArray(node.prefixItems) ? node.prefixItems.length : Array.isArray(items) ? items.length : 0;
++        if (!isPlainObject(items) && minItems > tupleLen) {
++            pushMinItemsEdge(node.unevaluatedItems, joinJsonPointer(pointer, "unevaluatedItems"));
++        }
++    }
++    for (const key of ["additionalProperties", "unevaluatedProperties", "then", "else"]) {
++        if (isPlainObject(node[key])) {
++            edges.push({ to: joinJsonPointer(pointer, key) });
++        }
++    }
++    if (!ctx.structuralOnly && isPlainObject(node.contains) && node.minContains !== 0 && !checkNullableForEdge(ctx, node.contains)) {
++        edges.push({ to: joinJsonPointer(pointer, "contains"), nullableGated: true });
++    }
++    for (const key of ["patternProperties", "dependentSchemas", "dependencies"]) {
++        const container = node[key];
++        if (!isPlainObject(container))
++            continue;
++        const containerPointer = joinJsonPointer(pointer, key);
++        for (const [name, child] of Object.entries(container)) {
++            if (isPlainObject(child)) {
++                edges.push({ to: joinJsonPointer(containerPointer, name) });
++            }
++        }
++    }
++    for (const key of ["anyOf", "oneOf", "allOf"]) {
++        const list = node[key];
++        if (!Array.isArray(list))
++            continue;
++        const listPointer = joinJsonPointer(pointer, key);
++        for (let i = 0; i < list.length; i += 1) {
++            if (isPlainObject(list[i])) {
++                edges.push({ to: joinJsonPointer(listPointer, String(i)) });
++            }
++        }
++    }
++    return edges;
++}
++function hasMandatoryCycleInMode(root, structuralOnly) {
++    const ctx = createScanContext(root, false, structuralOnly);
++    indexSchemaTree(ctx, root, "#", undefined, undefined, EMPTY_LIST);
++    const { nodesByPointer, pointerAliases } = ctx;
++    const color = new Map();
++    const stack = [];
++    for (const startPointer of nodesByPointer.keys()) {
++        if ((color.get(startPointer) ?? 0) !== 0)
++            continue;
++        const startEntry = nodesByPointer.get(startPointer);
++        if (!startEntry)
++            continue;
++        color.set(startPointer, 1);
++        stack.push({ pointer: startPointer, edges: mandatoryOutgoingEdges(ctx, startPointer, startEntry), edgeIndex: 0 });
++        while (stack.length > 0) {
++            const top = stack[stack.length - 1];
++            if (top.edgeIndex >= top.edges.length) {
++                color.set(top.pointer, 2);
++                stack.pop();
++                continue;
++            }
++            const edge = top.edges[top.edgeIndex++];
++            const targetPointer = resolvePointerAlias(pointerAliases, edge.to);
++            const targetColor = color.get(targetPointer) ?? 0;
++            if (targetColor === 1) {
++                return true;
++            }
++            if (targetColor === 0) {
++                const targetEntry = nodesByPointer.get(targetPointer);
++                if (!targetEntry)
++                    continue;
++                color.set(targetPointer, 1);
++                stack.push({ pointer: targetPointer, edges: mandatoryOutgoingEdges(ctx, targetPointer, targetEntry), edgeIndex: 0 });
++            }
++        }
++    }
++    return false;
++}
++function hasMandatoryCycle(root) {
++    return hasMandatoryCycleInMode(root, true) || hasMandatoryCycleInMode(root, false);
++}
++function countBreakableItems(root) {
++    const seen = new Set();
++    const refCache = new Map();
++    const stack = [root];
++    let total = 0;
++    while (stack.length > 0) {
++        const node = stack.pop();
++        if (!isPlainObject(node) || seen.has(node))
++            continue;
++        seen.add(node);
++        if (Array.isArray(node.required))
++            total += node.required.length;
++        if (typeof node.minItems === "number" && node.minItems > 0)
++            total += 1;
++        if (isPlainObject(node.additionalProperties) && typeof node.additionalProperties.$ref === "string")
++            total += 1;
++        if (typeof node.$ref === "string") {
++            total += 1;
++            const resolved = resolveLocalRefCached(root, node.$ref, refCache, undefined);
++            if (resolved && isPlainObject(resolved.target) && !seen.has(resolved.target)) {
++                stack.push(resolved.target);
++            }
++        }
++        const pushItems = (value) => {
++            if (isPlainObject(value))
++                stack.push(value);
++            else if (Array.isArray(value)) {
++                for (const item of value) {
++                    if (isPlainObject(item))
++                        stack.push(item);
++                }
++            }
++        };
++        for (const key of JSON_SCHEMA_NAME_MAP_CONTAINERS) {
++            if (isPlainObject(node[key])) {
++                for (const child of Object.values(node[key]))
++                    pushItems(child);
++            }
++        }
++        pushItems(node.items);
++        for (const key of JSON_SCHEMA_ARRAY_CONTAINERS)
++            pushItems(node[key]);
++        pushItems(node.allOf);
++        for (const key of JSON_SCHEMA_OBJECT_CONTAINERS)
++            pushItems(node[key]);
++    }
++    return total;
++}
++function isEdgeStillActive(edge) {
++    const action = edge?.breakAction;
++    if (!action)
++        return true;
++    if (action.kind === "required-property") {
++        if (action.viaRefNode && !hasOwn(action.viaRefNode, "$ref"))
++            return false;
++        return action.owners.some((owner) => Array.isArray(owner.required) && owner.required.includes(action.propName));
++    }
++    if (action.kind === "array-min-items") {
++        return hasOwn(action.owner, "minItems") && typeof action.owner.minItems === "number" && action.owner.minItems > 0;
++    }
++    if (action.kind === "ref-backedge") {
++        if (action.isAdditionalPropertiesKeyword &&
++            isPlainObject(action.parentNode) &&
++            action.parentNode.additionalProperties !== action.refNode) {
++            return false;
++        }
++        return hasOwn(action.refNode, "$ref");
++    }
++    return true;
++}
++function applySingleBreakAction(action) {
++    if (action.kind === "required-property") {
++        let removed = false;
++        for (const owner of action.owners) {
++            const next = owner.required.filter((name) => name !== action.propName);
++            if (next.length !== owner.required.length) {
++                owner.required = next;
++                removed = true;
++            }
++        }
++        return { mutated: removed, detachedAdditionalProperties: false };
++    }
++    if (action.kind === "array-min-items") {
++        if (hasOwn(action.owner, "minItems")) {
++            delete action.owner.minItems;
++            return { mutated: true, detachedAdditionalProperties: false };
++        }
++        return { mutated: false, detachedAdditionalProperties: false };
++    }
++    if (action.kind === "ref-backedge") {
++        const { refNode, parentNode, isAdditionalPropertiesKeyword, target } = action;
++        if (isAdditionalPropertiesKeyword &&
++            isPlainObject(parentNode) &&
++            parentNode.additionalProperties === refNode &&
++            Object.keys(refNode).length === 1 &&
++            target.type === undefined) {
++            parentNode.additionalProperties = true;
++            return { mutated: true, detachedAdditionalProperties: true };
++        }
++        if (hasOwn(refNode, "$ref")) {
++            delete refNode.$ref;
++            if (refNode.type === undefined && (typeof target.type === "string" || Array.isArray(target.type))) {
++                refNode.type = Array.isArray(target.type) ? [...target.type] : target.type;
++            }
++            return { mutated: true, detachedAdditionalProperties: false };
++        }
++    }
++    return { mutated: false, detachedAdditionalProperties: false };
++}
++function pushStackIndex(map, key, idx) {
++    let list = map.get(key);
++    if (!list) {
++        list = [];
++        map.set(key, list);
++    }
++    list.push(idx);
++}
++function popStackIndex(map, key, idx) {
++    const list = map.get(key);
++    if (list && list.length > 0 && list[list.length - 1] === idx) {
++        list.pop();
++        if (list.length === 0)
++            map.delete(key);
++    }
++}
++function relaxStructuralCyclesPass(root, breakBudget) {
++    const ctx = createScanContext(root, false, true);
++    indexSchemaTree(ctx, root, "#", undefined, undefined, EMPTY_LIST);
++    const { nodesByPointer, pointerAliases, refCache, refCacheByTarget } = ctx;
++    const color = new Map();
++    const detachedPointers = new Set();
++    const stack = [];
++    const inStackIndex = new Map();
++    const refNodeStack = new Map();
++    let brokeAny = false;
++    let unwoundBelowTop = false;
++    const pushFrame = (pointer, entry, edgeFromParent) => {
++        const idx = stack.length;
++        const prev = idx > 0 ? stack[idx - 1] : undefined;
++        const action = edgeFromParent?.breakAction;
++        stack.push({
++            pointer,
++            edges: mandatoryOutgoingEdges(ctx, pointer, entry),
++            edgeIndex: 0,
++            edgeFromParent,
++            lastRefIdx: action?.kind === "ref-backedge" ? idx : (prev?.lastRefIdx ?? -1),
++        });
++        color.set(pointer, 1);
++        inStackIndex.set(pointer, idx);
++        if (action?.kind === "ref-backedge") {
++            pushStackIndex(refNodeStack, action.refNode, idx);
++        }
++    };
++    const popFrame = (resetToUnvisited) => {
++        const idx = stack.length - 1;
++        const frame = stack.pop();
++        inStackIndex.delete(frame.pointer);
++        color.set(frame.pointer, resetToUnvisited ? 0 : 2);
++        const action = frame.edgeFromParent?.breakAction;
++        if (action?.kind === "ref-backedge") {
++            popStackIndex(refNodeStack, action.refNode, idx);
++        }
++    };
++    const chooseCycleBreak = (top, startIndex, closingEdge) => {
++        if (closingEdge.breakAction?.kind === "ref-backedge") {
++            return { action: closingEdge.breakAction, fromPointer: top.pointer };
++        }
++        if (top.lastRefIdx > startIndex) {
++            return {
++                action: stack[top.lastRefIdx].edgeFromParent.breakAction,
++                fromPointer: stack[top.lastRefIdx - 1].pointer,
++            };
++        }
++        return undefined;
++    };
++    for (const startPointer of nodesByPointer.keys()) {
++        if (detachedPointers.has(startPointer) || (color.get(startPointer) ?? 0) !== 0)
++            continue;
++        const startEntry = nodesByPointer.get(startPointer);
++        if (!startEntry)
++            continue;
++        pushFrame(startPointer, startEntry, undefined);
++        while (stack.length > 0) {
++            const top = stack[stack.length - 1];
++            if (top.edgeIndex >= top.edges.length) {
++                popFrame(false);
++                continue;
++            }
++            const edge = top.edges[top.edgeIndex++];
++            if (!isEdgeStillActive(edge))
++                continue;
++            const targetPointer = resolvePointerAlias(pointerAliases, edge.to);
++            if (detachedPointers.has(targetPointer))
++                continue;
++            const targetEntry = nodesByPointer.get(targetPointer);
++            if (!targetEntry)
++                continue;
++            const targetColor = color.get(targetPointer) ?? 0;
++            if (targetColor === 1) {
++                const startIndex = inStackIndex.get(targetPointer);
++                if (startIndex === undefined)
++                    continue;
++                const chosen = chooseCycleBreak(top, startIndex, edge);
++                if (!chosen)
++                    continue;
++                const outcome = applySingleBreakAction(chosen.action);
++                if (!outcome.mutated)
++                    continue;
++                brokeAny = true;
++                breakBudget.remaining -= 1;
++                const unwindRef = { value: stack.length };
++                const refNode = chosen.action.refNode;
++                const indices = refNodeStack.get(refNode);
++                if (indices) {
++                    for (const idx of indices) {
++                        if (idx < unwindRef.value && !isEdgeStillActive(stack[idx].edgeFromParent)) {
++                            unwindRef.value = idx;
++                            break;
++                        }
++                    }
++                }
++                let detachedAtTop = false;
++                if (outcome.detachedAdditionalProperties) {
++                    detachedPointers.add(chosen.fromPointer);
++                    const rawRefs = refCacheByTarget.get(refNode);
++                    if (rawRefs) {
++                        for (const rawRef of rawRefs) {
++                            refCache.delete(rawRef);
++                        }
++                        refCacheByTarget.delete(refNode);
++                    }
++                    const detachedIdx = inStackIndex.get(chosen.fromPointer);
++                    if (detachedIdx !== undefined) {
++                        if (detachedIdx === stack.length - 1)
++                            detachedAtTop = true;
++                        if (detachedIdx < unwindRef.value)
++                            unwindRef.value = detachedIdx;
++                    }
++                }
++                if (unwindRef.value < stack.length - (detachedAtTop ? 1 : 0)) {
++                    unwoundBelowTop = true;
++                }
++                while (stack.length > unwindRef.value) {
++                    const frame = stack[stack.length - 1];
++                    popFrame(!detachedPointers.has(frame.pointer));
++                }
++                if (breakBudget.remaining <= 0) {
++                    return { brokeAny, unwoundBelowTop };
++                }
++            }
++            else if (targetColor === 0) {
++                pushFrame(targetPointer, targetEntry, edge);
++            }
++        }
++    }
++    return { brokeAny, unwoundBelowTop };
++}
++function relaxMandatoryCyclesPass(root, breakBudget) {
++    const ctx = createScanContext(root, true);
++    indexSchemaTree(ctx, root, "#", undefined, undefined, EMPTY_LIST);
++    const {
++        nodesByPointer,
++        pointerAliases,
++        nullableMemo,
++        nullableVisited,
++        nullableTaintedNodes,
++        structTaintedNodes,
++        ownOwnersMemo,
++        propContainersMemo,
++        ownOwnersRevDeps,
++        propContainersRevDeps,
++        inheritFwdDeps,
++        nullableRevDeps,
++        refRevDeps,
++        refCache,
++        refCacheByTarget,
++    } = ctx;
++    const color = new Map();
++    const detachedPointers = new Set();
++    const ownTaintedNodes = new Set();
++    const fwdTaintedNodes = new Set();
++    const propTaintedNodes = new Set();
++    const stack = [];
++    const inStackIndex = new Map();
++    const nodeToStackIndices = new Map();
++    const nullableGatedStack = new Map();
++    const reqOwnerStack = new Map();
++    const minItemsStack = new Map();
++    const refNodeStack = new Map();
++    let brokeAny = false;
++    let hadRefBackedge = false;
++    const isCleanRefBackedge = (action) => action?.kind === "ref-backedge" &&
++        !action.isAdditionalPropertiesKeyword &&
++        !ownOwnersRevDeps.has(action.refNode) &&
++        !propContainersRevDeps.has(action.refNode) &&
++        !nullableRevDeps.has(action.refNode);
++    const pushFrame = (pointer, entry, edgeFromParent) => {
++        const idx = stack.length;
++        const prev = idx > 0 ? stack[idx - 1] : undefined;
++        const kind = edgeFromParent?.breakAction?.kind;
++        const frame = {
++            pointer,
++            node: entry.node,
++            edges: mandatoryOutgoingEdges(ctx, pointer, entry),
++            edgeIndex: 0,
++            edgeFromParent,
++            lastReqIdx: kind === "required-property" ? idx : (prev?.lastReqIdx ?? -1),
++            lastMinIdx: kind === "array-min-items" ? idx : (prev?.lastMinIdx ?? -1),
++            lastCleanRefIdx: isCleanRefBackedge(edgeFromParent?.breakAction) ? idx : (prev?.lastCleanRefIdx ?? -1),
++            lastRefIdx: kind === "ref-backedge" ? idx : (prev?.lastRefIdx ?? -1),
++        };
++        stack.push(frame);
++        color.set(pointer, 1);
++        inStackIndex.set(pointer, idx);
++        pushStackIndex(nodeToStackIndices, entry.node, idx);
++        if (edgeFromParent?.nullableGated) {
++            pushStackIndex(nullableGatedStack, entry.node, idx);
++        }
++        const action = edgeFromParent?.breakAction;
++        if (action?.kind === "required-property") {
++            for (const owner of action.owners) {
++                pushStackIndex(reqOwnerStack, owner, idx);
++            }
++            if (action.viaRefNode) {
++                pushStackIndex(refNodeStack, action.viaRefNode, idx);
++            }
++        }
++        else if (action?.kind === "array-min-items") {
++            pushStackIndex(minItemsStack, action.owner, idx);
++        }
++        else if (action?.kind === "ref-backedge") {
++            pushStackIndex(refNodeStack, action.refNode, idx);
++        }
++    };
++    const popFrame = (resetToUnvisited) => {
++        const idx = stack.length - 1;
++        const frame = stack.pop();
++        inStackIndex.delete(frame.pointer);
++        color.set(frame.pointer, resetToUnvisited ? 0 : 2);
++        popStackIndex(nodeToStackIndices, frame.node, idx);
++        if (frame.edgeFromParent?.nullableGated) {
++            popStackIndex(nullableGatedStack, frame.node, idx);
++        }
++        const action = frame.edgeFromParent?.breakAction;
++        if (action?.kind === "required-property") {
++            for (const owner of action.owners) {
++                popStackIndex(reqOwnerStack, owner, idx);
++            }
++            if (action.viaRefNode) {
++                popStackIndex(refNodeStack, action.viaRefNode, idx);
++            }
++        }
++        else if (action?.kind === "array-min-items") {
++            popStackIndex(minItemsStack, action.owner, idx);
++        }
++        else if (action?.kind === "ref-backedge") {
++            popStackIndex(refNodeStack, action.refNode, idx);
++        }
++    };
++    const markStructTainted = (node, unwindRef) => {
++        if (structTaintedNodes.has(node))
++            return false;
++        structTaintedNodes.add(node);
++        ownOwnersMemo.delete(node);
++        propContainersMemo.delete(node);
++        const indices = nodeToStackIndices.get(node);
++        if (indices && indices[0] < unwindRef.value) {
++            unwindRef.value = indices[0];
++        }
++        return true;
++    };
++    const taintStruct = (seeds, followOwnOwnersRev, followPropContainersRev, unwindRef) => {
++        const visit = (node) => markStructTainted(node, unwindRef);
++        if (followOwnOwnersRev) {
++            const ownQueue = propagateTaint(seeds, ownTaintedNodes, ownOwnersRevDeps, visit);
++            // Propagate downward along inheritedRequiredOwners without bouncing back up ownOwnersRevDeps.
++            propagateTaint(ownQueue, fwdTaintedNodes, inheritFwdDeps, visit);
++        }
++        if (followPropContainersRev) {
++            propagateTaint(seeds, propTaintedNodes, propContainersRevDeps, visit);
++        }
++    };
++    const taintNullable = (seed, unwindRef) => {
++        propagateTaint([seed], nullableTaintedNodes, nullableRevDeps, (node) => {
++            nullableMemo.delete(node);
++            const indices = nullableGatedStack.get(node);
++            if (indices && indices[0] < unwindRef.value) {
++                unwindRef.value = indices[0];
++            }
++        });
++    };
++    const chooseCycleBreak = (top, startIndex, closingEdge) => {
++        const closingAction = closingEdge.breakAction;
++        if (closingAction?.kind === "required-property") {
++            return { action: closingAction, fromPointer: top.pointer };
++        }
++        if (top.lastReqIdx > startIndex) {
++            return {
++                action: stack[top.lastReqIdx].edgeFromParent.breakAction,
++                fromPointer: stack[top.lastReqIdx - 1].pointer,
++            };
++        }
++        if (closingAction?.kind === "array-min-items") {
++            return { action: closingAction, fromPointer: top.pointer };
++        }
++        if (top.lastMinIdx > startIndex) {
++            return {
++                action: stack[top.lastMinIdx].edgeFromParent.breakAction,
++                fromPointer: stack[top.lastMinIdx - 1].pointer,
++            };
++        }
++        if (isCleanRefBackedge(closingAction)) {
++            return { action: closingAction, fromPointer: top.pointer };
++        }
++        if (top.lastCleanRefIdx > startIndex &&
++            isCleanRefBackedge(stack[top.lastCleanRefIdx].edgeFromParent.breakAction)) {
++            return {
++                action: stack[top.lastCleanRefIdx].edgeFromParent.breakAction,
++                fromPointer: stack[top.lastCleanRefIdx - 1].pointer,
++            };
++        }
++        if (closingAction?.kind === "ref-backedge") {
++            return { action: closingAction, fromPointer: top.pointer };
++        }
++        if (top.lastRefIdx > startIndex) {
++            return {
++                action: stack[top.lastRefIdx].edgeFromParent.breakAction,
++                fromPointer: stack[top.lastRefIdx - 1].pointer,
++            };
++        }
++        return undefined;
++    };
++    for (const startPointer of nodesByPointer.keys()) {
++        if (detachedPointers.has(startPointer) || (color.get(startPointer) ?? 0) !== 0)
++            continue;
++        const startEntry = nodesByPointer.get(startPointer);
++        if (!startEntry || structTaintedNodes.has(startEntry.node))
++            continue;
++        pushFrame(startPointer, startEntry, undefined);
++        while (stack.length > 0) {
++            const top = stack[stack.length - 1];
++            if (top.edgeIndex >= top.edges.length) {
++                popFrame(false);
++                continue;
++            }
++            const edge = top.edges[top.edgeIndex++];
++            if (!isEdgeStillActive(edge))
++                continue;
++            const targetPointer = resolvePointerAlias(pointerAliases, edge.to);
++            if (detachedPointers.has(targetPointer))
++                continue;
++            const targetEntry = nodesByPointer.get(targetPointer);
++            if (!targetEntry || structTaintedNodes.has(targetEntry.node))
++                continue;
++            if (edge.nullableGated && nullableTaintedNodes.has(targetEntry.node))
++                continue;
++            const targetColor = color.get(targetPointer) ?? 0;
++            if (targetColor === 1) {
++                const startIndex = inStackIndex.get(targetPointer);
++                if (startIndex === undefined)
++                    continue;
++                const chosen = chooseCycleBreak(top, startIndex, edge);
++                if (!chosen)
++                    continue;
++                const outcome = applySingleBreakAction(chosen.action);
++                if (!outcome.mutated)
++                    continue;
++                brokeAny = true;
++                breakBudget.remaining -= 1;
++                const unwindRef = { value: stack.length };
++                if (chosen.action.kind === "required-property") {
++                    for (const owner of chosen.action.owners) {
++                        const indices = reqOwnerStack.get(owner);
++                        if (!indices)
++                            continue;
++                        for (const idx of indices) {
++                            if (idx < unwindRef.value && !isEdgeStillActive(stack[idx].edgeFromParent)) {
++                                unwindRef.value = idx;
++                                break;
++                            }
++                        }
++                    }
++                }
++                else if (chosen.action.kind === "array-min-items") {
++                    const indices = minItemsStack.get(chosen.action.owner);
++                    if (indices) {
++                        for (const idx of indices) {
++                            if (idx < unwindRef.value && !isEdgeStillActive(stack[idx].edgeFromParent)) {
++                                unwindRef.value = idx;
++                                break;
++                            }
++                        }
++                    }
++                }
++                else if (chosen.action.kind === "ref-backedge") {
++                    hadRefBackedge = true;
++                    const refNode = chosen.action.refNode;
++                    const targetHasOwners = (ownOwnersMemo.get(chosen.action.target)?.length ?? 0) > 0;
++                    const refHasOwners = outcome.detachedAdditionalProperties && (ownOwnersMemo.get(refNode)?.length ?? 0) > 0;
++                    const needPropTaint = propContainersMemo.has(refNode) &&
++                        (outcome.detachedAdditionalProperties || (propContainersMemo.get(chosen.action.target)?.length ?? 0) > 0);
++                    const needNullableTaint = nullableVisited.has(refNode);
++                    const indices = refNodeStack.get(refNode);
++                    if (indices) {
++                        for (const idx of indices) {
++                            if (idx < unwindRef.value && !isEdgeStillActive(stack[idx].edgeFromParent)) {
++                                unwindRef.value = idx;
++                                break;
++                            }
++                        }
++                    }
++                    if (outcome.detachedAdditionalProperties) {
++                        detachedPointers.add(chosen.fromPointer);
++                        const rawRefs = refCacheByTarget.get(refNode);
++                        if (rawRefs) {
++                            for (const rawRef of rawRefs) {
++                                refCache.delete(rawRef);
++                            }
++                            refCacheByTarget.delete(refNode);
++                        }
++                        // Never taint parentNode (e.g. root); detachedPointers already blocks parent->additionalProperties.
++                        markStructTainted(refNode, unwindRef);
++                        const callers = refRevDeps.get(refNode);
++                        if (callers) {
++                            for (const caller of callers) {
++                                markStructTainted(caller, unwindRef);
++                            }
++                        }
++                    }
++                    if (targetHasOwners || refHasOwners) {
++                        taintStruct([refNode], true, false, unwindRef);
++                    }
++                    if (needPropTaint) {
++                        taintStruct([refNode], false, true, unwindRef);
++                    }
++                    if (needNullableTaint) {
++                        taintNullable(refNode, unwindRef);
++                    }
++                }
++                while (stack.length > unwindRef.value) {
++                    const frame = stack[stack.length - 1];
++                    popFrame(!structTaintedNodes.has(frame.node));
++                }
++                if (breakBudget.remaining <= 0) {
++                    return { brokeAny, hadRefBackedge };
++                }
++            }
++            else if (targetColor === 0) {
++                pushFrame(targetPointer, targetEntry, edge);
++            }
++        }
++    }
++    return { brokeAny, hadRefBackedge };
++}
++/**
++ * Break recursive local `$ref` cycles made solely of mandatory edges so Gemini's
++ * JSON Schema validator accepts them. Non-cyclic schemas, already-safe recursive
++ * schemas (optional property, nullable value, or zero-length-capable array items),
++ * and callers' input objects are left untouched.
++ */
++export function relaxRequiredRefLoops(schema) {
++    if (!isPlainObject(schema) || !hasLocalRef(schema)) {
++        return schema;
++    }
++    if (!hasMandatoryCycle(schema)) {
++        return schema;
++    }
++    const cloned = cloneJsonSchema(schema);
++    const breakBudget = { remaining: countBreakableItems(cloned) + 1 };
++    while (breakBudget.remaining > 0) {
++        const { brokeAny, unwoundBelowTop } = relaxStructuralCyclesPass(cloned, breakBudget);
++        if (!brokeAny || !unwoundBelowTop)
++            break;
++    }
++    while (breakBudget.remaining > 0) {
++        const { brokeAny, hadRefBackedge } = relaxMandatoryCyclesPass(cloned, breakBudget);
++        if (!brokeAny || !hadRefBackedge)
++            break;
++    }
++    return cloned;
++}
+ /**
+  * Convert tools to Gemini function declarations format.
+  *
+@@ -425,7 +2284,7 @@ export function convertTools(tools, useParameters = false, supportsStrictMode =
+                     description: tool.description,
+                     ...(useParameters
+                         ? { parameters: sanitizeForOpenApi(parameters) }
+-                        : { parametersJsonSchema: rewriteConstAsEnum(parameters) }),
++                        : { parametersJsonSchema: relaxRequiredRefLoops(rewriteConstAsEnum(parameters)) }),
+                 };
+             }),
+         },
 diff --git a/dist/api/mistral-conversations.js b/dist/api/mistral-conversations.js
 index 2f592b4486362193572ecfc8f67d85f904284c83..13205c4946c53df700ad07c2160b21d8fd03d2aa 100644
 --- a/dist/api/mistral-conversations.js
