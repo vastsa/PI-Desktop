@@ -697,6 +697,18 @@ export class AgentHost {
     this.hub.ack(subscriptionId, sequence);
   }
 
+  startBackgroundContinuation(principal: Principal, sessionId: string, continuation: TrustedBackgroundContinuation, batchKey?: string) {
+    return this.startTurn(principal, {
+      [TRUSTED_BACKGROUND_CONTINUATION]: continuation,
+      sessionId, admission: "reject_if_busy",
+      input: { text: "Background job result ready" },
+      context: {
+        requestId: `background-continuation-${continuation.id}`,
+        ...(batchKey ? { idempotencyKey: `task-report-${batchKey}` } : {}),
+      },
+    });
+  }
+
   startTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
     return this.admitTurn(principal, params, false);
   }
@@ -831,6 +843,7 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      turn.queuedPairedDevice = principal.pairedDevice === true;
       if (action.sendNow === true) {
         const promotion = await this.queue.promoteTurn(state.id, turn, principal, "new-draft");
         if (promotion === "promoted") {
@@ -879,8 +892,10 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
-      state.activeTurnId = turn.id;
-      state.status = "running";
+      if (!isTerminal(turn.status)) {
+        state.activeTurnId = turn.id;
+        state.status = "running";
+      }
       if (userMessageId) messageIdReservation?.retainForTurn(turn.id);
     }
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
@@ -1446,11 +1461,15 @@ export class AgentHost {
             effectivePermissionMode: record.effectivePermissionMode,
             ...(record.permissionCeiling ? { permissionCeiling: record.permissionCeiling } : {}),
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
-            principal: { subject: record.principalSubject, roles: ["controller"] },
+            principal: {
+              subject: record.principalSubject, roles: ["controller"],
+              ...(turn.queuedPairedDevice && !record.permissionCeiling ? { pairedDevice: true } : {}),
+            },
           });
           turn.runtimeTurnId = started.turnId;
           turn.permissionCeiling = record.permissionCeiling;
           this.runtimeAliases.set(started.turnId, turn.id);
+          if (isTerminal(turn.status)) continue;
           if (!isActive(turn.status)) turn.status = "running";
           turn.queuePosition = undefined;
           turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();

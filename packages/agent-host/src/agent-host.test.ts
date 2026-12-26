@@ -995,6 +995,24 @@ describe("AgentHost turns", () => {
     });
   });
 
+  it.each([true, false])("preserves queued continuation permissions for pairedDevice=%s", async pairedDevice => {
+    const { host, runtime } = build({ permissionMode: "auto" });
+    const principal = { ...controller, pairedDevice };
+    const start = (text: string) => host.startTurn(principal, {
+      sessionId: "s1", admission: "queue", input: { text }, context: { requestId: text },
+    });
+    const first = await start("first");
+    expect((await start("queued")).turn.status).toBe("queued");
+    const end = (id: string) => host.ingest(envelope("s1", id, { type: "agent_end", messageIds: [] }));
+    end(first.turn.id);
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(2));
+    const queued = runtime.prompts[1]!;
+    end("rt_2");
+    await host.startBackgroundContinuation(queued.principal, "s1", { host: {}, id: "job", sourceTurnId: "rt_2" });
+    expect(runtime.prompts[2]?.effectivePermissionMode).toBe(pairedDevice ? "auto" : "ask");
+    expect(runtime.prompts[2]?.permissionCeiling).toBe(queued.permissionCeiling);
+  });
+
   it("queues behind an active turn, drains in order, and aliases runtime ids", async () => {
     const { host, runtime, received } = build();
     const first = await host.startTurn(controller, { sessionId: "s1", input: { text: "one" }, context: { requestId: "r1" } });
