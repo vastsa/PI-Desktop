@@ -144,7 +144,7 @@ fn apply_entity(
         if let (Some(current), Some(incoming)) =
             (current.as_object_mut(), entity.payload.as_object())
         {
-            crate::config_sync::application::apply(current, incoming);
+            crate::config_sync::application::apply(current, incoming)?;
         }
         return st.db.set_setting("app", &current);
     }

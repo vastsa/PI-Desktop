@@ -7,6 +7,7 @@ export type PluginToolInvocation = {
   readonly sessionId: string;
   readonly toolName: string;
   readonly turnId?: string;
+  readonly background?: boolean;
   readonly signal: AbortSignal;
 };
 
@@ -33,6 +34,7 @@ export class PluginToolInvocations {
     const invocation: ActiveInvocation = {
       id: randomUUID(),
       pluginId: input.pluginId,
+      background: input.background,
       sessionId: input.sessionId,
       toolName: input.toolName,
       ...(input.turnId ? { turnId: input.turnId } : {}),

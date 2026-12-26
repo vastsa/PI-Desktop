@@ -255,6 +255,12 @@ pub(crate) fn pin_artifact_directory(
     Ok(ArtifactDirectory(open_pinned(&anchor, Some(base))?.parent))
 }
 
+pub(crate) fn pin_existing_artifact_directory(directory: &Path) -> io::Result<ArtifactDirectory> {
+    Ok(ArtifactDirectory(
+        open_pinned(&directory.join(".anchor"), None)?.parent,
+    ))
+}
+
 pub(crate) fn check_artifact_directory(
     directory: &Path,
     create_from: Option<&Path>,
@@ -388,6 +394,22 @@ pub(crate) fn open_workspace_file(root: &Path, path: &Path) -> io::Result<fs::Fi
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     open_pinned(path, None)?.open_read()
+}
+
+/// Write beneath an already-created private run root. Only missing child
+/// directories, never the run root or its ancestors, may be created.
+pub(crate) fn write_private_file(
+    root: &Path,
+    path: &Path,
+    bytes: &[u8],
+    allow_create: bool,
+) -> io::Result<()> {
+    let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+    let Some(Component::Normal(first)) = relative.components().next() else {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    };
+    let create_from = root.join(first);
+    open_pinned(path, allow_create.then_some(create_from.as_path()))?.write(bytes, allow_create)
 }
 
 fn require_single_link(file: &fs::File) -> io::Result<()> {

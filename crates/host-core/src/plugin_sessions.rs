@@ -115,6 +115,9 @@ fn invalid(message: impl Into<String>) -> anyhow::Error {
     anyhow!("INVALID_PARAMS: {}", message.into())
 }
 
+const AGENT_CHAT_SOURCE: &str = "pi-desktop.plugin-agent";
+const DURABLE_AGENT_CHAT_SOURCE: &str = "pi-desktop.plugin-agent.durable";
+
 fn limit(message: impl Into<String>) -> anyhow::Error {
     anyhow!("LIMIT_EXCEEDED: {}", message.into())
 }
@@ -441,7 +444,14 @@ fn prepare_import(
 }
 
 fn validate_source(source: &str) -> Result<String> {
-    required_text(source, "source", MAX_SOURCE_CHARS)
+    let source = required_text(source, "source", MAX_SOURCE_CHARS)?;
+    if matches!(
+        source.as_str(),
+        AGENT_CHAT_SOURCE | DURABLE_AGENT_CHAT_SOURCE
+    ) {
+        return Err(invalid("source is reserved for saved plugin agent runs"));
+    }
+    Ok(source)
 }
 
 fn parse_source_label(value: &Value) -> Result<Option<&str>> {
@@ -547,6 +557,214 @@ fn write_and_index(
     if let Err(error) = indexed {
         transcripts::remove_session_files(db.data_dir(), &prepared.session_id);
         return Err(error);
+    }
+    Ok(())
+}
+
+/// Save explicit agent output via the regular pathless import index, using a
+/// host-only origin namespace so general imports cannot claim the run ID.
+pub(crate) fn save_agent_chat(
+    db: &Database,
+    plugin_id: &str,
+    run_id: Uuid,
+    mut item: Value,
+    summary: Value,
+) -> Result<String> {
+    let external_id = run_id.to_string();
+    if let Some(id) = find_origin(db, plugin_id, AGENT_CHAT_SOURCE, &external_id)? {
+        return Ok(id);
+    }
+    item["externalId"] = json!(external_id);
+    let mut prepared = prepare_import(db, &item, Uuid::new_v4().to_string(), None)?;
+    prepared.origin_json = serde_json::to_string(&summary)?;
+    let session_id = &prepared.session_id;
+    let marker = crate::plugin_agent::mark_pending(db, session_id)?;
+    let outcome = write_and_index(db, plugin_id, AGENT_CHAT_SOURCE, None, &prepared);
+    if let Err(error) =
+        crate::plugin_agent::finish_pending(db, session_id, &marker, outcome.is_ok())
+    {
+        tracing::warn!(%error, "could not clear pending plugin agent save");
+    }
+    outcome?;
+    Ok(prepared.session_id)
+}
+
+pub(crate) fn visible_agent_origin(
+    db: &Database,
+    id: &str,
+    plugin_id: &str,
+) -> Result<Option<Value>> {
+    let origin: Option<String> = db.conn().query_row(
+        "SELECT o.origin_json FROM session_import_origins o JOIN sessions s ON s.id = o.session_id
+         WHERE s.id = ?1 AND o.plugin_id = ?2 AND o.source_id = ?3 AND o.external_id = s.id
+           AND s.source = o.source_id AND s.deleted_at IS NULL",
+        params![id, plugin_id, DURABLE_AGENT_CHAT_SOURCE], |row| row.get(0),
+    ).optional()?;
+    origin
+        .map(|origin| serde_json::from_str(&origin).map_err(Into::into))
+        .transpose()
+}
+
+pub(crate) fn create_visible_agent_chat(
+    db: &Database,
+    id: &str,
+    plugin_id: &str,
+    mut item: Value,
+    mut origin: Value,
+) -> Result<()> {
+    item["externalId"] = json!(id);
+    let mut prepared = prepare_import(db, &item, id.to_string(), None)?;
+    let path = transcripts::transcript_path(db.data_dir(), id)?;
+    let exists: bool = db.conn().query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if exists || path.try_exists()? {
+        return Err(anyhow::anyhow!(
+            "CONFLICT: plugin agent session ID already exists"
+        ));
+    }
+    origin["createdAt"] = json!(prepared.created_at);
+    origin["seal"] = json!(transcripts::plugin_agent_seal(
+        id,
+        &prepared.created_at,
+        &prepared.records
+    )?);
+    prepared.origin_json = serde_json::to_string(&origin)?;
+    let marker = crate::plugin_agent::mark_pending(db, id)?;
+    let outcome = write_and_index(db, plugin_id, DURABLE_AGENT_CHAT_SOURCE, None, &prepared);
+    if let Err(error) = crate::plugin_agent::finish_pending(db, id, &marker, outcome.is_ok()) {
+        tracing::warn!(%error, "could not clear pending visible plugin agent save");
+    }
+    outcome
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct VisibleAgentRevision {
+    seq: i64,
+    updated_at: i64,
+    origin: Value,
+}
+
+pub(crate) fn visible_agent_history(
+    db: &Database,
+    id: &str,
+    origin: Value,
+    project_id: i64,
+) -> Result<(VisibleAgentRevision, Vec<MessageRecord>)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let conflict =
+        || anyhow::anyhow!("CONFLICT: visible plugin agent chat has been modified or is busy");
+    let (seq, updated_at): (i64, i64) = db
+        .conn()
+        .query_row(
+            "SELECT last_seq, updated_at FROM sessions WHERE id = ?1 AND project_id = ?2
+           AND source = ?3 AND deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = ?1 AND status = 'running')
+           AND NOT EXISTS (SELECT 1 FROM turn_queue WHERE session_id = ?1)",
+            params![id, project_id, DURABLE_AGENT_CHAT_SOURCE],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(conflict)?;
+    if transcripts::read_inflight(db.data_dir(), id)?.is_some() {
+        return Err(conflict());
+    }
+    // Resolve host root aliases (e.g. /var on macOS), never the transcript itself.
+    let root = crate::workspace::simple_canonicalize(db.data_dir())?;
+    let path = transcripts::transcript_path(&root, id)?;
+    // JSON escaping and per-record metadata can amplify the 4 MiB text bound.
+    const MAX_TRANSCRIPT: u64 = 32 * 1024 * 1024;
+    let file = crate::tools::write_scope::open_artifact_file(&path).map_err(|_| conflict())?;
+    let mut digest = Sha256::new();
+    let mut file = file.take(MAX_TRANSCRIPT + 1);
+    let mut buffer = [0; 8192];
+    let mut size = 0u64;
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        size += count as u64;
+        digest.update(&buffer[..count]);
+    }
+    let seal = hex::encode(digest.finalize());
+    if size > MAX_TRANSCRIPT || origin["seal"].as_str() != Some(&seal) {
+        return Err(conflict());
+    }
+    let records = transcripts::read_transcript(db.data_dir(), id)?;
+    if records.len() as i64 != seq {
+        return Err(conflict());
+    }
+    Ok((
+        VisibleAgentRevision {
+            seq,
+            updated_at,
+            origin,
+        },
+        records,
+    ))
+}
+
+pub(crate) fn append_visible_agent_chat(
+    db: &Database,
+    id: &str,
+    plugin_id: &str,
+    mut item: Value,
+    expected: &VisibleAgentRevision,
+    metadata: Value,
+) -> Result<()> {
+    let conflict = || anyhow::anyhow!("CONFLICT: visible plugin agent chat changed during the run");
+    item["externalId"] = json!(id);
+    let prepared = prepare_import(db, &item, id.to_string(), None)?;
+    let project_id = prepared.project_id.ok_or_else(conflict)?;
+    let origin = visible_agent_origin(db, id, plugin_id)?.ok_or_else(conflict)?;
+    let (current, mut records) = visible_agent_history(db, id, origin, project_id)?;
+    if &current != expected {
+        return Err(conflict());
+    }
+    let mut origin = current.origin;
+    let created_at = origin["createdAt"]
+        .as_str()
+        .ok_or_else(conflict)?
+        .to_owned();
+    let old_len = records.len();
+    records.extend(prepared.records);
+    origin["seal"] = json!(transcripts::plugin_agent_seal(id, &created_at, &records)?);
+    origin["binding"] = metadata["binding"].clone();
+    origin["summary"] = metadata["summary"].clone();
+    let tx = db.conn().unchecked_transaction()?;
+    tx.execute(
+        "UPDATE sessions SET last_seq = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, records.len() as i64, prepared.updated_ms],
+    )?;
+    for (offset, (record, text)) in records[old_len..].iter().zip(prepared.texts).enumerate() {
+        sessions::insert_index_row(
+            &tx,
+            id,
+            (old_len + offset) as i64,
+            None,
+            record,
+            text.as_deref(),
+        )?;
+    }
+    tx.execute(
+        "UPDATE session_import_origins SET origin_json = ?2 WHERE session_id = ?1",
+        params![id, serde_json::to_string(&origin)?],
+    )?;
+    // The AppState mutex serializes regular session RPCs with this check and
+    // publish. The old bytes were sealed; no unrelated history is rewritten.
+    transcripts::write_transcript(db.data_dir(), id, &created_at, &records)?;
+    if let Err(error) = tx.commit() {
+        if let Err(restore) =
+            transcripts::write_transcript(db.data_dir(), id, &created_at, &records[..old_len])
+        {
+            tracing::error!(%restore, "failed to restore visible plugin agent chat after index commit failure");
+        }
+        return Err(error.into());
     }
     Ok(())
 }

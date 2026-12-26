@@ -19,7 +19,11 @@ import {
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
 import { LocalContextLimitError } from "./model-request-context.js";
 
+/** Internal marker: survive diagnostic spreads without changing serialized errors. */
+export const CLIENT_REQUEST_FAILURE = Symbol("clientRequestFailure");
+
 export type ClassifiedAgentError = {
+  [CLIENT_REQUEST_FAILURE]?: true;
   code: string;
   message: string;
   retriable: boolean;
@@ -593,7 +597,7 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   // wrappers and non-TypeError instances) must not be shadowed by transport,
   // timeout, rate-limit, or stream keyword checks when no HTTP status exists.
   if (status === undefined && deterministicJsRuntime) {
-    return result("PROVIDER_ERROR", false);
+    return { ...result("PROVIDER_ERROR", false), [CLIENT_REQUEST_FAILURE]: true };
   }
   // Network failures never carry an HTTP status; probe before status logic so
   // "fetch failed" causes don't fall through to the generic bucket. The cause
@@ -632,7 +636,7 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   // produces the identical failure. Probed before the status table so a status
   // some layer attached to the same message cannot re-arm the retry budget.
   if (UNSUPPORTED_ADAPTER_OPTION_PATTERN.test(rawMessage)) {
-    return result("PROVIDER_ERROR", false);
+    return { ...result("PROVIDER_ERROR", false), [CLIENT_REQUEST_FAILURE]: true };
   }
 
   // These terminal billing/account exhaustion errors can also be HTTP 429.
@@ -711,7 +715,7 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   // fallback) fail deterministically. `SyntaxError` stays retryable for
   // truncated/HTML 5xx JSON parse failures.
   if (jsRuntimeErrorName(runtimeErrorSource) || TYPE_ERR_PREFIX.test(rawMessage)) {
-    return result("PROVIDER_ERROR", false);
+    return { ...result("PROVIDER_ERROR", false), [CLIENT_REQUEST_FAILURE]: true };
   }
   if (/stream/i.test(rawMessage)) {
     return result("STREAM_FAILED", true);

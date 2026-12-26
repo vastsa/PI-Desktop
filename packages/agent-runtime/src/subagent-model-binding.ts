@@ -65,9 +65,6 @@ export function subagentModelBinding(opts: {
     model,
     agentThinkingLevel,
     streamFn: (m, context, options) => {
-      retry.headers = undefined;
-      retry.status = undefined;
-      retry.failure = undefined;
       const requestContext = requestTranscript(m, context);
       const requestOptions = withProviderHeaders(
         withOpenCodeSessionHeaders(
@@ -121,14 +118,19 @@ export function subagentModelBinding(opts: {
         m,
         requestContext,
         sessionOptions,
-        (retryOptions) => accountModelStream(m, () =>
-          omitThinking
-            ? models.stream(omitThinkingModel, requestContext, retryOptions)
-            : models.streamSimple(m, requestContext, retryOptions), {
-              providerId: opts.provider.id,
-              nativeCost: opts.provider.modelConfig?.nativeCost,
-              onUsage: opts.onUsage,
-            }),
+        (retryOptions) => {
+          retry.headers = undefined;
+          retry.status = undefined;
+          retry.failure = undefined;
+          return accountModelStream(m, () =>
+            omitThinking
+              ? models.stream(omitThinkingModel, requestContext, retryOptions)
+              : models.streamSimple(m, requestContext, retryOptions), {
+                providerId: opts.provider.id,
+                nativeCost: opts.provider.modelConfig?.nativeCost,
+                onUsage: opts.onUsage,
+              });
+        },
         {
           claim: (error, phase) => retry.claim(error, phase),
           headers: () => retry.headers,

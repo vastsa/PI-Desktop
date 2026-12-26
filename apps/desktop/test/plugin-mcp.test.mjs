@@ -786,7 +786,7 @@ test("discovered mcp tools ride the existing plugin tool path", () => {
   // Remote code the desktop cannot inspect never auto-approves.
   assert.match(register, /risk: "medium"/);
   assert.match(register, /this\.mcpCalls\.run\(/);
-  assert.match(register, /client\.callTool\(tool\.name, toolArgs, signal\)/);
+  assert.match(register, /client\.callTool\(tool\.name, toolArgs, signal, ctx\?\.beforeDispatch\)/);
   // A server that fails to answer must not fail the plugin load.
   assert.match(register, /await client\.connect\(\);\s*\n\s*\} catch \{/);
 });
