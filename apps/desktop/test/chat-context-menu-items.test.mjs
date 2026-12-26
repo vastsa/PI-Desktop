@@ -4,6 +4,7 @@ import test from "node:test";
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
+import * as transcriptText from "../src/lib/chat-transcript-text.ts";
 
 const t = (key) => key;
 const noop = () => {};
@@ -20,6 +21,7 @@ function loadMenuItems() {
     "react/jsx-runtime": jsxRuntime,
     "i18next": {},
     "../../../components/ContextMenu": {},
+    "../../../lib/chat-transcript-text": transcriptText,
     "../../../components/icons": new Proxy({}, { get: () => () => null }),
   };
   const module = { exports: {} };
@@ -201,6 +203,14 @@ test("conversation copy requires a session and dialogue or unloaded history", ()
     messages: [],
   };
   assert.equal(hasConversationToCopy(empty), false);
+  const progress = {
+    role: "assistant", content: "Checking.",
+    providerReplay: { version: 1, blocks: [{
+      type: "text", length: 9, signature: JSON.stringify({ v: 1, id: "m", phase: "commentary" }),
+    }] },
+  };
+  assert.equal(hasConversationToCopy({ ...empty, messages: [progress] }), false);
+  assert.equal(hasConversationToCopy({ ...empty, messages: [progress], hasMoreAfter: true }), true);
   assert.equal(
     hasConversationToCopy({ ...empty, sessionId: undefined, messages: [{ role: "user", content: "hello" }] }),
     false,
