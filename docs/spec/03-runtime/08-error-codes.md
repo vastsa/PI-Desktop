@@ -327,8 +327,8 @@ codes surface through the same error object as any other call.
 | code | retriable | meaning |
 |---|---|---|
 | `HOST_DISCONNECTED` | yes | the remote host connection dropped; in-flight calls are rejected and the client reconnects and resubscribes by cursor |
-| `HOST_BOOTSTRAP_FAILED` | no | provisioning the remote `pi-host` over SSH failed (download, checksum mismatch, or `install.sh`); `details.reason` names the stage |
-| `HOST_VERSION_MISMATCH` | no | the remote `pi-host` version does not match the desktop; the desktop refuses to drive an incompatible host |
+| `HOST_BOOTSTRAP_FAILED` | no | SSH provisioning, startup or live pairing failed. When available, `details.step` identifies the failed stage. See the recovery steps below. |
+| `HOST_VERSION_MISMATCH` | no | An idle installation needs verified realignment, a legacy Host has a different release, or required workspace capabilities are missing. A live Host advertising `pairingProtocol: 1` may use a different release if identity, RACP and workspace checks pass. |
 | `REMOTE_AUTH_FAILED` | no | the device or pairing token was rejected on the RACP-WS upgrade |
 | `REMOTE_CONNECTION_FAILED` | yes | the RACP-WS transport could not connect (non-loopback URL, refused socket) |
 | `REMOTE_FORWARD_FAILED` | yes | the SSH loopback port forward could not be established |
@@ -337,6 +337,17 @@ codes surface through the same error object as any other call.
 | `PAIRING_FAILED` | no | `connection/pair` could not mint a device credential |
 | `PAIRING_TOKEN_EXPIRED` | no | the single-use pairing token expired before pairing completed |
 | `CAPABILITY_UNAVAILABLE` | no | an operation was requested for a capability the host advertised as unavailable (e.g. attachments, tool relay) |
+
+SSH installation and reconnect use these `HOST_BOOTSTRAP_FAILED` values in
+`details.step`. A specific recovery step takes precedence over the original
+version mismatch when realignment fails. Show the localized remedy without
+exposing raw SSH output.
+
+| `details.step` | Recovery |
+|---|---|
+| `host-in-use` | Retry when the Host can accept another device. Schedule any required legacy Host upgrade when other devices are idle. |
+| `database-too-new` | Update Desktop to a release that supports the remote database. Keep the database intact. |
+| `database-check-failed` | Check that the remote account can read the database and retry the compatibility check. |
 
 ### 3.9 Live Voice
 

@@ -112,7 +112,7 @@ export type SshBootstrapOutcome = {
 };
 
 export type SshBootstrap = {
-  bootstrap(request: RemoteHostBootstrapRequest, options?: { signal?: AbortSignal }): Promise<SshBootstrapOutcome>;
+  bootstrap(request: RemoteHostBootstrapRequest, options?: { signal?: AbortSignal; expectedHostId?: string }): Promise<SshBootstrapOutcome>;
 };
 
 const DEFAULT_READY_TIMEOUT_SEC = 120;
@@ -137,6 +137,9 @@ const REMOTE_STEP_MESSAGES: Record<string, string> = {
   "ready-timeout": "the remote pi-host started but did not become ready in time",
   "host-exited": "the remote pi-host process exited before it became ready",
   "host-start-failed": "the remote pi-host process failed to start",
+  "host-in-use": "the running Host could not issue a fresh pairing token and was left running",
+  "database-too-new": "the remote database requires a newer Desktop release",
+  "database-check-failed": "could not safely read the remote database version",
 };
 
 function remoteStepMessage(step: string): string {
@@ -273,7 +276,11 @@ export function createSshBootstrap(deps: SshBootstrapDeps): SshBootstrap {
       try {
         // 1. Ask the remote machine what it is.
         mark("probe");
-        const probe = await transport.exec("uname -s && uname -m");
+        const probe = await transport.exec(
+          'uname -s && uname -m && (base="$HOME/.pi-desktop/pi-host"; if [ -S "$base/admin.sock" ] && [ -f "$base/admin.lock" ] && [ ! -L "$base/admin.lock" ]; then ' +
+          'pid=$(cat "$base/admin.lock"); case "$pid" in ""|*[!0-9]*|0) ;; *) ' +
+          'if ps -ww -p "$pid" -o command= 2>/dev/null | grep -Eq "(^|[ /])pi-host[.]js( |$)"; then echo PI_LIVE_OWNER; fi ;; esac; fi)',
+        );
         signal?.throwIfAborted();
         const remoteTarget = resolveTarget(probe.stdout);
         if (!remoteTarget) {
@@ -295,10 +302,13 @@ export function createSshBootstrap(deps: SshBootstrapDeps): SshBootstrap {
         mark("resolve-release");
         const urls = piHostArtifactUrls(deps.version, remoteTarget);
         const artifactName = piHostArtifactName(deps.version, remoteTarget);
-        mark("download-checksum");
-        const expectedSha256 = parseChecksumFile(await fetchChecksum(urls.checksum, signal), artifactName);
+        // This hint saves a network round-trip. The locked script checks ownership
+        // again and cannot install without a published digest if the owner exits.
+        const liveHint = probe.stdout.split(/\r?\n/).includes("PI_LIVE_OWNER");
+        if (!liveHint) mark("download-checksum");
+        const expectedSha256 = liveHint ? "" : parseChecksumFile(await fetchChecksum(urls.checksum, signal), artifactName);
         signal?.throwIfAborted();
-        if (!expectedSha256) {
+        if (expectedSha256 == null || (!liveHint && !expectedSha256)) {
           throw fail(
             `no usable SHA-256 published for ${artifactName}`,
             ErrorCodes.HOST_BOOTSTRAP_FAILED,
@@ -355,7 +365,11 @@ export function createSshBootstrap(deps: SshBootstrapDeps): SshBootstrap {
             },
           );
         }
-        if (!versionsMatch(parsed.ready.version, deps.version)) {
+        if (options.expectedHostId && options.expectedHostId !== parsed.ready.hostId) {
+          throw fail("Remote Host identity changed", "HOST_AUTH_FAILED");
+        }
+        const live = parsed.steps.includes("live") && parsed.ready.pairingProtocol === 1;
+        if (!live && !versionsMatch(parsed.ready.version, deps.version)) {
           throw fail(
             `the remote host runs ${parsed.ready.version}; this desktop runs ${deps.version}`,
             ErrorCodes.HOST_VERSION_MISMATCH,
