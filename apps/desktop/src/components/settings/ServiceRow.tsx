@@ -90,9 +90,9 @@ export function ServiceRow({
         onOpen && "is-openable",
       )}
       data-provider-id={provider.id}
-      aria-label={t(onOpen ? "settings.serviceRowLabel" : "settings.reorderProvider", {
-        name: title.label,
-      })}
+      aria-label={reorderAttributes["aria-disabled"]
+        ? title.label
+        : t(onOpen ? "settings.serviceRowLabel" : "settings.reorderProvider", { name: title.label })}
       tabIndex={onOpen ? 0 : reorderAttributes.tabIndex}
       aria-disabled={onOpen ? busy : reorderAttributes["aria-disabled"]}
       onPointerDown={(event) => {

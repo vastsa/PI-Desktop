@@ -2304,6 +2304,8 @@ sklm: {
     "reorderProvider": "Reihenfolge von {{name}} ändern. Ziehen oder die Pfeiltasten nach oben und unten verwenden.",
     "serviceRowLabel": "{{name}}. Eingabetaste zum Bearbeiten; ziehen oder die Pfeiltasten nach oben und unten zum Umsortieren verwenden.",
     "serviceRowActions": "Aktionen für {{name}}",
+    searchProviders: "KI-Anbieter suchen",
+    noMatchingProviders: "Keine passenden KI-Anbieter",
     providerOrderFailed: "Anbieterreihenfolge konnte nicht gespeichert werden: {{error}}",
     "modelAlias": "Alias",
     "modelAliasHint": "Wird überall angezeigt, wo das Modell benannt wird; die ID bleibt die Identität der Anfrage.",
