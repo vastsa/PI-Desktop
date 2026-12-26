@@ -8,6 +8,7 @@ import {
   estimateTokens,
 } from "./pi-runtime-estimates.js";
 import { convertToLlm, serializeConversation } from "./pi-runtime-messages.js";
+import { countCjkChars } from "./output-cap.js";
 import type { CompactionPreparation } from "./pi-runtime-types.js";
 import { DEFAULT_MAX_TOKENS } from "./provider-binding.js";
 
@@ -78,22 +79,76 @@ export type CompactionSummaryInput = Pick<
 >;
 
 /**
+ * CJK-aware token estimate of one serialized prompt string: the chars/3.5
+ * baseline pi's text estimator uses, plus the shortfall the baseline charges
+ * CJK text — Han, kana, and Hangul tokenize at ~1 token per character while
+ * the baseline bills them 1/3.5, so 0.75 tokens per CJK character are added
+ * back (issue #2364). A CJK prompt that looks like it fits at chars/3.5 is
+ * otherwise sent whole and rejected as a context overflow.
+ */
+export function estimatePromptTextTokens(text: string): number {
+  return (
+    Math.ceil(text.length / ESTIMATED_TEXT_CHARS_PER_TOKEN) +
+    Math.ceil(countCjkChars(text) * 0.75)
+  );
+}
+
+/** CJK characters carried by one message's text-bearing content blocks. */
+function messageCjkChars(message: AgentMessage): number {
+  const content: unknown = (message as { content?: unknown }).content;
+  if (typeof content === "string") return countCjkChars(content);
+  if (!Array.isArray(content)) return 0;
+  let count = 0;
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const record = block as { type?: unknown; [key: string]: unknown };
+    if (record.type === "text" && typeof record.text === "string") {
+      count += countCjkChars(record.text);
+    } else if (record.type === "thinking" && typeof record.thinking === "string") {
+      count += countCjkChars(record.thinking);
+    } else if (
+      (record.type === "toolCall" || record.type === "functionCall") &&
+      typeof record.name === "string"
+    ) {
+      // JSON.stringify leaves Han unescaped, so the arguments the provider
+      // receives carry the same characters the correction has to charge.
+      const payload = (() => {
+        try {
+          const serialized = JSON.stringify(record.arguments ?? record.input);
+          return serialized === undefined ? "" : serialized;
+        } catch {
+          return "";
+        }
+      })();
+      count += countCjkChars(record.name) + countCjkChars(payload);
+    }
+  }
+  return count;
+}
+
+/** Per-message chunk cost: pi's estimator plus the CJK shortfall it ignores. */
+function estimateChunkMessageTokens(message: AgentMessage): number {
+  return (
+    Math.ceil(estimateTokens(message)) +
+    Math.ceil(messageCjkChars(message) * 0.75)
+  );
+}
+
+/**
  * Tokens the summary request(s) will carry for this input, using pi's own
  * serialization and text-token estimate. A split turn issues two requests
  * (history, then turn prefix);
  * the larger one is the one that has to fit.
  */
 export function estimateSummaryPromptTokens(input: CompactionSummaryInput): number {
-  const historyChars =
-    serializeConversation(convertToLlm(input.messagesToSummarize)).length +
-    (input.previousSummary?.length ?? 0);
-  const turnPrefixChars =
+  const history =
+    serializeConversation(convertToLlm(input.messagesToSummarize)) +
+    (input.previousSummary ?? "");
+  const turnPrefix =
     input.isSplitTurn && input.turnPrefixMessages.length > 0
-      ? serializeConversation(convertToLlm(input.turnPrefixMessages)).length
-      : 0;
-  return Math.ceil(
-    Math.max(historyChars, turnPrefixChars) / ESTIMATED_TEXT_CHARS_PER_TOKEN,
-  );
+      ? serializeConversation(convertToLlm(input.turnPrefixMessages))
+      : "";
+  return Math.max(estimatePromptTextTokens(history), estimatePromptTextTokens(turnPrefix));
 }
 
 /**
@@ -147,17 +202,63 @@ function boundToolResultText(text: string): string {
 }
 
 /**
- * Output allowance one summary request gets: the smaller of 80% of the request
- * headroom and the model's own output budget. pi makes the same computation
- * when it caps the summary request, so the chunk planner and the guard agree.
+ * Share of the full model context window a standalone summary request may
+ * spend on output before the bounded summary cap applies (issue #3114).
+ * Decoupled from ordinary-request `requestHeadroom` so narrowing request
+ * headroom never truncates compaction summaries on small or medium windows.
+ */
+export const COMPACTION_SUMMARY_WINDOW_OUTPUT_RATIO = 0.2;
+
+function positiveLimit(value: number | undefined): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Math.max(1, Math.round(value));
+}
+
+/**
+ * The summary output allowance before the bounded summary cap applies
+ * (compaction-summary-budget.ts, issues #3099 / #3114): capped by the model's
+ * own output limit and by 20% of the model context window when known (falling
+ * back to 80% of `requestHeadroom` only for callers that pass headroom alone).
  */
 export function compactionSummaryOutputBudget(input: {
+  contextWindow?: number;
+  hardLimit?: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
 }): number {
+  const modelMax = positiveLimit(input.modelMaxTokens) ?? DEFAULT_MAX_TOKENS;
+  const window =
+    positiveLimit(input.contextWindow) ??
+    (typeof input.hardLimit === "number" && Number.isFinite(input.hardLimit) && input.hardLimit > 0
+      ? Math.round(input.hardLimit + Math.max(0, input.requestHeadroom))
+      : undefined);
+  const windowCap =
+    window !== undefined
+      ? Math.max(1, Math.floor(window * COMPACTION_SUMMARY_WINDOW_OUTPUT_RATIO))
+      : Math.max(1, Math.floor(Math.max(0, input.requestHeadroom) * 0.8));
+  return Math.min(windowCap, modelMax);
+}
+
+/**
+ * Largest output ceiling one summary request can send: the visible summary
+ * cap plus the largest reasoning reserve, never above the summary output
+ * allowance (see compaction-summary-budget.ts, issue #3099). The input limit
+ * reserves exactly this much, so a bounded summary leaves more room for its prompt.
+ */
+export function compactionSummaryRequestOutputCeiling(input: {
+  contextWindow?: number;
+  inputLimit?: number;
+  hardLimit: number;
+  requestHeadroom: number;
+  modelMaxTokens?: number;
+  summaryCap: number;
+  reasoningReserve: number;
+}): number {
   return Math.min(
-    Math.floor(input.requestHeadroom * 0.8),
-    Math.max(1, Math.round(input.modelMaxTokens || DEFAULT_MAX_TOKENS)),
+    compactionSummaryOutputBudget(input),
+    input.summaryCap + input.reasoningReserve,
   );
 }
 
@@ -165,25 +266,37 @@ export function compactionSummaryOutputBudget(input: {
  * Tokens the summary prompt may carry inside this window. A prompt at or above
  * it cannot be sent with room for the summary itself, so the guard rejects it —
  * and the chunk planner splits the range so every chunk stays below it.
+ * `outputCeiling` is the most one summary request may ask the provider for;
+ * without it the summary output allowance is reserved. Any independent model
+ * `inputLimit` also bounds the prompt so summary requests never exceed it.
  */
 export function compactionSummaryInputLimit(input: {
+  contextWindow?: number;
+  inputLimit?: number;
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
+  outputCeiling?: number;
 }): number {
-  return Math.max(
-    1,
-    input.hardLimit +
-      input.requestHeadroom -
-      compactionSummaryOutputBudget(input) -
-      COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS,
-  );
+  const window =
+    positiveLimit(input.contextWindow) ??
+    Math.max(1, Math.round(input.hardLimit + Math.max(0, input.requestHeadroom)));
+  const byWindow =
+    window -
+    (input.outputCeiling ?? compactionSummaryOutputBudget(input)) -
+    COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS;
+  const declaredInput = positiveLimit(input.inputLimit);
+  const byInput =
+    declaredInput !== undefined
+      ? declaredInput - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS
+      : byWindow;
+  return Math.max(1, Math.min(byWindow, byInput));
 }
 
 /**
  * Room one chunk keeps for the summary its prompt carries. The first chunk
- * carries `previousSummary`; every later chunk carries a summary no larger
- * than the model's output budget. The carried text is measured with the same
+ * carries `previousSummary`; every later chunk carries a running summary no
+ * larger than `outputBudget` — the bounded summary cap. The carried text is measured with the same
  * character estimate as {@link estimateSummaryPromptTokens}. Reserving it at
  * four characters per token under-counts the guard by 12.5%, and the chunk
  * margin applies only to what remains, so the first chunk can leave the window
@@ -194,7 +307,9 @@ export function compactionSummaryReserveTokens(input: {
   outputBudget: number;
 }): number {
   return Math.max(
-    Math.ceil((input.previousSummary?.length ?? 0) / ESTIMATED_TEXT_CHARS_PER_TOKEN),
+    input.previousSummary
+      ? estimatePromptTextTokens(input.previousSummary)
+      : 0,
     input.outputBudget,
   );
 }
@@ -214,6 +329,30 @@ export function compactionSummaryReserveTokens(input: {
  * message larger than the budget is truncated rather than dropped, so no message
  * ever leaves the summary's scope.
  */
+/**
+ * Largest character budget that keeps a truncated message inside the chunk's
+ * token budget. Plain ASCII keeps the chars/3.5 cap; a CJK-bearing message is
+ * cut further by binary search so the truncated text still meets the same
+ * CJK-aware estimate the guard and the planner use (issue #2364).
+ */
+function chunkTruncationChars(message: AgentMessage, budgetTokens: number): number {
+  const asciiCap = Math.floor(budgetTokens * ESTIMATED_TEXT_CHARS_PER_TOKEN);
+  if (messageCjkChars(message) === 0) return asciiCap;
+  let lo = 0;
+  let hi = asciiCap;
+  while (lo < hi) {
+    const mid = lo + Math.ceil((hi - lo) / 2);
+    const truncated = truncateMessageText(
+      message,
+      mid,
+      SUMMARY_CHUNK_TRUNCATION_MARKER,
+    );
+    if (estimateChunkMessageTokens(truncated) <= budgetTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 export function planSummaryChunks(
   input: CompactionSummaryInput,
   options: { summaryInputLimit: number; reserveTokens: number },
@@ -222,7 +361,9 @@ export function planSummaryChunks(
     ...input.messagesToSummarize,
     ...(input.isSplitTurn ? input.turnPrefixMessages : []),
   ];
-  if (range.length === 0) return undefined;
+  // Splitting history cannot make room for a carried summary that already
+  // fills the window. Never manufacture a one-token chunk in that case.
+  if (range.length === 0 || options.reserveTokens >= options.summaryInputLimit) return undefined;
   const budget = Math.max(
     1,
     Math.floor(
@@ -234,7 +375,7 @@ export function planSummaryChunks(
   let current: AgentMessage[] = [];
   let tokens = 0;
   for (const message of range) {
-    const cost = Math.max(1, Math.ceil(estimateTokens(message)));
+    const cost = Math.max(1, estimateChunkMessageTokens(message));
     if (current.length > 0 && tokens + cost > budget) {
       chunks.push(current);
       if (chunks.length >= COMPACTION_SUMMARY_MAX_CHUNKS) return undefined;
@@ -245,7 +386,7 @@ export function planSummaryChunks(
       cost > budget
         ? truncateMessageText(
             message,
-            Math.floor(budget * ESTIMATED_TEXT_CHARS_PER_TOKEN),
+            chunkTruncationChars(message, budget),
             SUMMARY_CHUNK_TRUNCATION_MARKER,
           )
         : message,

@@ -16,11 +16,13 @@
  *
  * 因此本插件自己承担全部安全责任：
  *   ① 路径包含：规范化 + realpath 双重校验，拒绝 .. 与符号链接 / junction 逃逸
- *   ② 敏感路径黑名单：.env* / .ssh / *.pem / .git/** 等读写全拒
+ *   ② 敏感路径黑名单：.ssh / .aws / .gnupg / .git/** / *.pem / id_rsa* 等读写全拒；
+ *      `.env` 与 `.env.*` 自 0.14.0 起不再屏蔽（它们是项目自己的配置，见下）
  *   ③ 原子写：临时文件 → fsync → chmod → rename，中断不留半写文件
  *   ④ 冲突检测：mtimeMs + size 作为乐观锁，外部改动过的文件不静默覆盖
  *   ⑤ 写入审计：追加到插件数据目录 write-audit.jsonl（宿主审计不到这条路径）
- *   ⑥ 上限：文本预览 2 MiB / 图片 8 MiB / 音视频与 PDF 24 MiB / 写入 8 MiB /
+ *   ⑥ 上限：文本预览 2 MiB / 图片 8 MiB / 音视频与 PDF 24 MiB / xlsx 8 MiB /
+ *      写入 8 MiB /
  *      单目录 3000 条 / 搜索分页（二进制预览走 base64，所以单独设限）
  *   ⑦ 宿主请求打开：宿主可以要求视图打开项目之外的文件（会话临时目录 / 附件，
  *      路径由宿主自己选定）。视图带 external: true 时才放行绝对路径，这条路径
@@ -39,6 +41,9 @@
  */
 
 const fs = require("node:fs/promises");
+const { AsyncLocalStorage } = require("node:async_hooks");
+const requestRoot = new AsyncLocalStorage();
+const zlib = require("node:zlib");
 const path = require("node:path");
 const { isRemoteWorkspace, invokeRemote } = require("./remote-workspace.js");
 
@@ -48,13 +53,36 @@ const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const MAX_PDF_BYTES = 24 * 1024 * 1024;
+const MAX_XLSX_BYTES = 8 * 1024 * 1024;
+/**
+ * 解压后的单个部件上限。文件体积上限只管压缩包：8 MiB 的 xlsx 里一个 repeated
+ * 字符的 sharedStrings 能膨胀到几 GB，不设这道闸门就是给内存留了个洞。
+ */
+const MAX_XLSX_PART_BYTES = 32 * 1024 * 1024;
+const MAX_XLSX_SHEETS = 8;
+const MAX_XLSX_ROWS = 5000;
+const MAX_XLSX_COLS = 60;
+const MAX_XLSX_CELLS = 80000;
+/** 单格文字上限：一个长到几十 MB 的单元格会让整张表只剩它自己。 */
+const MAX_XLSX_CELL_CHARS = 2000;
+/** 整份预览文本上限，与文本预览的 2 MiB 对齐（这份文本还要走 IPC 到视图）。 */
+const MAX_XLSX_TEXT_CHARS = 2 * 1024 * 1024;
+/** 这些扩展名是工作簿容器：读出来的是派生文本，写回只会毁掉文件。 */
+const WORKBOOK_EXT = /^\.(?:xlsx|xlsm|xltx|xltm)$/;
 const MAX_WRITE_BYTES = 8 * 1024 * 1024;
-const MAX_LIST_ENTRIES = 3000;
+const LIST_PAGE_SIZE = 512;
+const listSessions = new Map();
+function releaseListing(cursor) {
+  const listing = listSessions.get(cursor);
+  if (!listing) return;
+  clearTimeout(listing.expiry);
+  listSessions.delete(cursor);
+}
+const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 /** prefs.projectRoots 最多记多少个项目；超出按最久没用过的淘汰。 */
 const MAX_PROJECT_ROOTS = 20;
 const MAX_SEARCH_MATCHES = 60;
-const MAX_SEARCH_SCANNED = 200000;
-const SEARCH_BUDGET_MS = 3000;
+const SEARCH_BUDGET_MS = 100;
 const MAX_SEARCH_SESSIONS = 4;
 const AUDIT_MAX_BYTES = 1024 * 1024;
 
@@ -98,7 +126,12 @@ const MEDIA_MIME = new Map([
 ]);
 
 // ── 敏感路径黑名单（读与写都拒绝） ──────────────────────────────────────────
-
+//
+// 0.14.0 起 `.env` 与 `.env.*` 不再屏蔽（issue #14）：它们是项目自己的配置，跟
+// 编辑器里其它被 .gitignore 忽略的文件一样应该能看能改。真正装着凭据的东西照旧
+// 全拒——私钥材料（id_rsa* / *.pem / *.key / *.p12 / *.pfx / *.keystore / *.jks）、
+// 凭据目录（.ssh / .aws / .gnupg / .gpg）、凭据文件（.npmrc / .netrc / _netrc /
+// .git-credentials）与 .git 内部。
 const DENY_SEGMENTS = new Set([
   ".git",
   ".ssh",
@@ -110,8 +143,7 @@ const DENY_SEGMENTS = new Set([
   ".netrc",
   "_netrc",
 ]);
-const DENY_EXACT_NAMES = new Set([".env"]);
-const DENY_NAME_PREFIXES = [".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+const DENY_NAME_PREFIXES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
 const DENY_EXTENSIONS = new Set([".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"]);
 
 /** 写入额外拒绝：依赖目录体量巨大且几乎不可能手改。 */
@@ -130,7 +162,9 @@ const IGNORE_FILE_NAMES = [".gitignore", ".ignore"];
 let dataPath = null;
 let prefs = {
   splitRatio: 0.32,
-  /** 左侧文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
+  sidebarWidth: null,
+  sidebarPosition: "left",
+  /** 侧栏文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
   treeCollapsed: false,
   showIgnored: false,
   /**
@@ -141,6 +175,7 @@ let prefs = {
   mdPreview: false,
   csvTable: true,
   jsonTree: false,
+  wrapLines: true,
   tablePageSize: 1000,
   /**
    * 项目组里「当前在看哪个 folder root」的记忆：projectKey → 绝对路径。
@@ -191,7 +226,6 @@ function isDenied(relPath, mode) {
   for (const segment of segmentsOf(relPath)) {
     const lower = segment.toLowerCase();
     if (DENY_SEGMENTS.has(lower)) return true;
-    if (DENY_EXACT_NAMES.has(lower)) return true;
     if (DENY_NAME_PREFIXES.some((prefix) => lower.startsWith(prefix))) return true;
     if (DENY_EXTENSIONS.has(path.extname(lower))) return true;
     if (mode === "write" && WRITE_DENY_SEGMENTS.has(lower)) return true;
@@ -217,6 +251,8 @@ async function exists(target) {
  * projectGroup()：两者刻意分开，免得视图把「基点」当成「组的身份」来记忆。
  */
 async function currentRoot() {
+  const directory = requestRoot.getStore();
+  if (directory) return directory;
   const workspace = await pi.workspace.get();
   if (!workspace?.path) return null;
   if (isRemoteWorkspace(workspace)) throw fail("REMOTE_UNSUPPORTED", "Remote files must use the Host read gateway");
@@ -224,14 +260,25 @@ async function currentRoot() {
 }
 
 /**
- * 组形状：path / name 是组的**主根**（与 pi.workspace.get 完全一致），projectId
- * 与 roots 原样透传给视图（宿主没给就一个都不带）。视图只从这里认「这是哪个组、
- * 一共有哪些 folder」，当前看的是哪个由 prefs.projectRoots 推导。
+ * The view identifies the group by its primary root, which can differ from
+ * workspace.path when the active session still belongs to a secondary root.
+ * The folder being browsed is tracked separately in prefs.projectRoots.
  */
-async function projectGroup() {
-  const workspace = await pi.workspace.get();
-  if (!workspace?.path) return null;
-  return rootPayload(workspace, primaryRootOf(rootsOf(workspace)));
+async function projectGroup(workspace) {
+  const project = workspace?.path ? rootPayload(workspace, projectPrimaryRoot(workspace)) : null;
+  if (isRemoteWorkspace(workspace) || !pi.session?.getActiveDirectory) return project;
+  let directory;
+  try {
+    directory = await pi.session.getActiveDirectory();
+  } catch (error) {
+    console.warn('Session directory unavailable:', /^[A-Z_]{1,32}$/.test(error?.code) ? error.code : 'INTERNAL');
+    return project;
+  }
+  if (!directory?.sessionId || typeof directory.path !== "string" || !path.isAbsolute(directory.path)) return project;
+  const sessionDirectory = { sessionId: directory.sessionId, path: directory.path };
+  if (!directory.projectPath) return { path: directory.path, name: path.basename(directory.path), sessionDirectory };
+  if (!project || !samePath(project.path, directory.projectPath)) return project;
+  return { ...project, sessionDirectory };
 }
 
 /** 把一个 root 包成发给视图的形状（基点路径 + 名字 + 组信息）。 */
@@ -392,6 +439,12 @@ async function resolveTarget(payload, mode) {
  * 项目外路径，那条路仍归 resolveExternal 管。
  */
 async function resolveGroupAbsolute(rawPath, mode) {
+  const directory = requestRoot.getStore();
+  if (directory) {
+    const abs = path.resolve(rawPath);
+    if (!isInside(directory.path, abs)) throw fail("ESCAPE", "path escapes the selected directory");
+    return resolveInsideRoot(relativeToRoot(directory.path, abs), { mode });
+  }
   const workspace = await pi.workspace.get();
   if (!workspace?.path) throw fail("NO_WORKSPACE", "no project is open");
 
@@ -431,11 +484,15 @@ function canonicalPath(target) {
   return (trimmed || String(target)).replace(/\\/g, "/");
 }
 
-/** 同一个目录的两种写法（Windows 盘符 / 路径大小写、末尾斜杠）。 */
+/** 同一个目录的两种写法（Windows/macOS 大小写与末尾斜杠；Linux 保持大小写敏感）。 */
 function samePath(left, right) {
   const a = canonicalPath(left);
   const b = canonicalPath(right);
-  return a === b || a.toLowerCase() === b.toLowerCase();
+  if (a === b) return true;
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
 }
 
 /** roots 里按路径命中一个 root：先精确比，再忽略大小写比一次。 */
@@ -494,11 +551,16 @@ function primaryRootOf(roots) {
   return roots.find((entry) => entry.primary === true) ?? roots[0];
 }
 
+// Both view payloads and their receivers must use the same project identity.
+function projectPrimaryRoot(workspace) {
+  return primaryRootOf(rootsOf(workspace));
+}
+
 /** 记忆键：优先 projectId；宿主没给就退回主根路径（前缀让两种键不会互相撞上）。 */
 function projectKeyOf(workspace) {
   return typeof workspace.projectId === "string" && workspace.projectId
     ? `p:${workspace.projectId}`
-    : `r:${workspace.path}`;
+    : `r:${projectPrimaryRoot(workspace).path}`;
 }
 
 /**
@@ -554,6 +616,8 @@ async function selectRoot(workspace, rootPath) {
  * 两个 root 下的同名相对路径根本不是同一个文件。
  */
 function dropRootScopedCaches() {
+  gitViewEpoch = gitEpoch();
+  for (const cursor of listSessions.keys()) releaseListing(cursor);
   searchSessions.clear();
   for (const key of [...sqliteHandles.keys()]) closeSqliteHandle(key);
 }
@@ -695,23 +759,23 @@ async function audit(entry) {
 // 状态**不是自己解析 .git/** 得来的，而是跑工作区里真实存在的 git（只读子命令
 // status / diff / rev-parse）。两条理由：
 //   ① 索引格式（v2/v3/v4、扩展块、稀疏索引）、工作树状态、rename 检测、
-//      .gitattributes 的 filters 与换行归一化，都要复刻一遍。自己算出来的状态
+//      .gitattributes 的内建换行归一化，都要复刻一遍。自己算出来的状态
 //      迟早和 git 对不上——而「和 git 对不上」正是这个功能的全部价值所在。
 //   ② 插件进程跑在宿主给的最小环境里（child-process-env.ts 只放行 PATH 等少量
 //      变量），git 就在 PATH 上，spawn 得到；状态也因此跟着用户的 git 版本走。
 //
 // 边界：
-//   · 只跑只读子命令，从不传会写索引 / 联网的开关。GIT_OPTIONAL_LOCKS=0 让
+//   · 徽标与差异只读；只有本地 Changes 面板的独立通道能修改暂存区和创建提交。GIT_OPTIONAL_LOCKS=0 让
 //     status 不为了刷新索引去抢 .git/index.lock；GIT_TERMINAL_PROMPT=0 保证任何
 //     意外的交互都变成一次立即失败，而不是把面板挂住。
 //   · 每个子命令都有超时（5s）与输出上限，超了直接 kill。面板通道的总预算是 30s，
 //     一次列表最多再叠一层 2s 的结果缓存。
-//   · 路径仍然先过 resolveInsideRoot（根内包含 + 凭据黑名单）；传给 git 的是
+//   · 差异与写操作检查凭据、符号链接、路径包含与 Git 路径类型；传给 git 的是
 //     **根相对**路径，并配 GIT_LITERAL_PATHSPECS=1——文件名里带 ":(top)" 之类
 //     也不会被当成 pathspec 魔法。git 在这里只是被问了一句「这些文件怎么样」。
 //   · git 缺失 / 当前文件夹不是仓库 / 超时 / 任何意外，都只是「没有状态」：
 //     全部降级成 null，绝不影响列目录与读写。
-//   · 子模块只看指针本身变没变（--ignore-submodules=none），不递归进子模块工作区。
+//   · 不进入子模块工作区，不运行仓库配置的 hooks、filters 或 textconv。
 
 const GIT_TIMEOUT_MS = 5000;
 /** 同一 root 的结果缓存：一次展开目录往往连带好几次列表调用。 */
@@ -761,19 +825,25 @@ function childSpawnFn() {
 /** 探测成功的 git 可执行文件；null = 还没试过。 */
 let gitBinary = null;
 
-function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS } = {}) {
+function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS, signal, consume } = {}) {
   const spawn = childSpawnFn();
   if (!spawn) return Promise.reject(fail("GIT_UNAVAILABLE", "child processes are unavailable"));
+  if (signal?.aborted) {
+    return Promise.resolve({ code: -1, stdout: Buffer.alloc(0), truncated: false, timedOut: false, aborted: true, stderr: "" });
+  }
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(binary, args, {
+      child = spawn(binary, ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], {
         cwd: rootPath,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
         env: {
-          ...process.env,
-          // 只读三件套：别抢索引锁、别开分页器、别弹交互提示。
+          // Never inherit an alternate index, work tree, git-dir, config or executable override.
+          ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))),
+          GIT_NO_REPLACE_OBJECTS: "1",
+          GIT_NO_LAZY_FETCH: "1",
+          GIT_ALLOW_PROTOCOL: "",
           GIT_OPTIONAL_LOCKS: "0",
           GIT_PAGER: "cat",
           GIT_TERMINAL_PROMPT: "0",
@@ -791,26 +861,46 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS }
     let size = 0;
     let truncated = false;
     let timedOut = false;
+    let aborted = false;
     let stderr = "";
     let settled = false;
+
+    const onAbort = () => {
+      aborted = true;
+      try { child.kill("SIGKILL"); } catch {}
+    };
 
     const finish = (settle, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       settle(value);
     };
 
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
+
     const timer = setTimeout(() => {
       timedOut = true;
-      // close 可能被后代进程继承的管道拖住；截止时间必须直接结束等待。
-      finish(reject, fail("GIT_TIMEOUT", "git command timed out"));
       child.kill("SIGKILL");
+      // Inherited pipes can delay close; settle at the deadline instead.
+      finish(reject, fail("GIT_TIMEOUT", "git command timed out"));
       child.stdout?.destroy?.();
       child.stderr?.destroy?.();
     }, timeoutMs);
 
     child.stdout?.on("data", (chunk) => {
+      if (settled) return;
+      if (consume) {
+        try { consume(chunk); } catch (error) {
+          child.kill("SIGKILL");
+          finish(reject, error);
+        }
+        return;
+      }
       size += chunk.length;
       if (size > maxBytes) {
         // 超量就掐掉：面板里没人看得完 8 MiB 的状态，掐掉还少占内存。
@@ -826,10 +916,11 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS }
     child.on("error", (error) => finish(reject, error));
     child.on("close", (code) => {
       finish(resolve, {
-        code: code ?? 0,
+        code: code ?? -1,
         stdout: Buffer.concat(chunks),
         truncated,
         timedOut,
+        aborted,
         stderr,
       });
     });
@@ -841,7 +932,12 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS }
  * 找到就记住（每个插件进程一次）。
  */
 async function runGitCommand(rootPath, args, options = {}) {
-  const candidates = gitBinary ? [gitBinary] : ["git", ...GIT_FALLBACK_BINARIES];
+  // An absolute executable also avoids Windows searching the repository for git.exe.
+  const executable = process.platform === "win32" ? "git.exe" : "git";
+  const candidates = gitBinary ? [gitBinary] : [...new Set([
+    ...(process.env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir) && path.relative(rootPath, dir) !== "" && !isInside(rootPath, dir)).map(dir => path.join(dir, executable)),
+    ...GIT_FALLBACK_BINARIES.filter(file => path.isAbsolute(file)),
+  ])];
   for (const binary of candidates) {
     let result;
     try {
@@ -929,13 +1025,14 @@ function parseNumstat(stdout) {
  * 仓库还没有任何提交（unborn HEAD）时 HEAD 不存在，退回「暂存区」与「工作区」
  * 两份再合并。
  */
-async function gitNumstat(rootPath) {
+async function gitNumstat(rootPath, flags) {
+  const cmd = [...flags, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--numstat", "-z"];
   const options = { maxBytes: MAX_STATUS_BYTES };
-  const head = await runGitCommand(rootPath, ["diff", "--numstat", "-z", "HEAD", "--"], options);
+  const head = await runGitCommand(rootPath, [...cmd, "HEAD", "--"], options);
   if (head && head.code === 0) return parseNumstat(head.stdout);
   const [staged, worktree] = await Promise.all([
-    runGitCommand(rootPath, ["diff", "--numstat", "-z", "--cached", "--"], options),
-    runGitCommand(rootPath, ["diff", "--numstat", "-z", "--"], options),
+    runGitCommand(rootPath, [...cmd, "--cached", "--"], options),
+    runGitCommand(rootPath, [...cmd, "--"], options),
   ]);
   const merged = new Map();
   for (const result of [staged, worktree]) {
@@ -960,20 +1057,22 @@ async function buildGitSnapshot(rootPath) {
   const probeLines = probe.stdout.toString("utf8").split("\n");
   if (!probeLines[0]) return null;
   const prefix = (probeLines[1] ?? "").trim();
+  const flags = await gitFilterOptions({ root: rootPath });
 
   const [status, stats, branchResult] = await Promise.all([
     runGitCommand(
       rootPath,
       [
+        ...flags,
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=all",
-        "--ignore-submodules=none",
+        "--ignore-submodules=dirty",
       ],
       { maxBytes: MAX_STATUS_BYTES },
     ),
-    gitNumstat(rootPath),
+    gitNumstat(rootPath, flags),
     runGitCommand(rootPath, ["rev-parse", "--abbrev-ref", "HEAD"], { maxBytes: 4096 }).catch(
       () => null,
     ),
@@ -984,7 +1083,7 @@ async function buildGitSnapshot(rootPath) {
   for (const record of parsePorcelainV1(status.stdout)) {
     if (prefix && !record.path.startsWith(prefix)) continue;
     const rel = prefix ? record.path.slice(prefix.length) : record.path;
-    if (!rel) continue;
+    if (!rel || isDenied(rel, "read")) continue;
     const classified = classifyRecord(record);
     if (!classified) continue;
     const stat = stats.get(record.path);
@@ -1008,22 +1107,26 @@ async function buildGitSnapshot(rootPath) {
 
 /** rootPath → { at, snapshot }；同一个 root 的并发请求共用一次 git。 */
 let gitCache = new Map();
+const historyInvalidators = [];
 
 /** 本插件自己改过文件之后立刻作废缓存：状态必须跟着这次保存走。 */
 function invalidateGitSnapshots() {
   gitCache = new Map();
+  for (const fn of historyInvalidators) fn();
 }
 
 async function gitSnapshotFor(rootPath) {
+  if (requestRoot.getStore()?.session) return null;
   const cached = gitCache.get(rootPath);
   if (cached?.pending) return cached.pending;
   if (cached && Date.now() - cached.at < GIT_SNAPSHOT_TTL_MS) return cached.snapshot;
 
+  const cache = gitCache;
   const pending = buildGitSnapshot(rootPath)
     // 快照失败只等于「没有状态」：绝不让它把列目录 / 打开文件带崩。
     .catch(() => null)
     .then((snapshot) => {
-      gitCache.set(rootPath, { at: Date.now(), snapshot });
+      cache.set(rootPath, { at: Date.now(), snapshot });
       return snapshot;
     });
   gitCache.set(rootPath, { at: cached?.at ?? 0, snapshot: cached?.snapshot ?? null, pending });
@@ -1181,16 +1284,23 @@ function untrackedDiff(text, truncated) {
  * 两段：只有一段有内容就只给这一段，两段都有就都列出来（标题写清楚哪来的）。
  */
 async function handleGitDiff(payload) {
-  // 一次解析就够：包含校验、凭据黑名单、基点都在 resolveInsideRoot 里。
-  const { rootPath, abs, rel } = await resolveInsideRoot(payload?.path ?? "");
-  if (!rel) throw fail("INVALID_PATH", "the project root has no changes to show");
+  const root = await currentRoot();
+  if (!root) throw fail("NO_WORKSPACE", "No project is open.");
+  const rootPath = root.path;
+  if (payload?.expectedRoot && !samePath(rootPath, payload.expectedRoot)) throw staleGit();
+  const rel = normalizeRelative(payload?.path);
+  if (payload?.external || !(await gitFileAllowed(rootPath, rel, "read", (root.roots || []).map(r => r.path).filter(p => isInside(rootPath, p))))) throw fail("DENIED_PATH", "Select a regular, non-protected file.");
+  const abs = path.join(rootPath, rel);
   const snapshot = await gitSnapshotFor(rootPath);
   if (!snapshot) throw fail("GIT_UNAVAILABLE", "git status is unavailable in this folder");
 
   const info = snapshot.files.get(rel) ?? null;
+  return gitFileDiff(rootPath, abs, rel, info, await gitFilterOptions({ root: rootPath }));
+}
 
+async function gitFileDiff(rootPath, abs, rel, info, flags) {
   if (info?.untracked) {
-    const stat = await fs.stat(abs).catch(() => null);
+    const stat = await fs.lstat(abs).catch(() => null);
     if (!stat?.isFile()) throw fail("NOT_FOUND", "file not found");
     if (stat.size > MAX_UNTRACKED_DIFF_BYTES) {
       return {
@@ -1206,7 +1316,20 @@ async function handleGitDiff(payload) {
         truncated: true,
       };
     }
-    const buffer = await fs.readFile(abs);
+    const handle = await fs.open(abs, require("node:fs").constants.O_RDONLY | (require("node:fs").constants.O_NOFOLLOW || 0));
+    let buffer;
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== stat.size || !await gitFileAllowed(rootPath, rel, "read")) throw staleGit();
+      const bytes = Buffer.alloc(stat.size);
+      let pos = 0;
+      while (pos < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, pos, bytes.length - pos, pos);
+        if (!bytesRead) break;
+        pos += bytesRead;
+      }
+      buffer = bytes.subarray(0, pos);
+    } finally { await handle.close(); }
     // 含 NUL 字节 = 二进制：逐行加前缀毫无意义，直接说清楚。
     if (buffer.subarray(0, 4096).includes(0)) {
       return {
@@ -1229,21 +1352,24 @@ async function handleGitDiff(payload) {
       addedLines: parsed.hunks[0].lines.length,
       deletedLines: 0,
       sections: [{ scope: "worktree", ...parsed }],
-      truncated: buffer.length >= MAX_UNTRACKED_DIFF_BYTES,
+      truncated: buffer.length >= MAX_UNTRACKED_DIFF_BYTES || parsed.hunks[0].lines.length === MAX_DIFF_LINES,
     };
   }
 
-  const diffArgs = ["diff", "--no-color", "--no-ext-diff", "-U3", "--", rel];
+  // Even literal pathspecs match descendants of a deleted directory. Diff only a file.
+  const ctx = { root: rootPath, options: flags };
+  await gitCheckIndexPath(ctx, rel, "HEAD");
+  const diffArgs = [...flags, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "-U3", "--", rel];
   const [worktree, staged] = await Promise.all([
     runGitCommand(rootPath, diffArgs, { maxBytes: MAX_DIFF_BYTES }),
     runGitCommand(
       rootPath,
-      ["diff", "--no-color", "--no-ext-diff", "-U3", "--cached", "--", rel],
+      [...diffArgs.slice(0, -2), "--cached", "--", rel],
       { maxBytes: MAX_DIFF_BYTES },
     ),
   ]);
-  if (!worktree || worktree.code !== 0) {
-    throw fail("GIT_UNAVAILABLE", worktree?.stderr?.trim() || "git diff failed");
+  if ([worktree, staged].some(result => result.timedOut || (result.code !== 0 && !result.truncated))) {
+    throw fail("GIT_UNAVAILABLE", "Git could not read the diff. Refresh or inspect the repository in Git.");
   }
 
   const sections = [];
@@ -1252,15 +1378,15 @@ async function handleGitDiff(payload) {
   // 整个响应的行数预算：超了就把后面的 hunk 丢掉并说清楚「已截断」——界面上那句
   // 「输出已截断」必须名副其实，否则用户会以为差异就这么多。
   let budget = MAX_DIFF_LINES;
-  let truncated = false;
+  let truncated = worktree.truncated || staged.truncated;
 
   for (const [scope, result] of [
     ["worktree", worktree],
     ["staged", staged],
   ]) {
-    if (!result || result.code !== 0 || result.stdout.length === 0) continue;
+    if (!result || result.stdout.length === 0) continue;
     const parsed = parseUnifiedDiff(result.stdout.toString("utf8"));
-    if (parsed.hunks.length === 0 && !parsed.binary) continue;
+    if (!parsed.meta.length && !parsed.hunks.length && !parsed.binary) continue;
 
     if (parsed.binary) {
       sections.push({ scope, meta: parsed.meta, hunks: [], binary: true, truncated: false });
@@ -1309,6 +1435,188 @@ async function handleGitDiff(payload) {
   };
 }
 
+// Local Changes panel: a review token binds the host-selected folder, project/session,
+// branch/HEAD and *all* index changes (including entries the view must never see).
+const gitEpoch = () => require("node:crypto").randomUUID();
+let gitViewEpoch; // Lazy: optional Git support must not affect ordinary file browsing.
+const gitBusy = new Set();
+const staleGit = () => fail("GIT_STALE", "The project, branch or index changed. Refresh Changes and review again.");
+const unsafeIndex = () => fail("GIT_INDEX_BLOCKED", "The index contains a protected path, link, submodule or conflict. Review and unstage it in Git first.");
+
+async function gitContext(payload) {
+  const ws = await pi.workspace.get();
+  gitViewEpoch ||= gitEpoch();
+  if (!ws?.path || isRemoteWorkspace(ws) || payload.external) throw staleGit();
+  const primaryPath = projectPrimaryRoot(ws).path;
+  if (payload.workspacePath !== primaryPath || (payload.projectId || null) !== (ws.projectId || null) ||
+      payload.rootPath !== selectedRootOf(ws).path) throw staleGit();
+  return { root: payload.rootPath, nested: rootsOf(ws).map(r => r.path).filter(p => isInside(payload.rootPath, p)),
+    key: JSON.stringify([gitViewEpoch, primaryPath, ws.path, ws.projectId, ws.sessionId, payload.rootPath, rootsOf(ws).map(r => r.path)]) };
+}
+
+// Git uses '/' on every OS. Do not normalize an unsafe spelling into a different file.
+// Walk even missing parents: a deleted file may have vanished with its whole directory.
+async function gitFileAllowed(root, rel, mode, nested = [], recordStamp) {
+  if (typeof rel !== "string" || !rel || /[\\\x00-\x1f\ufffd]/.test(rel) || path.win32.isAbsolute(rel) || /^[A-Za-z]:/.test(rel) ||
+      rel.split("/").some(s => !s || s === "." || s === "..") || isDenied(rel, mode)) return false;
+  if (process.platform === "win32" && rel.split("/").some(s => /[:. ]$|:/.test(s) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s))) return false;
+  const target = path.join(root, rel);
+  if (!isInside(root, target) || nested.some(dir => !path.relative(dir, target) || isInside(dir, target))) return false;
+  let part = root;
+  for (const segment of rel.split("/")) {
+    part = path.join(part, segment);
+    let st;
+    try { st = await fs.lstat(part); } catch (e) { return e.code === "ENOENT"; }
+    if (st.isSymbolicLink() || (part === target ? !st.isFile() : !st.isDirectory())) return false;
+    if (part === target && recordStamp) recordStamp(JSON.stringify([rel, st.ino, st.size, st.ctimeMs, st.mtimeMs]));
+    if (part !== target && await exists(path.join(part, ".git"))) return false;
+  }
+  return true;
+}
+
+async function panelCommand(ctx, args, allowed = [0], consume) {
+  if (ctx?.signal?.aborted) throw fail("GIT_ABORTED", "Git command cancelled.");
+  const result = await runGitCommand(ctx.root, [...(ctx.options || []), ...args], { maxBytes: MAX_STATUS_BYTES, signal: ctx?.signal, consume });
+  if (result.aborted || ctx?.signal?.aborted) throw fail("GIT_ABORTED", "Git command cancelled.");
+  if (result.timedOut || result.truncated) throw fail("GIT_LIMIT", "Git exceeded the time or output limit. Use Git directly for this repository.");
+  if (!allowed.includes(result.code)) throw fail("GIT_FAILED", result.stderr.trim().slice(0, 1000) || "Git failed. Check the repository and refresh Changes.");
+  return result;
+}
+
+const gitText = r => r.stdout.toString("utf8").replace(/\r?\n$/, "");
+const gitOid = s => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
+const RAW_DIFF = ["--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"];
+
+async function gitFilterOptions(ctx) {
+  const filters = await panelCommand(ctx, ["config", "-z", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"], [0, 1]);
+  return [...new Set(filters.stdout.toString().split("\0").filter(Boolean).map(k => k.slice(0, k.lastIndexOf("."))))]
+    .flatMap(k => ["-c", `${k}.clean=`, "-c", `${k}.smudge=`, "-c", `${k}.process=`, "-c", `${k}.required=false`]);
+}
+
+async function gitCheckIndexPath(ctx, rel, base) {
+  const [index, previous] = await Promise.all([
+    panelCommand(ctx, ["ls-files", "--stage", "-z", "--", rel]),
+    base ? panelCommand(ctx, ["ls-tree", base, "--", rel], [0, 128]) : null,
+  ]);
+  if (index.stdout.toString().split("\0").some(row => row &&
+    (!/^100(?:644|755) /.test(row) || row.slice(row.indexOf("\t") + 1) !== rel))) throw unsafeIndex();
+  if (previous?.stdout.length && !/^100(?:644|755) /.test(gitText(previous))) throw unsafeIndex();
+}
+
+async function panelState(ctx) {
+  const probe = await panelCommand(ctx, ["rev-parse", "--show-toplevel"], [0, 128]);
+  if (probe.code || path.relative(await fs.realpath(ctx.root), gitText(probe))) throw fail("GIT_REPO_ROOT", "Open the repository root to manage Git changes.");
+  // Do not write through .git indirections into another workspace or a shared index.
+  const gd = path.join(ctx.root, ".git");
+  const gitDir = await fs.lstat(gd);
+  if (!gitDir.isDirectory() || gitDir.isSymbolicLink() || await exists(path.join(gd, "commondir"))) throw fail("GIT_LAYOUT", "Use Git directly to manage this linked worktree or submodule.");
+  // Never execute an attribute-selected clean/process filter from repository config.
+  // Filtered files cannot be staged here; never silently replace LFS pointers with bytes.
+  ctx.options = await gitFilterOptions(ctx);
+  const [status, index, branch, head] = await Promise.all([
+    panelCommand(ctx, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"]),
+    panelCommand(ctx, ["diff", "--cached", ...RAW_DIFF, "--"]),
+    panelCommand(ctx, ["symbolic-ref", "-q", "HEAD"], [0, 1]),
+    panelCommand(ctx, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [0, 1]),
+  ]);
+  const records = parsePorcelainV1(status.stdout);
+  const entries = [], restricted = new Set();
+  const fingerprint = require("node:crypto").createHash("sha256");
+  // Both sides matter: a staged symlink may have been replaced by a regular disk file.
+  const fields = index.stdout.toString().split("\0");
+  for (let i = 0; i < fields.length - 1; i += 2) {
+    if (!/^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [ADMT]$/.test(fields[i])) restricted.add(fields[i + 1]);
+  }
+  const visibleStaged = new Set();
+  const checked = await mapConcurrent(records, async rec => {
+    let stamp;
+    const allowed = !restricted.has(rec.path) && await gitFileAllowed(ctx.root, rec.path, "write", ctx.nested, value => { stamp = value; });
+    return { rec, allowed, stamp };
+  });
+  for (const { rec, allowed, stamp } of checked) {
+    if (!allowed) continue;
+    if (stamp) fingerprint.update(stamp);
+    const info = classifyRecord(rec);
+    if (!info) continue;
+    entries.push({ path: rec.path, index: rec.x, worktree: rec.y, status: info.status });
+    if (rec.x !== " " && rec.x !== "?" && info.status !== "conflicted") visibleStaged.add(rec.path);
+  }
+  const blocked = fields.some((f, i) => i % 2 === 1 && (restricted.has(f) || !visibleStaged.has(f)));
+  const ref = gitText(branch), parent = gitText(head);
+  const revision = fingerprint.update(ctx.key).update(ref).update(parent).update(index.stdout).update(status.stdout).digest("hex");
+  return { entries, revision, blocked, hidden: records.length !== entries.length, ref, parent, raw: index.stdout };
+}
+
+async function handleGitChanges(payload) {
+  const ctx = await gitContext(payload);
+  const s = await panelState(ctx);
+  const refs = gitText(await panelCommand(ctx, ["for-each-ref", "--format=%(refname)", "refs/heads/"]));
+  const branches = refs ? refs.split(/\r?\n/).map(ref => ref.slice("refs/heads/".length)) : [];
+  if ((await gitContext(payload)).key !== ctx.key) throw staleGit();
+  return { ok: true, entries: s.entries, revision: s.revision, branch: s.ref.replace(/^refs\/heads\//, "") || "HEAD", hidden: s.hidden,
+    blocked: s.blocked, branches, branchesTruncated: false };
+}
+
+async function handleGitAction(action, payload) {
+  const ctx = await gitContext(payload);
+  const writesIndex = action !== "diff";
+  if (writesIndex) {
+    if (gitBusy.has(ctx.root)) throw fail("GIT_BUSY", "A Git operation is running. Refresh and retry.");
+    gitBusy.add(ctx.root);
+  }
+  let committed = false;
+  try {
+    const state = await panelState(ctx);
+    const checkContext = async () => { if ((await gitContext(payload)).key !== ctx.key) throw staleGit(); };
+    if (payload.revision !== state.revision) throw staleGit();
+    await checkContext();
+    const rel = payload.path;
+    if (action === "commit") {
+      const msg = payload.message;
+      if (typeof msg !== "string" || !msg.trim() || msg.includes("\0") || Buffer.byteLength(msg) > 4096) throw fail("GIT_MESSAGE", "Enter a commit message (up to 4096 bytes).");
+      if (state.blocked) throw unsafeIndex();
+      if (!state.raw.length) throw fail("GIT_EMPTY", "Stage at least one file before committing.");
+      if (!state.ref.startsWith("refs/heads/")) throw fail("GIT_BRANCH", "Check out a local branch before committing.");
+      for (const mark of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"]) {
+        if (await exists(path.join(ctx.root, ".git", mark))) throw fail("GIT_IN_PROGRESS", "Finish the ongoing Git operation before committing here.");
+      }
+      // Commit an immutable Git tree, NOT the mutable live index. Compare its full raw
+      // delta to the reviewed index (including old/new modes, blob IDs and literal paths).
+      // An external stage between validation and publishing cannot enter this commit.
+      const tree = gitText(await panelCommand(ctx, ["write-tree"]));
+      const base = state.parent || gitText(await panelCommand(ctx, ["hash-object", "-w", "-t", "tree", "--stdin"]));
+      if (!gitOid(tree) || !gitOid(base)) throw staleGit();
+      const frozen = await panelCommand(ctx, ["diff-tree", "-r", ...RAW_DIFF, base, tree, "--"]);
+      if (!frozen.stdout.equals(state.raw)) throw staleGit();
+      const oid = gitText(await panelCommand(ctx, ["commit-tree", tree, ...(state.parent ? ["-p", state.parent] : []), "--no-gpg-sign", "-m", msg.trim()]));
+      if (!gitOid(oid) || gitText(await panelCommand(ctx, ["symbolic-ref", "HEAD"])) !== state.ref) throw staleGit();
+      await checkContext();
+      await panelCommand(ctx, ["update-ref", "-m", "commit: File Manager", state.ref, oid, state.parent || "0".repeat(oid.length)]);
+    } else {
+      const entry = state.entries.find(e => e.path === rel && (action === "stage" ? e.worktree !== " " : action === "unstage" ? !["?", " "].includes(e.index) : true));
+      if (!entry || entry.status === "conflicted" || !await gitFileAllowed(ctx.root, rel, "write", ctx.nested)) throw fail("GIT_PATH", "Select a changed regular file. Resolve conflicts and protected paths in Git.");
+      if (action === "diff") {
+        const response = await gitFileDiff(ctx.root, path.join(ctx.root, rel), rel, classifyRecord({ x: entry.index, y: entry.worktree }), ctx.options);
+        await checkContext();
+        return response;
+      }
+      if (action === "stage") {
+        const attr = await panelCommand(ctx, ["check-attr", "-z", "filter", "--", rel]);
+        if (!["unspecified", "unset"].includes(attr.stdout.toString().split("\0")[2])) throw fail("GIT_FILTER", "Stage files that use custom Git filters in Git directly.");
+      }
+      await gitCheckIndexPath(ctx, rel, state.parent);
+      if (!await gitFileAllowed(ctx.root, rel, "write", ctx.nested)) throw staleGit();
+      await checkContext();
+      await panelCommand(ctx, action === "stage" ? ["update-index", "--add", "--remove", "--", rel] : state.parent ? ["reset", "-q", state.parent, "--", rel] : ["rm", "--cached", "-f", "--", rel]);
+    }
+    invalidateGitSnapshots();
+    await audit({ op: `git.${action}`, root: ctx.root, ...(action === "commit" ? {} : { path: rel }) });
+    committed = action === "commit";
+  } finally { if (writesIndex) gitBusy.delete(ctx.root); }
+  if (committed) notifyHistoryContextCard(ctx.root);
+  return { ok: true };
+}
+
 // ── 文件监听（0.8.0） ───────────────────────────────────────────────────────
 //
 // 「文件在编辑器之外被改了」这条链路以前只能靠用户点刷新。现在主进程用 Node 的
@@ -1326,7 +1634,7 @@ async function handleGitDiff(payload) {
 //     与滚动位置一起丢）。所以本插件每次写盘 / 新建 / 改名 / 移动 / 删除都先记一笔
 //     （noteSelfWrite），这一笔在 SELF_WRITE_SUPPRESS_MS 内到达的事件被丢掉。
 //   ② **不盯噪声**：.git/ 与 node_modules/ 的变化量极大且与本视图无关；凭据类路径
-//     （.env* / .ssh / *.pem…）照旧不报——监听不是绕过黑名单的后门。
+//     （.ssh / *.pem / id_rsa*…）照旧不报——监听不是绕过黑名单的后门。
 //   ③ **不丢事件、也不无限增长**：去抖窗口内的事件合并成一次；增量历史有界，
 //     视图拿着很旧的游标回来时只可能拿到「最近这些」，它据此做的是保守刷新，
 //     不会因为少看到一次就出错。
@@ -1433,6 +1741,7 @@ function flushWatchChanges() {
 }
 
 function noteWatchChange(rel) {
+  if (isSelfWrite(rel)) return;
   watchPending.add(rel);
   if (watchTimer) clearTimeout(watchTimer);
   watchTimer = setTimeout(flushWatchChanges, WATCH_DEBOUNCE_MS);
@@ -1458,6 +1767,8 @@ function stopWatching() {
 function startWatching(rootPath) {
   if (watcher?.rootPath === rootPath) return true;
   stopWatching();
+  watchHistory = [];
+  selfWrites.clear();
   const watch = fsWatchFn();
   if (!watch) {
     watchSupported = false;
@@ -1465,7 +1776,9 @@ function startWatching(rootPath) {
   }
   try {
     const handle = watch(
-      rootPath,
+      // Electron on Windows slices event names against the native long path;
+      // an 8.3 alias otherwise leaves stray characters before the relative path.
+      process.platform === "win32" ? require("node:fs").realpathSync.native(rootPath) : rootPath,
       // persistent: false —— 监听不该让插件进程一直活着；没有变化时它可以自然退出。
       { recursive: true, persistent: false },
       (_eventType, filename) => {
@@ -1518,7 +1831,7 @@ async function handleWatch(payload) {
     revision: watchRevision,
     changed: changed.slice(0, WATCH_MAX_CHANGED),
     // 游标已经落到有界历史之外：视图据此也按「可能还有别的变化」做一次保守刷新。
-    stale: since > 0 && watchHistory.length > 0 && since < watchHistory[0].revision,
+    stale: changed.length > WATCH_MAX_CHANGED || (since > 0 && watchHistory.length > 0 && since < watchHistory[0].revision - 1),
   };
 }
 
@@ -2243,16 +2556,38 @@ async function handleOpenWith(payload) {
 
 // ── 读 ──────────────────────────────────────────────────────────────────────
 
+async function mapConcurrent(items, read) {
+  const values = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      values[index] = await read(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(16, items.length) }, worker));
+  return values;
+}
+
 async function handleList(payload) {
   const { rootPath, abs, rel } = await resolveInsideRoot(payload?.path ?? "", {
     allowRoot: true,
   });
 
-  const rules = await rulesForDirectory(rootPath, rel);
-
-  let dirents;
+  const cursor = payload?.cursor;
+  const session = listSessions.get(cursor);
+  if (cursor != null && (!session || session.abs !== abs || session.rootPath !== rootPath)) {
+    throw fail("WORKSPACE_CHANGED", "Directory listing expired. Refresh to read it again.");
+  }
+  releaseListing(cursor);
+  const snapshotPromise = session?.snapshot ?? gitSnapshotFor(rootPath);
+  const rules = session?.rules ?? await rulesForDirectory(rootPath, rel);
+  let dirents = session?.dirents;
   try {
-    dirents = await fs.readdir(abs, { withFileTypes: true });
+    if (!dirents) {
+      dirents = (await fs.readdir(abs, { withFileTypes: true })).filter(entry => entry.name !== ".git");
+      dirents.sort((left, right) => Number(right.isDirectory()) - Number(left.isDirectory()) || nameOrder.compare(left.name, right.name));
+    }
   } catch (error) {
     if (error?.code === "ENOENT") throw fail("NOT_FOUND", "directory not found");
     if (error?.code === "ENOTDIR") throw fail("INVALID_PATH", "not a directory");
@@ -2262,18 +2597,11 @@ async function handleList(payload) {
     throw error;
   }
 
-  const entries = [];
-  let truncated = false;
-
-  for (const dirent of dirents) {
-    if (dirent.name === ".git") continue;
-    if (entries.length >= MAX_LIST_ENTRIES) {
-      truncated = true;
-      break;
-    }
-
+  const start = session?.offset ?? 0;
+  const end = payload?.paged || session ? start + LIST_PAGE_SIZE : dirents.length;
+  const batch = await mapConcurrent(dirents.slice(start, end), async dirent => {
     const childRel = rel ? `${rel}/${dirent.name}` : dirent.name;
-    if (isDenied(childRel, "read")) continue;
+    if (isDenied(childRel, "read")) return null;
 
     const childAbs = path.join(abs, dirent.name);
     const isSymlink = dirent.isSymbolicLink();
@@ -2281,12 +2609,15 @@ async function handleList(payload) {
 
     let size;
     let mtimeMs;
+    let directoryId;
     try {
-      const stat = isSymlink ? await fs.lstat(childAbs) : await fs.stat(childAbs);
+      const stat = await fs.lstat(childAbs);
+      if (stat.isSymbolicLink() !== isSymlink || stat.isDirectory() !== isDirectory) return null;
       mtimeMs = stat.mtimeMs;
+      if (isDirectory) directoryId = directoryIdentity(stat);
       if (!isDirectory) size = stat.size;
     } catch {
-      continue;
+      return null;
     }
 
     let escapes = false;
@@ -2299,27 +2630,24 @@ async function handleList(payload) {
       }
     }
 
-    entries.push({
+    return {
       name: dirent.name,
       path: childRel,
       isDirectory: isDirectory && !isSymlink,
+      ...(directoryId ? { directoryId } : {}),
       size,
       mtimeMs,
       ignored: rules.length > 0 && matchesRules(childRel, isDirectory, rules),
       isSymlink,
       outside: escapes,
-    });
-  }
-
-  entries.sort((left, right) => {
-    if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1;
-    return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+    };
   });
+  const entries = batch.filter(Boolean);
 
   // git 状态：整个工作区一次算完（2s 缓存），文件各取各的，目录取子树的汇总。
   // 非仓库 / 没有 git 时 snapshot 为 null，整列就是 null——树照旧，只是没有徽标。
-  const snapshot = await gitSnapshotFor(rootPath);
-  const gitGroups = snapshot ? rollupByChildDirectory(snapshot, rel) : new Map();
+  const snapshot = await snapshotPromise;
+  const gitGroups = session?.gitGroups ?? (snapshot ? rollupByChildDirectory(snapshot, rel) : new Map());
   for (const entry of entries) {
     entry.git = snapshot
       ? entry.isDirectory
@@ -2328,11 +2656,20 @@ async function handleList(payload) {
       : null;
   }
 
+  if ((await currentRoot())?.path !== rootPath) throw fail("WORKSPACE_CHANGED", "The active directory changed.");
+  const nextCursor = end < dirents.length ? gitEpoch() : null;
+  if (nextCursor) {
+    const expiry = setTimeout(() => releaseListing(nextCursor), 30000);
+    expiry.unref?.();
+    listSessions.set(nextCursor, { abs, rootPath, rules, dirents, offset: end, snapshot: snapshotPromise, gitGroups, expiry });
+    while (listSessions.size > 16) releaseListing(listSessions.keys().next().value);
+  }
   return {
     ok: true,
     path: rel,
     entries,
-    truncated,
+    nextCursor,
+    truncated: false,
     ignoreActive: rules.length > 0,
     git: snapshot ? summarizeGit(snapshot) : { available: false },
   };
@@ -2342,6 +2679,259 @@ async function handleList(payload) {
 function asDataUri(mime, buffer) {
   return `data:${mime};base64,${buffer.toString("base64")}`;
 }
+
+/**
+ * 只读 xlsx：解 zip 里的 workbook / sharedStrings / worksheet XML，转成制表符分隔文本。
+ * 多张表用空行 + `# 表名` 隔开，现有表格视图会按文本显示。失败返回 null，调用方按二进制提示。
+ *
+ * 返回 { text, truncated, incomplete }：这里**不拼提示文案**——主进程不知道界面语言，
+ * 「截断」与「有部件读不到」由视图按 i18n 渲染（连同上限数字一起）。
+ */
+function xlsxToDelimited(buffer) {
+  let entries;
+  try {
+    entries = readZipEntries(buffer);
+  } catch {
+    return null;
+  }
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  if (!byName.has("xl/workbook.xml")) return null;
+
+  let truncated = false;
+  let incomplete = false;
+
+  const workbookPart = inflateZipPart(buffer, byName.get("xl/workbook.xml"));
+  if (!workbookPart) return null; // 连工作簿目录都读不到：按不支持预览处理
+  const workbook = workbookPart.toString("utf8");
+
+  const relsEntry = byName.get("xl/_rels/workbook.xml.rels");
+  const relsPart = relsEntry ? inflateZipPart(buffer, relsEntry) : null;
+  if (relsEntry && !relsPart) incomplete = true;
+  const relTargets = new Map();
+  // XML 属性顺序不属于语义：Id 与 Target 各扫一遍，不假设谁写在前面。
+  for (const match of (relsPart ? relsPart.toString("utf8") : "").matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = /\bId="([^"]+)"/.exec(match[0])?.[1];
+    const target = /\bTarget="([^"]+)"/.exec(match[0])?.[1];
+    if (id && target) relTargets.set(id, target.replace(/^\/?xl\//, ""));
+  }
+
+  const stringsEntry = byName.get("xl/sharedStrings.xml");
+  const stringsPart = stringsEntry ? inflateZipPart(buffer, stringsEntry) : null;
+  if (stringsEntry && !stringsPart) incomplete = true;
+  const strings = stringsPart ? parseSharedStrings(stringsPart.toString("utf8")) : [];
+
+  const sheets = [];
+  for (const match of workbook.matchAll(/<sheet\b[^>]*>/g)) {
+    const tag = match[0];
+    const name = /name="([^"]*)"/.exec(tag)?.[1] ?? `Sheet${sheets.length + 1}`;
+    const rel = /r:id="([^"]+)"/.exec(tag)?.[1];
+    const target = rel && relTargets.get(rel);
+    sheets.push({
+      name: decodeXml(name),
+      path: target ? normalizeSheetPath(target) : `xl/worksheets/sheet${sheets.length + 1}.xml`,
+    });
+  }
+  if (sheets.length === 0) {
+    for (const entry of entries) {
+      if (/^xl\/worksheets\/sheet\d+\.xml$/.test(entry.name)) {
+        sheets.push({ name: entry.name, path: entry.name });
+      }
+    }
+  }
+
+  const blocks = [];
+  let rowsUsed = 0;
+  let cellsUsed = 0;
+  let textUsed = 0;
+  for (const sheet of sheets.slice(0, MAX_XLSX_SHEETS)) {
+    if (
+      rowsUsed >= MAX_XLSX_ROWS ||
+      cellsUsed >= MAX_XLSX_CELLS ||
+      textUsed >= MAX_XLSX_TEXT_CHARS
+    ) {
+      truncated = true;
+      break;
+    }
+    const entry = byName.get(sheet.path);
+    const part = entry ? inflateZipPart(buffer, entry) : null;
+    if (!part) {
+      // 工作簿里列了这张表，部件却缺失 / 解压超限：这是「读不到」，不是「空表」。
+      incomplete = true;
+      continue;
+    }
+    const parsed = parseWorksheet(
+      part.toString("utf8"),
+      strings,
+      MAX_XLSX_ROWS - rowsUsed,
+      MAX_XLSX_CELLS - cellsUsed,
+    );
+    rowsUsed += parsed.rows.length;
+    cellsUsed += parsed.cells;
+    if (parsed.truncated) truncated = true;
+    const lines = [];
+    if (sheets.length > 1) {
+      textUsed += sheet.name.length + 3;
+      lines.push(`# ${sheet.name}`);
+    }
+    for (const row of parsed.rows) {
+      const line = row.map(escapeDelimited).join("\t");
+      if (textUsed + line.length + 1 > MAX_XLSX_TEXT_CHARS) {
+        truncated = true;
+        break;
+      }
+      textUsed += line.length + 1;
+      lines.push(line);
+    }
+    blocks.push(lines.join("\n"));
+  }
+  if (sheets.length > MAX_XLSX_SHEETS) truncated = true;
+  if (blocks.length === 0) return null;
+  return { text: blocks.join("\n\n"), truncated, incomplete };
+}
+
+function readZipEntries(buffer) {
+  let eocd = -1;
+  const min = Math.max(0, buffer.length - 22 - 65535);
+  for (let index = buffer.length - 22; index >= min; index -= 1) {
+    if (buffer.readUInt32LE(index) === 0x06054b50) {
+      eocd = index;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("not a zip");
+  const count = buffer.readUInt16LE(eocd + 10);
+  let cursor = buffer.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    if (buffer.readUInt32LE(cursor) !== 0x02014b50) throw new Error("bad zip directory");
+    const method = buffer.readUInt16LE(cursor + 10);
+    const compressed = buffer.readUInt32LE(cursor + 20);
+    const nameLength = buffer.readUInt16LE(cursor + 28);
+    const extra = buffer.readUInt16LE(cursor + 30);
+    const comment = buffer.readUInt16LE(cursor + 32);
+    const local = buffer.readUInt32LE(cursor + 42);
+    const name = buffer.slice(cursor + 46, cursor + 46 + nameLength).toString("utf8");
+    entries.push({ name, method, compressed, local });
+    cursor += 46 + nameLength + extra + comment;
+  }
+  return entries;
+}
+
+function inflateZipEntry(buffer, entry) {
+  if (entry.name.includes("vbaProject")) throw new Error("macro part skipped");
+  const nameLength = buffer.readUInt16LE(entry.local + 26);
+  const extra = buffer.readUInt16LE(entry.local + 28);
+  const start = entry.local + 30 + nameLength + extra;
+  const data = buffer.subarray(start, start + entry.compressed);
+  if (entry.method === 0) return data;
+  // maxOutputLength 是这里最要紧的一个参数：deflate 的压缩比能到 1000:1 以上，
+  // 只卡压缩包体积（MAX_XLSX_BYTES）挡不住内存被打穿。
+  if (entry.method === 8) return zlib.inflateRawSync(data, { maxOutputLength: MAX_XLSX_PART_BYTES });
+  throw new Error(`unsupported zip method ${entry.method}`);
+}
+
+/**
+ * 解压一个部件。超出单部件上限、是宏部件、或压缩方式不认识时返回 null——
+ * 调用方按「这个部件读不到」处理（标记 incomplete），而不是让整次读取抛出去。
+ */
+function inflateZipPart(buffer, entry) {
+  try {
+    return inflateZipEntry(buffer, entry);
+  } catch (error) {
+    if (error?.code === "ERR_BUFFER_TOO_LARGE") return null;
+    if (error?.message === "macro part skipped") return null;
+    if (/^unsupported zip method /.test(String(error?.message))) return null;
+    throw error;
+  }
+}
+
+function parseSharedStrings(xml) {
+  const strings = [];
+  for (const item of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
+    const parts = [...item[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1]));
+    strings.push(parts.join(""));
+  }
+  return strings;
+}
+
+function parseWorksheet(xml, strings, rowBudget, cellBudget) {
+  const rows = [];
+  let cells = 0;
+  let truncated = false;
+  const rowMatches = [...xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)];
+  for (const rowMatch of rowMatches) {
+    if (rows.length >= rowBudget || cells >= cellBudget) {
+      truncated = true;
+      break;
+    }
+    const row = [];
+    for (const cell of rowMatch[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const ref = /\br="([A-Z]+)\d+"/.exec(cell[1]);
+      const column = ref ? columnIndex(ref[1]) : row.length;
+      if (column >= MAX_XLSX_COLS) {
+        truncated = true;
+        continue;
+      }
+      while (row.length < column) row.push("");
+      const value = cellText(cell[1], cell[2] ?? "", strings);
+      if (value.length > MAX_XLSX_CELL_CHARS) {
+        row[column] = value.slice(0, MAX_XLSX_CELL_CHARS);
+        truncated = true;
+      } else {
+        row[column] = value;
+      }
+      cells += 1;
+      if (cells >= cellBudget) {
+        truncated = true;
+        break;
+      }
+    }
+    rows.push(row);
+  }
+  return { rows, cells, truncated };
+}
+
+function cellText(attrs, inner, strings) {
+  const type = /\bt="([^"]+)"/.exec(attrs)?.[1] ?? "";
+  if (type === "inlineStr") {
+    return [...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1])).join("");
+  }
+  const value = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(inner)?.[1] ?? "";
+  const decoded = decodeXml(value);
+  if (type === "s") return strings[Number(decoded)] ?? "";
+  if (type === "b") return decoded === "1" ? "TRUE" : "FALSE";
+  return decoded;
+}
+
+function columnIndex(letters) {
+  let index = 0;
+  for (const char of letters) index = index * 26 + (char.charCodeAt(0) - 64);
+  return index - 1;
+}
+
+function decodeXml(value) {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&amp;/g, "&");
+}
+
+function escapeDelimited(value) {
+  const text = String(value ?? "").replace(/\r\n|\r|\n/g, " ");
+  return /[\t"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function normalizeSheetPath(target) {
+  const cleaned = String(target).replace(/\\/g, "/").replace(/^\//, "");
+  if (cleaned.startsWith("xl/")) return cleaned;
+  if (cleaned.startsWith("../")) return `xl/${cleaned.replace(/^(\.\.\/)+/, "")}`;
+  return `xl/${cleaned}`;
+}
+
 
 async function handleRead(payload) {
   const { abs, rel } = await resolveTarget(payload, "read");
@@ -2357,7 +2947,14 @@ async function handleRead(payload) {
     mtimeMs: stat.mtimeMs,
     git: await gitInfoFor(abs, rel),
   };
-  const extension = path.extname(rel).toLowerCase();
+  let extension = path.extname(rel).toLowerCase();
+  // Host attachment MIME only selects an existing bounded reader after path validation.
+  // Never reinterpret ordinary project files or expand the supported MIME allowlist.
+  if (!extension && payload?.external === true && typeof payload.mimeType === "string" && payload.mimeType.length <= 255) {
+    const mime = payload.mimeType.split(";", 1)[0].trim().toLowerCase();
+    extension = mime === "application/pdf" ? ".pdf" :
+      [...IMAGE_MIME, ...MEDIA_MIME].find(([, type]) => type === mime)?.[0] ?? "";
+  }
 
   // 数据库：只读 100 字节的头部就能认出它，所以这一支**不做体积限制**——
   // 几百 MB 的 .db 也会在这里秒开（真正的取数走 fm.sqlite.*，一次只拿一页）。
@@ -2373,6 +2970,52 @@ async function handleRead(payload) {
         ...base,
       };
     }
+  }
+
+  // xlsx 是 zip，前 4 KiB 含 NUL，旧逻辑会把它当成「二进制、暂不支持预览」。
+  // 这里只读工作表文本（共享字符串 / 内联文字 / 数字），交给现有 CSV 表格视图。
+  // 不执行宏、不读 vbaProject.bin、不碰原文件。
+  if (extension === ".xlsx") {
+    if (stat.size > MAX_XLSX_BYTES) {
+      return { ok: true, kind: "tooLarge", limit: MAX_XLSX_BYTES, ...base };
+    }
+    const buffer = await fs.readFile(abs);
+    // stat 与 readFile 之间文件可能长大，PDF 那一支也是这么复核的。
+    if (buffer.length > MAX_XLSX_BYTES) {
+      return { ok: true, kind: "tooLarge", limit: MAX_XLSX_BYTES, ...base, size: buffer.length };
+    }
+    const preview = xlsxToDelimited(buffer);
+    if (!preview) return { ok: true, kind: "binary", ...base };
+    return {
+      ok: true,
+      kind: "text",
+      text: preview.text,
+      eol: "lf",
+      bom: false,
+      // 工作簿只读：这份文本是从工作簿里派生出来的，不是文件字节，写回会毁掉
+      // 整个 xlsx。视图据此禁用保存并把「编辑」页签从表格视图外摘掉
+      // （views-src/src/lib/viewers.ts）；fm.write 那边还有第二道闸门。
+      readOnly: true,
+      // 截断 / 部件读不到：主进程不拼中文文案，交给视图按界面语言渲染。
+      ...(preview.truncated || preview.incomplete
+        ? {
+            workbook: {
+              ...(preview.truncated
+                ? {
+                    truncated: true,
+                    limits: {
+                      sheets: MAX_XLSX_SHEETS,
+                      rows: MAX_XLSX_ROWS,
+                      cols: MAX_XLSX_COLS,
+                    },
+                  }
+                : {}),
+              ...(preview.incomplete ? { incomplete: true } : {}),
+            },
+          }
+        : {}),
+      ...base,
+    };
   }
 
   // PDF 独立于文本 / 二进制判定；损坏或加密文档由 PDF.js 给出明确提示。
@@ -2471,6 +3114,13 @@ async function atomicWrite(abs, serialized, mode) {
 async function handleWrite(payload) {
   const { abs, rel } = await resolveTarget(payload, "write");
 
+  // 工作簿只读的第二道闸门：视图拿到的是从 xlsx 里派生出来的表格文本，不是文件
+  // 字节，写回会把整个工作簿替换成纯文本（数据全丢）。视图已经不给「编辑」页签，
+  // 这里再挡一次，免得日后有人加了个入口就把文件写坏。
+  if (WORKBOOK_EXT.test(path.extname(rel).toLowerCase())) {
+    throw fail("READ_ONLY", "workbook preview is read-only");
+  }
+
   const text = typeof payload?.text === "string" ? payload.text : "";
   if (Buffer.byteLength(text, "utf8") > MAX_WRITE_BYTES) {
     throw fail("TOO_LARGE", "content exceeds the 8 MiB write limit");
@@ -2499,6 +3149,7 @@ async function handleWrite(payload) {
   if (payload?.eol === "crlf") serialized = serialized.split("\n").join("\r\n");
   if (payload?.bom) serialized = `\uFEFF${serialized}`;
 
+  noteSelfWrite(rel); // Windows may report parent changes before rename/audit completes.
   await atomicWrite(abs, serialized, stat?.mode ?? null);
 
   const next = await fs.stat(abs);
@@ -2525,9 +3176,11 @@ const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 function assertValidName(rawName) {
   if (typeof rawName !== "string") throw fail("INVALID_NAME", "name is required");
   const name = rawName.trim();
-  if (!name || name === "." || name === ".." || /[<>:"/\\|?*\x00-\x1f]/.test(name) || name.endsWith(".") || WINDOWS_RESERVED.test(name)) {
-    throw fail("INVALID_NAME", "name must be a valid file or directory name");
-  }
+  if (!name || name === "." || name === "..") throw fail("INVALID_NAME", "invalid name");
+  if (/[\\/:*?"<>|\x00-\x1f]/.test(name)) throw fail("INVALID_NAME", "name contains an illegal character");
+  if (name.endsWith(".")) throw fail("INVALID_NAME", "name must not end with a dot");
+  if (WINDOWS_RESERVED.test(name)) throw fail("INVALID_NAME", "name is reserved by the system");
+  if (name.length > 200) throw fail("INVALID_NAME", "name is too long");
   return name;
 }
 
@@ -2585,11 +3238,18 @@ async function handleRename(payload) {
   return { ok: true, entry: entryFromStat(name, nextRel, await fs.stat(nextAbs)) };
 }
 
+function directoryIdentity(stat) {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+}
+
 async function handleMove(payload) {
   const source = await resolveInsideRoot(payload?.from ?? "", { mode: "write" });
   const target = await resolveInsideRoot(payload?.toDir ?? "", { mode: "write", allowRoot: true });
+  if (source.rootPath !== target.rootPath || (payload.expectedRoot !== undefined && path.relative(source.rootPath, payload.expectedRoot) !== "")) {
+    throw fail("WORKSPACE_CHANGED", "The folder changed during the drag. Please try again.");
+  }
 
-  const targetStat = await fs.stat(target.abs).catch(() => null);
+  const targetStat = await (target.isRoot ? fs.stat(target.abs) : fs.lstat(target.abs)).catch(() => null);
   if (!targetStat?.isDirectory()) throw fail("INVALID_PATH", "the destination is not a directory");
   if (source.abs === target.abs) return { ok: true, entry: null };
 
@@ -2603,14 +3263,20 @@ async function handleMove(payload) {
   const nextRel = target.rel ? `${target.rel}/${name}` : name;
   if (nextAbs === source.abs) return { ok: true, entry: null };
   if (isDenied(nextRel, "write")) throw fail("DENIED_PATH", `refused path: ${nextRel}`);
+  const sourceStat = await fs.lstat(source.abs);
+  const expected = payload.expectedSource;
+  if (sourceStat.isSymbolicLink() || (expected && (sourceStat.isDirectory() !== expected.isDirectory ||
+      (expected.isDirectory ? directoryIdentity(sourceStat) !== expected.directoryId :
+        sourceStat.mtimeMs !== expected.mtimeMs || sourceStat.size !== expected.size)))) {
+    throw fail("STALE_MOVE", "The source changed. Refresh the folder and try again.");
+  }
   if (await exists(nextAbs)) throw fail("EXISTS", "an entry with that name already exists");
-
   try {
     await fs.rename(source.abs, nextAbs);
   } catch (error) {
     if (error?.code !== "EXDEV") throw error;
     // 跨卷：复制 + 删除。
-    await fs.cp(source.abs, nextAbs, { recursive: true, errorOnExist: true });
+    await fs.cp(source.abs, nextAbs, { recursive: true, errorOnExist: true, force: false });
     await fs.rm(source.abs, { recursive: true });
   }
 
@@ -2630,6 +3296,9 @@ async function handleMove(payload) {
  * 这里，rel 为空就是根。
  */
 async function handleDelete(payload) {
+  if (payload?.external === true) {
+    throw fail("INVALID_PATH", "external files cannot be deleted from File Manager");
+  }
   const target = await resolveTarget(payload, "write");
   // 根目录本身绝不能删：右键空白处的菜单也能走到这里。
   if (!target.rel) throw fail("INVALID_PATH", "refusing to delete the project root");
@@ -2673,12 +3342,16 @@ async function handleSearch(payload) {
   const limit = Math.min(Math.max(Number(payload?.limit) || MAX_SEARCH_MATCHES, 1), 200);
 
   let session = cursor ? searchSessions.get(cursor) : null;
+  if (cursor && (!session || session.rootPath !== rootPath || session.needle !== query.toLowerCase())) {
+    throw fail("WORKSPACE_CHANGED", "Search expired. Run the search again.");
+  }
   if (!session) {
     // 栈里是「目录帧」而不是目录路径：帧被完整扫完才出栈，否则命中上限时
     // 该目录剩余条目会被永久丢掉（分页会漏结果）。
     session = {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       createdAt: Date.now(),
+      rootPath,
       needle: query.toLowerCase(),
       stack: [{ dir: "", entries: null, index: 0, rules: [] }],
       scanned: 0,
@@ -2689,8 +3362,7 @@ async function handleSearch(payload) {
 
   const matches = [];
   const deadline = Date.now() + SEARCH_BUDGET_MS;
-  const outOfBudget = () =>
-    matches.length >= limit || Date.now() > deadline || session.scanned >= MAX_SEARCH_SCANNED;
+  const outOfBudget = () => matches.length >= limit || Date.now() > deadline;
 
   while (session.stack.length > 0) {
     if (outOfBudget()) break;
@@ -2744,7 +3416,8 @@ async function handleSearch(payload) {
     for (const child of children) session.stack.push(child);
   }
 
-  const done = session.scanned >= MAX_SEARCH_SCANNED || session.stack.length === 0;
+  if ((await currentRoot())?.path !== rootPath) throw fail("WORKSPACE_CHANGED", "The search folder changed.");
+  const done = session.stack.length === 0;
   if (done) searchSessions.delete(session.id);
 
   return {
@@ -3021,12 +3694,12 @@ async function sqliteHandle(relPath) {
     if (now - entry.usedAt > SQLITE_IDLE_MS) closeSqliteHandle(key);
   }
 
-  const cached = sqliteHandles.get(rel);
+  const cached = sqliteHandles.get(abs);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
     cached.usedAt = Date.now();
     return { db: cached.db, rel, abs, stat };
   }
-  if (cached) closeSqliteHandle(rel);
+  if (cached) closeSqliteHandle(abs);
 
   const db = new sqlite.DatabaseSync(abs, { readOnly: true });
   try {
@@ -3046,7 +3719,7 @@ async function sqliteHandle(relPath) {
     throw error;
   }
 
-  sqliteHandles.set(rel, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
+  sqliteHandles.set(abs, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
   pruneSqliteHandles();
   return { db, rel, abs, stat };
 }
@@ -3260,11 +3933,18 @@ function sanitizePrefs(partial) {
     if (typeof partial.splitRatio === "number" && Number.isFinite(partial.splitRatio)) {
       next.splitRatio = Math.min(Math.max(partial.splitRatio, 0.15), 0.7);
     }
+    if (typeof partial.sidebarWidth === "number" && Number.isFinite(partial.sidebarWidth)) {
+      next.sidebarWidth = Math.round(Math.max(220, Math.min(520, partial.sidebarWidth)));
+    }
+    if (partial.sidebarPosition === "left" || partial.sidebarPosition === "right") {
+      next.sidebarPosition = partial.sidebarPosition;
+    }
     if (typeof partial.treeCollapsed === "boolean") next.treeCollapsed = partial.treeCollapsed;
     if (typeof partial.showIgnored === "boolean") next.showIgnored = partial.showIgnored;
     if (typeof partial.watchFiles === "boolean") next.watchFiles = partial.watchFiles;
     if (typeof partial.mdPreview === "boolean") next.mdPreview = partial.mdPreview;
     if (typeof partial.csvTable === "boolean") next.csvTable = partial.csvTable;
+    if (typeof partial.wrapLines === "boolean") next.wrapLines = partial.wrapLines;
     if (typeof partial.jsonTree === "boolean") next.jsonTree = partial.jsonTree;
     // 表格每页行数：夹到 100–5000 并对齐到 100。视图的下拉框只提供几档固定值，
     // 这里不跟着枚举走（main.js 不该知道视图的选项表），夹紧就够了。
@@ -3290,56 +3970,97 @@ function sanitizePrefs(partial) {
   return next;
 }
 
-async function handlePrefsSet(payload) {
+let settingsQueue = Promise.resolve();
+
+function handlePrefsSet(payload) {
+  const result = settingsQueue.then(() => persistPrefs(payload));
+  settingsQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function persistPrefs(payload) {
   const partial = payload?.partial;
   // 只有动了 root 记忆才需要知道当前项目是谁（并顺手丢掉按相对路径缓存的
   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
   const touchesRoots = Boolean(partial && typeof partial === "object" && "projectRoots" in partial);
   let key = null;
+  let workspacePath = null;
   let previous;
   if (touchesRoots) {
     const workspace = await pi.workspace.get().catch(() => null);
-    key = workspace?.path ? projectKeyOf(workspace) : null;
+    workspacePath = workspace?.path ? projectPrimaryRoot(workspace).path : null;
+    if (payload.workspacePath !== undefined &&
+        (typeof workspacePath !== "string" || typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, workspacePath))) {
+      throw fail('WORKSPACE_CHANGED', 'The workspace changed before the folder selection was saved.');
+    }
+    key = workspacePath ? projectKeyOf(workspace) : null;
     if (key) previous = (prefs.projectRoots ?? {})[key];
   }
 
-  prefs = sanitizePrefs(partial);
+  const next = sanitizePrefs(partial);
+  await pi.plugin.setSettings({ fmPrefs: next });
+  prefs = next;
 
-  if (key && (prefs.projectRoots ?? {})[key] !== previous) dropRootScopedCaches();
+  const rootSwitched = Boolean(key && (prefs.projectRoots ?? {})[key] !== previous);
+  if (rootSwitched) {
+    dropRootScopedCaches();
+    invalidateGitSnapshots();
+  }
 
-  await pi.plugin.setSettings({ fmPrefs: prefs });
+  if (rootSwitched) notifyHistoryContextCard(workspacePath);
   return { ok: true, prefs };
 }
 
-async function handleHello() {
-  // 组形状（主根）+ 偏好。这里**不是**当前基点：视图按 workspace.get 的同一形状
-  // 认这个字段，基点由 prefs.projectRoots 推导（两条投递路径形状一致，
-  // 「r:<主根路径>」这个记忆键才是稳的）。
-  const root = await projectGroup();
+async function handleHello(workspace) {
+  // The project identity is separate from the browse root selected in preferences.
+  const root = await projectGroup(workspace);
   return {
     ok: true,
     root,
     limits: {
       maxReadBytes: MAX_READ_BYTES,
       maxWriteBytes: MAX_WRITE_BYTES,
-      maxListEntries: MAX_LIST_ENTRIES,
+      maxListEntries: LIST_PAGE_SIZE,
     },
     ignoreFiles: IGNORE_FILE_NAMES,
     // 这个运行时能不能监听：不能的话视图把「自动刷新」开关显示成不可用，
     // 而不是让用户开了却永远没反应。
     watch: { available: !isRemoteWorkspace(root) && watchSupported && fsWatchFn() !== null },
     // Older hosts may load this plugin before the built-in Browser action API exists.
-    capabilities: { openHtmlInBrowser: !isRemoteWorkspace(root) && typeof pi.fs.openInBrowser === "function" },
+    capabilities: { openHtmlInBrowser: !isRemoteWorkspace(root) && typeof pi.fs?.openInBrowser === "function" },
     prefs,
   };
+}
+
+/**
+ * 预览里的链接交给系统浏览器（issue #2）。
+ *
+ * 视图是沙箱页，既不能导航也不能调起系统程序；宿主给了 `pi.shell.openExternal`，
+ * 它会自己按 `shell.openExternal` 权限校验、只放行 http(s)/mailto 并写审计日志。
+ * 这里再拦一次协议是纵深防御（视图递上来的东西一律当作不可信输入），失败按
+ * rpc 的 Failure 形态回给视图，由视图降级成「把地址告诉用户」的提示。
+ */
+const SAFE_LINK = /^(?:https?:|mailto:)/i;
+
+async function handleLinkOpen(payload) {
+  const url = typeof payload?.url === "string" ? payload.url.trim() : "";
+  if (!url) throw fail("INVALID_ARGUMENT", "no url");
+  if (!SAFE_LINK.test(url)) throw fail("INVALID_ARGUMENT", "only http(s) and mailto links are opened");
+  if (typeof pi?.shell?.openExternal !== "function") {
+    throw fail("UNSUPPORTED", "this host cannot open external links");
+  }
+  try {
+    await pi.shell.openExternal(url);
+  } catch (error) {
+    // 宿主拒绝（未授权 / 协议不收）与宿主缺这条 API 都只是「打不开」，不是内部错误。
+    throw fail(typeof error?.code === "string" ? error.code : "UNSUPPORTED", String(error?.message ?? error));
+  }
+  return { ok: true };
 }
 
 // ── 通道路由 ────────────────────────────────────────────────────────────────
 
 const CHANNELS = {
-  "fm.hello": handleHello,
-  "fm.prefs.get": handleHello,
-  "fm.prefs.set": handlePrefsSet,
   "fm.list": handleList,
   "fm.read": handleRead,
   "fm.write": handleWrite,
@@ -3351,29 +4072,174 @@ const CHANNELS = {
   "fm.sqlite.open": handleSqliteOpen,
   "fm.sqlite.rows": handleSqliteRows,
   "fm.sqlite.query": handleSqliteQuery,
+  ...require("./git-sync").createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, onHistoryChanged: notifyHistoryContextCard, isDenied, audit }),
+  ...require("./git-history").createGitHistory({ gitContext, panelCommand, gitFileAllowed, mapConcurrent, fail, onRegisterInvalidator: (fn) => historyInvalidators.push(fn) }),
+  "fm.git.batch": require("./git-batch").createGitBatch({ gitContext, panelState, panelCommand, gitFileAllowed, gitCheckIndexPath, gitBusy, staleGit, invalidateGitSnapshots, audit, fail }),
   "fm.git.diff": handleGitDiff,
+  "fm.git.changes": handleGitChanges,
+  "fm.git.panelDiff": payload => handleGitAction("diff", payload),
+  "fm.git.stage": payload => handleGitAction("stage", payload),
+  "fm.git.unstage": payload => handleGitAction("unstage", payload),
+  "fm.git.commit": payload => handleGitAction("commit", payload),
   "fm.watch": handleWatch,
   // 编辑器探测与「通过…打开」（0.9.0）。前者一天只真的探一次（落盘缓存，多开共享），
   // 后者只认探测结果里的 id，视图指定不了可执行文件。
   "fm.editors": handleEditors,
   "fm.openWith": handleOpenWith,
+  // 链接：预览里的 http(s)/mailto 交给宿主开在系统浏览器（issue #2）。
+  "fm.link.open": handleLinkOpen,
 };
 
 async function onPanelInvoke(channel, payload) {
-  const handler = CHANNELS[channel];
-  if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
   try {
+    if (channel === 'fm.prefs.set') return await handlePrefsSet(payload);
     const workspace = await pi.workspace.get();
-    if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
+    if (channel === "fm.hello" || channel === "fm.prefs.get") return await handleHello(workspace);
+    if (channel === "fm.workspace") return { ok: true, root: await projectGroup(workspace) };
+    const handler = CHANNELS[channel];
+    if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
+    if (payload?.sessionDirectory !== undefined) {
+      const group = await projectGroup(workspace);
+      const directory = group?.sessionDirectory;
+      if (!directory || directory.sessionId !== payload.sessionDirectory?.sessionId ||
+          typeof directory.path !== "string" || typeof payload.sessionDirectory?.path !== "string" ||
+          !samePath(directory.path, payload.sessionDirectory.path) ||
+          (payload.workspacePath !== undefined &&
+            (typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, group.path))) ||
+          (payload.expectedRoot !== undefined &&
+            (typeof payload.expectedRoot !== "string" || !samePath(payload.expectedRoot, directory.path)))) {
+        throw fail("WORKSPACE_CHANGED", "The active session directory changed.");
+      }
+      if (channel.startsWith("fm.git.")) throw staleGit();
+      return await requestRoot.run({ path: directory.path, name: path.basename(directory.path), session: true }, () => handler(payload));
+    }
+    if (payload?.workspacePath !== undefined &&
+        (typeof workspace?.path !== "string" || typeof payload.workspacePath !== "string" ||
+          !samePath(payload.workspacePath, projectPrimaryRoot(workspace).path))) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }
-    if (isRemoteWorkspace(workspace) && !["fm.hello", "fm.prefs.get", "fm.prefs.set"].includes(channel)) {
-      return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied, maxListEntries: MAX_LIST_ENTRIES });
+    if (isRemoteWorkspace(workspace) && channel !== "fm.link.open") {
+      return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied });
+    }
+    if (payload?.expectedRoot !== undefined) {
+      const selected = workspace?.path && selectedRootOf(workspace);
+      if (!selected || typeof payload.expectedRoot !== 'string' || !samePath(selected.path, payload.expectedRoot)) {
+        if (channel.startsWith('fm.git.')) throw staleGit();
+        throw fail('WORKSPACE_CHANGED', 'The selected folder changed.');
+      }
+      return await requestRoot.run(rootPayload(workspace, selected), () => handler(payload));
     }
     return await handler(payload ?? {});
   } catch (error) {
     return toFailure(error);
   }
+}
+
+// ── 会话上下文卡片：提交历史（ui.contextCards） ──────────────────────────────
+//
+// 宿主右上角的会话上下文卡片只渲染数据行：这里交出当前分支最近的提交，点「全部」
+// 或某一行时，用 pi.ui.revealView 把文件管理器打开到「源代码管理 → 历史」。
+// 读与历史页同一条 fm.git.history 路径，因此根内包含、仓库形态与分支检查完全一致；
+// 不是本地普通仓库、分离 HEAD 或读失败时整组不出现（返回 []），不额外报错。
+
+const HISTORY_CARD = "history";
+const HISTORY_CARD_ROWS = 10;
+/** 视图位置：源代码管理的历史页。不是文件路径，见 views-src/src/lib/hostOpen.ts。 */
+const GIT_HISTORY_LOCATION = "pi-file-manager:git/history";
+const CARD_TITLE_BYTES = 256;
+const CARD_DETAIL_BYTES = 1024;
+let historyReveals = 0;
+
+/** 卡片文本：单行、去控制字符、按 UTF-8 字节截断（宿主会拒绝越界的整组）。 */
+function cardText(value, maxBytes) {
+  const chars = Array.from(String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim());
+  let bytes = 0;
+  let end = 0;
+  for (; end < chars.length; end++) {
+    bytes += Buffer.byteLength(chars[end]);
+    if (bytes > maxBytes) break;
+  }
+  return chars.slice(0, end).join("");
+}
+
+function cardDate(value, locale) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  try {
+    return date.toLocaleDateString(locale || "en", { dateStyle: "medium" });
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+/** Notify the host session context card when commits or the selected root change. */
+function notifyHistoryContextCard(targetPath) {
+  if (typeof pi?.ui?.refreshContextCard !== "function" || typeof pi?.session?.getActive !== "function") return;
+  void Promise.all([
+    Promise.resolve(pi.session.getActive()),
+    typeof pi?.workspace?.get === "function" ? Promise.resolve(pi.workspace.get()).catch(() => null) : Promise.resolve(null),
+  ])
+    .then(([active, ws]) => {
+      const sessionId = typeof active?.sessionId === "string" ? active.sessionId : "";
+      if (!sessionId) return;
+      if (typeof targetPath === "string" && targetPath) {
+        const activePath = typeof active?.projectPath === "string" && active.projectPath ? active.projectPath : "";
+        const matchesActive = activePath && (samePath(activePath, targetPath) || isInside(activePath, targetPath));
+        const matchesWorkspaceRoot =
+          ws?.path &&
+          (!activePath || samePath(ws.path, activePath)) &&
+          rootsOf(ws).some((entry) => samePath(entry.path, targetPath) || isInside(entry.path, targetPath));
+        if ((activePath || ws?.path) && !matchesActive && !matchesWorkspaceRoot) return;
+      }
+      return pi.ui.refreshContextCard(HISTORY_CARD, sessionId);
+    })
+    .catch(() => {});
+}
+
+async function onContextCardItems(input, options) {
+  if (input?.id !== HISTORY_CARD) return [];
+  const signal = options?.signal;
+  if (signal?.aborted) return [];
+  const ws = await pi.workspace.get();
+  // 卡片属于一个会话：工作区已经跟着另一个会话走了，就不拿它的历史冒充。
+  if (signal?.aborted || !ws?.path || isRemoteWorkspace(ws) || (ws.sessionId && ws.sessionId !== input.sessionId)) return [];
+  const root = selectedRootOf(ws);
+  if (!root?.path) return [];
+  let history;
+  try {
+    history = await CHANNELS["fm.git.history"]({
+      workspacePath: projectPrimaryRoot(ws).path,
+      projectId: ws.projectId,
+      rootPath: root.path,
+      limit: HISTORY_CARD_ROWS,
+      signal,
+    });
+  } catch (error) {
+    // 插件自己的 Git 状态（非仓库、链接工作树、分离 HEAD、超限、取消）只是「没有这一组」。
+    if (typeof error?.code === "string" && error.code.startsWith("GIT_")) return [];
+    if (error?.code === "WORKSPACE_CHANGED") return [];
+    throw error;
+  }
+  return history.commits.slice(0, HISTORY_CARD_ROWS).map((commit) => ({
+    id: commit.oid,
+    title: cardText(commit.subject, CARD_TITLE_BYTES) || commit.oid.slice(0, 7),
+    detail: cardText([commit.oid.slice(0, 7), commit.author, cardDate(commit.date, input.locale)].filter(Boolean).join(" · "), CARD_DETAIL_BYTES),
+    onSelect: "openCommit",
+  }));
+}
+
+/** 历史页的位置；每次请求都带新的 request，重复点击也会再次投递。 */
+function historyLocation(commit) {
+  const query = new URLSearchParams({ request: `${Date.now().toString(36)}.${++historyReveals}` });
+  if (commit) query.set("commit", commit);
+  return `${GIT_HISTORY_LOCATION}?${query}`;
+}
+
+async function onContextCardAction(input) {
+  if (input?.id !== HISTORY_CARD) return;
+  const commit = input.action === "openCommit" && typeof input.itemId === "string" && gitOid(input.itemId) ? input.itemId : null;
+  if (input.action !== "openHistory" && !commit) return;
+  await pi.ui.revealView({ viewId: "manager", sessionId: input.sessionId, location: historyLocation(commit) });
 }
 
 // ── 生命周期 ────────────────────────────────────────────────────────────────
@@ -3393,6 +4259,8 @@ async function onLoad() {
 }
 
 async function onUnload() {
+  gitViewEpoch = undefined;
+  for (const cursor of listSessions.keys()) releaseListing(cursor);
   searchSessions.clear();
   for (const key of [...sqliteHandles.keys()]) closeSqliteHandle(key);
   invalidateGitSnapshots();
@@ -3407,6 +4275,8 @@ module.exports = {
   onLoad,
   onUnload,
   onPanelInvoke,
+  onContextCardItems,
+  onContextCardAction,
   // 纯解析函数：verify-git.mjs 直接拿它们单测（porcelain / numstat / unified
   // diff 的形态很容易在 git 升级时悄悄变一次，解析必须能被断言）。
   internals: {

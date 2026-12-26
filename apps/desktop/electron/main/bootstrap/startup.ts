@@ -33,6 +33,7 @@ import {
   type McpControlController,
   type McpControlInvokeInput,
 } from "../mcp-control";
+import { deliverControlRendererEvent } from "../session-open-activation";
 import type { ModelsDevCatalog } from "../models-dev-catalog";
 import type { AppUpdaterController } from "../updater";
 import type { HostProcess } from "../host-process";
@@ -94,6 +95,8 @@ export type StartupDependencies = {
    * be derived from the startup state alone.
    */
   isSessionBusy: (sessionId: string) => boolean;
+  isQuitting: () => boolean;
+  hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   getHost: () => HostProcess | null;
   getMainWindow: () => BrowserWindow | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -102,6 +105,7 @@ export type StartupDependencies = {
   dispatchApplicationMenuCommand: (command: AppMenuCommand) => void;
   dispatchNativeMenuAction: (action: NativeMenuAction) => void;
   prewarmPluginLauncher: () => void;
+  prewarmBuiltinViews: () => void;
   registerIpc: () => IpcInvoker;
   bootBackends: () => Promise<void>;
   planUiProbe: { install: () => void };
@@ -118,9 +122,17 @@ export type StartupDependencies = {
   ) => void;
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
+  applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
+  /**
+   * Due autonomous goals (issue #1995); the scheduled runner's tick owns it so
+   * the app keeps a single timer.
+   */
+  resumeDueGoals?: () => Promise<unknown>;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
+  /** Reveal the main window for an explicit plugin session-open gesture. */
+  revealMainWindow: () => Promise<boolean>;
   bootHostStatus: (bootError: unknown) => unknown;
   flushPendingApplicationMenuCommands: () => void;
   getSidecar?: () => unknown;
@@ -179,6 +191,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       applyMacosWindowTranslucency,
       applyPreventScreenSleep,
       applyKeepAwakeWhileRunning,
+      applyForegroundCacheWarming,
       applyPluginLauncherShortcut,
       applyToggleWindowShortcut,
       ensureWindow,
@@ -284,6 +297,11 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       channels: IPC.invoke,
       getHost,
       isSessionBusy,
+      isQuitting: deps.isQuitting,
+      onRequestIdle: (sessionId, turnId) => sendToRenderer(IPC.event.agentMessage, {
+        sessionId, turnId, ts: Date.now(), event: { type: "request_idle" },
+      }),
+      hasPendingTranscriptMessage: deps.hasPendingTranscriptMessage,
       onQueueChange: (event) => {
         sendToRenderer(IPC.event.agentQueueChanged, event);
         deps.onSessionQueueChange?.();
@@ -294,9 +312,16 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       invoke: invokeIpc,
       channels: IPC.invoke,
       invokeSessionCollaboration: deps.invokeSessionCollaboration,
-      onOperationComplete: async (operation, result, args, source) => {
+      onOperationComplete: async (operation, result, args, source, userGesture) => {
         const event = mcpControlRendererEvent(operation, result, args, source);
-        if (event) sendToRenderer(IPC.event.sessionsChanged, event);
+        await deliverControlRendererEvent({
+          event,
+          operationId: operation.id,
+          source,
+          userGesture,
+          revealMainWindow: deps.revealMainWindow,
+          send: (rendererEvent) => sendToRenderer(IPC.event.sessionsChanged, rendererEvent),
+        });
       },
     });
     state.desktopControl = control;
@@ -320,6 +345,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     const scheduledRunner = createScheduledRunner({
       getHost,
       execute: (id) => invokeIpc(IPC.invoke.scheduledExecute, [id, true]),
+      ...(deps.resumeDueGoals ? { resumeGoals: deps.resumeDueGoals } : {}),
       report: (error) => logger.app("runtime", "warn", "scheduled task dispatch failed", { data: String(error) }),
     });
     scheduledRunner.start();
@@ -357,12 +383,14 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
           startupAnimation?: unknown;
           preventScreenSleep?: unknown;
           keepAwakeWhileRunning?: unknown;
+          foregroundCacheWarmingEnabled?: unknown;
         } | null;
         applyApplicationMenuSettings(stored);
         applyDeveloperMode(stored);
         applyMacosWindowTranslucency(stored);
         applyPreventScreenSleep(stored);
         applyKeepAwakeWhileRunning(stored);
+        applyForegroundCacheWarming(stored);
         storedStartupAnimationSettings = stored;
         await applyNetworkProxyFromAppSettings(stored);
       } catch {
@@ -398,6 +426,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       }
     }
     await ensureWindow();
+    if (!bootError && getMainWindow()) {
+      try { deps.prewarmBuiltinViews(); }
+      catch { logger.app("plugin", "warn", "bundled view prewarm unavailable"); }
+    }
     if (process.env.PI_DESKTOP_MCP_CONTROL === "1") {
       try {
         state.mcpControl = new McpControlServer({

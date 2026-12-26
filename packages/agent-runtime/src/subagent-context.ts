@@ -36,17 +36,18 @@ import {
 } from "./context-budget.js";
 import {
   estimateOutputCapInputTokens,
+  truncateTextWithinOutputCap,
   type OutputCapContext,
   type OutputCapReplayTarget,
 } from "./output-cap.js";
 import {
   COMPACTION_SUMMARY_RETRY_POLICY,
-  estimateSummaryPromptTokens,
-  reduceSummaryInput,
-  type CompactionSummaryInput,
+  addSummaryUsage,
 } from "./compaction-summary-input.js";
 import { prepareCompaction } from "./pi-runtime-compaction-plan.js";
 import { generateSummaryWithUsage } from "./pi-runtime-compaction-summary.js";
+import { createSummaryRequestBudget } from "./compaction-summary-budget.js";
+import { planCompactionSummary } from "./compaction-summary-plan.js";
 import { createCompactionSummaryMessage, type CompactionSummaryMessage } from "./pi-runtime-messages.js";
 import type { CompactionSettings, Entry, MessageEntry } from "./pi-runtime-types.js";
 import type { UsageObserver } from "./request-usage.js";
@@ -54,17 +55,9 @@ import { ESTIMATED_TEXT_CHARS_PER_TOKEN } from "./pi-runtime-estimates.js";
 import { pruneOrphanToolResults } from "./compaction-tail.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
 import {
-  DEFAULT_MAX_TOKENS,
   createProviderModels,
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
-
-/**
- * Safety margin between the summary prompt and the model window. The session
- * applies the same 2 048-token reserve; the constant is local because
- * `runtime.ts` owns its private copy and importing the runtime would cycle.
- */
-const DELEGATE_SUMMARY_PROMPT_SAFETY_TOKENS = 2_048;
 
 /** Marker replacing the elided middle of a retained delegate task brief. */
 const DELEGATE_RETENTION_TRUNCATION_MARKER =
@@ -136,16 +129,18 @@ export function delegateSummaryModels(
 }
 
 /**
- * Decide the context for a delegate's next provider request. Below the shared
- * 90% automatic trigger nothing changes; at or above it the run compacts
+ * Decide the context for a delegate's next provider request. Below the active
+ * strategy's automatic trigger nothing changes; at or above it the run compacts
  * synchronously, then degrades, and only then reports the hard-limit overflow
  * its caller turns into `SUBAGENT_CONTEXT_OVERFLOW`.
  */
 export async function prepareDelegateTurnContext(input: {
   /** The delegate agent's current in-memory messages. */
   messages: AgentMessage[];
-  /** The model whose resolved output cap defines this request's hard limit. */
+  /** The model whose window defines this request's budget. */
   model: Model<Api>;
+  /** Active session context strategy (`pi-desktop` or `codex`); plugins inherit `pi-desktop`. */
+  contextStrategy?: string;
   /** New text the next provider request will append after any checkpoint. */
   additionalMessages?: AgentMessage[];
   /** Provider-visible prompt/tool overhead, separate from transcript rows. */
@@ -168,6 +163,7 @@ export async function prepareDelegateTurnContext(input: {
     additionalMessages,
     input.systemPrompt,
     input.tools,
+    input.contextStrategy,
   );
   if (budget.tokens < automaticCompactionThresholdFor(budget)) {
     return { kind: "unchanged" };
@@ -186,6 +182,7 @@ export async function prepareDelegateTurnContext(input: {
       additionalMessages,
       input.systemPrompt,
       input.tools,
+      input.contextStrategy,
     );
     if (fit.tokens < fit.hardLimit) {
       return { kind: "compacted", ...compacted };
@@ -197,6 +194,7 @@ export async function prepareDelegateTurnContext(input: {
     input.taskBrief,
     input.model,
     {
+      contextStrategy: input.contextStrategy,
       systemPrompt: input.systemPrompt,
       tools: input.tools,
       additionalMessages,
@@ -210,6 +208,7 @@ export async function prepareDelegateTurnContext(input: {
       additionalMessages,
       input.systemPrompt,
       input.tools,
+      input.contextStrategy,
     );
     if (fit.tokens < fit.hardLimit) {
       return { kind: "degraded", messages: degraded, tokensBefore: budget.tokens };
@@ -220,10 +219,11 @@ export async function prepareDelegateTurnContext(input: {
 
 function outputCapContextMessages(
   messages: AgentMessage[],
+  excludeSystemMessages = false,
 ): OutputCapContext["messages"] {
   return messages.filter(
     (message): message is Extract<AgentMessage, { content: unknown }> =>
-      "content" in message,
+      (!excludeSystemMessages || message.role !== "system") && "content" in message,
   );
 }
 
@@ -240,12 +240,17 @@ function delegateContextBudgetFor(
   additionalMessages: AgentMessage[] = [],
   systemPrompt?: string,
   tools?: unknown[],
+  contextStrategy?: string,
 ): ContextBudget {
   const requestMessages = [...messages, ...additionalMessages];
-  const estimate = contextBudgetFor(model, requestMessages);
+  const estimate = contextBudgetFor(model, requestMessages, contextStrategy);
+  // When systemPrompt or tools are passed separately, strip canonical
+  // role:"system" rows from the output-cap message slice so prompt/tool
+  // schemas are counted once instead of twice (matching runtime.ts).
+  const hasSeparatePromptOrTools = systemPrompt !== undefined || tools !== undefined;
   const requestTokens = estimateOutputCapInputTokens(
     {
-      messages: outputCapContextMessages(requestMessages),
+      messages: outputCapContextMessages(requestMessages, hasSeparatePromptOrTools),
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       ...(tools !== undefined ? { tools } : {}),
     },
@@ -301,48 +306,56 @@ async function compactDelegateContext(
   ];
   if (messagesToSummarize.length === 0) return undefined;
 
-  let summaryInput: CompactionSummaryInput = {
+  // One summary budget for every request of this compaction, the same
+  // bounded limits and single content correction the session uses (#3099).
+  const summaryBudget = createSummaryRequestBudget({
+    contextWindow: budget.contextWindow,
+    inputLimit: budget.inputLimit,
+    hardLimit: budget.hardLimit,
+    requestHeadroom: budget.requestHeadroom,
+    modelMaxTokens: input.model.maxTokens,
+  });
+  const plan = planCompactionSummary({
+    ...prepared.value,
     messagesToSummarize,
     turnPrefixMessages: [],
+    retainedTail: [],
     isSplitTurn: false,
-    previousSummary,
-  };
-  // The summary request itself must fit the window; shrink it one bounded
-  // step the way the session does, then give up to the degradation path.
-  if (delegateSummaryInputExceedsBudget(summaryInput, input.model, budget)) {
-    const reduced = reduceSummaryInput(summaryInput);
-    if (
-      !reduced ||
-      delegateSummaryInputExceedsBudget(reduced, input.model, budget)
-    ) {
+    ...(previousSummary !== undefined ? { previousSummary } : {}),
+  }, budget, input.model.maxTokens, summaryBudget);
+  if (plan.kind === "over_budget") return undefined;
+  const requests = plan.kind === "chunked" ? plan.chunks : [plan.input.messagesToSummarize];
+  let runningSummary = previousSummary;
+  let summaryUsage: Usage | undefined;
+  for (const chunk of requests) {
+    const result = await generateSummaryWithUsage(
+      chunk,
+      input.summaryModels(),
+      input.model,
+      summaryBudget,
+      undefined,
+      runningSummary,
+      input.thinkingLevel,
+      COMPACTION_SUMMARY_RETRY_POLICY,
+      undefined,
+      input.signal,
+    );
+    if (!result.ok) {
+      if (result.error.code === "aborted" || input.signal.aborted) {
+        // A stop that landed mid-summary is an abort, not a compaction failure.
+        throw new Error("Turn aborted while compacting context");
+      }
       return undefined;
     }
-    summaryInput = reduced;
-  }
-
-  const result = await generateSummaryWithUsage(
-    summaryInput.messagesToSummarize,
-    input.summaryModels(),
-    input.model,
-    budget.requestHeadroom,
-    undefined,
-    summaryInput.previousSummary,
-    input.thinkingLevel,
-    COMPACTION_SUMMARY_RETRY_POLICY,
-    undefined,
-    input.signal,
-  );
-  if (!result.ok) {
-    if (result.error.code === "aborted" || input.signal.aborted) {
-      // A stop that landed mid-summary is an abort, not a compaction failure.
-      throw new Error("Turn aborted while compacting context");
-    }
-    return undefined;
+    runningSummary = result.value.text;
+    summaryUsage = addSummaryUsage(summaryUsage, result.value.usage);
   }
   return {
     messages: [
       createCompactionSummaryMessage(
-        result.value.text,
+        // The loop always summarizes at least one chunk, so the running
+        // summary is the last request's text by the time we get here.
+        runningSummary ?? "",
         prepared.value.tokensBefore,
         Date.now(),
       ),
@@ -353,7 +366,7 @@ async function compactDelegateContext(
       ),
     ],
     tokensBefore: prepared.value.tokensBefore,
-    summaryUsage: result.value.usage,
+    summaryUsage,
   };
 }
 
@@ -369,6 +382,7 @@ async function compactDelegateContext(
  * and would condemn every rebuilt context to still look oversized.
  */
 export type DelegateDegradationOptions = {
+  contextStrategy?: string;
   systemPrompt?: string;
   tools?: unknown[];
   additionalMessages?: AgentMessage[];
@@ -382,7 +396,7 @@ export function degradedDelegateMessages(
   model: ContextBudgetModelInput,
   options: DelegateDegradationOptions = {},
 ): AgentMessage[] | undefined {
-  const limits = contextBudgetLimitsFor(model);
+  const limits = contextBudgetLimitsFor(model, options.contextStrategy);
   const briefIndex = messages.findIndex((message) => message.role === "user");
   const brief: UserMessage | undefined =
     briefIndex >= 0
@@ -461,26 +475,19 @@ function truncateDelegateUserMessage(
   tokenBudget: number,
 ): UserMessage {
   const text = delegateUserMessageText(message);
-  const maxChars = Math.max(
+  const ceiling = Math.max(
     1,
-    Math.floor(tokenBudget * ESTIMATED_TEXT_CHARS_PER_TOKEN),
+    Math.floor(Math.max(1, tokenBudget) * ESTIMATED_TEXT_CHARS_PER_TOKEN),
   );
-  if (text.length <= maxChars) return message;
-  if (maxChars <= DELEGATE_RETENTION_TRUNCATION_MARKER.length) {
-    return {
-      ...message,
-      content: DELEGATE_RETENTION_TRUNCATION_MARKER.trim().slice(0, maxChars),
-    };
-  }
-  const retainedChars = maxChars - DELEGATE_RETENTION_TRUNCATION_MARKER.length;
-  const headChars = Math.ceil(retainedChars * 0.75);
-  const tailChars = retainedChars - headChars;
-  return {
-    ...message,
-    content: `${text.slice(0, headChars)}${DELEGATE_RETENTION_TRUNCATION_MARKER}${
-      tailChars > 0 ? text.slice(-tailChars) : ""
-    }`,
-  };
+  const content = truncateTextWithinOutputCap(
+    text,
+    tokenBudget,
+    DELEGATE_RETENTION_TRUNCATION_MARKER,
+    ceiling,
+  );
+  // A block-shaped brief that already fits stays a block-shaped message.
+  if (content === text) return message;
+  return { ...message, content };
 }
 
 /** Flatten a user message the way the session's checkpoint truncation does. */
@@ -493,24 +500,6 @@ function delegateUserMessageText(message: UserMessage): string {
         : `[${block.type} content omitted from checkpoint]`,
     )
     .join("\n");
-}
-
-/** The summary prompt must fit beside the model's own output budget. */
-function delegateSummaryInputExceedsBudget(
-  input: CompactionSummaryInput,
-  model: Model<Api>,
-  budget: ContextBudget,
-): boolean {
-  const contextWindow = budget.hardLimit + budget.requestHeadroom;
-  const modelOutputBudget = Math.min(
-    Math.floor(budget.requestHeadroom * 0.8),
-    Math.max(1, Math.round(model.maxTokens || DEFAULT_MAX_TOKENS)),
-  );
-  const limit = Math.max(
-    1,
-    contextWindow - modelOutputBudget - DELEGATE_SUMMARY_PROMPT_SAFETY_TOKENS,
-  );
-  return estimateSummaryPromptTokens(input) > limit;
 }
 
 /**

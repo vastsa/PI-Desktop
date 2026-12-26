@@ -2,74 +2,117 @@
 
 - Status: Accepted
 - Date: 2026-09-13
-- Deciders: PI-Desktop maintainers
 - Amends: ADR 0233, ADR 0234, ADR 0016
 
 ## Context
 
-The first multi-folder project flow selected several directories but treated
-every directory after the first as an independent sidebar project. That does
-not match the user-facing meaning of a ChatGPT Project: one named container
-should own its chats, instructions, memory, and attached sources.
-
-PI-Desktop still has a frozen security boundary in which host-core exposes one
-visible workspace to the agent at a time. A logical project group must therefore
-not be implemented by making the renderer or sidecar own a multi-root security
+The first multi-folder flow selected several directories but treated every
+directory after the first as an independent sidebar project, which is not the
+ChatGPT Project meaning of one named container owning its chats, instructions,
+memory, and sources. Host-core still exposes one visible workspace at a time, so
+a logical group cannot be built by giving the renderer a multi-root security
 policy.
 
 ## Decision
 
 1. A project group is a host-owned logical identity with a display name, an
-   ordered list of local folder roots, and a primary root. The first selected
-   folder is always primary.
-2. Group records and group-level instructions/memory are stored through the
-   host-owned `kv` extension boundary. Existing path projects remain readable
-   as legacy single-root groups, so no user database reset or migration is
-   required.
-3. Sessions created for a group continue to carry their primary project path
-   for compatibility. The runtime resolves group instructions and memory from
-   that path before launching the agent, so all chats in the logical group see
-   the same project context.
-4. The sidebar and Project archive render one row per logical group. Expanding
-   a row shows all roots and the group's sessions; additional roots are not
-   opened as independent project tabs.
-5. The host keeps the primary root as the default visible workspace for builtin
-   file tools. A tool request using an absolute path under another registered
-   group root is canonicalized and may use that root as its containment base;
-   group membership never grants arbitrary external filesystem access.
-6. The project overflow action is named **Edit project**. The editor can change
-   the group name and adjust its root list through the additive
-   `project.group.update` capability, which also promotes any registered root to
-   the primary root when the caller names it. The primary root remains first and
-   cannot be removed. An additional root can be detached even when it has chats;
-   those chats remain available under the detached path as a standalone project.
-   Future chats use that project's path-scoped context, while the group's shared
-   instructions and memory remain with the original group.
-7. Group creation, editing, shared instruction editing, and shared memory editing
-   are additive IPC capabilities. Legacy path-scoped instruction and memory
-   APIs remain available for legacy single-root groups.
+   ordered list of local folder roots, and a primary root, which is always the
+   first selected folder.
+2. Group records and group-level instructions and memory live in the host-owned
+   `kv` extension boundary, and existing path projects stay readable as legacy
+   single-root groups, so no database reset or migration is required.
+3. Sessions keep their primary project path, and the runtime resolves group
+   instructions and memory from it before launching the agent.
+4. The sidebar and Project archive render one row per group; expanding it shows
+   all roots and the group's sessions instead of opening extra project tabs.
+5. The host keeps the primary root as the default visible workspace, and a tool
+   request under another registered root is canonicalized against that root;
+   group membership never grants arbitrary filesystem access.
+6. **Edit project** changes the group name and root list through the additive
+   `project.group.update` capability, which can promote a registered root to
+   primary; the primary root stays first and cannot be removed, and detaching a
+   root that has chats leaves those chats as a standalone project.
+7. Group creation, editing, shared instruction editing, and shared memory
+   editing are additive IPC capabilities, and path-scoped legacy APIs remain.
 
 ## Consequences
 
-- A named group behaves like one ChatGPT-style project in the UI: its chats,
-  instructions, and memory are shared across the selected roots.
-- Existing projects retain their paths, sessions, transcripts, and renderer
-  presentation metadata.
-- The first folder remains meaningful as the default execution root and cannot
-  be reordered in this iteration. Additional roots can be adjusted from Edit
-  project; detaching one with chats preserves those sessions as a standalone
-  project. Group membership and path access still pass host ownership checks
-  and explicit absolute paths through host canonical containment.
-- Selecting another group still changes the one visible host workspace; a
-  background session remains bound to its own primary path.
-- The native picker remains local-only. Remote project sources are not implied.
+- A group behaves like one ChatGPT-style project, sharing chats, instructions,
+  and memory across its roots.
+- Existing projects keep their paths, sessions, transcripts, and presentation
+  metadata.
+- Selecting a group still switches the one visible host workspace, and the
+  native picker stays local-only.
 
-## Alternatives considered
+## Alternatives
 
-- **Keep additional folders as independent tabs:** rejected because it loses the
-  logical project relationship and duplicates the ChatGPT Project identity.
-- **Move multi-root execution into the renderer or sidecar:** rejected because it
-  bypasses the host-owned filesystem and permission boundary.
-- **Add a new relational schema immediately:** rejected because the existing
-  host `kv` extension boundary can durably store this configuration without
-  changing the schema version.
+- Keep additional folders as independent tabs: rejected, it loses the logical
+  project relationship.
+- Move multi-root execution into the renderer or sidecar: rejected, it bypasses
+  the host-owned filesystem boundary.
+
+## Amendment: Share local secondary roots
+
+Project groups can register a folder that another group already uses. Primary
+ownership remains exclusive. Transferring a folder when it is added would
+silently shift sessions and context, while merging groups would require
+reconciling their names, memory, and instructions.
+
+A shared secondary root participates in its registering group's workspace
+containment and Projects search and counts. Shared paths resolve sessions and
+group context through the primary owner. An exclusive secondary keeps its
+existing group context. Group deletion preserves secondary paths another group
+still uses. This reuses the existing per-root containment checks and the stored
+group records; schema v45 records that sharing may exist, so a build that
+predates sharing refuses the database instead of applying its own delete rules
+to an owner's chats.
+
+Ownership can only be shared when a stored group already holds the folder as its
+primary root. A folder that owns chats, memory, or scheduled work but has no
+stored owner is refused in every other entry point:
+
+- registering it as another project's additional root, in an edit
+  (`INDEPENDENT_OWNER` or `SECONDARY_WITHOUT_OWNER`) or a new group
+  (`SECONDARY_WITHOUT_OWNER`), because the folder would move to the borrower or
+  end up with no owner at all;
+- claiming it as a primary root while another project uses it as an additional
+  root (`SECONDARY_WITHOUT_OWNER`), because that project's deletion would then
+  take the chats along;
+- claiming a standalone project's folder as another existing group's primary
+  root (`INDEPENDENT_OWNER`), because that folder is the project's primary root
+  and the edit would move its chats into the group; creating a group or
+  upgrading that project itself is the merge path that may absorb it;
+- detaching it from the project that owns it, or demoting it from the primary
+  root, while another project still registers it (`SHARED_ROOT_IN_USE`), because
+  the borrower would inherit chats it does not own or the folder would end up
+  with two members and no owner.
+
+An empty folder owns nothing and can still be shared or claimed. Creating a
+group from several standalone projects, and upgrading a standalone project into
+a group, remain the explicit merge path and still absorb the selected project's
+chats; both still refuse a folder that is only another group's additional root
+(`SECONDARY_WITHOUT_OWNER`). A folder several groups use as an additional root
+without a primary owner is refused the same way while it owns data: no other
+group can claim it as primary or register it again, while a group that already
+registers it may still promote it to primary.
+
+Deleting the primary owner deletes its own chats, memory, and project record.
+The shared folder stays with every group that registers it and resolves its
+group context to a sole remaining member. A folder registered by several groups
+with no primary owner carries no session context and attributes no chats: no
+borrower lists them, while counts and search still see the folder. The host
+refuses to create that state for a folder that owns data, so it only describes
+records saved before this rule, and the folder has to become a primary folder to
+regain context. A relocated owner folder keeps one identity: every project that
+registered the old path follows it to the new path.
+
+Ownership, membership, and deletion compare the normalized stored spelling:
+separators, trailing slashes, and any Windows extended-length prefix
+(`\\?\C:\`, `\\?\UNC\`) are unified and nothing else changes. Case is decided by
+the filesystem — `canonicalize` returns the on-disk casing of a folder that
+exists, so two spellings of one folder share a key while two case-sensitive
+directories stay two projects. The key performs no filesystem probe, so an
+ownership decision never blocks on an offline drive. A folder shared under a
+different case while it is offline therefore keeps its own key and its own
+registration: resolution prefers an exact registered spelling and folds case
+only when no exact spelling exists (03-runtime/01-ipc-protocol.md).

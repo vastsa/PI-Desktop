@@ -1,6 +1,9 @@
-import type { ContextCompactionMark, UiMessage } from "@pi-desktop/shared";
+import type { UiMessage } from "@pi-desktop/shared";
+import type { TranscriptCompactionMark } from "./transcript-compaction";
 import {
   buildTranscriptEntries,
+  isHiddenMetricsAssistantMessage,
+  isVisibleMessage,
   messageThinking,
   reuseTranscriptEntries,
   type AssistantActivityItem,
@@ -14,6 +17,8 @@ import {
 } from "./session-transcript-updates";
 import { isDelegationStartTool } from "./tool-display";
 import { messageContentFacts } from "./transcript-summary";
+import { continuationSource } from "./continuation-source";
+import { backgroundBashId } from "./request-results";
 
 export type TranscriptProjection = {
   entries: TranscriptEntry[];
@@ -26,10 +31,13 @@ type Location = {
   part?: number;
   item?: number;
   delegateItem?: number;
+  scriptCall?: number;
+  modelMessage?: number;
 };
 
 type MessageShape = {
   visible: boolean;
+  hiddenMetrics: boolean;
   thinking: boolean;
   content: boolean;
   answer: boolean;
@@ -38,27 +46,28 @@ type MessageShape = {
 type ProjectionState = {
   source: ReturnType<typeof getSessionMessageSnapshot>;
   messages: UiMessage[];
-  compactions: readonly ContextCompactionMark[];
+  compactions: readonly TranscriptCompactionMark[];
   projection: TranscriptProjection;
   locations: Map<string, Location[]>;
   visiblePositions: Map<string, number>;
 };
 
-const NO_COMPACTIONS: readonly ContextCompactionMark[] = [];
+const NO_COMPACTIONS: readonly TranscriptCompactionMark[] = [];
 const shapes = new WeakMap<UiMessage, MessageShape>();
 const owners = new WeakMap<object, ProjectionState>();
-const snapshots = new WeakMap<UiMessage[], WeakMap<readonly ContextCompactionMark[], TranscriptProjection>>();
+const snapshots = new WeakMap<UiMessage[], WeakMap<readonly TranscriptCompactionMark[], TranscriptProjection>>();
 
 function shape(message: UiMessage): MessageShape {
   const cached = shapes.get(message);
   if (cached) return cached;
   const content = messageContentFacts(message).hasContent;
   const thinking = Boolean(messageThinking(message));
+  const visible = isVisibleMessage(message);
   const value = {
     content,
     thinking,
-    visible: !(message.role === "system" && message.modelSystem) &&
-      (message.role !== "assistant" || content || thinking || Boolean(message.hostedSearch || message.error)),
+    visible,
+    hiddenMetrics: !visible && isHiddenMetricsAssistantMessage(message),
     answer: message.parentToolCallId
       ? content || Boolean(message.error)
       : content || !thinking || Boolean(message.error),
@@ -71,6 +80,8 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
   if (
     previous.id !== next.id || previous.role !== next.role ||
     previous.parentToolCallId !== next.parentToolCallId ||
+    previous.nestedParentToolCallId !== next.nestedParentToolCallId || previous.turnId !== next.turnId ||
+    previous.steering !== next.steering ||
     previous.agentName !== next.agentName || previous.createdAt !== next.createdAt ||
     previous.toolCallId !== next.toolCallId || previous.toolName !== next.toolName ||
     previous.hostedSearch !== next.hostedSearch || Boolean(previous.modelSystem) !== Boolean(next.modelSystem)
@@ -78,14 +89,19 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
   if (isDelegationStartTool(previous.toolName) && (
     previous.toolArgs !== next.toolArgs || previous.toolResult !== next.toolResult
   )) return false;
+  if (previous.toolResult !== next.toolResult && (continuationSource(previous) || continuationSource(next))) return false;
+  if (backgroundBashId(previous) !== backgroundBashId(next)) return false;
   // Tool rows always occupy one activity slot, including their first output.
   // Parent user/system rows likewise do not split when their text changes.
   if (previous.role === "tool" || (!previous.parentToolCallId &&
     (previous.role === "user" || previous.role === "system"))) return true;
   const before = shape(previous);
   const after = shape(next);
-  return before.visible === after.visible && before.thinking === after.thinking &&
-    before.content === after.content && before.answer === after.answer;
+  return before.visible === after.visible &&
+    before.hiddenMetrics === after.hiddenMetrics &&
+    before.thinking === after.thinking &&
+    before.content === after.content &&
+    before.answer === after.answer;
 }
 
 function indexProjection(projection: TranscriptProjection) {
@@ -98,6 +114,9 @@ function indexProjection(projection: TranscriptProjection) {
   projection.entries.forEach((entry, entryIndex) => {
     if (entry.kind === "message") add(entry.message, { entry: entryIndex });
     if (entry.kind !== "assistant-turn") return;
+    entry.modelMessages?.forEach((message, modelMessage) => {
+      add(message, { entry: entryIndex, modelMessage });
+    });
     entry.parts.forEach((part, partIndex) => {
       if (part.kind === "message") {
         add(part.message, { entry: entryIndex, part: partIndex });
@@ -106,9 +125,9 @@ function indexProjection(projection: TranscriptProjection) {
       part.items.forEach((item, itemIndex) => {
         const location = { entry: entryIndex, part: partIndex, item: itemIndex };
         add(item.message, location);
-        if (item.kind === "tool") item.delegate?.items.forEach((child, delegateItem) => {
-          add(child.message, { ...location, delegateItem });
-        });
+        if (item.kind !== "tool") return;
+        item.delegate?.items.forEach((child, delegateItem) => add(child.message, { ...location, delegateItem }));
+        item.nested?.forEach((child, scriptCall) => add(child, { ...location, scriptCall }));
       });
     });
   });
@@ -138,12 +157,29 @@ function replaceMessages(state: ProjectionState, changes: UiMessage[]): Transcri
         entries[location.entry] = { ...original, message };
         continue;
       }
-      if (original.kind !== "assistant-turn" || location.part === undefined) continue;
+      if (original.kind !== "assistant-turn") continue;
+      if (location.modelMessage !== undefined) {
+        if (!original.modelMessages) continue;
+        let turn = turns.get(location.entry);
+        if (!turn) {
+          turn = { ...original };
+          turns.set(location.entry, turn);
+          entries[location.entry] = turn;
+        }
+        if (turn.modelMessages === original.modelMessages) {
+          turn.modelMessages = original.modelMessages.slice();
+        }
+        turn.modelMessages![location.modelMessage] = message;
+        continue;
+      }
+      if (location.part === undefined) continue;
       let turn = turns.get(location.entry);
       if (!turn) {
         turn = { ...original, parts: original.parts.slice() };
         turns.set(location.entry, turn);
         entries[location.entry] = turn;
+      } else if (turn.parts === original.parts) {
+        turn.parts = original.parts.slice();
       }
       const originalPart = original.parts[location.part];
       if (originalPart.kind === "message") {
@@ -167,7 +203,10 @@ function replaceMessages(state: ProjectionState, changes: UiMessage[]): Transcri
         items.set(originalItem, item);
         part.items[location.item] = item;
       }
-      if (location.delegateItem !== undefined) {
+      if (location.scriptCall !== undefined && item.kind === "tool" && item.nested && originalItem.kind === "tool") {
+        if (item.nested === originalItem.nested) item.nested = item.nested.slice();
+        item.nested[location.scriptCall] = message;
+      } else if (location.delegateItem !== undefined) {
         if (item.kind === "tool" && item.delegate) {
           item.delegate.items[location.delegateItem] = {
             ...item.delegate.items[location.delegateItem], message,
@@ -177,6 +216,13 @@ function replaceMessages(state: ProjectionState, changes: UiMessage[]): Transcri
         item.message = message;
       }
     }
+  }
+  if (historyChanged) {
+    const replacements = new Map([...turns.values()].filter(turn => turn.continues).map(turn => [turn.id, turn]));
+    if (replacements.size) entries.forEach((entry, index) => {
+      if (entry.kind !== "assistant-turn" || !entry.earlierSegments?.some(segment => replacements.has(segment.id))) return;
+      entries[index] = { ...entry, earlierSegments: entry.earlierSegments.map(segment => replacements.get(segment.id) ?? segment) };
+    });
   }
   const unchanged = !turns.size && entries.every((entry, index) => entry === previous.entries[index]);
   return {
@@ -197,6 +243,14 @@ function incremental(state: ProjectionState, messages: UiMessage[], source: Proj
       const previous = state.messages[blockIndex * SESSION_MESSAGE_BLOCK_SIZE + offset];
       if (previous === next) continue;
       if (!previous || !canReplace(previous, next)) return undefined;
+      if (backgroundBashId(previous)) {
+        for (const location of state.locations.get(previous.id) ?? []) {
+          const entry = state.projection.entries[location.entry];
+          if (entry.kind !== "assistant-turn" || location.part === undefined || location.item === undefined) continue;
+          const part = entry.parts[location.part];
+          if (part.kind === "activity" && part.items[location.item].message !== previous) return undefined;
+        }
+      }
       changes.push(next);
     }
   }
@@ -211,7 +265,7 @@ function incremental(state: ProjectionState, messages: UiMessage[], source: Proj
  */
 export function getTranscriptProjection(
   messages: UiMessage[],
-  compactions: readonly ContextCompactionMark[] = NO_COMPACTIONS,
+  compactions: readonly TranscriptCompactionMark[] = NO_COMPACTIONS,
 ): TranscriptProjection {
   const cached = snapshots.get(messages)?.get(compactions);
   if (cached) return cached;

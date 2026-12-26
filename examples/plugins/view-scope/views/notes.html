@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="pi-plugin-chrome" content="v2" />
+    <title>Notes</title>
+    <link rel="stylesheet" href="theme.css" />
+    <style>
+      body { padding-top: calc(var(--pi-plugin-titlebar-height, 0px) + 14px); }
+      header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+      header strong { font-size: 14px; }
+      .bound { padding: 1px 8px; border-radius: 9px; background: var(--chip); color: var(--muted); font-size: 11px; }
+      ul { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+      li { display: flex; align-items: center; gap: 8px; }
+      li.done span { color: var(--muted); text-decoration: line-through; }
+      form { display: flex; gap: 8px; }
+      form input { flex: 1; }
+      .empty { margin: 4px 0 12px; }
+      footer { margin-top: 16px; font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong id="heading"></strong>
+      <span class="bound" id="bound"></span>
+    </header>
+    <ul id="list"></ul>
+    <p class="muted empty" id="empty"></p>
+    <form id="add">
+      <input id="text" />
+      <button type="submit" id="addButton"></button>
+    </form>
+    <footer class="muted" id="session"></footer>
+    <script>
+      // A scoped view's URL names the project or conversation its page serves.
+      const params = new URLSearchParams(location.search);
+      const scope = params.get("piViewScope") || "global";
+      const projectPath = params.get("piProjectPath") || "";
+      const sessionId = params.get("piSessionId") || "";
+      const zh = navigator.language.toLowerCase().startsWith("zh");
+      const L = zh
+        ? { project: "项目笔记", session: "会话笔记", projectBound: "当前项目共享", sessionBound: "仅当前会话", empty: "还没有笔记。", placeholder: "记一条…", add: "添加", loaded: "页面加载于" }
+        : { project: "Project notes", session: "Conversation notes", projectBound: "Shared by this project", sessionBound: "This conversation", empty: "No notes yet.", placeholder: "Add a note…", add: "Add", loaded: "Page loaded at" };
+      const subject = scope === "session" ? sessionId : projectPath;
+      const KEY = `notes.${scope}.${subject}`;
+      let notes = JSON.parse(localStorage.getItem(KEY) || "[]");
+      document.getElementById("heading").textContent = scope === "session" ? L.session : L.project;
+      document.getElementById("bound").textContent = scope === "session" ? L.sessionBound : L.projectBound;
+      document.getElementById("text").placeholder = L.placeholder;
+      document.getElementById("addButton").textContent = L.add;
+      // The load time makes it visible that switching conversations of one
+      // project keeps the same project page instead of reloading it.
+      const name = scope === "session" ? sessionId.slice(0, 8) : projectPath.split(/[\\/]/).filter(Boolean).pop() || "";
+      document.getElementById("session").textContent = `${name} · ${L.loaded} ${new Date().toLocaleTimeString()}`;
+      function save() { localStorage.setItem(KEY, JSON.stringify(notes)); }
+      function render() {
+        const list = document.getElementById("list");
+        list.replaceChildren();
+        notes.forEach((note, index) => {
+          const item = document.createElement("li");
+          if (note.done) item.className = "done";
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = note.done;
+          box.addEventListener("change", () => { notes[index].done = box.checked; save(); render(); });
+          const text = document.createElement("span");
+          text.textContent = note.text;
+          item.append(box, text);
+          list.append(item);
+        });
+        document.getElementById("empty").textContent = notes.length ? "" : L.empty;
+      }
+      document.getElementById("add").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const input = document.getElementById("text");
+        const text = input.value.trim();
+        if (!text) return;
+        notes.push({ text, done: false });
+        input.value = "";
+        save();
+        render();
+      });
+      render();
+    </script>
+  </body>
+</html>

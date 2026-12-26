@@ -38,7 +38,7 @@ impl ToolPolicy {
 /// Everything `tools.execute` needs to authorize one call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorization {
-    /// The persisted session mode (audit only).
+    /// Host-resolved execution mode; the input preference may already be Agent.
     pub mode: String,
     pub policy: ToolPolicy,
     /// A Host-started continuation turn holds the session's run claim.
@@ -54,16 +54,17 @@ impl Authorization {
     /// names keep their own spelling, custom contract modes read as `plan`.
     pub fn plugin_mode(&self) -> &str {
         match self.policy {
+            ToolPolicy::Agent if self.mode == "ptc" => "ptc",
             ToolPolicy::Agent => "agent",
             ToolPolicy::Contract if matches!(self.mode.as_str(), "plan" | "goal") => &self.mode,
             ToolPolicy::Contract => "plan",
         }
     }
 
-    /// Host-started turns run at most `accept-edits`: nobody is watching a
-    /// continuation the user did not send.
+    /// A builtin Goal keeps the user's session permission across its turns.
+    /// Other unattended staged modes retain their existing permission ceiling.
     pub fn cap_permission_mode(&self, effective: String) -> String {
-        if self.host_turn && effective == "auto" {
+        if self.host_turn && self.mode != "goal" && effective == "auto" {
             "accept-edits".into()
         } else {
             effective
@@ -87,6 +88,9 @@ fn resolve(
     mode: &str,
     hash: Option<&str>,
 ) -> Result<ToolPolicy> {
+    if crate::task_slot::is_plan_contract_active_conn(conn, session_id)? {
+        return Ok(ToolPolicy::Contract);
+    }
     if let Some(run) = repository::open_run(conn, session_id)? {
         if run.mode_id == mode {
             let snapshot = snapshot::require(conn, &run.snapshot_hash)?;
@@ -103,12 +107,58 @@ fn resolve(
                 return Ok(ToolPolicy::from_permission(snapshot.definition.permission));
             }
         }
+        if mode == "ptc" {
+            return Ok(ToolPolicy::Contract);
+        }
     }
-    Ok(if mode == "agent" {
+    Ok(if crate::sessions::is_agent_like_mode(mode) {
         ToolPolicy::Agent
     } else {
         ToolPolicy::Contract
     })
+}
+
+pub fn ptc_session_snapshot(db: &Database, session_id: &str) -> Result<Option<serde_json::Value>> {
+    let Some((mode, hash)) = session_row(db.conn(), session_id)? else {
+        return Err(super::mode_error("MODE_SESSION_NOT_FOUND"));
+    };
+    if mode != "ptc" {
+        return Err(super::mode_error("MODE_SESSION_CHANGED"));
+    }
+    let Some(hash) = hash else {
+        return Ok(None);
+    };
+    let saved = snapshot::require(db.conn(), &hash)?;
+    if saved.definition.id != mode {
+        return Err(super::mode_error("MODE_SNAPSHOT_INVALID"));
+    }
+    Ok(Some(saved.value))
+}
+
+pub fn allows_builtin_agent_tools(db: &Database, session_id: &str) -> Result<bool> {
+    let Some((mode, hash)) = repository::session_mode_row(db.conn(), session_id)? else {
+        return Ok(false);
+    };
+    Ok(match mode.as_str() {
+        "agent" => true,
+        "ptc" if hash.is_none() => {
+            repository::open_run(db.conn(), session_id)?.is_none_or(|run| run.mode_id != "ptc")
+        }
+        _ => false,
+    })
+}
+
+/// A claimed builtin Goal remains the execution identity after input reset.
+/// An explicit Plan selection still applies its contract hard deny.
+fn execution_mode(conn: &Connection, session_id: &str, mode: String) -> Result<String> {
+    if mode == "agent" {
+        if let Some(run) = repository::open_run(conn, session_id)? {
+            if run.mode_id == "goal" && run.active_turn_id.is_some() {
+                return Ok(run.mode_id);
+            }
+        }
+    }
+    Ok(mode)
 }
 
 /// Tool policy of a session, or `None` for an unknown session.
@@ -121,7 +171,11 @@ pub fn tool_policy_conn(conn: &Connection, session_id: &str) -> Result<Option<To
     let Some((mode, hash)) = session_row(conn, session_id)? else {
         return Ok(None);
     };
-    let mode = crate::sessions::normalize_mode(Some(&mode));
+    let mode = execution_mode(
+        conn,
+        session_id,
+        crate::sessions::normalize_mode(Some(&mode)),
+    )?;
     resolve(conn, session_id, &mode, hash.as_deref()).map(Some)
 }
 
@@ -131,7 +185,11 @@ pub fn authorization(db: &Database, session_id: &str) -> Result<Option<Authoriza
     let Some((mode, hash)) = session_row(conn, session_id)? else {
         return Ok(None);
     };
-    let mode = crate::sessions::normalize_mode(Some(&mode));
+    let mode = execution_mode(
+        conn,
+        session_id,
+        crate::sessions::normalize_mode(Some(&mode)),
+    )?;
     let policy = resolve(conn, session_id, &mode, hash.as_deref())?;
     let host_turn = repository::host_turn_active(conn, session_id)?;
     Ok(Some(Authorization {

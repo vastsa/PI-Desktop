@@ -1,6 +1,7 @@
 /** Shared public types grouped by the owning application domain. */
 import type { RemoteWorkspace } from "./workspace.js";
 import type { Mode } from "./common.js";
+import type { BaseMode, SessionExpertBinding, SessionTaskSlot } from "../session-experts.js";
 import type { SessionThinkingLevel, ThinkingLevel } from "./models.js";
 import type { PermissionMode } from "./permissions.js";
 import type { UiMessage } from "./messages.js";
@@ -54,6 +55,14 @@ export type SessionSummary = {
   modelId?: string;
   providerId?: string;
   mode: Mode;
+  /** Session epoch (`CURRENT_SESSION_EPOCH = 2` after the Expert & Host Task refactor). */
+  epoch?: number;
+  /** Orthogonal execution mode (`agent` | `ptc`), independent of Plan/Goal tasks and Experts. */
+  baseMode?: BaseMode;
+  /** Permanently bound multi-version Expert for this session, or `null` when locked to none. */
+  expert?: SessionExpertBinding | null;
+  /** Exclusive Host Task Slot (`none` | `plan` | `goal`). */
+  task?: SessionTaskSlot;
   thinkingLevel: SessionThinkingLevel;
   /** Per-session permission mode; `inherit` follows the global default (D115). */
   permissionMode: PermissionMode;
@@ -154,6 +163,8 @@ export type ContextCompactionStatus = {
  */
 export type ContextCompactionMark = ContextCompactionStatus & {
   id: string;
+  /** Checkpoint creation time. Older live marks may omit it. */
+  createdAt?: string;
   /** Model that rebuilt the compacted context, when recorded by the runtime. */
   providerId?: string;
   modelId?: string;
@@ -172,18 +183,30 @@ export type ContextCompactionMark = ContextCompactionStatus & {
 export type ContextCompactionReason = "manual" | "threshold" | "overflow";
 export type ContextCompactionFallback = "retained_tail";
 
-export type MessageRevisionSummary = {
-  revisionIndex: number;
-  isActive: boolean;
-  createdAt: string;
-  messageCount: number;
+/** A transient selection for one Desktop-owned durable turn. No credentials. */
+export type ModelSwitchStatus = {
+  turnId: string;
+  version: number;
+  providerId: string;
+  modelId: string;
+  thinkingLevel: SessionThinkingLevel;
+  state: "queued" | "applied" | "failed" | "unknown";
+  error?: string;
+};
+
+export type SessionModelConfiguration = {
+  providerId: string;
+  modelId: string;
+  thinkingLevel?: SessionThinkingLevel;
 };
 
 export type AgentStatus = {
   sessionId: string;
   isRunning: boolean;
+  activeSubagentCount?: number;
   currentTurnId?: string;
   modelId?: string;
+  modelSwitch?: ModelSwitchStatus;
   pendingToolConfirmations: number;
   planningState?: PlanningState;
   pendingPlanId?: string;
@@ -214,6 +237,7 @@ export type AgentActivity =
   | { phase: "waiting-model"; since: number }
   | { phase: "preparing"; since: number }
   | { phase: "waiting-tool-stop"; since: number }
+  | { phase: "steering-pending"; since: number; toolName?: string; messageId?: string }
   | {
       phase: "compacting";
       since: number;
@@ -235,6 +259,19 @@ export type AgentActivity =
       subagentCount: number;
       /** Running targets, in wait order, with the latest coarse child action. */
       agents?: AgentActivityAgent[];
+    }
+  | {
+      phase: "expert-checking";
+      since: number;
+      expertLabel?: string;
+      revisionCount?: number;
+    }
+  | {
+      phase: "expert-revising";
+      since: number;
+      expertLabel?: string;
+      revisionCount: number;
+      reason?: string;
     };
 
 /** Host-owned global search, grouped and paginated by session. */

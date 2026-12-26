@@ -1,11 +1,16 @@
-import type { ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
+import type { LanAdminAction, LanAdminView, LanCatalogChangedEvent, ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
 type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
 };
+import { parseSuggestionMessage } from "./composer-suggestion-message";
+import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
+import { rejectRetiredSettings, withoutRetiredSettings } from "./retired-settings.ts";
+import { isTranscriptDisplayMode } from "./transcript-display-mode.ts";
+import { resolveSessionAutoArchiveDays } from "./session-auto-archive.ts";
 import type {
   ConfigSyncTestInput,
   ConfigSyncTestResult,
@@ -19,7 +24,6 @@ import type {
   AgentPromptRequest,
   AgentSteerRequest,
   UiMessage,
-  MessageRevisionSummary,
   AgentPromptResponse,
   SpeechStatus,
   SpeechSynthesizeRequest,
@@ -47,6 +51,8 @@ import type {
   ComposerCommand,
   ComposerPasteFile,
   ComposerPastedFile,
+  ComposerSuggestionAnswer,
+  ComposerSuggestionMessage,
   FsChatRefResolveResult,
   FsEntry,
   FsImageDataUrlResult,
@@ -77,6 +83,8 @@ import type {
   PluginViewMeta,
   PluginScenicThemesDestinationMeta,
   PluginTheme,
+  MarketBrowseQuery,
+  MarketBrowseResult,
   MarketPluginSummary,
   MarketPluginDetail,
   PluginInstallResult,
@@ -164,6 +172,9 @@ import type {
   TrustedExtensionUiPromptResponse,
   SessionTodoSnapshot,
   StorageInfo,
+  BrowserCookieImportRequest,
+  BrowserCookieImportResult,
+  BrowserCookieImportStatus,
 } from "@pi-desktop/shared";
 import {
   defaultCommandShellForPlatform,
@@ -174,9 +185,12 @@ import {
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
-  normalizeRadialMenuPreferences,
-  radialMenuWriteError,
+  normalizeSidebarModulePreferences,
+  DEFAULT_FONT_SCALE,
+  TYPOGRAPHY_AXES_VERSION,
+  sidebarModulesWriteError,
   resolveFontScale,
+  resolveFontScaleReply,
   normalizeChatContentMaxWidth,
   validateNetworkPolicy,
   validateNetworkProxy,
@@ -337,13 +351,13 @@ export interface ExternalMcpImportRunResult {
   skipped: Array<{ item: ExternalMcpImportItem; reason: string }>;
   failed: Array<{ item: ExternalMcpImportItem; error: string }>;
 }
-
 declare global {
   interface Window {
     piDesktop?: {
       invoke: <T = unknown>(channel: string, ...args: unknown[]) => Promise<Result<T>>;
       on: (channel: string, listener: (...args: unknown[]) => void) => () => void;
       onLiveVoicePort?: () => () => void;
+      onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
       /** Authoritative OS locale passed from the main process at window creation. */
@@ -359,7 +373,7 @@ declare global {
   }
 }
 
-async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   guardRemoteInvocation(channel, args[0]);
   if (!window.piDesktop?.invoke) {
     throw new Error("piDesktop preload bridge unavailable");
@@ -383,9 +397,11 @@ export type BackgroundTaskSummary = {
   sessionId: string;
   command: string;
   commandShellId: string;
+  kind?: "yielded" | "daemon";
   state: "running" | "exited" | "failed" | "stopped";
   elapsedMs: number;
   exitCode?: number;
+  continuation?: "pending" | "started" | "consumed" | "cancelled" | "failed";
 };
 
 export type BackgroundTasksListResult = {
@@ -395,10 +411,16 @@ export type BackgroundTasksListResult = {
 
 export type BackgroundTaskOutput = {
   id: string;
+  kind?: "yielded" | "daemon";
   state: "running" | "exited" | "failed" | "stopped";
   exitCode?: number;
   stdout: string;
   stderr: string;
+  stdoutOffset?: number;
+  stderrOffset?: number;
+  stdoutReset?: boolean;
+  stderrReset?: boolean;
+  reset?: boolean;
   truncated: boolean;
 };
 
@@ -437,30 +459,47 @@ export type SessionHistoryReadOptions = {
   contentLimit?: number;
 };
 
-type TranscriptDisplayMode = NonNullable<AppSettings["transcriptDisplayMode"]>;
+/**
+ * Settings payload this build writes. Every write records the typography axes
+ * version and, when absent, an explicit reply scale. Together they keep the
+ * one-time legacy pin in `normalizeSettings` from mistaking a document written
+ * by this build — including a partial Host write or a restored backup — for a
+ * pre-split installation.
+ */
+export function settingsWritePayload(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    fontScaleReply: settings.fontScaleReply ?? DEFAULT_FONT_SCALE,
+    typographyAxesVersion: TYPOGRAPHY_AXES_VERSION,
+  };
+}
 
-function isTranscriptDisplayModeValue(value: unknown): value is TranscriptDisplayMode {
-  return value === "flat" || value === "command-first" || value === "fully-folded";
+/**
+ * A font stack is stored as free text. Only a string can be applied, so any
+ * other type reads as the built-in stack rather than failing the settings read.
+ */
+function normalizeFontStack(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
 }
 
 export function normalizeSettings(settings: AppSettings): AppSettings {
   return {
-    ...settings,
+    ...withoutRetiredSettings(settings),
     sidebarRunningIndicators: settings.sidebarRunningIndicators !== false,
     sidebarRunningBadge: settings.sidebarRunningBadge !== false,
-    sidebarRunningRail: settings.sidebarRunningRail === true,
     keepCommandsExpanded: settings.keepCommandsExpanded !== false,
-    scheduledTasksEnabled: settings.scheduledTasksEnabled !== false,
-    transcriptDisplayMode: isTranscriptDisplayModeValue(settings.transcriptDisplayMode)
+    transcriptDisplayMode: isTranscriptDisplayMode(settings.transcriptDisplayMode)
       ? settings.transcriptDisplayMode
       : "fully-folded",
-    autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
+    sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
+    sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
       (settings as { infiniteProviderRetry?: unknown }).infiniteProviderRetry === true,
     jevEnabled: (settings as { jevEnabled?: unknown }).jevEnabled === true,
+    codemodeEnabled: (settings as { codemodeEnabled?: unknown }).codemodeEnabled === true,
     defaultCommandShell: isCommandShellId(
       (settings as { defaultCommandShell?: unknown }).defaultCommandShell,
     )
@@ -471,7 +510,23 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
-    radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
+    // Reply scale: explicit wins; absent keeps the default so interface and
+    // reply stay independent. A document written before the split (no
+    // `typographyAxesVersion`) rendered its transcript at the interface scale
+    // it stored, so pin that same number once here. Documents that carry the
+    // marker never pin, so a restore or partial write cannot re-couple them.
+    fontScaleReply:
+      settings.fontScaleReply !== undefined
+        ? resolveFontScaleReply(settings)
+        : settings.typographyAxesVersion === undefined &&
+            (settings.fontScale !== undefined || settings.fontSize !== undefined)
+          ? resolveFontScale(settings)
+          : undefined,
+    // A font stack is free text; an unknown type (a hand-edited or older
+    // settings file) reads as the built-in stack instead of failing the read.
+    codeFontFamily: normalizeFontStack(settings.codeFontFamily),
+    replyFontFamily: normalizeFontStack(settings.replyFontFamily),
+    sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
       (settings as { networkProxy?: unknown }).networkProxy,
     ),
@@ -482,6 +537,7 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
 }
 
 export function validateSettingsWrite(settings: AppSettings): AppSettings {
+  rejectRetiredSettings(settings);
   if (
     settings.thinkingDisplayMode !== undefined &&
     settings.thinkingDisplayMode !== "detailed" &&
@@ -501,17 +557,9 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   }
   if (
     Object.prototype.hasOwnProperty.call(settings, "transcriptDisplayMode") &&
-    !isTranscriptDisplayModeValue(settings.transcriptDisplayMode)
+    !isTranscriptDisplayMode(settings.transcriptDisplayMode)
   ) {
     throw Object.assign(new Error("transcriptDisplayMode is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(settings, "autoCollapseSettledGroups") &&
-    typeof settings.autoCollapseSettledGroups !== "boolean"
-  ) {
-    throw Object.assign(new Error("autoCollapseSettledGroups is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -523,9 +571,12 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       errorCode: "INVALID_PARAMS",
     });
   }
-  const radialMenuProblem = radialMenuWriteError(settings.radialMenu);
-  if (radialMenuProblem) {
-    throw Object.assign(new Error(radialMenuProblem), {
+  if (settings.sessionAutoArchiveDays != null && !resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays)) {
+    throw Object.assign(new Error("sessionAutoArchiveDays is invalid"), { errorCode: "INVALID_PARAMS" });
+  }
+  const sidebarModulesProblem = sidebarModulesWriteError(settings.sidebarModules);
+  if (sidebarModulesProblem) {
+    throw Object.assign(new Error(sidebarModulesProblem), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -533,15 +584,18 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
     fontScale?: unknown;
+    fontScaleReply?: unknown;
+    codeFontFamily?: unknown;
+    replyFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
-    smoothStreaming?: unknown;
+    codemodeEnabled?: unknown;
     sidebarRunningIndicators?: unknown;
     sidebarRunningBadge?: unknown;
-    sidebarRunningRail?: unknown;
     sidebarSessionTime?: unknown;
     updatePreference?: unknown;
+    updateChannel?: unknown;
     lastNotifiedUpdateVersion?: unknown;
     networkProxy?: unknown;
     networkPolicy?: unknown;
@@ -571,6 +625,43 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       errorCode: "INVALID_PARAMS",
     });
   }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
+    value.codeFontFamily !== undefined &&
+    typeof value.codeFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("codeFontFamily is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "replyFontFamily") &&
+    value.replyFontFamily !== undefined &&
+    typeof value.replyFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("replyFontFamily is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "fontScaleReply") &&
+    value.fontScaleReply !== undefined &&
+    resolveFontScaleReply({ fontScaleReply: value.fontScaleReply }) !==
+      value.fontScaleReply
+  ) {
+    throw Object.assign(new Error("fontScaleReply is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "typographyAxesVersion") &&
+    value.typographyAxesVersion !== undefined &&
+    typeof value.typographyAxesVersion !== "number"
+  ) {
+    throw Object.assign(new Error("typographyAxesVersion is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
   if (Object.prototype.hasOwnProperty.call(value, "chatContentMaxWidth")) {
     const next = normalizeChatContentMaxWidth(value.chatContentMaxWidth);
     if (next === undefined || next !== value.chatContentMaxWidth) {
@@ -588,14 +679,6 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     });
   }
   if (
-    Object.prototype.hasOwnProperty.call(settings, "scheduledTasksEnabled") &&
-    typeof settings.scheduledTasksEnabled !== "boolean"
-  ) {
-    throw Object.assign(new Error("scheduledTasksEnabled is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
-  }
-  if (
     Object.prototype.hasOwnProperty.call(value, "jevEnabled") &&
     typeof value.jevEnabled !== "boolean"
   ) {
@@ -604,10 +687,10 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     });
   }
   if (
-    Object.prototype.hasOwnProperty.call(value, "smoothStreaming") &&
-    typeof value.smoothStreaming !== "boolean"
+    Object.prototype.hasOwnProperty.call(value, "codemodeEnabled") &&
+    typeof value.codemodeEnabled !== "boolean"
   ) {
-    throw Object.assign(new Error("smoothStreaming is invalid"), {
+    throw Object.assign(new Error("codemodeEnabled is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -637,9 +720,9 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     }
   }
   for (const key of [
+    "sessionContextDefaultOpen",
     "sidebarRunningIndicators",
     "sidebarRunningBadge",
-    "sidebarRunningRail",
     "sidebarSessionTime",
     "macosWindowTranslucency",
     "keepCommandsExpanded",
@@ -659,6 +742,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     value.updatePreference !== "manual"
   ) {
     throw Object.assign(new Error("updatePreference is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "updateChannel") &&
+    value.updateChannel !== "stable" &&
+    value.updateChannel !== "beta"
+  ) {
+    throw Object.assign(new Error("updateChannel is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -769,9 +861,10 @@ export const api = {
     /** Durable task timestamp used by Main to reject pre-dismissal replays. */
     createdAt?: string;
   }) => invoke<{ shown: boolean }>(IPC.invoke.notificationShowNative, input),
-  setNotificationViewingSession: (sessionId: string | null) =>
+  setNotificationViewingSession: (sessionId: string | null, cacheWarming = false) =>
     invoke<{ ok: boolean }>(IPC.invoke.notificationSetViewingSession, {
       sessionId,
+      cacheWarming,
     }),
   /**
    * Report the session on screen to the main process. Plugin
@@ -781,6 +874,7 @@ export const api = {
   setPluginActiveSession: (input: {
     sessionId: string | null;
     projectPath?: string | null;
+    isolatedWorktree?: boolean;
     /** Renderer-side counter: a slower push must never undo a newer one. */
     seq?: number;
     /** Identifies the renderer load: a reload restarts the counter, and the
@@ -788,7 +882,7 @@ export const api = {
     bootId?: string;
   }) => invoke<{ ok: boolean }>(IPC.invoke.pluginSessionActive, input),
   listSessions: () =>
-    invoke<{ sessions: SessionSummary[]; runningSessionIds?: string[] }>(IPC.invoke.sessionList).then((result) => ({
+    invoke<{ sessions: SessionSummary[]; runningSessionIds?: string[]; requestTurnIds?: Record<string, string[]> }>(IPC.invoke.sessionList).then((result) => ({
       ...result,
       sessions: result.sessions.map(normalizeSession),
     })),
@@ -838,8 +932,8 @@ export const api = {
       ...result,
       session: normalizeSessionDetail(result.session),
     })),
-  getSessionCollaboration: (sessionId: string) =>
-    invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
+  listSessionCollaborations: () => invoke<import("@pi-desktop/shared").SessionCollaborationList>(IPC.invoke.sessionCollaborationList),
+  getSessionCollaboration: (sessionId: string) => invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   getSessionUsageCost: (sessionId: string) =>
     invoke<import("@pi-desktop/shared").SessionUsageCost>(IPC.invoke.sessionUsageCost, { sessionId }),
   deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),
@@ -856,11 +950,16 @@ export const api = {
   /** Ask the host for a first-prompt title; it refuses a renamed session. */
   deriveSessionTitle: (id: string, title: string) =>
     invoke<{ updated: boolean }>(IPC.invoke.sessionDeriveTitle, id, title),
-  moveSessionProject: (sessionId: string, projectPath: string) =>
+  /** `projectPath: null` moves the session out of its project. */
+  moveSessionProject: (sessionId: string, projectPath: string | null) =>
     invoke<{ session: SessionSummary }>(IPC.invoke.sessionMoveProject, {
       sessionId,
       projectPath,
     }).then((result) => ({ ...result, session: normalizeSession(result.session) })),
+  configureSessionModel: (id: string, config: import("@pi-desktop/shared").SessionModelConfiguration) =>
+    invoke<{ session: SessionSummary; modelSwitch?: import("@pi-desktop/shared").ModelSwitchStatus }>(
+      IPC.invoke.sessionConfigureModel, id, config,
+    ).then(result => ({ ...result, session: normalizeSession(result.session) })),
   configureSession: (
     id: string,
     config: Pick<SessionSummary, "mode" | "providerId" | "modelId"> &
@@ -887,6 +986,11 @@ export const api = {
     invoke<ImportRunResult>(IPC.invoke.modelConfigImportRun, items),
   getSettings: () => invoke<AppSettings>(IPC.invoke.settingsGet).then(normalizeSettings),
   getStorageInfo: () => invoke<StorageInfo>(IPC.invoke.storageGet),
+  getBrowserCookieImportStatus: () =>
+    invoke<BrowserCookieImportStatus>(IPC.invoke.browserCookiesStatus),
+  importBrowserCookies: (input: BrowserCookieImportRequest) =>
+    invoke<BrowserCookieImportResult>(IPC.invoke.browserCookiesImport, input),
+  clearBrowserCookies: () => invoke<void>(IPC.invoke.browserCookiesClear),
   chooseStorageDirectory: () => invoke<string | null>(IPC.invoke.storageChoose),
   migrateStorage: (input: { path: string; language: string }) =>
     invoke<void>(IPC.invoke.storageMigrate, input),
@@ -895,7 +999,10 @@ export const api = {
   removeStorageBackup: (input: { language: string }) =>
     invoke<void>(IPC.invoke.storageRemoveBackup, input),
   setSettings: (settings: AppSettings) =>
-    invoke(IPC.invoke.settingsSet, validateSettingsWrite(settings)),
+    invoke(
+      IPC.invoke.settingsSet,
+      validateSettingsWrite(settingsWritePayload(settings)),
+    ),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
     invoke<void>(IPC.invoke.secretsSet, { secretRef: JEV_API_KEY_SECRET_REF, value }),
@@ -910,10 +1017,60 @@ export const api = {
     invoke<JevKeyCheckResult>(IPC.invoke.jevTest, value),
   backgroundTasksList: () =>
     invoke<BackgroundTasksListResult>(IPC.invoke.backgroundTasksList),
-  backgroundTasksOutput: (id: string) =>
-    invoke<BackgroundTaskOutput>(IPC.invoke.backgroundTasksOutput, { id }),
-  backgroundTasksStop: (id: string) =>
-    invoke<{ ok: boolean; found: boolean }>(IPC.invoke.backgroundTasksStop, { id }),
+  backgroundTasksOutput: (
+    id: string,
+    options?: { stdoutOffset?: number; stderrOffset?: number },
+  ) =>
+    invoke<BackgroundTaskOutput>(IPC.invoke.backgroundTasksOutput, {
+      id,
+      ...(options?.stdoutOffset !== undefined ? { stdoutOffset: options.stdoutOffset } : {}),
+      ...(options?.stderrOffset !== undefined ? { stderrOffset: options.stderrOffset } : {}),
+    }),
+  backgroundTasksCancelContinuation: (id: string) =>
+    invoke<{ ok: boolean }>(IPC.invoke.backgroundTasksCancelContinuation, { id }),
+  backgroundTasksStop: (id: string, suppressDelivery?: boolean) =>
+    invoke<{ ok: boolean; found: boolean }>(IPC.invoke.backgroundTasksStop, {
+      id,
+      ...(suppressDelivery !== undefined ? { suppressDelivery } : {}),
+    }),
+  backgroundTasksStopSession: (sessionId: string, suppressDelivery = true) =>
+    invoke<{ ok: boolean; stopped: number }>(IPC.invoke.backgroundTasksStopSession, {
+      sessionId,
+      suppressDelivery,
+    }),
+  subagentsList: (sessionId: string) =>
+    invoke<{ subagents: import("@pi-desktop/shared").SubagentLiveSummary[]; pendingDeliveryCount: number }>(
+      IPC.invoke.subagentsList,
+      { sessionId },
+    ),
+  onSubagentsChanged: (
+    listener: (payload: {
+      sessionId: string;
+      subagents: import("@pi-desktop/shared").SubagentLiveSummary[];
+    }) => void,
+  ) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.subagentsChanged, (payload) => {
+      if (payload && typeof payload === "object") {
+        listener(
+          payload as {
+            sessionId: string;
+            subagents: import("@pi-desktop/shared").SubagentLiveSummary[];
+          },
+        );
+      }
+    });
+  },
+  onProviderContextChanged: (
+    listener: (payload: { providerId: string; modelId: string; contextWindow: number; baseUrl?: string; probeStartedAt?: number }) => void,
+  ) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.providerContextChanged, (payload) => {
+      if (payload && typeof payload === "object") {
+        listener(payload as { providerId: string; modelId: string; contextWindow: number; baseUrl?: string; probeStartedAt?: number });
+      }
+    });
+  },
   onBackgroundTasksChanged: (listener: (payload: { version?: number }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.backgroundTasksChanged, (payload) =>
@@ -945,6 +1102,15 @@ export const api = {
   configSyncDisconnect: () => invoke<ConfigSyncState>(IPC.invoke.configSyncDisconnect),
   testNetworkProxy: (settings: unknown) =>
     invoke<{ ok: boolean; error?: string }>(IPC.invoke.networkProxyTest, settings),
+  /** Desktop administration of the LAN WebUI (pairing, devices, listener). */
+  lanWebUiAdmin: (action: LanAdminAction) => invoke<LanAdminView>(IPC.invoke.lanWebUiAdmin, action),
+  /** Organization edits made from a paired browser; apply, then acknowledge. */
+  onLanWebUiCatalogChanged: (listener: (event: LanCatalogChangedEvent) => void) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.lanWebUiCatalogChanged, (payload) =>
+      listener(payload as LanCatalogChangedEvent),
+    );
+  },
   /** Installed system font families (Electron main, cached briefly). */
   listSystemFonts: () => invoke<string[]>(IPC.invoke.systemFontsList),
   listCommandShells: () =>
@@ -956,10 +1122,9 @@ export const api = {
   createProvider: (input: ProviderCreateInput) =>
     invoke<{ provider: ProviderPublic }>(IPC.invoke.providersCreate, input),
   updateProvider: (input: ProviderUpdateInput) =>
-    invoke<{ provider: ProviderPublic | null }>(
-      IPC.invoke.providersUpdate,
-      input,
-    ),
+    invoke<{ provider: ProviderPublic | null }>(IPC.invoke.providersUpdate, input),
+  setModelContextPercent: (input: { providerId: string; modelId: string; percent: number }) =>
+    invoke<{ provider: ProviderPublic }>(IPC.invoke.providersSetModelContextPercent, input),
   deleteProvider: (id: string) => invoke(IPC.invoke.providersDelete, id),
   /**
    * Set or clear one provider's API key. The only write a plugin-declared row
@@ -1126,24 +1291,21 @@ export const api = {
     window.piDesktop?.getDroppedFilePath?.(file) ?? null,
   pickPhotos: () =>
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
-  importFiles: (sessionId: string, token: string, reference = false) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, {
-      sessionId,
-      token,
-      reference,
-    }),
-  pasteFiles: (sessionId: string, files: ComposerPasteFile[]) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, {
-      sessionId,
-      files,
-    }),
+  dropPluginFile: (sessionId: string, token: string) =>
+    invoke<ComposerPastedFile | null>(IPC.invoke.composerDropPluginFile, { sessionId, token }),
+  importFiles: (sessionId: string, token: string, reference = false, retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, token, reference, retain }),
+  pasteFiles: (sessionId: string, files: ComposerPasteFile[], retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, { sessionId, files, retain }),
+  adoptDraftFiles: (sessionId: string, adopt: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, adopt }),
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
-  removeProject: (path: string) =>
-    invoke<{ removed: boolean; sessionsRemoved: number }>(
+  removeProject: (path: string, options?: { deleteGroup?: boolean }) =>
+    invoke<{ removed: boolean; sessionsRemoved: number; removedPaths?: string[] }>(
       IPC.invoke.projectRemove,
-      { path },
+      options?.deleteGroup ? { path, deleteGroup: true } : { path },
     ),
   setProject: (path: string) =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectSet, path),
@@ -1158,13 +1320,19 @@ export const api = {
     workspacePath?: string;
     permissionMode?: ScheduledTask["permissionMode"];
     thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+    sessionMode?: ScheduledTask["sessionMode"];
+    targetSessionId?: string | null;
     providerId?: string | null;
     modelId?: string | null;
   }) => invoke<{ task: ScheduledTask }>(IPC.invoke.scheduledCreate, input),
   updateScheduled: (
-    input: Omit<Partial<ScheduledTask>, "providerId" | "modelId" | "thinkingLevel"> & {
+    input: Omit<
+      Partial<ScheduledTask>,
+      "providerId" | "modelId" | "thinkingLevel" | "targetSessionId"
+    > & {
       id: string;
       thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+      targetSessionId?: string | null;
       providerId?: string | null;
       modelId?: string | null;
     },
@@ -1195,28 +1363,8 @@ export const api = {
     invoke<{ ok: true; retracted: boolean; removedCount: number; reason?: string }>(
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
-  saveSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    messages: UiMessage[];
-    makeActive?: boolean;
-  }) =>
-    invoke<{ revision: MessageRevisionSummary }>(IPC.invoke.sessionSaveRevision, input),
-  listSessionRevisions: (sessionId: string, rootUserId: string) =>
-    invoke<{ revisions: MessageRevisionSummary[] }>(IPC.invoke.sessionListRevisions, {
-      sessionId,
-      rootUserId,
-    }),
-  activateSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    revisionIndex: number;
-    prefix?: UiMessage[];
-    requireCanonicalPrefix?: boolean;
-  }) =>
-    invoke<{ messages: UiMessage[] }>(IPC.invoke.sessionActivateRevision, input),
   steer: (req: AgentSteerRequest) =>
-    invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
+    invoke<AgentPromptResponse & { messageId?: string }>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentPrompt, req),
   speechStatus: () => invoke<SpeechStatus>(IPC.invoke.speechGetStatus),
@@ -1226,16 +1374,20 @@ export const api = {
     invoke<SpeechSynthesizeResult>(IPC.invoke.speechSynthesize, req),
   compact: (req: AgentCompactRequest) =>
     invoke<AgentCompactResponse>(IPC.invoke.agentCompact, req),
-  abort: (sessionId: string) =>
-    invoke(IPC.invoke.agentAbort, { sessionId }),
+  abort: (sessionId: string, options?: { scope?: "turn" | "all"; turnId?: string }) =>
+    invoke(IPC.invoke.agentAbort, {
+      sessionId,
+      ...(options?.scope ? { scope: options.scope } : {}),
+      ...(options?.turnId ? { turnId: options.turnId } : {}),
+    }),
   stopSubagents: (req: AgentStopSubagentsRequest) =>
     invoke<AgentStopSubagentsResponse>(IPC.invoke.agentStopSubagents, req),
   stop: (sessionId: string, turnId?: string) =>
     invoke<AgentStopResponse>(IPC.invoke.agentStop, { sessionId, ...(turnId ? { turnId } : {}) }),
   queuePrompt: (req: AgentQueuePushRequest) =>
     invoke<QueuedTurnSummary>(IPC.invoke.agentQueuePush, req),
-  listQueuedPrompts: (sessionId: string) =>
-    invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId }),
+  listQueuedPrompts: (sessionId: string, attach = false) =>
+    invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId, attach }),
   removeQueuedPrompt: (turnId: string) =>
     invoke(IPC.invoke.agentQueueRemove, { turnId }),
   prioritizeQueuedPrompt: (turnId: string) =>
@@ -1275,8 +1427,14 @@ export const api = {
   listPlugins: () =>
     invoke<{ plugins: PluginSummary[] }>(IPC.invoke.pluginList),
   /** One renderer slot component asking its own plugin for one JSON answer. */
-  pluginRendererCall: (pluginId: string, method: string, args?: unknown) =>
-    invoke(IPC.invoke.pluginRendererCall, pluginId, method, args),
+  pluginRendererCall: (pluginId: string, method: string, args?: unknown, userGesture?: boolean) =>
+    invoke(
+      IPC.invoke.pluginRendererCall,
+      pluginId,
+      method,
+      args,
+      ...(userGesture === true ? [true] : []),
+    ),
   /**
    * Picking a folder only reports what it declares; the load happens in
    * `confirmLoadDevPlugin` once the user has seen that.
@@ -1499,13 +1657,13 @@ export const api = {
    * the registry. `builtins` keeps a switched-off default in the list, flagged
    * `enabled: false`, so Settings can still show that row and its switch.
    */
-  subagentCatalog: () =>
+  subagentCatalog: (query?: { sessionId?: string; mode: string }) =>
     invoke<{
       subagents: SubagentDefinition[];
       builtins: Array<SubagentDefinition & { enabled: boolean }>;
       diagnostics: string[];
       projectPath: string | null;
-    }>(IPC.invoke.subagentCatalog),
+    }>(IPC.invoke.subagentCatalog, query),
   createUserSubagent: (subagent: UserSubagentInput) =>
     invoke<{ subagent: UserSubagentRecord }>(IPC.invoke.subagentCreate, subagent),
   updateUserSubagent: (id: string, subagent: Omit<UserSubagentInput, "id">) =>
@@ -1565,32 +1723,7 @@ export const api = {
    * entry existence, with titles resolved for the active locale (ADR 0104).
    */
   listPluginViews: () => invoke<PluginViewMeta[]>(IPC.invoke.pluginViews),
-  /** Create or reuse the view's web contents. Does not show it. */
-  pluginViewOpen: (
-    pluginId: string,
-    viewId: string,
-    extra?: { sessionId?: string; location?: string; tabId?: string },
-  ) => invoke(IPC.invoke.pluginViewOpen, { pluginId, viewId, ...extra }),
-  pluginViewClose: (pluginId: string, viewId: string, extra?: { sessionId: string; tabId?: string }) =>
-    invoke(IPC.invoke.pluginViewClose, { pluginId, viewId, ...extra }),
-  pluginViewSetBounds: (bounds: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }) => invoke(IPC.invoke.pluginViewSetBounds, bounds),
-  pluginViewSetVisible: (
-    pluginId: string,
-    viewId: string,
-    visible: boolean,
-    sessionId?: string,
-  ) =>
-    invoke(IPC.invoke.pluginViewSetVisible, {
-      pluginId,
-      viewId,
-      visible,
-      sessionId,
-    }),
+  ...createPluginViewApi(invoke),
   marketRefresh: (force = true) =>
     invoke<{
       providerId: string;
@@ -1606,6 +1739,9 @@ export const api = {
       providerId: string;
       sourceUrl: string;
     }>(IPC.invoke.marketSearch, { query, category }),
+  /** One page of the marketplace; the host falls back to its snapshot offline. */
+  marketBrowse: (query: MarketBrowseQuery) =>
+    invoke<MarketBrowseResult>(IPC.invoke.marketBrowse, query),
   marketGetDetail: (id: string) =>
     invoke<{ plugin: MarketPluginDetail }>(IPC.invoke.marketGetDetail, id),
   marketInstall: (input: {
@@ -1676,8 +1812,8 @@ export const api = {
       IPC.invoke.commandPaletteSearch,
       query,
     ),
-  executeCommand: (commandId: string) =>
-    invoke(IPC.invoke.commandPaletteExecute, commandId),
+  executeCommand: (commandId: string, owner?: { pluginId: string; slotId: string }) =>
+    invoke(IPC.invoke.commandPaletteExecute, commandId, ...(owner ? [owner] : [])),
   openLogs: () => invoke(IPC.invoke.logOpenFolder),
   /** What the next launch would play as its boot animation (D679). */
   startupAnimationStatus: () =>
@@ -1766,8 +1902,15 @@ export const api = {
       ...(sessionId ? { sessionId } : {}),
       ...(options?.allowDirectory ? { allowDirectory: true } : {}),
     }),
-  composerCommands: () =>
-    invoke<{ commands: ComposerCommand[] }>(IPC.invoke.composerCommands),
+  /**
+   * The merged `/` source. `mode` asks for that mode's private skills too, so a
+   * mode switch in the composer shows the skills the new mode actually offers.
+   */
+  composerCommands: (query?: { mode?: string; sessionId?: string }) =>
+    invoke<{ commands: ComposerCommand[] }>(
+      IPC.invoke.composerCommands,
+      query,
+    ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(
       IPC.invoke.windowSetWorkPanelReservation,
@@ -1948,71 +2091,18 @@ export const api = {
    * only the renderer knows whether the draft can take it. A malformed message
    * is ignored — nothing here decides whether a plugin's suggestion is valid.
    */
-  onPluginComposerSuggestion: (
-    listener: (
-      event:
-        | {
-            kind: "offer";
-            requestId: string;
-            pluginId: string;
-            sessionId: string;
-            turnId?: string;
-            text: string;
-            expiresAt: number;
-          }
-        | { kind: "clear"; pluginId?: string; sessionId?: string },
-    ) => void,
-  ) => {
+  onComposerFileLines: (listener: (payload: { sessionId: string; reference: import("@pi-desktop/shared").FileLineReference }) => void) =>
+    window.piDesktop?.on?.(IPC.event.composerFileLines, (payload) => listener(payload as Parameters<typeof listener>[0])) ?? (() => {}),
+  /** Shell-only composer target, offer and clear messages. */
+  onPluginComposerSuggestion: (listener: (event: ComposerSuggestionMessage) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.pluginComposerSuggestion, (payload) => {
-      const event = payload as {
-        kind?: unknown;
-        requestId?: unknown;
-        pluginId?: unknown;
-        sessionId?: unknown;
-        turnId?: unknown;
-        text?: unknown;
-        expiresAt?: unknown;
-      };
-      if (event?.kind === "clear") {
-        listener({
-          kind: "clear",
-          ...(typeof event.pluginId === "string" && event.pluginId
-            ? { pluginId: event.pluginId }
-            : {}),
-          ...(typeof event.sessionId === "string" && event.sessionId
-            ? { sessionId: event.sessionId }
-            : {}),
-        });
-        return;
-      }
-      if (
-        event?.kind !== "offer" ||
-        typeof event.requestId !== "string" ||
-        typeof event.pluginId !== "string" ||
-        typeof event.sessionId !== "string" ||
-        typeof event.text !== "string" ||
-        typeof event.expiresAt !== "number"
-      ) {
-        return;
-      }
-      listener({
-        kind: "offer",
-        requestId: event.requestId,
-        pluginId: event.pluginId,
-        sessionId: event.sessionId,
-        ...(typeof event.turnId === "string" && event.turnId ? { turnId: event.turnId } : {}),
-        text: event.text,
-        expiresAt: event.expiresAt,
-      });
+      const message = parseSuggestionMessage(payload);
+      if (message) listener(message);
     });
   },
-  /** The shell's answer to one composer suggestion the main process is waiting on. */
-  pluginComposerSuggestionResult: (input: {
-    requestId: string;
-    shown: boolean;
-    reason?: string;
-  }) => invoke<{ ok: boolean }>(IPC.invoke.pluginComposerSuggestionResult, input),
+  pluginComposerSuggestionResult: (input: ComposerSuggestionAnswer) =>
+    invoke<{ ok: boolean }>(IPC.invoke.pluginComposerSuggestionResult, input),
   onBrowserOpenFile: (listener: (event: { path: string }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.browserOpenFile, (payload) => {

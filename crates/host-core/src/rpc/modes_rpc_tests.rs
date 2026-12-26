@@ -418,3 +418,507 @@ async fn reopening_the_host_pauses_claimed_runs() {
     assert_eq!(wire["state"], "paused");
     assert!(wire.get("activeTurnId").is_none() && wire.get("activeOrigin").is_none());
 }
+
+#[tokio::test]
+async fn builtin_goal_continuations_inherit_the_session_permission() {
+    for permission in ["auto", "ask", "accept-edits"] {
+        let h = Harness::new("agent");
+        let definition = goal_definition();
+        h.call("session.configure", json!({
+            "id": h.session_id, "mode": "goal", "modeSnapshot": definition, "permissionMode": permission
+        })).await.unwrap();
+        let first = h.start("first-goal-turn").await;
+        let run_id = first["run"]["id"].as_str().unwrap();
+        let evaluate = || {
+            h.call("permissions.evaluate", json!({
+            "sessionId": h.session_id, "toolName": "Bash", "args": { "command": "echo goal" }
+        }))
+        };
+        let expected = if permission == "auto" {
+            json!("allow-once")
+        } else {
+            Value::Null
+        };
+        assert_eq!(evaluate().await.unwrap()["decision"], expected);
+        h.call("modes.resetGoalInput", json!({ "sessionId": h.session_id }))
+            .await
+            .unwrap();
+        assert_eq!(
+            h.call(
+                "session.get",
+                json!({ "id": h.session_id, "messageLimit": 1 })
+            )
+            .await
+            .unwrap()["session"]["mode"],
+            "agent"
+        );
+        let settled = h.call("modes.settleTurn", json!({
+            "sessionId": h.session_id, "runId": run_id, "turnId": "first-goal-turn", "tokens": 0, "outcome": "completed"
+        })).await.unwrap();
+        assert_eq!(settled["continue"], true);
+        let second = h
+            .call(
+                "modes.claimTurn",
+                json!({
+                    "sessionId": h.session_id, "runId": run_id, "turnId": "second-goal-turn",
+                    "expectedRevision": settled["run"]["revision"], "origin": "host"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second["claimed"], true);
+        assert_eq!(
+            evaluate().await.unwrap()["decision"],
+            expected,
+            "Goal + {permission}"
+        );
+        assert_eq!(
+            h.call(
+                "session.get",
+                json!({"id": h.session_id, "messageLimit": 1})
+            )
+            .await
+            .unwrap()["session"]["permissionMode"],
+            permission
+        );
+    }
+}
+
+fn goal_definition() -> Value {
+    json!({
+        "version": 1, "id": "goal", "label": "Goal", "description": "", "permission": "agent",
+        "prompt": "", "source": "builtin", "artifacts": [],
+        "budget": { "maxTurns": 20, "maxTokens": null }, "returnTo": "agent",
+        "stages": [{ "id": "work", "permission": "agent", "loop": true, "exit": [] }]
+    })
+}
+
+#[tokio::test]
+async fn goal_input_reset_and_replacement_keep_claims_accounting_and_plan_policy_separate() {
+    let h = Harness::new("agent");
+    h.configure("goal", Some(goal_definition())).await.unwrap();
+    let first = h.start("old-turn").await;
+    let old = first["run"]["id"].as_str().unwrap();
+    h.call("modes.resetGoalInput", json!({ "sessionId": h.session_id }))
+        .await
+        .unwrap();
+    h.configure("agent", None).await.unwrap();
+    assert_eq!(
+        h.call("modes.get", json!({"sessionId": h.session_id}))
+            .await
+            .unwrap()["run"]["state"],
+        "running"
+    );
+    h.configure("plan", None).await.unwrap();
+    let paused = h
+        .call("modes.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(paused["run"]["state"], "paused");
+    {
+        let st = h.state.lock().await;
+        assert_eq!(
+            crate::mode_runs::tool_policy(&st.db, &h.session_id).unwrap(),
+            Some(crate::mode_runs::ToolPolicy::Contract)
+        );
+    }
+    h.call("modes.control", json!({"sessionId": h.session_id, "runId": old, "expectedRevision": paused["run"]["revision"], "action": "stop"})).await.unwrap();
+    let second = h.call("modes.startGoal", json!({"sessionId": h.session_id, "turnId": "new-turn", "input": "replacement", "modeSnapshot": goal_definition()})).await.unwrap();
+    let new = second["run"]["id"].as_str().unwrap();
+    assert_ne!(new, old);
+    h.call("modes.resetGoalInput", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(
+        h.call(
+            "session.get",
+            json!({"id": h.session_id, "messageLimit": 1})
+        )
+        .await
+        .unwrap()["session"]["mode"],
+        "plan",
+        "newer Plan selection wins"
+    );
+    let settlement = json!({"sessionId": h.session_id, "runId": old, "turnId": "old-turn", "tokens": 7, "outcome": "aborted"});
+    let ended = h
+        .call("modes.settleTurn", settlement.clone())
+        .await
+        .unwrap();
+    assert_eq!(ended["run"]["state"], "stopped");
+    assert_eq!(ended["run"]["tokensUsed"], 7);
+    assert_eq!(ended["continue"], false);
+    assert_eq!(
+        h.call("modes.settleTurn", settlement).await.unwrap()["run"]["tokensUsed"],
+        7
+    );
+    let current = h
+        .call("modes.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(current["run"]["id"], new);
+    assert_eq!(current["run"]["input"], "replacement");
+    assert_eq!(current["run"]["tokensUsed"], 0);
+    assert_eq!(current["run"]["roundsCompleted"], 0);
+}
+
+#[tokio::test]
+async fn bind_existing_goal_starts_a_run_without_replacing_the_goal() {
+    let h = Harness::new("agent");
+    let created = h
+        .call(
+            "task.startGoal",
+            json!({
+                "sessionId": h.session_id,
+                "objective": "Audit auth tokens v2",
+                "acceptance": "Zero weak token checks remain",
+                "maxTurns": 128,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["goal"]["revision"], 1);
+
+    let conflict = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": h.session_id, "turnId": "other-turn",
+                "input": "replacement", "modeSnapshot": goal_definition(),
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&conflict), "TASK_SLOT_OCCUPIED");
+    assert_eq!(
+        conflict["code"],
+        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE
+    );
+
+    let started = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": h.session_id,
+                "turnId": "goal-user-turn",
+                "input": "follow-up prompt inside active Goal",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["claimed"], true);
+    assert_eq!(started["run"]["modeId"], "goal");
+    assert_eq!(started["run"]["maxTurns"], 128);
+    assert_eq!(started["goalAcceptance"], "Zero weak token checks remain");
+
+    let goal = h
+        .call("goals.get", json!({ "sessionId": h.session_id }))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    assert_eq!(goal["revision"], 1, "binding a run is not a Goal edit");
+    assert_eq!(goal["objective"], "Audit auth tokens v2");
+    assert_eq!(goal["acceptance"], "Zero weak token checks remain");
+    assert_eq!(goal["maxTurns"], 128);
+    assert_eq!(goal["status"], "active");
+
+    let missing = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": "no-such-session",
+                "turnId": "missing-goal",
+                "input": "follow-up",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&missing), "SESSION_NOT_FOUND");
+
+    let session = Harness::new("agent");
+    let no_goal = session
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": session.session_id,
+                "turnId": "missing-goal",
+                "input": "follow-up",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&no_goal), "MODE_GOAL_NOT_FOUND");
+}
+
+#[path = "modes_rpc_tests/manual_resume_tests.rs"]
+mod manual_resume_tests;
+
+/// A turn that still runs carries the run; its own settlement continues it.
+#[tokio::test]
+async fn resuming_a_goal_whose_turn_still_runs_asks_main_for_nothing() {
+    let h = Harness::new("agent");
+    h.configure("goal", Some(goal_definition())).await.unwrap();
+    let started = h.start("t1").await;
+    let run = started["run"]["id"].as_str().unwrap();
+    h.call(
+        "goals.start",
+        json!({"sessionId": h.session_id, "objective": "Make the suite pass"}),
+    )
+    .await
+    .unwrap();
+    h.call(
+        "goals.checkpoint",
+        json!({"sessionId": h.session_id, "runId": run, "turnId": "t1", "resumeInMinutes": 30}),
+    )
+    .await
+    .unwrap();
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    let paused = h
+        .call(
+            "goals.setStatus",
+            json!({
+                "sessionId": h.session_id, "status": "paused", "expectedRevision": goal["revision"],
+            }),
+        )
+        .await
+        .unwrap();
+    let resumed = h
+        .call("goals.setStatus", json!({
+            "sessionId": h.session_id, "status": "active", "expectedRevision": paused["goal"]["revision"],
+        }))
+        .await
+        .unwrap();
+    let current = h
+        .call("modes.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(
+        current["run"]["activeTurnId"], "t1",
+        "the turn outlives the pause"
+    );
+    assert_eq!(
+        resumed["continue"], false,
+        "its settlement continues the run"
+    );
+}
+
+/// The user's way there: Pause while a goal turn runs, the turn ends, Resume.
+#[tokio::test]
+async fn resuming_a_goal_paused_mid_turn_asks_main_to_continue_it() {
+    let h = Harness::new("agent");
+    h.configure("goal", Some(goal_definition())).await.unwrap();
+    let started = h.start("t1").await;
+    let run = started["run"]["id"].as_str().unwrap();
+    h.call(
+        "goals.start",
+        json!({"sessionId": h.session_id, "objective": "Make the suite pass"}),
+    )
+    .await
+    .unwrap();
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    let paused = h
+        .call(
+            "goals.setStatus",
+            json!({
+                "sessionId": h.session_id, "status": "paused", "expectedRevision": goal["revision"],
+            }),
+        )
+        .await
+        .unwrap();
+    // The turn runs to its end, and a paused run's settlement continues nothing.
+    let settled = h
+        .call(
+            "modes.settleTurn",
+            json!({
+                "sessionId": h.session_id, "runId": run, "turnId": "t1", "tokens": 7, "outcome": "completed",
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(settled["continue"], false);
+    assert_eq!(settled["run"]["state"], "paused");
+    let resumed = h
+        .call("goals.setStatus", json!({
+            "sessionId": h.session_id, "status": "active", "expectedRevision": paused["goal"]["revision"],
+        }))
+        .await
+        .unwrap();
+    assert_eq!(resumed["continue"], true, "nothing else continues the goal");
+}
+
+#[tokio::test]
+async fn completion_report_rpc_rejects_invalid_content_without_state_or_notifications() {
+    let mut h = Harness::new("agent");
+    h.configure("checks", Some(checks())).await.unwrap();
+    let started = h.start("report-invalid").await;
+    h.mode_events();
+    for report in [
+        json!({}),
+        Value::Null,
+        json!({
+            "status":"completed", "outcomes":[{"criterion":"works", "outcome":"met", "evidence":"ok", "unknown":true}], "remainingWork":[]
+        }),
+    ] {
+        let error = h.call("modes.completeStage", json!({
+            "sessionId":h.session_id, "runId":started["run"]["id"], "turnId":"report-invalid", "input":"go", "report":report
+        })).await.unwrap_err();
+        assert_eq!(error_code(&error), "MODE_INVALID_ARGUMENT");
+        assert!(h.mode_events().is_empty());
+        let current = h
+            .call("modes.get", json!({"sessionId":h.session_id}))
+            .await
+            .unwrap();
+        assert_eq!(current["run"], started["run"]);
+    }
+}
+
+#[tokio::test]
+async fn completion_report_rpc_completed_keeps_command_gate_and_blocked_settles_without_continue() {
+    let mut h = Harness::new("agent");
+    h.configure("checks", Some(checks())).await.unwrap();
+    let started = h.start("report-turn").await;
+    let run_id = started["run"]["id"].clone();
+    let report = json!({"status":"completed", "outcomes":[{"criterion":"build", "outcome":"met", "evidence":"model claim"}], "remainingWork":[]});
+    let completed = h.call("modes.completeStage", json!({
+        "sessionId":h.session_id, "runId":run_id, "turnId":"report-turn", "input":"go", "report":report
+    })).await.unwrap();
+    assert_eq!(completed["status"], "run");
+    assert_eq!(completed["command"], PASS);
+    assert_eq!(completed["run"]["completionReport"], report);
+    let report = json!({"status":"blocked", "outcomes":[{"criterion":"build", "outcome":"unmet", "evidence":"missing service"}], "remainingWork":[], "blockerReason":"missing service"});
+    let blocked = h.call("modes.completeStage", json!({
+        "sessionId":h.session_id, "runId":run_id, "turnId":"report-turn", "input":"go", "report":report
+    })).await.unwrap();
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["message"], "missing service");
+    assert_eq!(blocked["run"]["waitReason"], "blocked");
+    assert_eq!(blocked["run"]["completionReport"], report);
+    let events = h.mode_events();
+    assert_eq!(events.last().unwrap()["run"], blocked["run"]);
+    let settled = h.call("modes.settleTurn", json!({
+        "sessionId":h.session_id, "runId":run_id, "turnId":"report-turn", "tokens":42, "outcome":"completed"
+    })).await.unwrap();
+    assert_eq!(settled["continue"], false);
+    assert_eq!(settled["run"]["tokensUsed"], 42);
+    assert_eq!(settled["run"]["roundsCompleted"], 1);
+    assert!(settled["run"].get("activeTurnId").is_none());
+    let reopened = AppState::open(&h.data_dir).unwrap();
+    let run = crate::mode_runs::open_run(&reopened.db, &h.session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.wire(), settled["run"]);
+}
+
+#[tokio::test]
+async fn guarded_model_change_refuses_stale_model_and_mode() {
+    let h = Harness::new("agent");
+    let before = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    let mut params = json!({
+        "id": h.session_id,
+        "mode": "agent",
+        "providerId": "local-ai",
+        "modelId": "steady-chat",
+        "expectedAgentModel": {
+            "projectPath": before["session"]["projectPath"],
+            "providerId": null,
+            "modelId": null,
+        },
+    });
+    let updated = h.call("session.configure", params.clone()).await.unwrap();
+    assert_eq!(updated["session"]["modelId"], "steady-chat");
+
+    params["modelId"] = json!("swift-chat");
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+
+    params["expectedAgentModel"]["providerId"] = json!("local-ai");
+    params["expectedAgentModel"]["modelId"] = json!("steady-chat");
+    h.call("task.enterPlan", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+    h.call("task.exitPlan", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    h.configure("plan", None).await.unwrap();
+    let error = h.call("session.configure", params).await.unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+}
+
+#[path = "modes_rpc_tests/due_resume_tests.rs"]
+mod due_resume_tests;
+
+#[tokio::test]
+async fn guarded_reasoning_change_keeps_model_and_refuses_policy_fields() {
+    let h = Harness::new("agent");
+    let before = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    let expected = json!({
+        "projectPath": before["session"]["projectPath"],
+        "providerId": null,
+        "modelId": null,
+    });
+    let pick = json!({
+        "id": h.session_id, "mode": "agent", "providerId": "local-ai", "modelId": "steady-chat",
+        "expectedAgentModel": expected,
+    });
+    h.call("session.configure", pick).await.unwrap();
+
+    let current = json!({
+        "projectPath": before["session"]["projectPath"],
+        "providerId": "local-ai",
+        "modelId": "steady-chat",
+    });
+    let mut params = json!({
+        "id": h.session_id, "mode": "agent", "providerId": "local-ai", "modelId": "steady-chat",
+        "thinkingLevel": "high", "expectedAgentModel": current,
+    });
+    let updated = h.call("session.configure", params.clone()).await.unwrap();
+    assert_eq!(updated["session"]["thinkingLevel"], "high");
+    assert_eq!(updated["session"]["modelId"], "steady-chat");
+    assert_eq!(updated["session"]["mode"], "agent");
+
+    params["permissionMode"] = json!("auto");
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "INVALID_PARAMS");
+
+    // A level chosen for one model is never applied after the model moved.
+    params.as_object_mut().unwrap().remove("permissionMode");
+    params["thinkingLevel"] = json!("low");
+    params["expectedAgentModel"]["modelId"] = json!("swift-chat");
+    let error = h.call("session.configure", params).await.unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+    let after = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    assert_eq!(after["session"]["thinkingLevel"], "high");
+}

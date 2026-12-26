@@ -1,4 +1,6 @@
-import { IPC, type AgentEventEnvelope, type ComputerGrantView, type UiMessage } from "@pi-desktop/shared";
+import type { SessionSkillScopes } from "./session-skill-scopes";
+import { userSkillsForSkillFailure } from "./skill-failure-catalog";
+import { IPC, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
 import {
   findSubagentProviderSource,
   modelConfigWithBinding,
@@ -7,6 +9,7 @@ import {
   classifySidecarCrash,
   sidecarCrashErrorCode,
 } from "@pi-desktop/agent-runtime";
+import { publishLanAgentEvent } from "../lan-webui/agent-tap";
 import {
   assertBuiltinSkillEnabled,
   loadBuiltinSkillBody,
@@ -31,14 +34,19 @@ import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
 import { formatSkillToolContent, type LoadedSkillDocument } from "../skill-document";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
+import type { ExpertServices } from "../experts";
+import { clearActiveBackgroundSubagents, recordActiveBackgroundSubagents } from "./background-subagent-registry";
 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
+  observeBackgroundResult?: (event: AgentEventEnvelope) => void;
+  subagentContinuations?: ReturnType<typeof import("./subagent-continuations").createSubagentContinuationCoordinator>;
   steeringReplies: Set<string>;
   logger: Logger;
   sendToRenderer: (channel: string, payload: unknown) => void;
   persistAgentEvent: (envelope: AgentEventEnvelope) => UiMessage | undefined;
   activeTurns: Map<string, string>;
+  readPluginModelContext?: (params: Record<string, unknown>) => Promise<unknown>;
   approvedExecutionIdsBySession: Map<string, string>;
   claimedExecutionSessions: Map<string, string>;
   inflightCheckpointer: InflightCheckpointer;
@@ -61,11 +69,19 @@ export type SidecarRuntimeDependencies = {
   browserHost: BrowserHost;
   plugins: PluginRuntime;
   sessionProjects: Map<string, string | null>;
+  skillScopes: Pick<SessionSkillScopes, "get" | "revokeAll">;
   loadUserSkillBody: (
     id: string,
     projectPath: string | null,
+    sessionId: string,
   ) => Promise<LoadedSkillDocument | null>;
-  activeUserSkills: (projectPath: string | undefined) => Promise<any[]>;
+  activeUserSkills: (projectPath: string | undefined, remote?: RemoteWorkspace) => Promise<any[]>;
+  /**
+   * Load a mode-private skill for the `Skill` tool. `null` means "not a mode
+   * skill"; a stale selection (mode switched, skill disabled or moved) throws so
+   * the model cannot fall back to a same-named global skill (issue #2544 §3).
+   */
+  loadModeSkillBody?: (id: string, sessionId: string) => Promise<LoadedSkillDocument | null>;
   disabledBuiltinSkills: () => Promise<string[]>;
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
   currentNetworkProxy: () => any;
@@ -73,15 +89,20 @@ export type SidecarRuntimeDependencies = {
   computerCursorOverlay: Pick<ComputerCursorOverlay, "apply">;
   /** Push the live computer-use grant to the renderer's indicator. */
   publishComputerGrant: (grant: ComputerGrantView | null) => void;
+  /** Session Expert runtime bridge, skill loader, and confirmation broker. */
+  getExpertServices?: () => ExpertServices | undefined;
 };
 
 export function createSidecarRuntime({
   runtimeState,
+  observeBackgroundResult,
+  subagentContinuations,
   steeringReplies,
   logger,
   sendToRenderer,
   persistAgentEvent,
   activeTurns,
+  readPluginModelContext,
   approvedExecutionIdsBySession,
   claimedExecutionSessions,
   inflightCheckpointer,
@@ -99,13 +120,16 @@ export function createSidecarRuntime({
   browserHost,
   plugins,
   sessionProjects,
+  skillScopes,
   loadUserSkillBody,
   activeUserSkills,
+  loadModeSkillBody,
   disabledBuiltinSkills,
   pluginActiveInProject,
   currentNetworkProxy,
   computerCursorOverlay,
   publishComputerGrant,
+  getExpertServices,
 }: SidecarRuntimeDependencies): {
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
   wireSidecar: (sidecar: AgentSidecar) => void;
@@ -116,22 +140,21 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
-    runtimeState.agentHostBridge?.ingest(envelope);
-    sendToRenderer(IPC.event.agentMessage, envelope);
+    const bridge = runtimeState.agentHostBridge;
+    bridge?.ingest(envelope);
+    if (!bridge?.requests?.defer(envelope)) sendToRenderer(IPC.event.agentMessage, bridge?.requests?.project(envelope) ?? envelope);
+    publishLanAgentEvent(envelope);
   };
-  const activeToolCalls = new Map<
-    string,
-    {
-      sessionId: string;
-      toolCallId: string;
-      toolName: string;
-      startedAt: number;
-      turnId?: string;
-      parentToolCallId?: string;
-      nestedParentToolCallId?: string;
-      agentName?: string;
-    }
-  >();
+  const activeToolCalls = new Map<string, {
+    sessionId: string;
+    toolCallId: string;
+    toolName: string;
+    startedAt: number;
+    turnId?: string;
+    parentToolCallId?: string;
+    nestedParentToolCallId?: string;
+    agentName?: string;
+  }>();
   const toolKey = (sessionId: string, toolCallId: string) => `${sessionId}:${toolCallId}`;
   /**
    * A crashed turn whose session moved on can never finalize: the newer turn's
@@ -160,6 +183,11 @@ export function createSidecarRuntime({
     errorCode: string,
   ): Promise<void> => {
     const executionId = approvedExecutionIdsBySession.get(sessionId);
+    agentExtensions.cancelPrompts(sessionId);
+    plugins.cancelSessionTools(sessionId, "Agent sidecar exited unexpectedly");
+    const expertSvc = getExpertServices?.();
+    expertSvc?.instances.cancelInFlight(sessionId);
+    await expertSvc?.confirmations.cancelForSession(sessionId).catch(() => undefined);
     if (runtimeState.host) {
       await runtimeState.host.call("plans.abort", { sessionId }).catch(() => undefined);
     }
@@ -184,6 +212,7 @@ export function createSidecarRuntime({
     await finishTurn(sessionId, "aborted", errorCode, {
       recoverInflight: true,
       turnId: crashedTurnId,
+      interruptionError: { code: errorCode, message: "Agent sidecar exited unexpectedly" },
     });
     if (executionId) {
       await finishApprovedExecution(
@@ -202,8 +231,22 @@ export function createSidecarRuntime({
       sendToRenderer(IPC.event.agentMessage, params as AgentEventEnvelope);
       return;
     }
+    if (method === "subagent.lifecycle" || method === "subagent.statusChanged" || method === "subagent.deliveriesReady") {
+      if (runtimeState.sidecar !== s) return;
+      if (method === "subagent.lifecycle") subagentContinuations?.lifecycle(s, params);
+      else if (method === "subagent.deliveriesReady") subagentContinuations?.wake();
+      else {
+        recordActiveBackgroundSubagents(runtimeState, params);
+        if (subagentContinuations) subagentContinuations.status(s, params);
+        else sendToRenderer(IPC.event.subagentsChanged, params);
+      }
+      return;
+    }
     if (method === "agent.event") {
+      if (runtimeState.sidecar !== s) return;
       const envelope = params as AgentEventEnvelope;
+      observeBackgroundResult?.(envelope);
+      subagentContinuations?.observe(s, envelope);
       const event = envelope.event;
       if (event.type === "tool_start") {
         activeToolCalls.set(toolKey(envelope.sessionId, event.toolCallId), {
@@ -301,9 +344,12 @@ export function createSidecarRuntime({
     logger.flushChild("agent");
     const interruptedToolCalls = [...activeToolCalls.values()];
     activeToolCalls.clear();
+    clearActiveBackgroundSubagents(runtimeState);
     runtimeState.sidecar = null;
+    skillScopes.revokeAll();
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
+    void subagentContinuations?.exited(s, code != null || signal != null);
     for (const tool of interruptedToolCalls) {
       logger.app("tool", "error", "tool execution interrupted", {
         sessionId: tool.sessionId,
@@ -373,8 +419,36 @@ export function createSidecarRuntime({
 
   const s = new AgentSidecar((text) => logger.child("agent", text));
   wireSidecar(s);
+  if (readPluginModelContext) {
+    s.setPluginModelContextReader((params) => runtimeState.sidecar === s && !isQuitting()
+      ? readPluginModelContext(params) : Promise.resolve({ contributions: [], hasProviders: true }));
+  }
+  s.setExpertBridge({
+    beforeTurnFinish: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
+      return svc.sidecarBridge.beforeTurnFinish(params);
+    },
+    requestConfirmation: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
+      return svc.sidecarBridge.requestConfirmation(params);
+    },
+    cancelConfirmation: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) return Promise.resolve({ ok: true });
+      return svc.confirmations
+        .cancelForSession(params.sessionId, params.confirmationId)
+        .then(() => ({ ok: true }));
+    },
+    executePrivateTool: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
+      return svc.sidecarBridge.executePrivateTool(params);
+    },
+  });
   // The directory a session's file tools work in: its isolated worktree
-  // (ADR 0329), resolved by host-core from its own registry, or its project.
+  // (ADR 0329), project, or host-owned scratch directory (ADR 0124).
   const sessionFileRoot = async (sessionId: string): Promise<string | null> => {
     const host = runtimeState.host;
     if (!host) return null;
@@ -385,7 +459,11 @@ export function createSidecarRuntime({
       const location = await host.call<{ path?: string }>("worktree.location", { sessionId });
       return location.path?.trim() || null;
     }
-    return res?.session?.projectPath?.trim() || null;
+    if (!res?.session) return null;
+    const projectPath = res.session.projectPath?.trim();
+    if (projectPath) return projectPath;
+    const scratch = await host.call<{ path: string }>("session.getScratchPath", { sessionId });
+    return scratch.path?.trim() || null;
   };
   s.setProjectInstructionResolver(async ({ sessionId, projectPath, path }) => {
     // The root is registered by Electron main from the host-owned session
@@ -641,7 +719,7 @@ export function createSidecarRuntime({
   // Plugin skills (D174): the model loads a declared skill document by id.
   // Served in main because the plugin runtime — and the plugin directories —
   // live here, not in host-core.
-  s.setLocalTool("Skill", async ({ args, sessionId }) => {
+  s.setLocalTool("Skill", async ({ args, sessionId, expertRole }) => {
     const id = String((args as { id?: unknown })?.id ?? "").trim();
     if (!id) {
       return {
@@ -653,21 +731,30 @@ export function createSidecarRuntime({
     const projectPath = sessionProjects.get(sessionId) ?? null;
     try {
       await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);
-      // Bundled skills answer first; they are not owned by any plugin. A user
-      // skill is looked up next, and only then a plugin's — the ids cannot
-      // collide, since a plugin skill id always carries a `<pluginId>/` prefix.
+      const expertSkill = await getExpertServices?.()?.instances.loadExpertSkillBody(
+        id,
+        sessionId,
+        expertRole ?? "main",
+      );
+      const modeSkill = expertSkill ? null : await loadModeSkillBody?.(id, sessionId);
       const skill: LoadedSkillDocument =
+        expertSkill ??
+        modeSkill ??
         loadBuiltinSkillBody(id) ??
-        (await loadUserSkillBody(id, projectPath)) ??
+        (await loadUserSkillBody(id, projectPath, sessionId)) ??
         plugins.loadSkillBody(id);
       return {
         ok: true,
         content: formatSkillToolContent(skill),
       };
     } catch (error) {
-      const userIds = (await activeUserSkills(projectPath ?? undefined)).map(
-        (skill) => skill.id,
-      );
+      const userIds = (await userSkillsForSkillFailure({
+        sessionId,
+        projectPath,
+        skillScopes,
+        host: runtimeState.host,
+        activeUserSkills,
+      })).map((skill) => skill.id);
       const pluginIds = plugins
         .getSkills()
         .filter((skill) => pluginActiveInProject(skill.pluginId, projectPath))
@@ -685,13 +772,7 @@ export function createSidecarRuntime({
   // Plugin authoring (D171): scaffold, validate and package a plugin without
   // leaving the session. Paths stay inside the open workspace.
   registerPluginDevTools(s, {
-    resolveWorkspace: async (sessionId) => {
-      try {
-        return await sessionFileRoot(sessionId);
-      } catch {
-        return null;
-      }
-    },
+    resolveWorkspace: sessionFileRoot,
     registerDevPlugin: async (path) => {
       if (!runtimeState.host) throw new Error("host unavailable");
       const loaded = await runtimeState.host.call<{ plugin?: { permissions?: string[] } }>(
@@ -711,7 +792,7 @@ export function createSidecarRuntime({
       sendToRenderer(IPC.event.pluginChanged,{ reason: "scaffold" });
     },
   });
-  runtimeState.sidecar = s;
+  clearActiveBackgroundSubagents(runtimeState); runtimeState.sidecar = s;
   if (runtimeState.host) s.setHost(runtimeState.host);
   await s.call("sidecar.configure", {
     hostBinary: runtimeState.host?.binaryPath,
@@ -720,6 +801,7 @@ export function createSidecarRuntime({
     systemProxyRelayUrl: currentSystemProxyRelayUrl(),
   });
   logger.app("runtime", "info", "agent sidecar configured");
+  subagentContinuations?.wake();
   };
   return { emitAgentEvent, wireSidecar, startSidecar };
 }

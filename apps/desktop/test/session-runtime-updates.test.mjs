@@ -24,6 +24,11 @@ function harness(messages, background = []) {
     retainedSessionIds: ["active", "background"],
     retainedTranscripts: { active: messages, background },
     runningSessions: { active: true, background: true },
+    agentStatuses: { active: { currentTurnId: "other-turn" }, background: { currentTurnId: "crashed-turn" } },
+    pendingPermissions: {},
+    pendingAsks: {},
+    askDrafts: {},
+    latestTurnResults: {},
     sessionHistory: {},
   };
   const access = {
@@ -40,7 +45,13 @@ function harness(messages, background = []) {
   runtime = createSessionRuntime(access);
   runtime.cacheSessionTranscript("active", messages);
   runtime.cacheSessionTranscript("background", background);
-  Object.assign(state, createEventsSlice({ ...access, runtime }));
+  Object.assign(state, createEventsSlice({
+    ...access, runtime,
+    withoutRecordKey: (record, key) => Object.fromEntries(
+      Object.entries(record).filter(([entry]) => entry !== key),
+    ),
+    flushPendingSessionConfiguration: async () => {},
+  }));
   return { ...access, runtime, writes: () => writes };
 }
 
@@ -116,6 +127,36 @@ test("background deltas update only their cache and leave active and retained ar
   assert.equal(cached.at(-1).content, "delta");
   assert.equal(getSessionMessageSnapshot(cached).owner, getSessionMessageSnapshot(background).owner);
 }));
+
+test("a background crash settles its retained tool row and keeps the recovered reply and error card", () => {
+  const active = [message("other")];
+  const h = harness(active, [
+    message("partial", { status: "streaming" }),
+    message("tool", { role: "tool", status: "streaming", toolStatus: "running" }),
+  ]);
+  const error = { code: "AGENT_SIDECAR_CRASHED", message: "Agent sidecar exited unexpectedly" };
+  const send = (event) => h.get().handleAgentEvent({
+    sessionId: "background", turnId: "crashed-turn", ts: 1, event,
+  });
+  send({ type: "message_end", message: message("partial", { status: "aborted" }) });
+  send({ type: "message_end", message: message("error", { content: "", status: "error", error }) });
+  send({ type: "error", error });
+
+  const state = h.get();
+  const retained = state.retainedTranscripts.background;
+  assert.equal(state.runningSessions.background, false);
+  assert.equal(state.agentStatuses.background, undefined);
+  assert.equal(state.runningSessions.active, true);
+  assert.equal(state.messages, active);
+  assert.deepEqual(retained.map(({ id, status }) => ({ id, status })), [
+    { id: "partial", status: "aborted" },
+    { id: "tool", status: "error" },
+    { id: "error", status: "error" },
+  ]);
+  assert.equal(retained[1].toolStatus, "error");
+  assert.equal(retained[2].error.code, error.code);
+  assert.equal(h.runtime.sessionTranscriptCache.get("background"), retained);
+});
 
 test("active and background duplicate inputs apply deltas to the last value at the first position", () => withFrames((flush) => {
   const duplicates = () => [message("live", { content: "old" }), message("middle"), message("live", { content: "latest" })];
@@ -228,4 +269,24 @@ test("background tool partials stay cache-only and update the first running matc
   assert.equal(updated.at(-3), background.at(-3));
   assert.equal(h.get().retainedTranscripts, retained);
   assert.equal(h.writes(), 0);
+}));
+
+test("root turn attribution survives live messages, tool rows and background caches", () => withFrames((flush) => {
+  const h = harness([], []);
+  h.set({ pendingPermissions: {}, pendingAsks: {}, askDrafts: {} });
+  for (const sessionId of ["active", "background"]) {
+    for (const type of ["message_start", "message_update", "message_end"]) {
+      h.get().handleAgentEvent({
+        sessionId, turnId: "round-one", ts: 1,
+        event: { type, message: message("answer", { content: type }) },
+      });
+      flush();
+      const rows = sessionId === "active" ? h.get().messages : h.runtime.sessionTranscriptCache.get(sessionId);
+      assert.equal(rows[0].turnId, "round-one", `${sessionId} ${type}`);
+    }
+    h.get().handleAgentEvent({ sessionId, turnId: "round-two", ts: 2, event: { type: "tool_start", toolCallId: "tool", toolName: "Read", args: {} } });
+    h.get().handleAgentEvent({ sessionId, turnId: "round-two", ts: 3, event: { type: "tool_end", toolCallId: "tool", result: "done", isError: false } });
+    const rows = sessionId === "active" ? h.get().messages : h.runtime.sessionTranscriptCache.get(sessionId);
+    assert.equal(rows.at(-1).turnId, "round-two");
+  }
 }));

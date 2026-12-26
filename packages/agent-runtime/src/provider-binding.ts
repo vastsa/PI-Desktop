@@ -1,3 +1,4 @@
+import { googleThinkingLevelMap, googleWireCompat } from "./google-compat.js";
 import { transcriptCompat } from "./transcript-compat.js";
 /**
  * Provider/model wiring shared by the session runtime and its subagents.
@@ -33,11 +34,13 @@ import { GITHUB_COPILOT_MODELS } from "@earendil-works/pi-ai/providers/github-co
 import {
   OPENCODE_GO_API_STYLE,
   OPENCODE_GO_BASE_URL,
+  canonicalEndpointUrl,
   resolveApiStyle,
   normalizeApiStyle,
   resolveNativeWebSearch,
   nativeWebSearchTransport,
   deepseekRequestCompat,
+  mistralRequestCompat,
   zhipuRequestCompat,
   type ThinkingLevel,
 } from "@pi-desktop/shared";
@@ -365,10 +368,15 @@ export function buildProviderModel(
         reasoning: provider.supportsReasoning,
         supportedThinkingLevels: provider.supportedThinkingLevels,
       };
-  const baseUrl = runtimeBaseUrlForApi(
-    binding.api,
-    providerRequestTransport(provider).baseUrl ?? binding.defaultBaseUrl,
-  );
+  const endpoint = providerRequestTransport(provider).baseUrl ?? binding.defaultBaseUrl;
+  const useAnthropicDefault = !endpoint.trim() && binding.api === "anthropic-messages" &&
+    provider.vendorKey?.trim().toLowerCase() === "anthropic";
+  const baseUrl = runtimeBaseUrlForApi(binding.api, useAnthropicDefault ? binding.defaultBaseUrl : endpoint);
+  const cacheBinding = catalog?.transcriptBinding;
+  const promptCache = catalogModel.promptCache && cacheBinding?.api === binding.api &&
+    cacheBinding.modelId === provider.modelId &&
+    canonicalEndpointUrl(cacheBinding.baseUrl).replace(/\/v1$/, "") === canonicalEndpointUrl(baseUrl).replace(/\/v1$/, "")
+    ? catalogModel.promptCache : undefined;
   const zhipuCompat = zhipuRequestCompat({
     vendorKey: provider.vendorKey,
     baseUrl,
@@ -378,6 +386,10 @@ export function buildProviderModel(
     baseUrl,
     modelId: provider.modelId,
     family: catalogModel.family,
+  });
+  const mistralCompat = mistralRequestCompat({
+    vendorKey: provider.vendorKey,
+    baseUrl,
   });
   const copilotDefaults =
     provider.vendorKey?.trim().toLowerCase() === "github-copilot"
@@ -419,6 +431,7 @@ export function buildProviderModel(
           ...(thinkingProtocolCompat ?? {}),
           ...(zhipuCompat ?? {}),
           ...(deepseekCompat ?? {}),
+          ...(mistralCompat ?? {}),
           // Only an explicit saved binding may override endpoint compatibility.
           ...(typeof catalog?.supportsReasoningEffort === "boolean"
             ? { supportsReasoningEffort: catalog.supportsReasoningEffort }
@@ -441,13 +454,20 @@ export function buildProviderModel(
           }
         : thinkingProtocolCompat
           ? { ...(catalogModel.compat ?? {}), ...thinkingProtocolCompat }
-          : catalogModel.compat;
+          : googleWireCompat(catalogModel, binding.api, provider.modelId) ?? catalogModel.compat;
+  const thinkingLevelMap = googleThinkingLevelMap(
+    { ...catalogModel, compat },
+    provider.modelId,
+    binding.api,
+  );
   return {
     ...catalogModel,
+    ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
     id: provider.modelId,
     api: binding.api,
     provider: provider.extensionAgentKey ? provider.id : (provider.vendorKey?.trim() || provider.id),
     baseUrl,
+    promptCache,
     webSearch:
       resolveNativeWebSearch({
         wireApi: binding.api,

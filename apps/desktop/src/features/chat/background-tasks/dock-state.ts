@@ -1,31 +1,25 @@
 import type { BackgroundTaskSummary } from "../../../lib/api";
+import type { SessionTodo, SubagentLiveSummary } from "@pi-desktop/shared";
+import { isSubagentRunning } from "../../../lib/subagent-live";
 
 /**
- * View state for the shared Todo/background-task container.
+ * View state for the shared Todo / Subagents / Background-tasks container.
  *
  * Everything here is renderer memory: never persisted and never sent to the
  * host. The registry stays the source of truth for the processes themselves, so
  * switching a tab or collapsing the container cannot affect them.
- *
- * Reading follows the container's lifetime, not the session's, because the
- * container is one surface the user configures once: the tab choice is
- * remembered per session, while the collapse is one container-wide condition
- * that survives switching sessions. Anything else would reopen a container the
- * user had closed the moment they looked at another session.
  */
-export type DockTab = "todo" | "tasks";
+export type DockTab = "todo" | "subagents" | "tasks";
 
 export type DockSessionState = {
   /** Tab the user last chose, or `null` while nothing was chosen yet. */
   readonly chosenTab: DockTab | null;
-  /** New tasks counted since the tasks tab was last entered (the badge). */
-  readonly newCount: number;
-  /** Container-wide collapse; both tabs share it. */
+  /** Container-wide collapse; all tabs share it. */
   readonly collapsed: boolean;
 };
 
 export type DockViewState = Readonly<{
-  /** Per-session entry: the tab choice and the badge. */
+  /** Per-session entry: the remembered tab choice. */
   sessions: Readonly<Record<string, DockSessionState>>;
   /** Container-wide collapse; independent of whichever session is on screen. */
   collapsed: boolean;
@@ -36,7 +30,6 @@ export const EMPTY_DOCK_VIEW: DockViewState = { sessions: {}, collapsed: true };
 
 export const EMPTY_SESSION_DOCK: DockSessionState = {
   chosenTab: null,
-  newCount: 0,
   collapsed: EMPTY_DOCK_VIEW.collapsed,
 };
 
@@ -62,7 +55,7 @@ function withSession(
 ): DockViewState {
   const current = sessionDockState(view, sessionId);
   const session = { ...current, ...patch, collapsed: view.collapsed };
-  if (session.chosenTab === current.chosenTab && session.newCount === current.newCount) {
+  if (session.chosenTab === current.chosenTab) {
     return view;
   }
   return { ...view, sessions: { ...view.sessions, [sessionId]: session } };
@@ -71,9 +64,9 @@ function withSession(
 /**
  * Which tab the container shows.
  *
- * A remembered choice wins while its side still has content; otherwise the
- * content decides (running work first, then an in-progress todo). A tab whose
- * side is empty is never selected, so the caller never renders an empty panel.
+ * A remembered choice wins while its side still has content; otherwise live
+ * work decides (running tasks/subagents first, then an in-progress todo, then
+ * any available side). A tab whose side is empty is never selected.
  */
 export function resolveDockTab(
   state: DockSessionState,
@@ -81,25 +74,57 @@ export function resolveDockTab(
   hasTasks: boolean,
   runningTasks: number,
   inProgressTodos: number,
+  hasSubagents = false,
+  runningSubagents = 0,
 ): DockTab {
-  if (hasTodo && hasTasks) {
-    if (state.chosenTab === "todo") return "todo";
-    if (state.chosenTab === "tasks") return "tasks";
-    if (runningTasks > 0) return "tasks";
-    if (inProgressTodos > 0) return "todo";
-    return "todo";
-  }
+  if (state.chosenTab === "todo" && hasTodo) return "todo";
+  if (state.chosenTab === "subagents" && hasSubagents) return "subagents";
+  if (state.chosenTab === "tasks" && hasTasks) return "tasks";
+
+  if (runningTasks > 0 && hasTasks) return "tasks";
+  if (runningSubagents > 0 && hasSubagents) return "subagents";
+  if (inProgressTodos > 0 && hasTodo) return "todo";
+  if (hasTodo) return "todo";
+  if (hasSubagents) return "subagents";
   if (hasTasks) return "tasks";
   return "todo";
 }
 
-/** Both sides of the container, as the tab rule needs to see them. */
+/** All three sides of the container, as the tab rule needs to see them. */
 export type DockSides = {
   hasTodo: boolean;
+  hasSubagents: boolean;
   hasTasks: boolean;
+  runningSubagents: number;
   runningTasks: number;
   inProgressTodos: number;
 };
+
+/**
+ * All sides of the container, described the way the tab rule expects.
+ */
+export function sidesFor(
+  rows: readonly BackgroundTaskSummary[],
+  todos: readonly SessionTodo[],
+  subagents: readonly SubagentLiveSummary[] = [],
+): DockSides {
+  let runningTasks = 0;
+  for (const task of rows) {
+    if (task.state === "running") runningTasks += 1;
+  }
+  let runningSubagents = 0;
+  for (const subagent of subagents) {
+    if (isSubagentRunning(subagent)) runningSubagents += 1;
+  }
+  return {
+    hasTodo: todos.length > 0,
+    hasSubagents: subagents.length > 0,
+    hasTasks: rows.length > 0,
+    runningSubagents,
+    runningTasks,
+    inProgressTodos: todos.filter((todo) => todo.status === "in_progress").length,
+  };
+}
 
 export function resolveDockTabFor(state: DockSessionState, sides: DockSides): DockTab {
   return resolveDockTab(
@@ -108,66 +133,40 @@ export function resolveDockTabFor(state: DockSessionState, sides: DockSides): Do
     sides.hasTasks,
     sides.runningTasks,
     sides.inProgressTodos,
+    sides.hasSubagents,
+    sides.runningSubagents,
   );
 }
 
 /**
- * Whether the background-task panel is the one on screen, which is the only
- * condition under which a new task needs no badge. A collapsed container shows
- * no panel at all, so it never counts as looking at the tasks.
+ * The tab actually on screen.
  *
- * Shared with the hook so the badge rule has one definition instead of a copy
- * that drifts from the render rule.
+ * A row being read keeps the tasks panel on screen: the auto tab rule does not
+ * switch away underneath an open output viewport.
  */
-export function tasksPanelVisible(state: DockSessionState, sides: DockSides): boolean {
-  return !state.collapsed && resolveDockTabFor(state, sides) === "tasks";
+export function visibleDockTab(
+  state: DockSessionState,
+  sides: DockSides,
+  reading: boolean,
+): DockTab {
+  if (reading) return "tasks";
+  return resolveDockTabFor(state, sides);
 }
 
 /**
- * Record a task list snapshot for one session.
- *
- * The badge counts tasks that appear for the first time while the tasks panel is
- * not the one on screen: while it is visible a new row needs no announcement,
- * and a collapsed container hides it too, so that case does count.
+ * Whether the output preview is on screen: a row is open, the container is
+ * expanded, and the panel on screen is Tasks.
  */
-export function observeSessionTasks(
-  view: DockViewState,
-  sessionId: string,
-  tasks: readonly BackgroundTaskSummary[],
-  options: {
-    /** Task ids this session had already seen, before this snapshot. */
-    knownIds: ReadonlySet<string>;
-    /** Whether the tasks panel is currently the visible one. */
-    tasksVisible: boolean;
-  },
-): { view: DockViewState; knownIds: Set<string> } {
-  const knownIds = new Set<string>();
-  let added = 0;
-  for (const task of tasks) {
-    knownIds.add(task.id);
-    if (options.knownIds.has(task.id)) continue;
-    if (task.state !== "running") continue;
-    if (!options.tasksVisible) added += 1;
-  }
-  if (added === 0) return { view, knownIds };
-  const current = sessionDockState(view, sessionId);
-  return {
-    view: withSession(view, sessionId, { newCount: current.newCount + added }),
-    knownIds,
-  };
+export function isReading(
+  state: DockSessionState,
+  sides: DockSides,
+  expandedId: string | null,
+): boolean {
+  if (expandedId === null || state.collapsed) return false;
+  return resolveDockTabFor(state, sides) === "tasks" || state.chosenTab === null;
 }
 
-/** The user entered the tasks tab: the badge has been seen. */
-export function clearBadge(view: DockViewState, sessionId: string): DockViewState {
-  const current = sessionDockState(view, sessionId);
-  if (current.newCount === 0) return view;
-  return withSession(view, sessionId, { newCount: 0 });
-}
-
-/**
- * The user picked a tab. Only this writes the remembered choice, so a tab the
- * container chose on its own never overwrites what the user wanted.
- */
+/** The user picked a tab. Only this writes the remembered choice. */
 export function chooseTab(
   view: DockViewState,
   sessionId: string,
@@ -178,10 +177,7 @@ export function chooseTab(
 
 /**
  * The user clicked a tab in the header.
- *
- * Clicking a tab while collapsed also expands the container — otherwise the
- * click would only swap an invisible panel and appear to do nothing — so this
- * is the one user action that writes both the tab and the collapse.
+ * Clicking a tab while collapsed also expands the container.
  */
 export function selectTab(
   view: DockViewState,
@@ -191,11 +187,7 @@ export function selectTab(
   return withSession({ ...view, collapsed: false }, sessionId, { chosenTab: tab });
 }
 
-/**
- * Flip the container's collapse. It belongs to the container, not to the
- * session on screen, so the answer the user gave is reused everywhere and kept
- * when they switch sessions.
- */
+/** Flip the container's collapse. */
 export function toggleCollapsed(view: DockViewState): DockViewState {
   return { ...view, collapsed: !view.collapsed };
 }

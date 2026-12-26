@@ -78,6 +78,7 @@ CREATE TABLE models (
   source            TEXT NOT NULL DEFAULT 'user',
   capabilities_json TEXT NOT NULL DEFAULT '[]',
   context_window    INTEGER,
+  reported_context_window INTEGER,
   max_output_tokens INTEGER,
   deprecated        INTEGER NOT NULL DEFAULT 0,
   discovery_state   TEXT CHECK (discovery_state IN ('published', 'unlisted')),
@@ -164,6 +165,8 @@ CREATE TABLE turn_queue (
   permission_mode  TEXT NOT NULL,
   position         INTEGER NOT NULL,
   priority         INTEGER,
+  steer_attempted  INTEGER,
+  steering_message_id TEXT,
   voice_origin_json TEXT,
   created_at       INTEGER NOT NULL
 );
@@ -243,19 +246,6 @@ CREATE TABLE artifacts (
 ) WITHOUT ROWID;
 CREATE INDEX idx_artifacts_time ON artifacts(updated_at DESC);
 
-CREATE TABLE message_revisions (
-  id              TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  root_user_id    TEXT NOT NULL,
-  revision_index  INTEGER NOT NULL,
-  is_active       INTEGER NOT NULL DEFAULT 0,
-  message_count   INTEGER NOT NULL DEFAULT 0,
-  created_at      INTEGER NOT NULL,
-  UNIQUE (session_id, root_user_id, revision_index)
-);
-CREATE INDEX idx_message_revisions_root
-  ON message_revisions(session_id, root_user_id, revision_index);
-
 CREATE TABLE scheduled_tasks (
   id          TEXT PRIMARY KEY,
   title       TEXT NOT NULL,
@@ -270,13 +260,14 @@ CREATE TABLE scheduled_tasks (
 );
 
 CREATE TABLE task_runs (
-  id         TEXT PRIMARY KEY,
-  task_id    TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
-  session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
-  status     TEXT NOT NULL DEFAULT 'running',
-  error_code TEXT,
-  started_at INTEGER NOT NULL,
-  ended_at   INTEGER
+  id           TEXT PRIMARY KEY,
+  task_id      TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+  session_id   TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  status       TEXT NOT NULL DEFAULT 'running',
+  error_code   TEXT,
+  started_at   INTEGER NOT NULL,
+  ended_at     INTEGER,
+  owns_session INTEGER
 );
 CREATE INDEX idx_task_runs ON task_runs(task_id, started_at DESC);
 

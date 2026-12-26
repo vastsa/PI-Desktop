@@ -38,13 +38,18 @@ test("streaming state stays inside the chat render boundary", () => {
 });
 
 test("chat configuration errors still navigate to agent settings", () => {
+  // setSettingsTab opens the Settings dialog on that destination.
   assert.match(chatSurface, /store\.setSettingsTab\("agent"\)/);
-  assert.match(chatSurface, /store\.setPage\("settings"\)/);
 });
 
-test("secondary destinations stay outside the initial shell bundle", () => {
-  assert.match(appShell, /const SettingsPage = lazy/);
-  assert.match(appShell, /import\("\.\.\/\.\.\/pages\/SettingsPage"\)/);
+test("secondary destinations stay outside the initial shell bundle", async () => {
+  const overlayHost = await read("../src/features/startup/AppOverlayHost.tsx");
+  assert.match(overlayHost, /const SettingsDialog = lazy\(/);
+  assert.match(overlayHost, /import\("\.\.\/settings\/SettingsDialog"\)/);
+  assert.match(overlayHost, /const StartupGuideDialog = lazy\(/);
+  // The release announcement dialog is gone: release notes ship as update cards.
+  assert.doesNotMatch(overlayHost, /AnnouncementDialog/);
+  assert.doesNotMatch(overlayHost, /^import \{[^}]*\} from "\.\.\/settings\/SettingsDialog"/m);
   assert.match(appShell, /import\("\.\.\/\.\.\/pages\/PluginsPage"\)/);
   assert.match(appShell, /<Suspense fallback=\{<RoutePending \/>\}>/);
 });

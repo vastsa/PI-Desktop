@@ -1,4 +1,5 @@
 import { transcriptHasLayout } from "./transcript-scroll";
+import { transcriptBookmarkWindow } from "./transcript-window";
 
 export type TranscriptReadingPosition = {
   pinned: boolean;
@@ -11,6 +12,7 @@ export type TranscriptDisclosureChoice = { open: boolean; revealRequest?: number
 type ReadingState = {
   position?: TranscriptReadingPosition;
   disclosures: Map<string, TranscriptDisclosureChoice>;
+  delegationDisclosures?: Map<string, Map<string, TranscriptDisclosureChoice>>;
 };
 
 // Renderer-lifetime bookmarks, independent of the bounded DOM and message caches.
@@ -23,6 +25,18 @@ export function sessionReadingState(sessionId: string): ReadingState {
     readingStates.set(sessionId, state);
   }
   return state;
+}
+
+export function transcriptDisclosureChoices(sessionId: string, delegationId?: string) {
+  const state = sessionReadingState(sessionId);
+  if (delegationId === undefined) return state.disclosures;
+  const tabs = state.delegationDisclosures ??= new Map();
+  let choices = tabs.get(delegationId);
+  if (!choices) {
+    choices = new Map();
+    tabs.set(delegationId, choices);
+  }
+  return choices;
 }
 export function getTranscriptReadingPosition(sessionId: string | undefined) {
   return sessionId ? readingStates.get(sessionId)?.position : undefined;
@@ -56,7 +70,8 @@ export function captureTranscriptReadingPosition(
   windowSize: number,
 ): TranscriptReadingPosition | undefined {
   if (!transcriptHasLayout(scroller)) return;
-  if (pinned) return { pinned, offset: 0, scrollTop: scroller.scrollTop, windowSize };
+  if (pinned) return { pinned, offset: 0, scrollTop: scroller.scrollTop,
+    windowSize: transcriptBookmarkWindow(pinned, windowSize) };
   const viewport = scroller.getBoundingClientRect();
   // Answer groups can acquire an earlier first message when a page is prepended.
   // Anchor the visible message itself, whose identity and local offset survive

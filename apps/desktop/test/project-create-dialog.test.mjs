@@ -74,7 +74,7 @@ test("project creation creates one logical group with a primary workspace", () =
   assert.match(store, /const orderedFolders = \[/);
   assert.match(store, /api\.createProjectGroup\(normalizedName, orderedFolders\)/);
   assert.match(store, /const \{ groups \} = await api\.listProjectGroups\(\)/);
-  assert.match(store, /group\.roots\.some\(\(root\) => normalizeProjectPath\(root\.path\) === selectedPath\)/);
+  assert.match(store, /normalizeProjectPath\(group\.primaryPath\) === selectedPath/);
   assert.match(store, /const existingPrimary = existing\.primaryPath \|\| orderedFolders\[0\]/);
   assert.match(store, /get\(\)\.activateProject\(existingPrimary/);
   assert.match(store, /created\.group\.primaryPath/);
@@ -82,7 +82,7 @@ test("project creation creates one logical group with a primary workspace", () =
   assert.match(store, /get\(\)\.renameProject\(groupPrimary, normalizedName\)/);
   assert.match(
     store,
-    /set\(\{\s*createProjectDialogOpen: false,\s*createProjectDialogRemoteHostKey: undefined,\s*onboarding,\s*page: "chat"\s*\}\)/,
+    /set\(\{\s*createProjectDialogOpen: false,\s*createProjectDialogRemoteHostKey: undefined,\s*onboarding,\s*page: "chat",\s*settingsOpen: false\s*\}\)/,
   );
   // Folder picks and git checkouts share one project creation semantic.
   assert.match(store, /async function createNamedProjectGroup\(/);

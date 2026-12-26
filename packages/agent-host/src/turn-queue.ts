@@ -1,5 +1,22 @@
+import { randomUUID } from "node:crypto";
 import { racpError } from "./errors.js";
-import type { QueueReorderDirection, QueueStore, QueuedTurnRecord } from "./ports.js";
+import type { Principal, QueueReorderDirection, QueueStore, QueuedTurnRecord } from "./ports.js";
+import type { TurnRecord } from "./turn-state.js";
+
+/** A retry compares the original admission input, not a mutable Host preview. */
+export function hashInput(input: { text: string } & Pick<QueuedTurnRecord, "attachments" | "startGoal" | "sessionMessageId">): string {
+  const encoded = JSON.stringify({
+    text: input.text,
+    attachments: input.attachments ?? [],
+    ...(input.startGoal ? { startGoal: true } : {}),
+    ...(input.sessionMessageId ? { sessionMessageId: input.sessionMessageId } : {}),
+  });
+  let hash = 5381;
+  for (let index = 0; index < encoded.length; index += 1) {
+    hash = ((hash << 5) + hash + encoded.charCodeAt(index)) | 0;
+  }
+  return `${encoded.length}:${(hash >>> 0).toString(16)}`;
+}
 
 /**
  * Delivery order: promoted entries first in click order (ascending `priority`),
@@ -60,10 +77,11 @@ export class TurnQueue {
     this.bySession.clear();
     this.held.clear();
     for (const record of records) {
-      const queue = this.bySession.get(record.sessionId) ?? [];
-      queue.push(record);
-      this.bySession.set(record.sessionId, queue);
-      this.held.add(record.sessionId);
+      const restored = restoreRecord(record);
+      const queue = this.bySession.get(restored.sessionId) ?? [];
+      queue.push(restored);
+      this.bySession.set(restored.sessionId, queue);
+      this.held.add(restored.sessionId);
     }
     // A store that only preserves arrival order still restores the priority
     // block first.
@@ -76,6 +94,10 @@ export class TurnQueue {
 
   isHeld(sessionId: string): boolean {
     return this.held.has(sessionId);
+  }
+
+  hold(sessionId: string): void {
+    this.held.add(sessionId);
   }
 
   /** A controller attached: the restored queue may drain again. */
@@ -115,11 +137,36 @@ export class TurnQueue {
         details: { queueFull: true, maxQueuedTurnsPerSession: this.maxPerSession },
       });
     }
-    await this.store.push(record);
-    // A plain entry always lands after the priority block.
-    queue.push(record);
+    const stored = await this.store.push(record);
+    // Collaboration previews come from the Host, including receipts that
+    // arrived between the dispatcher's pre-read and durable admission.
+    queue.push(stored ?? record);
     this.bySession.set(record.sessionId, queue);
     return queue.length;
+  }
+
+  /** Only Rust changes these previews outside Agent Host admission. Never
+   * restore, re-admit or release a held session while refreshing its mirror. */
+  async refreshDeliveries(sessionId: string): Promise<{ changed: boolean; removed: QueuedTurnRecord[] }> {
+    const queue = this.bySession.get(sessionId) ?? [];
+    const deliveries = queue.filter((record) => record.sessionMessageId);
+    const removed: QueuedTurnRecord[] = [];
+    let changed = false;
+    if (deliveries.length) {
+      const stored = new Map((await this.store.listAll(sessionId)).map((r) => [r.id, r]));
+      for (const record of deliveries) {
+        const current = stored.get(record.id);
+        if (!current) {
+          queue.splice(queue.indexOf(record), 1);
+          removed.push(record);
+        } else if (current.content !== record.content) {
+          record.content = current.content;
+          changed = true;
+        }
+      }
+      if (!queue.length) this.bySession.delete(sessionId);
+    }
+    return { changed: changed || !!removed.length, removed };
   }
 
   async remove(sessionId: string, id: string): Promise<QueuedTurnRecord | undefined> {
@@ -133,10 +180,17 @@ export class TurnQueue {
     return record;
   }
 
-  /** Take the head for execution. */
+  /** Collaboration entries remain durable until Host claim removes them in
+   * the same transaction as the turn. A crash before claim restores them held. */
   async shift(sessionId: string): Promise<QueuedTurnRecord | undefined> {
     const head = this.peek(sessionId);
     if (!head) return undefined;
+    if (head.sessionMessageId && this.store.claimRemovesDelivery) {
+      const queue = this.bySession.get(sessionId)!;
+      queue.shift();
+      if (!queue.length) this.bySession.delete(sessionId);
+      return head;
+    }
     return this.remove(sessionId, head.id);
   }
 
@@ -150,10 +204,47 @@ export class TurnQueue {
     if (!queue) return false;
     const record = queue.find((candidate) => candidate.id === id);
     if (!record || record.priority !== undefined) return false;
-    if (this.store.prioritize) await this.store.prioritize(id);
+    const stored = this.store.prioritize ? await this.store.prioritize(id) : undefined;
+    record.steeringMessageId = stored?.steeringMessageId ?? randomUUID();
+    record.userMessageId ??= id;
+    record.steerAttempted ??= false;
     record.priority = nextPriority(queue);
     this.bySession.set(sessionId, orderQueue(queue));
     return true;
+  }
+
+  async promoteTurn(
+    sessionId: string, turn: TurnRecord | undefined, principal: Principal, source: "existing" | "new-draft",
+  ): Promise<"promoted" | "degraded"> {
+    if (!turn || turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
+      throw racpError("CONFLICT", "only a queued turn can be prioritized");
+    }
+    let promoted: boolean;
+    try {
+      promoted = await this.promote(sessionId, turn.id);
+    } catch (error) {
+      // Only the external queue store can fail here. The push is already
+      // durable, so rejecting it would restore a duplicate draft: retain the
+      // row as an ordinary queue entry and report the degraded promotion.
+      if (source === "existing") throw error;
+      console.warn("Draft saved but immediate promotion failed", {
+        sessionId,
+        turnId: turn.id,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return "degraded";
+    }
+    if (!promoted) throw racpError("CONFLICT", "the turn is already prioritized");
+    turn.priorityPrincipal = { subject: principal.subject, pairedDevice: principal.pairedDevice };
+    return "promoted";
+  }
+
+  /** Remember whether this promoted row was handed to steering delivery. */
+  async markSteering(sessionId: string, id: string, attempted: boolean): Promise<void> {
+    const record = this.bySession.get(sessionId)?.find((candidate) => candidate.id === id);
+    if (!record) return;
+    if (this.store.markSteering) await this.store.markSteering(id, attempted);
+    record.steerAttempted = attempted;
   }
 
   /**
@@ -176,4 +267,13 @@ export class TurnQueue {
     queue[index] = neighbour;
     return true;
   }
+}
+
+function restoreRecord(record: QueuedTurnRecord): QueuedTurnRecord {
+  if (record.priority === undefined || record.startGoal || record.sessionMessageId) return record;
+  // New rows carry an explicit attempt flag: only steering that actually
+  // started can be in flight. Pre-v41 rows lack that proof, so restore them
+  // uncertain for manual confirmation.
+  if (record.steerAttempted === false) return record;
+  return { ...record, deliveryUncertain: true };
 }

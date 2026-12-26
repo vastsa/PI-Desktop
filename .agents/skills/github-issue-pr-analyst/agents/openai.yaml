@@ -1,0 +1,3 @@
+interface:
+  display_name: "GitHub Issue & PR Analyst"
+  short_description: "Triage issues and review pull requests using repository evidence"

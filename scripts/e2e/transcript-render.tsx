@@ -3,9 +3,11 @@ import { transcriptEditProbe } from "./transcript-edit";
 import { turnProcessProbe } from "./turn-process";
 import { transcriptAutoCollapseProbe } from "./transcript-auto-collapse";
 import { transcriptStatusProbe } from "./transcript-status";
+import { requestSegmentsProbe } from "./request-segments";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useState } from "react";
+import { bidiDirectionProbe } from "./bidi-direction";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { en } from "@pi-desktop/i18n";
@@ -52,10 +54,12 @@ async function markdownLinkInteractionProbe(
   i18n: ReturnType<typeof createInstance>,
 ) {
   const destination = "https://github.com/vastsa/PI-Desktop/issues/1106";
+  const path = "/project/scratch/4aaf0000-0000-4000-9000-000000000000/batches59.meta.before.json";
   const initialState = useAppStore.getState();
   const openedUrls: string[] = [];
   const host = document.createElement("div");
-  host.style.cssText = "position:fixed;top:24px;left:24px";
+  host.className = "prose-chat";
+  host.style.cssText = "position:fixed;top:24px;left:24px;width:320px";
   document.body.append(host);
   const renderErrors: unknown[] = [];
   const root = createRoot(host, {
@@ -73,7 +77,13 @@ async function markdownLinkInteractionProbe(
       root.render(
         <I18nextProvider i18n={i18n}>
           <Markdown
-            source="[#1106](([github.com](https://github.com/vastsa/PI-Desktop/issues/1106)))"
+            source={[
+              `[#1106](([github.com](${destination})))`,
+              "",
+              `- Backup: \`${path}\` (restore if needed).`,
+              `- Explicit: [\`https://example.test/label\`](${destination})`,
+              "- Session: `pi-desktop://session/6f1d2c3b-4a59-4e7f-8a90-b1c2d3e4f506`",
+            ].join("\n")}
           />
         </I18nextProvider>,
       ),
@@ -86,6 +96,21 @@ async function markdownLinkInteractionProbe(
       `wrapped Markdown destination rendered the wrong href: ${anchor.getAttribute("href")}`,
     );
 
+    const linkedCode = host.querySelector("li a code");
+    const prefix = host.querySelector("li")?.firstChild;
+    assert(linkedCode && prefix, "file link lost its inline-code label or prefix");
+    const lines = linkedCode.getClientRects();
+    const prefixRange = document.createRange();
+    prefixRange.selectNodeContents(prefix);
+    assert(lines.length > 1, "long file label did not wrap");
+    assert(
+      lines[0].top < prefixRange.getBoundingClientRect().bottom,
+      "long file label left a blank gap after the list prefix",
+    );
+    assert(!linkedCode.closest("button"), "file link contains a second preview action");
+    assert(linkedCode.closest("a")?.getAttribute("href") === path, "file preview target changed");
+    assert(host.querySelector("li:last-child .chat-code-link"), "session preview action is missing");
+
     let clickWasPrevented = false;
     flushSync(() => {
       clickWasPrevented = !anchor.dispatchEvent(
@@ -97,6 +122,11 @@ async function markdownLinkInteractionProbe(
       openedUrls[0] === destination,
       `plain link click opened ${openedUrls[0] ?? "nothing"}`,
     );
+
+    const explicitLabel = host.querySelector<HTMLElement>(`li a[href="${destination}"] code`);
+    assert(explicitLabel, "explicit link lost its code label");
+    explicitLabel.click();
+    assert(openedUrls.length === 2 && openedUrls[1] === destination, "code label opened a second target");
 
     let contextMenuWasPrevented = false;
     flushSync(() => {
@@ -363,7 +393,6 @@ globalThis.resetContextOverflowRecoveryProbe = async () => {
       theme: "dark",
       enterToSend: true,
       onboardingDismissed: false,
-      smoothStreaming: false,
       transcriptDisplayMode: "command-first",
     },
   });
@@ -417,16 +446,12 @@ globalThis.transcriptRenderProbe = async () => {
     resources: { en: { translation: en } },
     interpolation: { escapeValue: false },
   });
-  // This probe asserts synchronous transcript projection and memoization. Keep
-  // the presentation animation out of that contract so rAF timing cannot hide
-  // the latest streaming fragment from the DOM assertion.
   useAppStore.setState({
     settings: {
       defaultMode: "agent",
       theme: "dark",
       enterToSend: true,
       onboardingDismissed: false,
-      smoothStreaming: false,
       transcriptDisplayMode: "command-first",
     },
   });
@@ -456,6 +481,31 @@ globalThis.transcriptRenderProbe = async () => {
     );
   };
   try {
+    const matchMedia = window.matchMedia;
+    let reducedMotion = false;
+    window.matchMedia = (query) => {
+      const media = matchMedia.call(window, query);
+      if (query === "(prefers-reduced-motion: reduce)") {
+        Object.defineProperty(media, "matches", { value: reducedMotion });
+      }
+      return media;
+    };
+    try {
+      const stream = (content: string) => render([
+        message("smooth-user", "user", "Reply"),
+        message("smooth-reply", "assistant", content, { status: "streaming" }),
+      ]);
+      stream("Start");
+      stream("Start and continue");
+      assert(container.querySelector(".smooth-cursor") && !container.textContent?.includes("continue"),
+        "ordinary streaming must release new text over successive frames");
+      reducedMotion = true;
+      stream("Start and continue immediately");
+      assert(!container.querySelector(".smooth-cursor") && container.textContent?.includes("immediately"),
+        "reduced motion must reveal streaming updates immediately");
+    } finally {
+      window.matchMedia = matchMedia;
+    }
     const groups = 100;
     // The render-count regression needs ordinary activity groups. A Bash row is
     // standalone and bypasses ActivityGroup, so this fixture uses Read rows; the
@@ -489,6 +539,10 @@ globalThis.transcriptRenderProbe = async () => {
     }
     const textUpdateRenders = globalThis.__activityGroupRenders.length;
     const textUpdateDurationMs = performance.now() - startedAt;
+    const deadline = performance.now() + 3000;
+    while (!container.textContent?.includes("Streaming fragment 19") && performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+    }
     assert(
       container.textContent?.includes("Streaming fragment 19"),
       `streaming tail did not update: ${container.textContent?.slice(-500)}, renders=${textUpdateRenders}`,
@@ -682,29 +736,33 @@ globalThis.transcriptRenderProbe = async () => {
     );
 
     // 系统通知后重建会话时，仍运行的 Task 不应变成已停止。
-    for (const smoothStreaming of [false, true]) {
-      for (const inlineVisualizations of [false, true]) {
-        flushSync(() => useAppStore.setState({ settings: {
-          ...useAppStore.getState().settings!, smoothStreaming, inlineVisualizations,
-        } }));
-        const entries = buildTranscriptEntries([
-          message("native-user", "user", "Delegate"), task,
-          message("system-notice", "system", "Runtime configuration updated"),
-        ]).entries;
-        const history = entries.slice(0, -1);
-        const live = collectLiveDelegationEntries(history, entries.at(-1), true);
-        flushSync(() => root.render(<I18nextProvider i18n={i18n}><span>Other session</span></I18nextProvider>));
-        flushSync(() => root.render(<I18nextProvider i18n={i18n}>
-          <TranscriptHistory entries={history} isRunning liveDelegations={live} />
-        </I18nextProvider>));
-        assert(container.querySelector(".has-subagents")?.classList.contains("active"),
-          "a system-tailed running Task was stopped after session reconstruction");
+    for (const inlineVisualizations of [false, true]) {
+      flushSync(() => useAppStore.setState({ settings: {
+        ...useAppStore.getState().settings!, inlineVisualizations,
+      } }));
+      const entries = buildTranscriptEntries([
+        message("native-user", "user", "Delegate"), task,
+        message("system-notice", "system", "Runtime configuration updated"),
+      ]).entries;
+      const history = entries.slice(0, -1);
+      const live = collectLiveDelegationEntries(history, entries.at(-1), true);
+      flushSync(() => root.render(<I18nextProvider i18n={i18n}><span>Other session</span></I18nextProvider>));
+      flushSync(() => root.render(<I18nextProvider i18n={i18n}>
+        <TranscriptHistory entries={history} isRunning liveDelegations={live} />
+      </I18nextProvider>));
+      // A settled turn's process body mounts only while open; open it to inspect
+      // whether the running Task group still reports its live state.
+      const processButton = container.querySelector<HTMLButtonElement>(".turn-process > button");
+      if (processButton?.getAttribute("aria-expanded") === "false") {
+        flushSync(() => processButton.click());
       }
+      assert(container.querySelector(".has-subagents")?.classList.contains("active"),
+        "a system-tailed running Task was stopped after session reconstruction");
     }
 
     // The saved snapshot must show the same warning after session restoration.
     flushSync(() => useAppStore.setState({ settings: {
-      ...useAppStore.getState().settings!, smoothStreaming: false, inlineVisualizations: false,
+      ...useAppStore.getState().settings!, inlineVisualizations: false,
     } }));
     const truncatedAnswer = message("truncated-answer", "assistant", "An incomplete answer", {
       status: "complete", outputTruncated: true,
@@ -720,13 +778,16 @@ globalThis.transcriptRenderProbe = async () => {
     render([message("normal-user", "user", "Reply"), message("normal-answer", "assistant", "Complete answer")]);
     assert(!container.querySelector('.message-output-notice'), "normal answer has a truncation warning");
 
+    const bidi = await bidiDirectionProbe(i18n);
     const statusLifecycle = await transcriptStatusProbe();
     const markdownLinks = await markdownLinkInteractionProbe(i18n);
     const contextMenuSubmenu = await contextMenuSubmenuInteractionProbe();
     const turnProcess = await turnProcessProbe();
     const autoCollapse = await transcriptAutoCollapseProbe();
+    const requestSegments = await requestSegmentsProbe(i18n);
     return {
-      ok: statusLifecycle.ok && markdownLinks.ok && contextMenuSubmenu.ok && turnProcess.ok,
+      ok: bidi.ok && statusLifecycle.ok && markdownLinks.ok && contextMenuSubmenu.ok && turnProcess.ok,
+      bidi,
       statusLifecycle,
       markdownLinks,
       contextMenuSubmenu,
@@ -739,6 +800,7 @@ globalThis.transcriptRenderProbe = async () => {
       outputTruncationVisible: true,
       turnProcess,
       autoCollapse,
+      requestSegments,
       messageEditing: await transcriptEditProbe(),
       textUpdateDurationMs,
     };

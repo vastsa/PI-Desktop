@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveElectronBinary } from "./e2e/boot.mjs";
+import { buildComposerFixture } from "./e2e/build-composer-fixture.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(
@@ -18,39 +19,11 @@ const { electronBinary } = resolveElectronBinary(root);
 const temp = await mkdtemp(join(tmpdir(), "pi-composer-paste-"));
 const fileReferencesOnly = process.argv.includes("--file-references-only");
 try {
-  await build({
-    entryPoints: [join(root, "scripts/e2e/composer-paste.tsx")],
-    outfile: join(temp, "renderer.js"),
-    bundle: true,
-    platform: "browser",
-    format: "iife",
-    jsx: "automatic",
-    loader: { ".woff": "file", ".woff2": "file", ".ttf": "file", ".png": "dataurl" },
-    define: {
-      "import.meta.env.DEV": "false",
-      "process.env.NODE_ENV": '"production"',
-    },
-    alias: {
-      "@pi-desktop/i18n": join(root, "packages/i18n/src/index.ts"),
-      react: join(root, "apps/desktop/node_modules/react"),
-      "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
-    },
-    nodePaths: [join(root, "apps/desktop/node_modules")],
-    plugins: [{
-      name: "local-url-assets",
-      setup(build) {
-        build.onResolve({ filter: /\?url$/ }, ({ path, resolveDir }) => ({
-          path: join(resolveDir, path.slice(0, -4)), namespace: "local-url-asset",
-        }));
-        build.onLoad({ filter: /.*/, namespace: "local-url-asset" }, async ({ path }) => ({
-          contents: await readFile(path), loader: "file",
-        }));
-      },
-    }],
-  });
+  await buildComposerFixture(build, root, temp);
   await build({
     entryPoints: {
       writer: join(root, "apps/desktop/electron/main/composer-paste.ts"),
+      draftFiles: join(root, "apps/desktop/electron/main/composer-draft-files.ts"),
       directories: join(root, "apps/desktop/electron/main/composer-clipboard-directories.ts"),
       references: join(root, "apps/desktop/electron/main/composer-file-references.ts"),
       picker: join(root, "apps/desktop/electron/main/composer-picker.ts"),
@@ -96,8 +69,9 @@ const { pathToFileURL } = require("node:url");
 const fs = require("node:fs/promises");
 const assert = require("node:assert/strict");
 const { saveComposerPasteFiles } = require("./writer.cjs");
+const { composerDraftFiles } = require("./draftFiles.cjs");
 const { nativeClipboardPaths, readComposerClipboardDirectories } = require("./directories.cjs");
-const { referenceComposerFiles } = require("./references.cjs");
+const { pasteComposerClipboardFiles } = require("./references.cjs");
 const { rememberComposerPickerSelection, consumeComposerPickerSelection } = require("./picker.cjs");
 const { preparePromptAttachments, appendPromptFallbackPaths } = require("./prompt.cjs");
 const { readOpenableFile, readOpenableImage, resolveRealOpenablePath } = require("./reader.cjs");
@@ -113,12 +87,12 @@ let directoryPastePending = true;
 let referencePrompts = 0;
 ipcMain.handle("pi-desktop/composer/readClipboardDirectories", async (event) => {
   if (process.argv.includes("--file-references-only")) {
-    const paths = ["large reference.bin", "native notes.txt"].map(name => path.join(__dirname, name));
+    const paths = ["large reference.bin", "native-image.png", "native notes.txt"].map(name => path.join(__dirname, name));
     const clipboard = { readBuffer: format => Buffer.from(format === "text/uri-list"
       ? paths.map(source => pathToFileURL(source).href).join("\\r\\n") : "") };
     const data = await readComposerClipboardDirectories(clipboard,
       selected => rememberComposerPickerSelection(selected, event.sender.id),
-      () => nativeClipboardPaths(clipboard, "linux"));
+      () => paths);
     return { ok: true, data };
   }
   if (!directoryPastePending) return { ok: true, data: null };
@@ -137,18 +111,24 @@ if (process.argv.includes("--file-references-only") || process.argv.includes("--
   ipcMain.handle("pi-desktop/composer/importFiles", async (event, input) => {
     assert.equal(input.reference, true);
     assert.equal(input.sessionId, "paste-a");
-    const files = await referenceComposerFiles(__dirname, input.sessionId,
+    const files = await pasteComposerClipboardFiles(__dirname, input.sessionId,
       path.join(__dirname, "reference-project"), consumeComposerPickerSelection(input.token, event.sender.id));
     assert.equal(files[0].size, 67108865);
+    // Native image files are copied like picker imports instead of becoming live references (#2529).
+    assert.equal(files[1].kind, "image");
+    assert.equal(files[1].localReference, undefined);
+    assert(files[1].path.startsWith(path.join(__dirname, "scratch", input.sessionId) + path.sep));
     // Simulate a source edit after registration, before the user sends the draft.
     await fs.writeFile(path.join(__dirname, "large reference.bin"), "changed");
     return { ok: true, data: { files } };
   });
   ipcMain.handle("pi-desktop/agent/prompt", async (_event, input) => {
-    assert.equal(input.attachments.length, 2);
+    assert.equal(input.attachments.length, 3);
     const prepared = await preparePromptAttachments(__dirname, input.sessionId,
       path.join(__dirname, "reference-project"), input.attachments, true, input.content);
-    assert(prepared.every(item => item.message.kind === "file" && !item.inlineData));
+    const image = prepared.find(item => item.message.name === "native-image.png");
+    assert(image?.message.kind === "image" && image.inlineData, "native image file must reach the model as image bytes");
+    assert(prepared.filter(item => item !== image).every(item => item.message.kind === "file" && !item.inlineData));
     const large = prepared.find(item => item.message.name === "large reference.bin");
     assert.equal(large.message.size, 7);
     const context = appendPromptFallbackPaths(input.content, prepared);
@@ -160,7 +140,11 @@ if (process.argv.includes("--file-references-only") || process.argv.includes("--
     return { ok: true, data: { accepted: true, turnId: "reference-turn" } };
   });
 }
-ipcMain.handle("pi-desktop/composer/pasteFiles", async (_event, input) => {
+ipcMain.handle("pi-desktop/composer/pasteFiles", async (event, input) => {
+  if (input.sessionId === "" && Array.isArray(input.retain)) {
+    const files = composerDraftFiles(event.sender).paste(input.files, input.retain);
+    return { ok: true, data: { files } };
+  }
   const files = await saveComposerPasteFiles(__dirname, input.sessionId, input.files);
   for (let i = 0; i < files.length; i++) {
     assert.deepEqual(await fs.readFile(files[i].path), Buffer.from(input.files[i].data));
@@ -261,16 +245,17 @@ app.whenReady().then(async () => {
         window.webContents.on("console-message", (event) => console.error(event.message));
         await window.loadFile(path.join(__dirname, "index.html"));
         await window.webContents.executeJavaScript("globalThis.startComposerDraftRace(" + JSON.stringify(scenario) + "," + JSON.stringify(existing) + ")");
-        await started.promise;
-        assert.equal(creates, 1, scenario + ": exactly one create must be pending");
-        assert.equal(prompts.length + saved.length, 0, scenario + ": input must wait for creation");
+        const sending = scenario.endsWith("send");
+        if (sending) await started.promise;
+        assert.equal(creates, Number(sending), scenario + ": only Send may create a session");
+        assert.equal(prompts.length + saved.length, 0, scenario + ": no writes before creation");
         gate.resolve();
         const result = await window.webContents.executeJavaScript("globalThis.finishComposerDraftRace()");
-        assert.equal(creates, 1, scenario + ": no second session create");
-        assert.deepEqual(result.rows.sort(), ["created", "existing"], scenario + ": exactly one new sidebar row");
-        assert.equal(result.selected, scenario.startsWith("cancel") ? "existing" : "created");
+        assert.equal(creates, Number(sending), scenario + ": no extra session create");
+        assert.deepEqual(result.rows.sort(), sending ? ["created", "existing"] : ["existing"]);
+        assert.equal(result.selected, scenario.startsWith("cancel") ? "existing" : sending ? "created" : undefined);
         assert.equal(result.attachment, scenario === "paste");
-        assert.deepEqual(saved.map(entry => entry.sessionId), scenario === "paste" ? ["created"] : []);
+        assert.deepEqual(saved, []);
         assert.deepEqual(prompts, scenario === "send" ? [{ id: "created", content: "First message while creation is pending" }] : []);
         window.destroy();
         console.log("COMPOSER_DRAFT_RACE " + scenario + " passed");
@@ -322,9 +307,9 @@ app.whenReady().then(async () => {
     window.webContents.debugger.attach("1.3");
     const { root } = await window.webContents.debugger.sendCommand("DOM.getDocument");
     const { nodeId } = await window.webContents.debugger.sendCommand("DOM.querySelector", { nodeId: root.nodeId, selector: "#native-files" });
-    await window.webContents.debugger.sendCommand("DOM.setFileInputFiles", { nodeId, files: [path.join(__dirname,
-      process.argv.includes("--file-references-only") || process.argv.includes("--file-references-history-check")
-        ? "large reference.bin" : "native-image.png"), path.join(__dirname, "native notes.txt")] });
+    await window.webContents.debugger.sendCommand("DOM.setFileInputFiles", { nodeId, files: (process.argv.includes("--file-references-only") || process.argv.includes("--file-references-history-check")
+      ? ["large reference.bin", "native-image.png", "native notes.txt"] : ["native-image.png", "native notes.txt"])
+      .map(name => path.join(__dirname, name)) });
     window.webContents.on("console-message", async (event) => {
       if (!event.message.startsWith("PI_PREVIEW_KEY:")) return;
       const key = event.message.slice("PI_PREVIEW_KEY:".length);

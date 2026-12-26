@@ -1,4 +1,5 @@
 import type {
+  BuiltinMode,
   AgentPromptAttachment,
   AskToolResolution,
   VoiceOrigin,
@@ -39,17 +40,38 @@ export interface HostRpcPort {
  */
 export const TRUSTED_MODE_ORIGIN: unique symbol = Symbol("pi-desktop.modeOrigin");
 export type TrustedModeOrigin = "host" | "approval";
+/** Main-only identity: serialized input cannot request an automatic turn. */
+export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
+export type TrustedBackgroundContinuation =
+  | { kind?: "bash"; id: string; ids?: string[]; host: object; sourceTurnId?: string; requestId?: string }
+  | {
+      kind: "subagent";
+      id: string;
+      ids: string[];
+      deliveries: import("@pi-desktop/shared").SubagentDeliveryItem[];
+      host: object;
+    };
 
 export type TurnStartRequest = {
+  /** A promoted row opening its own turn shares the steering quiet window. */
+  immediateSend?: boolean;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
+  [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
   sessionId: string;
   content: string;
+  startGoal?: boolean;
   sessionMessageId?: string;
   /** Client-chosen id for the durable user row (D288); the runtime mints one otherwise. */
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   effectivePermissionMode: RacpPermissionMode;
+  /**
+   * Ceiling the Host must enforce on every tool decision of this turn
+   * (spec §7.3). Present exactly when the admitting principal is bound by
+   * the remote ceiling; a runtime that cannot enforce it must refuse the turn.
+   */
+  permissionCeiling?: RacpPermissionMode;
   idempotencyKey?: string;
   principal: Principal;
 };
@@ -62,6 +84,8 @@ export type TurnSteerRequest = {
   sessionId: string;
   /** The runtime id of the running turn that must receive the input. */
   turnId: string;
+  /** Stable queue-entry identity for retries after an ambiguous RPC result. */
+  deliveryId?: string;
   content: string;
   sessionMessageId?: string;
   userMessageId?: string;
@@ -83,6 +107,7 @@ export interface RuntimePort {
   /** Runtime-side busy state the event stream cannot see, e.g. a manual
    * compaction; a busy session queues instead of starting. */
   isBusy?(sessionId: string): boolean;
+  isWaitingForResults?(sessionId: string): boolean;
 }
 
 export type QueuedTurnRecord = {
@@ -90,12 +115,23 @@ export type QueuedTurnRecord = {
   sessionId: string;
   principalSubject: string;
   content: string;
+  startGoal?: boolean;
   sessionMessageId?: string;
   /** Client-chosen id for the durable user row (D288). */
   userMessageId?: string;
+  /** Restored promoted rows whose old delivery ID cannot be recovered. */
+  deliveryUncertain?: boolean;
+  /** True once steering started and was not definitively refused; false when
+   * this row has never been handed to steering. Absent on rows restored from
+   * schemas before v41, whose promotion history keeps the conservative rule. */
+  steerAttempted?: boolean;
+  /** Server-minted transcript message id for a promoted steering delivery. */
+  steeringMessageId?: string;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   effectivePermissionMode: RacpPermissionMode;
+  /** The admitting principal's ceiling, carried until the turn starts. */
+  permissionCeiling?: RacpPermissionMode;
   idempotencyKey?: string;
   /** Stable hash of the input, so a reused key with different input is a conflict. */
   inputHash: string;
@@ -111,14 +147,19 @@ export type QueueReorderDirection = "up" | "down";
 /** Durable queue storage. The first implementation is in memory; host-core
  * persists the same records under its own ADR (D375). */
 export interface QueueStore {
-  listAll(): Promise<QueuedTurnRecord[]>;
-  push(record: QueuedTurnRecord): Promise<void>;
+  /** host-core removes a ledger entry atomically with its turn claim. */
+  readonly claimRemovesDelivery?: true;
+  listAll(sessionId?: string): Promise<QueuedTurnRecord[]>;
+  push(record: QueuedTurnRecord): Promise<QueuedTurnRecord | void>;
   remove(id: string): Promise<boolean>;
-  /** Promote one entry to the end of its session's priority block ("send now"). */
-  prioritize?(id: string): Promise<void>;
+  /** Promote one entry to the end of its session's priority block ("send now").
+   * Returns the persisted server-minted steering message id. */
+  prioritize?(id: string): Promise<{ steeringMessageId?: string } | void>;
   /** Swap one entry with its adjacent non-prioritized neighbour; `false` when
    * nothing moved. */
   reorder?(id: string, direction: QueueReorderDirection): Promise<boolean>;
+  /** Persist whether a steering attempt has started for a promoted entry. */
+  markSteering?(id: string, attempted: boolean): Promise<void>;
 }
 
 export type SessionSummary = {
@@ -128,7 +169,7 @@ export type SessionSummary = {
   workspaceLabel?: string;
   /** Private session-root identity used only for final local admission checks. */
   workspaceIdentity?: string | null;
-  mode: "agent" | "plan" | "goal";
+  mode: BuiltinMode;
   permissionMode: RacpPermissionMode;
   planningState?: RacpPlanningState;
   createdAt: string;
@@ -138,6 +179,7 @@ export type SessionSummary = {
 /** Session metadata and transcript pages, adapted from host `session.get`. */
 export interface SessionPort {
   get(sessionId: string): Promise<SessionSummary | null>;
+  containsMessage(sessionId: string, messageId: string): Promise<boolean>;
   history(
     sessionId: string,
     options: { limit: number; beforeItemId?: string },
@@ -161,8 +203,8 @@ export class MemoryQueueStore implements QueueStore {
   private readonly records = new Map<string, QueuedTurnRecord>();
 
   /** Delivery order: promoted entries first in click order, then by arrival. */
-  async listAll(): Promise<QueuedTurnRecord[]> {
-    const records = [...this.records.values()];
+  async listAll(sessionId?: string): Promise<QueuedTurnRecord[]> {
+    const records = [...this.records.values()].filter((record) => !sessionId || record.sessionId === sessionId);
     const promoted = records
       .filter((record): record is QueuedTurnRecord & { priority: number } => record.priority !== undefined)
       .sort((a, b) => a.priority - b.priority);
@@ -178,5 +220,10 @@ export class MemoryQueueStore implements QueueStore {
 
   async remove(id: string): Promise<boolean> {
     return this.records.delete(id);
+  }
+
+  async markSteering(id: string, attempted: boolean): Promise<void> {
+    const record = this.records.get(id);
+    if (record) record.steerAttempted = attempted;
   }
 }

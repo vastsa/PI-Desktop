@@ -65,14 +65,8 @@ test("mode selector reserves the longest localized label width", () => {
   );
 
   const block = styles.match(/\.composer-mode-chip\s*\{[^}]+\}/)?.[0] ?? "";
-  // The reservation scales with the label's font (--font-scale), so the
-  // localized mode name stays complete at every appearance font size (#1866).
-  for (const prop of ["width", "min-width", "max-width", "flex"]) {
-    assert.match(
-      block,
-      new RegExp(`${prop.replace("-", "\\-")}:\\s*${prop === "flex" ? "0 0 " : ""}calc\\(96px \\* var\\(--font-scale, 1\\)\\);`),
-    );
-  }
+  assert.match(block, /width:\s*calc\(32px \+ 64px \* var\(--font-scale, 1\)\);/);
+  assert.match(block, /flex:\s*none;/);
   assert.match(styles, /\.composer-mode-chip-label\s*\{[\s\S]*?text-overflow:\s*ellipsis;/);
 });
 
@@ -82,7 +76,7 @@ test("mode chip cross-fades on switch and pulses while planning is live", () => 
   assert.match(
     composerSource,
     // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
-    /const planningLive =\s*isRunning && planningState === "planning" && mode === "plan";/,
+    /const planningLive =\s*isRunning &&\s*planningState === "planning" &&\s*\(mode === "plan" \|\| isSessionInPlanDrafting\(activeSession\)\)/,
   );
   assert.match(
     styles,

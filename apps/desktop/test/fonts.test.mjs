@@ -6,7 +6,7 @@ import {
   readableFontFamily,
 } from "../src/lib/fonts.ts";
 
-const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif`;
 
 test("cssFamilyForName quotes names and escapes single quotes", () => {
   assert.equal(cssFamilyForName("PingFang SC"), "'PingFang SC'");

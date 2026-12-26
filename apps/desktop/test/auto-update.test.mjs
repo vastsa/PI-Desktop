@@ -113,10 +113,19 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /applyPreference\(this\.preference, false\)/);
   assert.match(updaterSource, /resolveStoredUpdatePreference/);
   assert.match(updaterSource, /if \(!preferenceChanged\) return/);
+  // Channel policy replaced the hard-coded `allowPrerelease = false`: one place
+  // owns the provider configuration for both channels, and it always resets the
+  // downgrade flag electron-updater's channel setter turns on (#2846).
+  assert.match(updaterSource, /resolveStoredUpdateChannel/);
   assert.match(
     updaterSource,
-    /allowPrerelease = false/,
-    "prerelease installs must still track the stable GitHub latest release",
+    /this\.applyChannelPolicy\(\)/,
+    "the channel must reach electron-updater from one place",
+  );
+  assert.match(
+    updaterSource,
+    /autoUpdater\.allowDowngrade = false/,
+    "a beta install must never be replaced by an older stable",
   );
   assert.match(updaterSource, /quitAndInstall/);
   assert.match(

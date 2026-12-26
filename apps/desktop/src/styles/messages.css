@@ -24,6 +24,65 @@
   justify-content: flex-end;
 }
 
+.script-activity {
+  min-width: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs-plus);
+}
+
+.script-activity .script-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  height: auto;
+  gap: 4px 10px;
+  padding-inline: 0;
+  color: inherit;
+}
+
+.script-heading[aria-expanded="true"] > svg:last-child {
+  transform: rotate(90deg);
+}
+
+.script-warning {
+  color: var(--ds-warning);
+}
+
+.script-effects {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: var(--text-xs-plus);
+  color: var(--ds-text-muted);
+}
+
+.tool-activity-header:has(> .script-effects) {
+  flex-wrap: wrap;
+  height: auto;
+}
+
+.script-preview {
+  padding-inline-start: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.script-preview > span {
+  margin-inline-end: 6px;
+}
+
+.script-activity > div > pre {
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+  border-radius: var(--radius-xs);
+  padding: 10px;
+  max-height: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .message-col {
   display: flex;
   min-width: 0;
@@ -49,13 +108,7 @@
   max-width: 240px;
 }
 
-/* A chip inside a message belongs to that message: it borrows the message's own
-   face, size and leading and only keeps the tile surface. The composer's fixed
-   11.5px/20px box is a draft-only metric, and as a message chip it clipped the
-   message's own line box. Sized by the inherited leading and aligned to the
-   line, the tile covers exactly one line of message text, so the label sits on
-   that line's baseline and the chip reads as a run of it. */
-.message-row .composer-chip {
+.message-row:not(.user) .composer-chip {
   height: auto;
   padding: 0 6px;
   font: inherit;
@@ -63,12 +116,16 @@
   vertical-align: top;
 }
 
+.message-row:not(.user) .composer-chip-icon[data-mono] {
+  font-size: var(--text-3xs);
+}
+
 /* A conversation reference is the message chip whose label can be as long as a
    conversation title. An atomic chip that does not fit is pushed whole onto the
    next line and leaves the rest of its line blank, so this one is an inline run
    instead: it breaks with the text, its first line still reaches the right edge
    of the line it started on, and the tile continues over the break. */
-.message-row .composer-chip[data-action="open-session-reference"] {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] {
   display: inline;
   /* An inline box is as tall as the font (about 1.18em here), so half of the
      leading has to come back as padding for the tile to cover the line box. */
@@ -80,13 +137,13 @@
 }
 
 /* `gap` only spaces flex items: an inline run needs the icon's own gap. */
-.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
   margin-right: 4px;
 }
 
 /* Break the label where the line needs it instead of ellipsising it: on a full
    line the label is the only part long enough to reach the right edge. */
-.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-name {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-name {
   overflow: visible;
   overflow-wrap: anywhere;
   text-overflow: clip;
@@ -703,63 +760,6 @@
   }
 }
 
-.text-shimmer {
-  display: inline-grid;
-  min-width: 0;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-.text-shimmer > span {
-  grid-area: 1 / 1;
-  white-space: pre;
-}
-.text-shimmer-base {
-  color: inherit;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-}
-.text-shimmer-peak {
-  color: transparent;
-  background-image:
-    linear-gradient(
-      90deg,
-      transparent calc(50% - 5.2ch),
-      var(--ds-text-primary) 50%,
-      transparent calc(50% + 5.2ch)
-    ),
-    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
-  background-size: 360% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-  will-change: background-position;
-}
-.text-shimmer[data-active="true"] .text-shimmer-base {
-  opacity: 0;
-}
-.text-shimmer[data-active="false"] .text-shimmer-peak {
-  animation: none;
-  opacity: 0;
-}
-@keyframes text-shimmer-sweep {
-  from { background-position: 100% 0, 0 0; }
-  to { background-position: 0 0, 0 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .text-shimmer-peak {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-  .text-shimmer-base {
-    opacity: 1 !important;
-  }
-}
-
 @keyframes planning-state-in {
   from {
     opacity: 0;
@@ -905,7 +905,7 @@
 
 .review-change-card-path {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   color: var(--ds-text-secondary);
   font-family: var(--font-mono);
@@ -927,6 +927,25 @@
 
 .review-change-card-header:hover .review-change-card-path {
   color: var(--ds-text-primary);
+}
+
+/* The path text is the row's only file link; the rest of the head toggles the
+   change, so the link shrinks to its own text instead of filling the row. */
+.review-change-card-path[role="link"] {
+  cursor: pointer;
+  border-radius: var(--radius-2xs);
+}
+
+.review-change-card-path[role="link"]:hover,
+.review-change-card-path[role="link"]:focus-visible {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.review-change-card-path[role="link"]:focus-visible {
+  outline: 1.5px solid var(--ds-focus);
+  outline-offset: 1px;
 }
 
 .review-change-card-counts {
@@ -1376,9 +1395,9 @@
 
 /* Turn usage capsule: the completed turn's speed and total stay visible; the
    composition and exact counts live in the hover/focus popover. */
-.turn-usage-capsule {
+.btn.turn-usage-capsule {
   display: inline-flex;
-  min-height: 20px;
+  min-height: 22px;
   max-width: 100%;
   align-items: center;
   gap: 6px;
@@ -1389,7 +1408,7 @@
   color: var(--ds-text-secondary);
   cursor: pointer;
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-plus);
   line-height: var(--leading-compact);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1399,8 +1418,8 @@
     box-shadow var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.turn-usage-capsule:hover,
-.turn-usage-capsule[data-open="true"] {
+.btn.turn-usage-capsule:hover:not(:disabled),
+.btn.turn-usage-capsule[data-open="true"] {
   background: var(--ds-tile-hover);
   color: var(--ds-text-primary);
   box-shadow: inset 0 0 0 1px var(--ds-border-subtle);
@@ -1415,9 +1434,9 @@
    popover rows: cache read, input, output, then cache write when present. */
 .turn-usage-bar {
   display: flex;
-  width: 36px;
+  width: 30px;
   height: 4px;
-  flex: 0 0 36px;
+  flex: 0 0 30px;
   gap: 1px;
   overflow: hidden;
   border-radius: var(--radius-full);
@@ -1460,116 +1479,6 @@
   color: var(--ds-text-secondary);
 }
 
-.turn-usage-popover {
-  position: fixed;
-  z-index: 60;
-  display: flex;
-  width: min(268px, calc(100vw - 32px));
-  flex-direction: column;
-  border: 1px solid var(--ds-border-default);
-  border-radius: var(--radius-md-plus);
-  background: var(--ds-bg-elevated-opaque);
-  padding: 12px;
-  color: var(--ds-text-primary);
-  box-shadow: var(--ds-shadow-dialog);
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  text-align: left;
-  white-space: normal;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(4px);
-  visibility: hidden;
-  transition:
-    opacity var(--motion-duration-fast) var(--motion-ease-out),
-    transform var(--motion-duration-fast) var(--motion-ease-out),
-    visibility 0s linear var(--motion-duration-fast);
-}
-
-.turn-usage-popover.is-open {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-  visibility: visible;
-  transition-delay: 0s;
-}
-
-.turn-usage-popover-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.turn-usage-popover-title {
-  color: var(--ds-text-muted);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-compact);
-}
-
-.turn-usage-popover-total {
-  color: var(--ds-text-primary);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-strong);
-  line-height: var(--leading-compact);
-  font-variant-numeric: tabular-nums;
-}
-
-.turn-usage-popover .turn-usage-bar {
-  width: 100%;
-  flex: 0 0 auto;
-  height: 4px;
-  gap: 2px;
-  margin: 11px 0 8px;
-}
-
-.turn-usage-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0;
-}
-
-.turn-usage-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 2px 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-}
-
-.turn-usage-row dt {
-  margin: 0;
-  color: var(--ds-text-muted);
-  font-weight: var(--font-weight-normal);
-}
-
-.turn-usage-row dd {
-  margin: 0;
-  color: var(--ds-text-secondary);
-  font-weight: var(--font-weight-medium);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.turn-usage-popover-footer {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
-  color: var(--ds-text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-compact);
-}
-
-.turn-usage-popover-footer strong {
-  color: var(--ds-text-primary);
-  font-weight: var(--font-weight-medium);
-  font-variant-numeric: tabular-nums;
-}
 
 .turn-usage-cost-value {
   font-variant-numeric: tabular-nums;
@@ -1583,18 +1492,15 @@
   line-height: var(--leading-compact);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .turn-usage-capsule,
-  .turn-usage-popover {
-    transition: none;
-  }
-}
-
 .context-inspector {
   position: relative;
   display: inline-flex;
   align-items: center;
   color: var(--ds-accent);
+}
+
+.context-inspector[data-level="caution"] {
+  color: var(--ds-caution);
 }
 
 .context-inspector[data-level="warning"] {
@@ -1661,10 +1567,12 @@
 
 .context-inspector-ring-value {
   color: currentColor;
+  min-width: 4ch;
   font-size: var(--text-xs);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-compact);
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -1673,7 +1581,8 @@
   z-index: 60;
   display: flex;
   width: min(376px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 32px));
+  max-height: min(680px, calc(100vh - 32px));
+  overscroll-behavior: contain;
   flex-direction: column;
   gap: 0;
   overflow-y: auto;
@@ -1724,10 +1633,12 @@
 .context-inspector-heading-percent {
   flex: 0 0 auto;
   color: currentColor;
+  min-width: 4ch;
   font-size: var(--text-lg);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-none);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 /* Sections inside the popover are set apart by space alone (D297). */
@@ -1761,22 +1672,27 @@
 }
 
 .context-inspector-window-percent {
+  display: inline-block;
+  min-width: 4ch;
   color: var(--ds-text-muted);
+  text-align: right;
   white-space: nowrap;
 }
 
 .context-inspector-kpis {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  gap: 8px;
 }
 
 .context-inspector-kpis > div {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 0;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-tile);
+  padding: 7px 10px;
 }
 
 .context-inspector-kpis span {
@@ -1788,7 +1704,7 @@
 
 .context-inspector-kpis strong {
   color: var(--ds-text-primary);
-  font-size: var(--text-xs);
+  font-size: var(--text-md);
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1845,26 +1761,60 @@
   font-weight: var(--font-weight-medium);
 }
 
-/* One transcript row per compaction: a quiet centred label the eye can skip.
- * The flanking pseudo-elements only centre it — no rule is drawn (D297). */
+/* One quiet, centered line per checkpoint; spacing, not a hairline, marks it (D297). */
 .transcript-compaction-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin: 14px 0;
   color: var(--ds-text-muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-.transcript-compaction-row::before,
-.transcript-compaction-row::after {
-  flex: 1;
-  content: "";
+.transcript-compaction-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .transcript-compaction-detail {
   color: var(--ds-text-secondary);
+}
+
+/* The ghost button is inline copy, not a toolbar-sized control. */
+.btn.transcript-compaction-toggle {
+  padding: 0;
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.transcript-compaction-row[data-expanded] .transcript-compaction-head {
+  justify-content: space-between;
+}
+
+.transcript-compaction-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 4px;
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.transcript-compaction-meta > * + *::before {
+  content: "·" / "";
+  margin-inline-end: 8px;
+}
+
+.transcript-compaction-summary {
+  margin-top: 8px;
+  max-height: min(50vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile);
+  padding: 8px 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1873,17 +1823,6 @@
   .context-inspector-popover {
     transition: none;
   }
-}
-
-.message-revision-pager {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-right: 4px;
-  color: var(--ds-text-muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-compact);
-  font-variant-numeric: tabular-nums;
 }
 
 /* Compact in-flow editor. Outer composer shadow clips: the row uses
@@ -1978,17 +1917,6 @@
   white-space: nowrap;
 }
 
-.message-revision-label {
-  min-width: 34px;
-  text-align: center;
-  color: var(--ds-text-secondary);
-}
-
-.copy-btn.revision-nav {
-  min-width: 24px;
-  padding-inline: 4px;
-}
-
 .message-bubble {
   max-width: min(100%, var(--chat-prose-max-width, 720px));
   border-radius: var(--radius-lg-plus);
@@ -2003,6 +1931,54 @@
   word-break: normal;
   min-width: 0;
   line-height: inherit;
+}
+
+.user-text-disclosure {
+  --user-message-preview-height: 6lh;
+}
+
+.user-text-preview {
+  position: relative;
+}
+
+.user-text-preview-limit {
+  position: absolute;
+  inset-block-start: 0;
+  block-size: var(--user-message-preview-height);
+  inline-size: 0;
+  pointer-events: none;
+}
+
+.user-text-disclosure[data-collapsed="true"] .user-text-preview {
+  max-block-size: var(--user-message-preview-height);
+  overflow: clip;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1lh), transparent);
+}
+
+.user-text-toggle {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  margin: 2px auto 0;
+}
+
+/* #2388: inline chips and links inside a message are isolated runs — the
+   surrounding RTL/LTR punctuation must not migrate across them. */
+.message-user-text .chat-command-chip,
+.message-user-text .chat-text-link,
+.prose-chat a,
+.prose-chat code,
+.prose-chat strong,
+.prose-chat em {
+  unicode-bidi: isolate;
+}
+
+/* #2388: typed composer paragraphs follow the first strong character of the
+   paragraph itself (per-paragraph auto direction), the standard editor
+   behavior for mixed RTL/LTR drafts. */
+.composer-input,
+.message-edit-input {
+  unicode-bidi: plaintext;
 }
 
 .message-row.session-message .message-col {
@@ -2474,6 +2450,7 @@
 /* Nodes are raised tiles on the group's tile; connectors are tinted 2px bars
    rather than hairlines, and the dotted canvas is gone (D297). */
 .subagent-topology {
+  --subagent-node-gap: 10px;
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(138px, 0.58fr) 34px minmax(248px, 1.42fr);
@@ -2541,19 +2518,8 @@
   position: relative;
   display: grid;
   min-width: 0;
-  gap: 10px;
+  gap: var(--subagent-node-gap);
   padding-left: 14px;
-}
-
-.subagent-topology-agents::before {
-  position: absolute;
-  top: 36px;
-  bottom: 36px;
-  left: 0;
-  width: 2px;
-  border-radius: var(--radius-full);
-  background: var(--ds-tile-deep);
-  content: "";
 }
 
 .subagent-topology-node {
@@ -2567,12 +2533,35 @@
 
 .subagent-topology-node::before {
   position: absolute;
-  top: 35px;
+  top: calc(50% - 1px);
   right: 100%;
-  width: 15px;
+  width: 14px;
   height: 2px;
   background: var(--ds-tile-deep);
   content: "";
+}
+
+.subagent-topology-agents > .subagent-topology-node {
+  margin: 0;
+}
+
+/* Each card contributes a stem segment; only the outer ends stop at centers. */
+.subagent-topology-node::after {
+  position: absolute;
+  top: calc(var(--subagent-node-gap) / -2);
+  bottom: calc(var(--subagent-node-gap) / -2);
+  left: -14px;
+  width: 2px;
+  background: var(--ds-tile-deep);
+  content: "";
+}
+
+.subagent-topology-node:first-child::after {
+  top: 50%;
+}
+
+.subagent-topology-node:last-child::after {
+  bottom: 50%;
 }
 
 .subagent-stop-button {
@@ -2672,6 +2661,7 @@
   background: var(--ds-warning);
 }
 
+.subagent-topology-node.outcome-unconfirmed .subagent-topology-status-icon,
 .subagent-topology-node.outcome-timed-out .subagent-topology-status-icon {
   background: var(--ds-warning);
 }
@@ -2764,6 +2754,14 @@
   white-space: nowrap;
 }
 
+.subagent-issue-notice {
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .subagent-topology-node-summary {
   display: -webkit-box;
   min-width: 0;
@@ -2824,17 +2822,15 @@
   .subagent-topology-connector {
     width: 2px;
     height: 18px;
-    margin-left: 28px;
+    margin-left: 14px;
   }
 
   .subagent-topology-agents {
     padding-left: 28px;
   }
 
-  .subagent-topology-agents::before {
+  .subagent-topology-node:first-child::after {
     top: 0;
-    bottom: 36px;
-    left: 14px;
   }
 
   .subagent-topology-node::before {
@@ -3119,6 +3115,13 @@
   border: 1.5px solid var(--ds-border-default);
   border-top-color: var(--ds-text-secondary);
   animation: spin 0.8s linear infinite;
+}
+
+/* Transcript rows rely on the auto margin to right-align the spinner; circular
+   composer controls centre their content, so the margin would push it right. */
+.composer-plugin-transform-btn .tool-spinner,
+.stop-btn .tool-spinner {
+  margin-left: 0;
 }
 
 .tool-row-body {
@@ -3767,7 +3770,8 @@
 }
 
 .turn-process-body[hidden],
-.process-activity-body[hidden] {
+.process-activity-body[hidden],
+.tool-activity-collapse[hidden] {
   display: none;
 }
 
@@ -3809,6 +3813,99 @@
 /* The nested process levels share the base header row: no level-specific
    width, label or caret overrides are needed now that the row claims the
    band itself (see `.tool-activity-header`). */
+
+.thinking .tool-row-name {
+  white-space: nowrap;
+}
+
+/* The collapsed excerpt is a live status, not a summary: it claims the row's
+   free width, so a wide message column reads more of the newest reasoning than a
+   narrow one instead of stopping at a fixed character budget. */
+.thinking-excerpt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* An open reasoning body already shows the text, so the header keeps the slot
+   but stops painting it: visibility rather than display keeps the caret, the
+   measured width and the row height where they were. */
+.thinking-excerpt.is-unpainted {
+  visibility: hidden;
+}
+
+/* The Thinking label's live cue: one gradient sweeps across the whole word
+   instead of animating per glyph, so the row still reads as running while a
+   section of reasoning holds its text. It stops when reasoning stops or the row
+   opens, and stays static under reduced motion. */
+.text-shimmer {
+  display: inline-grid;
+  min-width: 0;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.text-shimmer > span {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+
+.text-shimmer-base {
+  color: inherit;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+}
+
+.text-shimmer-peak {
+  color: transparent;
+  background-image:
+    linear-gradient(
+      90deg,
+      transparent calc(50% - 5.2ch),
+      var(--ds-text-primary) 50%,
+      transparent calc(50% + 5.2ch)
+    ),
+    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
+  background-size: 360% 100%, 100% 100%;
+  background-position: 100% 0, 0 0;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: text-shimmer-sweep 1.2s linear infinite;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+  will-change: background-position;
+}
+
+.text-shimmer[data-active="true"] .text-shimmer-base {
+  opacity: 0;
+}
+
+.text-shimmer[data-active="false"] .text-shimmer-peak {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes text-shimmer-sweep {
+  from { background-position: 100% 0, 0 0; }
+  to { background-position: 0 0, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer-peak {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+
+  .text-shimmer-base {
+    opacity: 1 !important;
+  }
+}
 
 .thinking-compact {
   display: flex;

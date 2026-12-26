@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SESSION_COLLABORATION_OPERATIONS } from "./session-collaboration-control";
+import { markAutomationRequest } from "./runtime/user-message-provenance";
 
 /** A small JSON Schema subset used by MCP's tools/list response. */
 export type McpJsonSchema = {
@@ -38,6 +39,11 @@ export type McpControlInvokeInput = {
   confirm?: boolean;
   /** Internal origin used to keep plugin background work from stealing focus. */
   source?: "mcp" | "plugin";
+  /**
+   * Supplied only by PluginRuntime when the call came from a trusted user
+   * gesture in the plugin's own UI; never copied from plugin/MCP arguments.
+   */
+  userGesture?: boolean;
   /** Supplied only by PluginRuntime, never copied from plugin/MCP arguments. */
   pluginContext?: { pluginId: string; sessionId?: string; turnId?: string; invocationId?: string };
   signal?: AbortSignal;
@@ -141,8 +147,6 @@ const SESSION_MUTATION_IDS = new Set([
   "session/configure",
   "session/moveProject",
   "session/replaceMessages",
-  "session/saveRevision",
-  "session/activateRevision",
   "session/importRun",
 ]);
 
@@ -213,7 +217,6 @@ const CONTROL_OPERATION_SPECS: OperationSpec[] = [
   spec("sessionRename", "session/rename", "Rename a session.", "write", ["id", "title"]),
   spec("sessionConfigure", "session/configure", "Configure a session for its next turn, including permission mode.", "dangerous", ["id", "config"]),
   spec("sessionMoveProject", "session/moveProject", "Move an idle session to another project.", "write", ["input"]),
-  spec("sessionListRevisions", "session/listRevisions", "List transcript revisions.", "read", ["input"]),
   spec("sessionGetScratchPath", "session/getScratchPath", "Return a session scratch path.", "read", ["input"]),
   spec("sessionImportScan", "session/importScan", "Scan supported external session sources.", "read", []),
   spec("modelConfigImportScan", "modelConfig/importScan", "Scan supported model configuration sources.", "read", []),
@@ -303,7 +306,7 @@ const CORE_TOOL_SPECS = [
     objectSchema({
       title: stringSchema(),
       projectPath: stringSchema(),
-      mode: { type: "string", enum: ["agent", "plan", "goal"] },
+      mode: { type: "string", enum: ["agent", "ptc", "plan", "goal"] },
       providerId: stringSchema(),
       modelId: stringSchema(),
       thinkingLevel: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
@@ -349,7 +352,7 @@ const CORE_TOOL_SPECS = [
     "Configure a session for its next turn, including permission mode. Set confirm=true; this can enable Auto tool approval.",
     objectSchema({
       id: stringSchema("Session id."),
-      mode: { type: "string", enum: ["agent", "plan", "goal"] },
+      mode: { type: "string", enum: ["agent", "ptc", "plan", "goal"] },
       providerId: stringSchema(),
       modelId: stringSchema(),
       thinkingLevel: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
@@ -467,7 +470,7 @@ export const MCP_CONTROL_BLOCKED_CHANNEL_KEYS = [
   "menuRendererReady",
   "traySetSessionPreferences",
   "providersCreate",
-  "providersUpdate",
+  "providersUpdate", "providersSetModelContextPercent",
   "providersDelete",
   "providersTest",
   // A key check spends a credential the control surface must not hold.
@@ -771,6 +774,7 @@ export function createMcpControlController(options: {
     result: unknown,
     args: readonly unknown[],
     source?: McpControlInvocationSource,
+    userGesture?: boolean,
   ) => void | Promise<void>;
 }): McpControlController {
   const operations = [...createMcpControlOperations(options.channels),
@@ -801,10 +805,11 @@ export function createMcpControlController(options: {
         });
       }
       const sanitized = args.map((value) => stripSecretMaterial(value)) as unknown[];
+      if (operation.id === "agent/prompt") markAutomationRequest(sanitized[0]);
       const result = operation.channel === "internal:session-collaboration"
         ? await options.invokeSessionCollaboration!({ ...input, args: sanitized })
         : await options.invoke(operation.channel, sanitized);
-      await options.onOperationComplete?.(operation, result, sanitized, input.source);
+      await options.onOperationComplete?.(operation, result, sanitized, input.source, input.userGesture === true);
       return result;
     },
   };

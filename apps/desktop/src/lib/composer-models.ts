@@ -1,7 +1,7 @@
 import {
   bindingSupportsImages,
+  configuredChatModels,
   effectiveContextWindow,
-  isImageGenerationModel,
   type ImageGenerationBindings,
   modelMatchesFilter,
   modelWireIdsEqual,
@@ -17,14 +17,18 @@ export function sameComposerModelId(left: string, right: string): boolean {
   return modelWireIdsEqual(left, right);
 }
 
-function configuredModelIds(provider: ConfiguredProvider): string[] {
-  const ids = (provider.models ?? [])
-    .map((binding) => binding.id.trim())
-    .filter(Boolean);
-  if (ids.length > 0) return [...new Set(ids)];
-
-  const legacyId = provider.defaultModelId?.trim();
-  return legacyId ? [legacyId] : [];
+/**
+ * Catalog/discovery metadata for a configured model id — the same modalities
+ * source session launch reads from its catalog row. Callers of
+ * `isImageOnlyChatModel` must resolve and pass this so every chat-eligibility
+ * answer (picker, defaults, subagents, canSend, launch) sees one truth (#2253).
+ */
+export function composerModelMetadata(
+  discovered: readonly ModelInfo[] | undefined,
+  modelId: string | undefined,
+): ModelInfo | undefined {
+  if (!modelId) return undefined;
+  return (discovered ?? []).find((model) => sameComposerModelId(model.modelId, modelId));
 }
 
 /**
@@ -38,15 +42,7 @@ export function composerModelsForProvider(
   discovered: readonly ModelInfo[] | undefined,
   imageGeneration?: ImageGenerationBindings | null,
 ): ModelInfo[] {
-  return configuredModelIds(provider).filter((modelId) =>
-    !isImageGenerationModel(imageGeneration, provider.id, modelId)
-      && !(discovered ?? []).some((model) =>
-        sameComposerModelId(model.modelId, modelId) && model.discoveryState === "unlisted"),
-  ).map((modelId) => {
-    const metadata = (discovered ?? []).find((model) =>
-      sameComposerModelId(model.modelId, modelId),
-    );
-    const binding = composerModelBinding(provider, modelId);
+  return configuredChatModels(provider, discovered, imageGeneration).map(({ modelId, metadata, binding }) => {
     const contextWindow = effectiveContextWindow(
       metadata?.contextWindow,
       binding?.contextWindow,

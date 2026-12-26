@@ -28,6 +28,18 @@ async function runningGoal(): Promise<RuntimeModeState> {
 }
 
 describe("paused run closeout", () => {
+  it("keeps PTC projection on user and continuation turns without changing Goal stages", async () => {
+    const state = new RuntimeModeState("goal", goal(), { baseMode: "ptc" });
+    for (const origin of ["user", "host"] as const) {
+      await state.beginTurn({ ...TURN, origin }, missing);
+      expect(state.usesPtc()).toBe(true);
+      expect(state.modeTurn?.stageId).toBe("work");
+      state.endTurn();
+    }
+    state.setMode("agent");
+    expect(state.usesPtc()).toBe(false);
+  });
+
   it("adds the closeout notice and ends after the allowed model requests", async () => {
     const state = await runningGoal();
     expect(state.instructions()).not.toContain(MODE_CLOSEOUT_PROMPT);
@@ -117,4 +129,16 @@ describe("mode turn notices", () => {
       expect(() => parseModeTurnNotice(bad)).toThrow();
     }
   });
+});
+
+it("adds blocked reporting to an existing immutable Goal snapshot without changing its objective or gates", async () => {
+  const snapshot = goal();
+  snapshot.prompt = "Legacy Goal instructions: complete only after verification.";
+  const before = JSON.stringify(snapshot);
+  const state = new RuntimeModeState("goal", snapshot);
+  await state.beginTurn(TURN, missing);
+  expect(state.instructions()).toContain("report.status: blocked");
+  expect(state.instructions()).toContain("not successful completion");
+  expect(state.instructions()).toContain(TURN.input);
+  expect(JSON.stringify(snapshot)).toBe(before);
 });

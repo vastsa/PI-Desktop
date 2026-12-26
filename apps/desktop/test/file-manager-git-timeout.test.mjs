@@ -35,8 +35,14 @@ test("Git timeout releases file listing and preview even when child pipes never 
     const list = plugin.onPanelInvoke("fm.list", {}).then(value => { listing = value; });
     const read = plugin.onPanelInvoke("fm.read", { path: "note.txt" }).then(value => { preview = value; });
     await ready;
-    t.mock.timers.tick(plugin.internals.GIT_TIMEOUT_MS);
-    await new Promise(resolve => setImmediate(resolve));
+    // fm.list and fm.read may each start a git child, and the second one can
+    // register its deadline only after real fs I/O. Keep advancing the mocked
+    // clock until both requests settle; no child ever emits close.
+    const giveUpAt = Date.now() + 5_000;
+    while ((listing === undefined || preview === undefined) && Date.now() < giveUpAt) {
+      t.mock.timers.tick(plugin.internals.GIT_TIMEOUT_MS);
+      await new Promise(resolve => setImmediate(resolve));
+    }
     assert.equal(killed, true);
     assert.equal(listing?.ok, true, "listing must not wait for close after the deadline");
     assert.deepEqual(listing.entries.map(item => item.name), ["note.txt"]);

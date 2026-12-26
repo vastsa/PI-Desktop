@@ -25,12 +25,6 @@ pub struct PluginManager {
     pub(crate) bundled_ids: BTreeSet<String>,
     /// Catalog channel pinned by app settings.
     pub(crate) market_channel: MarketChannel,
-    /// Cancel token of the install currently running, when one is.
-    ///
-    /// The renderer's cancel action flips it and the download loop reads it.
-    /// Only one install runs at a time — the RPC that starts one holds the
-    /// state lock — so a single slot is enough.
-    pub(crate) install_cancel: Option<CancelToken>,
     /// Locale a row's display fields are resolved against.
     ///
     /// The desktop shell owns the app language — `settings.language`, or the
@@ -53,7 +47,6 @@ impl PluginManager {
             runtime: Vec::new(),
             bundled_ids: BTreeSet::new(),
             market_channel,
-            install_cancel: None,
             locale: "en".into(),
         };
         let _ = mgr.ensure_dirs();
@@ -141,6 +134,8 @@ impl PluginManager {
                     ui: manifest.ui.clone(),
                     fs: manifest.fs.clone(),
                     settings: derive_settings(&manifest),
+                    context_strategy_ids: manifest.context_strategy_ids(),
+                    provides_session_context: manifest.provides_session_context(),
                     i18n: manifest.i18n.clone(),
                 });
             }
@@ -224,6 +219,33 @@ impl PluginManager {
             .collect()
     }
 
+    /// Refuses an id whose install / data directory and session partition
+    /// would resolve to those of a different registered plugin. Rows written
+    /// by older versions may carry ids the manifest check now refuses (such
+    /// as `e2e.foo!bar`, stored under `e2e.foo_bar`), so the comparison runs
+    /// on the storage name, not the raw id. Existing rows and directories
+    /// keep their names; only the new id is refused.
+    pub(crate) fn ensure_storage_identity_free(&self, id: &str) -> Result<()> {
+        let identity = storage_identity(id);
+        let Some(other) = self
+            .runtime
+            .iter()
+            .find(|p| p.id != id && storage_identity(&p.id) == identity)
+        else {
+            return Ok(());
+        };
+        if other.id.eq_ignore_ascii_case(id) {
+            bail!(
+                "PLUGIN_INVALID: id {id} differs from installed plugin {} only in letter case",
+                other.id
+            );
+        }
+        bail!(
+            "PLUGIN_INVALID: id {id} would share storage with installed plugin {}",
+            other.id
+        );
+    }
+
     pub fn get(&self, id: &str) -> Option<PluginSummary> {
         self.runtime
             .iter()
@@ -272,6 +294,8 @@ impl PluginManager {
                 continue;
             };
             plugin.settings = derive_settings(&manifest);
+            plugin.context_strategy_ids = manifest.context_strategy_ids();
+            plugin.provides_session_context = manifest.provides_session_context();
             plugin.i18n = manifest.i18n.clone();
         }
         Ok(())
@@ -300,6 +324,7 @@ impl PluginManager {
     pub fn load_dev(&mut self, plugin_path: &str) -> Result<PluginSummary> {
         let path = PathBuf::from(plugin_path);
         let manifest = Self::read_manifest(&path)?;
+        self.ensure_storage_identity_free(&manifest.id)?;
         let now = Utc::now().to_rfc3339();
         let summary = PluginSummary {
             id: manifest.id.clone(),
@@ -325,6 +350,8 @@ impl PluginManager {
             ui: manifest.ui.clone(),
             fs: manifest.fs.clone(),
             settings: derive_settings(&manifest),
+            context_strategy_ids: manifest.context_strategy_ids(),
+            provides_session_context: manifest.provides_session_context(),
             i18n: manifest.i18n.clone(),
         };
         self.upsert_summary(summary)
@@ -441,4 +468,12 @@ impl PluginManager {
         }
         Ok(None)
     }
+}
+
+/// Name a plugin id resolves to on disk and in its session partition, folded
+/// the way the platforms fold it: characters outside `[A-Za-z0-9._-]` become
+/// `_` (`sanitize_id`), Windows drops trailing dots, and case-insensitive file
+/// systems ignore letter case. Two ids with the same identity share storage.
+fn storage_identity(id: &str) -> String {
+    sanitize_id(id).trim_end_matches('.').to_ascii_lowercase()
 }

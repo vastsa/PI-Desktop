@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -14,12 +15,16 @@ import { resolveHostBinary } from "./e2e/host.mjs";
 const root = repositoryRoot();
 const { appDir } = desktopPaths(root);
 
-const REQUIRED_CASE_IDS = [
+const PERMISSIONS_ONLY = process.argv.includes("--permissions-only");
+const PERMISSION_CASE_ID = "E2E-106-session-permissions";
+const REQUIRED_CASE_IDS = PERMISSIONS_ONLY ? [PERMISSION_CASE_ID] : [
   "E2E-106-renderer",
+  "E2E-106-plan-revision",
   "E2E-111-renderer",
   "E2E-117-en",
   "E2E-117-zh-CN",
   "E2E-117-responsive",
+  PERMISSION_CASE_ID,
 ];
 const LIVE_CASE_ID = "E2E-106-live-agent";
 const LIVE_ENV_AVAILABLE = [
@@ -27,7 +32,7 @@ const LIVE_ENV_AVAILABLE = [
   "PI_DESKTOP_TEST_BASE_URL",
   "PI_DESKTOP_TEST_MODEL",
 ].every((name) => Boolean(process.env[name]?.trim()));
-const CASE_IDS = LIVE_ENV_AVAILABLE
+const CASE_IDS = LIVE_ENV_AVAILABLE && !PERMISSIONS_ONLY
   ? [...REQUIRED_CASE_IDS, LIVE_CASE_ID]
   : REQUIRED_CASE_IDS;
 
@@ -618,12 +623,9 @@ async function inspectUi(state) {
     };
     const text = (node) => (node?.innerText || node?.textContent || "").replace(/\\s+/g, " ").trim();
     const label = (node) => (node?.getAttribute("aria-label") || text(node)).trim();
-    const modeButtons = [...document.querySelectorAll(".composer-shell button.mode-chip")]
+    const operatingModes = [...document.querySelectorAll(".composer-shell button.composer-mode-chip")]
       .filter(visible)
       .map((node) => ({ label: text(node), disabled: Boolean(node.disabled) }));
-    const operatingModes = modeButtons.filter((item) =>
-      ["Agent", "Plan", "智能体", "规划"].includes(item.label),
-    );
     const bar = document.querySelector('[data-testid="plan-approval-bar"]');
     const approvalMain = bar?.querySelector(".plan-approval-approve-main");
     const approvalMenu = document.querySelector(".plan-approval-menu.is-open");
@@ -632,7 +634,7 @@ async function inspectUi(state) {
     const model = document.querySelector(".composer-model-thinking button");
     const mode = operatingModes[0];
     const permission = document.querySelector(".composer-permission button");
-    const send = document.querySelector(".composer-shell .send-btn");
+    const send = document.querySelector('.composer-shell .send-btn, [data-testid="send-plan-revision"]');
     const barText = text(bar);
     const bodyText = document.body?.innerText || "";
     const menuSelectedAsk = Boolean(
@@ -651,11 +653,13 @@ async function inspectUi(state) {
       modeLabels: operatingModes.map((item) => item.label),
       modeControlCount: operatingModes.length,
       modeDisabled: mode ? mode.disabled : null,
+      writingPlan: visible(document.querySelector('[data-testid="plan-exit-writing"]')),
       topbarModeControlCount: document.querySelectorAll(".conversation-topbar button.mode-chip").length,
       permissionVisible: visible(permission),
       permissionDisabled: permission ? Boolean(permission.disabled) : null,
       modelDisabled: model ? Boolean(model.disabled) : null,
       sendDisabled: send ? Boolean(send.disabled) : null,
+      sendLabel: label(send),
       promptReadOnly: prompt
         ? prompt.getAttribute("aria-readonly") === "true" ||
           prompt.getAttribute("contenteditable") === "false"
@@ -677,6 +681,7 @@ async function inspectUi(state) {
             approveLabel: approvalMain && visible(approvalMain) ? label(approvalMain) : null,
             approvalMenuVisible: approvalMenu ? visible(approvalMenu) : false,
             askMenuSelected: menuSelectedAsk,
+            canExitPlan: visible(bar.querySelector('[data-testid="plan-exit-keep-file"]')),
             actionButtonCount: bar.querySelectorAll(".plan-approval-actions button").length,
           }
         : null,
@@ -776,7 +781,7 @@ async function selectSession(state, sessionId) {
   );
 }
 
-async function submitComposerPrompt(state, prompt) {
+async function fillComposerPrompt(state, prompt) {
   const result = await state.cdp.evaluate(`(() => {
     const input = document.querySelector(".composer-input");
     if (!(input instanceof HTMLElement)) return { submitted: false, reason: "composer editor missing" };
@@ -798,6 +803,10 @@ async function submitComposerPrompt(state, prompt) {
     state,
     LIVE_TIMEOUT_MS,
   );
+}
+
+async function submitComposerPrompt(state, prompt) {
+  await fillComposerPrompt(state, prompt);
   await clickSelector(state, ".composer-shell .send-btn", "live Composer Send");
 }
 
@@ -1072,7 +1081,7 @@ async function submitPlan(state, sessionId, revision) {
   assert(proposal.sessionId === sessionId, `proposal session mismatch: ${jsonText(proposal)}`);
   assert(proposal.turnId === result.turnId, `proposal turn mismatch: ${jsonText(proposal)}`);
   assert(
-    proposal.toolCallId === `plan-ui-probe-${revision}`,
+    proposal.toolCallId === `plan-ui-probe-${sessionId}-${revision}`,
     `proposal tool identity mismatch: ${jsonText(proposal)}`,
   );
   assert(proposal.markdown === checkpoint.markdown, "proposal Markdown is not byte-identical");
@@ -1102,16 +1111,14 @@ function assertNoLegacyUi(snapshot, scope = "shell") {
   assert(snapshot.inlineApprovalNoise.length === 0, `${scope} exposes forbidden inline approval content: ${jsonText(snapshot.inlineApprovalNoise)}`);
 }
 
-function assertShellStructure(snapshot, expectedMode, locale) {
-  const expectedLabel = locale === "zh-CN" ? "规划" : "Plan";
+function assertWritingPlanShell(snapshot, locale) {
+  const expectedLabel = locale === "zh-CN" ? "智能体" : "Agent";
   assert(snapshot.modeControlCount === 1, `expected one active-session mode control, got ${snapshot.modeControlCount}`);
   assert(snapshot.modeLabels[0] === expectedLabel, `expected Composer ${expectedLabel}, got ${jsonText(snapshot.modeLabels)}`);
   assert(snapshot.topbarModeControlCount === 0, "conversation topbar contains a duplicate operating-mode control");
   assert(snapshot.permissionVisible, "Composer permission control is missing");
   assert(snapshot.activeSessionId, "no active rendered session row");
-  if (expectedMode === "plan") {
-    assert(snapshot.modeLabels.includes(expectedLabel), `Plan shell label missing for ${locale}`);
-  }
+  assert(snapshot.writingPlan, `editable Plan task missing for ${locale}`);
 }
 
 function assertPendingUi(snapshot, locale, revision) {
@@ -1127,12 +1134,14 @@ function assertPendingUi(snapshot, locale, revision) {
     snapshot.bar.approveLabel?.includes(locale === "zh-CN" ? "每次询问" : "Ask"),
     `Ask is not the default approval action: ${snapshot.bar.approveLabel}`,
   );
-  assert(snapshot.bar.actionButtonCount === 3, `unexpected pending approval actions: ${snapshot.bar.actionButtonCount}`);
-  assert(snapshot.promptReadOnly === true && snapshot.promptAriaReadOnly === "true", "pending Plan prompt is not read-only");
+  assert(snapshot.bar.canExitPlan && !snapshot.writingPlan, "pending task must offer exit only on the approval bar");
+  assert(snapshot.bar.actionButtonCount === 4, `unexpected pending approval actions: ${snapshot.bar.actionButtonCount}`);
+  assert(snapshot.promptReadOnly === false && snapshot.promptAriaReadOnly !== "true", "pending Plan revision input is read-only");
+  assert(snapshot.sendLabel === (locale === "zh-CN" ? "发送修改意见" : "Send revision request"), "pending Plan revision action missing");
   assert(snapshot.modelDisabled === true, "pending Plan model control is not gated");
   assert(snapshot.modeDisabled === true, "pending Plan mode control is not gated");
   assert(snapshot.permissionDisabled === true, "pending Plan permission control is not gated");
-  assert(snapshot.sendDisabled === true, "pending Plan send control is not gated");
+  assert(snapshot.sendDisabled === true, "empty Plan revision is sendable");
   assertNoLegacyUi(snapshot, `pending ${locale}`);
 }
 
@@ -1147,6 +1156,7 @@ function assertRejectedEditable(snapshot, locale) {
 
 function assertApprovedTerminal(snapshot, locale) {
   assert(snapshot.bar === null, `approved Plan approval surface remains visible: ${jsonText(snapshot.bar)}`);
+  assert(!snapshot.writingPlan, "approved session still offers to exit Plan writing");
   assert(snapshot.promptReadOnly === false && snapshot.promptAriaReadOnly !== "true", "approved session input is still read-only");
   assert(snapshot.modeLabels[0] === (locale === "zh-CN" ? "智能体" : "Agent"), `approved session did not switch to Agent: ${jsonText(snapshot.modeLabels)}`);
   assert(snapshot.modeDisabled === false, "approved session mode control remains gated");
@@ -1269,6 +1279,61 @@ async function settleExpectedExecutionError(state) {
   if (!snapshot.executionErrorText) return;
   if (classifyExpectedDiagnostic(snapshot.executionErrorText, "visible renderer execution status")) return;
   throw new Error(`unexpected visible execution error: ${snapshot.executionErrorText}`);
+}
+
+async function runPermissionAcceptance(state) {
+  const cases = [
+    { permission: "auto", global: "ask", remembered: "ask", expected: "auto" },
+    { permission: "ask", global: "auto", remembered: "auto", expected: "ask" },
+    { permission: "accept-edits", global: "ask", remembered: "auto", expected: "accept-edits" },
+    { permission: "inherit", global: "auto", remembered: "ask", expected: "auto" },
+    { permission: "inherit", global: "accept-edits", remembered: "auto", expected: "accept-edits" },
+    { permission: "inherit", global: "ask", remembered: "auto", expected: "ask" },
+    { permission: "auto", global: "ask", remembered: "auto", expected: "auto", choice: "ask" },
+    { permission: "auto", global: "ask", remembered: "ask", expected: "auto", reject: true },
+  ];
+  for (const [index, scenario] of cases.entries()) {
+    const { defaultCommandShell: _shell, ...settings } = await getSettings(state);
+    await getPreloadResult(state, "settingsSet", [{ ...settings, defaultPermissionMode: scenario.global }]);
+    const { session } = await getPreloadResult(state, "sessionCreate", [{
+      title: `Permission acceptance ${index}`, mode: "agent", projectPath: state.workspace,
+    }]);
+    await getPreloadResult(state, "sessionConfigure", [session.id, {
+      mode: "agent", permissionMode: scenario.permission,
+    }]);
+    await getPreloadResult(state, "sessionConfigure", [session.id, { mode: "plan" }]);
+    await state.cdp.evaluate(`localStorage.setItem("pi.desktop.planApprovalMode", ${JSON.stringify(scenario.remembered)})`);
+    await reloadRenderer(state);
+    await selectSession(state, session.id);
+    const submitted = await submitPlan(state, session.id, "first");
+    await waitFor(async () => (await inspectUi(state)).bar?.status === "pending", "permission approval card", state);
+    const expectedLabel = {
+      ask: ["Ask", "每次询问"], "accept-edits": ["Accept edits", "自动接受编辑"], auto: ["Auto", "全自动"],
+    }[scenario.expected];
+    const snapshot = await inspectUi(state);
+    assert(expectedLabel.some(label => snapshot.bar.approveLabel?.includes(label)),
+      `case ${index}: approval default does not follow ${scenario.expected}: ${jsonText(snapshot.bar)}`);
+    const action = scenario.reject ? "reject" : "approve";
+    if (scenario.choice) {
+      await clickSelector(state, ".plan-approval-approve-menu", "explicit approval menu");
+      await clickSelector(state, `[data-approval-mode="${scenario.choice}"]`, "explicit Ask approval");
+    } else {
+      await clickSelector(state, scenario.reject ? ".plan-approval-reject" : ".plan-approval-approve-main", action);
+    }
+    const expectedPermission = scenario.reject ? scenario.permission : scenario.choice ?? scenario.expected;
+    await waitFor(async () => {
+      const current = await getSession(state, session.id);
+      return current?.mode === (scenario.reject ? "plan" : "agent") && current.permissionMode === expectedPermission;
+    }, `case ${index}: durable ${action} permission ${expectedPermission}`, state);
+    await settlePlanProbe(state, session.id, submitted.turnId, scenario.reject ? "aborted" : "completed");
+    await reloadRenderer(state);
+    await selectSession(state, session.id);
+    const restored = await getSession(state, session.id);
+    assert(restored.permissionMode === expectedPermission, `case ${index}: reload lost the permission`);
+    assert((await inspectUi(state)).bar === null, `case ${index}: reload restored a terminal approval`);
+    console.log(`PASS permission case ${index}: ${scenario.permission}/${scenario.global} -> ${expectedPermission} (${action})`);
+  }
+  record(PERMISSION_CASE_ID, true, "eight native approval/reload cases: explicit/inherited permissions, stale device history, override and rejection");
 }
 
 async function runLiveAcceptance(state) {
@@ -1433,6 +1498,110 @@ async function runLiveAcceptance(state) {
   return `provider=${setup.providerId} model=${setup.modelId} runtime=${pendingRuntime.runtimeId} marker=${LIVE_MARKER} artifact=${artifact.artifactPath}`;
 }
 
+async function assertRevisionToolbarFits(state) {
+  const samples = await state.cdp.evaluate(`(() => {
+    const button = document.querySelector('[data-testid="send-plan-revision"]');
+    const stack = button.closest(".composer-stack");
+    const toolbar = button.closest(".composer-toolbar");
+    const saved = stack.style.cssText;
+    try {
+      stack.style.transition = "none";
+      stack.style.flex = "none";
+      return [450, 451, 480, 481, 560, 561, 640, 641, 768].map(width => {
+        stack.style.width = width + "px";
+        const row = toolbar.getBoundingClientRect();
+        const controls = [...toolbar.querySelectorAll("button")]
+          .map(node => ({ ...node.getBoundingClientRect().toJSON(), name: node.className })).filter(box => box.width && box.height)
+          .sort((a, b) => a.left - b.left);
+        const range = document.createRange();
+        range.selectNodeContents(button.querySelector("span"));
+        const icon = button.querySelector("svg").getBoundingClientRect();
+        return {
+          width, actual: stack.getBoundingClientRect().width, label: button.getAttribute("aria-label"),
+          height: button.getBoundingClientRect().height, lines: range.getClientRects().length,
+          iconWidth: icon.width, iconHeight: icon.height,
+          crowded: controls.filter((box, i) => box.left < row.left - 1 || box.right > row.right + 1 ||
+            (i && box.left < controls[i - 1].right - 1)).map(box => box.name),
+        };
+      });
+    } finally {
+      stack.style.cssText = saved;
+    }
+  })()`);
+  for (const sample of samples) {
+    const labelFits = sample.width <= 640
+      ? sample.iconWidth >= 14 && sample.iconWidth === sample.iconHeight && sample.lines === 0
+      : sample.iconWidth === 0 && sample.lines === 1;
+    assert(sample.label === "Enviar pedido de alteração" && sample.actual === sample.width &&
+      sample.height === 28 && labelFits && !sample.crowded.length,
+      `revision toolbar at ${sample.width}px: ${jsonText(samples)}`);
+  }
+}
+
+async function runRevisionAcceptance(state) {
+  const revision = "Remove deployment and keep only the installation steps.";
+  const revisedPlan = { title: "Installation", markdown: "# Installation\n\n- Install the app.", question: "Approve?" };
+  const firstPlan = { title: "Installation and deployment", markdown: "# Setup\n\n- Install and deploy.", question: "Approve?" };
+  const model = "plan-revision-fixture";
+  const server = createHttpServer(async (req, res) => {
+    if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    const lastUser = body.messages.findLast(message => message.role === "user");
+    const plan = JSON.stringify(lastUser?.content).includes(revision) ? revisedPlan : firstPlan;
+    const id = plan === revisedPlan ? "revised" : "initial";
+    const tool = { index: 0, id, type: "function", function: { name: "SubmitPlan", arguments: JSON.stringify(plan) } };
+    const frame = { id, model, created: 1, object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: { role: "assistant", tool_calls: [tool] }, finish_reason: "tool_calls" }] };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  try {
+    const { provider } = await getPreloadResult(state, "providersCreate", [{
+      name: "Plan revision fixture", vendorKey: "custom", type: "openai_compatible", protocol: "openai_compatible",
+      authKind: "none", apiStyle: "chat_completions", baseUrl: `http://127.0.0.1:${server.address().port}/v1`, defaultModelId: model,
+    }]);
+    const { session } = await getPreloadResult(state, "sessionCreate", [{
+      title: "Revise a plan", mode: "agent", projectPath: state.workspace, providerId: provider.id, modelId: model,
+    }]);
+    await getPreloadResult(state, "taskEnterPlan", [{ sessionId: session.id }]);
+    await setLanguage(state, "pt-BR");
+    await reloadRenderer(state);
+    await selectSession(state, session.id);
+    await submitComposerPrompt(state, "Plan installation and deployment.");
+    const first = await waitFor(() => getPendingPlan(state, session.id), "first plan", state);
+    await verifyArtifact(state, first, firstPlan);
+    await fillComposerPrompt(state, revision);
+    await assertRevisionToolbarFits(state);
+    assert((await getPendingPlan(state, session.id))?.id === first.id, "typing resolved the pending approval");
+    await clickSelector(state, '[data-testid="send-plan-revision"]', "send plan revision");
+    const revised = await waitFor(async () => {
+      const plan = await getPendingPlan(state, session.id);
+      return plan?.title === revisedPlan.title && plan.id !== first.id ? plan : null;
+    }, "revised plan", state);
+    const detail = await getSession(state, session.id);
+    assert(detail.baseMode === "agent" && detail.permissionMode === session.permissionMode, "revision changed the base mode or permission");
+    assert(detail.task?.kind === "plan" && detail.task.phase === "awaiting_approval", "revision lost the pending Plan task");
+    const original = detail.planHistory?.find(({ proposal }) => proposal.id === first.id);
+    assert(original?.proposal.status === "rejected" && !original.proposal.executionId && original.superseded,
+      "first plan was not superseded without execution");
+    assert(original.proposal.markdown === firstPlan.markdown && original.proposal.artifact.sha256 === first.artifact.sha256,
+      "revision changed the historical snapshot");
+    assert(detail.messages.filter(message => message.role === "user" && message.content === revision).length === 1, "expected one revision message");
+    await verifyArtifact(state, revised, revisedPlan);
+    assert(first.artifact.relativePath === revised.artifact.relativePath && first.artifact.sha256 !== revised.artifact.sha256,
+      "revision did not update the Plan file in place");
+    await clickSelector(state, ".plan-approval-reject", "dismiss second plan");
+    await setLanguage(state, "zh-CN");
+    record("E2E-106-plan-revision", true, "revision preserved history and updated one Plan file awaiting explicit approval");
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
 async function runAcceptance(state) {
   startElectron(state);
   await connectMain(state);
@@ -1445,8 +1614,15 @@ async function runAcceptance(state) {
 
   await connectRenderer(state);
   await waitForRendererReady(state);
+  await getPreloadResult(state, "taskEnterPlan", [{ sessionId: state.sessionId }]);
+  await reloadRenderer(state);
   await setViewport(state, 1280, 800);
   await selectSession(state, state.sessionId);
+
+  if (PERMISSIONS_ONLY) {
+    await runPermissionAcceptance(state);
+    return;
+  }
 
   const settings = await getSettings(state);
   assert(settings.defaultMode === "agent", `new-session default is not Agent: ${jsonText(settings)}`);
@@ -1471,10 +1647,10 @@ async function runAcceptance(state) {
   );
   state.otherSessionId = defaultAgent.id;
   const seededSession = await getSession(state, state.sessionId);
-  assert(seededSession?.mode === "plan", `seeded session is not Plan: ${jsonText(seededSession)}`);
+  assert(seededSession?.task?.kind === "plan" && seededSession.task.phase === "writing", `seeded session is not writing a Plan: ${jsonText(seededSession)}`);
 
   let snapshot = await inspectUi(state);
-  assertShellStructure(snapshot, "plan", snapshot.lang === "zh-CN" ? "zh-CN" : "en");
+  assertWritingPlanShell(snapshot, snapshot.lang === "zh-CN" ? "zh-CN" : "en");
   assertNoLegacyUi(snapshot, "initial shell");
 
   await setLanguage(state, "en");
@@ -1483,7 +1659,7 @@ async function runAcceptance(state) {
   await selectSession(state, state.sessionId);
   snapshot = await inspectUi(state);
   assert(snapshot.lang === "en", `English settings API did not reconcile to English: ${jsonText(snapshot)}`);
-  assertShellStructure(snapshot, "plan", "en");
+  assertWritingPlanShell(snapshot, "en");
   assert(snapshot.promptReadOnly === false, "idle Plan composer is not editable in English");
   assertNoLegacyUi(snapshot, "English idle shell");
 
@@ -1539,12 +1715,13 @@ async function runAcceptance(state) {
   await selectSession(state, state.sessionId);
   snapshot = await inspectUi(state);
   assert(snapshot.lang === "zh-CN", `zh-CN settings API did not reconcile: ${jsonText(snapshot)}`);
-  assertShellStructure(snapshot, "plan", "zh-CN");
-  assert(snapshot.modeLabels[0] === "规划", `zh-CN Plan shell label missing: ${jsonText(snapshot.modeLabels)}`);
-  assertReloadedTerminalAbsent(snapshot, "zh-CN", "rejected", "规划");
+  assertWritingPlanShell(snapshot, "zh-CN");
+  assertReloadedTerminalAbsent(snapshot, "zh-CN", "rejected", "智能体");
 
   const second = await submitPlan(state, state.sessionId, "second");
-  assert(second.artifactPath !== first.artifactPath, "resubmission reused the first Plan artifact path");
+  assert(second.proposalId !== first.proposalId, "resubmission reused the rejected approval");
+  assert(second.artifactPath === first.artifactPath && second.artifactSha256 !== first.artifactSha256,
+    "resubmission did not replace the Plan file contents in place");
   await reloadRenderer(state);
   await assertPlanProbeIdentityAt(state, "identity after second pending renderer reload");
   await selectSession(state, state.sessionId);
@@ -1597,13 +1774,17 @@ async function runAcceptance(state) {
   record(
     "E2E-106-renderer",
     true,
-    `rejected first checkpoint, editable planning, distinct second artifact, and Ask approval completed (${first.artifactPath} -> ${second.artifactPath})`,
+    `rejected first checkpoint, editable planning, in-place revision, and Ask approval completed (${first.artifactPath})`,
   );
   record(
     "E2E-117-zh-CN",
     true,
     "zh-CN labels, Ask default, terminal Agent state, pending-only reload hydration, and no stale actions verified",
   );
+
+  await runPermissionAcceptance(state);
+
+  await runRevisionAcceptance(state);
 
   if (!LIVE_ENV_AVAILABLE) {
     console.log(

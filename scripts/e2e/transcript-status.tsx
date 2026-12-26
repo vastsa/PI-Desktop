@@ -118,6 +118,7 @@ export async function transcriptStatusProbe() {
             enterToSend: true,
             onboardingDismissed: true,
             showThinking: mode,
+            transcriptDisplayMode: mode ? "command-first" : "fully-folded",
           },
           agentStatuses: {},
           pendingPlans: {},
@@ -140,15 +141,15 @@ export async function transcriptStatusProbe() {
       check(Math.abs(initialGap - 52) <= pixelTolerance,
         `${mode}: initial wait retains the user action row (${initialGap}px)`);
 
-      await render({ messages: [{ ...user, revisionCount: 3, activeRevision: 2 }] });
+      await render({ messages: [user] });
       for (const width of [window.innerWidth, 320]) {
         host.style.width = `${width}px`;
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const buttons = [...host.querySelectorAll<HTMLButtonElement>(".message-row.user .message-actions button")];
         const copy = buttons.find((button) => button.getAttribute("aria-label") === i18n.t("chat.copy"));
-        check(buttons.length === 5 && copy && !copy.disabled &&
+        check(buttons.length === 3 && copy && !copy.disabled &&
           buttons.filter((button) => button !== copy).every((button) => button.disabled),
-          `${mode}/${width}: copy available; edit, delete and revisions disabled during wait`);
+          `${mode}/${width}: copy available; edit and delete disabled during wait`);
         copy?.focus();
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const status = host.querySelector(".transcript-runtime-status")?.getBoundingClientRect();
@@ -163,6 +164,7 @@ export async function transcriptStatusProbe() {
       }
       host.style.width = "";
       for (const [target, label] of [
+        [host.querySelector(".thread-scroll"), "chat.conversationMenu"],
         [host.querySelector(".transcript-runtime-status"), "chat.conversationMenu"],
         [host.querySelector(".message-row.user .message-bubble"), "chat.messageMenu"],
       ] as const) {
@@ -173,6 +175,35 @@ export async function transcriptStatusProbe() {
       }
       activity({ phase: "waiting-model", since: Date.now() });
       oneStatus("run-activity-indicator", `${mode}: first wait receives phase changes`);
+      activity({ phase: "steering-pending", since: Date.now(), toolName: "Bash" });
+      check(indicator("run-activity-indicator")?.textContent?.includes(i18n.t("chat.steeringWaitingTool", { tool: "Bash" })),
+        `${mode}: steering names the pending operation without announcing cancellation`);
+      activity({ phase: "steering-pending", since: Date.now() });
+      check(indicator("run-activity-indicator")?.textContent?.includes(i18n.t("chat.steeringWaitingReply")),
+        `${mode}: accepted is not model consumption`);
+      const first = { ...user, id: "first", steering: true, content: "First correction" };
+      const latest = { ...first, id: "latest", content: "Second correction" };
+      const pending = { phase: "steering-pending", since: Date.now(), messageId: first.id } as const;
+      const oneHintAfter = (id: string) => {
+        const hint = indicator("run-activity-indicator");
+        const label = i18n.t("chat.steeringWaitingReply");
+        check(hint?.previousElementSibling?.getAttribute("data-message-id") === id &&
+          hint.textContent === label && host.textContent?.split(label).length === 2,
+          `${mode}: one untimed waiting hint follows accepted row ${id}`);
+      };
+      activity(pending);
+      await render({ messages: [user, first, latest] });
+      oneHintAfter(first.id);
+      activity({ ...pending, messageId: latest.id, since: pending.since + 1 });
+      oneHintAfter(latest.id);
+      await render({ messages: [user, first, latest, answer, tool] });
+      oneHintAfter(latest.id);
+      await render({ askPending: true });
+      check(!indicator("run-activity-indicator"), `${mode}: question takes precedence over steering`);
+      await render({ askPending: false });
+      activity({ phase: "waiting-model", since: Date.now() });
+      check(!host.textContent?.includes(i18n.t("chat.steeringWaitingReply")), `${mode}: consumption clears steering`);
+      await render({ messages: [user] });
       await render({ isRunning: false });
       check(!host.querySelector(".transcript-runtime-status") &&
         host.querySelectorAll(".message-row.user button:disabled").length === 0,

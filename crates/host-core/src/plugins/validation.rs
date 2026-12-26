@@ -1,10 +1,17 @@
 use super::*;
 mod composer_transforms;
+mod context_cards;
+mod context_strategies;
 mod contribution_ids;
+mod experts;
+mod global_shortcuts;
 mod launcher_triggers;
+mod model_context;
 mod provider_catalog;
+mod ui_slots;
 
-use contribution_ids::is_contrib_id;
+pub(super) use super::safe_join;
+pub(super) use contribution_ids::is_contrib_id;
 
 pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> Result<()> {
     let Some(contributes) = manifest.contributes.as_ref() else {
@@ -122,62 +129,18 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
-    if let Some(shortcuts) = map.get("globalShortcuts") {
-        let entries = array_of(shortcuts, "contributes.globalShortcuts")?;
-        if entries.len() > 8 {
-            bail!("PLUGIN_INVALID: contributes.globalShortcuts allows at most 8 entries");
-        }
-        // The gate is the permission, not the contribution: a declared shortcut
-        // without `keyboard.globalShortcut` would otherwise register silently.
-        if !entries.is_empty() {
-            require_permission(manifest, "keyboard.globalShortcut", "global shortcuts")?;
-        }
-        let command_ids: Vec<&str> = map
-            .get("commands")
-            .and_then(Value::as_array)
-            .map(|commands| {
-                commands
-                    .iter()
-                    .filter_map(|command| command.get("id").and_then(Value::as_str))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut seen: Vec<&str> = Vec::new();
-        for entry in entries {
-            let obj = entry.as_object().ok_or_else(|| {
-                anyhow!("PLUGIN_INVALID: contributes.globalShortcuts entry must be an object")
-            })?;
-            let id = obj
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| is_shortcut_id(id))
-                .ok_or_else(|| {
-                    anyhow!("PLUGIN_INVALID: global shortcut id is missing or invalid")
-                })?;
-            if seen.contains(&id) {
-                bail!("PLUGIN_INVALID: duplicate global shortcut id {id}");
-            }
-            seen.push(id);
-            let command = obj
-                .get("command")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|command| !command.is_empty())
-                .ok_or_else(|| {
-                    anyhow!("PLUGIN_INVALID: global shortcut {id} requires a command")
-                })?;
-            if !command_ids.contains(&command) {
-                bail!("PLUGIN_INVALID: global shortcut {id} references an undeclared command");
-            }
-            if let Some(default) = obj.get("default") {
-                if !is_shortcut_shape(default) {
-                    bail!("PLUGIN_INVALID: global shortcut {id} has an invalid default");
-                }
-            }
-        }
+    if map
+        .get("sessionCollaborationSidebar")
+        .is_some_and(|v| v.as_bool() != Some(true))
+    {
+        bail!("PLUGIN_INVALID: contributes.sessionCollaborationSidebar must be true when present");
     }
+    global_shortcuts::validate(map, manifest)?;
     launcher_triggers::validate(map, manifest)?;
     composer_transforms::validate(map, manifest)?;
+    ui_slots::validate(map, manifest)?;
+    context_cards::validate(map, manifest)?;
+    model_context::validate(map, manifest)?;
     if let Some(skills) = map.get("skills") {
         let entries = array_of(skills, "contributes.skills")?;
         for entry in entries {
@@ -195,6 +158,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
+    context_strategies::validate(map)?;
     if let Some(extensions) = map.get("agentExtensions") {
         let entries = array_of(extensions, "contributes.agentExtensions")?;
         if entries.len() > 8 {
@@ -322,6 +286,18 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
                         bail!(
                             "PLUGIN_INVALID: provider {id} model {model_id} defaultThinkingLevel must be a string"
                         );
+                    }
+                }
+                if let Some(support) = model.get("supportsReasoningEffort") {
+                    if !support.is_boolean() {
+                        bail!(
+                            "PLUGIN_INVALID: provider {id} model {model_id} supportsReasoningEffort must be a boolean"
+                        );
+                    }
+                }
+                if let Some(allow_empty_signature) = model.get("allowEmptyThinkingSignature") {
+                    if !allow_empty_signature.is_boolean() {
+                        bail!("PLUGIN_INVALID: provider {id} model {model_id} allowEmptyThinkingSignature must be a boolean");
                     }
                 }
                 if seen_models.contains(&model_id) {
@@ -497,6 +473,31 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             if !has_title {
                 bail!("PLUGIN_INVALID: view {id} requires a title");
             }
+            let accepts_selection = obj.get("acceptsTranscriptSelection");
+            if accepts_selection.is_some_and(|value| !value.is_boolean()) {
+                bail!("PLUGIN_INVALID: view {id} acceptsTranscriptSelection must be a boolean");
+            }
+            let placement = obj.get("placement");
+            if placement
+                .is_some_and(|value| !matches!(value.as_str(), Some("workPanel") | Some("sidebar")))
+            {
+                bail!("PLUGIN_INVALID: view {id} placement must be workPanel or sidebar");
+            }
+            if placement.and_then(Value::as_str) == Some("sidebar")
+                && accepts_selection.and_then(Value::as_bool) == Some(true)
+            {
+                bail!(
+                    "PLUGIN_INVALID: view {id} cannot accept transcript selection in the sidebar"
+                );
+            }
+            if obj.get("scope").is_some_and(|value| {
+                !matches!(
+                    value.as_str(),
+                    Some("global") | Some("project") | Some("session")
+                )
+            }) {
+                bail!("PLUGIN_INVALID: view {id} scope must be global, project or session");
+            }
             let entry_path = obj
                 .get("entry")
                 .and_then(Value::as_str)
@@ -634,7 +635,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             }
         }
     }
-
+    experts::validate(root, manifest, map)?;
     Ok(())
 }
 
@@ -876,7 +877,7 @@ fn is_bus_topic(value: &str, allow_wildcards: bool) -> bool {
     })
 }
 
-fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
+pub(super) fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
     let lower = url.trim().to_ascii_lowercase();
     let rest = if let Some(rest) = lower.strip_prefix("https://") {
         rest

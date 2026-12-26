@@ -160,6 +160,50 @@ check("other plugins keep no owned provider rows", (providerList.providers ?? []
 const ui = await connectUiRenderer(Number(process.env.E2E_CDP_PORT));
 await ui.click('button[data-nav="settings"]');
 await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "Settings page");
+async function selectStrategy(label, key) {
+  if (!await ui.run(() => Boolean(document.querySelector(".settings-shell-full")))) {
+    await ui.click('button[data-nav="settings"]');
+    await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "reopen Settings");
+  }
+  await ui.run(() => [...document.querySelectorAll(".settings-nav-item")]
+    .find((entry) => entry.textContent?.includes("Conversation"))?.click());
+  await ui.click('[aria-label="Compression strategy"][aria-haspopup="listbox"]');
+  await ui.click(`.settings-menu-select-menu [role="option"]:has([title^="${label}"])`);
+  await ui.until(async (value) => {
+    const result = await window.piDesktop.invoke(window.piDesktop.channels.invoke.settingsGet);
+    return result.ok && result.data?.contextStrategy === value;
+  }, key, "persist " + label);
+}
+check("inactive strategy has no lifecycle effects", !readFileSync(join(root, "hooks.log"), "utf8").includes("strategy active"));
+await selectStrategy("Fixture notes", "plugin:e2e.fx/notes");
+const fresh = await tool("pi_session_create", { title: "new strategy session", projectPath: project, mode: "agent" });
+const freshId = fresh?.session?.id ?? fresh?.id;
+for (const content of ["fresh session first prompt", "fresh session second prompt"]) {
+  const prompt = await tool("pi_agent_prompt", { sessionId: freshId, content });
+  await waitForTurn(freshId, prompt.turnId);
+  await waitForReply(freshId, content);
+}
+const freshWire = JSON.stringify(readRequests().at(-1).payload.messages);
+check("global strategy handles the first prompt in a new session and persists its state",
+  freshWire.includes("FIXTURE-NOTES-2") && freshWire.includes("fresh session second prompt") &&
+  !freshWire.includes("fresh session first prompt"));
+for (const count of [1, 2]) {
+  const content = "context projection " + count;
+  const prompt = await tool("pi_agent_prompt", { sessionId, content });
+  await waitForTurn(sessionId, prompt.turnId);
+  await waitForReply(sessionId, content);
+  const wire = JSON.stringify(readRequests().at(-1).payload.messages);
+  check("selected strategy builds context with durable state " + count,
+    wire.includes("FIXTURE-NOTES-" + count) && wire.includes(content) && !wire.includes("please add 20 and 22"));
+}
+await selectStrategy("Codex-style compression", "codex");
+const restoredPrompt = await tool("pi_agent_prompt", { sessionId, content: "check native context" });
+await waitForTurn(sessionId, restoredPrompt.turnId);
+await waitForReply(sessionId, "check native context");
+const nativeWire = JSON.stringify(readRequests().at(-1).payload.messages);
+check("global switch retires plugin and restores unmodified history", nativeWire.includes("please add 20 and 22") &&
+  !nativeWire.includes("FIXTURE-NOTES-") && readFileSync(join(root, "hooks.log"), "utf8").includes("strategy retired"));
+await selectStrategy("pi-desktop compression", "pi-desktop");
 const openedModels = await ui.run((label) => {
   const button = [...document.querySelectorAll(".settings-nav-item")].find((entry) => entry.textContent?.includes(label));
   button?.click();
@@ -251,6 +295,9 @@ check("a model turn refreshes the plugin credential and uses its access token", 
 check("the refresh callback ran in the plugin process", readFileSync(hookPath, "utf8").includes("provider_oauth_refresh"));
 check("refresh credentials never enter model requests", !JSON.stringify(oauthRequest ?? {}).includes("plugin-refresh"));
 
+// Settings is a dialog: close any instance left from the OAuth step first.
+await ui.run(() => document.querySelector('[data-nav="close-settings"]')?.click());
+await ui.until(() => !document.querySelector(".settings-dialog"), null, "Settings dialog to close");
 await ui.click('button[data-nav="settings"]');
 await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "Settings before sign-out");
 const reopenedModels = await ui.run((label) => {
@@ -265,6 +312,21 @@ await ui.until(
   "OAuth account row before sign-out",
 );
 await ui.click(`[data-provider-id="${pluginOAuthId}"] button[aria-haspopup="menu"]`);
+// The row menu must be on top of the Settings dialog, not painted beneath it:
+// a person's pointer has to land on the item itself.
+const menuOnTop = await ui.until(() => {
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Sign out"));
+  // Wait until the menu is measured and revealed (`is-open`); before that it
+  // sits hidden at the viewport origin by design.
+  const menu = item?.closest('[role="menu"]');
+  if (!item || !menu?.classList.contains("is-open")) return null;
+  if (getComputedStyle(menu).visibility !== "visible") return null;
+  const box = item.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) return null;
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return { onTop: Boolean(hit && item.contains(hit)), by: hit?.className ?? "nothing" };
+}, null, "OAuth row menu item");
+check("Settings row menu is clickable above the Settings dialog", menuOnTop.onTop, JSON.stringify(menuOnTop));
 const armedSignOut = await ui.run(() => {
   const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Sign out"));
   item?.click();

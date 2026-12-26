@@ -12,6 +12,7 @@ fn options(visualization_root: Option<&Path>) -> tools::ToolExecutionOptions<'_>
         allow_external_paths: false,
         hashline: None,
         visualization_root,
+        write_scope: None,
     }
 }
 
@@ -537,13 +538,13 @@ fn visualization_writes_are_reviewed_without_granting_rollback_access() {
 #[test]
 fn deleting_session_side_data_removes_its_visualizations() {
     let data = tempfile::tempdir().unwrap();
-    let state = AppState::open(data.path()).unwrap();
+    let mut state = AppState::open(data.path()).unwrap();
     let dir = visualizations::session_dir(&state.data_dir, "gone").unwrap();
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("a.html"), "<p></p>").unwrap();
     let kept = visualizations::session_dir(&state.data_dir, "kept").unwrap();
     fs::create_dir_all(&kept).unwrap();
-    drop_session_side_data(&state, "gone");
+    drop_session_side_data(&mut state, "gone");
     assert!(!dir.exists());
     assert!(kept.exists());
 }

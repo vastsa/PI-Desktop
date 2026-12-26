@@ -11,6 +11,7 @@
 - [00-overview.md](01-product/00-overview.md)
 - [01-product-scope.md](01-product/01-product-scope.md)
 - [02-non-goals.md](01-product/02-non-goals.md)
+- [LAN WebUI MVP](01-product/03-lan-webui-mvp.md)
 
 ## 2. Architecture
 - [README.md](02-architecture/README.md)
@@ -76,6 +77,14 @@
 - [02-acceptance-criteria.md](06-delivery/02-acceptance-criteria.md)
 - [03-ai-development-workflow.md](06-delivery/03-ai-development-workflow.md)
 - [04-e2e-test-plan.md](06-delivery/04-e2e-test-plan.md)
+  - [e2e/release-and-platform.md](06-delivery/e2e/release-and-platform.md)
+  - [e2e/providers-and-models.md](06-delivery/e2e/providers-and-models.md)
+  - [e2e/conversation.md](06-delivery/e2e/conversation.md)
+  - [e2e/tools-and-workspace.md](06-delivery/e2e/tools-and-workspace.md)
+  - [e2e/plugins-and-extensions.md](06-delivery/e2e/plugins-and-extensions.md)
+  - [e2e/plans-goals-automation.md](06-delivery/e2e/plans-goals-automation.md)
+  - [e2e/ui-shell.md](06-delivery/e2e/ui-shell.md)
+  - [e2e/live-and-remote.md](06-delivery/e2e/live-and-remote.md)
 - [05-change-checklist.md](06-delivery/05-change-checklist.md)
 - [06-release-runbook.md](06-delivery/06-release-runbook.md)
 - [plugin-reviews-test-plan.md](06-delivery/plugin-reviews-test-plan.md)
@@ -101,6 +110,7 @@
 - [16-trusted-extensions.md](07-plugins/16-trusted-extensions.md)
 - [17-plugin-glossary.md](07-plugins/17-plugin-glossary.md)
 - [18-plugin-launcher.md](07-plugins/18-plugin-launcher.md)
+- [19-session-experts.md](07-plugins/19-session-experts.md)
 
 ## 8. Meta
 - [README.md](08-meta/README.md)

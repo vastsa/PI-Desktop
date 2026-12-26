@@ -13,12 +13,18 @@ register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 // Exercise the real plan runtime, the real turn coordination state and the real
 // Agent Host bridge, without booting Electron or making a provider request.
 const { createPlanRuntime } = await import("../electron/main/runtime/plans.ts");
+const { createEventPersistence } = await import("../electron/main/runtime/event-persistence.ts");
 const { createSessionCoordination } = await import(
   "../electron/main/runtime/session-coordination.ts"
 );
 const { createAgentHostBridge } = await import(
   "../electron/main/agent-host-bridge.ts"
 );
+const {
+  recordActiveBackgroundSubagents,
+  clearActiveBackgroundSubagents,
+  isBackgroundSubagentTurnActive,
+} = await import("../electron/main/runtime/background-subagent-registry.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 function deferred() {
@@ -34,12 +40,15 @@ function deferred() {
 const SESSION = "s1";
 const FIRST_TURN = "initial";
 
-function fixture() {
+function fixture({ onTurnEnded, hasPendingBackgroundWork } = {}) {
   const activeTurns = new Map([[SESSION, FIRST_TURN]]);
   const persistedQueue = new Map();
   const prompts = [];
   const writes = [];
   const announcements = [];
+  const rendererEvents = [];
+  const appends = [];
+  const outboxWrites = [];
   let quitting = false;
 
   const coordination = createSessionCoordination({
@@ -49,24 +58,36 @@ function fixture() {
   });
 
   const host = {
+    isAvailable: () => true,
     async call(method, params) {
       if (method === "session.get") {
         return { session: { id: params.id, permissionMode: "ask" } };
       }
       if (method === "session.queuePush") {
-        persistedQueue.set(params.id, params);
-        return {};
+        const entry = { ...params, position: persistedQueue.size + 1, steerAttempted: false, createdAt: new Date().toISOString() };
+        persistedQueue.set(params.id, entry);
+        return { entry };
       }
       if (method === "session.queueRemove") {
         return { removed: persistedQueue.delete(params.id) };
       }
       if (method === "session.endTurn") {
         const write = deferred();
-        writes.push({ ...write, turnId: params.turnId });
+        writes.push({ ...write, turnId: params.turnId, createNotification: params.createNotification });
+        return write.promise;
+      }
+      if (method === "session.appendMessage") {
+        const write = deferred();
+        appends.push({ ...write, ...params });
         return write.promise;
       }
       if (method === "session.queuePrioritize") {
         return {};
+      }
+      if (method === "session.queueSteerAttempt") {
+        const entry = persistedQueue.get(params.id);
+        if (entry) entry.steerAttempted = params.attempted;
+        return { updated: !!entry };
       }
       if (method === "session.queueList") {
         return { entries: [...persistedQueue.values()] };
@@ -83,6 +104,9 @@ function fixture() {
     isSessionBusy: coordination.isSessionBusy,
     log() {},
     async invoke(channel, [request]) {
+      if (channel === IPC.invoke.agentSteer) {
+        return { accepted: false };
+      }
       assert.equal(channel, IPC.invoke.agentPrompt);
       assert.equal(
         activeTurns.has(request.sessionId),
@@ -107,11 +131,26 @@ function fixture() {
     },
   });
 
+  const runtimeState = { host, agentHostBridge: bridge };
+  const persistence = createEventPersistence({
+    runtimeState,
+    completionNoticeTurns: new Set(),
+    logger: { app() {} },
+    persistenceOutbox: {
+      enqueue(entry) {
+        const write = deferred();
+        outboxWrites.push({ ...write, entry });
+        return write.promise;
+      },
+    },
+  });
   const planRuntime = createPlanRuntime({
-    runtimeState: { host, agentHostBridge: bridge },
+    runtimeState,
     planState: { approvedExecutionDrain: null },
     logger: { app() {} },
-    sendToRenderer() {},
+    sendToRenderer(channel, envelope) {
+      if (channel === IPC.event.agentMessage) rendererEvents.push(envelope);
+    },
     coordination,
     scheduledRunsBySession: new Map(),
     activeToolCalls: new Map(),
@@ -125,12 +164,17 @@ function fixture() {
     inFlightExecutionFinishes: new Set(),
     pendingExecutionFinishes: new Map(),
     announceTurnEnded: (payload) => announcements.push(payload),
-    emitAgentEvent() {},
+    emitAgentEvent(envelope) {
+      rendererEvents.push(envelope);
+    },
+    persistInterruptionMessage: persistence.persistInterruptionMessage,
     acquireSessionOperation: coordination.acquireSessionOperation,
     resolveAgentRuntimeLaunch: async () => {
       throw new Error("not used by this fixture");
     },
     isQuitting: () => quitting,
+    onTurnEnded,
+    hasPendingBackgroundWork,
   });
 
   bridge.ingest({
@@ -181,6 +225,10 @@ function fixture() {
     persistedQueue,
     prompts,
     announcements,
+    rendererEvents,
+    appends,
+    outboxWrites,
+    runtimeState,
     writes,
     finish,
     finishTurn: planRuntime.finishTurn,
@@ -189,6 +237,139 @@ function fixture() {
     },
   };
 }
+
+test("removing a queued receipt removes its queue entry, not a separately addressed worker receipt", async () => {
+  const f = fixture();
+  const row = await f.bridge.queue.push({ sessionId: SESSION, content: "preview", sessionMessageId: "receipt-A" });
+  assert.equal(f.persistedQueue.get(row.id).sessionMessageId, "receipt-A");
+  await f.bridge.queue.remove(row.id);
+  assert.equal(f.persistedQueue.size, 0);
+  assert.deepEqual(f.bridge.queue.list(SESSION), []);
+  assert.deepEqual(f.prompts, []);
+});
+
+for (const errorCode of ["AGENT_SIDECAR_CRASHED", "AGENT_SIDECAR_OOM"]) {
+  test(`a crashed turn publishes its recovered reply and one ${errorCode} card before releasing the queue`, async () => {
+    const f = fixture();
+    await f.bridge.queue.push({ sessionId: SESSION, content: "follow-up" });
+    const error = { code: errorCode, message: "Agent sidecar exited unexpectedly" };
+    const options = { turnId: FIRST_TURN, recoverInflight: true, interruptionError: error };
+    const pending = f.finishTurn(SESSION, "aborted", errorCode, options);
+    assert.equal(f.finishTurn(SESSION, "aborted", errorCode, options), pending);
+    await setImmediate();
+    assert.deepEqual(f.rendererEvents, []);
+    assert.deepEqual(f.prompts, []);
+    f.writes[0].resolve({
+      ok: true,
+      recovered: {
+        id: "partial", role: "assistant", content: "Partial reply",
+        createdAt: "2026-11-25T00:00:00Z", status: "aborted",
+      },
+    });
+    await setImmediate();
+    assert.equal(f.appends.length, 1);
+    assert.equal(f.appends[0].turnId, FIRST_TURN);
+    assert.equal(f.appends[0].message.error.code, errorCode);
+    assert.deepEqual(f.rendererEvents.map(({ event }) => event.type), ["message_end"]);
+    assert.deepEqual(f.prompts, []);
+    f.appends[0].resolve({ ok: true });
+    await pending;
+    await setImmediate();
+    assert.deepEqual(f.rendererEvents.map(({ event }) => event.type), [
+      "message_end", "message_end", "error",
+    ]);
+    assert.equal(f.rendererEvents[0].event.message.id, "partial");
+    assert.equal(f.rendererEvents[1].event.message.error.code, errorCode);
+    assert.equal(f.rendererEvents[1].event.message.turnId, FIRST_TURN);
+    assert.deepEqual(f.appends[0].message, f.rendererEvents[1].event.message);
+    assert.deepEqual(f.outboxWrites, []);
+    assert.deepEqual(f.rendererEvents[2].event.error, error);
+    assert(f.rendererEvents.every(({ turnId }) => turnId === FIRST_TURN));
+    const interrupted = f.bridge.agentHost.getTurn(FIRST_TURN);
+    assert.equal(interrupted.status, "interrupted");
+    assert.equal(interrupted.error?.code, errorCode);
+    assert.deepEqual(f.prompts.map(({ content }) => content), ["follow-up"]);
+  });
+}
+
+test("a sidecar crash after the user pressed Stop settles as a plain abort", { timeout: 5_000 }, async () => {
+  const f = fixture();
+  await f.bridge.queue.push({ sessionId: SESSION, content: "follow-up" });
+  f.bridge.markAborting(SESSION);
+  f.coordination.lockAbortReason(SESSION, FIRST_TURN);
+  const error = { code: "AGENT_SIDECAR_CRASHED", message: "Agent sidecar exited unexpectedly" };
+  const pending = f.finishTurn(SESSION, "aborted", error.code, {
+    turnId: FIRST_TURN, recoverInflight: true, interruptionError: error,
+  });
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await pending;
+  await setImmediate();
+  assert.deepEqual(f.appends, [], "no crash card is persisted");
+  assert.equal(f.rendererEvents.some(({ event }) => event.type === "error"), false);
+  const interrupted = f.bridge.agentHost.getTurn(FIRST_TURN);
+  assert.equal(interrupted.status, "interrupted");
+  assert.notEqual(interrupted.error?.code, error.code);
+  assert.deepEqual(f.prompts.map(({ content }) => content), ["follow-up"]);
+});
+
+test("a crashed turn does not publish recovered rows after its session moved on", async () => {
+  const f = fixture();
+  const error = { code: "AGENT_SIDECAR_CRASHED", message: "Agent sidecar exited unexpectedly" };
+  const pending = f.finishTurn(SESSION, "aborted", error.code, {
+    turnId: FIRST_TURN, recoverInflight: true, interruptionError: error,
+  });
+  await setImmediate();
+  f.activeTurns.set(SESSION, "successor");
+  f.writes[0].resolve({ ok: true, recovered: { id: "partial" } });
+  await pending;
+  assert.deepEqual(f.rendererEvents, []);
+  assert.deepEqual(f.appends, []);
+  assert.equal(f.activeTurns.get(SESSION), "successor");
+});
+
+test("a crash-card append finishing after ownership changes does not stop the successor", async () => {
+  const f = fixture();
+  const error = { code: "AGENT_SIDECAR_CRASHED", message: "Agent sidecar exited unexpectedly" };
+  const pending = f.finishTurn(SESSION, "aborted", error.code, {
+    turnId: FIRST_TURN, interruptionError: error,
+  });
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await setImmediate();
+  assert.equal(f.appends[0].turnId, FIRST_TURN);
+  f.activeTurns.set(SESSION, "successor");
+  f.appends[0].resolve({ ok: true });
+  await pending;
+  assert.deepEqual(f.rendererEvents, []);
+  assert.equal(f.activeTurns.get(SESSION), "successor");
+});
+
+test("a failed crash-card append is spooled with its original turn before the queue resumes", async () => {
+  const f = fixture();
+  await f.bridge.queue.push({ sessionId: SESSION, content: "follow-up" });
+  const error = { code: "AGENT_SIDECAR_CRASHED", message: "Agent sidecar exited unexpectedly" };
+  const pending = f.finishTurn(SESSION, "aborted", error.code, {
+    turnId: FIRST_TURN, interruptionError: error,
+  });
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await setImmediate();
+  f.appends[0].reject(new Error("host disconnected"));
+  await setImmediate();
+  assert.equal(f.outboxWrites.length, 1);
+  assert.deepEqual(f.outboxWrites[0].entry, {
+    key: `message:${SESSION}:${f.appends[0].message.id}`,
+    sessionId: SESSION,
+    turnId: FIRST_TURN,
+    message: f.appends[0].message,
+  });
+  assert.deepEqual(f.prompts, []);
+  f.outboxWrites[0].resolve();
+  await pending;
+  await setImmediate();
+  assert.deepEqual(f.prompts.map(({ content }) => content), ["follow-up"]);
+});
 
 for (const status of ["completed", "error", "aborted"]) {
   test(`queued prompts resume once, in FIFO order, after ${status} turn finalization`, async () => {
@@ -246,6 +427,44 @@ for (const status of ["completed", "error", "aborted"]) {
     assert.equal(f.persistedQueue.size, 1);
   });
 }
+
+test("a failed source settlement retries the same durable turn before releasing its background work", async () => {
+  const state = fixture({ hasPendingBackgroundWork: async () => true });
+  await state.bridge.queue.push({ sessionId: SESSION, content: "after result" });
+  const finishing = state.finish();
+  await setImmediate();
+  state.writes[0].reject(new Error("transient database failure"));
+  await setImmediate();
+  assert.equal(state.writes.length, 2);
+  assert.equal(state.writes[1].turnId, FIRST_TURN);
+  assert.equal(state.writes[1].createNotification, false);
+  state.writes[1].resolve({ ok: true });
+  await finishing;
+  assert.deepEqual(state.prompts, []);
+  assert.equal(state.announcements.length, 1);
+});
+
+test("a durable source failure preserves B and C until the host accepts the same settlement", async () => {
+  let pending = true;
+  const state = fixture({ hasPendingBackgroundWork: async () => pending });
+  for (const content of ["B", "C"]) await state.bridge.queue.push({ sessionId: SESSION, content });
+  const finishing = state.finish();
+  for (const index of [0, 1]) {
+    await setImmediate();
+    state.writes[index].reject(new Error("host unavailable"));
+  }
+  await finishing;
+  pending = false;
+  const retry = state.bridge.requests.reconcile(SESSION);
+  await setImmediate();
+  assert.deepEqual(state.bridge.queue.list(SESSION).map(row => row.content), ["B", "C"]);
+  assert.equal(state.writes[2].turnId, FIRST_TURN);
+  state.writes[2].resolve({ ok: true });
+  await retry;
+  await setImmediate();
+  assert.deepEqual(state.prompts.map(row => row.content), ["B"]);
+  assert.deepEqual(state.bridge.queue.list(SESSION).map(row => row.content), ["C"]);
+});
 
 test("a settled persistence failure does not leave the queue asleep", async () => {
   const f = fixture();
@@ -398,4 +617,169 @@ test("a stalled turn that main finalized never blocks the queue after a restart 
   // own turn map, and Agent Host must not keep a settled turn active.
   assert.equal(f.coordination.isActiveTurn(SESSION, FIRST_TURN), false);
   assert.deepEqual(f.prompts.map((prompt) => prompt.content), ["waiting follow-up"]);
+});
+
+test("queued Goal waits for mode settlement and retains its explicit startup identity", async () => {
+  const settled = deferred();
+  let settling = false;
+  const f = fixture({ onTurnEnded: async () => { settling = true; await settled.promise; } });
+  await f.bridge.queue.push({ sessionId: SESSION, content: "replacement goal", startGoal: true });
+  const pending = f.finish("aborted");
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await setImmediate();
+  assert.equal(settling, true);
+  assert.equal(f.prompts.length, 0, "mode accounting still holds the queue");
+  settled.resolve();
+  await pending;
+  await setImmediate();
+  assert.equal(f.prompts[0].startGoal, true);
+});
+
+test("an idempotent Goal retry never repeats the accepted replacement callback", async () => {
+  const f = fixture();
+  let replacements = 0;
+  const request = { sessionId: SESSION, content: "replacement goal", startGoal: true, idempotencyKey: "same-goal" };
+  const accepted = async () => { replacements++; };
+  const first = await f.bridge.queue.push(request, accepted);
+  const retry = await f.bridge.queue.push(request, accepted);
+  assert.equal(retry.id, first.id);
+  assert.equal(replacements, 1);
+  assert.equal(f.persistedQueue.size, 1);
+});
+
+/** Finish a turn of `sessionId` and resolve its single durable endTurn write. */
+async function endTurn(f, sessionId, turnId, status, options = {}) {
+  f.activeTurns.set(sessionId, turnId);
+  const pending = f.finishTurn(sessionId, status, status === "error" ? "PROVIDER_ERROR" : undefined, {
+    turnId,
+    ...options,
+  });
+  await setImmediate();
+  const write = f.writes.at(-1);
+  assert.equal(write.turnId, turnId);
+  write.resolve({ ok: true });
+  await pending;
+  await setImmediate();
+  return write;
+}
+
+const RUNNING_TASK_SUBAGENT = [
+  { delegationId: "d1", agentName: "Task", status: "running", taskTurnId: "child-turn", stopRequested: false },
+];
+
+test("finite work holds FIFO across two automatic turns without starving delivery", async () => {
+  let pending = true;
+  const fixtureState = fixture({ hasPendingBackgroundWork: async () => pending });
+  const { bridge, prompts } = fixtureState;
+  await bridge.queue.push({ sessionId: SESSION, content: "B" });
+  const first = await endTurn(fixtureState, SESSION, FIRST_TURN, "completed");
+  assert.deepEqual(prompts, []);
+  assert.equal(first.createNotification, false);
+  await bridge.queue.push({ sessionId: SESSION, content: "C" });
+  for (const id of ["job1", "job2"]) {
+    await bridge.startBackgroundContinuation(SESSION, { kind: "bash", host: fixtureState.runtimeState.host, id });
+    assert.equal(bridge.queue.list(SESSION).length, 2);
+    pending = id === "job1";
+    const write = await endTurn(fixtureState, SESSION, `runtime-${prompts.length}`, "completed");
+    assert.equal(write.createNotification, false);
+  }
+  assert.equal(prompts[2].content, "B");
+  await endTurn(fixtureState, SESSION, "runtime-3", "completed");
+  assert.equal(prompts[3].content, "C");
+  assert.equal((await endTurn(fixtureState, SESSION, "runtime-4", "completed")).createNotification, true);
+  assert.equal(prompts.length, 4);
+});
+
+test("delivery handoff suppresses success until the final reply without queued input", async () => {
+  let pending = true;
+  const state = fixture({ hasPendingBackgroundWork: async () => pending });
+  assert.equal((await endTurn(state, SESSION, FIRST_TURN, "completed")).createNotification, false);
+  pending = false;
+  assert.equal((await endTurn(state, SESSION, "final", "completed")).createNotification, true);
+});
+
+test("deferred agent_end reaches the renderer only after activeTurns releases ownership", async () => {
+  const state = fixture({ hasPendingBackgroundWork: async () => false });
+  state.bridge.requests.defer({
+    sessionId: SESSION,
+    turnId: FIRST_TURN,
+    ts: 1,
+    event: { type: "agent_end", messageIds: [] },
+  });
+  const finishing = state.finish("completed");
+  await setImmediate();
+  assert.equal(state.writes.length, 1);
+  assert.equal(state.activeTurns.has(SESSION), true);
+  assert.equal(state.rendererEvents.some((event) => event.event.type === "agent_end"), false);
+  state.writes[0].resolve({ ok: true });
+  await finishing;
+  assert.equal(state.activeTurns.has(SESSION), false);
+  assert.equal(state.rendererEvents.some((event) => event.event.type === "agent_end" && event.requestPending === false), true);
+});
+
+test("a completed main turn announces nothing while its Task subagent still runs", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  const write = await endTurn(f, SESSION, FIRST_TURN, "completed");
+  assert.equal(write.createNotification, false);
+});
+
+test("the next completed turn announces once the Task subagent has settled", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "completed")).createNotification, false);
+  recordActiveBackgroundSubagents(f.runtimeState, {
+    sessionId: SESSION,
+    subagents: [{ ...RUNNING_TASK_SUBAGENT[0], status: "completed" }],
+  });
+  assert.equal((await endTurn(f, SESSION, "second", "completed")).createNotification, true);
+});
+
+test("a failed turn still announces while a Task subagent runs, and explicit overrides win", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "error")).createNotification, true);
+  assert.equal(
+    (await endTurn(f, SESSION, "forced", "completed", { createNotification: true })).createNotification,
+    true,
+    "explicit createNotification: true still wins",
+  );
+  assert.equal(
+    (await endTurn(f, SESSION, "silenced", "completed", { createNotification: false })).createNotification,
+    false,
+    "explicit createNotification: false still wins",
+  );
+});
+
+test("a running Task subagent in another session does not silence this completion", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: "s1", subagents: RUNNING_TASK_SUBAGENT });
+  const write = await endTurn(f, "s2", "other-turn", "completed");
+  assert.equal(write.createNotification, true);
+});
+
+test("a stopping Task subagent still silences the completion without granting its tool turn", async () => {
+  const f = fixture();
+  f.runtimeState.sidecar = {};
+  const stopping = [{ ...RUNNING_TASK_SUBAGENT[0], stopRequested: true }];
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: stopping });
+  assert.equal(
+    isBackgroundSubagentTurnActive(f.runtimeState, SESSION, "child-turn", "d1"),
+    false,
+    "a stopping delegation keeps no tool permission",
+  );
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "completed")).createNotification, false);
+  recordActiveBackgroundSubagents(f.runtimeState, {
+    sessionId: SESSION,
+    subagents: [{ ...RUNNING_TASK_SUBAGENT[0], status: "stopped" }],
+  });
+  assert.equal((await endTurn(f, SESSION, "second", "completed")).createNotification, true);
+});
+
+test("clearing the background subagent registry releases the notification silencing", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  clearActiveBackgroundSubagents(f.runtimeState);
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "completed")).createNotification, true);
 });

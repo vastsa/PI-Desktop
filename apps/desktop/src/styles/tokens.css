@@ -1,4 +1,31 @@
 /*
+ * Bundled code font. Only the latin subset is shipped: JetBrains Mono has no
+ * CJK coverage, and the CJK monospace tier in `--font-mono` covers those runs
+ * from the platform. Weights match the `--font-weight-*` steps the code
+ * surfaces actually use.
+ */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+/*
   Design tokens — the single source of truth for the visual system.
   Dark defaults on :root, light overrides on :root[data-theme="light"], and the
   Tailwind @theme scales (type ramp, radii, weights, leading, tracking).
@@ -56,6 +83,8 @@
    */
   --ds-bg-dock: var(--ds-bg-secondary);
   --ds-bg-dock-raised: transparent;
+  --ds-work-panel-card: color-mix(in oklab, var(--ds-bg-dock), var(--ds-text-primary) 7%);
+  --ds-work-panel-card-shadow: 0 1px 4px #0002;
   --ds-bg-elevated: color-mix(in oklab, var(--gray-800) 96%, transparent);
   --ds-bg-elevated-opaque: var(--gray-750);
   --ds-bg-hover: color-mix(in oklab, var(--gray-0) 6%, transparent);
@@ -105,6 +134,9 @@
   --ds-accent-soft: var(--gray-300);
   /* Focus rings / resize affordances. Tied to the accent so themes stay monochrome. */
   --ds-focus: var(--ds-accent);
+  /* Cameras need the same dark modules on a light background in both themes. */
+  --ds-qr-background: var(--gray-0);
+  --ds-qr-foreground: var(--gray-1000);
   /* Settings fields and shared inset searches keep their built-in tones. */
   --ds-settings-field-bg: #212121;
   --ds-settings-nav-active: color-mix(in oklab, var(--gray-0) 10%, transparent);
@@ -140,10 +172,35 @@
   --ds-send-disabled-fg: color-mix(in oklab, var(--gray-900) 70%, transparent);
   --ds-placeholder-ink: color-mix(in oklab, var(--gray-0) 42%, transparent);
   --ds-success: #40c977;
+  --ds-caution: #e5b93c;
   --ds-warning: #ff8549;
   --ds-error: #ff6764;
   --ds-info: var(--gray-300);
   --ds-purple: #c27aff;
+  --usage-input: #76aeff;
+  --usage-output: #bb99f2;
+  --usage-hit: #4bcca5;
+  --usage-write: #e3bf61;
+  --usage-miss: #f28599;
+  --usage-rate: #63d9b5;
+  /*
+    Draft node hues (#2978). One fixed hue per node type, so a draft mixing
+    files, folders, images, skills, subagents and sessions reads by type at a
+    glance instead of by icon alone. The chip paints its 5% fill, 42% ring and
+    badge ink from the hue; light corrects each hue for a white plate. Media
+    (image / audio / video) and unknown documents share the two broad families
+    the design table folds them into.
+  */
+  --ds-chip-hue-code: #38bdf8;
+  --ds-chip-hue-doc: #94a3b8;
+  --ds-chip-hue-dir: #f5b642;
+  --ds-chip-hue-media: #f472b6;
+  --ds-chip-hue-skill: #a78bfa;
+  --ds-chip-hue-agent: #fb923c;
+  --ds-chip-hue-session: #34d399;
+  --ds-chip-hue-archive: #d4a373;
+  --ds-chip-hue-sheet: #4ade80;
+  --ds-chip-hue-plugin: #e2e8f0;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
   --ds-shadow-model-menu: var(--ds-shadow-dialog);
   /* Codex --elevation-prominent (same stroke+lift in dark and light) */
@@ -177,6 +234,7 @@
      cannot drift away from the viewport-fixed toggle. */
   --ds-work-panel-toggle-size: 28px;
   --ds-work-panel-toggle-inset: 12px;
+  --ds-work-panel-toggle-right: var(--ds-work-panel-toggle-inset);
   /* The one gap between adjacent controls in the panel header row: the tab
      strip to the action group, between `+` and maximize, and — through the
      lane reserve that spends this token — between that group and the
@@ -220,8 +278,15 @@
   --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
   --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  /* Global type scale (D343). 1 = product ramp; Appearance multiplies --text-*. */
+  /*
+   * Type scales (D343). `--font-scale` is the interface ramp: every `--text-*`
+   * step multiplies it. `--font-scale-reply` is the reply surface only, and it
+   * reaches that surface through the "Reply type scale" block at the end of
+   * this file, which re-declares the ramp inside the reply scope. Both default
+   * to 1.
+   */
   --font-scale: 1;
+  --font-scale-reply: 1;
 }
 
 :root[data-theme="light"] {
@@ -237,6 +302,8 @@
   /* Dock column reads as quiet inset paper on the white chat pane (D419). */
   --ds-bg-dock: #fafafa;
   --ds-bg-dock-raised: #ffffff;
+  --ds-work-panel-card: var(--ds-bg-elevated-opaque);
+  --ds-work-panel-card-shadow: 0 1px 2px #121d2910, 0 3px 12px #26364d08;
   --ds-bg-elevated: color-mix(in oklab, #ffffff 70%, transparent);
   --ds-bg-elevated-opaque: #ffffff;
   --ds-bg-hover: color-mix(in oklab, #1a1c1f 5%, transparent);
@@ -287,10 +354,28 @@
   --ds-switch-knob-off: #ffffff;
   --ds-switch-knob-on: #ffffff;
   --ds-success: #00a240;
+  --ds-caution: #946b00;
   --ds-warning: #e25507;
   --ds-error: #e02e2a;
   --ds-info: #5d5d5d;
   --ds-purple: #7c3aed;
+  --usage-input: #589af0;
+  --usage-output: #ad86e5;
+  --usage-hit: #37be95;
+  --usage-write: #dfb54b;
+  --usage-miss: #ee798a;
+  --usage-rate: #087c5d;
+  /* Draft node hues, corrected for the white plate (see the dark block). */
+  --ds-chip-hue-code: #0369a1;
+  --ds-chip-hue-doc: #475569;
+  --ds-chip-hue-dir: #b45309;
+  --ds-chip-hue-media: #be185d;
+  --ds-chip-hue-skill: #6d28d9;
+  --ds-chip-hue-agent: #c2410c;
+  --ds-chip-hue-session: #047857;
+  --ds-chip-hue-archive: #92400e;
+  --ds-chip-hue-sheet: #15803d;
+  --ds-chip-hue-plugin: #334155;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.12);
   /* Preserve the opaque light model menu's existing stroke and lift. */
   --ds-shadow-model-menu:
@@ -325,6 +410,7 @@
   --color-accent-hover: var(--ds-accent-hover);
   --color-accent-soft: var(--ds-accent-soft);
   --color-success: var(--ds-success);
+  --color-caution: var(--ds-caution);
   --color-warning: var(--ds-warning);
   --color-error: var(--ds-error);
   --color-info: var(--ds-info);
@@ -355,9 +441,30 @@
   --radius-full: 9999px;
   --radius-round: 50%;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono",
-    monospace;
+  /*
+   * Interface stack. The CJK families are explicit rather than left to the
+   * generic `sans-serif` fallback, which lands on an unpredictable face on
+   * Windows and on slim Linux images. Latin families stay first so their
+   * punctuation and metrics win in mixed runs.
+   */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  /*
+   * Reply surface. This is its own axis, not `var(--font-sans)`: picking an
+   * interface font must not silently change the transcript. The literal below
+   * is the same stack the interface starts with, so out of the box the two
+   * roles render identically while staying independently configurable.
+   */
+  --font-reply: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  /*
+   * Machine text. JetBrains Mono ships with the app (assets/fonts/README.md).
+   * The platform monospace tier keeps a glyph JetBrains Mono lacks narrow
+   * instead of letting it fall into the proportional interface stack, and the
+   * CJK monospace tier keeps CJK comments on the same cell grid as ASCII.
+   */
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
+    "Liberation Mono", "Sarasa Mono SC", "Noto Sans Mono CJK SC", monospace;
 
   /* Type ramp (Codex metrics; "-plus" = half-step between named sizes) */
   --text-3xs: calc(10.5px * var(--font-scale));
@@ -374,6 +481,10 @@
   --text-lg-plus: calc(18px * var(--font-scale));
   --text-xl: calc(20px * var(--font-scale));
   --text-2xl: calc(28px * var(--font-scale));
+
+  /* Below the ramp's floor: the composer chip's extension monogram (TS / MD /
+     ZIP) sits in a 16px badge, where one more step down would overflow the box. */
+  --text-4xs: calc(8.5px * var(--font-scale));
 
   --font-weight-normal: 400;
   --font-weight-medium: 500;
@@ -398,4 +509,43 @@
   --tracking-tight: -0.02em;
   --tracking-normal: 0em;
   --tracking-wide: 0.02em;
+}
+
+/*
+  Reply type scale (D343).
+
+  A custom property substitutes its own `var()` references where it is
+  declared, so a `--text-*` step written on `:root` keeps the interface factor
+  forever: rebinding `--font-scale` on a descendant re-resolves nothing, which
+  is how the reply scale used to reach no element at all. The reply surface
+  therefore carries the same ramp itself, with `--font-scale` bound to the
+  reply axis, and every reply descendant inherits those steps. That is what
+  makes the code, headings, tables, and quotes inside a reply follow the reply
+  size while the interface keeps its own.
+
+  Both lists are one ramp. `apps/desktop/test/settings-font-size.test.mjs`
+  fails when a step here and the `@theme` ramp above disagree.
+
+  One `:is()` scope covers both reply surfaces, so the tokens layer never
+  repeats a component rule's own selector: `.prose-chat` owns the reply
+  typography (`styles/prose.css`), the prompt bubble owns its plate
+  (`styles/chat-shell.css`), and both only opt into this token block.
+*/
+:is(.prose-chat, .message-row.user .message-bubble) {
+  --font-scale: var(--font-scale-reply);
+  --text-3xs: calc(10.5px * var(--font-scale));
+  --text-2xs: calc(11px * var(--font-scale)); /* alias kept: --text-xs */
+  --text-xs: calc(11px * var(--font-scale));
+  --text-xs-plus: calc(11.5px * var(--font-scale));
+  --text-sm: calc(12px * var(--font-scale));
+  --text-sm-plus: calc(12.5px * var(--font-scale));
+  --text-md: calc(13px * var(--font-scale));
+  --text-md-plus: calc(13.5px * var(--font-scale));
+  --text-base: calc(14px * var(--font-scale));
+  --text-base-plus: calc(15px * var(--font-scale));
+  --text-lg: calc(16px * var(--font-scale));
+  --text-lg-plus: calc(18px * var(--font-scale));
+  --text-xl: calc(20px * var(--font-scale));
+  --text-2xl: calc(28px * var(--font-scale));
+  --text-4xs: calc(8.5px * var(--font-scale));
 }

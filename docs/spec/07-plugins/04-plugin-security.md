@@ -24,6 +24,12 @@ Main risks:
 - Host API not on the allowlist = does not exist
 - `pi.browser.cdp` methods not on the CDP allowlist = `PERMISSION_DENIED` (no
   cookies, storage, Target, or Fetch; no DevTools websocket)
+- `ui.contextCards` allows bounded text rows for the active local session. It
+  grants no host command, panel, renderer code or read API. Only the main
+  window's top frame may publish the selection, request rows or select a row.
+  Electron main chooses the message from its last accepted group's allowlist,
+  rechecks session, grants, activation scope and plugin load, and sends it to
+  that process only. See [the card contract](03-plugin-api.md#local-session-context-cards).
 
 ## 3. Isolation strategy
 
@@ -457,6 +463,15 @@ authored, so a prompt-injected transcript cannot relabel `session/delete` as
 something benign. Escape and dismissal are refusals. A headless host with no
 dialog service refuses every dangerous operation outright.
 
+The dialog offers Deny / Allow once. Only `agent/askTool/resolve` also offers
+"Allow until quit", because answering an Agent question approves nothing: the
+Agent's next action still crosses the host's own tool permission gate. The
+grant is in memory, per plugin and operation, and is dropped when the plugin
+is explicitly stopped or the app quits. Approvals (`tool/resolvePermission`,
+`plans/resolve`, `extensions/ui/respond`) and destructive operations are never
+remembered: a plugin-authored answer to them would otherwise approve later
+requests without the user (#2504).
+
 `ui.microphone` allows only the `media` permission, for audio, inside the
 plugin's isolated panel session. Camera and every other device permission stay
 denied, and the plugin receives no native handle: capture stays page-owned.
@@ -547,6 +562,11 @@ Current enforcement:
    toolchain dirs, `HOME` / `USER` / `USERPROFILE`; no provider keys); all
    `pi.*` calls cross an allowlist + permission gateway in the host, and a
    plugin crash only tears down that plugin
+   The [packaged File Manager SSH agent decision](../../adr/bundled-file-manager-ssh-agent.md)
+   permits the built-in File Manager utility process to inherit
+   `SSH_AUTH_SOCK` for noninteractive Git sync. Electron main verifies the
+   resolved package path and plugin ID. Other plugins and MCP servers use
+   the shared allowlist without this variable.
 8. Contributed theme CSS is sanitized in the main process before it reaches the
    renderer (§3.1)
 9. Bus routing is host-owned with declared topics and hard caps (§5.1)

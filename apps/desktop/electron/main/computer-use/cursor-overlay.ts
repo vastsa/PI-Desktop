@@ -1,195 +1,138 @@
-import { app, BrowserWindow, screen } from "electron";
+import { BrowserWindow, screen } from "electron";
 import { join } from "node:path";
-import { IPC, type ComputerCursorEvent, type ComputerRect } from "@pi-desktop/shared";
+import { IPC, type ComputerCursorEvent } from "@pi-desktop/shared";
 import { getModuleDirectory } from "../module-path";
 import { suppressLinuxFramelessSystemMenu } from "../frameless-system-menu";
 
-/**
- * The agent's own cursor, drawn over the granted window (ADR 0342 §10).
- *
- * This window is visualization and nothing else. It is click-through, so it
- * cannot take a press away from the user, and it owns no part of any action:
- * the loop tells it where it is about to act, and the host's re-measurement —
- * not this overlay — remains the authority on where an action landed. A
- * failure to create or draw it never blocks or replaces an action, which is
- * why every method here swallows its own errors.
- *
- * It exists because the actions themselves are invisible: an accessibility
- * press moves no pointer, so without a drawn cursor the user would watch an
- * application change by itself with nothing to point at or interrupt.
- */
-
 export type ComputerCursorOverlay = {
-  /** Apply one draw command. Never throws. */
   apply: (event: ComputerCursorEvent) => void;
-  /** Tear the window down; called when a grant ends and at shutdown. */
   close: () => void;
 };
 
-/** Margin around the target so a cursor drawn at the edge is not clipped. */
-const OVERLAY_MARGIN = 48;
+type DrawEvent = Extract<ComputerCursorEvent, { x: number }>;
+const CURSOR_SIZE = 80;
 
 export function createComputerCursorOverlay(input: {
   log?: (message: string, data?: Record<string, unknown>) => void;
 }): ComputerCursorOverlay {
   let window: BrowserWindow | null = null;
-  let creating: Promise<BrowserWindow | null> | null = null;
-  let loaded = false;
-  let pending: ComputerCursorEvent[] = [];
-  let currentGrant: string | null = null;
+  let grantId: string | null = null;
+  let ready = false;
+  let pending: DrawEvent | undefined;
+  let anchor: Electron.Point | undefined;
 
-  function destroy(): void {
+  function close(): void {
     const current = window;
     window = null;
-    loaded = false;
-    pending = [];
-    currentGrant = null;
+    grantId = null;
+    ready = false;
+    pending = undefined;
+    anchor = undefined;
     if (current && !current.isDestroyed()) current.destroy();
   }
 
-  function overlayBounds(bounds: ComputerRect): Electron.Rectangle {
-    const x = Math.round(bounds.x - OVERLAY_MARGIN);
-    const y = Math.round(bounds.y - OVERLAY_MARGIN);
-    const width = Math.round(bounds.width + OVERLAY_MARGIN * 2);
-    const height = Math.round(bounds.height + OVERLAY_MARGIN * 2);
-    // Keep the window inside the display that holds the target, so a target
-    // near a screen edge does not produce an off-screen overlay.
-    const area = screen.getDisplayMatching({ x, y, width: Math.max(1, width), height: Math.max(1, height) }).bounds;
-    return {
-      x: Math.max(area.x, x),
-      y: Math.max(area.y, y),
-      width: Math.min(width, area.width),
-      height: Math.min(height, area.height),
-    };
+  function draw(current: BrowserWindow, event: DrawEvent): void {
+    const point = { x: Math.round(event.x), y: Math.round(event.y) };
+    const dip = process.platform === "win32" ? screen.screenToDipPoint(point) : point;
+    const area = screen.getDisplayNearestPoint(dip).bounds;
+    const left = Math.max(area.x, Math.min(dip.x - CURSOR_SIZE / 2, area.x + area.width - CURSOR_SIZE));
+    const top = Math.max(area.y, Math.min(dip.y - CURSOR_SIZE / 2, area.y + area.height - CURSOR_SIZE));
+    if (!current.isVisible()) current.showInactive();
+    const overlayOrigin = { x: left, y: top };
+    anchor = overlayOrigin;
+    current.setPosition(left, top);
+    current.webContents.send(IPC.event.computerCursor, { ...event, ...dip, overlayOrigin });
   }
 
-  function send(event: ComputerCursorEvent): void {
-    const current = window;
-    if (!current || current.isDestroyed() || !loaded) {
-      pending.push(event);
-      // The overlay is decoration; a backlog is dropped rather than grown.
-      if (pending.length > 32) pending.shift();
-      return;
+  function open(): void {
+    const directory = getModuleDirectory(import.meta.url);
+    const created = new BrowserWindow({
+      width: CURSOR_SIZE,
+      height: CURSOR_SIZE,
+      show: false,
+      frame: false,
+      transparent: true,
+      backgroundColor: "#00000000",
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,
+      alwaysOnTop: true,
+      autoHideMenuBar: true,
+      ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
+      webPreferences: {
+        preload: join(directory, "../preload/index.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    window = created;
+    suppressLinuxFramelessSystemMenu(created);
+    created.setIgnoreMouseEvents(true);
+    created.setAlwaysOnTop(true, "screen-saver");
+    if (process.platform === "darwin") {
+      created.on("moved", () => {
+        if (created !== window || !anchor || !created.isVisible()) return;
+        const bounds = created.getBounds();
+        if (bounds.x === anchor.x && bounds.y === anchor.y) return;
+        const { x, y } = anchor;
+        anchor = undefined;
+        created.setPosition(x, y);
+      });
+      created.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     }
-    try {
-      current.webContents.send(IPC.event.computerCursor, event);
-    } catch (error) {
-      input.log?.("computer cursor overlay send failed", { data: String(error) });
-    }
-  }
-
-  async function ensureWindow(bounds: ComputerRect): Promise<BrowserWindow | null> {
-    if (window && !window.isDestroyed()) {
-      window.setBounds(overlayBounds(bounds));
-      return window;
-    }
-    if (creating) return creating;
-    const promise = (async () => {
-      try {
-        const created = new BrowserWindow({
-          ...overlayBounds(bounds),
-          title: "PI-Desktop Computer Use",
-          show: false,
-          frame: false,
-          transparent: true,
-          backgroundColor: "#00000000",
-          hasShadow: false,
-          resizable: false,
-          movable: false,
-          minimizable: false,
-          maximizable: false,
-          fullscreenable: false,
-          skipTaskbar: true,
-          focusable: false,
-          alwaysOnTop: true,
-          autoHideMenuBar: true,
-          ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
-          webPreferences: {
-            preload: join(getModuleDirectory(import.meta.url), "../preload/index.cjs"),
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            additionalArguments: [`--pi-desktop-locale=${app.getLocale()}`],
-          },
-        });
-        window = created;
-        suppressLinuxFramelessSystemMenu(created);
-        // The whole point: the overlay never takes a click from the user.
-        created.setIgnoreMouseEvents(true, { forward: false });
-        created.setAlwaysOnTop(true, "screen-saver");
-        if (process.platform === "darwin") {
-          created.setVisibleOnAllWorkspaces(true, {
-            visibleOnFullScreen: true,
-            skipTransformProcessType: true,
-          });
-        }
-        created.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-        created.webContents.on("will-navigate", (event, url) => {
-          const devOrigin = process.env.ELECTRON_RENDERER_URL;
-          if (devOrigin && url.startsWith(devOrigin)) return;
-          event.preventDefault();
-        });
-        created.webContents.on("did-finish-load", () => {
-          loaded = true;
-          const queued = pending;
-          pending = [];
-          for (const event of queued) send(event);
-        });
-        created.on("closed", () => {
-          if (window === created) {
-            window = null;
-            loaded = false;
-          }
-        });
-        if (process.env.ELECTRON_RENDERER_URL) {
-          const url = new URL(process.env.ELECTRON_RENDERER_URL);
-          url.searchParams.set("surface", "computer-cursor");
-          await created.loadURL(url.toString());
-        } else {
-          await created.loadFile(
-            join(getModuleDirectory(import.meta.url), "../renderer/index.html"),
-            { query: { surface: "computer-cursor" } },
-          );
-        }
-        created.showInactive();
-        return created;
-      } catch (error) {
-        input.log?.("computer cursor overlay failed to open", { data: String(error) });
-        destroy();
-        return null;
-      } finally {
-        creating = null;
-      }
-    })();
-    creating = promise;
-    return promise;
+    created.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    created.webContents.on("will-navigate", (event) => event.preventDefault());
+    created.on("closed", () => {
+      if (window === created) close();
+    });
+    const dev = process.env.ELECTRON_RENDERER_URL;
+    const loading = dev
+      ? created.loadURL(new URL("computer-cursor.html", dev).toString())
+      : created.loadFile(join(directory, "../renderer/computer-cursor.html"));
+    void loading.then(() => {
+      if (window !== created || created.isDestroyed()) return;
+      ready = true;
+      if (pending) draw(created, pending);
+      pending = undefined;
+    }).catch((error) => {
+      if (window !== created) return;
+      input.log?.("computer cursor overlay failed to open", { data: String(error) });
+      close();
+    });
   }
 
   return {
     apply(event) {
       try {
-        if (event.kind === "hide") {
-          if (currentGrant && event.grantId !== currentGrant) return;
-          destroy();
-          return;
-        }
         if (event.kind === "show") {
-          currentGrant = event.grantId;
-          void ensureWindow(event.bounds).then((created) => {
-            if (created) send(event);
-          });
+          if (grantId !== event.grantId) close();
+          grantId = event.grantId;
+          pending = undefined;
+          if (!window) open();
+          else {
+            window.hide();
+            if (ready) window.webContents.send(IPC.event.computerCursor, event);
+          }
           return;
         }
-        // A draw command for a grant that already ended is dropped: the
-        // overlay must never outlive the authority it was drawn for.
-        if (currentGrant && event.grantId !== currentGrant) return;
-        send(event);
+        if (event.grantId !== grantId || !window) return;
+        if (event.kind === "hide") close();
+        else if (ready) draw(window, event);
+        else pending = event;
       } catch (error) {
         input.log?.("computer cursor overlay command failed", { data: String(error) });
+        close();
       }
     },
-    close() {
-      destroy();
-    },
+    close,
   };
 }

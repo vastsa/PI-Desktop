@@ -2,7 +2,9 @@ import { app } from "electron";
 import { APP_ID, APP_NAME } from "@pi-desktop/shared";
 import { applyDevelopmentUserData, desktopDataDir } from "./data-paths";
 import { ignoreBrokenStdio } from "./logger";
+import { hasGpuFallbackMarker } from "./renderer-crash-loop";
 import { installMainProcessErrorHandlers } from "./main-process-errors";
+import { applyPlatformChromiumSwitches } from "./chromium-switches";
 
 // Complete identity and locking synchronously, before the ready promise or any writer.
 ignoreBrokenStdio();
@@ -20,4 +22,7 @@ export const defaultDataDir = desktopDataDir(isDevelopmentBuild);
 if (!hasSingleInstanceLock) app.quit();
 
 // Preserve the existing Chromium accessibility crash workaround before ready.
-app.commandLine.appendSwitch("disable-renderer-accessibility");
+applyPlatformChromiumSwitches(app.commandLine);
+// A spent renderer crash-loop fallback (#2595) also covers manual launches;
+// hardware acceleration can only be disabled before ready.
+if (hasGpuFallbackMarker(app.getPath("userData"))) app.disableHardwareAcceleration();

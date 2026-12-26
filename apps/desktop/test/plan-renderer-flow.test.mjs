@@ -43,15 +43,16 @@ test("terminal proposals and execution states stay session-scoped and readable",
   assert.doesNotMatch(store, /planApprovalPermissionMode/);
 });
 
-test("each pending proposal restores the remembered approval choice", () => {
-  assert.match(approvalBar, /useState<GlobalPermissionMode>\(\s*readPlanApprovalMode\(\)/);
-  assert.match(approvalBar, /setApprovalMode\(readPlanApprovalMode\(\)\)/);
-  assert.match(approvalBar, /rememberPlanApprovalMode\(selectedMode\)/);
-  assert.match(approvalBar, /\}, \[proposal\.id\]\);/);
-  assert.doesNotMatch(approvalBar, /state\.settings|planApprovalPermissionMode/);
+test("each pending proposal follows its owning session's effective permission", () => {
+  assert.match(approvalBar, /useState<GlobalPermissionMode>\(\s*readPlanApprovalMode\(permissionMode, defaultPermissionMode\)/);
+  assert.match(approvalBar, /setApprovalMode\(readPlanApprovalMode\(permissionMode, defaultPermissionMode\)\)/);
+  assert.match(approvalBar, /session\.id === proposal\.sessionId/);
+  assert.match(approvalBar, /state\.settings\?\.defaultPermissionMode/);
+  assert.match(approvalBar, /\[proposal\.id, permissionMode, defaultPermissionMode\]/);
+  assert.doesNotMatch(approvalBar, /rememberPlanApprovalMode|planApprovalPermissionMode/);
 });
 
-test("pending input is retained but every composer/model mutation control is gated", () => {
+test("only a local Plan exposes revision input while approval gates configuration", () => {
   assert.match(composer, /contentEditable=\{!inputBlocked\}/);
   assert.match(composer, /aria-readonly=\{inputBlocked\}/);
   assert.match(composer, /enabled: !inputBlocked/);
@@ -60,7 +61,7 @@ test("pending input is retained but every composer/model mutation control is gat
     composer,
     /const controlsBlocked = approvalPending \|\| nativeSession \|\| !sessionAllows\(capabilitySession, "canConfigureModel"\);/,
   );
-  assert.match(composer, /const sendBlocked = approvalPending \|\| pasting \|\| nativeInputBlocked;/);
+  assert.match(composer, /pendingRevisionPlan\(activeSessionSummary, planCheckpoint, pendingPlan\)/);
   assert.match(store, /pendingPlans\[sessionId\]\?\.status === "pending"/);
   assert.match(store, /pendingPlans\[resolution\.sessionId\]/);
 });

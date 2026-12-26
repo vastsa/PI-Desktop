@@ -4,6 +4,7 @@ import test from "node:test";
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
+import * as transcriptText from "../src/lib/chat-transcript-text.ts";
 
 const t = (key) => key;
 const noop = () => {};
@@ -20,6 +21,7 @@ function loadMenuItems() {
     "react/jsx-runtime": jsxRuntime,
     "i18next": {},
     "../../../components/ContextMenu": {},
+    "../../../lib/chat-transcript-text": transcriptText,
     "../../../components/icons": new Proxy({}, { get: () => () => null }),
   };
   const module = { exports: {} };
@@ -50,11 +52,9 @@ test("a user message menu offers copy, select, edit, and a separated delete", ()
     selectTarget: null,
     editable: true,
     running: false,
-    revision: null,
     actions,
     onEdit: noop,
     onDelete: noop,
-    onActivateRevision: noop,
   });
   assert.deepEqual(ids(items), ["copy", "select-text", "edit", "delete"]);
   assert.equal(items.find((item) => item.id === "edit").separatorBefore, true);
@@ -69,37 +69,31 @@ test("a session-relayed user message cannot be edited or deleted", () => {
     selectTarget: null,
     editable: false,
     running: false,
-    revision: null,
     actions,
     onEdit: noop,
     onDelete: noop,
-    onActivateRevision: noop,
   });
   assert.deepEqual(ids(items), ["copy", "select-text"]);
 });
 
-test("a running turn disables edit, delete, and revision navigation", () => {
+test("a running turn disables edit and delete", () => {
   const items = userMessageMenuItems({
     t,
     text: "Try again",
     selectTarget: null,
     editable: true,
     running: true,
-    revision: { count: 3, active: 2 },
     actions,
     onEdit: noop,
     onDelete: noop,
-    onActivateRevision: noop,
   });
   assert.deepEqual(ids(items), [
     "copy",
     "select-text",
     "edit",
-    "revision-previous",
-    "revision-next",
     "delete",
   ]);
-  for (const id of ["edit", "delete", "revision-previous", "revision-next"]) {
+  for (const id of ["edit", "delete"]) {
     assert.equal(items.find((item) => item.id === id).disabled, true, id);
   }
 });
@@ -175,11 +169,9 @@ test("copy on a speaking turn prefers the live selection", () => {
     selectTarget: null,
     editable: true,
     running: false,
-    revision: null,
     actions: copyActions,
     onEdit: noop,
     onDelete: noop,
-    onActivateRevision: noop,
   });
   items.find((item) => item.id === "copy").onSelect("this line");
   assert.deepEqual(copied, [{ text: "Fix the crash", selection: "this line" }]);
@@ -211,6 +203,14 @@ test("conversation copy requires a session and dialogue or unloaded history", ()
     messages: [],
   };
   assert.equal(hasConversationToCopy(empty), false);
+  const progress = {
+    role: "assistant", content: "Checking.",
+    providerReplay: { version: 1, blocks: [{
+      type: "text", length: 9, signature: JSON.stringify({ v: 1, id: "m", phase: "commentary" }),
+    }] },
+  };
+  assert.equal(hasConversationToCopy({ ...empty, messages: [progress] }), false);
+  assert.equal(hasConversationToCopy({ ...empty, messages: [progress], hasMoreAfter: true }), true);
   assert.equal(
     hasConversationToCopy({ ...empty, sessionId: undefined, messages: [{ role: "user", content: "hello" }] }),
     false,

@@ -1,28 +1,61 @@
+mod background_continuations;
 mod background_jobs;
+mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
+mod context_strategy;
+mod experts_rpc;
 mod file_batches;
 mod gen_ui;
+mod goals_rpc;
+mod market_browse_rpc;
+mod market_install_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
+mod project_group_rpc;
+mod project_remove_rpc;
+mod provider_preferences;
 mod remote_tools;
+mod response_limits;
 mod review_actions_rpc;
+mod review_query_rpc;
 mod scheduled_rpc;
-mod scheduled_settings;
 mod scheduled_tools;
+mod session_append;
+mod session_artifacts_rpc;
+mod session_configuration;
+mod session_display;
+mod session_restore;
+mod session_scratch;
+mod session_turn_admission;
+mod skill_catalog;
 mod todos;
+pub(crate) mod tool_control;
 mod window_corner_rpc;
+mod window_owner;
+mod window_snap_rpc;
 mod worktree_rpc;
 
 #[cfg(test)]
 mod session_mode_create_tests;
 
 #[cfg(test)]
+mod session_mode_migration_tests;
+
+#[cfg(test)]
+mod marketplace_rpc_tests;
+#[cfg(test)]
 mod plugin_reviews_rpc_tests;
 #[cfg(test)]
 mod review_rpc_tests;
 #[cfg(test)]
+mod shared_root_tests;
+#[cfg(test)]
+mod turn_permission_tests;
+#[cfg(test)]
 mod visualization_tests;
+#[cfg(test)]
+mod write_scope_tests;
 
 use std::io::{self, BufRead, BufReader as StdBufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -50,7 +83,8 @@ use crate::scratch;
 use crate::sessions::{self, UiMessage};
 use crate::state::{AppState, HOST_VERSION, PROTOCOL_VERSION};
 use crate::tools::{self, ToolsExecuteParams};
-use crate::transcripts::{self, CompactionRecord};
+use crate::transcripts;
+use crate::turn_permissions;
 use crate::turn_queue;
 use crate::visualizations;
 use crate::workspace::{self, ContainedRoots, ToolRoot};
@@ -73,11 +107,11 @@ struct JsonRpcResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct JsonRpcError {
-    code: i64,
-    message: String,
+pub(crate) struct JsonRpcError {
+    pub(crate) code: i64,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<Value>,
+    pub(crate) data: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +128,25 @@ struct CacheModelsParams {
     complete: bool,
     provider_id: String,
     models: Vec<DiscoveredModelInput>,
+    endpoint: Option<ModelDiscoveryEndpoint>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelDiscoveryEndpoint {
+    base_url: String,
+    api_style: String,
+}
+
+impl ModelDiscoveryEndpoint {
+    fn matches(&self, db: &crate::db::Database, provider_id: &str) -> rusqlite::Result<bool> {
+        db.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1
+             AND COALESCE(base_url, '') = ?2 AND COALESCE(api_style, '') = ?3)",
+            rusqlite::params![provider_id, self.base_url, self.api_style],
+            |row| row.get(0),
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -399,9 +452,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 "LIMIT_EXCEEDED",
                             )),
                         };
-                        if let Ok(raw) = serde_json::to_string(&response) {
-                            let _ = tx.send(format!("{raw}\n"));
-                        }
+                        response_limits::send_response(&tx, response);
                         continue 'serve;
                     }
                     StdinEvent::Error(error) => {
@@ -428,7 +479,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 data: None,
                             }),
                         };
-                        let _ = tx.send(format!("{}\n", serde_json::to_string(&resp)?));
+                        response_limits::send_response(&tx, resp);
                         continue 'serve;
                     }
                 };
@@ -455,9 +506,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 "HOST_OVERLOADED",
                             )),
                         };
-                        if let Ok(raw) = serde_json::to_string(&response) {
-                            let _ = tx.send(format!("{raw}\n"));
-                        }
+                        response_limits::send_response(&tx, response);
                         continue 'serve;
                     }
                 };
@@ -476,10 +525,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                         ),
                     )
                     .await;
-                    let out = response_for(id, handled, committed);
-                    if let Ok(raw) = serde_json::to_string(&out) {
-                        let _ = tx.send(format!("{raw}\n"));
-                    }
+                    response_limits::send_response(&tx, response_for(id, handled, committed));
                 });
             }
             result = &mut writer_done_rx => {
@@ -532,13 +578,13 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
 }
 
 /// Wall-clock budget for ordinary non-tool RPC requests. The long-running
-/// `configSync.syncNow` is explicitly exempt below; other handlers stuck on the
+/// Host-owned operations can opt out below. Other handlers stuck on the
 /// global state lock must release their in-flight slot rather than accumulate.
 /// Keep this slightly beyond the shared 130s client deadline (issue #1071).
 const RPC_REQUEST_BUDGET_MS: u64 = 135_000;
 
 /// Grace window added on top of a tool's own effective timeout. A
-/// `tools.execute` may legitimately run for hours (Bash allows up to 6h), so
+/// `tools.execute` may legitimately run for hours (Bash allows up to 24h), so
 /// its budget is derived from the tool timeout rather than the fixed budget;
 /// the grace covers host-side bookkeeping around the actual execution.
 const RPC_TOOL_BUDGET_GRACE_MS: u64 = 90_000;
@@ -552,13 +598,12 @@ const RPC_TOOL_BUDGET_GRACE_MS: u64 = 90_000;
 const RPC_PERMISSION_WAIT_CAP_MS: u64 = 120_000;
 
 /// Budget for one request. `configSync.syncNow` has no aggregate wall-clock
-/// deadline because the Host owns a multi-step cloud operation. `tools.execute`
-/// follows its own effective tool timeout (plus permission cap and grace); all
-/// other methods use the fixed budget.
+/// deadline because the Host owns a multi-step cloud operation. A marketplace
+/// install bounds the time before its last safe point. `tools.execute` follows
+/// its own effective tool timeout (plus permission cap and grace).
 fn request_budget_ms(method: &str, params: &Value) -> Option<u64> {
-    if method == "configSync.syncNow" {
-        // One sync may contain arbitrarily many individually bounded S3
-        // requests. Keep the Host-owned workflow alive across renderer routes.
+    if matches!(method, "configSync.syncNow" | "market.install") {
+        // These Host-owned operations manage their own I/O and completion.
         return None;
     }
     if !matches!(method, "tools.execute" | "tools.workspaceExecute") {
@@ -621,13 +666,17 @@ where
                 budget_ms = budget,
                 "rpc request exceeded its wall-clock budget; slot released"
             );
-            Err(JsonRpcError {
-                code: -32030,
-                message: format!("host rpc budget of {budget}ms exceeded"),
-                data: Some(json!({ "errorCode": "HOST_RPC_TIMEOUT" })),
-            })
+            Err(request_timeout_error(budget))
         }
     }
+}
+
+fn request_timeout_error(budget_ms: u64) -> JsonRpcError {
+    rpc_err(
+        -32030,
+        format!("host rpc budget of {budget_ms}ms exceeded"),
+        "HOST_RPC_TIMEOUT",
+    )
 }
 
 fn rpc_err(code: i64, message: impl Into<String>, error_code: &str) -> JsonRpcError {
@@ -711,7 +760,9 @@ fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
     let rpc_code = match code {
-        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
+        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" | "UNSUPPORTED_THINKING_LEVEL" => {
+            1002
+        }
         "PERMISSION_DENIED" => 1003,
         "NOT_FOUND" => 1007,
         "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "AGENT_BUSY" => 1008,
@@ -832,11 +883,13 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// servers and watchers running, and this is the one place every deletion path
 /// already goes through. The stop is a signal only — the supervisor kills and
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
-fn drop_session_side_data(st: &AppState, id: &str) {
+fn drop_session_side_data(st: &mut AppState, id: &str) {
+    st.release_session_admissions(id);
     st.background_tasks.stop_session_running(id);
-    scratch::remove_session_dir(&st.data_dir, id);
+    scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
     review::remove_session(&st.data_dir, id);
+    crate::session_artifacts::remove_session(&st.data_dir, id);
     st.hashline.drop_session(id);
 }
 
@@ -876,6 +929,7 @@ fn prompt_enhancement_template_error(field: &str, value: &Value) -> Option<Strin
 
 fn normalize_settings_value(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
+        crate::retired_settings::normalize(object);
         object.remove("planApprovalPermissionMode");
         if object.get("defaultMode").and_then(Value::as_str) == Some("chat") {
             object.insert("defaultMode".into(), Value::String("plan".into()));
@@ -1035,18 +1089,22 @@ fn effective_command_shell_id(settings: Option<&Value>) -> Option<String> {
 }
 
 fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
+    context_strategy::validate_setting(value)?;
     let Some(object) = value.as_object() else {
         return Ok(());
     };
     if object
-        .get("scheduledTasksEnabled")
-        .is_some_and(|enabled| !enabled.is_boolean())
+        .get("backgroundJobContinuationEnabled")
+        .is_some_and(|value| !value.is_boolean())
     {
         return Err(rpc_err(
             1002,
-            "scheduledTasksEnabled must be a boolean",
+            "backgroundJobContinuationEnabled must be a boolean",
             "INVALID_PARAMS",
         ));
+    }
+    if let Some(key) = crate::retired_settings::invalid_field(object) {
+        return Err(rpc_err(1002, format!("{key} is invalid"), "INVALID_PARAMS"));
     }
     if let Some(policy) = object.get("networkPolicy").filter(|v| !v.is_null()) {
         let Some(policy) = policy.as_object() else {
@@ -1139,6 +1197,15 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             ));
         }
     }
+    if let Some(channel) = object.get("updateChannel") {
+        if !matches!(channel.as_str(), Some("stable") | Some("beta")) {
+            return Err(rpc_err(
+                1002,
+                "updateChannel must be stable or beta",
+                "INVALID_PARAMS",
+            ));
+        }
+    }
     if let Some(version) = object.get("lastNotifiedUpdateVersion") {
         let Some(version) = version.as_str() else {
             return Err(rpc_err(
@@ -1176,23 +1243,15 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             }
         }
     }
-    if let Err(message) = crate::mode_runs::validate_goal_budget_setting(value) {
-        return Err(rpc_err(1002, message, "INVALID_PARAMS"));
-    }
-    if let Some(infinite_retry) = object.get("infiniteProviderRetry") {
-        if !infinite_retry.is_boolean() {
+    for key in [
+        "infiniteProviderRetry",
+        "keepAwakeWhileRunning",
+        "foregroundCacheWarmingEnabled",
+    ] {
+        if object.get(key).is_some_and(|value| !value.is_boolean()) {
             return Err(rpc_err(
                 1002,
-                "infiniteProviderRetry must be a boolean",
-                "INVALID_PARAMS",
-            ));
-        }
-    }
-    if let Some(keep_awake) = object.get("keepAwakeWhileRunning") {
-        if !keep_awake.is_boolean() {
-            return Err(rpc_err(
-                1002,
-                "keepAwakeWhileRunning must be a boolean",
+                format!("{key} must be a boolean"),
                 "INVALID_PARAMS",
             ));
         }
@@ -1351,9 +1410,11 @@ fn shell_changed_result(
 
 fn plan_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
-    let error_code = message
-        .split_whitespace()
-        .next()
+    let token = message.split_whitespace().next();
+    if token == Some(crate::task_slot::TASK_SLOT_OCCUPIED_CODE) {
+        return experts_rpc::task_slot_occupied_err(message);
+    }
+    let error_code = token
         .filter(|code| code.starts_with("PLAN_"))
         .unwrap_or("PLAN_INTERNAL")
         .to_string();
@@ -1389,27 +1450,47 @@ fn resolve_persisted_project_workspace(
     }
 }
 
+enum SessionToolWorkspace {
+    Project(String),
+    Standalone(String),
+}
+
 fn resolve_tool_workspace(
     state: &AppState,
     session_id: &str,
 ) -> Result<Option<String>, JsonRpcError> {
+    Ok(Some(match session_tool_workspace(state, session_id)? {
+        SessionToolWorkspace::Project(path) | SessionToolWorkspace::Standalone(path) => path,
+    }))
+}
+
+fn session_tool_workspace(
+    state: &AppState,
+    session_id: &str,
+) -> Result<SessionToolWorkspace, JsonRpcError> {
     match sessions::session_summary(&state.db, session_id) {
         Ok(Some(summary)) => {
             // An isolated session's root is its worktree and never falls back
             // to the main checkout (ADR 0329).
             match crate::session_worktrees::lifecycle::tool_root(&state.db, session_id) {
-                Ok(Some(root)) => return Ok(Some(root.to_string_lossy().into_owned())),
+                Ok(Some(root)) => {
+                    return Ok(SessionToolWorkspace::Standalone(
+                        root.to_string_lossy().into_owned(),
+                    ))
+                }
                 Ok(None) => {}
                 Err(error) => return Err(worktree_rpc::to_rpc(error)),
             }
             if let Some(project_path) = summary.project_path {
-                return Ok(Some(project_path));
+                return Ok(SessionToolWorkspace::Project(project_path));
             }
             let scratch = scratch::session_dir(&state.data_dir, session_id)
                 .ok_or_else(|| rpc_err(1000, "temporary session has an invalid id", "INTERNAL"))?;
             std::fs::create_dir_all(&scratch)
                 .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-            Ok(Some(scratch.to_string_lossy().into_owned()))
+            Ok(SessionToolWorkspace::Standalone(
+                scratch.to_string_lossy().into_owned(),
+            ))
         }
         // A tool request must name a persisted session: an unknown id never
         // inherits the mutable global workspace.
@@ -1429,10 +1510,11 @@ fn resolve_tool_workspace_for_call(
     session_id: &str,
     args: &Value,
 ) -> Result<Option<String>, JsonRpcError> {
-    let primary = resolve_tool_workspace(state, session_id)?;
-    let Some(primary_path) = primary.as_deref() else {
-        return Ok(primary);
+    let primary = match session_tool_workspace(state, session_id)? {
+        SessionToolWorkspace::Project(path) => path,
+        SessionToolWorkspace::Standalone(path) => return Ok(Some(path)),
     };
+    let primary_path = primary.as_str();
     if primary_path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
         let remote = state
             .db
@@ -1442,14 +1524,14 @@ fn resolve_tool_workspace_for_call(
         return Ok(Some(remote.path));
     }
     let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
-        return Ok(primary);
+        return Ok(Some(primary));
     };
     if !Path::new(raw_path).is_absolute() {
-        return Ok(primary);
+        return Ok(Some(primary));
     }
     let group = state
         .db
-        .project_group_for_path(primary_path)
+        .session_project_group_for_path(primary_path)
         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
     // Resolve the spelling before containment. macOS can expose the same
     // directory as `/var` and `/private/var`, while the database stores the
@@ -1464,7 +1546,7 @@ fn resolve_tool_workspace_for_call(
             return Ok(Some(root.path.clone()));
         }
     }
-    Ok(primary)
+    Ok(Some(primary))
 }
 
 /// Read/search tools are low risk inside their normal roots, but an explicit
@@ -1573,7 +1655,7 @@ fn resolve_plan_workspace_if_available(
 }
 
 /// Push one notification line to the caller's stream.
-fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
+pub(crate) fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
     let note = JsonRpcNotification {
         jsonrpc: "2.0",
         method: method.to_string(),
@@ -1586,67 +1668,6 @@ fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: V
 
 async fn emit_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
     send_notification(tx, method, params);
-}
-
-/// Reports install progress to the renderer, and reads the cancel flag.
-///
-/// Throttled on purpose: an install reports every chunk of bytes it sees, and
-/// an interface needs a few of those per second rather than thousands. A phase
-/// change and the terminal report always go through, so a dialog never misses
-/// the transition it is displaying.
-struct RpcInstallObserver {
-    tx: mpsc::UnboundedSender<String>,
-    cancel: crate::plugins::CancelToken,
-    last: Option<std::time::Instant>,
-    last_phase: Option<crate::plugins::InstallPhase>,
-}
-
-impl crate::plugins::InstallObserver for RpcInstallObserver {
-    fn progress(&mut self, event: crate::plugins::InstallProgress) {
-        const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
-        let phase_changed = self.last_phase != Some(event.phase);
-        let terminal = event.error.is_some();
-        let due = self
-            .last
-            .map(|at| at.elapsed() >= MIN_INTERVAL)
-            .unwrap_or(true);
-        if !phase_changed && !terminal && !due {
-            return;
-        }
-        self.last = Some(std::time::Instant::now());
-        self.last_phase = Some(event.phase);
-        let tried: Vec<Value> = event
-            .tried
-            .iter()
-            .map(|mirror| {
-                json!({
-                    "source": mirror.source,
-                    "url": mirror.url,
-                    "error": mirror.error,
-                })
-            })
-            .collect();
-        send_notification(
-            &self.tx,
-            "plugin.installProgress",
-            json!({
-                "pluginId": event.plugin_id,
-                "version": event.version,
-                "phase": event.phase.as_str(),
-                "source": event.source,
-                "attempt": event.attempt,
-                "attempts": event.attempts,
-                "receivedBytes": event.received_bytes,
-                "totalBytes": event.total_bytes,
-                "tried": tried,
-                "error": event.error,
-            }),
-        );
-    }
-
-    fn cancelled(&self) -> bool {
-        self.cancel.is_cancelled()
-    }
 }
 
 async fn wait_for_tool_cancellation(
@@ -1716,24 +1737,8 @@ async fn execute_plugin_tool(
         let mut st = state.lock().await;
         st.plugin_execs.insert(execution_id.clone(), otx);
     }
-    emit_notification(
-        tx,
-        "plugins.execute",
-        json!({
-            "executionId": execution_id,
-            "sessionId": p.session_id,
-            "turnId": p.turn_id,
-            "toolCallId": p.tool_call_id,
-            "toolName": p.tool_name,
-            "args": p.args,
-            // Durable session mode, not the sidecar-supplied field: ADR 0052
-            // forbids a conflicting sidecar mode from authorizing a tool
-            // (ADR 0211).
-            "mode": session_mode,
-            "planSafeActions": p.plan_safe_actions,
-        }),
-    )
-    .await;
+    let payload = experts_rpc::build_plugin_execute_payload(&execution_id, p, session_mode);
+    emit_notification(tx, "plugins.execute", payload).await;
 
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), orx).await;
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -1953,19 +1958,31 @@ fn parse_capability_target(
         .map_err(|error| capability_err(error.to_string()))
 }
 
-async fn handle_request(
+fn check_request_authorization(state: &AppState) -> Result<(), JsonRpcError> {
+    if !state.handshook {
+        return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
+    }
+    if state.shutting_down {
+        return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
     params: Value,
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<Value, JsonRpcError> {
-    if method != "app.handshake" {
-        let st = state.lock().await;
-        if !st.handshook {
-            return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
+    match method {
+        "market.install" => {
+            return market_install_rpc::install(state, params, tx, RPC_REQUEST_BUDGET_MS).await;
         }
-        if st.shutting_down {
-            return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+        "market.cancelInstall" => return market_install_rpc::cancel(&state, params).await,
+        "app.handshake" => {}
+        _ => {
+            let st = state.lock().await;
+            check_request_authorization(&st)?;
         }
     }
 
@@ -1973,6 +1990,10 @@ async fn handle_request(
         return config_sync_rpc::handle(state, method, params, tx)
             .await
             .map_err(config_sync_rpc_err);
+    }
+
+    if method.starts_with("backgroundContinuations.") {
+        return background_continuations::handle(state, method, params).await;
     }
 
     if method.starts_with("backgroundJobs.") {
@@ -1987,8 +2008,16 @@ async fn handle_request(
         return computer_rpc::handle(state, method, params).await;
     }
 
+    if method.starts_with("goals.") {
+        return goals_rpc::handle(state, &tx, method, params).await;
+    }
+
     if method.starts_with("modes.") {
         return modes_rpc::handle(state, &tx, method, params).await;
+    }
+
+    if method.starts_with("experts.") || method.starts_with("task.") {
+        return experts_rpc::handle(state, &tx, method, params).await;
     }
 
     match method {
@@ -2024,7 +2053,7 @@ async fn handle_request(
                     if let Ok(Some(path)) = st.db.project_path(pid) {
                         if !path.is_empty() {
                             if path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
-                                if let Ok(Some(group)) = st.db.project_group_for_path(&path) {
+                                if let Ok(Some(group)) = st.db.primary_group_for_path(&path) {
                                     st.workspace.set_remote(&group);
                                 }
                             } else {
@@ -2063,6 +2092,8 @@ async fn handle_request(
             }))
         }
         "window.setNativeCornerPreference" => window_corner_rpc::handle(params),
+        "browser.chromeSafeStoragePassword" => browser_keychain_rpc::handle().await,
+        "window.enableNativeSnap" => window_snap_rpc::handle(params),
         "keyboard.setGlobalShortcut" => {
             let binding = params
                 .get("binding")
@@ -2098,66 +2129,9 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "groups": groups }))
         }
-        "project.group.createRemote" => {
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
-            let remote: crate::db::RemoteWorkspace =
-                serde_json::from_value(params.get("remote").cloned().unwrap_or(Value::Null))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let group = st
-                .db
-                .create_remote_project_group(name, remote)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
-        }
-        "project.group.create" => {
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
-            let folders = params
-                .get("folders")
-                .and_then(Value::as_array)
-                .ok_or_else(|| rpc_err(1002, "folders required", "INVALID_PARAMS"))?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            let st = state.lock().await;
-            let group = st
-                .db
-                .create_project_group(name, &folders)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
-        }
-        "project.group.update" => {
-            let group_id = params
-                .get("groupId")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
-            let folders = params
-                .get("folders")
-                .and_then(Value::as_array)
-                .ok_or_else(|| rpc_err(1002, "folders required", "INVALID_PARAMS"))?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            let primary = params.get("primary").and_then(Value::as_str);
-            let st = state.lock().await;
-            let group = st
-                .db
-                .update_project_group(group_id, name, &folders, primary)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
-        }
+        "project.group.createRemote" => project_group_rpc::create_remote(state, params).await,
+        "project.group.create" => project_group_rpc::create(state, params).await,
+        "project.group.update" => project_group_rpc::update(state, params).await,
         "project.group.rename" => {
             let id = params
                 .get("groupId")
@@ -2259,83 +2233,7 @@ async fn handle_request(
             Ok(json!({ "project": project }))
         }
 
-        "projects.remove" => {
-            let path = params
-                .get("path")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let path = st
-                .db
-                .stored_project_path(path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            if crate::scheduled::project::has_running_tasks(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                return Err(rpc_err(
-                    1008,
-                    "project has running scheduled tasks",
-                    "CONFLICT",
-                ));
-            }
-            let session_ids = st
-                .db
-                .project_session_ids(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            // A running turn still owns its session's tools and working
-            // directory and is still writing to that session's transcript, so
-            // the bulk delete waits until every attached session is idle.
-            for id in &session_ids {
-                if sessions::session_has_running_turn(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
-                }
-            }
-            // Check for a running session before changing group membership.
-            // A busy project must remain in its original group.
-            // Once the project is known to be idle, detach its root as part of
-            // this delete because the group editor keeps its primary root
-            // fixed and preserves chats on detached non-primary roots (#1358).
-            // If the primary is removed, the first remaining root becomes primary. A
-            // single-folder group is just a wrapper around one project, so
-            // deleting that project also removes the now-empty group record.
-            if let Some(group) = st
-                .db
-                .stored_project_group_for_path(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                if group.roots.len() > 1 {
-                    st.db
-                        .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                } else {
-                    st.db
-                        .delete_project_group_record(&group.id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                }
-            }
-            crate::scheduled::project::pause(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut sessions_removed = 0;
-            for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    drop_session_side_data(&st, id);
-                    sessions_removed += 1;
-                }
-            }
-            let removed = st
-                .db
-                .delete_project(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            st.db
-                .delete_project_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
-        }
+        "projects.remove" => project_remove_rpc::handle(state, params).await,
         "project.memory.get" => {
             let path = params
                 .get("path")
@@ -2381,7 +2279,7 @@ async fn handle_request(
             let ws = if path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
                 let group = st
                     .db
-                    .project_group_for_path(path)
+                    .primary_group_for_path(path)
                     .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
                     .filter(|group| group.remote.is_some())
                     .ok_or_else(|| rpc_err(1007, "remote project not found", "NOT_FOUND"))?;
@@ -2407,20 +2305,11 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
         }
-        "review.turns" | "review.changes" | "review.context" => {
-            let request = review::query::Request::parse(method, params)
-                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            if remote_tools::session_remote_workspace(&st, &request.session_id)?.is_some() {
-                return Err(rpc_err(
-                    1002,
-                    "remote workspace review is unavailable",
-                    "CAPABILITY_UNAVAILABLE",
-                ));
-            }
-            let root = resolve_tool_workspace(&st, &request.session_id)?;
-            review::query::execute(&st.db, method, request, root.as_deref().map(Path::new))
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))
+        method if method.starts_with("sessionArtifacts.") => {
+            session_artifacts_rpc::handle(&state, method, params).await
+        }
+        "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
+            review_query_rpc::handle(&state, method, params).await
         }
         "review.fileTarget" | "review.rollbackFile" => {
             review_actions_rpc::handle(&state, method, params).await
@@ -2525,6 +2414,13 @@ async fn handle_request(
             st.db
                 .set_setting("app", &settings)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            if settings
+                .get("backgroundJobContinuationEnabled")
+                .and_then(Value::as_bool)
+                == Some(false)
+            {
+                st.background_tasks.cancel_continuations(None, None, None);
+            }
             // Keep the marketplace channel in memory aligned with settings.
             // Legacy source values are ignored, so this remains the official
             // channel; the renderer owns remote refresh timing.
@@ -2609,20 +2505,9 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "providers": list }))
         }
-        "providers.reorder" => {
-            let input: providers::ProviderReorderInput = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let moved = providers::reorder_providers(&st.db, &st.secrets, input)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            if !moved {
-                return Err(rpc_err(
-                    1002,
-                    "provider or reorder target not found",
-                    "INVALID_PARAMS",
-                ));
-            }
-            Ok(json!({ "ok": true }))
+        "providers.reorder" => provider_preferences::reorder(&state, params).await,
+        "providers.setModelContextPercent" => {
+            provider_preferences::context_percent(&state, params).await
         }
         "providers.create" => {
             let input: ProviderCreateInput = serde_json::from_value(params)
@@ -2686,7 +2571,18 @@ async fn handle_request(
         }
         "providers.listModels" => {
             let provider_id = params.get("providerId").and_then(|v| v.as_str());
+            let endpoint: Option<ModelDiscoveryEndpoint> =
+                serde_json::from_value(params.get("endpoint").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
+            if let Some(endpoint) = endpoint {
+                if !endpoint
+                    .matches(&st.db, provider_id.unwrap_or_default())
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                {
+                    return Ok(json!({ "models": [] }));
+                }
+            }
             let models = providers::list_models(&st.db, provider_id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "models": models }))
@@ -2695,6 +2591,14 @@ async fn handle_request(
             let input: CacheModelsParams = serde_json::from_value(params)
                 .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
+            if let Some(endpoint) = input.endpoint {
+                if !endpoint
+                    .matches(&st.db, &input.provider_id)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                {
+                    return Ok(json!({ "cached": 0, "models": [] }));
+                }
+            }
             let cached = providers::cache_discovered_models(
                 &st.db,
                 &input.provider_id,
@@ -2761,16 +2665,21 @@ async fn handle_request(
             if let Some(project) = isolated_project.as_deref() {
                 worktree_rpc::ensure_local_project(&st.db, project)?;
             }
+            // A child started during a ceiling-bound parent turn starts no broader.
             let permission_mode = if let Some(parent_id) = permission_parent {
                 Some(
-                    sessions::session_permission_mode(&st.db, &parent_id)
+                    turn_permissions::inherited_mode(&st.db, &parent_id)
                         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                         .ok_or_else(|| rpc_err(1007, "parent session not found", "NOT_FOUND"))?,
                 )
             } else {
                 None
             };
-            let session = sessions::create_session_with_mode_snapshot(
+            let project_path_str = params.get("projectPath").and_then(|v| v.as_str());
+            let expert_binding =
+                crate::session_experts::parse_expert_binding_param(&params, project_path_str)
+                    .map_err(experts_rpc::map_err)?;
+            let mut session = sessions::create_session_with_mode_snapshot(
                 &st.db,
                 sessions::SessionCreateOptions {
                     title: params
@@ -2789,10 +2698,7 @@ async fn handle_request(
                         .get("modelId")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                    project_path: params
-                        .get("projectPath")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
+                    project_path: project_path_str.map(str::to_string),
                     thinking_level,
                     permission_mode,
                     fast_mode,
@@ -2800,6 +2706,12 @@ async fn handle_request(
                 params.get("modeSnapshot"),
             )
             .map_err(modes_rpc::error)?;
+            crate::session_experts::bind_created_session(
+                &st.db,
+                &mut session,
+                expert_binding.as_ref(),
+            )
+            .map_err(experts_rpc::map_err)?;
             let Some(project) = isolated_project else {
                 let session = remote_tools::decorate_session(
                     &st.db,
@@ -2839,7 +2751,7 @@ async fn handle_request(
                 };
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
+                serde_json::to_value(*session)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
             )?;
             Ok(json!({ "session": session }))
@@ -2851,13 +2763,21 @@ async fn handle_request(
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let project_path = params
-                .get("projectPath")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| rpc_err(1002, "projectPath required", "INVALID_PARAMS"))?;
+            // An explicit `null` detaches the session from its project; a
+            // missing key or a blank string remains a caller error.
+            let project_path = match params.get("projectPath") {
+                Some(Value::Null) => None,
+                value => Some(
+                    value
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| rpc_err(1002, "projectPath required", "INVALID_PARAMS"))?,
+                ),
+            };
             let st = state.lock().await;
+            crate::session_experts::ensure_move_project_allowed(&st.db, session_id, project_path)
+                .map_err(experts_rpc::map_err)?;
             // An isolated session's worktree belongs to its project's repository.
             let isolated = crate::session_worktrees::registry::for_owner(&st.db, session_id, None)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
@@ -2888,61 +2808,32 @@ async fn handle_request(
             )?;
             Ok(json!({ "session": session }))
         }
-        "session.get" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let message_before = params.get("messageBefore").and_then(|v| v.as_i64());
-            let message_around = params
-                .get("messageAround")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned);
-            let message_limit = params.get("messageLimit").and_then(|v| v.as_i64());
-            if message_before.is_some_and(|value| value < 0)
-                || message_limit.is_some_and(|value| value <= 0)
-                || (message_around.is_some()
-                    && (message_before.is_some() || message_limit.is_none()))
-            {
-                return Err(rpc_err(
-                    1002,
-                    "session read window must use non-negative messageBefore and positive messageLimit",
-                    "INVALID_PARAMS",
-                ));
-            }
-            let content_limit = params
-                .get("contentLimit")
-                .and_then(|v| v.as_u64())
-                .map(|limit| limit.min(256 * 1024) as usize);
-            if params
-                .get("contentLimit")
-                .and_then(|value| value.as_u64())
-                .is_some_and(|value| value == 0)
-            {
-                return Err(rpc_err(
-                    1002,
-                    "session contentLimit must be positive",
-                    "INVALID_PARAMS",
-                ));
-            }
+        "contextStrategy.read"
+        | "contextStrategy.validate"
+        | "contextStrategy.write"
+        | "contextStrategy.history"
+        | "plugin.sessionContext" => {
+            context_strategy::dispatch(&mut *state.lock().await, method, &params)
+        }
+        "session.restoreContext" => {
             let st = state.lock().await;
-            let session = sessions::get_session_with_options(
-                &st.db,
-                id,
-                sessions::SessionReadOptions {
-                    message_around,
-                    message_before,
-                    message_limit,
-                    content_limit,
-                },
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let session = remote_tools::decorate_session(
-                &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
-            )?;
-            Ok(json!({ "session": session }))
+            session_restore::restore_context(&st.db, &params)
+        }
+        "session.getMetadata" => {
+            let st = state.lock().await;
+            session_restore::get_metadata(&st.db, &params)
+        }
+        "session.get" => {
+            let st = state.lock().await;
+            session_restore::get_session(&st.db, &params)
+        }
+        "session.historyPage" => {
+            let st = state.lock().await;
+            session_restore::history_page(&st.db, &params)
+        }
+        "session.containsMessage" => {
+            let st = state.lock().await;
+            session_restore::contains_message(&st.db, &params)
         }
         "todos.get" => {
             let session_id = params
@@ -2953,51 +2844,8 @@ async fn handle_request(
             todos::get_from(&st, session_id)
         }
 
-        "session.configure" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let mode = params
-                .get("mode")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "mode required", "INVALID_PARAMS"))?;
-            let thinking_level = thinking_level_param(&params)?;
-            let fast_mode = fast_mode_param(&params)?;
-            let st = state.lock().await;
-            let prepared = modes_rpc::prepare_configure(&st, id, mode, &params)?;
-            let session = sessions::configure_session_with_mode_snapshot(
-                &st.db,
-                id,
-                mode,
-                params.get("providerId").and_then(|v| v.as_str()),
-                params.get("modelId").and_then(|v| v.as_str()),
-                thinking_level.as_deref(),
-                params.get("permissionMode").and_then(|v| v.as_str()),
-                fast_mode,
-                prepared.snapshot_hash(),
-            )
-            .map_err(|e| {
-                let message = e.to_string();
-                if message.starts_with("PLAN_") {
-                    plan_rpc_err(message)
-                } else {
-                    rpc_err(1002, message, "INVALID_PARAMS")
-                }
-            })?
-            .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
-            let paused_run = modes_rpc::finish_configure(&st, prepared)?;
-            let session = remote_tools::decorate_session(
-                &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
-            )?;
-            drop(st);
-            if let Some(run) = paused_run {
-                modes_rpc::notify(&tx, &run).await;
-            }
-            Ok(json!({ "session": session }))
-        }
+        "session.configure" => session_configuration::configure(&state, &tx, params).await,
+        "session.configureModel" => session_configuration::configure_model(&state, params).await,
         "session.delete" => {
             let id = params
                 .get("id")
@@ -3006,11 +2854,11 @@ async fn handle_request(
             // Delete = discard for isolated sessions (ADR 0329); a git failure
             // keeps the session.
             worktree_rpc::remove_before_delete(&state, id).await?;
-            let st = state.lock().await;
+            let mut st = state.lock().await;
             let ok = sessions::delete_session(&st.db, id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             if ok {
-                drop_session_side_data(&st, id);
+                drop_session_side_data(&mut st, id);
             }
             drop(st);
             worktree_rpc::spawn_orphan_cleanup(&state);
@@ -3060,14 +2908,16 @@ async fn handle_request(
                     .ok_or_else(|| rpc_err(1002, "message required", "INVALID_PARAMS"))?,
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
+            let turn_id = params.get("turnId").and_then(Value::as_str);
             let st = state.lock().await;
-            sessions::append_message(&st.db, session_id, &message, turn_id.as_deref())
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true }))
+            session_append::append(
+                &st.db,
+                session_id,
+                &message,
+                turn_id,
+                params.get("retryFromTurnId"),
+                params.get("retryFromTurnIds"),
+            )
         }
         "session.saveInflightMessage" => {
             let session_id = params
@@ -3098,21 +2948,8 @@ async fn handle_request(
             Ok(json!({ "ok": true, "count": recovered.len() }))
         }
         "session.appendCompaction" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let compaction: CompactionRecord = serde_json::from_value(
-                params
-                    .get("compaction")
-                    .cloned()
-                    .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
-            )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            sessions::append_compaction(&st.db, session_id, &compaction)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true }))
+            context_strategy::append_compaction(&st, &params)
         }
         "session.replaceMessages" => {
             let session_id = params
@@ -3207,128 +3044,9 @@ async fn handle_request(
             serde_json::to_value(truncated).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
 
-        "session.saveRevision" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let root_user_id = params
-                .get("rootUserId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
-            let messages: Vec<UiMessage> = serde_json::from_value(
-                params
-                    .get("messages")
-                    .cloned()
-                    .ok_or_else(|| rpc_err(1002, "messages required", "INVALID_PARAMS"))?,
-            )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let make_active = params
-                .get("makeActive")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+        "session.getScratchPath" | "session.ensureScratchDirectory" => {
             let st = state.lock().await;
-            // An explicit index refreshes that revision's payload in place
-            // (the branch grew since it was archived); otherwise a new index.
-            let revision = match params.get("revisionIndex").and_then(|v| v.as_i64()) {
-                Some(revision_index) => sessions::refresh_message_revision(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    revision_index,
-                    &messages,
-                ),
-                None => sessions::save_message_revision(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    &messages,
-                    make_active,
-                ),
-            }
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "revision": revision }))
-        }
-        "session.saveActiveRevision" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let saved = sessions::save_active_branch_revision(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "saved": saved }))
-        }
-        "session.listRevisions" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let root_user_id = params
-                .get("rootUserId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let revisions = sessions::list_message_revisions(&st.db, session_id, root_user_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "revisions": revisions }))
-        }
-        "session.activateRevision" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let root_user_id = params
-                .get("rootUserId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
-            let revision_index = params
-                .get("revisionIndex")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| rpc_err(1002, "revisionIndex required", "INVALID_PARAMS"))?;
-            let prefix: Vec<UiMessage> =
-                serde_json::from_value(params.get("prefix").cloned().unwrap_or_else(|| json!([])))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let require_canonical = match params.get("requireCanonicalPrefix") {
-                None => false,
-                Some(Value::Bool(required)) => *required,
-                Some(_) => {
-                    return Err(rpc_err(
-                        1002,
-                        "requireCanonicalPrefix must be a boolean",
-                        "INVALID_PARAMS",
-                    ))
-                }
-            };
-            let messages = if require_canonical {
-                sessions::activate_message_revision_canonical(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    revision_index,
-                )
-            } else {
-                sessions::activate_message_revision(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    revision_index,
-                    &prefix,
-                )
-            }
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "messages": messages }))
-        }
-        "session.getScratchPath" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let path = scratch::session_dir(&st.data_dir, session_id)
-                .ok_or_else(|| rpc_err(1002, "invalid session id", "INVALID_PARAMS"))?;
-            Ok(json!({ "path": path.to_string_lossy() }))
+            session_scratch::resolve(&st, &params, method == "session.ensureScratchDirectory")
         }
 
         "session.import" => {
@@ -3491,21 +3209,8 @@ async fn handle_request(
         }
 
         "session.beginTurn" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let provider = params.get("providerId").and_then(Value::as_str);
-            let model = params.get("modelId").and_then(Value::as_str);
-            let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn(
-                    &st.db, session_id, message_id, provider, model,
-                ),
-                None => sessions::begin_turn(&st.db, session_id, provider, model),
-            }
-            .map_err(session_collaboration_rpc_err)?;
-            Ok(json!({ "turnId": turn_id }))
+            let mut st = state.lock().await;
+            session_turn_admission::begin_owned(&mut st, &params)
         }
         "session.recordUsage" => {
             let session_id = params
@@ -3525,39 +3230,8 @@ async fn handle_request(
             Ok(json!({ "ok": recorded }))
         }
         "session.endTurn" => {
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
-            let status = params
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("completed");
-            let st = state.lock().await;
-            let result = sessions::end_turn_settling(
-                &st.db,
-                turn_id,
-                status,
-                params.get("errorCode").and_then(|v| v.as_str()),
-                params.get("usage"),
-                params
-                    .get("createNotification")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true),
-                params
-                    .get("recoverInflight")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut response = json!({ "ok": result.updated });
-            if let Some(notification) = result.notification {
-                response["notification"] = json!(notification);
-            }
-            if let Some(recovered) = result.recovered {
-                response["recovered"] = json!(recovered);
-            }
-            Ok(response)
+            let mut st = state.lock().await;
+            session_turn_admission::end_owned(&mut st, &params)
         }
 
         // The Host-owned turn queue (D375 / ADR 0213). Entries are durable so
@@ -3576,7 +3250,7 @@ async fn handle_request(
                 } else if message.starts_with("session not found") {
                     rpc_err(1007, message, "SESSION_NOT_FOUND")
                 } else {
-                    rpc_err(1000, message, "INTERNAL")
+                    session_collaboration_rpc_err(e)
                 }
             })?;
             Ok(json!({ "entry": entry }))
@@ -3640,6 +3314,20 @@ async fn handle_request(
             let moved = turn_queue::reorder(&st.db, id, direction)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "moved": moved }))
+        }
+        "session.queueSteerAttempt" => {
+            let id = params
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let attempted = params
+                .get("attempted")
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| rpc_err(1002, "attempted required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let updated = turn_queue::set_steer_attempted(&st.db, id, attempted)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            Ok(json!({ "updated": updated }))
         }
 
         "notification.list" => {
@@ -3947,6 +3635,9 @@ async fn handle_request(
             let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let version = params.get("version").and_then(|v| v.as_i64());
             let target = params.get("targetPermissionMode").and_then(|v| v.as_str());
+            let ack_sha = params
+                .get("acknowledgeModifiedSha256")
+                .and_then(|v| v.as_str());
             let resolution = {
                 let guard = state.lock().await;
                 let st = &*guard;
@@ -3956,7 +3647,7 @@ async fn handle_request(
                     None
                 };
                 st.plans
-                    .resolve(
+                    .resolve_with_ack(
                         &st.db,
                         crate::plans::PlanResolveParams {
                             workspace_root: workspace.as_deref(),
@@ -3968,9 +3659,13 @@ async fn handle_request(
                             action,
                             target_permission_mode: target,
                         },
+                        ack_sha,
                     )
                     .map_err(plan_rpc_err)?
             };
+            if let Some(resp) = experts_rpc::plan_file_modified_response(&resolution) {
+                return Ok(resp);
+            }
             let state_name = if resolution.status == plans::STATUS_APPROVED {
                 "inactive"
             } else {
@@ -4046,15 +3741,18 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "status required", "INVALID_PARAMS"))?;
             let execution = {
-                let st = state.lock().await;
-                st.plans
+                let mut st = state.lock().await;
+                let execution = st
+                    .plans
                     .finish_execution(
                         &st.db,
                         execution_id,
                         status,
                         params.get("errorCode").and_then(|v| v.as_str()),
                     )
-                    .map_err(plan_rpc_err)?
+                    .map_err(plan_rpc_err)?;
+                st.model_execution_turns.release_execution(execution_id);
+                execution
             };
             emit_notification(
                 &tx,
@@ -4115,57 +3813,29 @@ async fn handle_request(
 
         "tools.list" => {
             let mut definitions = tools::builtin_tool_defs();
-            let st = state.lock().await;
-            if scheduled_settings::enabled(&st)? {
-                if let Some(items) = definitions.as_array_mut() {
-                    items.extend(scheduled_tools::definitions());
-                }
+            if let Some(items) = definitions.as_array_mut() {
+                items.extend(scheduled_tools::definitions());
             }
             Ok(json!({ "tools": definitions }))
         }
-        "backgroundTasks.list" => {
-            let st = state.lock().await;
-            Ok(json!({
-                "tasks": st.background_tasks.summaries(),
-                // The change counter is the single version source: supervisors
-                // bump it on every transition and the renderer re-lists on the
-                // matching notification.
-                "version": background_tasks::change_counter(),
-            }))
-        }
-        "backgroundTasks.output" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            match background_tasks::task_output(&st.background_tasks, id).await {
-                Ok(Some(output)) => Ok(output),
-                // `NOT_FOUND` is the registered, documented code for an unknown
-                // entity id; a dedicated TASK_NOT_FOUND would be a new contract
-                // (ErrorCodes + 08-error-codes) for no behavioural gain.
-                Ok(None) => Err(rpc_err(1007, "task not found", "NOT_FOUND")),
-                Err(message) => Err(rpc_err(1000, message, "INTERNAL")),
-            }
-        }
-        "backgroundTasks.stop" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            // Signalling is enough: the supervisor kills the tree, records the
-            // terminal state, and bumps the change counter, which fans out the
-            // `backgroundTasks.changed` notification for this same task.
-            let found = background_tasks::stop_task(&st.background_tasks, id)
-                .await
-                .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;
-            Ok(json!({ "ok": true, "found": found }))
+        "backgroundTasks.list"
+        | "backgroundTasks.output"
+        | "backgroundTasks.stop"
+        | "backgroundTasks.stopSession" => {
+            background_jobs::handle_background_task(&state, method, &params).await
         }
         "tools.execute" => {
             let call_started = std::time::Instant::now();
             let p: ToolsExecuteParams = serde_json::from_value(params.clone())
                 .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            if p.write_scope.is_some() && !crate::file_resources::is_write(&p.tool_name) {
+                return Err(rpc_err(
+                    1002,
+                    "writeScope is only valid on Write and Edit",
+                    "INVALID_PARAMS",
+                ));
+            }
+            let workspace_only = p.tool_name == "Read" && p.workspace_only;
             let _pending_file_call = if let Some(ticket) = p.file_batch_ticket.as_deref() {
                 Some(
                     state
@@ -4185,6 +3855,46 @@ async fn handle_request(
             } else {
                 None
             };
+            let notify_on_exit = p.tool_name == "Bash"
+                && p.args.get("notifyOnExit").and_then(Value::as_bool) == Some(true);
+            if p.tool_name == "Bash"
+                && p.args
+                    .get("notifyOnExit")
+                    .is_some_and(|value| !value.is_boolean())
+            {
+                return Err(rpc_err(
+                    1002,
+                    "notifyOnExit must be a boolean",
+                    "INVALID_PARAMS",
+                ));
+            }
+            if notify_on_exit {
+                let st = state.lock().await;
+                if p.tool_name != "Bash"
+                    || !p.run_in_background
+                    || p.delegation_id.is_some()
+                    || p.permission_scope.is_some()
+                    || sessions::tool_policy(&st.db, &p.session_id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                        != Some(sessions::ToolPolicy::Agent)
+                    || remote_tools::session_remote_workspace(&st, &p.session_id)?.is_some()
+                {
+                    return Err(rpc_err(
+                        1001,
+                        "notifyOnExit requires a local parent Agent background Bash job",
+                        "PERMISSION_DENIED",
+                    ));
+                }
+                let turn_id = p.turn_id.as_deref().ok_or_else(|| {
+                    rpc_err(1002, "notifyOnExit requires a turn", "INVALID_PARAMS")
+                })?;
+                background_tasks::continuations::authorize_registration(
+                    &st,
+                    &p.session_id,
+                    turn_id,
+                )
+                .map_err(|(code, message)| rpc_err(1001, message, &code))?;
+            }
             let execution_timeout_ms = tools::effective_timeout_ms(&p.tool_name, p.timeout_ms);
 
             let remote_workspace = {
@@ -4258,6 +3968,11 @@ async fn handle_request(
                 authorization
             };
             let durable_mode = authorization.mode.clone();
+            // The current relay does not negotiate scoped-write enforcement with
+            // the remote Host. Never forward the mutation without its boundary.
+            if p.write_scope.is_some() && remote_workspace.is_some() {
+                return Err(remote_tools::unsupported_write_scope());
+            }
 
             // Register before permission evaluation so tools.abort can cancel
             // an approval wait even when the tool does not own a process.
@@ -4296,7 +4011,16 @@ async fn handle_request(
                 }
             };
 
+            let mut admission_key = tool_control::key(&params, &p);
+            let mut skipped = state
+                .lock()
+                .await
+                .tool_admissions
+                .register(&mut admission_key);
             let outcome: Result<Value, JsonRpcError> = async {
+                if tool_cancellation_requested(&skipped) {
+                    return Ok(tool_control::skipped(&p, call_started));
+                }
                 let (
                     auto_decision,
                     workspace_path,
@@ -4310,60 +4034,29 @@ async fn handle_request(
                     if st.shutting_down {
                         return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
                     }
-                    // Effective permission mode (D115): per-session override
-                    // unless it is `inherit`, then the global settings default,
-                    // then `ask`. A subagent's tool call carries its own scope
-                    // (ADR 0089), which resolves the call under that mode
-                    // instead; external-path gating and the contract modes'
-                    // hard deny are untouched by the override.
-                    let session_pm = sessions::session_permission_mode(&st.db, &p.session_id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                        .filter(|m| m != "inherit");
-                    let effective_pm = match session_pm {
-                        Some(m) => m,
-                        None => st
-                            .db
-                            .get_setting("app")
-                            .ok()
-                            .flatten()
-                            .and_then(|s| {
-                                s.get("defaultPermissionMode")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::to_string)
-                            })
-                            .filter(|m| sessions::is_valid_permission_mode(m) && m != "inherit")
-                            .unwrap_or_else(|| "ask".to_string()),
-                    };
-                    let effective_pm = match p.permission_scope.as_deref() {
-                        Some(scope)
-                            if sessions::is_valid_permission_mode(scope) && scope != "inherit" =>
-                        {
-                            scope.to_string()
-                        }
-                        _ => effective_pm,
-                    };
-                    let effective_pm = authorization.cap_permission_mode(effective_pm);
-                    // Resolve the tool root from the persisted session instead of
-                    // the mutable global workspace. This keeps background turns
-                    // isolated when the renderer switches between project tabs.
-                    // The session's project remains the containment root for all
-                    // known sessions.
-                    let ws = match crate::session_worktrees::delegate::tool_root(
+                    // Effective permission mode (D115): the session mode, or a
+                    // subagent's own scope (ADR 0089), then the ceiling of the
+                    // turn the call belongs to. External-path gating and the
+                    // contract modes' hard deny are untouched by either.
+                    let effective_pm = turn_permissions::effective_tool_mode(
                         &st.db,
                         &p.session_id,
-                        p.delegation_id.as_deref(),
+                        p.turn_id.as_deref(),
+                        p.permission_scope.as_deref(),
+                        &authorization,
                     )
-                    .map_err(worktree_rpc::to_rpc)?
-                    {
-                        Some(root) => Some(root.to_string_lossy().into_owned()),
-                        None => resolve_tool_workspace_for_call(&st, &p.session_id, &p.args)?,
-                    };
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    let (ws, _) = file_batches::resolve_root(&st, &p)?;
                     let scratch = scratch::session_dir(&st.data_dir, &p.session_id);
-                    let contained_roots = local_contained_roots(
-                        &st.data_dir,
-                        &p.session_id,
-                        remote_workspace.is_some(),
-                    );
+                    let contained_roots = if workspace_only {
+                        ContainedRoots::new()
+                    } else {
+                        local_contained_roots(
+                            &st.data_dir,
+                            &p.session_id,
+                            remote_workspace.is_some(),
+                        )
+                    };
                     let external_path_permission = if remote_workspace.is_some() {
                         remote_tools::requires_external_permission(
                             ws.as_deref(),
@@ -4378,6 +4071,18 @@ async fn handle_request(
                             &p.args,
                         )
                     };
+                    if workspace_only
+                        && (remote_workspace.is_some()
+                            || ws.is_none()
+                            || ws.as_deref().map(Path::new) == scratch.as_deref()
+                            || external_path_permission)
+                    {
+                        return Err(rpc_err(
+                            1003,
+                            "File line references require a local project path",
+                            "PATH_OUTSIDE_WORKSPACE",
+                        ));
+                    }
                     let mut auto = st
                         .permissions
                         .evaluate_auto_with_permission_mode_and_risk_and_path(
@@ -4420,24 +4125,14 @@ async fn handle_request(
                             command_shell_id.clone(),
                         )
                     } else {
-                        let reason = if external_path_permission {
-                            "Accesses a path outside the session workspace"
-                        } else {
-                            match p.tool_name.as_str() {
-                                "Write" | "Edit" => "Modifies files in your workspace",
-                                "Bash" => "Runs a shell command in your workspace",
-                                name if name.starts_with("mcp_") => {
-                                    "MCP server tool requires approval"
-                                }
-                                name if name.starts_with("plugin_") => {
-                                    "Plugin-provided tool requires approval"
-                                }
-                                _ => "High-risk tool requires approval",
-                            }
-                        };
+                        let reason = PermissionManager::approval_reason(
+                            &p.tool_name,
+                            external_path_permission,
+                        );
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
+                                turn_id: p.turn_id.as_deref(),
                                 tool_call_id: &p.tool_call_id,
                                 tool_name: &p.tool_name,
                                 args_preview: p.args.clone(),
@@ -4471,19 +4166,7 @@ async fn handle_request(
                 }
                 if !cancelled {
                     if let Some(req) = request_opt {
-                        let mut permission_params = json!({
-                            "requestId": req.request_id,
-                            "sessionId": req.session_id,
-                            "toolCallId": req.tool_call_id,
-                            "toolName": req.tool_name,
-                            "risk": req.risk,
-                            "argsPreview": req.args_preview,
-                            "reason": req.reason
-                        });
-                        if let Some(shell_id) = req.command_shell_id.as_deref() {
-                            permission_params["commandShellId"] = json!(shell_id);
-                        }
-                        emit_notification(&tx, "permissions.request", permission_params).await;
+                        emit_notification(&tx, "permissions.request", json!(req)).await;
                         tracing::info!(
                             request_id = %req.request_id,
                             tool = %req.tool_name,
@@ -4505,6 +4188,10 @@ async fn handle_request(
                     }
                 } else if let Some(rx) = pending_rx {
                     tokio::select! {
+                        _ = wait_for_tool_cancellation(&mut skipped) => {
+                            cancel_pending_permission(&state, &p).await;
+                            return Ok(tool_control::skipped(&p, call_started));
+                        },
                         outcome = rx => match outcome {
                             Ok(d) => d,
                             _ => PermissionDecision::Deny,
@@ -4556,12 +4243,7 @@ async fn handle_request(
                     } else if sessions::is_contract_mode(authorization.permission_mode())
                         && !PermissionManager::plan_mode_allows(&p.tool_name)
                     {
-                        match p.tool_name.as_str() {
-                            "Write" => "WRITE_DISABLED_IN_PLAN",
-                            "Edit" => "EDIT_DISABLED_IN_PLAN",
-                            name if name.starts_with("plugin_") => "PLUGIN_DISABLED_IN_PLAN",
-                            _ => "TOOL_DISABLED_IN_PLAN",
-                        }
+                        PermissionManager::contract_denial_code(&p.tool_name)
                     } else {
                         "TOOL_DENIED"
                     };
@@ -4583,7 +4265,9 @@ async fn handle_request(
                     return Ok(denied_result);
                 }
 
-                if matches!(final_decision, PermissionDecision::AllowSession) {
+                if p.write_scope.is_none()
+                    && matches!(final_decision, PermissionDecision::AllowSession)
+                {
                     let mut st = state.lock().await;
                     st.session_grants
                         .entry(p.session_id.clone())
@@ -4642,6 +4326,7 @@ async fn handle_request(
                 };
                 let mut admission_cancellation = cancellation_receiver.clone();
                 let admitted = tokio::select! {
+                    _ = wait_for_tool_cancellation(&mut skipped) => return Ok(tool_control::skipped(&p, call_started)),
                     result = async {
                         if let Some(resources) = &file_resources {
                             tool_budget.acquire_files(&p.session_id, &p.tool_name, own_worktree,
@@ -4698,6 +4383,18 @@ async fn handle_request(
                             &p,
                             ws_path.as_deref().and_then(Path::to_str),
                         )?;
+                        if p.write_scope.is_some()
+                            && crate::mode_runs::authorization(&st.db, &p.session_id)
+                                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                                .as_ref()
+                                != Some(&authorization)
+                        {
+                            return Err(rpc_err(
+                                1002,
+                                "Session mode changed before the scoped write ran",
+                                "TOOL_CONTEXT_CHANGED",
+                            ));
+                        }
                         local_contained_roots(&st.data_dir, &p.session_id, false)
                     };
                     resources
@@ -4722,6 +4419,22 @@ async fn handle_request(
                         ),
                     )
                 };
+                let write_scope = p
+                    .write_scope
+                    .as_ref()
+                    .map(|scope| {
+                        ws_path
+                            .as_deref()
+                            .and_then(|root| scope.bind(root, &data_dir, &p.session_id))
+                            .ok_or_else(|| {
+                                rpc_err(
+                                    1003,
+                                    "Cannot verify the local workspace for this write scope",
+                                    "WRITE_SCOPE_UNAVAILABLE",
+                                )
+                            })
+                    })
+                    .transpose()?;
                 let hashline_ctx = tools::HashlineContext {
                     session_id: p.session_id.as_str(),
                     store: &hashline_store,
@@ -4735,16 +4448,26 @@ async fn handle_request(
                 let pending_review = if remote_workspace.is_some() {
                     None
                 } else {
-                    review::prepare_change(
-                        &data_dir,
-                        &p.session_id,
-                        &p.tool_call_id,
-                        ws_path.as_deref(),
-                        &local_contained_roots(&data_dir, &p.session_id, false),
-                        &p.tool_name,
-                        &p.args,
-                        external_path_permission,
-                    )
+                    let roots = local_contained_roots(&data_dir, &p.session_id, false);
+                    match &write_scope {
+                        Some(scope) => review::prepare_scoped_change(
+                            &data_dir,
+                            &p,
+                            ws_path.as_deref(),
+                            &roots,
+                            scope,
+                        ),
+                        None => review::prepare_change(
+                            &data_dir,
+                            &p.session_id,
+                            &p.tool_call_id,
+                            ws_path.as_deref(),
+                            &roots,
+                            &p.tool_name,
+                            &p.args,
+                            external_path_permission,
+                        ),
+                    }
                     .unwrap_or_else(|error| {
                         tracing::warn!(
                             session_id = %p.session_id,
@@ -4755,16 +4478,23 @@ async fn handle_request(
                         None
                     })
                 };
-                if tool_cancellation_requested(&cancellation_receiver) {
+                let invalidated = !state.lock().await.tool_admissions.claim(&admission_key);
+                if invalidated || tool_cancellation_requested(&cancellation_receiver) {
                     if let Some(pending) = pending_review {
                         review::discard_change(pending);
+                    }
+                    if invalidated {
+                        return Ok(tool_control::skipped(&p, call_started));
                     }
                     return serde_json::to_value(tool_aborted_result(&p, call_started))
                         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"));
                 }
+                let mut capture = session_artifacts_rpc::bind_capture(
+                    &state, &data_dir, &p, &tx, remote_workspace.is_none(), pending_review.is_some(),
+                ).await;
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
-                    let (shell_id, cancellation) = {
+                    let (shell_id, cancellation, auto_delivery_enabled) = {
                         let st = state.lock().await;
                         let catalog = command_shell_catalog(&st)?;
                         let Some(effective) = catalog.effective.as_ref() else {
@@ -4804,29 +4534,53 @@ async fn handle_request(
                             return serde_json::to_value(result)
                                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
                         }
-                        (effective.id.clone(), cancellation_receiver.clone())
+                        (
+                            effective.id.clone(),
+                            cancellation_receiver.clone(),
+                            background_tasks::continuations::enabled(&st).unwrap_or(false),
+                        )
                     };
+                    let eligible_for_auto_delivery = auto_delivery_enabled
+                        && p.turn_id.is_some()
+                        && p.delegation_id.is_none()
+                        && p.permission_scope.is_none()
+                        && p.mode_gate.is_none()
+                        && remote_workspace.is_none();
                     bash_options = Some(tools::BashExecutionOptions {
                         session_id: p.session_id.clone(),
                         tool_call_id: p.tool_call_id.clone(),
                         command_shell_id: shell_id,
-                        timeout_ms: execution_timeout_ms,
+                        timeout_ms: p.timeout_ms,
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
+                        artifact_capture: capture.take(),
                         run_in_background: p.run_in_background,
+                        yield_after_initial_wait: p.yield_after_initial_wait
+                            && eligible_for_auto_delivery,
+                        continuation_turn_id: if notify_on_exit || eligible_for_auto_delivery {
+                            p.turn_id.clone()
+                        } else {
+                            None
+                        },
                         app_state: Some(state.clone()),
                     });
                 }
 
-                let mut result = if p.tool_name == "TodoWrite" {
-                    // The checklist body owns its own trusted-transport checks,
-                    // the atomic write, and the after-commit notification.
+                let mut result = if session_artifacts_rpc::presents_file(&p) {
+                    session_artifacts_rpc::present(
+                        capture.take(),
+                        &p,
+                        ws_path.as_deref(),
+                        scratch_path.as_deref(),
+                        visualization_path.as_deref(),
+                        external_path_permission,
+                        call_started,
+                    )
+                    .await
+                } else if p.tool_name == "TodoWrite" {
                     todos::execute_write(&state, &tx, &p, call_started).await?
                 } else if tools::is_desktop_dispatched(&p.tool_name) {
-                    // Plugin and MCP dispatch has its own bounded default, sized
-                    // to outlast Electron's budgets; command-shell timeout
-                    // semantics apply only to Bash.
                     execute_plugin_tool(
                         &state,
                         &tx,
@@ -4850,15 +4604,18 @@ async fn handle_request(
                 } else {
                     let execute = tools::execute_tool_with_file_lease(
                         ws_path.as_deref(),
-                        scratch_path.as_deref(),
+                        scratch_path.as_deref().filter(|_| !workspace_only),
                         &p.tool_name,
                         &p.args,
                         tools::ToolExecutionOptions {
                             timeout_ms: execution_timeout_ms,
                             bash_options,
-                            allow_external_paths: external_path_permission,
+                            allow_external_paths: external_path_permission && !workspace_only,
                             hashline: Some(hashline_ctx),
-                            visualization_root: visualization_path.as_deref(),
+                            visualization_root: visualization_path
+                                .as_deref()
+                                .filter(|_| !workspace_only),
+                            write_scope,
                         },
                         Some(tool_permit.clone()),
                         file_resources.clone(),
@@ -4877,33 +4634,7 @@ async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                if let Some(pending) = pending_review {
-                    if result.ok {
-                        match review::finalize_change(&pending) {
-                            Ok(change) => {
-                                if let Some(object) = result.content.as_object_mut() {
-                                    object.insert(
-                                        "review".to_string(),
-                                        serde_json::to_value(change).map_err(|error| {
-                                            rpc_err(1000, error.to_string(), "INTERNAL")
-                                        })?,
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    session_id = %p.session_id,
-                                    tool_call_id = %p.tool_call_id,
-                                    error = %error,
-                                    "review snapshot finalization failed"
-                                );
-                                review::discard_change(pending);
-                            }
-                        }
-                    } else {
-                        review::discard_change(pending);
-                    }
-                }
+                session_artifacts_rpc::finalize_review(capture, &p, pending_review, &mut result).await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn
@@ -4919,7 +4650,19 @@ async fn handle_request(
                     .await;
                 }
 
-                let st = state.lock().await;
+                let mut st = state.lock().await;
+                // A request rejected by its one-shot boundary cannot leave
+                // behind a session-wide grant. Explicit approvals for writes
+                // that landed still follow the ordinary permission contract.
+                if p.write_scope.is_some()
+                    && result.ok
+                    && matches!(final_decision, PermissionDecision::AllowSession)
+                {
+                    st.session_grants
+                        .entry(p.session_id.clone())
+                        .or_default()
+                        .push(p.tool_name.clone());
+                }
                 // Scratch files are temp by definition: keep them out of the
                 // artifacts table so the work panel file list only shows
                 // workspace deliverables (D114).
@@ -4979,55 +4722,13 @@ async fn handle_request(
             .await;
             clear_bash_cancellation(&state, &p).await;
             clear_tool_cancellation(&state, &p).await;
+            state.lock().await.tool_admissions.finish(admission_key);
             modes_rpc::record_gate_call(&state, &p, &outcome).await;
             outcome
         }
 
-        "tools.abort" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let tool_call_id = params
-                .get("toolCallId")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
-            let tool_name = params.get("toolName").and_then(Value::as_str);
-            let mut st = state.lock().await;
-            let permission_found = st.cancel_pending_permission(session_id, tool_call_id);
-            let (cancellation_found, queued) = match tool_name {
-                Some("Bash" | "GenerateImages") => st.abort_or_queue_bash(session_id, tool_call_id),
-                Some(name) => st.abort_or_queue_tool(session_id, tool_call_id, name),
-                None => {
-                    let active_tool = st.abort_active_tool(session_id, tool_call_id);
-                    if active_tool {
-                        (true, false)
-                    } else {
-                        st.abort_or_queue_bash(session_id, tool_call_id)
-                    }
-                }
-            };
-            let remote = match sessions::session_summary(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                Some(_) => remote_tools::session_remote_workspace(&st, session_id)?.is_some(),
-                None => false,
-            };
-            if remote {
-                send_notification(
-                    &tx,
-                    "tools.remoteAbort",
-                    json!({ "sessionId": session_id, "toolCallId": tool_call_id }),
-                );
-            }
-            let found = cancellation_found || permission_found;
-            Ok(json!({
-                "ok": true,
-                "found": found,
-                "queued": queued,
-                "aborted": found || queued
-            }))
-        }
+        "tools.abort" => tool_control::abort(state, params, tx).await,
+        "tools.skipPending" => tool_control::skip(state, params).await,
 
         "permissions.evaluate" => {
             let session_id = params
@@ -5055,27 +4756,14 @@ async fn handle_request(
             else {
                 return Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND"));
             };
-            let session_pm = sessions::session_permission_mode(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .filter(|value| value != "inherit");
-            let effective_pm = session_pm
-                .or_else(|| {
-                    st.db
-                        .get_setting("app")
-                        .ok()
-                        .flatten()
-                        .and_then(|settings| {
-                            settings
-                                .get("defaultPermissionMode")
-                                .and_then(|value| value.as_str())
-                                .filter(|value| {
-                                    sessions::is_valid_permission_mode(value) && *value != "inherit"
-                                })
-                                .map(str::to_string)
-                        })
-                })
-                .unwrap_or_else(|| "ask".into());
-            let effective_pm = authorization.cap_permission_mode(effective_pm);
+            let effective_pm = turn_permissions::effective_tool_mode(
+                &st.db,
+                session_id,
+                params.get("turnId").and_then(Value::as_str),
+                None,
+                &authorization,
+            )
+            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let args = params.get("args").cloned().unwrap_or_else(|| json!({}));
             let workspace_path = resolve_tool_workspace_for_call(&st, session_id, &args)?;
             let external_path_permission =
@@ -5266,10 +4954,7 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
-            let ok = st
-                .plugins
-                .uninstall(id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let ok = context_strategy::uninstall_plugin(&mut st, id)?;
             if ok {
                 if let Err(error) = crate::plugins::remove_plugin_providers(&st.db, &st.secrets, id)
                 {
@@ -5483,21 +5168,12 @@ async fn handle_request(
             Ok(json!({ "server": server }))
         }
 
-        "skills.list" => {
-            let (level, project_path) = parse_capability_query(&params)?;
-            let mut st = state.lock().await;
-            let skills = st
-                .user_skills
-                .list(level, project_path.as_deref())
-                .map_err(skill_err)?;
-            Ok(json!({ "skills": skills }))
-        }
-        "skills.active" => {
-            let project_path = params.get("projectPath").and_then(Value::as_str);
-            let mut st = state.lock().await;
-            let skills = st.user_skills.active_for(project_path).map_err(skill_err)?;
-            Ok(json!({ "skills": skills }))
-        }
+        "skills.list"
+        | "skills.active"
+        | "skills.workspaceList"
+        | "skills.workspaceRead"
+        | "skills.remoteBinding"
+        | "skills.remoteCatalog" => skill_catalog::handle(state, method, params).await,
         "skills.disabledBuiltins" => {
             let st = state.lock().await;
             Ok(json!({ "disabled": st.user_skills.disabled_builtins() }))
@@ -5707,6 +5383,7 @@ async fn handle_request(
             let meta = st.plugins.refresh_market(force).map_err(plugin_err)?;
             Ok(meta)
         }
+        "market.browse" => market_browse_rpc::browse(&state, params).await,
         "market.search" => {
             let query = params.get("query").and_then(|v| v.as_str());
             let category = params.get("category").and_then(|v| v.as_str());
@@ -5729,66 +5406,6 @@ async fn handle_request(
             let st = state.lock().await;
             let plugin = st.plugins.market_get(id).map_err(plugin_err)?;
             Ok(json!({ "plugin": plugin }))
-        }
-        "market.install" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let version = params.get("version").and_then(|v| v.as_str());
-            let enable = params
-                .get("enable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            let auto_update = params
-                .get("autoUpdate")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let granted = params
-                .get("grantedPermissions")
-                .cloned()
-                .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
-            // An install outlives one request from the interface's point of
-            // view: it resolves where the package is, downloads it from one
-            // mirror after another, verifies it and registers it. Every one of
-            // those steps is worth showing, which is what the observer does,
-            // and the token is what the cancel channel flips.
-            let cancel = crate::plugins::CancelToken::default();
-            // Armed outside AppState: cancelInstall must flip this flag while
-            // install still holds the state lock for the download.
-            crate::plugins::progress::arm_active_cancel(&cancel);
-            let mut observer = RpcInstallObserver {
-                tx: tx.clone(),
-                cancel: cancel.clone(),
-                last: None,
-                last_phase: None,
-            };
-            let mut st = state.lock().await;
-            st.plugins.set_install_cancel(Some(cancel));
-            let outcome = st.plugins.install_from_market_observed(
-                id,
-                version,
-                enable,
-                auto_update,
-                granted,
-                &mut observer,
-            );
-            // Whatever happened, nothing is cancellable any more: a token left
-            // in place would answer the next cancel for an install that is
-            // already over.
-            st.plugins.set_install_cancel(None);
-            let result = outcome.map_err(plugin_err)?;
-            Ok(json!({ "result": result }))
-        }
-        "market.cancelInstall" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            // Do not take AppState: the install holds that lock while bytes
-            // arrive, and waiting on it would make cancel a no-op.
-            let cancelled = crate::plugins::progress::cancel_active_install();
-            Ok(json!({ "cancelled": cancelled, "id": id }))
         }
         "market.checkUpdates" => {
             let refresh_remote = params
@@ -5890,6 +5507,61 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
+    async fn market_cancel_answers_while_a_download_holds_app_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let state = Arc::new(Mutex::new(app));
+        let _download_lock = state.lock().await;
+        let token = crate::plugins::CancelToken::default();
+        let owner = Arc::as_ptr(&state) as usize;
+        let _active = crate::plugins::progress::arm_active_cancel(owner, "demo.hello", &token);
+        for (id, expected) in [
+            ("demo.other", false),
+            ("demo.hello", true),
+            ("demo.hello", false),
+        ] {
+            let reply = tokio::time::timeout(
+                Duration::from_millis(250),
+                handle_request(
+                    state.clone(),
+                    "market.cancelInstall",
+                    json!({ "id": id }),
+                    mpsc::unbounded_channel().0,
+                ),
+            )
+            .await
+            .expect("cancel must not wait for the download")
+            .unwrap();
+            assert_eq!(reply, json!({ "id": id, "cancelled": expected }));
+        }
+        assert_eq!(
+            token.stop_reason(),
+            Some(crate::plugins::InstallStop::Cancelled)
+        );
+    }
+
+    #[tokio::test]
+    async fn market_cancel_checks_handshake_and_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppState::open(dir.path()).unwrap();
+        let state = Arc::new(Mutex::new(app));
+        let cancel = || {
+            handle_request(
+                state.clone(),
+                "market.cancelInstall",
+                json!({ "id": "demo.hello" }),
+                mpsc::unbounded_channel().0,
+            )
+        };
+        assert_eq!(cancel().await.unwrap_err().message, "handshake required");
+        state.lock().await.handshook = true;
+        assert_eq!(cancel().await.unwrap()["cancelled"], false);
+        state.lock().await.shutting_down = true;
+        assert_eq!(cancel().await.unwrap_err().message, "host is shutting down");
+    }
+
+    #[tokio::test]
     async fn bounded_history_mutation_rpcs_return_only_mutation_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = AppState::open(dir.path()).unwrap();
@@ -5933,55 +5605,6 @@ mod tests {
             deleted,
             json!({"ok": true, "deleted": false, "deletedCount": 0})
         );
-    }
-
-    #[tokio::test]
-    async fn canonical_activation_rpc_rejects_missing_anchor_and_keeps_legacy_prefix() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = AppState::open(dir.path()).unwrap();
-        app.handshook = true;
-        let session = sessions::create_session(&app.db, None, None, None, None, None).unwrap();
-        let root = json!({"id":"root", "role":"user", "content":"archived", "createdAt":"2026-10-26T00:00:00Z"});
-        let message = serde_json::from_value(root.clone()).unwrap();
-        sessions::save_message_revision(&app.db, &session.id, "root", &[message], false).unwrap();
-        let state = Arc::new(Mutex::new(app));
-        let tx = mpsc::unbounded_channel().0;
-        let strict = handle_request(
-            state.clone(),
-            "session.activateRevision",
-            json!({
-                "sessionId":session.id, "rootUserId":"root", "revisionIndex":1,
-                "requireCanonicalPrefix":true
-            }),
-            tx.clone(),
-        )
-        .await
-        .unwrap_err();
-        assert!(strict.message.contains("anchor missing"));
-        let prefix = json!({"id":"legacy-prefix", "role":"user", "content":"prefix", "createdAt":"2026-10-26T00:00:00Z"});
-        let legacy = handle_request(
-            state.clone(),
-            "session.activateRevision",
-            json!({
-                "sessionId":session.id, "rootUserId":"root", "revisionIndex":1, "prefix":[prefix]
-            }),
-            tx.clone(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(legacy["messages"][0]["id"], "legacy-prefix");
-        let canonical = handle_request(
-            state,
-            "session.activateRevision",
-            json!({
-                "sessionId":session.id, "rootUserId":"root", "revisionIndex":1,
-                "requireCanonicalPrefix":true
-            }),
-            tx,
-        )
-        .await
-        .unwrap();
-        assert_eq!(canonical["messages"][0]["id"], "legacy-prefix");
     }
 
     #[tokio::test]
@@ -6457,6 +6080,167 @@ mod tests {
         .unwrap();
         assert_eq!(updated["group"]["name"], "Adjusted");
         assert_eq!(updated["group"]["roots"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn project_group_update_rpc_relocates_the_active_single_root_workspace() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let old = data_dir.path().join("old");
+        let new = data_dir.path().join("new");
+        fs::create_dir(&old).unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        app_state.workspace.set(&old);
+        let state = Arc::new(Mutex::new(app_state));
+        let created = handle_request(
+            state.clone(),
+            "project.group.create",
+            json!({ "name": "Movable", "folders": [old] }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let group_id = created["group"]["id"].as_str().unwrap();
+        fs::rename(&old, &new).unwrap();
+
+        handle_request(
+            state.clone(),
+            "project.group.update",
+            json!({
+                "groupId": group_id,
+                "name": "Movable",
+                "folders": [new],
+                "primary": new,
+            }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let workspace = handle_request(
+            state,
+            "workspace.get",
+            json!({}),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            workspace["workspace"]["path"],
+            json!(crate::db::canonical_project_path(&new.to_string_lossy()).unwrap())
+        );
+    }
+
+    #[tokio::test]
+    async fn project_group_update_rpc_follows_a_two_step_relocation() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let old = data_dir.path().join("old");
+        let new = data_dir.path().join("new");
+        fs::create_dir(&old).unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        app_state.workspace.set(&old);
+        let state = Arc::new(Mutex::new(app_state));
+        let send = |method: &'static str, params: Value| {
+            let state = state.clone();
+            async move {
+                handle_request(state, method, params, mpsc::unbounded_channel().0)
+                    .await
+                    .unwrap()
+            }
+        };
+        let created = send(
+            "project.group.create",
+            json!({ "name": "Movable", "folders": [old] }),
+        )
+        .await;
+        let group_id = created["group"]["id"].as_str().unwrap().to_string();
+        let old_path = created["group"]["primaryPath"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        {
+            let st = state.lock().await;
+            crate::sessions::create_session(
+                &st.db,
+                Some("Existing chat".into()),
+                Some("agent".into()),
+                None,
+                None,
+                Some(old_path.clone()),
+            )
+            .unwrap();
+        }
+        fs::rename(&old, &new).unwrap();
+        let new_path = crate::db::canonical_project_path(&new.to_string_lossy()).unwrap();
+
+        send(
+            "project.group.update",
+            json!({
+                "groupId": group_id,
+                "name": "Movable",
+                "folders": [old_path, new],
+                "primary": new,
+            }),
+        )
+        .await;
+        let workspace = send("workspace.get", json!({})).await;
+        assert_eq!(workspace["workspace"]["path"], json!(old_path));
+
+        send(
+            "project.group.update",
+            json!({
+                "groupId": group_id,
+                "name": "Movable",
+                "folders": [new],
+                "primary": new,
+            }),
+        )
+        .await;
+        let workspace = send("workspace.get", json!({})).await;
+        assert_eq!(workspace["workspace"]["path"], json!(new_path));
+    }
+
+    #[tokio::test]
+    async fn project_group_update_rpc_keeps_workspace_when_the_old_folder_exists() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let old = data_dir.path().join("old");
+        let other = data_dir.path().join("other");
+        fs::create_dir(&old).unwrap();
+        fs::create_dir(&other).unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let before = app_state.workspace.set(&old).path;
+        let state = Arc::new(Mutex::new(app_state));
+        let created = handle_request(
+            state.clone(),
+            "project.group.create",
+            json!({ "name": "Swap", "folders": [old] }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        handle_request(
+            state.clone(),
+            "project.group.update",
+            json!({
+                "groupId": created["group"]["id"],
+                "name": "Swap",
+                "folders": [other],
+                "primary": other,
+            }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let workspace = handle_request(
+            state,
+            "workspace.get",
+            json!({}),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(workspace["workspace"]["path"], json!(before));
     }
 
     #[tokio::test]
@@ -7060,11 +6844,7 @@ mod tests {
         let canonical =
             crate::db::canonical_project_path(&solo_path).expect("canonical project path");
         let st = state.lock().await;
-        assert!(st
-            .db
-            .stored_project_group_for_path(&canonical)
-            .unwrap()
-            .is_none());
+        assert!(st.db.primary_group_for_path(&canonical).unwrap().is_none());
         assert!(st
             .db
             .list_projects()
@@ -8096,7 +7876,7 @@ mod tests {
         assert_eq!(
             state
                 .db
-                .project_group_for_path(&resolved)
+                .primary_group_for_path(&primary.to_string_lossy())
                 .unwrap()
                 .unwrap()
                 .id,
@@ -8112,6 +7892,55 @@ mod tests {
             crate::workspace::simple_canonicalize(Path::new(&fallback)).unwrap(),
             crate::workspace::simple_canonicalize(&primary).unwrap()
         );
+
+        let member_session = sessions::create_session(
+            &state.db,
+            Some("Existing secondary task".into()),
+            Some("agent".into()),
+            None,
+            None,
+            Some(member.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        let resolved = resolve_tool_workspace_for_call(
+            &state,
+            &member_session.id,
+            &json!({ "path": primary.join("README.md") }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            crate::workspace::simple_canonicalize(Path::new(&resolved)).unwrap(),
+            crate::workspace::simple_canonicalize(&primary).unwrap()
+        );
+    }
+
+    #[test]
+    fn temporary_tool_workspace_does_not_inherit_a_group_that_lists_its_scratch() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::open(dir.path()).unwrap();
+        let session =
+            sessions::create_session(&state.db, None, Some("agent".into()), None, None, None)
+                .unwrap();
+        let scratch = resolve_tool_workspace(&state, &session.id)
+            .unwrap()
+            .unwrap();
+        let unrelated = dir.path().join("unrelated");
+        fs::create_dir(&unrelated).unwrap();
+        state
+            .db
+            .create_project_group(
+                "Scratch owner",
+                &[scratch.clone(), unrelated.to_string_lossy().into_owned()],
+            )
+            .unwrap();
+        let resolved = resolve_tool_workspace_for_call(
+            &state,
+            &session.id,
+            &json!({ "path": unrelated.join("file.txt") }),
+        )
+        .unwrap();
+        assert_eq!(resolved, Some(scratch));
     }
 
     #[test]
@@ -8190,6 +8019,7 @@ mod tests {
                 allow_external_paths: false,
                 hashline: None,
                 visualization_root: None,
+                write_scope: None,
             },
         )
         .await;
@@ -8211,6 +8041,7 @@ mod tests {
                 allow_external_paths: false,
                 hashline: None,
                 visualization_root: None,
+                write_scope: None,
             },
         )
         .await;
@@ -8263,31 +8094,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(retry_settings["infiniteProviderRetry"], true);
-
-        handle_request(
-            state.clone(),
-            "settings.set",
-            json!({ "goalBudget": { "maxTurns": 40, "maxTokens": null } }),
-            tx.clone(),
-        )
-        .await
-        .unwrap();
-        let goal_settings = handle_request(state.clone(), "settings.get", json!({}), tx.clone())
-            .await
-            .unwrap();
-        assert_eq!(
-            goal_settings["goalBudget"],
-            json!({ "maxTurns": 40, "maxTokens": null })
-        );
-        let invalid_goal = handle_request(
-            state.clone(),
-            "settings.set",
-            json!({ "goalBudget": { "maxTurns": 0, "maxTokens": null } }),
-            tx.clone(),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(invalid_goal.data.unwrap()["errorCode"], "INVALID_PARAMS");
 
         handle_request(
             state.clone(),
@@ -9382,6 +9188,15 @@ mod tests {
 
     #[tokio::test]
     async fn tools_abort_cancels_a_pending_write_approval_before_it_can_mutate_files() {
+        cancel_pending_write("tools.abort", "TOOL_ABORTED").await;
+    }
+
+    #[tokio::test]
+    async fn steering_skips_a_pending_write_and_revokes_its_approval() {
+        cancel_pending_write("tools.skipPending", "TOOL_SKIPPED").await;
+    }
+
+    async fn cancel_pending_write(method: &str, expected: &str) {
         let data_dir = tempfile::tempdir().unwrap();
         let project = data_dir.path().join("project");
         fs::create_dir_all(&project).unwrap();
@@ -9419,6 +9234,7 @@ mod tests {
                 json!({
                     "sessionId": pending_session_id,
                     "toolCallId": "write-stop-pending-approval",
+                    "admissionId": "4f50cb31-c550-4feb-b06c-832d65097df1",
                     "toolName": "Write",
                     "args": {
                         "path": destination_for_tool,
@@ -9443,10 +9259,11 @@ mod tests {
 
         let aborted = handle_request(
             state.clone(),
-            "tools.abort",
+            method,
             json!({
                 "sessionId": session.id,
                 "toolCallId": "write-stop-pending-approval",
+                "admissionId": "4f50cb31-c550-4feb-b06c-832d65097df1",
                 "toolName": "Write"
             }),
             mpsc::unbounded_channel().0,
@@ -9459,7 +9276,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(result["errorCode"], "TOOL_ABORTED");
+        assert_eq!(result["errorCode"], expected);
         assert!(!destination.exists());
         assert_bash_registry_empty(&state).await;
         assert!(state.lock().await.active_tool_cancellations.is_empty());
@@ -10502,6 +10319,51 @@ mod tests {
         .unwrap();
         assert_eq!(auto["ok"], true);
         assert_eq!(auto["content"]["root"], "external");
+
+        let scoped = handle_request(
+            state.clone(),
+            "tools.execute",
+            json!({
+                "sessionId": session.id,
+                "toolCallId": "outside-composer-read",
+                "toolName": "Read",
+                "args": { "path": outside_file.to_string_lossy(), "offset": 0, "limit": 1 },
+                "workspaceOnly": true,
+                "mode": "agent"
+            }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            scoped.message,
+            "File line references require a local project path"
+        );
+
+        let project_file = project.join("note.txt");
+        fs::write(&project_file, "before\nselected line\nafter\n").unwrap();
+        let scoped = handle_request(
+            state,
+            "tools.execute",
+            json!({
+                "sessionId": session.id,
+                "toolCallId": "inside-composer-read",
+                "toolName": "Read",
+                "args": { "path": project_file.to_string_lossy(), "offset": 1, "limit": 1 },
+                "workspaceOnly": true,
+                "mode": "agent"
+            }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(scoped["ok"], true);
+        let content = scoped["content"]["content"].as_str().unwrap();
+        assert!(content.contains("selected line"), "{content}");
+        assert!(
+            !content.contains("before") && !content.contains("after"),
+            "{content}"
+        );
     }
 
     #[tokio::test]
@@ -10965,22 +10827,27 @@ mod tests {
         .await
         .unwrap();
         let provider_id = created["provider"]["id"].as_str().unwrap();
+        let endpoint = json!({ "baseUrl": "http://localhost:11434/v1", "apiStyle": "" });
 
         let cached = handle_request(
             state.clone(),
             "providers.cacheModels",
             json!({
                 "providerId": provider_id,
+                "endpoint": endpoint,
                 "models": [
                     {
                         "modelId": "model-a",
                         "displayName": "Model A",
-                        "capabilities": ["text"]
+                        "capabilities": ["text"],
+                        "contextWindow": 500000,
+                        "reportedContextWindow": 500000
                     },
                     {
                         "modelId": "model-b",
                         "displayName": "Model B",
-                        "capabilities": ["text", "reasoning"]
+                        "capabilities": ["text", "reasoning"],
+                        "contextWindow": 128000
                     }
                 ]
             }),
@@ -10991,16 +10858,48 @@ mod tests {
         assert_eq!(cached["cached"], 2);
 
         let listed = handle_request(
-            state,
+            state.clone(),
             "providers.listModels",
-            json!({ "providerId": provider_id }),
-            tx,
+            json!({ "providerId": provider_id, "endpoint": endpoint }),
+            tx.clone(),
         )
         .await
         .unwrap();
         assert_eq!(listed["models"].as_array().unwrap().len(), 2);
         assert_eq!(listed["models"][1]["modelId"], "model-b");
         assert_eq!(listed["models"][1]["capabilities"][1], "reasoning");
+        assert_eq!(listed["models"][0]["reportedContextWindow"], 500000);
+        assert_eq!(listed["models"][1]["contextWindow"], 128000);
+        assert!(listed["models"][1].get("reportedContextWindow").is_none());
+
+        handle_request(
+            state.clone(),
+            "providers.update",
+            json!({ "id": provider_id, "baseUrl": "http://localhost:11435/v1" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let rejected = handle_request(
+            state.clone(),
+            "providers.cacheModels",
+            json!({ "providerId": provider_id, "endpoint": endpoint, "models": [
+                { "modelId": "stale", "displayName": "Stale", "reportedContextWindow": 500000 }
+            ] }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rejected["cached"], 0);
+        let stale_read = handle_request(
+            state,
+            "providers.listModels",
+            json!({ "providerId": provider_id, "endpoint": endpoint }),
+            tx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stale_read["models"], json!([]));
     }
 
     #[tokio::test]
@@ -11257,11 +11156,27 @@ mod update_settings_tests {
     use super::*;
 
     #[test]
+    fn foreground_cache_warming_settings_require_boolean() {
+        for value in [json!(null), json!("true"), json!(1), json!([]), json!({})] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": value})).is_err()
+            );
+        }
+        for enabled in [true, false] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": enabled})).is_ok()
+            );
+        }
+    }
+
+    #[test]
     fn validates_update_preference_and_reminder_version() {
         for value in [
             json!({}),
             json!({"updatePreference": "automatic"}),
             json!({"updatePreference": "manual"}),
+            json!({"updateChannel": "stable"}),
+            json!({"updateChannel": "beta"}),
             json!({"lastNotifiedUpdateVersion": "0.15.9"}),
             json!({"updateDismissedVersion": "0.15.9"}),
             json!({"updateDismissedVersion": null}),
@@ -11271,6 +11186,8 @@ mod update_settings_tests {
         for value in [
             json!({"updatePreference": "sometimes"}),
             json!({"updatePreference": null}),
+            json!({"updateChannel": "nightly"}),
+            json!({"updateChannel": null}),
             json!({"lastNotifiedUpdateVersion": "  "}),
             json!({"lastNotifiedUpdateVersion": 12}),
             json!({"lastNotifiedUpdateVersion": "x".repeat(129)}),

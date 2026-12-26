@@ -64,6 +64,7 @@ export function createEventPersistence({
 }: EventPersistenceDependencies): {
   subagentTagged: (message: UiMessage, envelope: AgentEventEnvelope) => UiMessage;
   persistAgentEvent: (envelope: AgentEventEnvelope) => UiMessage | undefined;
+  persistInterruptionMessage: (sessionId: string, turnId: string, message: UiMessage) => Promise<void>;
   beginTranscriptRewrite: (sessionId: string) => {
     commit: () => void;
     rollback: () => void;
@@ -83,6 +84,28 @@ export function createEventPersistence({
     while (pendingWrites.size > 0) {
       await Promise.allSettled([...pendingWrites]);
     }
+  }
+
+  async function persistInterruptionMessage(sessionId: string, turnId: string, message: UiMessage): Promise<void> {
+    inflightSnapshots.delete(sessionId);
+    completionNoticeTurns.delete(turnId);
+    const host = runtimeState.host;
+    if (host?.isAvailable()) {
+      try {
+        // A queued prompt appends directly to the Host, so the crash card
+        // needs its own acknowledgement before turn finalization releases it.
+        await host.call("session.appendMessage", { sessionId, turnId, message });
+        return;
+      } catch (error) {
+        logger.app("persistence", "warn", "interruption message append failed", {
+          sessionId, data: String(error),
+        });
+      }
+    }
+    await persistenceOutbox.enqueue({
+      key: `message:${sessionId}:${message.id}`,
+      sessionId, turnId, message,
+    }, () => runtimeState.host);
   }
 
   function beginTranscriptRewrite(sessionId: string) {
@@ -238,8 +261,7 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     return;
   }
   if (event.type === "agent_end") {
-    // A late terminal event must not close a newer turn, nor restate the
-    // regenerate branch archive below on its behalf.
+    // A late terminal event must not close a newer turn.
     if (isStaleTerminalEvent(envelope)) return;
     completionNoticeTurns.delete(envelope.turnId ?? turnId ?? "");
     const turnFinalization = finishTurn(envelope.sessionId, "completed", undefined, {
@@ -258,49 +280,6 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
           data: String(error),
         });
       }));
-    // Persist the completed branch as the active regenerate revision when the
-    // latest user turn carries revision metadata (ChatGPT-style history).
-    trackWrite((async () => {
-      try {
-        if (!runtimeState.host) return;
-        // The turn's final assistant message may still be in the outbox. Archive
-        // a branch that is missing it and the answer is missing from the restored
-        // branch forever, so drain first and skip the archive if the host cannot
-        // take the writes right now. The yield lets a message_end enqueued in
-        // this same event-loop turn reach the queue before it is measured.
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        for (let attempt = 0; attempt < 3 && persistenceOutbox.size() > 0; attempt += 1) {
-          await persistenceOutbox.flush(() => runtimeState.host);
-        }
-        if (persistenceOutbox.size() > 0) {
-          logger.app("persistence", "warn", "skipped regenerate branch archive", {
-            sessionId: envelope.sessionId,
-            data: { pending: persistenceOutbox.size() },
-          });
-          return;
-        }
-        // One host call does the read, the archive and the pager stamp under the
-        // RPC lock. The read-modify-write this replaced raced the append above
-        // and wrote a stale transcript back over the final message.
-        const saved = await runtimeState.host.call<{
-          saved?: { root?: UiMessage } | null
-        }>("session.saveActiveRevision", { sessionId: envelope.sessionId });
-        const root = saved.saved?.root;
-        if (!root) return;
-        // This acknowledges a pager stamp on an existing user row. A terminal
-        // message event would append an older root outside the loaded window.
-        emitAgentEvent({
-          sessionId: envelope.sessionId,
-          ts: Date.now(),
-          event: { type: "user_message_persisted", optimisticMessageId: root.id, message: root },
-        } satisfies AgentEventEnvelope);
-      } catch (error) {
-        logger.app("persistence", "warn", "save active regenerate branch failed", {
-          sessionId: envelope.sessionId,
-          data: String(error),
-        });
-      }
-    })());
     return;
   }
   if (event.type === "message_end" && event.message.role === "user" && !envelope.parentToolCallId) {
@@ -313,10 +292,31 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     if (preceding) steeringReplies.add(preceding.id);
     for (const message of [preceding, event.message]) {
       if (!message) continue;
-      void persistenceOutbox.enqueue({
+      const append = {
         key: `message:${envelope.sessionId}:${message.id}`,
         sessionId: envelope.sessionId, message, turnId: envelope.turnId ?? turnId,
-      }, () => runtimeState.host).catch((error) => {
+      };
+      const write = message === event.message && event.message.steering
+        ? persistenceOutbox.enqueueAndConfirm(append, () => runtimeState.host)
+        : persistenceOutbox.enqueue(append, () => runtimeState.host);
+      if (message === event.message && event.message.steering) {
+        // The Host append must be acknowledged before the queue item may be consumed.
+        trackWrite(write.then(() => emitAgentEvent({
+          ...envelope,
+          event: {
+            type: "user_message_persisted",
+            optimisticMessageId: event.message.id,
+            message: event.message,
+          },
+        })));
+      }
+      void write.catch((error) => {
+        if (message === event.message && event.message.steering) {
+          void runtimeState.agentHostBridge?.failPromotedDeliveryPersistence(
+            envelope.sessionId,
+            event.message.id,
+          );
+        }
         logger.app("persistence", "warn", "steering transcript enqueue failed", {
           sessionId: envelope.sessionId, data: String(error),
         });
@@ -360,7 +360,8 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
       completionNoticeTurns.delete(messageTurnId);
     if (
       empty && !carriesTool && !event.message.error && !reservedForSteering &&
-      !isCompletionNoticeReply && !event.message.providerReplay
+      !isCompletionNoticeReply && !event.message.providerReplay && !event.message.usage &&
+      !event.message.responseDurationMs && !event.message.responseOutputTokens
     ) {
       return;
     }
@@ -370,7 +371,7 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
           key: `message:${envelope.sessionId}:${event.message.id}`,
           sessionId: envelope.sessionId,
           message: subagentTagged(event.message, envelope),
-          turnId,
+          turnId: messageTurnId,
         },
         () => runtimeState.host,
       )
@@ -449,5 +450,5 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     return message;
   }
 }
-  return { subagentTagged, persistAgentEvent, beginTranscriptRewrite, flush };
+  return { subagentTagged, persistAgentEvent, persistInterruptionMessage, beginTranscriptRewrite, flush };
 }

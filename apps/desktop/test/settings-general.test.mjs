@@ -141,9 +141,10 @@ test("settings destinations own one subject each", () => {
   // Appearance is looks only: the machine-level cards moved to System.
   assert.match(appearanceSource, /<ThemeRow /);
   assert.match(appearanceSource, /<LanguageRow /);
-  assert.match(appearanceSource, /<FontFamilyRow /);
+  assert.match(appearanceSource, /<FontFamilyRow\s/);
+  assert.match(appearanceSource, /field="codeFontFamily"/);
   assert.match(appearanceSource, /<FontSizeRow /);
-  assert.match(appearanceSource, /<RadialMenuSettings\b/);
+  assert.doesNotMatch(appearanceSource, /<RadialMenuSettings\b/);
   assert.match(appearanceSource, /<StartupAnimationRows\b/);
   assert.doesNotMatch(appearanceSource, /<NetworkProxySection /);
   assert.doesNotMatch(appearanceSource, /<StorageSettingsSection\b/);
@@ -178,7 +179,7 @@ test("settings destinations own one subject each", () => {
   assert.match(behaviorSource, /settings\.execution/);
   assert.match(behaviorSource, /CommandShellRow/);
   assert.match(behaviorSource, /infiniteProviderRetry: settings\.infiniteProviderRetry !== true/);
-  assert.match(behaviorSource, /scheduledTasksEnabled: settings\.scheduledTasksEnabled === false/);
+  assert.doesNotMatch(behaviorSource, /scheduledTasksEnabled/);
   assert.match(behaviorSource, /<ComputerUseSettings\b/);
   assert.doesNotMatch(behaviorSource, /settings\.defaultsTitle/);
   assert.doesNotMatch(behaviorSource, /<ShowThinkingRow /);
@@ -513,7 +514,7 @@ test("settings nav keeps a flat searchable index with titled visual groups", () 
   const systemEntry = entry("system", "sync");
   assert.doesNotMatch(settingsSearchSource, /settings\.defaultsTitle/);
   assert.match(appearanceEntry, /settings\.theme/);
-  assert.match(appearanceEntry, /settings\.radialMenu/);
+  assert.doesNotMatch(appearanceEntry, /radialMenu|sidebarRunningRail|sidebarRecentSessionsFoldable/);
   assert.doesNotMatch(appearanceEntry, /settings\.proxy/);
   assert.doesNotMatch(appearanceEntry, /settings\.storage\.title/);
   assert.match(chatEntry, /settings\.transcriptDisplayMode/);
@@ -579,6 +580,14 @@ test("settings rail uses short parallel labels and descriptive page titles", () 
     assert.match(trLocaleSource, new RegExp(`${key.split(".").at(-1)}:`));
   }
   assert.match(settingsPageSource, /className="settings-page-subtitle"/);
+  assert.match(
+    stylesSource,
+    /\.settings-page-header\s*\{[^}]*align-items:\s*flex-start;/s,
+  );
+  assert.match(
+    stylesSource,
+    /\.settings-section-title\s*\{[^}]*min-height:\s*38px;[^}]*align-items:\s*center;/s,
+  );
   assert.match(settingsSearchSource, /id: "agent",[\s\S]*?keywordKeys/);
   assert.doesNotMatch(
     settingsSearchSource,
@@ -592,7 +601,7 @@ test("Plugins marketplace keeps official refresh without source settings", () =>
     /MarketplaceSourceSettings|pluginMarketSource|pluginMarketCustomUrl|marketProvider|marketCustomUrl|marketSource/,
   );
   assert.match(pluginsPageSource, /api\.marketRefresh\(true\)/);
-  assert.match(pluginsPageSource, /refreshMarket\(query, \{ refreshRemote: true \}\)/);
+  assert.match(pluginsPageSource, /refreshMarket\(\{ refreshRemote: true \}\)/);
   assert.doesNotMatch(settingsPageSource, /ExtensionMarketSection/);
   assert.doesNotMatch(settingsPageSource, /tab === "extensions"/);
 });
@@ -606,6 +615,26 @@ test("settings compact pickers hug the current label on the shared menu select",
     stylesSource,
     /\.settings-language-trigger,\s*\.settings-theme-trigger,\s*\.settings-menu-select-trigger,\s*\.settings-font-trigger\s*\{[^}]*width:\s*max-content/s,
   );
+});
+
+test("settings model pickers widen past the compact control cap", async () => {
+  // "Provider · vendor/model-id" labels were clipped by the 240px row control
+  // and the 280px menu; model pickers opt into a wider column.
+  assert.match(
+    stylesSource,
+    /\.settings-row-control:has\(> \.settings-model-select\),\s*\.settings-row > \.settings-model-select\s*\{[^}]*max-width:\s*min\(400px, 60%\)/s,
+  );
+  assert.match(
+    stylesSource,
+    /\.settings-menu-select-menu\s*\{[^}]*max-width:\s*min\(440px, calc\(100vw - 48px\)\)/s,
+  );
+  for (const path of [
+    "../src/components/settings/ImageGenerationModelRow.tsx",
+    "../src/features/settings/computer-use/ComputerUseSettings.tsx",
+  ]) {
+    const source = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.match(source, /className="[^"]*settings-model-select[^"]*"/, path);
+  }
 });
 
 test("native select menus keep readable theme colors across the app on Windows", () => {

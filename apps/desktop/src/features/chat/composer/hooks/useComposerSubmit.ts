@@ -3,16 +3,20 @@ import {
   serializeComposerFileReferences,
   serializeInlineComposerFileReferences,
 } from "@pi-desktop/shared";
-import type { AppState } from "../../../../stores/app-store";
+import { useAppStore, type AppState } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import { runExtensionCommand, runPaletteCommand } from "../../../../lib/commands";
 import { resolveComposerCommand } from "../../../../hooks/use-composer-autocomplete";
+import {
+  HOME_DRAFT_KEY,
+  draftKeyForSession,
+  isDraftAttachmentPath,
+} from "../../../../lib/composer-draft-cache";
 import {
   parseSlashSubmission,
   resolveSlashDispatch,
 } from "../slash-dispatch";
 import { readEditorValue, type ComposerFileReference } from "../editor";
-import { nextSendableQueuedPrompt, type QueuedPrompt } from "../../../../lib/queued-prompts";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import type { ComposerDraftController } from "./useComposerDraft";
 import { submitWithLatestDraftRestore } from "./submit-with-latest-draft-restore.mjs";
@@ -25,16 +29,16 @@ type UseComposerSubmitOptions = {
   sendBlocked: boolean;
   localCommandsAllowed?: boolean;
   steeringAllowed?: boolean;
+  expertConfirmationPending?: boolean;
   invalidateComposerTransforms: () => void;
   pasting: boolean;
   activeFileReferences: ComposerFileReference[];
   t: TFunction;
   sendPrompt: AppState["sendPrompt"];
   steerPrompt: AppState["steerPrompt"];
-  sendQueuedNow: AppState["sendQueuedNow"];
-  /** This session's follow-ups; the steer shortcut promotes the first one. */
-  queuedPrompts: readonly QueuedPrompt[];
   showToast: AppState["showToast"];
+  /** Convert bare `/plan` or `/goal` into the fixed row-1 col-1 task chip. */
+  onActivateTaskChip?: (taskKind: "plan" | "goal", override?: { value: string; cursor: number }) => void;
   /** Record an accepted submission for ArrowUp recall. */
   recordHistory?: (snapshot: ComposerDraftSnapshot, sessionId: string) => void;
   draft: Pick<
@@ -47,7 +51,11 @@ type UseComposerSubmitOptions = {
   >;
 };
 
-export type ComposerSubmitController = { submit: (steering?: boolean) => Promise<void> };
+export type ComposerSubmitController = {
+  submit: (steering?: boolean, promoteDraft?: boolean) => Promise<void>;
+};
+
+const inFlightSubmitKeys = new Set<string>();
 
 /**
  * Own send orchestration. It receives the draft controller as a narrow
@@ -63,36 +71,36 @@ export function useComposerSubmit({
   sendBlocked,
   localCommandsAllowed = true,
   steeringAllowed = true,
+  expertConfirmationPending = false,
   invalidateComposerTransforms,
   pasting,
   activeFileReferences,
   t,
   sendPrompt,
   steerPrompt,
-  sendQueuedNow,
-  queuedPrompts,
   showToast,
+  onActivateTaskChip,
   recordHistory,
   draft,
 }: UseComposerSubmitOptions): ComposerSubmitController {
-  const submit = async (steering = false) => {
+  const submit = async (steering = false, promoteDraft = false) => {
     const rawText = draft.ref.current ? readEditorValue(draft.ref.current) : value;
     // An image chip keeps its place in the prompt: main resolves the `@path` it
     // serializes to against the attachment it prepared, so the image block
     // arrives where the user put it instead of trailing the text.
     const inlineContent = serializeInlineComposerFileReferences(rawText, activeFileReferences);
     const serializedContent = serializeComposerFileReferences(rawText, activeFileReferences);
-    // A follow-up that was queued during the turn has already left the editor,
-    // so the steer shortcut would otherwise find no draft and do nothing. With
-    // the composer empty it sends the first waiting row now instead, which is
-    // the same promotion its own Send now button performs.
     if (!serializedContent) {
-      const waiting = steering && !sendBlocked ? nextSendableQueuedPrompt(queuedPrompts) : undefined;
-      if (waiting) await sendQueuedNow(waiting.id);
+      if (steering && expertConfirmationPending) {
+        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+      }
       return;
     }
     if (sendBlocked || (steering && !steeringAllowed)) {
       if (pasting) showToast(t("chat.pasteInProgress"), { variant: "info" });
+      else if (steering && expertConfirmationPending) {
+        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+      }
       return;
     }
     invalidateComposerTransforms();
@@ -131,29 +139,66 @@ export function useComposerSubmit({
       if (dispatch.action === "dispatch") {
         const command = dispatch.command;
         const commandBody = dispatch.body;
-        const isModeCommand =
-          command.id === "builtin.mode.agent" ||
-          command.id === "builtin.mode.plan" ||
-          command.id === "builtin.mode.goal";
-        if (isModeCommand && commandBody) {
+        const isTaskSlashCommand =
+          command.id === "builtin.task.plan" || command.id === "builtin.task.goal";
+        if (isTaskSlashCommand && !commandBody && onActivateTaskChip) {
+          onActivateTaskChip(command.id === "builtin.task.goal" ? "goal" : "plan", {
+            value: "",
+            cursor: 0,
+          });
+          return;
+        }
+        if (isTaskSlashCommand && commandBody) {
+          if (!modelReady) {
+            showToast(t("errors.MODEL_NOT_CONFIGURED"), { variant: "error" });
+            return;
+          }
           try {
-            await runPaletteCommand(command.id);
+            const taskKind = command.id === "builtin.task.goal" ? "goal" : "plan";
             const visibleDraft = rawText.trim();
             const visibleCommandEnd = visibleDraft.search(/\s/);
             const visibleCommandBody =
               visibleCommandEnd === -1
                 ? ""
                 : visibleDraft.slice(visibleCommandEnd).trim();
-            const accepted = await sendPrompt(
-              serializeInlineComposerFileReferences(
-                visibleCommandBody,
-                activeFileReferences,
-              ),
-              draft.draftSnapshot(visibleCommandBody),
-              activeSessionId ?? undefined,
-              captureAcceptedSession,
-            );
-            if (accepted) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            const baseSnapshot = draft.draftSnapshot(visibleCommandBody);
+            const taskSnapshot: ComposerDraftSnapshot = {
+              ...baseSnapshot,
+              fileReferences: [
+                {
+                  path: taskKind,
+                  name: taskKind === "goal" ? t("settings.modeGoal") : t("settings.modePlan"),
+                  kind: "task",
+                },
+                ...baseSnapshot.fileReferences.filter((ref) => ref.kind !== "task"),
+              ],
+            };
+            const staged = taskSnapshot.fileReferences.some(ref => !ref.plugin && isDraftAttachmentPath(ref.path));
+            const sendTask = async () => {
+              const accepted = await sendPrompt(
+                serializeInlineComposerFileReferences(
+                  visibleCommandBody,
+                  activeFileReferences,
+                ),
+                taskSnapshot,
+                activeSessionId ?? undefined,
+                captureAcceptedSession,
+                promoteDraft,
+              );
+              if (staged) {
+                submittedDraft.fileReferences = taskSnapshot.fileReferences.filter(ref => ref.kind !== "task");
+              } else if (accepted) {
+                draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+                if (submittedDraftKey === HOME_DRAFT_KEY && acceptedSessionId) {
+                  draft.clearDraftForKey(draftKeyForSession(acceptedSessionId));
+                }
+              }
+              return accepted;
+            };
+            if (staged) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            const accepted = staged
+              ? await submitWithLatestDraftRestore(submittedDraftKey, sendTask, () => draft.restoreDraftForKey(submittedDraftKey, submittedDraft))
+              : await sendTask();
             if (accepted) remember();
           } catch (error) {
             showToast(error instanceof Error ? error.message : String(error), {
@@ -176,9 +221,16 @@ export function useComposerSubmit({
         }
         if (!commandBody) {
           try {
+            const isCompaction = command.kind === "builtin" && command.id === "builtin.agent.compact";
+            if (isCompaction) {
+              const active = useAppStore.getState();
+              if (!activeSessionId || active.activeSessionId !== activeSessionId || active.isRunning) return;
+              // The compaction RPC settles after the checkpoint has finished.
+              draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            }
             if (command.kind === "builtin") await runPaletteCommand(command.id);
             else await api.executeCommand(command.id);
-            draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            if (!isCompaction) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
             remember();
           } catch (error) {
             showToast(error instanceof Error ? error.message : String(error), {
@@ -203,11 +255,22 @@ export function useComposerSubmit({
             submittedDraft,
             activeSessionId ?? undefined,
             captureAcceptedSession,
+            promoteDraft,
           ),
       () => draft.restoreDraftForKey(submittedDraftKey, submittedDraft),
     );
     if (accepted) remember();
   };
 
-  return { submit };
+  const guardedSubmit = async (steering = false, promoteDraft = false) => {
+    if (inFlightSubmitKeys.has(draftKey)) return;
+    inFlightSubmitKeys.add(draftKey);
+    try {
+      await submit(steering, promoteDraft);
+    } finally {
+      inFlightSubmitKeys.delete(draftKey);
+    }
+  };
+
+  return { submit: guardedSubmit };
 }

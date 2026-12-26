@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   bundleAgentRuntime,
@@ -101,6 +102,12 @@ test(
       );
       assert.match(sidecarSource, /import\(["']\.\/chunks\/native-pi-session-/);
       assert.match(sidecarSource, /import\(["']\.\/chunks\/runner-/);
+      const genUiChunk = sidecarSource.match(
+        /import\(["']\.\/(chunks\/gen-ui-fragment-check-[^"']+\.js)["']\)/,
+      );
+      assert.ok(genUiChunk, "the optional visualization check loads from its own chunk");
+      const genUi = await import(pathToFileURL(join(bundleDir, genUiChunk[1])).href);
+      assert.equal(typeof genUi.checkGenUiFragment, "function");
 
       const childEnv = {
         ...process.env,
@@ -175,7 +182,7 @@ test(
       });
 
       assert.equal(result.exitCode, 0, result.stderr);
-      assert.deepEqual(received.get(1)?.result, { ok: true, runtimes: 0 });
+      assert.deepEqual(received.get(1)?.result, { ok: true, runtimes: 0, busy: false });
       assert.deepEqual(received.get(2)?.result?.sessions, []);
     } finally {
       if (child && child.exitCode === null && child.signalCode === null) {

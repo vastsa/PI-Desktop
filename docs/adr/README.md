@@ -16,19 +16,52 @@ Each ADR includes:
 - Consequences
 - Alternatives (optional)
 
+Keep records short: state the decision and its main consequences, not the
+implementation log or validation evidence. Behavior lives in the code, specs,
+and tests. Superseded records keep only a stub; the long-form originals stay in
+git history.
+
 ## Index
 
 
 | ID | Title | Status |
 |---|---|---|
+| idle-quit | [Skip explicit quit confirmation when idle](idle-quit.md) | Proposed |
+| compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282 and 0302) |
+| remove-answer-revisions | [Remove answer versions and confirm destructive resends](remove-answer-revisions.md) | Accepted (supersedes 0060, 0216) |
+| frozen-plugin-session-context | [Freeze scoped plugin data outside system instructions](frozen-plugin-session-context.md) | Accepted |
+| session-artifacts | [Session-owned file versions and managed command outputs](session-artifacts.md) | Accepted |
+| public-webui-reverse-proxy | [Password access behind a local HTTPS reverse proxy](public-webui-reverse-proxy.md) | Accepted |
+| async-background-task-and-subagent-scheduling | [Decoupled asynchronous background Bash tasks and cross-turn subagents](async-background-task-and-subagent-scheduling.md) | Accepted |
+| request-lifecycle-across-automatic-turns | [Request boundaries across automatic turns](request-lifecycle-across-automatic-turns.md) | Accepted |
+| desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
+| model-context-percent | [Keep context preferences separate from model ceilings](model-context-percent.md) | Accepted |
+| lan-webui-code-pairing | [A one-time code pairs a LAN WebUI device directly](lan-webui-code-pairing.md) | Accepted |
+| lan-webui-project-access | [Device confirmation grants access to all local LAN WebUI projects](lan-webui-project-access.md) | Superseded |
+| lan-webui-session-model-selection | [Paired LAN WebUI devices can select a session model](lan-webui-session-model-selection.md) | Accepted |
+| lan-webui-session-reasoning-level | [Paired LAN WebUI devices can choose a session reasoning level](lan-webui-session-reasoning-level.md) | Accepted |
+| lan-webui-tool-approvals | [A trusted LAN device can decide its own pending tool requests](lan-webui-tool-approvals.md) | Accepted |
+| lan-webui-permission-parity | [Apply Desktop tool permissions to paired LAN turns](lan-webui-permission-parity.md) | Accepted |
+| lan-webui-attachments | [Send LAN browser attachments with the chat turn](lan-webui-attachments.md) | Accepted |
+| manual-goal-admission | [Recover a manual Goal resume after unavailable admission](manual-goal-admission.md) | Accepted |
+| turn-permission-ceiling | [Host-core enforces the remote permission ceiling per turn](turn-permission-ceiling.md) | Accepted |
+| codemode-sandbox-boundary | [Codemode sandbox execution boundary](codemode-sandbox-boundary.md) | Accepted |
+| scheduled-goal-resume | [Validate a scheduled Goal resumption in Host Core](scheduled-goal-resume.md) | Accepted |
+| ptc-mode | [PTC as a built-in execution mode](ptc-mode.md) | Accepted |
 | mode-definitions | [User-definable modes as staged workflows](mode-definitions.md) | Proposed |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
-| steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Accepted |
+| steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Superseded |
+| cooperative-steering | [Steering invalidates pending work, not running tools](cooperative-steering.md) | Accepted |
+| bundled-file-manager-ssh-agent | [Bundled File Manager uses the desktop SSH agent](bundled-file-manager-ssh-agent.md) | Accepted |
+| windows-ssh-askpass | [Windows native SSH askpass](windows-ssh-askpass.md) | Accepted (amends ADR 0293) |
+| file-manager-line-references | [File Manager line references](file-manager-line-references.md) | Implemented candidate |
 | composer-pasted-directory-references | [Composer pasted directory references](composer-pasted-directory-references.md) | Accepted |
 | plugin-projects-list | [Read-only durable project enumeration for plugins](plugin-projects-list.md) | Accepted |
+| plugin-session-context-cards | [Data-only plugin cards for local sessions](plugin-session-context-cards.md) | Implemented candidate |
 | append-only-review-state | [Append-only review state](append-only-review-state.md) | Implemented candidate |
 | lossless-tool-image-storage | [Lossless tool-image storage and bounded history mutations](lossless-tool-image-storage.md) | Implemented candidate |
 | plugin-remote-workspace-reads | [Plugin reads in remote workspaces](plugin-remote-workspace-reads.md) | Implemented candidate |
+| plugin-net-fetch-binary-response | [Bounded binary response mode for plugin net.fetch](plugin-net-fetch-binary-response.md) | Accepted |
 | browser-background-lifecycle | [Browser page execution outlives side-panel presentation](browser-background-lifecycle.md) | Accepted |
 | asktool-draft-survives-session-switch | [AskTool drafts survive a card remount](asktool-draft-survives-session-switch.md) | Accepted |
 | tool-abort-abandons-host-call | [A user stop ends the turn even when the running tool cannot be cancelled](tool-abort-abandons-host-call.md) | Accepted for implementation |
@@ -78,7 +111,7 @@ Each ADR includes:
 | 0027 | Make pi-ai authoritative for model metadata | Superseded for chat metadata |
 | 0028 | Scope work-panel runtime contexts to conversations | Accepted |
 | 0029 | Separate native-window and work-panel resize ownership | Superseded in part by 0032 |
-| 0030 | Turn-boundary context checkpoint compaction | Accepted |
+| 0030 | Turn-boundary context checkpoint compaction | Accepted; failure handling amended by [global context strategies](global-context-strategies.md) |
 | 0031 | Keep composer prompt rows free of brand icons | Accepted |
 | 0032 | Reserve native width for the docked work panel | Accepted (amended by 0033 and 0122) |
 | 0033 | Internal-dock work panel (no native window expansion) | Superseded by 0122 |
@@ -97,7 +130,7 @@ Each ADR includes:
 | 0046 | Categorized process log files | Accepted |
 | 0047 | Context usage inspector with exact and estimated token sources | Accepted |
 | 0048 | Lazy per-turn tool activation | Accepted |
-| 0049 | Recover automatic context compaction failures with a retained tail | Accepted (preflight guard amended by ADR 0282) |
+| 0049 | Recover automatic context compaction failures with a retained tail | Superseded for new checkpoints by [global context strategies](global-context-strategies.md) |
 | 0050 | Bounded provider stream recovery and diagnostics | Accepted |
 | 0051 | Isolate host RPC stdio from the Tokio blocking pool | Accepted |
 | 0052 | Plan operating state and approval boundary | Superseded by 0053 |
@@ -108,11 +141,11 @@ Each ADR includes:
 | 0057 | Permission-gated external paths and portable native search | Accepted for implementation |
 | 0058 | Extensions Page Density and Theme-Readable Button Surfaces | Accepted |
 | 0059 | Persist Composer Clipboard Files in Session Scratch | Accepted (amended 2026-09-14 for #138: prefer editable clipboard text over generated image copies) |
-| 0060 | Archive the Regenerate Branch Under the RPC Lock | Accepted |
-| 0061 | Imperceptible background context compaction | Accepted (amends 0030 / 0049; clauses 2/4/6/7/8 amended by 0064) |
+| 0060 | Archive the Regenerate Branch Under the RPC Lock | Superseded by remove-answer-revisions |
+| 0061 | Imperceptible background context compaction | Amended by 0064 and [global context strategies](global-context-strategies.md) |
 | 0062 | Bounded Subagents Behind a Task Tool | Accepted for implementation (`maxTurns` clause withdrawn by 0253) |
 | 0063 | A Managed Surface for Global Subagent Definitions | Accepted for implementation (`maxTurns` field withdrawn by 0253) |
-| 0064 | Codex-parity context compaction | Accepted (amended by D623 / issue #970: 90% inline trigger) |
+| 0064 | Codex-parity context compaction | Amended by D623 (90% inline trigger) and [global context strategies](global-context-strategies.md) |
 | 0065 | Smooth shell layout and stream feedback | Accepted for implementation |
 | 0066 | Empty home direct bottom composer | Accepted for implementation (amends D111) |
 | 0067 | ChatGPT-inspired empty-home starter guidance | Superseded by D206 |
@@ -127,7 +160,7 @@ Each ADR includes:
 | 0076 | Capture the Windows-reserved plugin launcher chord in host-core | Accepted |
 | 0077 | Add an interactive multi-question asktool | Accepted for implementation |
 | 0078 | Cross-platform tray-resident minimize | Accepted for implementation (amended by 0117, 0123, and tray-session-shortcuts) |
-| 0079 | Use VitePress for the bilingual documentation site | Accepted |
+| 0079 | Use VitePress for the bilingual documentation site | Accepted; Chinese mirror scope amended by ADR chinese-docs-entry-points-only |
 | 0080 | Prewarm the global plugin launcher after boot | Accepted |
 | 0081 | Host-owned cross-platform plugin panel chrome | Accepted |
 | 0082 | Localized and page-adaptive plugin panel chrome | Accepted |
@@ -137,7 +170,7 @@ Each ADR includes:
 | 0086 | Keep macOS on the regular activation policy | Accepted |
 | 0087 | Replace textual Edit matching with a line-anchored, tag-verified contract | Accepted for implementation (amends 0043 / 0069) |
 | 0088 | Plugin file access is declared per mode, and deletion is recoverable | Accepted (continues 0008 D009) |
-| 0089 | Proactive Background Subagent Delegation | Accepted for implementation |
+| 0089 | Proactive Background Subagent Delegation | Superseded in part by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) |
 | 0090 | User-Configurable Close Behavior with Close-to-Tray | Accepted for implementation |
 | 0091 | Route provider rate limits through bounded same-turn retry | Accepted (amends 0050) |
 | 0092 | Use a plugin-owned surface with a host window-control capsule | Accepted |
@@ -214,7 +247,7 @@ Each ADR includes:
 | 0163 | Transcript File References Render as Previewable Chips | Accepted |
 | 0164 | Parent agents collaborate across conversations | Superseded by 0165 |
 | 0165 | Withdraw the A2A / Peer coordination stack | Accepted (supersedes 0147 / 0162 / 0164) |
-| 0166 | Parent-judged subagent lifetime | Accepted (amends 0089 / 0119 / 0129; fatal-error path amended by 0189; `maxTurns` backstop withdrawn by 0253) |
+| 0166 | Parent-judged subagent lifetime | Superseded in part by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (amends 0089 / 0119 / 0129; `maxTurns` backstop withdrawn by 0253) |
 | 0167 | Agent-chosen Bash timeout | Accepted (amends 0054 / D190 / D273) |
 | 0168 | Main-owned http(s)/mailto allowlist for `openExternal` | Accepted (amends 0109) |
 | 0169 | Classified file preview and live workspace events for plugin views | Accepted (amends 0104 / 0105 / 0109 / 0111) |
@@ -237,7 +270,7 @@ Each ADR includes:
 | 0186 | Summarize First-Turn Session Titles with a Main-Owned One-Shot | Superseded by 0323 |
 | 0187 | Focus-Aware Native Task Notifications | Accepted (amends 0107 / D117) |
 | 0188 | Preserve distinct credentials during model configuration import | Accepted (amends 0179 / D342) |
-| 0189 | Parent fatal error aborts leftover delegates | Accepted (amends 0166 / D328) |
+| 0189 | Parent fatal error aborts leftover delegates | Superseded by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) |
 | 0190 | Host-gated large-file and dropped-file access | Accepted |
 | 0191 | Label Both macOS Release Architectures | Accepted (amends 0145 / D353) |
 | 0192 | Alias a configured model and make model ids copyable | Accepted (amends D266) |
@@ -263,7 +296,7 @@ Each ADR includes:
 | 0213 | Persist the Host-owned turn queue in host-core | Accepted |
 | 0214 | Trusted extensions run in the Agent sidecar | Accepted (v1 implemented; amended by D388 / ADR 0215) |
 | 0215 | Agent extensions are a plugin contribution | Accepted (implemented) |
-| 0216 | Truncate regenerates under the RPC lock | Accepted (amends 0060 / 0127; issue #211) |
+| 0216 | Truncate regenerates under the RPC lock | Superseded by remove-answer-revisions |
 | 0217 | Host stdout sender must not outlive serve | Accepted (amends 0216; issue #211) |
 | 0218 | Effective image-input overrides across Composer and transport | Accepted (amends 0101 / D243) |
 | 0219 | User-invoked Skills in the composer slash menu | Accepted (amends D123 / D174 / ADR 0024 / ADR 0039) |
@@ -289,6 +322,7 @@ Each ADR includes:
 | 0236 | Restore archived projects when session import adds a bound session | Accepted |
 | 0237 | Keep Session Orchestration in an Official Plugin | Accepted |
 | 0238 | Prioritize MainChat in the three-column shell | Accepted (amends ADR 0226) |
+| plugin-registered-worker-hierarchy | [Plugin-registered worker hierarchy](plugin-registered-worker-hierarchy.md) | Accepted (#2645) |
 | 0239 | Host-owned session collaboration messages | Accepted (amends ADR 0237 / 0165 / 0213; amended by D446) |
 | 0240 | Independent session discovery and navigable collaboration projections | Accepted (amends ADR 0239) |
 | 0241 | Ship the file view as a vendored, updatable plugin | Accepted (supersedes ADR 0105; issue #304) |
@@ -305,6 +339,8 @@ Each ADR includes:
 | global-sidebar-pins | [Show pinned conversations in a global sidebar section](global-sidebar-pins.md) | Accepted (amends ADR 0016; issue #306) |
 | 0250 | [Structured, bounded, and redacted process logs](0250-structured-bounded-redacted-process-logs.md) | Accepted for implementation |
 | 0262 | [Chat file references complete in main and open in the file view](0262-chat-file-refs-open-in-the-file-view.md) | Accepted (amends ADR 0163 / ADR 0241) |
+| plugin-view-open-request-identity | [Identify explicit plugin view open requests](plugin-view-open-request-identity.md) | Accepted (amends ADR 0262) |
+| positioned-chat-files-in-file-manager | [Open positioned conversation files in File Manager](positioned-chat-files-in-file-manager.md) | Accepted (amends ADR 0262) |
 | 0263 | [Expose a project's folder roots and complete references across them](0263-project-folder-roots-for-plugin-views.md) | Accepted (amends ADR 0262; ADR 0249 §5) |
 | 0264 | [Host-mediated file actions follow the folder a view is browsing](0264-host-mediated-actions-follow-the-browsed-folder.md) | Accepted (amends ADR 0263; ADR 0249 §5) |
 | active-turn-steering | Bind Composer steering to the active durable turn | Accepted (active-turn-steering; issue #164) |
@@ -337,7 +373,7 @@ Each ADR includes:
 | 0279 | [Resumable subagent delegations](0279-resumable-subagent-delegations.md) | Accepted for implementation (amends ADR 0062; ADR 0089; issue #513) |
 | 0280 | [Plugin-owned UI localizes from the host locale](0280-plugin-owned-ui-localizes-from-host-locale.md) | Accepted (amends ADR 0267; ADR 0159) |
 | 0281 | [Host speech capability](0281-host-speech-capability.md) | Accepted for implementation (amends ADR 0257) |
-| 0282 | [Retry and right-size the compaction summary before retained-tail recovery](0282-compaction-summary-retry-and-sizing.md) | Accepted (amends ADR 0049; issue #543) |
+| 0282 | [Retry and right-size the compaction summary before retained-tail recovery](0282-compaction-summary-retry-and-sizing.md) | Retry and sizing retained; recovery superseded by [global context strategies](global-context-strategies.md) |
 | 0283 | [Remote MCP server OAuth 2.1 authentication](0283-remote-mcp-oauth.md) | Accepted |
 | 0284 | [Headless runtime boundary in `packages/host-runtime`](0284-headless-runtime-boundary.md) | Accepted for implementation (D447; ADR 0205 R2 prerequisite) |
 | 0285 | [`RACP-WS` transport in `packages/racp`](0285-racp-ws-transport.md) | Accepted for implementation (D448; ADR 0205 R2) |
@@ -357,7 +393,7 @@ Each ADR includes:
 | 0299 | [Subagent context budget and delegate compaction](0299-subagent-context-budget.md) | Accepted for implementation (amends ADR 0064; extends ADR 0062 / ADR 0279) |
 | 0300 | [Host-owned encrypted portable configuration sync](0300-host-owned-encrypted-portable-configuration-sync.md) | Partially superseded by S3-only configuration backup/sync |
 | 0301 | [Explicit append-only WebDAV compatibility mode](0301-explicit-append-only-webdav-compatibility-mode.md) | Superseded by S3-only configuration backup/sync |
-| 0302 | [A failed compaction keeps the recent window, and an oversized summary is chunked](0302-compaction-fallback-recent-window-and-chunked-summary.md) | Accepted for implementation (issue #827; amends ADR 0049 / ADR 0282) |
+| 0302 | [A failed compaction keeps the recent window, and an oversized summary is chunked](0302-compaction-fallback-recent-window-and-chunked-summary.md) | Chunk reserve amended by [bounded summaries](compaction-summary-convergence.md); recovery superseded by [global context strategies](global-context-strategies.md) |
 | 0303 | [A skill package carries resources far above the document cap](0303-skill-package-resource-limits.md) | Accepted for implementation (amends ADR 0300) |
 | 0304 | [Trust the network endpoints the user enters themselves](0304-user-supplied-endpoint-trust.md) | Accepted for implementation (amends ADR 0243 / 0245 / 0247; follows ADR 0142 / 0257 / 0300) |
 | 0305 | [Keep scheduled-task execution settings task-owned](0305-scheduled-task-execution-settings.md) | Accepted for implementation (amends scheduled-desktop-automations) |
@@ -389,6 +425,7 @@ Each ADR includes:
 | 0326 | [Verified SSH Host installation and daily startup](0326-verified-ssh-host-installation.md) | Accepted for experimental implementation (amends ADR 0292; Linux SSH qualification and publication pending) |
 | 0327 | [Automatic remote Host version realignment](0327-remote-host-version-realignment.md) | Accepted for experimental implementation (amends ADR 0326 item 6; Linux SSH qualification pending) |
 | 0328 | [Open arbitrary local files in the embedded Browser](0328-browser-arbitrary-local-files.md) | Accepted (D657; amends ADR 0170; issue #1627) |
+| session-checkout-context | [Read message-pane Git context from the session checkout](session-checkout-context.md) | Accepted (#2646) |
 | 0329 | [Isolate parallel sessions of one project in git worktrees](0329-session-worktree-isolation.md) | Accepted (Windows E2E pending) |
 | 0330 | [Open scoped HTML files in the work-panel Browser from plugins](0330-open-html-files-in-work-panel-browser-from-plugins.md) | Accepted |
 | 0331 | [Plugin session follow and host-owned work-panel reveal](0331-plugin-session-follow-and-work-panel-reveal.md) | Accepted |
@@ -396,6 +433,7 @@ Each ADR includes:
 | 0334 | [OpenAI Fast mode as a per-session switch gated by model settings](0334-openai-fast-mode.md) | Accepted |
 | plugin-fetch-redirect-policy | [Host-enforced plugin fetch redirect policy](plugin-fetch-redirect-policy.md) | Accepted (implementation candidate for #1475) |
 
+| remote-project-skills | [Read project Skills from the paired workspace](remote-project-skills.md) | Accepted |
 | local-agent-remote-workspace-tools | [Local Agent and model requests for remote workspaces](local-agent-remote-workspace-tools.md) | Accepted for implementation |
 | 0332 | [macOS keeps its translucent window surface with an opaque opt-out](0332-macos-opaque-window-surface.md) | Accepted (D665, amended by D666 and D667; supersedes the macOS vibrancy window backing from D348; issue #1064) |
 | gen-ui-inline-visualization | [Inline generative UI visualizations](gen-ui-inline-visualization.md) | Accepted (D671) |
@@ -412,4 +450,29 @@ Each ADR includes:
 | 0344 | [Computer use grants the whole desktop automatically, and Stop is the boundary](0344-computer-use-whole-desktop-grant.md) | Accepted (D682; amends ADR 0342 §4 and §6) |
 | 0345 | [One settings destination owns one subject](0345-one-settings-destination-one-subject.md) | Accepted (D684; amends D143, D166, D678) |
 | 0346 | [`@agent` mentions route a turn to a named subagent](0346-composer-agent-mentions.md) | Accepted (issue #986; extends 0024 / 0062) |
+| 0347 | [Windows computer use prefers accessibility patterns and falls back to recorded physical input](0347-windows-computer-use-patterns-with-physical-fallback.md) | Accepted (D682; amends ADR 0342 §10 and §11) |
+| 0348 | [The vendored file manager declares context cards and link opening](0348-vendored-file-manager-declares-context-cards-and-link-opening.md) | Accepted (amends ADR 0241 §2) |
+| 0349 | [Bind delegated scratch writes to the current session](0349-explicit-delegated-scratch-writes.md) | Accepted |
+| 0350 | [Pay for plugin UI at the point of demand](0350-demand-driven-plugin-slots.md) | Proposed |
+| 0351 | [An unsent New Task follows a project switch](0351-unsent-new-task-follows-project-switch.md) | Accepted (amends ADR 0113) |
+| 0352 | [Active session directory discovery for plugins](0352-active-session-directory-for-plugins.md) | Accepted |
+| config-sync-root-identity | [Bind portable root content to the registered project](config-sync-root-identity.md) | Proposed (amends ADR 0300; issue #2932) |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
+| chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |
+| windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |
+| plan-approval-session-permission | [Plan approval defaults to the owning Session's permission](plan-approval-session-permission.md) | Accepted; amends ADR 0053 and ADR 0158 |
+| plugin-transcript-selection-views | [Docked views can accept transcript selections](plugin-transcript-selection-views.md) | Accepted (issue #2395) |
+| plugin-view-placement-and-scope | [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) | Accepted (issue #2472; extends 0104) |
+| opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Superseded by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (#2143) |
+| plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
+| plugin-retained-composer-suggestions | [Retain opt-in Composer suggestions in the renderer](plugin-retained-composer-suggestions.md) | Accepted (#2939) |
+| browser-element-pick-to-composer | [Browser element picks go to the Composer as HTML files](browser-element-pick-to-composer.md) | Accepted (issue #2393) |
+| browser-idle-page-release | [Release Browser pages that sit hidden and idle](browser-idle-page-release.md) | Accepted (issue #2798; amends retained-browser-pages-per-tab and browser-background-lifecycle) |
+
+| bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
+| project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |
+| task-thinking-override | [Per-delegation thinking override on Task](task-thinking-override.md) | Accepted |
+| ci-review-git-objects | [Read pinned Git objects during automated PR inspection](ci-review-git-objects.md) | Accepted |
+| stateful-sharded-pr-review | [Stateful incremental and sharded automated PR reviews](stateful-sharded-pr-review.md) | Accepted |
+| global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |
+| session-experts-and-task-slots | [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](session-experts-and-task-slots.md) | Accepted (#3008) |

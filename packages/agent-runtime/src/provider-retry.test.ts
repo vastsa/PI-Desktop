@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createAssistantMessageEventStream,
+  normalizeContext,
   type AssistantMessage,
 } from "@earendil-works/pi-ai";
+import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import {
   captureProviderResponse,
   carriesRetryDelayHeaders,
@@ -18,6 +20,7 @@ import {
   STREAM_IDLE_TIMEOUT_DEFAULT_MS,
   STREAM_IDLE_TIMEOUT_FLOOR_MS,
   streamIdleTimeoutMs,
+  isOutputLimitRejection,
   outputTokenCeiling,
   stripOutputLimitFields,
   withoutDerivedOutputLimit,
@@ -25,7 +28,7 @@ import {
 } from "./provider-retry.js";
 import { activeNodeTransportRoute } from "./node-proxy.js";
 import { describeProviderFetchFailure } from "./provider-transport-recovery.js";
-import type { ClassifiedAgentError } from "./agent-errors.js";
+import { classifyAgentError, type ClassifiedAgentError } from "./agent-errors.js";
 
 const model = {
   id: "model",
@@ -1122,6 +1125,10 @@ const DEEPSEEK_OUTPUT_CEILING =
   "400 Invalid max_tokens value, the valid range of max_tokens is [1, 8192]";
 const GROQ_OUTPUT_CEILING =
   "`max_tokens` must be less than or equal to `16384`, the maximum value for `max_tokens` is less than the `context_window` for this model";
+const PERPLEXITY_OUTPUT_CEILING =
+  '400: {"error":{"message":"max_tokens must be at most 128000","type":"invalid_request","code":400,"param":"max_tokens"}}';
+const MINIMAX_OUTPUT_CEILING =
+  "400: invalid params, model[MiniMax-M2] does not support max tokens > 196608 (2013)";
 
 describe("outputTokenCeiling", () => {
   it("reads the upper bound of a DeepSeek max_tokens range", () => {
@@ -1164,9 +1171,57 @@ describe("outputTokenCeiling", () => {
     ).toBe(16384);
   });
 
+  it("reads a Perplexity at-most ceiling with or without backticks", () => {
+    expect(outputTokenCeiling("max_tokens must be at most 128000")).toBe(128000);
+    expect(outputTokenCeiling("`max_tokens` must be at most 128000")).toBe(128000);
+    expect(outputTokenCeiling(PERPLEXITY_OUTPUT_CEILING)).toBe(128000);
+    expect(
+      outputTokenCeiling("InvalidRequestError: max_tokens must be at most 4096"),
+    ).toBe(4096);
+    expect(
+      outputTokenCeiling("max_completion_tokens must be at most 8,192"),
+    ).toBe(8192);
+    expect(
+      outputTokenCeiling("`max_output_tokens` must be at most `4096`"),
+    ).toBe(4096);
+  });
+
+  it("reads a MiniMax max tokens ceiling and ignores the business code", () => {
+    expect(
+      outputTokenCeiling(
+        "invalid params, model[MiniMax-M2] does not support max tokens > 196608 (2013)",
+      ),
+    ).toBe(196608);
+    expect(outputTokenCeiling(MINIMAX_OUTPUT_CEILING)).toBe(196608);
+  });
+
+  it("treats those 400s as output-limit rejections", () => {
+    expect(
+      isOutputLimitRejection(
+        classifyAgentError("400: max_tokens must be at most 128000"),
+      ),
+    ).toBe(true);
+    expect(
+      isOutputLimitRejection(classifyAgentError(MINIMAX_OUTPUT_CEILING)),
+    ).toBe(true);
+    expect(
+      isOutputLimitRejection(
+        classifyAgentError(
+          "400: Prompt tokens plus max_tokens must be at most 131,072",
+        ),
+      ),
+    ).toBe(false);
+  });
+
   it("does not treat a context-length message as an output ceiling", () => {
     expect(outputTokenCeiling("maximum context length is 131072 tokens")).toBeUndefined();
     expect(outputTokenCeiling("Range of input length should be [1, 30720]")).toBeUndefined();
+    expect(
+      outputTokenCeiling("Prompt tokens plus max_tokens must be at most 131,072"),
+    ).toBeUndefined();
+    expect(
+      outputTokenCeiling("Prompt tokens plus `max_tokens` must be at most 131,072"),
+    ).toBeUndefined();
   });
 });
 
@@ -1278,6 +1333,46 @@ describe("explicit output-limit repair", () => {
       marked: true,
       max_tokens: 8192,
     });
+  });
+
+  it("clamps a Perplexity at-most ceiling instead of failing the turn", async () => {
+    const result = await repairPayload(PERPLEXITY_OUTPUT_CEILING, {
+      max_tokens: 200000,
+      stream: true,
+    });
+
+    expect(result.attempts).toBe(2);
+    expect(result.claim).not.toHaveBeenCalled();
+    expect(result.sleep).not.toHaveBeenCalled();
+    expect(result.repaired).toEqual({
+      marked: true,
+      max_tokens: 128000,
+      stream: true,
+    });
+  });
+
+  it("clamps a MiniMax max tokens ceiling and ignores the business code", async () => {
+    const result = await repairPayload(MINIMAX_OUTPUT_CEILING, {
+      max_tokens: 200000,
+    });
+
+    expect(result.attempts).toBe(2);
+    expect(result.claim).not.toHaveBeenCalled();
+    expect(result.sleep).not.toHaveBeenCalled();
+    expect(result.repaired).toEqual({
+      marked: true,
+      max_tokens: 196608,
+    });
+  });
+
+  it("leaves a prompt-plus-max_tokens context sum terminal", async () => {
+    const result = await repairPayload(
+      "400: Prompt tokens plus max_tokens must be at most 131,072",
+      { max_tokens: 65536 },
+    );
+
+    expect(result.attempts).toBe(1);
+    expect(result.claim).toHaveBeenCalledTimes(1);
   });
 
   it("clamps a proxy expected-value ceiling without adding a missing field", async () => {
@@ -1486,6 +1581,341 @@ describe("stream idle watchdog", () => {
       expect(attempts).toBe(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("deterministic client-side and local JS runtime errors", () => {
+  it.each([
+    "Unsupported Google thinking level mapping for google/gemini-3.1-pro-preview: xhigh -> null",
+    "e.addEventListener is not a function",
+    "TypeError: e.addEventListener is not a function",
+    "Connection error.: e.addEventListener is not a function",
+    "Cannot read properties of undefined (reading 'stream')",
+    "Cannot read properties of undefined (reading 'timeout')",
+    "stream is not a function",
+    "upstream is not a function",
+  ])("does not retry pre-stream deterministic error: %s", async (errorMessage) => {
+    let attempt = 0;
+    const claim = vi.fn((error: ClassifiedAgentError) =>
+      error.retriable && attempt < PROVIDER_TRANSIENT_MAX_RETRIES ? ++attempt : undefined,
+    );
+    const sleep = vi.fn(async () => undefined);
+    const createStream = vi.fn(() => failedStream({ errorMessage }));
+    const stream = createProviderRetryStream(model, context, {}, createStream, {
+      claim,
+      sleep,
+      headers: () => undefined,
+      status: () => 429,
+    });
+
+    const events: string[] = [];
+    const errorEvents: AssistantMessage[] = [];
+    for await (const event of stream) {
+      events.push(event.type);
+      if (event.type === "error") errorEvents.push(event.error);
+    }
+    const result = await stream.result();
+
+    expect(events).toEqual(["error"]);
+    expect(errorEvents.map((error) => error.errorMessage)).toEqual([errorMessage]);
+    expect(result.errorMessage).toBe(errorMessage);
+    expect(createStream).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "PROVIDER_ERROR", retriable: false }),
+      "request",
+    );
+    const classified = classifyProviderError(result, 429);
+    expect(classified).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+    expect(classified.details?.origin).toBeUndefined();
+  });
+
+  it("retries genuine 429 whose body contains 'is not defined' and preserves 429 prefix", async () => {
+    const errorMessage = '{"error":{"message":"Account quota is not defined"}}';
+    let attempt = 0;
+    const claim = vi.fn((error: ClassifiedAgentError) =>
+      error.retriable && attempt === 0 ? ++attempt : undefined,
+    );
+    const sleep = vi.fn(async () => undefined);
+    const createStream = vi.fn(() => failedStream({ errorMessage }));
+    const stream = createProviderRetryStream(model, context, {}, createStream, {
+      claim,
+      sleep,
+      headers: () => undefined,
+      status: () => 429,
+    });
+
+    const result = await stream.result();
+
+    expect(createStream).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(claim).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ code: "PROVIDER_RATE_LIMITED", retriable: true }),
+      "request",
+    );
+    expect(result.errorMessage).toBe(`429: ${errorMessage}`);
+  });
+
+  it("does not attach cause for plain Errors or pin nested causes on JS runtime throws", async () => {
+    const plainStream = createProviderRetryStream(
+      model,
+      context,
+      {},
+      () => {
+        throw new Error("something unexpected");
+      },
+      { claim: () => undefined, headers: () => undefined },
+    );
+    const plainResult = await plainStream.result();
+    expect("cause" in plainResult).toBe(false);
+
+    const nested = Object.assign(new Error("upstream"), { status: 502 });
+    const rangeError = new RangeError("Invalid count value", { cause: nested });
+    const rangeStream = createProviderRetryStream(
+      model,
+      context,
+      {},
+      () => {
+        throw rangeError;
+      },
+      { claim: () => undefined, headers: () => undefined },
+    );
+    const rangeResult = (await rangeStream.result()) as AssistantMessage & {
+      cause?: Error;
+    };
+    expect(rangeResult.cause).toBeInstanceOf(Error);
+    expect(rangeResult.cause).not.toBe(rangeError);
+    expect(rangeResult.cause?.name).toBe("RangeError");
+    expect(rangeResult.cause?.cause).toBeUndefined();
+    expect(classifyProviderError(rangeResult)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it.each([
+    new TypeError("e.addEventListener is not a function"),
+    new TypeError("Cannot read properties of undefined (reading 'stream')"),
+    new TypeError("Cannot read properties of undefined (reading 'timeout')"),
+    new TypeError("stream is not a function"),
+    new TypeError("upstream is not a function"),
+    new RangeError("Invalid count value"),
+    new Error("Unsupported Google thinking level mapping for google/gemini-3.1-pro-preview: xhigh -> null"),
+  ])("does not retry synchronous runtime or validation throw: %s", async (thrown) => {
+    let attempt = 0;
+    const claim = vi.fn((error: ClassifiedAgentError) =>
+      error.retriable && attempt < PROVIDER_TRANSIENT_MAX_RETRIES ? ++attempt : undefined,
+    );
+    const sleep = vi.fn(async () => undefined);
+    const createStream = vi.fn(() => {
+      throw thrown;
+    });
+    const stream = createProviderRetryStream(model, context, {}, createStream, {
+      claim,
+      sleep,
+      headers: () => undefined,
+    });
+
+    const result = await stream.result();
+
+    expect(result.stopReason).toBe("error");
+    expect(JSON.stringify(result)).not.toContain('"cause"');
+    expect(createStream).toHaveBeenCalledTimes(1);
+    expect(claim).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+    expect(classifyProviderError(result)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it("uses built-in error name when message is empty or subclassed on JS runtime throws", async () => {
+    const emptyStream = createProviderRetryStream(
+      model,
+      context,
+      {},
+      () => {
+        throw new TypeError();
+      },
+      { claim: () => undefined, headers: () => undefined },
+    );
+    const emptyResult = await emptyStream.result();
+    expect(emptyResult.errorMessage).toBe("TypeError");
+    expect(classifyProviderError(emptyResult)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+
+    class CustomTypeError extends TypeError {
+      override name = "CustomTypeError";
+    }
+    const subclassStream = createProviderRetryStream(
+      model,
+      context,
+      {},
+      () => {
+        throw new CustomTypeError("e.addEventListener is not a function");
+      },
+      { claim: () => undefined, headers: () => undefined },
+    );
+    const subclassResult = (await subclassStream.result()) as AssistantMessage & {
+      cause?: Error;
+    };
+    expect(subclassResult.cause?.name).toBe("TypeError");
+    expect(classifyProviderError(subclassResult)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it("does not retry Google adapter invalid thinkingLevelMap errors", async () => {
+    const googleModel = {
+      ...model,
+      id: "gemini-3.1-pro-preview",
+      api: "google-generative-ai" as const,
+      provider: "google",
+      reasoning: true,
+      thinkingLevelMap: { high: "unsupported" as any },
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    };
+    const googleApi = googleGenerativeAIApi();
+    let attempt = 0;
+    const claim = vi.fn((error: ClassifiedAgentError) =>
+      error.retriable && attempt < PROVIDER_TRANSIENT_MAX_RETRIES ? ++attempt : undefined,
+    );
+    const sleep = vi.fn(async () => undefined);
+    const createStream = vi.fn((options) =>
+      googleApi.streamSimple(googleModel, normalizeContext(context), options),
+    );
+    const stream = createProviderRetryStream(
+      googleModel,
+      context,
+      { apiKey: "test-key", reasoning: "high" },
+      createStream,
+      { claim, sleep, headers: () => undefined },
+    );
+
+    const result = await stream.result();
+
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toContain("Unsupported Google thinking level mapping");
+    expect(createStream).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(classifyProviderError(result)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it("uses built-in error name when message is empty or subclassed on JS runtime throws", async () => {
+    const emptyStream = createProviderRetryStream(
+      model,
+      context,
+      {},
+      () => {
+        throw new TypeError();
+      },
+      { claim: () => undefined, headers: () => undefined },
+    );
+    const emptyResult = await emptyStream.result();
+    expect(emptyResult.errorMessage).toBe("TypeError");
+    expect(classifyProviderError(emptyResult)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+
+    class CustomTypeError extends TypeError {
+      override name = "CustomTypeError";
+    }
+    const subclassStream = createProviderRetryStream(
+      model,
+      context,
+      {},
+      () => {
+        throw new CustomTypeError("e.addEventListener is not a function");
+      },
+      { claim: () => undefined, headers: () => undefined },
+    );
+    const subclassResult = (await subclassStream.result()) as AssistantMessage & {
+      cause?: Error;
+    };
+    expect(subclassResult.cause?.name).toBe("TypeError");
+    expect(classifyProviderError(subclassResult)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it("still retries TypeError Failed to fetch and statusless transient messages", async () => {
+    const fetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(new Response("ok"));
+    const claim = vi.fn((error: ClassifiedAgentError) => (error.retriable ? 1 : undefined));
+    const sleep = vi.fn(async () => undefined);
+    const stream = createProviderRetryStream(
+      model,
+      context,
+      { fetch },
+      (options) => {
+        const inner = createAssistantMessageEventStream();
+        void options.fetch!("https://provider.invalid", {}).then(
+          () => {
+            const message = assistantMessage({ stopReason: "stop", errorMessage: undefined });
+            inner.push({ type: "done", reason: "stop", message });
+            inner.end(message);
+          },
+          (error) => {
+            const message = assistantMessage({ errorMessage: error.message });
+            inner.push({ type: "error", reason: "error", error: message });
+            inner.end(message);
+          },
+        );
+        return inner;
+      },
+      { claim, sleep, headers: () => undefined },
+    );
+    expect((await stream.result()).stopReason).toBe("stop");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(claim).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "NETWORK_ERROR", retriable: true }),
+      "request",
+    );
+    expect(sleep).toHaveBeenCalledTimes(1);
+
+    for (const [errorMessage, expectedCode] of [
+      ["Failed to fetch", "NETWORK_ERROR"],
+      ["The service is temporarily unavailable", "PROVIDER_ERROR"],
+      ["terminated", "STREAM_FAILED"],
+      ["request timed out", "TIMEOUT"],
+      ["SSE stream error", "STREAM_FAILED"],
+    ] as const) {
+      let attempts = 0;
+      const retryClaim = vi.fn((error: ClassifiedAgentError) =>
+        error.retriable && attempts === 1 ? 1 : undefined,
+      );
+      const retrySleep = vi.fn(async () => undefined);
+      const retryStream = createProviderRetryStream(
+        model,
+        context,
+        {},
+        () => {
+          attempts += 1;
+          return attempts === 1 ? failedStream({ errorMessage }) : successfulStream();
+        },
+        { claim: retryClaim, sleep: retrySleep, headers: () => undefined },
+      );
+      expect((await retryStream.result()).stopReason).toBe("stop");
+      expect(attempts).toBe(2);
+      expect(retryClaim).toHaveBeenCalledWith(
+        expect.objectContaining({ code: expectedCode, retriable: true }),
+        "request",
+      );
+      expect(retrySleep).toHaveBeenCalledTimes(1);
     }
   });
 });

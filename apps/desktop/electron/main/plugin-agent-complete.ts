@@ -5,17 +5,22 @@
 
 import type { Context } from "@earendil-works/pi-ai";
 import {
+  completeOneShot,
+  type RuntimeProviderConfig,
   PLUGIN_COMPLETE_DEFAULT_TAIL,
   pluginLlmContextFromTranscript,
   serializePluginLlmContext,
+  readSessionHistoryPages,
 } from "@pi-desktop/agent-runtime";
 import type {
   PluginCompleteInput,
+  PluginCompleteResult,
   PluginLlmContext,
   PluginModelInfo,
 } from "@pi-desktop/plugin-sdk";
-import type { AppSettings, ContextCompactionRecord, ThinkingLevel, UiMessage } from "@pi-desktop/shared";
-import { THINKING_LEVELS } from "@pi-desktop/shared";
+import type { AppSettings, ContextCompactionRecord, SessionDetail, ThinkingLevel, UiMessage } from "@pi-desktop/shared";
+import { OAUTH_AUTH_KIND, THINKING_LEVELS } from "@pi-desktop/shared";
+import type { PluginServicesDependencies } from "./services/plugin-services";
 
 export function parsePluginModelKey(modelKey: string): { providerId: string; modelId: string } | null {
   const slash = modelKey.indexOf("/");
@@ -164,5 +169,76 @@ export function pluginCompleteContext(input: PluginCompleteInput & {
   return {
     systemPrompt: input.system?.trim() || undefined,
     messages: parts,
+  };
+}
+
+type PluginContextHost = Pick<NonNullable<ReturnType<PluginServicesDependencies["getHost"]>>, "call">;
+
+export async function readPluginSessionContext(
+  host: PluginContextHost,
+  sessionId: string,
+  stripToolName?: string,
+  signal?: AbortSignal,
+  metadata?: Partial<SessionDetail> | null,
+): Promise<PluginLlmContext> {
+  const session = metadata === undefined
+    ? (await host.call<{ session: Partial<SessionDetail> | null }>("session.getMetadata", { id: sessionId })).session
+    : metadata;
+  if (!session) return pluginSessionContextFromSession(sessionId, null, stripToolName);
+  const pages = await readSessionHistoryPages({
+    call: async <T>(method: string, params: Parameters<Parameters<typeof readSessionHistoryPages>[0]["call"]>[1]) => {
+      signal?.throwIfAborted();
+      const result = await host.call<T>(method, params);
+      signal?.throwIfAborted();
+      return result;
+    },
+  }, sessionId);
+  return pluginSessionContextFromSession(sessionId, pages && {
+    ...session, messages: pages.history, compaction: pages.compaction,
+  }, stripToolName);
+}
+
+export function createPluginCompletion({ getHost, resolveAgentRuntimeLaunch, vendorOAuth }: Pick<
+  PluginServicesDependencies, "getHost" | "resolveAgentRuntimeLaunch" | "vendorOAuth"
+>, complete = completeOneShot) {
+  return async (input: PluginCompleteInput & {
+    sessionId?: string;
+    stripToolName?: string;
+    signal?: AbortSignal;
+  }): Promise<PluginCompleteResult> => {
+    const host = getHost();
+    if (!host) throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
+    const parsed = parsePluginModelKey(input.modelKey);
+    if (!parsed) {
+      throw Object.assign(new Error("modelKey must be providerId/modelId"), { code: "INVALID_ARGUMENT" });
+    }
+    const settings = await host.call<AppSettings>("settings.get");
+    const launchSessionId = input.sessionId || `plugin-complete:${crypto.randomUUID()}`;
+    const session = input.sessionId
+      ? (await host.call<{ session: Partial<SessionDetail> | null }>("session.getMetadata", { id: input.sessionId })).session
+      : null;
+    const launch = await resolveAgentRuntimeLaunch(launchSessionId, session ?? {}, settings, {
+      mode: "agent", providerId: parsed.providerId, modelId: parsed.modelId,
+      thinkingLevel: asPluginThinkingLevel(input.thinkingLevel),
+    });
+    const runtimeProvider: RuntimeProviderConfig = {
+      ...launch.sidecarParams.provider,
+      ...(launch.sidecarParams.provider.authKind === OAUTH_AUTH_KIND
+        ? { resolveAuth: () => vendorOAuth.resolveAuth(launch.providerId) }
+        : {}),
+    };
+    const sessionContext = input.includeSessionContext && input.sessionId
+      ? await readPluginSessionContext(host, input.sessionId, input.stripToolName, input.signal, session)
+      : undefined;
+    const result = await complete(
+      runtimeProvider,
+      pluginCompleteContext({ ...input, sessionContext }),
+      launch.sidecarParams.thinkingLevel,
+      { signal: input.signal, sessionId: launchSessionId, emptyErrorCode: "INVALID_ARGUMENT", emptyErrorMessage: "The model returned no text." },
+    );
+    return {
+      text: result.text, modelKey: `${launch.providerId}/${launch.modelId}`,
+      thinkingLevel: launch.sidecarParams.thinkingLevel, usage: result.usage,
+    };
   };
 }

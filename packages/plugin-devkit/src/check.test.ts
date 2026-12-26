@@ -31,6 +31,17 @@ async function editManifest(
 }
 
 describe("check", () => {
+  it("accepts process-only context cards without a UI entry and rejects undeclared authority", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "main.js"), "exports.onContextCardItems = () => [];\n");
+    const manifest = { schemaVersion: 1, id: "example.cards", version: "1.0.0", name: "Cards", main: "main.js",
+      contributes: { contextCards: [{ id: "tasks", title: "Tasks" }] } };
+    await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
+    expect((await check(dir)).errors[0]?.message).toContain("ui.contextCards");
+    await writeFile(join(dir, "manifest.json"), JSON.stringify({ ...manifest, permissions: ["ui.contextCards"] }));
+    expect(await check(dir)).toMatchObject({ ok: true, warnings: [] });
+  });
+
   it("measures the package the way pack ships it: no dist/, no credential files", async () => {
     const dir = join(await tempDir(), "sized");
     await scaffold({ dir, template: "panel-basic" });
@@ -98,6 +109,19 @@ describe("check", () => {
     const result = await check(dir);
     expect(result.ok).toBe(false);
     expect(result.errors.map((e) => e.code)).toContain("manifest.invalid-id");
+  });
+
+  it("rejects a dotted id the installer refuses, with the installer's reason", async () => {
+    const dir = join(await tempDir(), "deviceid");
+    await scaffold({ dir, template: "panel-basic" });
+    await editManifest(dir, (m) => {
+      m.id = "nul.plugin";
+    });
+    const result = await check(dir);
+    expect(result.ok).toBe(false);
+    expect(result.errors).toEqual([
+      { code: "manifest.invalid-id", message: "manifest.id must not start with a Windows device name" },
+    ]);
   });
 
   it("fails a manifest.renderer entry that does not exist, as the installer does (#1464)", async () => {

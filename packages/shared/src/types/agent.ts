@@ -5,12 +5,20 @@ import type { ContextCompactionFallback, ContextCompactionMark, ContextCompactio
 import type { AgentStatus } from "./sessions.js";
 import type { MessageUsage, ToolTokenUsage, UiMessage, VoiceOrigin } from "./messages.js";
 import type { PermissionDecision, Risk } from "./permissions.js";
-import type { ThinkingLevel } from "./models.js";
 import type { RacpPermissionMode } from "../racp.js";
+import type {
+  ExpertConfirmationRequest,
+  ExpertConfirmationStatus,
+  SessionTaskSlot,
+} from "../session-experts.js";
 
 export type AgentPromptRequest = {
   sessionId: string;
   content: string;
+  /** Explicit user request to start a fresh builtin Goal, never inferred from text. */
+  startGoal?: boolean;
+  /** Explicit user request to start a Plan task on first send from a draft. */
+  startPlan?: boolean;
   /** Host-owned collaboration delivery; its durable record supplies the input. */
   sessionMessageId?: string;
   /** Attachments are resolved by Electron main and never trusted by the sidecar. */
@@ -48,16 +56,20 @@ export type AgentPromptRequest = {
    */
   viewingSessionId?: string | null;
   /**
-   * Per-turn permission ceiling override (spec §7.3): the effective mode the
-   * remote layer computed for this specific turn, which the runtime must apply
-   * for tool decisions instead of the session's stored mode. Absent means the
-   * session's stored mode is used. Accepted only when the requested mode is
-   * narrower than or equal to the session's mode; a wider request is refused
-   * before the turn starts. The bridge forwards this end-to-end so the
-   * host-core scoping (still pending, R1 leftover) can enforce it turn-locally
-   * once it lands.
+   * Per-turn permission ceiling (spec §7.3). Host-core records it on the
+   * durable turn and applies the stricter of it and the current session mode
+   * to every tool decision of that turn, including delegated work. It never
+   * widens or rewrites the session setting. Absent means no ceiling; a value
+   * the Host cannot record refuses the prompt.
    */
   permissionMode?: RacpPermissionMode;
+  /**
+   * Main-process scheduled dispatch only: binds the run claimed by the
+   * scheduled runner to the durable turn as soon as `session.beginTurn`
+   * admits it. Electron ignores it unless that runner already claimed the
+   * id in this process, so a renderer or plugin cannot register run ids.
+   */
+  scheduledRunId?: string;
 };
 
 export type AgentPromptAttachment = {
@@ -66,6 +78,7 @@ export type AgentPromptAttachment = {
   path: string;
   name: string;
   kind: "image" | "file";
+  lineRange?: import("../file-line-reference.js").FileLineRange;
   mimeType?: string;
   size?: number;
   /**
@@ -100,9 +113,13 @@ export type AgentExecuteApprovedPlanResponse = {
   turnId: string;
 };
 
+export type AgentAbortScope = "turn" | "all";
+
 export type AgentAbortRequest = {
   sessionId: string;
   turnId?: string;
+  /** "turn" (default) aborts only the main turn; "all" also stops background subagents and commands. */
+  scope?: AgentAbortScope;
 };
 
 /** Request a stop at the next completed agent turn boundary. */
@@ -120,19 +137,26 @@ export type QueuedTurnSummary = {
   id: string;
   sessionId: string;
   content: string;
+  startGoal?: boolean;
   sessionMessageId?: string;
   userMessageId?: string;
+  deliveryUncertain?: boolean;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   position: number;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
+  /** The immediate promotion fell back to an ordinary waiting row. */
+  promotion?: "degraded";
   createdAt: string;
 };
 
 export type AgentQueuePushRequest = {
+  /** Admit this draft with the same priority as a manually promoted row. */
+  immediateSend?: boolean;
   sessionId: string;
   content: string;
+  startGoal?: boolean;
   sessionMessageId?: string;
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
@@ -156,6 +180,8 @@ export type AgentCompactResponse = {
 export type ToolPermissionRequest = {
   requestId: string;
   sessionId: string;
+  /** Originating runtime turn when known; not necessarily the session's current turn. */
+  turnId?: string;
   toolCallId: string;
   toolName: string;
   argsPreview: unknown;
@@ -244,6 +270,7 @@ export type AskToolRequest = {
 export type PendingInteractiveRequests = {
   asks: AskToolRequest[];
   permissions: ToolPermissionRequest[];
+  confirmations?: ExpertConfirmationRequest[];
 };
 
 /** `null` means the user skipped that question or declined the whole prompt. */
@@ -269,8 +296,10 @@ export function formatAskToolOutput(
 export type AgentEvent =
   | { type: "agent_start" }
   | { type: "agent_end"; messageIds: string[] }
+  | { type: "request_idle" }
   | { type: "turn_start" }
   | { type: "usage"; usage: MessageUsage }
+  | { type: "subagent_usage"; delegationId: string; originTurnId?: string; usage: MessageUsage }
   | { type: "turn_end"; subagentUsage?: MessageUsage }
   | { type: "message_start"; message: UiMessage }
   | {
@@ -301,6 +330,15 @@ export type AgentEvent =
   | ({ type: "planning_state" } & Omit<PlanningStateEvent, "sessionId">)
   | { type: "tool_permission_request"; request: ToolPermissionRequest }
   | { type: "asktool_request"; request: AskToolRequest }
+  | { type: "expert_confirmation_request"; request: ExpertConfirmationRequest }
+  | {
+      type: "expert_confirmation_resolved";
+      confirmationId: string;
+      status: ExpertConfirmationStatus;
+      actionId?: string;
+      note?: string;
+    }
+  | { type: "session_task_changed"; task: SessionTaskSlot }
   | {
       type: "compaction_start";
       reason: ContextCompactionReason;
@@ -322,6 +360,8 @@ export type AgentEvent =
   | { type: "status"; status: AgentStatus };
 
 export type AgentEventEnvelope = {
+  requestPending?: boolean;
+  requestTurnIds?: string[];
   sessionId: string;
   turnId?: string;
   ts: number;
@@ -338,10 +378,53 @@ export type AgentEventEnvelope = {
   agentName?: string;
 };
 
+/** Live status snapshot of a subagent owned by the sidecar scheduler. */
+export type SubagentLiveSummary = {
+  delegationId: string;
+  sessionId: string;
+  agentName: string;
+  status: "running" | "completed" | "failed" | "stopped" | "aborted" | "timed_out";
+  modelId?: string;
+  thinkingLevel?: string;
+  turns: number;
+  toolCalls: number;
+  phase?: string;
+  activeTool?: string;
+  startedAt: number;
+  completedAt?: number;
+  parentToolCallId?: string;
+  taskTurnId?: string;
+  stopRequested?: boolean;
+  error?: string;
+  errorCode?: string;
+  /** Main-only delivery evidence, not another execution status. */
+  issue?: "outcome_unconfirmed" | "delivery_unconfirmed" | "report_missing" | "delivery_rejected";
+  deliveryErrorCode?: string;
+  report?: string;
+  reportKind?: SubagentDeliveryItem["reportKind"];
+};
+
+/** Settled subagent report queued for automatic delivery to the main agent. */
+export type SubagentDeliveryItem = {
+  delegationId: string;
+  agentName: string;
+  status: "completed" | "failed" | "stopped" | "aborted" | "timed_out";
+  report: string;
+  reportKind?: "final" | "partial" | "diagnostic";
+  turns: number;
+  toolCalls: number;
+  durationMs: number;
+  modelId?: string;
+  parentToolCallId?: string;
+  originTurnId?: string;
+  error?: { code?: string; message: string; resumeId?: string; charactersProduced?: number };
+};
+
 /** Explicit user cancellation; omitted IDs select this session's running delegates. */
 export type AgentStopSubagentsRequest = {
   sessionId: string;
   delegationIds?: string[];
+  suppressDelivery?: boolean;
 };
 
 export type AgentStopSubagentsResponse = {

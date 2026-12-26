@@ -31,10 +31,15 @@ export function modeEntryKey(entry: Pick<ModeCatalogEntry, "id" | "source">): st
 
 export function modeEntryDiagnostic(
   catalog: ModeCatalog | null | undefined,
-  entry: Pick<ModeCatalogEntry, "id" | "source">,
+  entry: Pick<ModeCatalogEntry, "id" | "source" | "customized" | "filePath">,
 ): { errors: string[]; warnings: string[] } {
-  if (!catalog || entry.source !== "user") return { errors: [], warnings: [] };
-  const diagnostic = catalog.diagnostics.find((item) => item.modeId === entry.id);
+  if (!catalog) return { errors: [], warnings: [] };
+  // A builtin reports only problems of its override file; a reserved
+  // document shares the builtin's id, so the file path tells them apart.
+  if (entry.source !== "user" && !entry.customized) return { errors: [], warnings: [] };
+  const diagnostic = catalog.diagnostics.find(
+    (item) => item.modeId === entry.id && (!entry.filePath || !item.filePath || item.filePath === entry.filePath),
+  );
   return { errors: diagnostic?.errors ?? [], warnings: diagnostic?.warnings ?? [] };
 }
 
@@ -86,11 +91,12 @@ export function duplicateModeSource(source: string, id: string): string {
   if (lines[0]?.trimEnd() !== "---") return ["---", `name: ${id}`, "---", text].join("\n");
   const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
   if (end === -1) return ["---", `name: ${id}`, "---", text].join("\n");
+  const marker = lines.findIndex((line, index) => index > 0 && index < end && /^builtinOverride\s*:/.test(line));
   const nameLine = lines.findIndex((line, index) => index > 0 && index < end && /^name\s*:/.test(line));
+  if (nameLine !== -1) lines[nameLine] = `name: ${id}`;
+  if (marker !== -1) lines.splice(marker, 1);
   if (nameLine === -1) {
     lines.splice(1, 0, `name: ${id}`);
-  } else {
-    lines[nameLine] = `name: ${id}`;
   }
   return lines.join("\n");
 }

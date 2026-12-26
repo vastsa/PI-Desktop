@@ -27,6 +27,8 @@ import {
   IconSearch,
 } from "./icons";
 import { TooltipButton } from "./ui";
+import { ConversationProjectMenu } from "./ConversationProjectMenu";
+import { SessionContextToggle } from "../features/chat/context/SessionContextCard";
 
 function projectName(path?: string | null, name?: string | null) {
   if (name) return name;
@@ -43,13 +45,11 @@ function isDefaultSessionTitle(title?: string | null) {
 
 export function ConversationTopbar({
   sidebarCollapsed,
-  workPanelOpen,
   onToggleSidebar,
   onNewTask,
   onOpenSearch,
 }: {
   sidebarCollapsed: boolean;
-  workPanelOpen: boolean;
   onToggleSidebar: () => void;
   onNewTask: () => void;
   onOpenSearch: () => void;
@@ -226,9 +226,7 @@ export function ConversationTopbar({
 
   return (
     <div
-      className={`conversation-topbar${sidebarCollapsed ? " ct-collapsed" : ""}${
-        workPanelOpen ? " ct-work-panel-open" : ""
-      }`}
+      className={`conversation-topbar${sidebarCollapsed ? " ct-collapsed" : ""}`}
       role="toolbar"
       aria-label={t("nav.conversation")}
     >
@@ -269,7 +267,9 @@ export function ConversationTopbar({
           className="ct-title-wrap"
           title={editing ? undefined : breadcrumbTitle}
         >
-          {project ? (
+          {activeSession && !remoteSession ? (
+            <ConversationProjectMenu session={activeSession} project={project} />
+          ) : project ? (
             <>
               <span className="ct-project">
                 <IconFolder size={12} aria-hidden />
@@ -340,6 +340,7 @@ export function ConversationTopbar({
           >
             <IconSearch size={15} />
           </TooltipButton>
+          <SessionContextToggle />
         </div>
       </div>
     </div>

@@ -268,11 +268,71 @@ function bootFor(dir, fixture, { capabilities, router } = {}) {
     }),
     sshBootstrap: {
       buildTransport: () => fixture.bootstrap(),
-      fetchChecksum: async () => `${"a".repeat(64)}  pi-host-${DESKTOP_VERSION}-linux-x64.tar.gz`,
+      fetchChecksum: async () => `${fixture.digest ?? "a".repeat(64)}  pi-host-${DESKTOP_VERSION}-linux-x64.tar.gz`,
       reservePort: async () => (port += 1),
       exchangePairing: async () => "realigned-device-token",
     },
     log: () => undefined,
+  });
+}
+
+test("reconnect reports an occupied supervisor socket without trying to install", async () => {
+  const { dir, cleanup } = await tmpDir();
+  const fixture = sshFixture();
+  fixture.tunnels().execWithInput = async () => ({ code: 0, stdout: "PI_HOST_IN_USE\n", stderr: "" });
+  const boot = bootFor(dir, fixture);
+  try {
+    await boot.registry.upsert(sshRecord());
+    await assert.rejects(boot.reconnectHost("ssh-box"), {
+      errorCode: "HOST_BOOTSTRAP_FAILED", data: { step: "host-in-use" },
+    });
+    assert.equal(fixture.state.bootstraps, 0);
+    assert.equal((await boot.list())[0].status, "action-required");
+  } finally {
+    await boot.closeAll();
+    await cleanup();
+  }
+});
+
+for (const [step, key] of [
+  ["host-in-use", "remote:hostInUse"],
+  ["database-too-new", "remote:databaseTooNew"],
+  ["database-check-failed", "remote:databaseCheckFailed"],
+  ["download-failed", "remote:upgradeRequired"],
+]) {
+  test(`reconnect maps ${step} to ${key} and keeps the original credentials usable`, async () => {
+    const { remoteHostErrorKey } = await import("../src/lib/remote-host-errors.ts");
+    const { dir, cleanup } = await tmpDir();
+    const fixture = sshFixture();
+    const transport = fixture.bootstrap();
+    const succeed = transport.execWithInput;
+    transport.execWithInput = async () => {
+      const stdout = `PI_HOST_FAILED ${JSON.stringify({ code: "HOST_BOOTSTRAP_FAILED", step })}\n`;
+      const result = { code: 1, stdout, stderr: "private diagnostic" };
+      if (step === "database-check-failed") return result;
+      throw Object.assign(new Error("ssh exited"), result);
+    };
+    const boot = bootFor(dir, fixture);
+    try {
+      await boot.registry.upsert(sshRecord());
+      await assert.rejects(boot.reconnectHost("ssh-box"), error => {
+        // register.ts wraps error.data as IPC details.
+        const wire = { code: error.errorCode, details: error.data };
+        assert.equal(remoteHostErrorKey(wire), key);
+        if (step !== "download-failed") assert.deepEqual(wire.details, { step });
+        return true;
+      });
+      const [stored] = await boot.registry.list();
+      assert.equal(stored.deviceToken, "paired-token");
+      assert.equal(stored.metadata.piHostRealignment.succeeded, false);
+      if (step !== "download-failed") assert.equal((await boot.list())[0].status, "action-required");
+      transport.execWithInput = succeed;
+      await boot.reconnectHost("ssh-box");
+      assert.equal((await boot.list())[0].status, "connected");
+    } finally {
+      await boot.closeAll();
+      await cleanup();
+    }
   });
 }
 
@@ -398,4 +458,62 @@ test("an unexpected Host identity is never treated as an upgrade mismatch", asyn
     await boot.closeAll();
     await cleanup();
   }
+});
+
+test("reconnect upgrades an idle legacy installation without starting it before schema validation", async t => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const { spawnSync, execFileSync } = await import("node:child_process");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { dir, cleanup } = await tmpDir();
+  t.after(cleanup);
+  const base = join(dir, ".pi-desktop/pi-host");
+  const entry = join(base, "current/pi-host.js");
+  const legacy = "require('node:fs').writeFileSync(process.env.START_MARKER, 'started')";
+  const marker = join(dir, "legacy-started");
+  const bundle = `pi-host-${DESKTOP_VERSION}-linux-x64`;
+  await mkdir(join(base, "current"), { recursive: true });
+  await mkdir(join(dir, bundle, "bin"), { recursive: true });
+  await writeFile(entry, legacy);
+  await writeFile(join(base, "identity.json"), JSON.stringify({ hostId: "other" }));
+  await writeFile(join(base, ".release.sha256"), `${OLD_VERSION} old old\n`);
+  await writeFile(join(dir, "curl"), '#!/bin/sh\ncp "$HOME/bundle.tgz" "$5"\n', { mode: 0o755 });
+  await writeFile(join(dir, bundle, "bin/node"), '#!/bin/sh\nexec node "$@"\n', { mode: 0o755 });
+  await writeFile(join(dir, bundle, "install.sh"), 'cp "$(dirname "$0")/new.js" "$HOME/.pi-desktop/pi-host/current/pi-host.js"\n');
+  const lines = readyLine(DESKTOP_VERSION, 5401) + '\nPI_HOST_PAIRING_TOKEN {"token":"ppt1.fixture"}';
+  await writeFile(join(dir, bundle, "new.js"), `console.log(${JSON.stringify(lines)}); setTimeout(() => {}, 2000);`);
+  execFileSync("tar", ["-czf", "bundle.tgz", bundle], { cwd: dir });
+  const fixture = sshFixture();
+  fixture.digest = createHash("sha256").update(await readFile(join(dir, "bundle.tgz"))).digest("hex");
+  const outputs = [];
+  fixture.tunnels().execWithInput = fixture.bootstrap().execWithInput = async (_, input) => {
+    const env = { ...process.env, HOME: dir, START_MARKER: marker };
+    const result = spawnSync("sh", ["-s"], { env, encoding: "utf8", timeout: 12000, input: 'PATH="$HOME:$PATH"\n' + input });
+    if (result.error) throw result.error;
+    outputs.push(result.stdout);
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const boot = bootFor(dir, fixture);
+  t.after(() => boot.closeAll());
+  await boot.registry.upsert(sshRecord());
+  await assert.rejects(boot.reconnectHost("ssh-box"), { errorCode: "HOST_AUTH_FAILED" });
+  assert.equal(outputs.length, 1);
+  await writeFile(join(base, "identity.json"), JSON.stringify({ hostId: "host-id" }));
+  const setVersion = version => {
+    const db = new DatabaseSync(join(dir, ".pi-desktop/pi.sqlite"));
+    try { db.exec(`PRAGMA user_version=${version}`); } finally { db.close(); }
+  };
+  setVersion(9999);
+  await assert.rejects(boot.reconnectHost("ssh-box"), {
+    errorCode: "HOST_BOOTSTRAP_FAILED", data: { step: "database-too-new" },
+  });
+  assert.match(outputs.at(-1), /database-too-new/);
+  assert.equal(await readFile(entry, "utf8"), legacy);
+  await assert.rejects(readFile(join(base, ".bootstrap/pi-host.pid")), { code: "ENOENT" });
+  setVersion(1);
+  await rm(join(base, ".release.sha256")); // legacy installation with no receipt
+  await boot.reconnectHost("ssh-box");
+  assert.equal((await boot.list())[0].connected, true);
+  assert.equal((await boot.registry.list())[0].metadata.ssh.version, DESKTOP_VERSION);
+  await assert.rejects(readFile(marker), { code: "ENOENT" });
 });

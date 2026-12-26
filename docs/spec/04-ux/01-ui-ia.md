@@ -17,23 +17,31 @@ destination, chat as the home surface, tools and permissions inline.
 | Platform titlebar: macOS traffic lights / Windows/Linux actions     |
 +------------------+--------------------------------+------------------+
 | Sidebar (275px) | Main pane (active destination) | Work panel       |
-|                  |  chat home / transcript        |  (optional,      |
-|                  |  or Extensions page            |   resizable      |
-|                  |                                |   ≥244px, dynamic|
-|  Sessions     +↕ |                                | surface          |
-|   Recent rows ↕  |                                |                  |
-|  Projects      + |                                | ◫ | App.tsx  ⌄ × |
-|   Project A      |                                | > |              |
-|   Project B      |                                | ◎ | Active       |
-| Footer [⚙][plug][☾][bell] |  Floating composer (chat) |   | resource     |
+|            [⇤]   |  chat home / transcript        |  (optional,      |
+|  + New task      |  or Extensions page            |   resizable      |
+|  ◷ Scheduled     |                                |   ≥244px, dynamic|
+|  ⧉ Plugin market |                                | surface          |
+|  Sessions     +↕ |                                |                  |
+|   Recent rows ↕  |                                | ◫ | App.tsx  ⌄ × |
+|  Projects      + |                                | > |              |
+|   Project A      |                                | ◎ | Active       |
+| ⚙ Settings  v0.x |  Floating composer (chat)      |   | resource     |
 +------------------+--------------------------------+------------------+
 ```
 
 - **Sidebar**: primary navigation — path-less conversations under a compact
   **Sessions** section with new-session and sort actions, retained open-project
   groups under a following **Projects** section with a persistent new-project
-  action, and the WorkBuddy-inspired footer. The footer keeps compact Settings,
-  Extensions, Scheduled (clock), and notification icon actions. Each retained
+  action. Above the lists, three labelled primary rows: **New task**,
+  **Scheduled** (unless hidden in Sidebar modules) and **Plugin
+  market** (opens the Extensions page on its Market tab; activating it again
+  while Extensions is active performs one Back step). The footer holds only a
+  labelled **Settings** entry (opens the Settings dialog) on the left and the
+  version/update chip on the right. The sidebar has no notification entry
+  (issue #2431). Every module except Settings can be hidden from Settings →
+  Appearance → Sidebar modules (`AppSettings.sidebarModules`; all shown by
+  default). Hiding Pinned sessions returns pins to their own lists; hiding
+  Projects lets the Sessions list take the freed height. Each retained
   project is a
   path-keyed tab/group that can be
   collapsed independently. Project and conversation rows expose
@@ -82,10 +90,12 @@ destination, chat as the home surface, tools and permissions inline.
   macOS keeps native traffic lights and its existing fullscreen insets.
   Destination history is
   shortcut-first (`Cmd/Ctrl+[` and `Cmd/Ctrl+]`) with no dedicated back/forward
-  chrome; while Extensions is active, the footer Plugins button performs one
-  Back step as the only pointer affordance. The main titlebar has no
-  notification action; the durable local inbox opens from the sidebar footer
-  bell instead (D130/D117). In work-panel preview mode, MainChat is unmounted
+  chrome; while Extensions is active, the sidebar Plugin market row performs one
+  Back step as the only pointer affordance. Neither the main titlebar nor the
+  sidebar has a notification action (D130/D117 superseded by issue #2431); the
+  durable local inbox feeds session outcome indicators in the sidebar. The Dock
+  and taskbar show the standard application icon without a task unread count.
+  In work-panel preview mode, MainChat is unmounted
   and a window-level 46px chrome row keeps New Task, sidebar, and native window
   controls available without owning a drag or no-drag rectangle across the
   panel. The panel header alone owns dragging in the preview pane; its actual
@@ -115,7 +125,7 @@ destination, chat as the home surface, tools and permissions inline.
   and `Cmd/Ctrl + J` both toggle the active session's retained panel context —
   revealing it without creating a resource tab and collapsing it without
   discarding one; the create trigger remains unavailable while the panel is
-  closed. Closing the final tab keeps the panel open and shows the New launcher.
+  closed. Closing the final tab collapses the panel; reopening it shows the New launcher.
   No agent or tool result opens, activates, or resizes the panel: Review is
   reached only through an explicit user action, so a successful workspace
   Write/Edit leaves the panel exactly as the user left it and shows its
@@ -160,10 +170,10 @@ destination, chat as the home surface, tools and permissions inline.
   (D111/D204/D206), bottom-docked in a transcript, with no project / Local / branch
   rail (D095).
   Its left-of-input operating-mode chip is the sole active-session control for
-  **Agent**, **Plan**, and **Goal**. Plan shows the same Agent's planning state;
-  Goal shows the same approval boundary for an outcome contract. Both keep the
-  permission-mode chip and expose their host-written immutable `.pi/plan/*.md`
-  or `.pi/goal/*.md` artifact opener after submission. The conversation top bar
+  **Agent**, **PTC**, **Plan**, and **Goal**, plus available user modes.
+  PTC runs ordinary tasks through scripts. Plan shows a proposal and artifact
+  for approval. Goal starts a staged objective, not a Plan approval. All four
+  keep the permission-mode chip. The conversation top bar
   retains only the task title and window actions; the Composer owns model and
   reasoning selection as well as mode control.
 - **Backend status capsule**: appears under the titlebar while the backend
@@ -211,10 +221,19 @@ destination, chat as the home surface, tools and permissions inline.
   scrolling internally, so standalone work stays visible without displacing
   project navigation. The following `Projects` heading exposes the
   folder-picker action; retained project groups use the remaining height and
-  scroll independently.
+  scroll independently. Connected-host groups follow the local ones under their
+  own `Remote` heading, emitted only while at least one host group is visible,
+  so a host project never reads as a retained local one.
 - **Identity**: each project group is keyed by a host-owned logical group id;
   each root path remains canonical and is never inferred from an ambiguous
   folder basename. Legacy single-folder projects are compatibility groups.
+  Host-owned remote project groups use the same header and disclosure as local
+  groups, and their catalog key is presentation state only: it never becomes a
+  retained local project path. Their order follows the sidebar project sort
+  (`recent`, `created`, `oldest`, `name`) instead of the arrival order of host
+  session rows, so opening a conversation in one host project never moves that
+  group above another. Because the section heading already names the host
+  class, a row inside it does not repeat a per-row `Remote` chip.
 - **Header**: project name, current-workspace dot, disclosure, new-task action,
   and an overflow menu. Workspace context is not navigation selection: project
   headers have no persistent selected background, including when no conversation
@@ -228,27 +247,11 @@ destination, chat as the home surface, tools and permissions inline.
 - **Running activity**: a project group whose sessions have live work marks
   that fact on its *header*, because a collapsed group folds its body to a
   zero-height `inert` region and would otherwise hide every row-level status
-  dot exactly when the answer is most useful. Two independent affordances
-  share one amber `--ds-warning` vocabulary (a pending permission keeps the
-  purple `--ds-purple` used by the conversation row):
-  - a **count badge** after the project name, showing running and
-    permission-waiting counts as separate capsules so the two figures are
-    never read as one number;
-  - an **activity rail**: a 2px track down the group's left edge with a
-    travelling pulse, spanning the opened conversation list and shrinking to
-    the header while the group is collapsed. It also carries the counts while
-    the badge is switched off; with both affordances on the badge owns the
-    figures and the rail stays a pure track, so one count is never printed
-    twice for the same group.
-  Remote host groups carry the same pair. Settings → Appearance → Sidebar owns
-  one master switch (`AppSettings.sidebarRunningIndicators`) gating two
-  sub-switches (`sidebarRunningBadge`, `sidebarRunningRail`). When unset, the
-  master and Count badge resolve on while Activity rail resolves off; explicit
-  saved values remain authoritative. The master gates both affordances, and
-  turning it off leaves the saved sub-switch choices intact. No settings
-  migration is required.
-  Motion is decoration only: `prefers-reduced-motion` keeps both static
-  shapes legible with the animation removed.
+  dot. Both local and remote headers show running and permission-waiting
+  counts separately. The master switch (`sidebarRunningIndicators`) gates
+  the indicator; `sidebarRunningBadge` chooses a count badge or compact
+  figures instead. Both default on. Neither presentation draws a track down
+  the project group. Reduced motion keeps the counts static.
 - **Project actions**: open folder reveals the primary project directory; Edit
   project changes the host-owned logical group name and adjusts eligible
   non-primary roots (keeping renderer metadata in sync); pin/unpin changes
@@ -318,10 +321,9 @@ invalidates pending editor options, the next normal page poll replaces that
 read without closing the editor or waiting for the old request to settle.
 A replacement failure exposes the existing Retry action.
 
-Settings → Behavior → Execution → Scheduled tasks controls this feature, on by default
-(`scheduledTasksEnabled` absent or true). Off hides the footer and search page
-entries and prevents new runs without deleting tasks or run history. The
-settings switch remains searchable so the feature can be re-enabled.
+Settings → Appearance → Sidebar modules → Scheduled controls the sidebar
+and search page entries. Hiding them does not pause tasks, change run history
+or disable Agent tools. Pause individual tasks to stop automatic runs.
 
 A task column beside the selected task's page, with an explicit create/edit form, a cadence dropdown, time,
 next occurrence, saved project, per-task permission/model selection, a per-task conversation mode (a new conversation per run, or one conversation every run continues), pause/resume and delete confirmation. Hourly
@@ -352,7 +354,7 @@ session search never list it, and Open conversation is the explicit action that
 carries it into the chat route, and the chat top bar then offers that
 conversation's own way back: the row names the task it belongs to, and returning
 restores the same task and the same run, reusing the navigation history when
-this route is directly behind it. The footer clock and global search open
+this route is directly behind it. The sidebar Scheduled row and global search open
 this route. Run now dispatches in the background, selects the run it admitted,
 and leaves the reader on this page. Automatic runs never steal foreground
 focus. See [desktop automations](../../adr/scheduled-desktop-automations.md).
@@ -363,6 +365,16 @@ rather than an unqualified completion claim. History copy directs the reader to
 the transcript and task evidence for actual outcome verification. No business
 outcome is inferred from a normal session ending; storage and dispatch semantics
 are unchanged.
+
+When the loaded task list is empty and no editor is open and no error is
+showing, the empty state adds a "Start from a template" section of three
+whole-card buttons (weekly worktree cleanup, weekly project report, daily
+GitHub digest); below 720px the grid is one column. Activating a card opens the
+existing create form with the template's title, instruction, cadence, and
+schedule prefilled while project, permission, model and conversation mode keep
+their defaults; nothing is saved until the user submits, and the form remounts
+per template. Cards are absent while loading, after a failed load, when tasks
+exist, or while the editor is open.
 
 The application must remain running. The host polls every 30 seconds and skips
 occurrences more than 90 seconds late or overlapping a running task. Startup
@@ -388,11 +400,12 @@ tasks and tasks saved without a project: Run now, renaming, and cadence changes
 preserve that binding, including after restart. Only legacy tasks without a saved
 binding capture the current project on their first explicit configuration. Legacy automatic
 runs without a saved permission mode use Ask and may wait for input in their conversation.
-New tasks default to Agent. A migrated Plan or Goal task is allowed to remain
+New tasks default to Agent. An explicitly configured PTC task uses scripts
+under the same per-call policy. A migrated Plan or Goal task is allowed to remain
 stored, but an unattended run is explicitly rejected before provider, artifact,
 or queue work with `PLAN_REQUIRES_INTERACTIVE_SESSION`; it cannot display or
 auto-approve a contract.
-The user must explicitly switch it to Agent before enabling unattended
+The user must explicitly switch it to Agent or PTC before enabling unattended
 execution.
 
 Agent tools can change a Manual task to Hourly by supplying only its id and
@@ -468,19 +481,22 @@ shared capability contract:
 |---|---|---|
 | Command palette | Cmd/Ctrl+K (also Cmd/Ctrl+Shift+P per D014) | builtin + plugin commands |
 | Model menu | Composer-right model × reasoning chip | configured provider/model choices + settings entry (D091) |
-| Profile menu | sidebar footer | Settings / Logs / Theme cycle (D041) |
-| Notification inbox | sidebar footer bell | All/Unread views, task failure rows only (successful completions are hidden, D295), mark-all-read and clear actions (D130/D117) |
+| Settings dialog | sidebar footer Settings, `Mod+,`, deep links | modal over the current page; waits behind the startup guide ([06-settings-ia](06-settings-ia.md) §1) |
+| Startup guide | first launch (once) or Settings → About | modal; [05-onboarding](05-onboarding.md) §3 |
+| Release update cards | first launch of a release that ships cards (once) or Settings → About → *Open* | a dialog over the shell (scrim + focus trap) whose Down button becomes Close only on the last card; the startup guide and Settings open above it. One card at a time, content fades in place ([05-onboarding](05-onboarding.md) §4–§5) |
+| Notification inbox | none (entry removed, issue #2431) | All/Unread views, task failure rows only (successful completions are hidden, D295), mark-all-read and clear actions (D130/D117) |
 | Toasts | events (plugin toast, backend restored, copy) | top-center of the live main-content safe area; viewport fallback; 4s default, 8s for errors |
 | Project switcher | empty-home underlined project name | sidebar open projects + search + clone git project + open project |
 
 ## 5. Navigation model
 
-- `page` state: `chat | scheduled | plugins | settings`; `chat` is the
-  conversation-surface route, not an operating mode. The project
+- `page` state: `chat | scheduled | plugins`; `chat` is the
+  conversation-surface route, not an operating mode. Settings is a modal
+  dialog (`settingsOpen`), not a page; it records no history. The project
   archive is the `projects` settings tab rather than a standalone page.
 - Destination history is linear; `Cmd/Ctrl+[` and `Cmd/Ctrl+]` traverse it
   without persistent back/forward chrome. While Extensions is active, the
-  footer Plugins button reuses one Back step (§2 shell regions); no separate
+  sidebar Plugin market row reuses one Back step (§2 shell regions); no separate
   back or forward control is added.
 - Selecting a project tab reuses `project.set` when its path differs from the
   selected host workspace and keeps the other tabs retained.
@@ -492,14 +508,36 @@ shared capability contract:
   switcher of the sidebar's open projects instead of the folder picker. An
   open project with no session yet names the hero the same way, because that
   empty home already belongs to it and a task started there lands in the
-  project. A temporary session shows dedicated temporary-chat copy with no
-  project underline or switcher; and with no project open the generic welcome
-  title stands.
-- New task resolves the current project or temporary group by its most recent
-  session: if that session has `messageCount = 0`, it is selected and reused;
-  otherwise a durable empty session is created immediately and appears in the
-  sidebar. Repeated clicks therefore keep one empty slot per visible group;
-  an empty slot remains persisted until the user deletes or archives it.
+  project. A temporary session shows dedicated temporary-chat copy whose scope
+  word ("temporarily" / 临时) is underlined like a project name and opens the
+  same switcher; with no project and no session the generic welcome title
+  stands. The switcher
+  lists "Temporary chat" first, so the next task can leave or join a project from
+  the empty home.
+- New task resolves the target group's empty slot in order: the selected,
+  in-scope, eligible empty session is reused first (the task the user is
+  composing in), then that group's most recent empty session; otherwise a
+  durable empty session is created immediately and appears in the sidebar. A
+  project row's `+` and the empty-home switcher resolve their target group the
+  same way. While the selected slot stays empty, it also remains the first row
+  of Recent history even when a background append gives another session a
+  newer `updatedAt`; other empty rows keep their ordinary updated-time
+  position. Repeated clicks therefore keep one empty slot per target group; an
+  empty slot remains persisted until the user deletes or archives it.
+- An unsent New Task follows a project switch: while the active session is an
+  empty conversation with nothing sent (no durable or live messages, no running
+  turn, no submitted draft, not archived, not an isolated worktree, not remote
+  or native), switching projects moves that same session into the opened
+  project — or out to Temporary — instead of creating or selecting another
+  slot. Every switch path (sidebar project row, empty-home switcher, project
+  row `+`, topbar move menu, Temporary) keeps that one session and the
+  composer draft keyed by its id, however many switches happen. Once a message
+  is sent, the conversation belongs to the project it was written in and the
+  next switch resolves the target group's slot as above.
+- The conversation topbar's project crumb (or a "Temporary chat" crumb for a
+  temporary session) opens a menu that moves an idle local conversation into
+  another open project or out of any project. Running, remote, native, and
+  isolated-worktree sessions show the static crumb.
 
 ## 6. Keyboard map (IA level)
 
@@ -533,7 +571,7 @@ shared capability contract:
 - Completed/failed turn not already visible → host-core appends one durable
   inbox row. A result shown in the visible, focused current chat and every
   `aborted` turn append none. Background sessions and any turn finishing while
-  the window is unfocused still append. The sidebar footer bell lists only
+  the window is unfocused still append. The (currently unmounted) notification inbox lists only
   `task.failed` rows and its badge counts only unread failures; successful
   completions stay in the durable record for the sidebar outcome badge and
   native notification but never appear in the inbox (D295). Selecting a row
@@ -547,21 +585,24 @@ shared capability contract:
 - Backend degraded → status capsule (restarting) or fatal banner with Open
   logs (D080); composer submits are rejected with readable errors while down.
   - Plan/Goal checkpoint → the originating session shows only the structured title
-  and an opener for its immutable `.pi/plan/*.md` artifact. The renderer retains the latest
-  proposal/execution snapshot per session only for the current renderer
-  lifetime, updated by live Host events; only a live `pending` row forms the
-  approval gate. Reload through `plans.pending` while the same Host remains
-  alive restores a still-pending row with its original deadline. Rejected,
-  expired, approved/completed, and interrupted terminal cards are not
+  and an opener for its `.pi/plan/*.md` artifact (while each approval history
+  card retains the immutable snapshot submitted for that revision). The renderer
+  retains the latest proposal/execution snapshot per session only for the
+  current renderer lifetime, updated by live Host events; only a live `pending`
+  row forms the approval gate. Reload through `plans.pending` while the same
+  Host remains alive restores a still-pending row with its original deadline.
+  Rejected, expired, approved/completed, and interrupted terminal cards are not
   rehydrated; a terminal card may remain visible and non-actionable only until
   renderer reload. Reject, expiry, or interruption clears the approval gate,
-  leaves the session in its contract state and editable, and requires a later turn to
-  create a new artifact. While pending, the draft remains visible but
-  read-only and only Approve or Reject actions are enabled. Host/app restart
-  interrupts prior work before RPC with no replay or stale action; pending
-  unapproved work remains Plan, while already-approved interrupted execution
-  remains Agent. The UI is not required to present that interrupted terminal
-  snapshot after restart.
+  returns the Plan task to editable `writing` state while preserving Base Mode
+  (`Agent` or `PTC`), and allows a later turn to revise and resubmit the Plan
+  (updating the same `.pi/plan/*.md` artifact in place). While pending, the
+  draft remains visible but read-only and only Approve or Reject actions are
+  enabled. Host/app restart interrupts prior work before RPC with no replay or
+  stale action; pending unapproved work returns to editable Plan `writing`,
+  while already-approved interrupted execution preserves the session's Base Mode
+  (`Agent` or `PTC`) and clears the task slot. The UI is not required to present
+  that interrupted terminal snapshot after restart.
 
 ## 8. i18n
 

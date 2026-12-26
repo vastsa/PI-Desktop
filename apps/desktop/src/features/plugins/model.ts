@@ -44,9 +44,11 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "fs.write.workspace": "high",
   "fs.delete.workspace": "high",
   "agent.prompt.inject": "high",
+  "agent.modelContext": "high",
   "agent.tool.register": "high",
   "agent.complete": "high",
   "agent.extension": "high",
+  "agent.expert": "high",
   // Its code runs in the app's own document, so the grant is the boundary.
   "renderer.extension": "high",
   "provider.register": "high",
@@ -55,6 +57,8 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "desktop.control": "high",
   "project.create": "high",
   "session.read": "high",
+  "session.artifacts.read": "high",
+  "session.artifacts.preview": "high",
   "session.autoTitle": "high",
   "session.import": "high",
   "session.delete.own": "high",
@@ -76,6 +80,7 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "mcp.server.remote": "high",
   "background.service": "medium",
   "session.read.own": "medium",
+  "session.observe": "medium",
   "session.update.own": "medium",
   "composer.transform": "medium",
   // Writes user-facing text into a draft the user may send, but only when the
@@ -94,6 +99,7 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "bus.subscribe": "medium",
   "ui.panel": "low",
   "ui.view": "low",
+  "ui.contextCards": "low",
   "ui.theme": "low",
   "ui.settings": "low",
   "ui.window.appearance": "low",
@@ -102,7 +108,7 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
 };
 
 /** Display order for capability badges: what it adds before what it runs. */
-export const CAPABILITY_ORDER: PluginCapability[] = [
+export const CAPABILITY_ORDER: readonly (PluginCapability | "experts")[] = [
   "panel",
   "views",
   "rendererUi",
@@ -110,6 +116,7 @@ export const CAPABILITY_ORDER: PluginCapability[] = [
   "commands",
   "tools",
   "agentExtension",
+  "experts",
   "skills",
   "themes",
   "mcp",

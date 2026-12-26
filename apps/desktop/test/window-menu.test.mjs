@@ -223,7 +223,7 @@ test("Windows and Linux use menu-free frameless chrome with window controls", ()
   assert.match(stylesSource, /--ds-window-controls-width:\s*120px;/);
   assert.match(
     stylesSource,
-    /:root\[data-platform="win32"\] \.main-titlebar,[\s\S]*:root\[data-platform="linux"\] \.settings-titlebar\s*\{[^}]*right:\s*var\(--ds-window-controls-width\);/,
+    /:root\[data-platform="win32"\] \.main-titlebar,\s*:root\[data-platform="linux"\] \.main-titlebar\s*\{[^}]*right:\s*var\(--ds-window-controls-width\);/,
   );
   assert.match(
     stylesSource,
@@ -254,10 +254,10 @@ test("Windows and Linux use menu-free frameless chrome with window controls", ()
     stylesSource,
     /\.toast\s*\{[^}]*-webkit-app-region:\s*no-drag;[^}]*pointer-events:\s*auto;/s,
   );
-  assert.match(mainSource, /window\.on\("maximize", sendMaximized\)/);
+  assert.match(mainSource, /installWindowStateSync\(window, sendMaximized, windowBoundsSettleMs\)/);
   assert.match(
     mainSource,
-    /window\.on\("unmaximize", \(\) => \{[\s\S]*process\.platform !== "darwin"[\s\S]*scheduleWorkPanelReservation\(\)/,
+    /window\.on\("unmaximize", \(\) => \{\s*sendMaximized\(\);[\s\S]*scheduleWorkPanelReservation\(\)/,
   );
   assert.match(
     mainSource,
@@ -341,7 +341,7 @@ test("Windows/Linux explicit minimize paths use the native taskbar", () => {
     (resource) => resource.to === "tray-icon.png",
   );
   assert.deepEqual(trayResource, {
-    from: "build/icon.png",
+    from: "build/tray-icon.png",
     to: "tray-icon.png",
   });
   assert.deepEqual(packageJson.build.mac.extraResources, [
@@ -358,10 +358,11 @@ test("Windows/Linux explicit minimize paths use the native taskbar", () => {
   assert.match(iconScriptSource, /ImageChops\.multiply/);
 });
 
-test("Windows taskbar minimize keeps the taskbar entry", () => {
-  const minimizeHandler = mainSource.slice(
-    mainSource.indexOf('window.on("minimize"'),
-    mainSource.indexOf('window.on("minimize"') + 420,
+test("Windows taskbar minimize keeps the taskbar entry", async () => {
+  const windowSource = await readMainModule("bootstrap/window.ts");
+  const minimizeHandler = windowSource.slice(
+    windowSource.indexOf('window.on("minimize"'),
+    windowSource.indexOf('window.on("minimize"') + 420,
   );
   assert.match(
     minimizeHandler,

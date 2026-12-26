@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  CODEX_CONTEXT_STRATEGY,
+  DEFAULT_CONTEXT_STRATEGY,
   ErrorCodes,
   OAUTH_AUTH_KIND,
   isActiveInProject,
@@ -23,6 +25,7 @@ import {
   loadInstructionChain,
   loadSubagentDefinitions,
   modelConfigWithBinding,
+  modelConfigWithContextPercent,
   optionalProviderHeaders,
   resolveSubagentProviders,
   visionFromModelConfig,
@@ -195,7 +198,9 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
   function effectiveModelConfig(provider: HostProviderRecord, modelId: string, baseUrl: string | undefined) {
     const storedModel = bindingForModel(provider, modelId);
     const resolvedLimits = resolveBindingLimits(catalogModelConfig(provider, modelId, baseUrl), storedModel);
-    const modelConfig = modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding);
+    const modelConfig = modelConfigWithContextPercent(
+      modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding), storedModel?.contextWindowPercent,
+    );
     return { modelConfig, capabilities: capabilitiesFromModelConfig(modelConfig), storedModel };
   }
 
@@ -211,6 +216,13 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
     overrides: LaunchOverrides = {},
   ): Promise<ResolvedLaunch> {
     const host = requireHost();
+    const { contextStrategy } = settings;
+    if (contextStrategy !== undefined && contextStrategy !== DEFAULT_CONTEXT_STRATEGY && contextStrategy !== CODEX_CONTEXT_STRATEGY) {
+      throw launchError(
+        "The selected context strategy is unavailable on a headless host; choose a built-in strategy in Conversation settings",
+        ErrorCodes.CONTEXT_COMPACTION_FAILED,
+      );
+    }
     const commandShell = (await resolveEffectiveCommandShell()).effective!;
     const providers = await host.call<{ providers: HostProviderRecord[] }>("providers.list", {
       includeDisabled: false,
@@ -376,6 +388,7 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
+        contextStrategy,
         commandShell,
         scratchDir: join(dataDir, "scratch", sessionId),
         attachmentsDir: join(dataDir, "attachments"),

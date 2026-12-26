@@ -12,10 +12,10 @@ import { GEN_UI_SKILL_ID, type ComposerCommand } from "@pi-desktop/shared";
 import { api } from "./api";
 
 /**
- * The menu's view of the workspace list for one session. The source is keyed
- * by workspace only, so session-specific omissions happen here: a remote
- * session cannot render inline visualizations, so its runtime never receives
- * the visualize skill and the menu must not offer it either.
+ * The menu's view of the workspace list for one session. Session-specific
+ * omissions happen here rather than in the source: a remote session cannot
+ * render inline visualizations, so its runtime never receives the visualize
+ * skill and the menu must not offer it either.
  */
 export function commandsForSession(
   commands: ComposerCommand[],
@@ -33,42 +33,67 @@ const SOURCE_TTL_MS = 10_000;
 const PREWARM_RETRY_MS = 2_000;
 const PREWARM_MAX_ATTEMPTS = 10;
 
+/**
+ * Cache identity. A mode switch must not be served the previous mode's skill
+ * list, so the mode is part of the key rather than a filter applied afterwards
+ * (issue #2544 §3: the stale selection can never be offered again).
+ */
+type CommandTarget = { sessionId?: string; remote: boolean };
 type CommandCache = { key: string; at: number; commands: ComposerCommand[] };
 
 let cache: CommandCache | null = null;
+
+export function cachedSkillTitle(key: string, mode: string, skillId: string, sessionId?: string): string | undefined {
+  if (cache?.key !== cacheKey(key, mode, sessionId)) return undefined;
+  return cache.commands.find(command => command.kind === "skill" && command.skillId === skillId)?.title;
+}
+
 let inFlight: { key: string; promise: Promise<ComposerCommand[]> } | null = null;
 /** Read order of the last cache write, so a late answer cannot win. */
 let cacheWriteSeq = 0;
 
+const cacheKey = (key: string, mode: string, sessionId?: string): string =>
+  JSON.stringify([key, mode, mode === "ptc" ? sessionId : undefined]);
+
 /**
- * The warm list for `key`, or `null` when the cache is cold or holds another
- * workspace. Callers treat `null` as "read the source".
+ * The warm list for `key`, or `null` when the cache is cold, holds another
+ * workspace, or was read for a different mode. Callers treat `null` as "read
+ * the source".
  */
 export function readComposerCommandsCache(
   key: string,
   now = Date.now(),
+  mode = "",
+  sessionId?: string,
 ): ComposerCommand[] | null {
-  if (!cache || cache.key !== key || now - cache.at >= SOURCE_TTL_MS) return null;
+  if (!cache || cache.key !== cacheKey(key, mode, sessionId) || now - cache.at >= SOURCE_TTL_MS) {
+    return null;
+  }
   return cache.commands;
 }
 
 /**
  * Read the source, sharing one RPC between concurrent callers (the pre-warm and
  * a typed `/` can overlap). A failed read leaves the cache cold, so the next
- * attempt re-reads instead of serving an empty menu forever.
+ * attempt re-reads instead of serving an empty menu forever. `mode` asks the
+ * host for that mode's private skills as well.
  */
-export function fetchComposerCommands(key: string): Promise<ComposerCommand[]> {
-  const cached = readComposerCommandsCache(key);
+export function fetchComposerCommands(key: string, mode = "", target?: CommandTarget): Promise<ComposerCommand[]> {
+  // A remote Host can disconnect, reconnect or change its catalog without a
+  // renderer event. Share overlapping requests only, never a settled result.
+  const cached = target?.remote ? null : readComposerCommandsCache(key, Date.now(), mode, target?.sessionId);
   if (cached) return Promise.resolve(cached);
-  if (inFlight && inFlight.key === key) return inFlight.promise;
+  const entry = cacheKey(key, mode, target?.sessionId);
+  const identity = JSON.stringify([entry, target?.sessionId, target?.remote]);
+  if (inFlight && inFlight.key === identity) return inFlight.promise;
   const seq = ++cacheWriteSeq;
   const tracked = api
-    .composerCommands()
+    .composerCommands(target?.sessionId ? { mode, sessionId: target.sessionId } : mode ? { mode } : undefined)
     .then((res) => {
       // A read that started later owns the cache: a late answer for a previous
-      // workspace must not re-cold the current one.
-      if (!cache || cacheWriteSeq === seq) {
-        cache = { key, at: Date.now(), commands: res.commands };
+      // workspace or mode must not re-cold the current one.
+      if (!target?.remote && cacheWriteSeq === seq) {
+        cache = { key: entry, at: Date.now(), commands: res.commands };
       }
       return res.commands;
     })
@@ -77,7 +102,7 @@ export function fetchComposerCommands(key: string): Promise<ComposerCommand[]> {
       // newer one that replaced it in `inFlight`.
       if (inFlight?.promise === tracked) inFlight = null;
     });
-  inFlight = { key, promise: tracked };
+  inFlight = { key: identity, promise: tracked };
   return tracked;
 }
 
@@ -87,21 +112,26 @@ export function fetchComposerCommands(key: string): Promise<ComposerCommand[]> {
  * failed attempt retries on a short cadence; the lazy menu path stays the
  * fallback and the host list is re-read once the TTL lapses either way.
  *
+ * A remote target is never warmed: its answer is not cached (the remote Host
+ * can change without a renderer event), so a warm read would be discarded and
+ * the menu would scan the remote workspace again anyway.
+ *
  * @returns the cancel handle for the caller's effect cleanup.
  */
-export function prewarmComposerCommands(key: string): () => void {
+export function prewarmComposerCommands(key: string, mode = "", target?: CommandTarget): () => void {
+  if (target?.remote) return () => {};
   let timer: ReturnType<typeof setTimeout> | null = null;
   let cancelled = false;
   let attempts = 0;
   const attempt = (): void => {
-    void fetchComposerCommands(key).catch(() => {
+    void fetchComposerCommands(key, mode, target).catch(() => {
       // Expected while the host is still booting; the menu re-reads on demand.
       if (cancelled || attempts >= PREWARM_MAX_ATTEMPTS) return;
       attempts += 1;
       timer = setTimeout(attempt, PREWARM_RETRY_MS);
     });
   };
-  if (!readComposerCommandsCache(key)) attempt();
+  if (!readComposerCommandsCache(key, Date.now(), mode, target?.sessionId)) attempt();
   return () => {
     cancelled = true;
     if (timer !== null) clearTimeout(timer);

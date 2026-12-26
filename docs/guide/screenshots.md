@@ -21,6 +21,13 @@ English while the sample conversation is Chinese. The
 The home screen is the first surface a new install shows: a hero, the composer,
 and the sidebar with sessions grouped by project.
 
+To hide older conversations without deleting them, open **Settings → Behavior
+→ Sessions → Auto-archive after**. Choose 7, 14, or 30 days, or leave it **Off**.
+You can still search for an archived conversation by name. To bring it back,
+enable **Show archived** in the sidebar sort menu and restore the conversation
+from its row menu. A restored auto-archive stays visible until new activity
+starts another idle period or you archive it yourself.
+
 ![PI-Desktop home in the light theme](../public/screenshots/app/en/home-light.webp)
 
 ![PI-Desktop home in the dark theme](../public/screenshots/app/en/home-dark.webp)

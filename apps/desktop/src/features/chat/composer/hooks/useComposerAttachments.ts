@@ -1,26 +1,27 @@
-import { readComposerDraft, readComposerDraftRevision } from "../../../../lib/composer-draft-cache";
 import {
+  useEffect,
   useState,
   useRef,
   type ClipboardEvent,
   type DragEvent as ReactDragEvent,
 } from "react";
 import type { TFunction } from "i18next";
-import { parseSessionLinks, sessionLinkSpans } from "@pi-desktop/shared";
+import { COMPOSER_FILE_DRAG_TYPE, FILE_LINES_CLIPBOARD_TYPE, MAX_FILE_LINE_REFERENCES, browserElementFileName, parseFileLineReference, parseSessionLinks, sessionLinkSpans, type BrowserElementAttachment, type FileLineReference } from "@pi-desktop/shared";
 import { materializeDraftSession, useAppStore } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import {
-  HOME_DRAFT_KEY,
-  deleteComposerDraft,
   draftFileReference,
+  isDraftAttachmentPath,
+  readComposerDraft,
+  readComposerDraftRevision,
   writeComposerDraft,
 } from "../../../../lib/composer-draft-cache";
 import {
   composerDropItems,
   hasComposerFileDrag,
+  hasComposerReferenceDrag,
   type ComposerDropItem,
 } from "../../../../lib/composer-drop";
-import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import {
   clipboardFiles,
   createFileReference,
@@ -34,13 +35,23 @@ import {
   type ComposerFileReference,
 } from "../editor";
 import type { ComposerDraftController } from "./useComposerDraft";
+import { copyChipSelection, pasteChipSelection } from "../chip-clipboard";
+import { normalizeProjectPath } from "../../../../lib/sidebar-session-groups";
+import { onComposerBrowserElement, type SaveBrowserElement } from "../browser-element-attachment";
+
+function retainedDraftFiles(sessionId: string, references: readonly { path: string }[]) {
+  return sessionId ? undefined : references.map(item => item.path).filter(isDraftAttachmentPath);
+}
 
 type UseComposerAttachmentsOptions = {
+  invalidateComposerTransforms: () => void;
   inputBlocked: boolean;
   attachmentsAllowed?: boolean;
   activeSessionId: string | null | undefined;
   draftKey: string;
   largePasteThreshold: number;
+  /** False when the agent cannot read local scratch files (remote workspaces). */
+  largePasteAsFile?: boolean;
   t: TFunction;
   draft: Pick<
     ComposerDraftController,
@@ -59,6 +70,7 @@ export type ComposerAttachmentsController = {
   setDropTargetActive: (active: boolean) => void;
   droppedDirectories: ComposerDropItem[];
   pickAndAttach: () => Promise<void>;
+  copySelection: (event: ClipboardEvent<HTMLDivElement>) => void;
   pasteClipboardFiles: (event: ClipboardEvent<HTMLDivElement>) => void;
   attachDroppedItems: (items: ComposerDropItem[]) => Promise<void>;
   onComposerDragEnter: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -76,11 +88,13 @@ export type ComposerAttachmentsController = {
  * preserving the existing session-owned draft handoff rules.
  */
 export function useComposerAttachments({
+  invalidateComposerTransforms,
   inputBlocked,
   attachmentsAllowed = true,
   activeSessionId,
   draftKey,
   largePasteThreshold,
+  largePasteAsFile = true,
   t,
   draft,
 }: UseComposerAttachmentsOptions): ComposerAttachmentsController {
@@ -89,9 +103,44 @@ export function useComposerAttachments({
   const [dropTargetActive, setDropTargetActive] = useState(false);
   const [droppedDirectories, setDroppedDirectories] = useState<ComposerDropItem[]>([]);
   const isInputBlocked = inputBlocked || pasting || !attachmentsAllowed;
+  const pluginDropTarget = useRef({ activeSessionId, draftKey, isInputBlocked, largePasteAsFile });
+  pluginDropTarget.current = { activeSessionId, draftKey, isInputBlocked, largePasteAsFile };
 
   const snapshotReferences = (sourceSessionId: string) =>
     draft.snapshotReferences(sourceSessionId);
+
+  const addFileLineReference = (reference: FileLineReference, editor: HTMLDivElement) => {
+    const state = useAppStore.getState();
+    if (isInputBlocked || state.activeSessionId !== activeSessionId || !state.activeProjectPath ||
+        normalizeProjectPath(reference.workspace) !== normalizeProjectPath(state.activeProjectPath)) return false;
+    const owner = activeSessionId ?? "";
+    const previous = snapshotReferences(owner);
+    if (previous.some(item => item.path === reference.path && item.lineRange?.start === reference.start && item.lineRange.end === reference.end)) return true;
+    if (previous.filter(item => item.lineRange).length >= MAX_FILE_LINE_REFERENCES) {
+      state.showToast(t("chat.fileLineReferenceLimit", { count: MAX_FILE_LINE_REFERENCES }), { variant: "error" });
+      return false;
+    }
+    const { start, end } = editorSelectionRange(editor);
+    const source = readEditorValue(editor);
+    const token = nextChipToken();
+    const chip = createFileReference(reference.path, undefined, owner, {
+      kind: "file",
+      lineRange: { start: reference.start, end: reference.end },
+      token,
+    });
+    const text = source.slice(0, start) + token + source.slice(end);
+    const references = [...previous.map(item => createFileReference(item.path, item.name, owner, item)), chip];
+    writeComposerDraft(draftKey, { text, fileReferences: references.map(draftFileReference) }, state.activeProjectPath);
+    draft.applyEditorDraft(text, references, start + token.length);
+    return true;
+  };
+  const fileLineInput = useRef({ activeSessionId, draft, addFileLineReference });
+  fileLineInput.current = { activeSessionId, draft, addFileLineReference };
+  useEffect(() => api.onComposerFileLines(({ sessionId, reference }) => {
+    const current = fileLineInput.current;
+    const editor = current.draft.ref.current;
+    if (editor && sessionId === current.activeSessionId && current.addFileLineReference(reference, editor)) editor.focus();
+  }), []);
 
   const pickAndAttach = async () => {
     // The ref closes the gap before React re-renders the disabled button.
@@ -101,8 +150,10 @@ export function useComposerAttachments({
     try {
       // The picker accepts regular files; the importer classifies images from
       // MIME/extension metadata after selection.
+      const project = useAppStore.getState().workspace?.path;
       const result = await api.pickFiles();
       if (result.canceled || !result.token) return;
+      if (useAppStore.getState().activeSessionId !== activeSessionId || project !== useAppStore.getState().workspace?.path) return;
 
       const editor = draft.ref.current;
       const sourceValue = editor ? readEditorValue(editor) : draft.valueRef.current;
@@ -112,11 +163,9 @@ export function useComposerAttachments({
       const sourceSessionId = activeSessionId;
       const sourceDraftKey = draftKey;
       const previousReferences = snapshotReferences(sourceSessionId ?? "");
-      // A picker action is real input, so a home draft gets a durable owner
-      // before native paths are copied into scratch.
-      const sessionId = sourceSessionId ?? (await materializeDraftSession());
-      if (!sessionId) throw new Error("session unavailable");
-      const imported = await api.importFiles(sessionId, result.token);
+      const sessionId = sourceSessionId ?? "";
+      const imported = await api.importFiles(sessionId, result.token, false, retainedDraftFiles(sessionId, previousReferences));
+      if (!sessionId && (useAppStore.getState().activeSessionId || project !== useAppStore.getState().workspace?.path)) return;
       const chips = imported.files.map((file) => {
         const token = nextChipToken();
         return {
@@ -140,7 +189,7 @@ export function useComposerAttachments({
         ),
         ...chips.map((chip) => chip.reference),
       ];
-      writeComposerDraft(sessionId, {
+      writeComposerDraft(sourceDraftKey, {
         text: nextText,
         fileReferences: [
           ...previousReferences,
@@ -148,10 +197,8 @@ export function useComposerAttachments({
         ],
       });
       const currentSessionId = useAppStore.getState().activeSessionId;
-      if (currentSessionId === sessionId) {
+      if ((currentSessionId ?? "") === sessionId) {
         draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-      } else if (sourceDraftKey === HOME_DRAFT_KEY) {
-        deleteComposerDraft(HOME_DRAFT_KEY);
       }
       showToast(t, "chat.filesAttached", { count: chips.length }, "success");
     } catch (error) {
@@ -212,6 +259,24 @@ export function useComposerAttachments({
     draft.applyEditorDraft(nextText, nextReferences, selectionStart + pasted.length);
   };
 
+  const copied = useRef<ReturnType<typeof copyChipSelection>>(null);
+  useEffect(() => {
+    copied.current = null;
+    return useAppStore.subscribe((state, previous) => {
+      if (state.workspace?.path !== previous.workspace?.path || state.activeProjectPath !== previous.activeProjectPath ||
+          state.activeSessionId !== previous.activeSessionId) copied.current = null;
+    });
+  }, [draftKey]);
+
+  const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
+    const editor = event.currentTarget;
+    const { start, end } = editorSelectionRange(editor);
+    if (start === end) return;
+    const references = draft.fileReferencesRef.current.filter(item => item.sessionId === (activeSessionId ?? ""));
+    copied.current = copyChipSelection(event.clipboardData, readEditorValue(editor).slice(start, end), references);
+    if (copied.current) event.preventDefault();
+  };
+
   const pasteClipboardFiles = async (event: ClipboardEvent<HTMLDivElement>) => {
     if (!attachmentsAllowed) {
       event.preventDefault();
@@ -221,11 +286,35 @@ export function useComposerAttachments({
       if (!insertClipboardText(event.currentTarget, text)) {
         const current = draft.ref.current ? readEditorValue(draft.ref.current) : draft.valueRef.current;
         const { start, end } = editorSelectionRange(event.currentTarget);
-        draft.applyEditorDraft(current.slice(0, start) + text + current.slice(end), [], start + text.length);
+        const inserted = normalizeClipboardLineEndings(text);
+        const next = current.slice(0, start) + inserted + current.slice(end);
+        const references = draft.fileReferencesRef.current.filter((reference) =>
+          reference.sessionId !== (activeSessionId ?? "") || !reference.token || next.includes(reference.token),
+        );
+        draft.applyEditorDraft(next, references, start + inserted.length);
       }
       return;
     }
     if (isInputBlocked) return;
+    if (copied.current && useAppStore.getState().activeSessionId === activeSessionId) {
+      const editor = event.currentTarget;
+      const pasted = pasteChipSelection(event.clipboardData, copied.current, readEditorValue(editor),
+        draft.fileReferencesRef.current, editorSelectionRange(editor));
+      if (pasted) {
+        event.preventDefault();
+        draft.applyEditorDraft(pasted.text, pasted.references, pasted.caret);
+        return;
+      }
+    }
+    const fileLines = event.clipboardData.getData(FILE_LINES_CLIPBOARD_TYPE);
+    if (fileLines && fileLines.length <= 9000) {
+      let reference: FileLineReference | undefined;
+      try { reference = parseFileLineReference(JSON.parse(fileLines)); } catch { /* Plain text remains available. */ }
+      if (reference && addFileLineReference(reference, event.currentTarget)) {
+        event.preventDefault();
+        return;
+      }
+    }
     const text = event.clipboardData.getData("text/plain");
     const pastedFiles = clipboardFiles(event.clipboardData);
     const preferText = preferClipboardText(text, pastedFiles, api.getDroppedFilePath);
@@ -238,7 +327,9 @@ export function useComposerAttachments({
       file.type.toLowerCase().startsWith("image/") && !api.getDroppedFilePath(file),
     );
     const textLength = Array.from(text).length;
-    const isLargeTextPaste = !files.length && textLength > largePasteThreshold;
+    // A remote-workspace agent cannot read local scratch, so oversized text
+    // stays inline exactly like a remote session paste.
+    const isLargeTextPaste = largePasteAsFile && !files.length && textLength > largePasteThreshold;
     if (isLargeTextPaste || files.length || nativeFilePaste) {
       event.preventDefault();
       const editor = event.currentTarget;
@@ -283,21 +374,21 @@ export function useComposerAttachments({
           const current = useAppStore.getState();
           if (current.activeSessionId || (current.workspace?.path ?? "") !== sourceWorkspacePath) return;
         }
-        let sessionId = sourceSessionId;
-        if (!sessionId) sessionId = (await materializeDraftSession()) ?? "";
-        if (!sessionId) throw new Error("session unavailable");
+        const sessionId = sourceSessionId ?? "";
+        const retain = retainedDraftFiles(sessionId, previousReferences);
 
         let result;
         if (native) {
-          const imported = native.token ? await api.importFiles(sessionId, native.token, true) : { files: [] };
+          const imported = native.token ? await api.importFiles(sessionId, native.token, true, retain) : { files: [] };
           let index = 0;
           result = { files: native.items.map(item => item.kind === "directory"
             ? { path: item.path, name: item.name, kind: "directory" as const, mimeType: undefined, size: undefined, localReference: undefined }
             : imported.files[index++]) };
         } else {
-          result = await api.pasteFiles(sessionId, payload);
+          result = await api.pasteFiles(sessionId, payload, retain);
         }
-        if (native && readComposerDraftRevision(sourceDraftKey) !== sourceRevision) {
+        if (!sessionId && (useAppStore.getState().activeSessionId || (useAppStore.getState().workspace?.path ?? "") !== sourceWorkspacePath)) return;
+        if (readComposerDraftRevision(sourceDraftKey) !== sourceRevision) {
           if (useAppStore.getState().activeSessionId === sourceSessionId) {
             sourceValue = readEditorValue(editor);
             const selection = editorSelectionRange(editor);
@@ -332,11 +423,11 @@ export function useComposerAttachments({
             : sourceValue;
         const nextReferences = [
           ...previousReferences.map((reference) =>
-            createFileReference(reference.path, reference.name, sessionId!, reference),
+            createFileReference(reference.path, reference.name, sessionId, reference),
           ),
           ...chips.map((chip) => chip.reference),
         ];
-        writeComposerDraft(sessionId, {
+        writeComposerDraft(sourceDraftKey, {
           text: nextText,
           fileReferences: [
             ...previousReferences,
@@ -344,10 +435,8 @@ export function useComposerAttachments({
           ],
         });
         const currentSessionId = useAppStore.getState().activeSessionId;
-        if (currentSessionId === sessionId) {
+        if ((currentSessionId ?? "") === sessionId) {
           draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-        } else if (sourceDraftKey === HOME_DRAFT_KEY) {
-          deleteComposerDraft(HOME_DRAFT_KEY);
         }
         if (!native) showToast(
           t,
@@ -405,14 +494,13 @@ export function useComposerAttachments({
     const fileItems = items.filter((item) => !item.isDirectory);
     setPasting(true);
     try {
-      let sessionId = sourceSessionId;
-      if (fileItems.length && !sessionId) sessionId = (await materializeDraftSession()) ?? "";
-      if (fileItems.length && !sessionId) throw new Error("session unavailable");
+      const sessionId = sourceSessionId ?? "";
+      const project = useAppStore.getState().workspace?.path;
 
       const pasted = fileItems.length
         ? await api
             .pasteFiles(
-              sessionId!,
+              sessionId,
               await Promise.all(
                 fileItems.map(async ({ file }) => ({
                   name: file.name || undefined,
@@ -420,9 +508,11 @@ export function useComposerAttachments({
                   data: await file.arrayBuffer(),
                 })),
               ),
+              retainedDraftFiles(sessionId, previousReferences),
             )
             .then((result) => result.files)
         : [];
+      if (!sessionId && (useAppStore.getState().activeSessionId || project !== useAppStore.getState().workspace?.path)) return;
       const chips = pasted.map((file) => {
         const token = nextChipToken();
         return {
@@ -466,10 +556,8 @@ export function useComposerAttachments({
         ],
       });
       const currentSessionId = useAppStore.getState().activeSessionId;
-      if (currentSessionId === sessionId) {
+      if ((currentSessionId ?? "") === sessionId) {
         draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-      } else if (sourceDraftKey === HOME_DRAFT_KEY && sessionId) {
-        deleteComposerDraft(HOME_DRAFT_KEY);
       }
       if (chips.length) showToast(t, "chat.filesAttached", { count: chips.length }, "success");
     } catch (error) {
@@ -479,15 +567,95 @@ export function useComposerAttachments({
     }
   };
 
+  const attachPluginFile = async (dragToken: string) => {
+    const editor = draft.ref.current;
+    const projectPath = useAppStore.getState().activeProjectPath;
+    if (!activeSessionId || !editor || !projectPath || !dragToken) return;
+    const isCurrent = () => {
+      const state = useAppStore.getState();
+      const target = pluginDropTarget.current;
+      return draft.ref.current === editor && target.activeSessionId === activeSessionId &&
+        target.draftKey === draftKey && !target.isInputBlocked &&
+        state.activeSessionId === activeSessionId && state.activeProjectPath === projectPath;
+    };
+    if (!isCurrent()) return;
+    try {
+      const file = await api.dropPluginFile(activeSessionId, dragToken);
+      if (!file || !isCurrent()) return;
+      const caret = editorSelectionRange(editor).end;
+      const source = readEditorValue(editor);
+      const token = nextChipToken();
+      const text = source.slice(0, caret) + token + source.slice(caret);
+      const references = [
+        ...snapshotReferences(activeSessionId).map(item => createFileReference(item.path, item.name, activeSessionId, item)),
+        createFileReference(file.path, file.name, activeSessionId, { ...file, token }),
+      ];
+      writeComposerDraft(draftKey, { text, fileReferences: references.map(draftFileReference) }, projectPath);
+      draft.applyEditorDraft(text, references, caret + token.length);
+      editor.focus();
+    } catch (error) {
+      if (isCurrent()) showErrorToast(error);
+    }
+  };
+
+  /** A Browser element added from the work panel becomes an HTML file card at the caret (#2393). */
+  const attachBrowserElement = async ({ sessionId }: BrowserElementAttachment, save: SaveBrowserElement) => {
+    const editor = draft.ref.current;
+    const state = useAppStore.getState();
+    if (!editor || sessionId !== activeSessionId || state.activeSessionId !== sessionId) return false;
+    if (isInputBlocked || !largePasteAsFile) {
+      state.showToast(t("chat.browserElementUnavailable"), { variant: "error" });
+      return false;
+    }
+    const projectPath = state.activeProjectPath;
+    const revision = readComposerDraftRevision(draftKey);
+    const isCurrent = () => {
+      const target = pluginDropTarget.current;
+      const current = useAppStore.getState();
+      return !target.isInputBlocked && target.largePasteAsFile && readComposerDraftRevision(draftKey) === revision &&
+        draft.ref.current === editor && target.activeSessionId === sessionId && target.draftKey === draftKey &&
+        current.activeSessionId === sessionId && current.activeProjectPath === projectPath;
+    };
+    try {
+      const name = browserElementFileName(t("chat.browserElementFileLabel"), new Date());
+      const file = await save(name);
+      if (!file || !isCurrent()) return false;
+      const caret = editorSelectionRange(editor).end;
+      const source = readEditorValue(editor);
+      const token = nextChipToken();
+      const references = [
+        ...snapshotReferences(sessionId).map(item => createFileReference(item.path, item.name, sessionId, item)),
+        createFileReference(file.path, file.name, sessionId, { ...file, token }),
+      ];
+      const value = source.slice(0, caret) + token + source.slice(caret);
+      invalidateComposerTransforms();
+      writeComposerDraft(draftKey, { text: value, fileReferences: references.map(draftFileReference) }, projectPath ?? undefined);
+      draft.applyEditorDraft(value, references, caret + token.length);
+      editor.focus();
+      return true;
+    } catch (error) {
+      if (isCurrent()) showErrorToast(error);
+      return false;
+    }
+  };
+  const browserElementInput = useRef(attachBrowserElement);
+  browserElementInput.current = attachBrowserElement;
+  useEffect(() => onComposerBrowserElement((attachment, save) => browserElementInput.current(attachment, save)), []);
+
   const onComposerDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
-    if (!hasComposerFileDrag(event.dataTransfer)) return;
+    if (!hasComposerReferenceDrag(event.dataTransfer) && !hasComposerFileDrag(event.dataTransfer)) return;
     event.preventDefault();
-    setDropTargetActive(true);
+    setDropTargetActive(!isInputBlocked);
   };
 
   const onComposerDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
-    if (!hasComposerFileDrag(event.dataTransfer)) return;
+    if (!hasComposerReferenceDrag(event.dataTransfer) && !hasComposerFileDrag(event.dataTransfer)) return;
     event.preventDefault();
+    if (isInputBlocked) {
+      event.dataTransfer.dropEffect = "none";
+      setDropTargetActive(false);
+      return;
+    }
     event.dataTransfer.dropEffect = "copy";
   };
 
@@ -516,6 +684,14 @@ export function useComposerAttachments({
   };
 
   const onComposerDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (hasComposerReferenceDrag(event.dataTransfer)) {
+      event.preventDefault();
+      setDropTargetActive(false);
+      if (!isInputBlocked && event.nativeEvent.isTrusted) {
+        void attachPluginFile(event.dataTransfer.getData(COMPOSER_FILE_DRAG_TYPE));
+      }
+      return;
+    }
     if (!hasComposerFileDrag(event.dataTransfer)) return;
     event.preventDefault();
     setDropTargetActive(false);
@@ -534,6 +710,7 @@ export function useComposerAttachments({
     setDropTargetActive,
     droppedDirectories,
     pickAndAttach,
+    copySelection,
     pasteClipboardFiles,
     attachDroppedItems,
     onComposerDragEnter,

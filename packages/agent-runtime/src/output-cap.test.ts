@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { getCurrentSystemPrompt, normalizeContext, type Message } from "@earendil-works/pi-ai";
+import { CHECKPOINT_TRUNCATION_MARKER } from "./compaction-tail.js";
+import { ESTIMATED_TEXT_CHARS_PER_TOKEN } from "./pi-runtime-estimates.js";
 import {
   clampOutputToContext,
   estimateOutputCapInputTokens,
   requestTranscript,
+  truncateTextWithinOutputCap,
   type OutputCapContext,
 } from "./output-cap.js";
 
@@ -551,6 +554,50 @@ describe("clampOutputToContext", () => {
       ).toBeLessThanOrEqual(requested);
     }
   });
+
+  it("never returns NaN when maxTokens is missing or invalid, and clamps maxTokens > contextWindow (#3114)", () => {
+    const context: OutputCapContext = {
+      messages: [{ role: "user", content: "hello" }],
+    };
+    expect(
+      clampOutputToContext({ contextWindow: 272_000, maxTokens: undefined }, context, undefined),
+    ).toBe(8_192);
+    expect(
+      clampOutputToContext({ contextWindow: 272_000, maxTokens: Number.NaN }, context, undefined),
+    ).toBe(8_192);
+    // maxTokens larger than contextWindow is safely clamped below the window.
+    const clampedOversized = clampOutputToContext(
+      { contextWindow: 32_000, maxTokens: 105_000 },
+      context,
+      undefined,
+    );
+    expect(clampedOversized).toBeLessThan(32_000);
+    expect(clampedOversized).toBeGreaterThan(20_000);
+
+    // 272K / 105K: preserves full 105K when remaining window is ample, shrinks dynamically near threshold.
+    const model272k = { contextWindow: 272_000, maxTokens: 105_000 };
+    expect(clampOutputToContext(model272k, context, undefined)).toBe(105_000);
+    const nearThresholdContext: OutputCapContext = {
+      messages: [{ role: "user", content: "a".repeat(230_000 * 4) }],
+    };
+    const clampedNear = clampOutputToContext(model272k, nearThresholdContext, undefined);
+    expect(clampedNear).toBeLessThan(105_000);
+    expect(230_000 + clampedNear + 4_096).toBeLessThanOrEqual(272_000);
+
+    // 32K Codex near-threshold (28,799 < 28,800): small-window safety reserve scales
+    // proportionally to 5% (1,600) so responses are never starved to 1 token below compaction.
+    const model32k = { contextWindow: 32_000, maxTokens: 16_384 };
+    const codex32kNear: OutputCapContext = {
+      messages: [{ role: "user", content: "a".repeat(28_799 * 4) }],
+    };
+    const clamped32k = clampOutputToContext(model32k, codex32kNear, undefined);
+    expect(clamped32k).toBe(32_000 - 28_799 - 1_600);
+    expect(clamped32k).toBeGreaterThanOrEqual(1_600);
+
+    // Non-positive requestedMaxTokens falls back to the model's maxTokens rather than 1.
+    expect(clampOutputToContext(model32k, context, 0)).toBe(16_384);
+    expect(clampOutputToContext(model32k, context, -50)).toBe(16_384);
+  });
 });
 
 describe("requestTranscript", () => {
@@ -586,4 +633,48 @@ it("counts instruction sections and tool declarations in transcript-only request
   const state = { messages: [{ role: "system", content: "", sections: { skills: "中文说明" }, toolsAdded: [{ name: "Read", parameters: { type: "object" } }] }] };
   expect(estimateOutputCapInputTokens(state)).toBeGreaterThan(estimateOutputCapInputTokens(base));
   expect(estimateOutputCapInputTokens(state)).toBeGreaterThan(4);
+});
+
+describe("truncateTextWithinOutputCap", () => {
+  const budget = 200;
+  const ceiling = Math.floor(budget * ESTIMATED_TEXT_CHARS_PER_TOKEN);
+
+  it("leaves ASCII at the character ceiling", () => {
+    const text = truncateTextWithinOutputCap(
+      "a".repeat(1_600),
+      budget,
+      CHECKPOINT_TRUNCATION_MARKER,
+      ceiling,
+    );
+    expect(text.length).toBe(ceiling);
+    expect(estimateOutputCapInputTokens({
+      messages: [{ role: "user", content: text }],
+    })).toBeLessThanOrEqual(budget);
+  });
+
+  it("shrinks CJK that is longer than the ceiling", () => {
+    const text = truncateTextWithinOutputCap(
+      "中".repeat(1_600),
+      budget,
+      CHECKPOINT_TRUNCATION_MARKER,
+      ceiling,
+    );
+    expect(text).toContain(CHECKPOINT_TRUNCATION_MARKER.trim());
+    expect(estimateOutputCapInputTokens({
+      messages: [{ role: "user", content: text }],
+    })).toBeLessThanOrEqual(budget);
+  });
+
+  it("shrinks CJK that fits the character ceiling but not the token budget", () => {
+    const text = truncateTextWithinOutputCap(
+      "中".repeat(600),
+      budget,
+      CHECKPOINT_TRUNCATION_MARKER,
+      ceiling,
+    );
+    expect(text.length).toBeLessThan(600);
+    expect(estimateOutputCapInputTokens({
+      messages: [{ role: "user", content: text }],
+    })).toBeLessThanOrEqual(budget);
+  });
 });

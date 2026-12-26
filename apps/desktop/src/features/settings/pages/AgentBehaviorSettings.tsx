@@ -9,10 +9,10 @@
  */
 import type { AppSettings, GlobalPermissionMode } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl, SettingsToggle } from "../../../components/ui";
+import { Button, SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
+import { resolveSessionAutoArchiveDays, SESSION_AUTO_ARCHIVE_DAYS } from "../../../lib/session-auto-archive";
 import { ComputerUseSettings } from "../computer-use/ComputerUseSettings";
-import { GoalBudgetSettingsRow } from "../../modes/GoalBudgetSettingsRow";
 import { CommandShellRow, SettingsCard, SettingsRow } from "../primitives";
 
 export function AgentBehaviorSettings({
@@ -31,18 +31,16 @@ export function AgentBehaviorSettings({
       >
         <SettingsRow title={t("settings.mode")} description={t("settings.modeDesc")}>
           <SegmentedControl
-            value={settings.defaultMode ?? "agent"}
+            value={settings.defaultMode === "ptc" ? "ptc" : "agent"}
             onChange={(value) => void saveSettings({ defaultMode: value })}
             options={[
               { value: "agent", label: t("settings.modeAgent") },
-              { value: "plan", label: t("settings.modePlan") },
-              { value: "goal", label: t("settings.modeGoal") },
+              { value: "ptc", label: t("settings.modePtc") },
             ]}
             label={t("settings.mode")}
             role="group"
           />
         </SettingsRow>
-        <GoalBudgetSettingsRow settings={settings} saveSettings={saveSettings} />
         <SettingsRow
           title={t("settings.permissionMode")}
           description={t("settings.permissionModeDesc")}
@@ -69,7 +67,48 @@ export function AgentBehaviorSettings({
         <CommandShellRow settings={settings} saveSettings={saveSettings} />
       </SettingsCard>
 
+      <SettingsCard title={t("settings.sessions")}>
+        <SettingsRow title={t("settings.sessionAutoArchive")} description={t("settings.sessionAutoArchiveDesc")}>
+          <SettingsMenuSelect
+            label={t("settings.sessionAutoArchive")}
+            value={String(resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays) ?? "off")}
+            options={[
+              { id: "off", label: t("settings.sessionAutoArchiveOff") },
+              ...SESSION_AUTO_ARCHIVE_DAYS.map(days => ({ id: String(days), label: t("settings.sessionAutoArchiveDays", { days }) })),
+            ]}
+            onChange={(id) => {
+              const days = resolveSessionAutoArchiveDays(Number(id));
+              if (id === "off" || days) void saveSettings({ sessionAutoArchiveDays: days ?? null });
+            }}
+          />
+        </SettingsRow>
+      </SettingsCard>
+
       <SettingsCard title={t("settings.execution")}>
+        {settings.codemodeEnabled === true && (
+          <SettingsRow title={t("settings.legacyAgentScripts")} description={t("settings.legacyAgentScriptsDesc")}>
+            <Button variant="secondary" onClick={() => void saveSettings({ codemodeEnabled: false })}>
+              {t("settings.disableAgentScripts")}
+            </Button>
+          </SettingsRow>
+        )}
+        <SettingsRow
+          title={t("settings.foregroundCacheWarming")}
+          description={t("settings.foregroundCacheWarmingDesc")}
+        >
+          <SettingsToggle
+            checked={settings.foregroundCacheWarmingEnabled === true}
+            label={t("settings.foregroundCacheWarming")}
+            onChange={() => void saveSettings({ foregroundCacheWarmingEnabled: !settings.foregroundCacheWarmingEnabled })}
+          />
+        </SettingsRow>
+        <SettingsRow title={t("settings.backgroundJobContinuation")} description={t("settings.backgroundJobContinuationDesc")}>
+          <SettingsToggle
+            checked={settings.backgroundJobContinuationEnabled !== false}
+            label={t("settings.backgroundJobContinuation")}
+            onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === false })}
+          />
+        </SettingsRow>
         <SettingsRow
           title={t("settings.infiniteProviderRetry")}
           description={t("settings.infiniteProviderRetryDesc")}
@@ -78,18 +117,6 @@ export function AgentBehaviorSettings({
             checked={settings.infiniteProviderRetry === true}
             label={t("settings.infiniteProviderRetry")}
             onChange={() => void saveSettings({ infiniteProviderRetry: settings.infiniteProviderRetry !== true })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title={t("settings.scheduledTasks")}
-          description={t("settings.scheduledTasksDesc")}
-        >
-          <SettingsToggle
-            checked={settings.scheduledTasksEnabled !== false}
-            label={t("settings.scheduledTasks")}
-            onChange={() => void saveSettings({
-              scheduledTasksEnabled: settings.scheduledTasksEnabled === false,
-            })}
           />
         </SettingsRow>
       </SettingsCard>

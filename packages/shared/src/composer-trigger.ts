@@ -1,4 +1,5 @@
 import { formatSessionLink } from "./session-link.js";
+import { fileLineLabel, type FileLineRange } from "./file-line-reference.js";
 
 /**
  * Trigger detection and completion insertion for the composer autocomplete
@@ -68,6 +69,12 @@ function isBoundary(value: string, index: number): boolean {
   return DELIMITERS.has(value[index - 1]);
 }
 
+function isSlashBoundaryChar(ch: string): boolean {
+  if (WHITESPACE.has(ch)) return true;
+  const code = ch.codePointAt(0) ?? 0;
+  return code >= 0xe000 && code <= 0xf8ff;
+}
+
 /** Detect the active autocomplete trigger for a draft + cursor, if any. */
 export function detectTrigger(
   value: string,
@@ -76,19 +83,32 @@ export function detectTrigger(
   if (cursor < 0 || cursor > value.length) return null;
 
   // Only the token under the cursor can open the menu. A later slash is a
-  // Skill reference, not a second app command.
+  // Skill reference or inline `/plan` `/goal` directive, not a second app command.
   let slashStart = cursor;
-  while (slashStart > 0 && !WHITESPACE.has(value[slashStart - 1])) slashStart -= 1;
+  while (slashStart > 0 && !isSlashBoundaryChar(value[slashStart - 1])) slashStart -= 1;
   if (value[slashStart] === "/" && cursor > slashStart) {
     let tokenEnd = cursor;
     if (slashStart > 0) {
-      while (tokenEnd < value.length && !WHITESPACE.has(value[tokenEnd])) tokenEnd += 1;
+      while (tokenEnd < value.length && !isSlashBoundaryChar(value[tokenEnd])) tokenEnd += 1;
     }
     return {
       mode: "slash",
       query: value.slice(slashStart + 1, cursor),
       tokenStart: slashStart,
       tokenEnd,
+    };
+  }
+  // Allow inline `/plan` or `/goal` directly after non-ASCII text (e.g. CJK
+  // prose like `不改变光标/goal`) without matching ASCII paths or URLs.
+  const beforeCursor = value.slice(0, cursor);
+  const cjkTaskSlash = /[^\x00-\x7F](\/(?:p(?:l(?:an?)?)?|g(?:o(?:al?)?)?))$/i.exec(beforeCursor);
+  if (cjkTaskSlash) {
+    const start = cjkTaskSlash.index + 1;
+    return {
+      mode: "slash",
+      query: beforeCursor.slice(start + 1),
+      tokenStart: start,
+      tokenEnd: cursor,
     };
   }
 
@@ -196,7 +216,7 @@ export function composeMentionPrompt(
       ? `Call the \`Skill\` tool with each of these ids before answering this request, in order: ${skillIds.map((id) => JSON.stringify(id)).join(", ")}. Follow the loaded skill instructions.`
       : "",
     agentNames.length
-      ? `The user explicitly delegated this request with @mentions. Call the \`Task\` tool with \`agent\` set to each of these subagents: ${agentNames.map((name) => JSON.stringify(name)).join(", ")}. Write each \`task\` as a complete brief built from the request below; there, @name marks the part addressed to that subagent. Converge with TaskWait and answer from the reports.`
+      ? `The user explicitly delegated this request with @mentions. Call the \`Task\` tool with \`agent\` set to each of these subagents: ${agentNames.map((name) => JSON.stringify(name)).join(", ")}. Copy the user's exact words for each named expert into \`userRequest\`; put only your additional context in \`task\`. Do not omit restrictions, substitute another role, or treat a quote as permission. Ask if the intended span is unclear. Subagent reports are delivered automatically when they finish; do not block waiting for them.`
       : "",
     body,
   ]
@@ -242,7 +262,7 @@ export function serializeComposerFileReferences(
 ): string {
   const content = serializeInlineComposerFileReferences(draft, references);
   const paths = references
-    .filter((reference) => !reference.token && reference.kind !== "session" && reference.kind !== "directory" && reference.kind !== "agent")
+    .filter((reference) => !reference.token && reference.kind !== "session" && reference.kind !== "directory" && !composerMentionText(reference))
     .map((reference) => formatFileInsert(reference.path, "file"))
     .join("")
     .trim();
@@ -288,40 +308,53 @@ function directoryPromptReference(path: string): string {
   return `<dir>${escaped}</dir>`;
 }
 
+/** Canonical slash/at token for a catalog mention, never a filesystem path. */
+export function composerMentionText(reference: { kind?: string; path: string }): string | null {
+  if (reference.kind === "skill") return `/skill:${reference.path}`;
+  if (reference.kind === "agent") return `@${reference.path}`;
+  return null;
+}
+
 /**
  * Resolve only inline generated tokens (legacy @name strings or single
  * sentinel characters backing atomic chips). Each resolved token keeps one
  * separating space so adjacent chips never fuse their @paths together. A
  * plugin mark's token resolves to the text it sends (`plugin.send`) instead
  * of a path, and a session reference resolves to its `pi-desktop://` link.
- * An agent chip resolves to `@name` and also keeps a space before it, because
- * the send-time resolver reads an `@token` only after whitespace (ADR 0346).
+ * Agent and Skill chips keep whitespace boundaries so the send-time catalog
+ * resolver can match the complete mention (ADR 0219 and ADR 0346).
  */
 export function serializeInlineComposerFileReferences(
   draft: string,
-  references: ReadonlyArray<{ path: string; kind?: string; token?: string; plugin?: ComposerReferencePluginPart }>,
+  references: ReadonlyArray<{ path: string; kind?: string; token?: string; lineRange?: FileLineRange; plugin?: ComposerReferencePluginPart }>,
 ): string {
   let content = draft;
   for (const reference of references) {
     const token = reference.token?.trim();
     if (!token || !content.includes(token)) continue;
+    // Leading Host Task chips (`/plan`, `/goal`) are execution directives, not prompt text.
+    if (reference.kind === "task") {
+      content = content.replaceAll(token, "");
+      continue;
+    }
     const send = reference.plugin?.send;
-    const agent = reference.kind === "agent";
-    const insert = typeof send === "string"
+    const mention = composerMentionText(reference);
+    const insert = reference.lineRange
+      ? fileLineLabel(reference.path, reference.lineRange)
+      : typeof send === "string"
       ? send
-      : agent
-        ? `@${reference.path}`
-        : reference.kind === "session"
-          ? formatSessionLink(reference.path)
-          : reference.kind === "directory"
-            ? directoryPromptReference(reference.path)
-            : formatFileInsert(reference.path, "file").trim();
+      : mention ?? (reference.kind === "session"
+        ? formatSessionLink(reference.path)
+        : reference.kind === "directory"
+          ? directoryPromptReference(reference.path)
+          : formatFileInsert(reference.path, "file").trim());
     let index = content.indexOf(token);
     while (index !== -1) {
       const nextChar = content[index + token.length];
       const separator = nextChar && !/\s/.test(nextChar) ? " " : "";
       const previousChar = content[index - 1];
-      const lead = agent && previousChar && !/\s/.test(previousChar) ? " " : "";
+      const separate = mention || (token.length === 1 && typeof send !== "string" && reference.kind !== "directory");
+      const lead = separate && previousChar && !/\s/.test(previousChar) ? " " : "";
       content =
         content.slice(0, index) +
         lead +
@@ -423,4 +456,26 @@ export function applyCompletion(
   const before = value.slice(0, trigger.tokenStart);
   const after = value.slice(trigger.tokenEnd);
   return { value: before + insert + after, cursor: before.length + insert.length };
+}
+
+/**
+ * Remove a completion token from the draft. Inline task commands optionally
+ * consume one trailing space so accepting mid-sentence preserves the original
+ * separator between the surrounding words.
+ */
+export function removeCompletionToken(
+  value: string,
+  trigger: ComposerTrigger,
+  consumeTrailingSpace = false,
+): { value: string; cursor: number } {
+  const tokenEnd =
+    consumeTrailingSpace &&
+    trigger.tokenEnd < value.length &&
+    /[ \t]/.test(value[trigger.tokenEnd])
+      ? trigger.tokenEnd + 1
+      : trigger.tokenEnd;
+  return {
+    value: value.slice(0, trigger.tokenStart) + value.slice(tokenEnd),
+    cursor: trigger.tokenStart,
+  };
 }

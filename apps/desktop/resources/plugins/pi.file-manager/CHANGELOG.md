@@ -1,7 +1,132 @@
 # Changelog
 
-## Unreleased
+## 0.16.0-pi.2
 
+- Fix project folder switching in existing sessions after another folder
+  becomes primary (#3091).
+
+## 0.16.0-pi.1
+
+- Re-vendor upstream commit `14bdb838647c3b5821b4d3d85e376579d4f117b4` (upstream 0.16.0): Session artifacts workbench with tree/list layouts and expand/collapse all, session directory routing, tab menus and moves, large-list windowing, Git branch graph, and stale-workspace refresh fixes.
+- Replay Desktop runtime and position-location patches on the new upstream: trailing-dot filename rejection, immediate Git timeout handling, positioned host opens, MIME hints, draft preservation, external documents without a project, and superseded root-write repair.
+- Refresh bundled provenance checksums and Desktop regression coverage.
+
+## 0.16.0
+
+- Add a tree/list layout switch for Session artifacts beside the sidebar refresh button. List layout keeps flat file paths, A/M status, version selection and previews.
+- Add an expand-all/collapse-all toggle to the Session artifacts sidebar header in tree layout; it coordinates root folders, nested folders and turn groups, and disables when nothing can collapse. Cover both layouts and the tree-only control in the Electron session-artifact E2E.
+
+## 0.15.0
+
+- Add Session artifacts: per-conversation history, recent turns, snapshot previews, comparison, reveal and Save As.
+- Present Session artifacts inside the workbench layout: a folder tree with Git-style A/M status, root headers only when artifacts live outside the current directory, shared sidebar collapse and the file manager's viewers.
+- Refresh the file tree silently when a chat switch races an in-flight read or listing, instead of leaving the stale "workspace changed" error in the panel. Update the Electron session-routing and session-artifact checks for the new workbench layout.
+- Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Unsaved session edits stay in the open panel when switching chats; return to the original chat to save them. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
+- Right-click document and Git tabs to manage open views, save a background draft or copy its path or commit ID. Bulk close checks affected drafts before closing any tabs.
+- Drag document tabs or tree rows into folders, hover to expand a destination, or use Cut and Paste here. Folder menus also support expanding, collapsing and refreshing the selected folder.
+- Browse large directories, search results, Git changes and local branches without fixed result-count cutoffs. Large lists render only the visible window and nearby rows.
+- Explore the local branch graph and older commits, filter all eligible files in a commit, and read long text patches in pages without reloading the file list.
+
+## 0.14.0-pi.5
+
+- Add Session artifacts with per-conversation version history, recent turns,
+  comparison, reveal and Save As. Declare the two selection-bound grants.
+
+## 0.14.0-pi.4
+
+- Re-vendor upstream commit `ffabf503ebcde305da8c89a5dee89d15edceddeb`
+  (includes host interface type-scale support, context-card workspace sync and
+  history caching, left/right sidebar docking with compact bottom activity bar,
+  and upstream `react-markdown` + `remark-gfm` Markdown previews).
+- Replay Desktop runtime and position-location patches; drop the separate
+  Markdown GFM patch now that it is upstreamed.
+
+## 0.14.0-pi.3
+
+- Render Markdown with CommonMark and GitHub Flavored Markdown, including
+  clickable bare URLs and reference links.
+
+## 0.14.0-pi.2
+
+- Open Desktop file locations at their source line and column, clamping to the
+  loaded document and preserving cached drafts and Markdown preferences.
+- Share strict parsing and request identity between cold and warm delivery; show
+  malformed locations and discard superseded or cross-workspace results.
+- Preview extensionless external attachments with bounded, allowlisted MIME
+  classification, retaining credential exclusions and remote read-only behavior.
+- Preserve drafts created during MIME reads, show external files without a
+  project, and prevent obsolete root-switch responses from resetting newer tabs.
+
+## 0.14.0-pi.1
+
+- Reactivate the cached document for each fresh Host open request, including when
+  its tab is inactive, and deduplicate cold-URL and live-event deliveries by
+  their optional request ID while keeping consecutive-path deduplication for
+  older hosts and preserving unsaved drafts.
+- Keep PI-Desktop's directory locations, trailing-dot filename rejection and
+  immediate Git timeout handling.
+
+## 0.13.0
+
+- Show lightweight skeletons shaped for the directory tree, document, diff, page or table being loaded. Keep existing content during background refresh. Respect reduced motion and distinguish loading from empty and error states.
+
+## 0.12.0
+
+- Open, edit and preview multiple documents in one tab strip. Keep drafts, editor state and view modes per file. Save or discard individual tabs without affecting their neighbors.
+
+## 0.11.0
+
+- Keep Files and Git in the bottom bar. Offer repository initialization or installation guidance when needed.
+- Browse changes and history above a docked branch/sync toolbar and commit editor. Add batch index actions and explicit remote synchronization.
+
+## 0.14.0
+
+- Render CommonMark block structure: ATX headings and fenced code blocks accept
+  up to three spaces of indentation, and the fence info string may contain
+  spaces (`js title`, `ts twoslash`). A closing fence must reuse the opening
+  marker, be at least as long, and carry no info string, so a ```` ```js ````
+  line inside a code block no longer ends it early. Four or more leading spaces
+  remain unsupported (indented code block semantics). Fixes #7.
+- Open `http(s)` / `mailto` links in the Markdown preview through the Host's
+  `shell.openExternal` gate after declaring the permission. The view still never
+  navigates; unsafe schemes stay blocked in the plugin, and a refused or
+  unavailable host API falls back to showing the address. Fixes #2.
+- Stop refusing `.env` and `.env.*`. They are ordinary project configuration and
+  now list, read, write, watch and show up in Git surfaces like any other file.
+  Credential material — private keys, `.ssh` / `.aws` / `.gnupg`, `.npmrc` /
+  `.netrc` / `.git-credentials`, `.git` internals — stays denied. Fixes #14.
+- Show the branch's recent commits in PI-Desktop's session context card. All
+  opens Source Control → History, and a commit row opens that commit.
+- Drag a regular local file from the tree into a supporting Host's Composer
+  to add a draft reference. Dragging within the tree still moves the entry.
+- Streamline context menus, label the toolbar and add recursive expand/collapse.
+  Move files and folders by dragging them within the local tree. Visible folders
+  track external additions and removals without a manual refresh.
+- Manage local Git changes in the panel: inspect diffs, stage or unstage a file,
+  and commit staged changes without running a terminal command.
+- Follow the Host's Appearance font scale in the preview area. Preview text now
+  comes from a `--fm-type-*` ramp instead of hard-coded sizes, and the ramp picks
+  one of four discrete tiers from `fontScale` (Markdown body 13 / 14 / 15px).
+  The Host already zooms the docked page by `fontScale × windowZoom`, so the
+  plugin never multiplies `fontScale` again; a Host without the field keeps the
+  current sizes. Fixes #2014.
+- Render Markdown previews with `react-markdown` and GitHub Flavored Markdown.
+  Bare `http(s)://` and `www.` URLs, bare emails, angle-bracket autolinks,
+  reference links and link targets with balanced parentheses open through the
+  existing Host link gate; four-space indented code blocks now render as code.
+  URLs in code stay literal, raw HTML stays text, unsafe schemes stay blocked,
+  and images still use the scoped project reader. Toggling the palette no
+  longer re-reads preview images or re-highlights code blocks.
+- Dock the sidebar on the left or right (persisted as `sidebarPosition`,
+  default left) and move the activity rail into a compact bottom bar aligned
+  with the sidebar side, returning 46px of width to the content. Pointer and
+  arrow-key resizing follow the docked side.
+
+- The editor's find / replace panel and the "Go to line" dialog (Ctrl/Cmd+Alt+G)
+  follow the plugin palette: fields, placeholders, carets and buttons stay
+  readable in dark and light appearances instead of falling back to CodeMirror's
+  white light-theme defaults. `pnpm verify` now checks the rule in the source CSS
+  and in the shipped `views/assets/index.js`.
 - Fix SSH workspaces remaining on Loading: remote directories and text/image
   previews now use the paired Host's scoped SDK reads, with explicit read-only
   controls, upgrade/errors and retry. Local file operations never receive an
@@ -12,7 +137,16 @@
 - Show root and nested directory failures with their actual error and Retry
   action, rather than incorrectly showing Loading indefinitely.
 
+- Explain line-reference clipboard fallback, show Host rejection reasons, and
+  indicate when saving or reloading is required before referencing source lines.
+
+- Copying saved source selections includes file paths and line ranges while
+  retaining plain text. Supporting Hosts can enable Add to chat; unsaved
+  selections continue to copy plain text only.
 - HTML、HTM 与 XHTML 文件的「通过…打开」菜单新增「在内置浏览器中打开」，仅在宿主提供 Browser API 时显示；与宿主声明的 `fs.read` 文件范围一致。
+- 新增 **xlsx 只读预览**：`.xlsx` 不再被当成二进制。主进程只读取工作表里的共享字符串、内联文字和数字，转成制表符文本后复用现有表格视图；多张表用表名隔开。不改原文件、不执行宏。
+  工作簿只有表格这一种看法，主进程也拒绝对 `xlsx` / `xlsm` 写入——它显示的是派生文本，不是文件字节，过去那种「编辑页签 + 保存」会把整个工作簿替换成纯文本。
+  上限：压缩包 8 MiB、单个部件解压 32 MiB（防压缩炸弹）、8 张表、5000 行、60 列、单格 2000 字、整份预览 2 MiB；超出与「部件读不到」都在表格上方按界面语言说明（视图本地化，主进程只回标志与上限）。损坏文件和老的 `.xls` 仍显示不支持预览。
 - 重新整理目录树右键菜单的分组与顺序，并补齐右键刷新；空白区域只显示新建和刷新，文件与文件夹按类型显示操作。
 - 新增 **PDF 只读预览**：连续上下滚动，支持「单页 / 双页 / 双页（封面单独）」布局、上一页 / 下一页、输入页码跳转、10%–400% 手动缩放、适应宽度、100% 实际大小，以及有文字层时的选择与复制。
 - 新增可收起的 **导航侧栏**：按可见范围渲染的缩略图与当前页标记、可展开的嵌套目录 / 书签（支持显式与命名目标）、文件名 / 体积 / 页数及 PDF Info / XMP 元数据；无内置目录时明确提示，PDF 页码标签与物理页码同时显示。窄面板中侧栏覆盖显示，跳转后自动收起，Escape 可关闭；界面跟随中英文与亮暗主题。

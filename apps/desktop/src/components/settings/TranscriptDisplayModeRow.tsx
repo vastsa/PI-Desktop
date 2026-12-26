@@ -8,7 +8,6 @@ import { SettingsRow } from "../../features/settings/primitives";
 import { SegmentedControl } from "../ui";
 
 const MODE_OPTIONS = [
-  { value: "flat", labelKey: "settings.transcriptDisplayModeFlat" },
   {
     value: "command-first",
     labelKey: "settings.transcriptDisplayModeCommandFirst",

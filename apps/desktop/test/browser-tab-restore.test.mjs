@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import * as workPanelResize from "../src/lib/work-panel-resize.ts";
+import * as fileManagerDefaults from "../src/lib/project-file-manager-tab.ts";
+import * as projectPluginViewCarry from "../src/lib/project-plugin-view-carry.ts";
 import * as workPanelTabs from "../src/lib/work-panel-tabs.ts";
 
 const { outputText } = ts.transpileModule(readFileSync(new URL("../src/stores/slices/work-panel-slice.ts", import.meta.url), "utf8"), {
@@ -19,6 +21,8 @@ const imports = {
   },
   "../../lib/remote-session-safety": { isRemoteSession: () => false },
   "../../lib/work-panel-tabs": workPanelTabs,
+  "../../lib/project-file-manager-tab": fileManagerDefaults,
+  "../../lib/project-plugin-view-carry": projectPluginViewCarry,
   "../../lib/work-panel-resize": workPanelResize,
 };
 const module = { exports: {} };
@@ -83,6 +87,7 @@ test("bulk tab closing retains the target and releases Browser resources", () =>
   const file = workPanelTabs.fileWorkPanelTab("src/App.tsx");
   set({
     workPanelOpen: true,
+    workPanelWidth: 420,
     workPanelTabs: [browserA, review, browserB, file],
     activeWorkPanelTabId: file.id,
   });
@@ -107,7 +112,9 @@ test("bulk tab closing retains the target and releases Browser resources", () =>
 
   assert.deepEqual(get().workPanelTabs, []);
   assert.equal(get().activeWorkPanelTabId, null);
-  assert.equal(get().workPanelOpen, true);
+  assert.equal(get().workPanelOpen, false);
+  assert.equal(get().workPanelContexts.A.open, false);
+  assert.equal(get().workPanelWidth, 420);
   assert.equal(get().workPanelFileRequest, null);
   assert.deepEqual(get().workPanelContexts.A.tabs, []);
   assert.deepEqual(closedBrowserTabs[2], {

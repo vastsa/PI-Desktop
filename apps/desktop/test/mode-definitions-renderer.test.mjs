@@ -20,6 +20,11 @@ const modesApi = await import("../src/features/modes/modes-api.ts");
 const settingsModel = await import("../src/features/modes/modes-settings-model.ts");
 const planning = await import("../src/stores/helpers/planning-projection.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
+const retiredSettings = await import("../src/lib/retired-settings.ts");
+const transcriptDisplayMode = await import("../src/lib/transcript-display-mode.ts");
+const archiveSettings = await import("../src/lib/session-auto-archive.ts");
+const pluginViewApi = await import("../src/lib/plugin-view-api.ts");
+const suggestionMessage = await import("../src/lib/composer-suggestion-message.ts");
 
 const t = (key) => `t:${key}`;
 
@@ -89,12 +94,15 @@ test("the picker lists available and unavailable user modes after the builtins, 
 
 test("cycling covers the builtins and the available user modes only", () => {
   const cycle = picker.pickerModeCycle(CATALOG);
-  assert.deepEqual(cycle, ["agent", "plan", "goal", "review", "drafting"]);
+  assert.deepEqual(cycle, ["agent", "ptc", "plan", "goal", "review", "drafting"]);
+  assert.equal(picker.nextPickerMode("agent", cycle), "ptc");
+  assert.equal(picker.nextPickerMode("ptc", cycle), "plan");
+  assert.equal(picker.modeDisplayLabel(t, "ptc", null), "t:settings.modePtc");
   assert.equal(picker.nextPickerMode("goal", cycle), "review");
   assert.equal(picker.nextPickerMode("drafting", cycle), "agent");
   // A mode that left the catalog starts the cycle over.
   assert.equal(picker.nextPickerMode("broken", cycle), "agent");
-  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "plan", "goal"]);
+  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "ptc", "plan", "goal"]);
 });
 
 test("labels are localized for builtins and written as-is for custom ids", () => {
@@ -151,6 +159,14 @@ test("every run state has its own label and the controls the run allows", () => 
   assert.equal(labels.size, cases.length);
   const finished = runModel.modeRunControls({ state: "finished" });
   assert.deepEqual([finished.stop, finished.remove, finished.edit], [false, false, false]);
+});
+
+test("a model-reported blocker uses the existing blocked label and requires explicit Resume", () => {
+  const blocked = { state: "waiting", waitReason: "blocked" };
+  assert.equal(runModel.modeRunStateKey(blocked), "blocked");
+  assert.deepEqual(runModel.modeRunControls(blocked), {
+    pause: false, resume: true, stop: true, remove: true, edit: true, approve: false, reject: false,
+  });
 });
 
 test("a run edit sends only what changed and rejects an empty objective or an out-of-range budget", () => {
@@ -238,6 +254,8 @@ test("Goal and user modes are never shown as Plan-style planning and keep their 
   // Plan keeps the ADR 0053 behavior.
   assert.equal(planning.visiblePlanningState("plan", "planning", false), "planning");
   assert.equal(planning.modeAfterPlanningUpdate("agent", "planning", plan), "plan");
+  assert.equal(planning.modeAfterPlanningUpdate("ptc", "planning", plan), "plan");
+  assert.equal(planning.modeAfterPlanningUpdate("ptc", "inactive", agent), "ptc");
   assert.equal(planning.modeAfterPlanningUpdate("plan", "inactive", agent), "agent");
   // host-core answers `planning` for any non-Agent session.
   for (const mode of ["goal", "review"]) {
@@ -281,6 +299,10 @@ test("Settings → Modes starts documents with valid ids and an exact name", () 
     "---\nname: copy\nlabel: X\n---\nbody",
   );
   assert.equal(settingsModel.duplicateModeSource("just a prompt", "copy"), "---\nname: copy\n---\njust a prompt");
+  assert.equal(
+    settingsModel.duplicateModeSource("---\nname: ptc\nbuiltinOverride: ptc\n---\nbuiltinOverride: ptc", "copy"),
+    "---\nname: copy\n---\nbuiltinOverride: ptc",
+  );
 
   assert.deepEqual(
     settingsModel.settingsModeEntries(CATALOG).map((item) => `${item.source}:${item.id}`),
@@ -301,8 +323,13 @@ function loadApi(bridge) {
   const imports = {
     "@pi-desktop/shared": shared,
     "./plan-history": { projectPlanHistory: (messages) => messages },
+    "./plugin-view-api": pluginViewApi,
+    "./composer-suggestion-message": suggestionMessage,
     "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
+    "./retired-settings.ts": retiredSettings,
+    "./transcript-display-mode.ts": transcriptDisplayMode,
+    "./session-auto-archive.ts": archiveSettings,
   };
   const module = { exports: {} };
   new Function("require", "exports", "module", "window", outputText)(

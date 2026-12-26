@@ -33,8 +33,10 @@ export const HIGH_RISK_PERMISSIONS = [
   "fs.write.workspace",
   "fs.delete.workspace",
   "agent.prompt.inject",
+  "agent.modelContext",
   "agent.tool.register",
   "agent.extension",
+  "agent.expert",
   "agent.complete",
   "renderer.extension",
   "provider.register",
@@ -42,6 +44,8 @@ export const HIGH_RISK_PERMISSIONS = [
   "desktop.control",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
   "session.autoTitle",
   "session.import",
   "session.delete.own",
@@ -159,6 +163,10 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+function invalidIdMessage(id: string): string {
+  return `manifest.id "${id}" must be a lowercase dotted id such as "acme.notes" (${PLUGIN_ID_PATTERN.source})`;
+}
+
 /**
  * Validate a plugin directory against every rule host-core enforces at install
  * time, so a clean `check` means `install` will not reject the package.
@@ -195,6 +203,15 @@ export async function check(dirInput: string): Promise<CheckResult> {
 
   const validated = validateManifest(parsed);
   if (!validated.ok || !validated.manifest) {
+    // Report an id the installer refuses under the devkit's own code, with
+    // the schema-shape hint when the id breaks that shape too.
+    const id = (parsed as { id?: unknown } | null)?.id;
+    if (validated.error?.startsWith("manifest.id ") && typeof id === "string" && id) {
+      return fail(
+        "manifest.invalid-id",
+        PLUGIN_ID_PATTERN.test(id) ? validated.error : invalidIdMessage(id),
+      );
+    }
     return fail("manifest.invalid", validated.error ?? "manifest is invalid");
   }
   const manifest = validated.manifest;
@@ -202,7 +219,7 @@ export async function check(dirInput: string): Promise<CheckResult> {
   if (!PLUGIN_ID_PATTERN.test(manifest.id)) {
     errors.push({
       code: "manifest.invalid-id",
-      message: `manifest.id "${manifest.id}" must be a lowercase dotted id such as "acme.notes" (${PLUGIN_ID_PATTERN.source})`,
+      message: invalidIdMessage(manifest.id),
     });
   }
 

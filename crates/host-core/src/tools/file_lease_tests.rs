@@ -61,6 +61,7 @@ async fn cancelling_transport_waiter_does_not_release_a_running_blocking_read_le
             .await
             .unwrap(),
     );
+    let store = hashline::HashlineStore::new();
     let mut execution = Box::pin(execute_tool_with_file_lease(
         Some(dir.path()),
         None,
@@ -70,8 +71,12 @@ async fn cancelling_transport_waiter_does_not_release_a_running_blocking_read_le
             timeout_ms: None,
             bash_options: None,
             allow_external_paths: false,
-            hashline: None,
+            hashline: Some(HashlineContext {
+                session_id: "s",
+                store: &store,
+            }),
             visualization_root: None,
+            write_scope: None,
         },
         Some(permit),
         Some(resources),
@@ -102,6 +107,11 @@ async fn cancelling_transport_waiter_does_not_release_a_running_blocking_read_le
     assert_eq!(budget.snapshot().active, 1);
     leave_tx.send(()).unwrap();
     drop(write.await.unwrap());
+    let key = hashline::canonical_key(&simple_canonicalize(&dir.path().join("alias")).unwrap());
+    assert!(
+        store.latest_matching_text("s", &key, "before").is_none(),
+        "cancelled Read recorded unseen content"
+    );
     assert_eq!(budget.snapshot().active, 0);
     GATES
         .get()
@@ -177,6 +187,7 @@ async fn two_coordinated_blocking_writes_overlap_and_retain_cancelled_lease() {
                 allow_external_paths: false,
                 hashline: None,
                 visualization_root: None,
+                write_scope: None,
             },
             Some(Arc::new(permit)),
             Some(resources),

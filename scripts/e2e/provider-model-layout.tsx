@@ -26,6 +26,42 @@ api.listProviderModels = async () => ({ models: models.map((model) => ({
   capabilities: ["text"], supportedThinkingLevels: ["off"],
 })), source: "remote" });
 
+function exerciseLimitPresets(row: Element, contextLabel: string, outputLabel: string) {
+  const advanced = row.querySelector<HTMLButtonElement>(".provider-chosen-advanced-toggle")!;
+  assert(advanced.getAttribute("aria-expanded") === "false", "Advanced should start collapsed");
+  flushSync(() => advanced.click());
+
+  const input = (label: string) => row.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const group = (label: string) => row.querySelector(`[role="group"][aria-label="${label}"]`)!;
+  const selected = (label: string) => group(label).querySelector('[aria-pressed="true"]');
+  const choose = (label: string, preset: string, tokens: number) => {
+    const chip = group(label).querySelector<HTMLButtonElement>(`button[aria-label="${preset}"]`);
+    assert(chip, `${label}: missing ${preset} preset`);
+    flushSync(() => chip!.click());
+    assert(input(label).valueAsNumber === tokens, `${label}: ${preset} must write ${tokens}`);
+    assert(selected(label) === chip, `${label}: ${preset} must be selected`);
+  };
+
+  assert(input(contextLabel).valueAsNumber === models[0].contextWindow, "Opening Advanced changed the context window");
+  assert(input(outputLabel).valueAsNumber === models[0].maxTokens, "Opening Advanced changed the output cap");
+  for (const label of [contextLabel, outputLabel]) {
+    for (const chip of group(label).querySelectorAll("button")) {
+      assert(chip.clientWidth > 0 && chip.scrollWidth <= chip.clientWidth, `${label}: ${chip.textContent} is clipped`);
+    }
+  }
+  choose(contextLabel, "1Mi", 1_048_576);
+  choose(outputLabel, "384Ki", 393_216);
+  assert(input(contextLabel).valueAsNumber === 1_048_576, "Output preset changed the context window");
+  choose(contextLabel, "1.05M", 1_050_000);
+  flushSync(() => {
+    const field = input(contextLabel);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "333333");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert(input(contextLabel).valueAsNumber === 333_333 && !selected(contextLabel), "Manual entry must clear the selected context preset");
+  assert(input(outputLabel).valueAsNumber === 393_216, "Context edits changed the output cap");
+}
+
 async function probe(vendor: boolean) {
   const i18n = createInstance();
   await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
@@ -65,6 +101,11 @@ async function probe(vendor: boolean) {
     const trays = [...panes.children].map((child) => child.getBoundingClientRect());
     assert(innerWidth <= 940 ? trays[1].top >= trays[0].bottom : trays[1].left >= trays[0].right,
       "narrow panes must stack; wide panes must stay side by side");
+    exerciseLimitPresets(
+      document.querySelector(".provider-chosen-list")!.firstElementChild!,
+      i18n.t("settings.contextWindow"),
+      i18n.t("settings.maxOutput"),
+    );
     return { vendor, viewport: [innerWidth, innerHeight], heights };
   } finally { flushSync(() => root.unmount()); host.remove(); }
 }

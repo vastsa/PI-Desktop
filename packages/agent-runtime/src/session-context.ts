@@ -7,13 +7,16 @@ import { recoverMalformedToolCalls } from "./tool-call-recovery.js";
  * desktop-only entries and persisted host checkpoints. It keeps the
  * `{ messages }` shape consumed by the agent loop.
  *
- * The slice-from-latest-compaction and compactionSummary-before-retainedTail
- * order preserve the behavior D203 depends on. Retained
- * reasoning turns (#296) sit between the summary and the user tail so strict
- * DeepSeek relays still see real thinking without replaying tool-call pairs.
+ * Context starts at the latest compaction (D203). Summary-first order keeps
+ * recovery notices ahead of the messages they describe and retained reasoning
+ * between the summary and the user tail (#296). A successful active-turn
+ * checkpoint without reasoning to replay can follow its retained request so
+ * the model resumes from the checkpoint.
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { checkpointFallback } from "@pi-desktop/shared";
+import { CODEX_USER_TAIL_SHAPE } from "./compaction-tail.js";
 import {
   createBranchSummaryMessage,
   createCompactionSummaryMessage,
@@ -51,6 +54,64 @@ export function buildContextEntries(pathEntries: readonly Entry[]): Entry[] {
   return [...pathEntries];
 }
 
+type CompactionSummary = ReturnType<typeof createCompactionSummaryMessage>;
+type CheckpointProjection = {
+  entry: Extract<Entry, { type: "compaction" }>;
+  retained: ReturnType<typeof retainedReasoningFromDetails>;
+  reasoning: AgentMessage[];
+  identity?: ReasoningReplayIdentity;
+  retainedUser?: AgentMessage;
+  resume: boolean;
+};
+const checkpointProjections = new WeakMap<AgentMessage, CheckpointProjection>();
+
+function projectCheckpoint(
+  entry: CheckpointProjection["entry"], retained: CheckpointProjection["retained"],
+  retainedUser: AgentMessage | undefined, identity?: ReasoningReplayIdentity,
+): { summary: CompactionSummary; reasoning: AgentMessage[]; resume: boolean } {
+  const reasoning = identity?.requiresCompletionsReasoningReplay === false
+    ? [] : retainedReasoningToMessages(retained, entry.timestamp, identity);
+  const details = entry.details;
+  const codexActive = details && typeof details === "object" && "retainedTailShape" in details &&
+    details.retainedTailShape === CODEX_USER_TAIL_SHAPE && "retainedTailMode" in details &&
+    details.retainedTailMode === "active_turn" && checkpointFallback(details) === undefined && entry.summary.trim().length > 0;
+  const resume = (retainedUser !== undefined || Boolean(codexActive)) && reasoning.length === 0;
+  const summary = createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp, resume);
+  checkpointProjections.set(summary, { entry, retained, reasoning, identity, retainedUser, resume });
+  return { summary, reasoning, resume };
+}
+
+/** Keep the loop's delivered steering and recovery edits while updating generated checkpoint rows. */
+export function reprojectCheckpointContext(identity: ReasoningReplayIdentity) {
+  const replacements = new WeakMap<AgentMessage, ReturnType<typeof projectCheckpoint>>();
+  return (messages: AgentMessage[]): AgentMessage[] => {
+    const skip = new Set<AgentMessage>();
+    const before = new Map<AgentMessage, AgentMessage[]>();
+    const after = new Map<AgentMessage, AgentMessage[]>();
+    for (const anchor of messages) {
+      const previous = checkpointProjections.get(anchor);
+      if (!previous?.retained.length) continue;
+      const from = previous.identity;
+      if (from?.api === identity.api && from.provider === identity.provider && from.model === identity.model &&
+          from.requiresCompletionsReasoningReplay === identity.requiresCompletionsReasoningReplay) continue;
+      const user = previous.retainedUser && messages.includes(previous.retainedUser) ? previous.retainedUser : undefined;
+      const cached = user === previous.retainedUser ? replacements.get(anchor) : undefined;
+      const next = cached ?? projectCheckpoint(previous.entry, previous.retained, user, identity);
+      if (user === previous.retainedUser && !cached) replacements.set(anchor, next);
+      skip.add(anchor);
+      for (const replay of previous.reasoning) skip.add(replay);
+      const generated = [next.summary, ...next.reasoning];
+      if (user && previous.resume && !next.resume) before.set(user, generated);
+      else if (user && !previous.resume && next.resume) after.set(user, generated);
+      else before.set(anchor, generated);
+    }
+    if (!skip.size) return messages;
+    return messages.flatMap(message => [
+      ...(before.get(message) ?? []), ...(skip.has(message) ? [] : [message]), ...(after.get(message) ?? []),
+    ]);
+  };
+}
+
 export function sessionEntryToContextMessages(
   entry: Entry,
   identity?: ReasoningReplayIdentity,
@@ -58,25 +119,27 @@ export function sessionEntryToContextMessages(
   switch (entry.type) {
     case "message":
       return isContextMessage(entry.message) ? [entry.message] : [];
-    case "compaction":
-      return [
-        ...(entry.details && typeof entry.details === "object" && "systemMessageJson" in entry.details
-          ? [readSystemMessage(entry.details.systemMessageJson)] : []),
-        createCompactionSummaryMessage(
-          entry.summary,
-          entry.tokensBefore,
-          entry.timestamp,
-        ),
-        ...(identity?.requiresCompletionsReasoningReplay === false
-          ? []
-          : retainedReasoningToMessages(
-              retainedReasoningFromDetails(entry.details),
-              entry.timestamp,
-              identity,
-            )),
-        ...entry.retainedTail.filter((message) => isContextMessage(message) &&
-          !(message.role === "system" && entry.details && typeof entry.details === "object" && "systemMessageJson" in entry.details)),
-      ];
+    case "compaction": {
+      const details = entry.details;
+      const system = details && typeof details === "object" && "systemMessageJson" in details
+        ? [readSystemMessage(details.systemMessageJson)] : [];
+
+      const tail = entry.retainedTail.filter((message) => isContextMessage(message) &&
+        !(message.role === "system" && system.length > 0));
+      const codex = details && typeof details === "object" && "retainedTailShape" in details &&
+        details.retainedTailShape === CODEX_USER_TAIL_SHAPE && checkpointFallback(details) === undefined;
+      const retainedUser = details && typeof details === "object" &&
+        "retainedTailMode" in details && details.retainedTailMode === "active_turn" &&
+        checkpointFallback(details) === undefined && entry.summary.trim().length > 0 &&
+        !codex && tail.length === 1 && tail[0]?.role === "user" ? tail[0] : undefined;
+      const { summary, reasoning, resume } = projectCheckpoint(
+        entry, retainedReasoningFromDetails(details), retainedUser, identity,
+      );
+      if (codex) return [...system, ...tail, summary, ...reasoning];
+      return resume
+        ? [...system, ...tail, summary]
+        : [...system, summary, ...reasoning, ...tail];
+    }
     case "branch_summary":
       return entry.summary
         ? [

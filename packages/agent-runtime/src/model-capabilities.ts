@@ -1,5 +1,6 @@
 import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
 import {
+  applyContextWindowPercent,
   effectiveContextWindow,
   THINKING_LEVELS,
   type ModelBinding,
@@ -8,6 +9,22 @@ import {
 } from "@pi-desktop/shared";
 import type { ModelConfig, ThinkingCapabilitySet } from "./thinking-level.js";
 export { transcriptConfigFromPi } from "./transcript-compat.js";
+
+export function modelConfigWithContextPercent(model: ModelConfig, preference?: number | null): ModelConfig {
+  const ceiling = Math.min(model.contextWindow, model.catalogContextWindow || model.contextWindow);
+  const { capped, effectiveWindow } = applyContextWindowPercent(ceiling, preference);
+  if (!capped) return model;
+  return {
+    ...model,
+    ceilingContextWindow: ceiling,
+    contextWindow: effectiveWindow,
+    limit: {
+      ...model.limit,
+      context: effectiveWindow,
+      ...(model.limit?.input !== undefined ? { input: Math.min(model.limit.input, effectiveWindow) } : {}),
+    },
+  };
+}
 
 export {
   agentThinkingLevel,
@@ -102,6 +119,7 @@ export function modelConfigWithBinding(
         | "supportsImages"
         | "supportsDocuments"
         | "nativeWebSearch"
+        | "allowEmptyThinkingSignature"
       >
     | null,
 ): ModelConfig {
@@ -135,10 +153,17 @@ export function modelConfigWithBinding(
     ? requestedLevels.filter(level => model.supportedThinkingLevels?.includes(level))
     : requestedLevels;
   const thinkingLevelMap = { ...(model.thinkingLevelMap ?? {}) };
-  const compat = binding.thinkingProtocol
+  const hasCompatOverride = binding.thinkingProtocol !== undefined ||
+    binding.allowEmptyThinkingSignature !== undefined;
+  const compat = hasCompatOverride
     ? {
         ...(model.compat ?? {}),
-        forceAdaptiveThinking: binding.thinkingProtocol === "adaptive",
+        ...(binding.thinkingProtocol
+          ? { forceAdaptiveThinking: binding.thinkingProtocol === "adaptive" }
+          : {}),
+        ...(binding.allowEmptyThinkingSignature !== undefined
+          ? { allowEmptySignature: binding.allowEmptyThinkingSignature }
+          : {}),
       }
     : model.compat;
   // pi-ai treats xhigh/max as unsupported when their adapter-facing mapping
@@ -173,6 +198,10 @@ export function modelConfigWithBinding(
     limit: {
       ...(model.limit ?? {}),
       context: contextWindow,
+      ...(model.limit?.input !== undefined &&
+      model.limit.input === model.limit.context
+        ? { input: contextWindow }
+        : {}),
     },
     maxTokens: binding.maxTokens,
     reasoning: model.source === "pi"

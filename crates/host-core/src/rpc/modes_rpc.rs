@@ -80,13 +80,46 @@ pub(super) async fn handle(
         "modes.get" => {
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
-            return Ok(json!({ "run": run_value(run.as_ref()) }));
+            let mut result = json!({ "run": run_value(run.as_ref()) });
+            if p.include_ptc_snapshot {
+                if let Some(snapshot) =
+                    mode_runs::ptc_session_snapshot(&st.db, &p.session_id).map_err(error)?
+                {
+                    result["ptcSnapshot"] = snapshot;
+                }
+            }
+            return Ok(result);
         }
-        "modes.start" => {
-            let p: mode_runs::StartParams = parse(params)?;
+        "modes.start" | "modes.startGoal" => {
+            let p: mode_runs::StartParams = parse(params.clone())?;
             let workspace = local_workspace(st, &p.session_id)?;
-            let result = mode_runs::start(&st.db, &workspace, p).map_err(error)?;
+            let result = if method == "modes.startGoal" {
+                if !p.bind_existing_goal
+                    && !matches!(
+                        crate::task_slot::read_slot(st.db.conn(), &p.session_id).map_err(error)?,
+                        crate::session_experts::SessionTaskSlot::None
+                    )
+                {
+                    return Err(rpc_err(
+                        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+                        "Task slot is occupied",
+                        crate::task_slot::TASK_SLOT_OCCUPIED_CODE,
+                    ));
+                }
+                let value = params
+                    .get("modeSnapshot")
+                    .ok_or_else(|| error(crate::mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?;
+                mode_runs::start_goal(&st.db, &workspace, p, value)
+            } else {
+                mode_runs::start(&st.db, &workspace, p)
+            }
+            .map_err(error)?;
             (result.wire(), result.changed.then_some(result.run))
+        }
+        "modes.resetGoalInput" => {
+            let p: SessionParams = parse(params)?;
+            mode_runs::reset_goal_input(&st.db, &p.session_id).map_err(error)?;
+            return Ok(json!({ "ok": true }));
         }
         "modes.claimTurn" => {
             let result = mode_runs::claim_turn(&st.db, parse(params)?).map_err(error)?;
@@ -134,9 +167,20 @@ pub(super) async fn handle(
             ))
         }
     };
+    let goal_session = changed
+        .as_ref()
+        .filter(|run| run.mode_id == "goal")
+        .map(|run| run.session_id.clone());
     drop(guard);
     if let Some(run) = changed {
         notify(tx, &run).await;
+    }
+    if let Some(session_id) = goal_session {
+        let goal = {
+            let guard = state.lock().await;
+            crate::session_goals::read_goal(&guard.db, &session_id).map_err(error)?
+        };
+        super::goals_rpc::notify(tx, &session_id, goal.as_ref()).await;
     }
     Ok(response)
 }

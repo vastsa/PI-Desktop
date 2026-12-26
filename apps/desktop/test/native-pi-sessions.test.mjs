@@ -17,7 +17,7 @@ test("native model readiness uses capability instead of Desktop secrets", () => 
 test("native abort bypasses smart-stop rewrite and refreshes source detail", () => {
   const abort = transcript.slice(transcript.indexOf("abort: async"));
   const native = abort.slice(abort.indexOf('source === "pi-native"'), abort.indexOf("const submittedDraft"));
-  assert.match(native, /api\.abort\(sessionId\)/);
+  assert.match(native, /api\.abort\(sessionId, \{ scope: abortScope \}\)/);
   assert.match(native, /api\.getSession/);
   assert.match(native, /return;/);
   assert.doesNotMatch(native, /replaceSessionMessages|resolveComposerSmartStop/);
@@ -47,7 +47,7 @@ test("native compact and session-addressed queue endpoints reject before host or
 // Real slices/IPC with synthetic state; no Electron process or native home.
 const { register } = await import("node:module");
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { IPC, isImageGenerationModel, imageGenerationBindings } = await import("@pi-desktop/shared");
+const { IPC, isImageOnlyChatModel, imageGenerationBindings } = await import("@pi-desktop/shared");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { localNativeProjectPaths, searchSessionsAcrossSources } = await import("../electron/main/services/session-search.ts");
 const { createEventsSlice } = await import("../src/stores/slices/events-slice.ts");
@@ -77,7 +77,7 @@ function stateHarness(state) {
 test("durable user acknowledgement reconciles active, cached and background rows across reselects", () => {
   for (const activeSessionId of ["native-pi:fixture", "desktop-session"]) {
     const id = "native-pi:fixture";
-    const state = { activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
+    const state = { agentStatuses: {}, activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
     const runtime = {
       liveSessionTranscripts: new Set(), sessionTranscriptCache: new Map([[id, [...state.messages]]]),
       cacheSessionTranscript: (key, rows) => runtime.sessionTranscriptCache.set(key, rows),
@@ -161,9 +161,9 @@ test("native prompt only dispatches sidecar and cannot create a host queue entry
 
 test("native model readiness never depends on a Desktop provider but read-only fails closed", () => {
   const expression = composer.match(/const modelReady = ([\s\S]*?);/)[1];
-  const evaluateReady = new Function("isImageGenerationModel", "imageGenerationCandidates", "settings", "nativeSession", "activeSessionSummary", "provider", "modelId", "remoteSession", "promptAllowed", `return ${expression}`);
-  const ready = (nativeSession, activeSessionSummary, provider, modelId, settings, remoteSession = false, promptAllowed = false) =>
-    evaluateReady(isImageGenerationModel, imageGenerationBindings(settings?.imageGenerationModels, settings?.imageGeneration), settings, nativeSession, activeSessionSummary, provider, modelId, remoteSession, promptAllowed);
+  const evaluateReady = new Function("isImageOnlyChatModel", "imageGenerationCandidates", "settings", "nativeSession", "activeSessionSummary", "provider", "modelId", "remoteSession", "promptAllowed", "selectedModelInfo", `return ${expression}`);
+  const ready = (nativeSession, activeSessionSummary, provider, modelId, settings, remoteSession = false, promptAllowed = false, selectedModelInfo = undefined) =>
+    evaluateReady(isImageOnlyChatModel, imageGenerationBindings(settings?.imageGenerationModels, settings?.imageGeneration), settings, nativeSession, activeSessionSummary, provider, modelId, remoteSession, promptAllowed, selectedModelInfo);
   assert.equal(ready(true, { capabilities: { canPrompt: true } }, undefined, undefined), true);
   assert.equal(ready(true, { capabilities: { canPrompt: false } }, { enabled: true, hasSecret: true }, "model"), false);
   assert.equal(ready(true, {}, undefined, undefined), false);
@@ -172,11 +172,25 @@ test("native model readiness never depends on a Desktop provider but read-only f
   assert.equal(ready(false, {}, { enabled: true, hasSecret: true }, "model"), true);
   const settings = { imageGeneration: { providerId: "images", modelId: "model" } };
   const imageProvider = { id: "images", enabled: true, hasSecret: true };
-  assert.equal(ready(false, {}, imageProvider, "model", settings), false);
+  // "model" is a conversation-capable id, so an image designation on it does
+  // not block chat readiness; only a pure image-generation endpoint would.
+  assert.equal(ready(false, {}, imageProvider, "model", settings), true);
+  // A pure image-generation endpoint id stays unready for chat.
+  assert.equal(ready(false, {}, { ...imageProvider, id: "img" }, "gpt-image-2.5",
+    { imageGeneration: { providerId: "img", modelId: "gpt-image-2.5" } }), false);
   assert.equal(ready(false, {}, { ...imageProvider, id: "chat" }, "model", settings), true);
   assert.equal(ready(false, {}, imageProvider, "other-model", settings), true);
   assert.equal(ready(true, { capabilities: { canPrompt: true } }, imageProvider, "model", settings), true);
   assert.equal(ready(true, { capabilities: { canPrompt: false } }, imageProvider, "model", settings), false);
+
+  // The metadata argument reaches canSend: a non-reserved id whose discovered
+  // row publishes image-only output is unready, exactly as session launch
+  // would reject it; a dual-capability row stays ready.
+  const visionSettings = { imageGeneration: { providerId: "chat", modelId: "vision-image" } };
+  assert.equal(ready(false, {}, { ...imageProvider, id: "chat" }, "vision-image", visionSettings, false, false,
+    { modelId: "vision-image", modalities: { input: ["text"], output: ["image"] } }), false);
+  assert.equal(ready(false, {}, { ...imageProvider, id: "chat" }, "vision-image", visionSettings, false, false,
+    { modelId: "vision-image", modalities: { output: ["text", "image"] } }), true);
 
   // A remote session reads its own prompt capability and never a local provider.
   assert.equal(ready(false, {}, { enabled: true, hasSecret: true }, "model", undefined, true, true), true);
@@ -232,6 +246,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
     "../services/session-collaboration": { readSessionCollaboration() {} },
     "../services/session-search": { localNativeProjectPaths, searchSessionsAcrossSources },
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
+    "../experts/expert-launch": { validateSessionBaseModeSwitch: async () => undefined },
   });
   registerSessionIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
@@ -334,6 +349,49 @@ test("session list forwards local project paths to native discovery (#1732)", as
     input: { projectPaths: ["/work/demo"] },
   }]);
   assert.deepEqual(hostCalls.map((call) => call.method), ["projects.list", "session.list"]);
+});
+
+test("session list reports running native sessions so a reloaded renderer offers Stop (#2575)", async () => {
+  const { list } = forkHarness({
+    activeTurns: new Map([["desktop-1", "turn-1"]]),
+    host: () => ({
+      call: async (method) => {
+        if (method === "projects.list") return { projects: [{ path: "/work/demo" }] };
+        if (method === "session.list") {
+          return { sessions: [{ id: "desktop-1", updatedAt: "2026-09-14T00:00:01.000Z" }] };
+        }
+        return {};
+      },
+    }),
+    sidecar: () => ({
+      call: async () => ({
+        sessions: [
+          {
+            id: "native-pi:busy",
+            updatedAt: "2026-09-14T00:00:03.000Z",
+            source: "pi-native",
+            readOnlyReason: "busy",
+            capabilities: { canPrompt: false, canStop: true, canRefresh: true },
+          },
+          {
+            id: "native-pi:idle",
+            updatedAt: "2026-09-14T00:00:02.000Z",
+            source: "pi-native",
+            capabilities: { canPrompt: true, canStop: false, canRefresh: true },
+          },
+          {
+            id: "native-pi:locked",
+            updatedAt: "2026-09-14T00:00:01.500Z",
+            source: "pi-native",
+            readOnlyReason: "busy",
+            capabilities: { canPrompt: false, canStop: false, canRefresh: true },
+          },
+        ],
+      }),
+    }),
+  });
+  const result = await list();
+  assert.deepEqual(result.runningSessionIds, ["desktop-1", "native-pi:busy"]);
 });
 
 test("a failed projects.list keeps Desktop sessions and logs the skip (#1732)", async () => {
@@ -485,6 +543,7 @@ test("native terminal events re-key exactly the provisional row they name", asyn
   const state = {
     activeSessionId: id,
     messages: [provisional, otherStream],
+    agentStatuses: {},
     retainedTranscripts: { [id]: [provisional, otherStream] },
     runningSessions: { [id]: true },
     isRunning: true,

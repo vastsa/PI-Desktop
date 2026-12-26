@@ -61,6 +61,10 @@ pub(crate) fn normalize_model_bindings(bindings: &[ModelBinding]) -> Vec<ModelBi
                 context_window_source: normalize_model_limit_source(
                     binding.context_window_source.as_deref(),
                 ),
+                context_window_percent: binding
+                    .context_window_percent
+                    .map(|value| value.max(1))
+                    .filter(|value| *value < 100),
                 max_tokens_source: normalize_model_limit_source(
                     binding.max_tokens_source.as_deref(),
                 ),
@@ -83,6 +87,7 @@ pub(crate) fn normalize_model_bindings(bindings: &[ModelBinding]) -> Vec<ModelBi
                 available_for_subagents: binding.available_for_subagents,
                 native_web_search: binding.native_web_search,
                 fast_mode_allowed: binding.fast_mode_allowed,
+                allow_empty_thinking_signature: binding.allow_empty_thinking_signature,
             })
         })
         .collect()
@@ -96,6 +101,7 @@ fn legacy_model_binding(model_id: Option<String>) -> Vec<ModelBinding> {
                 id: id.trim().to_string(),
                 alias: None,
                 context_window_source: None,
+                context_window_percent: None,
                 max_tokens_source: None,
                 context_window: DEFAULT_CONTEXT_WINDOW,
                 max_tokens: DEFAULT_MAX_TOKENS,
@@ -108,6 +114,7 @@ fn legacy_model_binding(model_id: Option<String>) -> Vec<ModelBinding> {
                 available_for_subagents: None,
                 native_web_search: None,
                 fast_mode_allowed: None,
+                allow_empty_thinking_signature: None,
             }]
         })
         .unwrap_or_default()
@@ -289,7 +296,7 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
     let (sql, bind_provider) = match provider_id {
         Some(id) => (
             "SELECT provider_id, model_id, display_name, source,
-                capabilities_json, context_window, discovery_state
+                capabilities_json, context_window, discovery_state, reported_context_window
          FROM models
          WHERE provider_id = ?1
          ORDER BY display_name COLLATE NOCASE, model_id",
@@ -297,7 +304,7 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
         ),
         None => (
             "SELECT provider_id, model_id, display_name, source,
-                capabilities_json, context_window, discovery_state
+                capabilities_json, context_window, discovery_state, reported_context_window
          FROM models
          ORDER BY provider_id, display_name COLLATE NOCASE, model_id",
             None,
@@ -316,6 +323,9 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
             capabilities,
             context_window: row
                 .get::<_, Option<i64>>(5)?
+                .and_then(|value| u32::try_from(value).ok()),
+            reported_context_window: row
+                .get::<_, Option<i64>>(7)?
                 .and_then(|value| u32::try_from(value).ok()),
         })
     };
@@ -355,12 +365,13 @@ pub fn cache_discovered_models(
         let mut stmt = tx.prepare_cached(
             "INSERT INTO models (
             provider_id, model_id, display_name, source,
-            capabilities_json, context_window, updated_at, discovery_state
-         ) VALUES (?1, ?2, ?3, 'discovered', ?4, ?5, ?6, 'published')
+            capabilities_json, context_window, updated_at, discovery_state, reported_context_window
+         ) VALUES (?1, ?2, ?3, 'discovered', ?4, ?5, ?6, 'published', ?7)
          ON CONFLICT(provider_id, model_id) DO UPDATE SET
             display_name = excluded.display_name,
             capabilities_json = excluded.capabilities_json,
             context_window = excluded.context_window,
+            reported_context_window = excluded.reported_context_window,
             updated_at = excluded.updated_at,
             discovery_state = 'published'
          WHERE models.source != 'user'",
@@ -379,10 +390,10 @@ pub fn cache_discovered_models(
             // Bindings compare complete wire ids case-insensitively. A casing
             // change must not leave an older spelling marked as unlisted.
             tx.execute(
-                "UPDATE models SET discovery_state = 'published'
+                "UPDATE models SET discovery_state = 'published', reported_context_window = ?3
                 WHERE provider_id = ?1 AND lower(model_id) = lower(?2)
                 AND source = 'discovered'",
-                params![provider_id, model_id],
+                params![provider_id, model_id, model.reported_context_window],
             )?;
             changed += stmt.execute(params![
                 provider_id,
@@ -391,6 +402,7 @@ pub fn cache_discovered_models(
                 serde_json::to_string(&model.capabilities)?,
                 model.context_window,
                 now,
+                model.reported_context_window,
             ])?;
         }
     }
@@ -519,6 +531,7 @@ mod tests {
             alias: None,
             context_window,
             context_window_source: None,
+            context_window_percent: None,
             max_tokens_source: None,
             max_tokens: DEFAULT_MAX_TOKENS,
             thinking_levels: Vec::new(),
@@ -530,6 +543,7 @@ mod tests {
             available_for_subagents: None,
             native_web_search: None,
             fast_mode_allowed: None,
+            allow_empty_thinking_signature: None,
         }
     }
 

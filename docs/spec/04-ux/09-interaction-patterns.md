@@ -135,8 +135,9 @@ recency only breaks ties between equally relevant matches.
   resets this handshake.
 - Frameless minimize, maximize/restore, and close controls remain outside the
   drag region. Maximize state is queried on mount and updated from native
-  window events, so the restore affordance never depends only on optimistic
-  renderer state.
+  maximize/unmaximize events. Fullscreen enter/exit also rechecks native
+  maximize state after the transition settles so the restore affordance
+  reflects the actual window state.
 - Windows/Linux explicit minimize actions use native minimize and keep the
   taskbar entry. On Windows, clicking the focused window's taskbar button also
   uses native minimize and keeps the taskbar entry; clicking it again
@@ -150,7 +151,8 @@ recency only breaks ties between equally relevant matches.
   Close behavior never creates or destroys the tray — D216 owns it, so the icon is resident under
   either choice. The choice is persisted, revisitable in Settings → General, and applied by both
   the close button and the close shortcut. Explicit quit (Cmd+Q, application-menu Quit, tray Quit)
-  is a separate themed confirmation step (D363): a tray-hidden main window is restored first;
+  exits directly when idle (D363). When work is active or uncertain, restore a hidden window
+  and ask once.
   Escape, backdrop click, or Cancel leaves the app running, while Confirm runs the ordered shutdown.
   A D230 window-close Quit does not ask again. Automated boot, supervision, and capture probes skip
   the dialog, as does the restart that installs an already-downloaded update — its installer is
@@ -179,8 +181,11 @@ recency only breaks ties between equally relevant matches.
   existing window. If the window was closed, the same action creates a fresh
   window.
 - The tray menu is localized with the active shipped shell locale and
-  exposes Open, bounded session groups, and an explicit Quit action. Quit uses
-  the existing ordered shutdown path. What closing the window does is the
+  exposes Open, bounded session groups, Reload interface, and Quit. Reload
+  interface offers a native confirmation even if the window has stopped
+  repainting. Cancel is the default. Confirming may discard unsaved edits
+  but does not stop running tasks. Quit uses the existing ordered shutdown
+  path. What closing the window does is the
   user's own choice on Windows/Linux (ADR 0090) and a Dock-lifecycle close on
   macOS; the tray icon itself is created once at startup either way.
 
@@ -216,9 +221,12 @@ recency only breaks ties between equally relevant matches.
 ### 1.6 Sidebar project and conversation organization
 
 The sidebar is a path-keyed presentation of host-owned projects and sessions.
-The `Sessions` heading appears first and contains path-less conversations plus
-their create and sort controls. Its bounded list keeps standalone work visible
-without consuming the full sidebar. The following `Projects` section heading
+The `Recent` heading appears first and lists the newest conversations across
+the temporary scope and retained projects, plus the temporary-chat create and
+sort controls. Project conversations show both in Recent and in their project
+group, so parallel project work stays visible while groups are folded;
+path-less conversations show only in Recent. Its bounded list opens with seven
+rows and loads ten more per Load more click. The following `Projects` section heading
 exposes the project picker above retained project groups. Several project groups
 may be retained while exactly one workspace supplies the visible shell context.
 
@@ -297,7 +305,7 @@ may be retained while exactly one workspace supplies the visible shell context.
   a stable path order until they are moved.
 - Each project group shows the ten most-recent rows in the active sort order
   by default; the remaining sessions fold behind a **Load N more…** control.
-  The expanded list remains flat. When Session time is enabled, each project
+  Loading more does not otherwise reorder the list. When Session time is enabled, each project
   session row shows its title and localized last-reply age through seven
   calendar days, then a month/day date; hover or keyboard focus replaces the
   date with the session actions. Expanded state is per-group, for the current
@@ -305,12 +313,59 @@ may be retained while exactly one workspace supplies the visible shell context.
 - Presentation changes are saved best-effort. Storage failure must not block
   project activation, session selection, or agent execution.
 
+#### Collaboration-created sessions
+
+Recent and open project histories normally stay flat. A loaded plugin that opts in
+to the collaboration sidebar can group workers in its activation scope. The scope
+is checked against **each session's** project, not the selected workspace. A
+project-scoped plugin does not group temporary chats; a global plugin can. With
+no eligible rows the sidebar does not request the collaboration list.
+
+- Each list applies its normal filters, sort, pins and pagination **first**.
+  A worker nests once under its creator only when both are on that page, in the
+  same project (or both temporary), and the bounded host list confirms creation
+  in both directions. An unrelated session is never a child just because it
+  exchanged messages. The tree is one level deep. Missing or filtered parents,
+  unavailable references, rows outside the host's 100-session discovery window
+  or 100 creation links per parent, remote and native sessions, and archived rows
+  remain flat. There is no separate eight-worker presentation limit.
+- Recent and Project histories group independently. A worker can be nested in a
+  project yet remain an ordinary Recent row until its parent enters the Recent
+  page via **Load more**. Pinned sessions remain direct shortcuts; a pin never
+  takes another session into or out of its list, even with the Pins module hidden.
+- The creator's title opens its conversation. Its More button opens the normal
+  actions menu; a sibling chevron to its right folds or reveals workers without
+  navigating. The chevron's accessible name identifies the creator and worker
+  count. There is no separate group heading or count row. Groups start folded
+  except when the creator or a worker is selected.
+- The creator row also shows the running indicator when any of its grouped
+  workers is running, even with the group folded. Waiting for worker permission
+  is not running. This is presentation only: it does not change the creator's
+  execution state, actions, or its own permission indicator's priority.
+- Failed and permission-waiting workers have separate icon-and-count buttons
+  in the creator row, named by status and omitted when zero. One match opens
+  its conversation directly; multiple matches open a keyboard-accessible list
+  of just those workers. Escape dismisses the list and returns to its count.
+- Expanded workers have one indent marked by a decorative elbow, not repeated
+  creator text. They keep ordinary selection, status, hover cards and actions.
+  The list grows to six and a half worker rows, then scrolls in place. When a
+  worker becomes the selected session, reveal it within the list without
+  stealing focus or scrolling the outer sidebar. Folded workers are not tab
+  stops, pointer targets or part of Shift ranges.
+- Disabling the last applicable plugin, losing its scope, or an unavailable list
+  restores ordinary flat rows without a chevron or elbow and preserves selection.
+
 #### Session isolation across tabs
 
-- Selecting a row immediately marks that destination as selected. A 120ms
-  pointer hover or keyboard focus may prefetch its transcript; duplicate reads
-  share one in-flight request and the renderer retains at most five recent
-  transcript snapshots.
+- Selecting a row immediately marks that destination as selected. A 280 ms
+  pointer hover or keyboard focus may prefetch the latest 30 messages. Pointer
+  focus on the way to a click does not start an extra read. Previews share
+  same-session requests, use at most two concurrent reads and keep at most
+  four pages within an estimated 2 MiB, separate from visited transcripts.
+- Selection can paint a completed preview with its own history offsets while
+  loading the normal 100-message page. A pending preview cannot delay or
+  replace this read. A write, background event or deletion invalidates the
+  preview and any outstanding preview response for that session.
 - A transcript window that reports no messages for a session the sidebar counts
   as having history is read as unreadable, not as empty (**D615**, issue #795):
   the selection asks once more, then keeps the snapshot the user already has,
@@ -359,8 +414,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   falls back to latest, and read failures use the existing error notification.
 - New Task is not a cold switch. Creating a session reveals the empty home on
   the first frame (the previous conversation and retained panes clear before
-  `session.create`). Reusing the group's latest empty session commits that empty
-  transcript on the same frame rather than waiting for `session.get`. The
+  `session.create`). Reusing the target group's latest empty session commits
+  that empty transcript on the same frame rather than waiting for
+  `session.get`. The
   durable row is inserted from the `session.create` summary; send and paste wait
   for that in-flight create instead of opening a second slot (ADR 0154).
   Concurrent first-input materializations share the same project-scoped
@@ -381,6 +437,14 @@ may be retained while exactly one workspace supplies the visible shell context.
   the visible workspace. Project-scoped new-session actions pass their target
   path to that same store transaction; sidebar and project-index handlers do
   not perform a second project navigation before session creation or selection.
+  Global New Task actions pass no path, so they clear the visible workspace and
+  resolve only the temporary group. While the active New Task is still an
+  unsent draft, either switch carries that one session into the opened group
+  (`session.moveProject`) and keeps it visible, so the session id — and the
+  composer draft keyed by it — survives any run of project switches; session
+  selection and forking opt out because they replace the visible conversation.
+  Once the first message is sent the conversation belongs to its project and
+  the target group's empty slot is resolved as before.
 - Run state, permission grants, and streamed events are keyed by session id.
   A project/tab switch does not abort a background turn or copy its events into
   the visible transcript. Background message and tool events update that
@@ -500,7 +564,7 @@ may be retained while exactly one workspace supplies the visible shell context.
    background session or unfocused/hidden window creates the durable record.
    An `aborted` turn never creates one.
 3. Electron emits `notification.changed` to every live renderer for the newly
-   inserted durable row so the bell badge and currently open inbox refresh.
+   inserted durable row so the sidebar can show the session's unread outcome.
    Renderer delivery is keyed by the durable `id`: duplicate ids and delayed
    events for rows already acknowledged or cleared are ignored.
 4. For a task result, a focused main window produces no native banner. If
@@ -516,10 +580,9 @@ may be retained while exactly one workspace supplies the visible shell context.
 5. Clicking the native notification shows/restores and focuses the main
    window, then emits `notification.activated { sessionId }`.
 6. Renderer activation selects the bound project when present, loads the
-   session, and focuses the transcript/composer using the same path as an inbox
-   row click. Native and in-app activation must not diverge.
+   session, and focuses the transcript/composer.
 
-#### Popover behavior
+#### Former popover behavior (retired in issue #2431)
 
 - The list shows `task.failed` rows only and the bell badge counts only
   unread failures. `task.completed` rows are still persisted and still drive
@@ -546,6 +609,13 @@ may be retained while exactly one workspace supplies the visible shell context.
 
 ### 1.8 Work panel entry and resources (D128, D142, D154, D173, D179, D207, D221)
 
+- Opening the bundled File Manager opts the project into a default tab for this
+  renderer lifetime. Each existing or new local project session receives one plain
+  entry, without opening its dock, replacing a selection, or copying a file location.
+  Closing that entry (including bulk close) opts out only that session until it
+  reopens the view itself. Closing the last tab does not reset the project default.
+  Temporary sessions, remote sessions, and other projects do not inherit the tab.
+
 - The shell starts without a visible work panel. The viewport-fixed toggle and
   `Cmd/Ctrl + J` both toggle the active session's panel: they reveal the
   retained context without creating a resource tab, and collapse the visible
@@ -555,9 +625,12 @@ may be retained while exactly one workspace supplies the visible shell context.
   body offers Browser or an in-scope plugin view.
 - An artifact trigger atomically creates or reuses its resource, activates it,
   and opens the panel. Background artifacts never open the visible panel.
-- File resources use normalized paths as identity. Browser and plugin views
-  are singletons; repeated triggers preserve resource order and activate the
-  existing resource.
+- File resources use normalized paths as identity. Plugin views are
+  singletons; repeated triggers preserve resource order and activate the
+  existing resource. Browser is the exception: each page has its own tab, so
+  a clicked link opens another Browser tab and selecting Browser in the
+  launcher while one is open adds a blank Browser tab instead of activating
+  the existing page.
 - Once open, the panel header is a `tablist` that scrolls horizontally while a
   tight `+` trigger stays fixed beside it. Each tab owns its active state and
   close button; the active tab is scrolled into view. Clicking `+` creates a
@@ -577,13 +650,14 @@ may be retained while exactly one workspace supplies the visible shell context.
 - Right-clicking a tab or invoking the context-menu key on the focused tab opens
   Close Tab, Close Other Tabs, and Close All Tabs. Close Other Tabs activates the
   targeted tab and closes every other tab; it is disabled for a single tab.
-  Close All Tabs closes Browser resources and leaves the panel open on New.
+  Close All Tabs closes Browser resources and collapses the panel; reopening
+  it shows New.
 - Activating a tool that is already open activates its existing resource instead
   of replacing it, so Browser keeps its URL and Files its selection (D173).
 - Every resource can be closed from its tab. Closing the active resource selects
-  the right neighbor, then the left; closing the final tab keeps the panel open
-  on the New launcher. The viewport-fixed panel toggle hides the panel without
-  deleting tabs.
+  the right neighbor, then the left; closing the final tab collapses the panel,
+  and an explicit reopen shows the New launcher. The viewport-fixed panel toggle
+  hides the panel without deleting tabs.
 - On every platform, opening and collapsing the visible panel change only the
   internal flex allocation; native window bounds remain unchanged. The inner
   divider updates the renderer-owned panel target from 244px upward, capped by
@@ -633,16 +707,41 @@ may be retained while exactly one workspace supplies the visible shell context.
 
 - Electron Main checks the fixed release feed 15 seconds after packaged app
   startup and every 6 hours afterward. Development builds remain disabled.
-  The checker always tracks GitHub's latest stable release
-  (`allowPrerelease = false`), so installs that still carry a prerelease
-  version such as `0.2.0-rc.6` are offered the newer stable tag instead of
-  staying pinned to the same prerelease channel.
+- Settings → Info offers a *preview program* instead of a channel selector. It
+  starts unjoined and the row says what joining does. *Join the preview program*
+  opens a consent dialog: test builds arrive first, they share the same local
+  data as the release version, and once a test build has upgraded or migrated
+  that data the installation cannot go back to an older version. Only *Accept
+  and join* joins; cancel, Escape, the close control, and the backdrop leave the
+  state untouched, and a failed save keeps the dialog open with an inline error.
+- A joined install persists the `beta` update channel and shows a joined badge
+  with *Leave the preview program*. Leaving explains that only release versions
+  will follow from then on and that an installed test build stays until the next
+  release ships. Joining again asks for the same consent.
+- The persisted channel decides discovery: the release channel keeps
+  `allowPrerelease = false` against GitHub's latest published release, so
+  installs that still carry a prerelease version such as `0.2.0-rc.6` are
+  offered the newer stable tag instead of staying pinned to that prerelease
+  channel. The preview channel allows prereleases and therefore offers the
+  newest published release. Both force `allowDowngrade = false`, because
+  electron-updater's channel setter enables downgrades and Host data does not
+  migrate backwards: returning to the release channel from a newer test build
+  waits for the next release.
+- Changing the program re-checks immediately and drops a notice the previous
+  channel produced; a download that is already running or already staged keeps
+  its state (#2725). A check that was in flight during the change settles first,
+  and the download it started is cancelled before the new check runs.
 - Settings → Info and application-menu checks share one typed update state.
   Manual checks expose up-to-date or error feedback; automatic failures do not
   open a toast or ambient banner.
 - Settings → Info adds a persisted Automatic / Manual update preference.
   Automatic preserves the existing in-app flow where supported; Manual keeps
   scheduled checks but never starts an automatic download or install-on-quit.
+  Switching to Manual also cancels a download already in progress and clears
+  its progress indicator; switching back to Automatic can resume delivery of
+  the same version without treating it as dismissed.
+  The preference selector stays usable during downloads; it is busy only
+  while saving a preference, so the user can actually select Manual to cancel.
   Installed Windows NSIS, packaged macOS, and Linux AppImage default to
   Automatic. Windows ZIP/portable defaults to Manual, with a warning before an
   explicit Automatic opt-in; packages without an automatic installer remain
@@ -653,6 +752,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   Info continues to show the available version and the Releases action.
 - `downloaded` remains actionable until Restart to update or normal app quit;
   later scheduled/manual checks do not replace it with `checking`.
+- On Windows, Restart to update reuses the registered NSIS install scope when
+  exactly one exists. An all-users update requests elevation when needed.
+  The installer asks for the scope when it finds no registered install or finds both.
 - A compact update notice appears in the main pane's top-right safe area for
   the one-time manual reminder, in-app `downloading`, or `downloaded`. It stays
   clear of the bottom composer at every supported window size and draft height.
@@ -688,44 +790,12 @@ may be retained while exactly one workspace supplies the visible shell context.
   close buttons, and focus handling remain authoritative; native selection is
   not prevented and no pointer capture is added for dismissal.
 
-### 1.11 Transcript background radial menu (opt-in)
+### 1.11 Transcript background menu
 
-- **Settings → General → Radial context menu** carries one switch and four
-  direction pickers. The switch is off unless `AppSettings.radialMenu.enabled`
-  is true, so an upgrade keeps the vertical menu every earlier build shipped.
-- With the switch on, a right-click on the empty transcript background opens a
-  four-sector ring centred on the pointer instead of the vertical conversation
-  menu. Each sector shows its action's icon and label at rest, so the ring is
-  readable without hovering; the sector under the pointer or keyboard focus
-  fills with the hover tone, and the hub at the centre is a recessed well that
-  marks the click point. Message rows, markdown links, file references, tool
-  rows, the sidebar, and the work panel keep their vertical menus.
-- The vocabulary is: copy conversation, select conversation text, copy the last
-  answer, scroll to top, jump to latest, open the built-in browser, toggle the work
-  panel (Open work panel, or Close work panel while it is open), open the
-  project folder, and **Leave empty**. A direction with no action
-  renders a disabled sector rather than reshaping the ring; an action the surface
-  cannot fill stays visible and disabled — copy last answer before any answer
-  text exists, and the three open actions on a remote session (open project
-  folder also before the session has a project path). There is no terminal
-  action: the work panel ships no terminal surface.
-- The sector under the pointer highlights; clicking it runs the action and
-  closes the ring. A click on the hub or outside closes without running. The
-  standard marking gesture works too: a right-press that starts while the ring
-  is open runs the sector it is released on, and releasing in the hub dismisses
-  without running — the release trailing the right-click that opened the ring
-  is inert. Arrow keys move the highlight clockwise and counter-clockwise,
-  Enter runs the highlighted action, and Escape or Tab dismisses. Focus returns
-  through the same outside-press, scroll, resize, and blur listeners as
-  `ContextMenu`.
-- Placement follows the shared floating-layer contract: a viewport-fixed portal
-  measured before reveal, clamped inside the window with the same 8px margin,
-  so a right-click near an edge moves the ring rather than clipping it.
-- An absent preference, a non-boolean `enabled`, or an unknown action resolves
-  per direction to the defaults (up: copy conversation, right: select
-  conversation text, down: jump to latest, left: scroll to top). Settings
-  writes naming an unknown action are rejected by both the renderer and
-  Electron Main.
+Right-clicking empty transcript space opens the vertical conversation menu:
+copy the conversation, select conversation text, scroll to the top or return
+to the latest message. Message, link and file-reference menus keep ownership
+of their own targets.
 
 ### 1.12 User-supplied startup animation (D679, ADR 0338)
 
@@ -838,7 +908,7 @@ may be retained while exactly one workspace supplies the visible shell context.
 - Sending a new prompt, retrying, or regenerating always re-pins follow mode and jumps to the bottom before the turn continues, even if the user had scrolled up
 - "Scroll to bottom" floating button appears as soon as manual upward scrolling
   releases follow mode
-- Return-to-latest ("Scroll to bottom" button, context menu, radial menu) uses
+- Return-to-latest ("Scroll to bottom" button, context menu) uses
   browser `scrollTo({ behavior: "smooth" })`, matching conversation turn markers;
   reduced motion uses `auto`. Duration and easing belong to the browser, not
   a custom frame loop. Competing follow, layout, previous search alignment, and
@@ -969,18 +1039,24 @@ may be retained while exactly one workspace supplies the visible shell context.
   with Saving tooltips and a Saving label on Send now; edit/remove leave both
   the queue and composer draft unchanged.
 - Send now promotes its row in click order and asks the Host to deliver it as
-  steering input into the active turn. Local foreground shell and read calls
-  receive cancellation; an active `TaskWait` returns without stopping delegates.
-  The turn waits for tool settlement before delivering the input.
-  An idle Send now dispatches immediately. Refused input or an input admitted
+  steering input into the active turn. Started operations and background
+  delegates keep running. The input joins at
+  the next model-request boundary after the current tool batch settles.
+  An idle Send now starts its turn and echoes its input immediately; its first
+  model request still waits for the shared two-second quiet window in §3.5. If promotion races the Host's first
+  active-turn event or steering is temporarily refused, the Host retries at the
+  next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
-  rows retain Remove until delivery and show Waiting to send. Removal
+  rows retain Remove until persistence confirms delivery and show Waiting to send.
+  A restored promoted row without a matching transcript id stays held and shows
+  Check before resending.
+  Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
-  message has already started and direct the user to Stop. With the composer
-  empty, the steering shortcut in §3.5 promotes the first waiting row the same
-  way, so Send now never requires the pointer.
-- Without Send now, the next FIFO row starts automatically after the active
-  turn completes, fails, or is aborted. A terminal event can arrive before
+  message has already started and direct the user to Stop. Only an explicit
+  Send now action on a row promotes that existing entry.
+- Without Send now, the next FIFO row waits for the full request, including
+  pending background reports and their automatic continuations. A definitive
+  failure does not pause subsequent rows. A terminal event can arrive before
   persistence releases the session; finalization must wake the queue again
   after releasing ownership. No additional send or session switch is required.
 - Abort remains immediate and never clears the queue. Queued prompts survive
@@ -991,22 +1067,25 @@ may be retained while exactly one workspace supplies the visible shell context.
 
 - `Alt+Enter` submits the visible draft to the current turn immediately. On
   macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
-  precedence over an open autocomplete menu. An idle composer sends normally.
-- With an empty composer the same shortcut sends the first waiting follow-up
-  now, exactly as that row's Send now action does, so a prompt queued during the
-  turn is not stranded above the composer. Rows still awaiting Host admission
-  and already promoted rows are skipped. A visible draft always takes
-  precedence over the queue, and a blocked composer promotes nothing. Like the
-  row action, this does not depend on the session's steering capability: where
-  steering is unavailable the Host keeps the promoted row queued, so the
-  shortcut sends the next queued follow-up as soon as the turn ends.
+  precedence over an open autocomplete menu. An idle composer with no queued
+  rows sends normally.
+- With an empty composer the shortcut does nothing, regardless of the queue.
+  A non-empty draft takes priority over ordinary waiting rows. With no active
+  foreground turn, run the ordinary send checks first (slash-command dispatch
+  and model readiness), then admit and promote the draft as Send now; a new
+  foreground turn may start without canceling background work or waiting for
+  those rows. When no work or queue is pending, send normally without a delay.
+- Immediate drafts and promoted rows share a two-second trailing quiet window
+  in their target turn. Echo each input independently. Show only one waiting
+  hint for the newest accepted input. Ordinary sends neither join nor extend
+  the window.
 - `Shift+Enter` and `Alt+Shift+Enter` insert a newline. An Enter confirming an
   IME candidate (`isComposing` or key code 229) never sends or steers.
 - Steering appears as a user message in the current transcript, clears the
   draft immediately, and reaches the next model request after current operations
-  settle. It creates no FIFO row. Local foreground shell and read calls receive
-  cancellation; background commands and delegates continue. Other operations
-  settle normally. Show a waiting status while a tool remains active.
+  settle. It creates no FIFO row. Show the pending tool or next request while
+  waiting, distinguish skipped calls from failures, and do not present a local
+  echo or an accepted correction as a model acknowledgement.
 - Submission captures the session and current turn identity. If that target
   ends, rejects input, or is awaiting approval, the draft is restored in its
   own session and a concise error is shown. New text typed after submission
@@ -1033,33 +1112,44 @@ may be retained while exactly one workspace supplies the visible shell context.
 - `compaction_start` keeps the session running. Threshold and overflow
   `compaction_end` events remain inside the active run; only `agent_end` or
   `error` settles it. A manual-only checkpoint settles on `compaction_end`.
-- Every successful compaction shows one warning toast: earlier detail is gone,
-  and starting a fresh session is a decision only the user can make. The three
-  more specific toasts stay on top of it — a successful manual `/compact`
-  result, a warning before an overflow retry, and the fallback warning below.
-- If automatic summary generation fails but a retained-tail checkpoint is
-  persisted, `compaction_end.fallback = "retained_tail"` shows one warning
-  toast and the active run continues with reduced historical context.
-- Manual failure shows one error toast. Automatic hard/overflow failure does
+- Every successful checkpoint shows one warning toast about lost detail. A
+  manual success or an overflow retry also has a specific notification.
+- Failed automatic compaction stops the turn without appending a checkpoint,
+  including at the soft threshold. Existing `retained_tail` checkpoints can
+  still be reopened and are labeled as historical recovery windows.
+- Manual failure shows one error toast. Automatic threshold/overflow failure does
   not duplicate the assistant error with a toast; the terminal error remains
   attached to the failed turn.
 - Compaction never removes visible transcript messages. The checkpoint affects
   only future model context and survives session switching/restart.
 - Each compaction adds one divider row to the transcript, immediately after the
   last message it covers, reading how many times the session has compacted and
-  the summary's estimated token cost (or that no summary was generated). The row
-  has no actions and is not selectable.
+  the summary's estimated token cost (or its no-summary/fallback status). When
+  summary text is available, **View summary** opens it in place; the same
+  button collapses it. Tab reaches the button, Enter/Space activates it, and
+  Escape within the disclosure closes it and returns focus to the button.
+  A live mark gains the control when the normal session detail supplies its
+  text; disclosure does not request a new read. Each checkpoint expands
+  independently for the current visit. Switching or reopening the session
+  resets all of its disclosures; nothing is persisted.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
-- The open context usage inspector shows elapsed session wall time plus three
+- The open context usage inspector shows elapsed session wall time plus four
   cumulative timing rows: request-to-first-response wait, streamed model
-  response time (thinking and answer), and top-level tool execution time.
-  Each row shows its share of the elapsed session span. Nested delegate timing
-  is excluded, and overlapping top-level tool calls count once. Long transcripts
-  load earlier timing metadata in bounded pages only while the inspector is open.
-  Older messages use their existing response duration for the model row; their
-  request-wait time is unavailable.
+  response time (thinking and answer), top-level tool execution time, and the
+  remaining "other" session time (waiting for input, idle, or untimed work).
+  The rows partition the elapsed session span: their shares are apportioned by
+  largest remainder so they add up to 100%, and the session-total row shows
+  `100%` beside its duration once earlier history has finished loading and the
+  rows close the split. The other-time row is rendered only for that closed
+  split; while history is loading, or when the span has no timing signal at
+  all (zero elapsed time, or no timed wait, response, or tool row), it is
+  omitted and the total keeps no `100%`.
+  Nested delegate timing is excluded, and overlapping top-level tool calls
+  count once. Long transcripts load earlier timing metadata in bounded pages
+  only while the inspector is open. Older messages use their existing response
+  duration for the model row; their request-wait time is unavailable.
 
 ## 4. Long content collapse / expand
 
@@ -1081,7 +1171,7 @@ may be retained while exactly one workspace supplies the visible shell context.
   process disclosure. It contains thinking, tools, hosted searches, intermediate
   progress text and the turn's `Bash`/run rows; the trailing answer, assistant
   errors and stopped trailing text remain outside it. The `Transcript display`
-  mode selects the layout: `flat` has no nested groups, `command-first` lifts
+  mode selects the layout: `command-first` lifts
   commands into standalone rows, and `fully-folded` (the default) keeps commands
   inside their groups.
 - A contiguous activity segment receives a group disclosure only when it has at
@@ -1092,12 +1182,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   hidden thinking does not create a redundant group, and existing Task topology
   remains separate. No mode adds a second top-level disclosure or leaves a run
   row outside the process.
-- Every ordinary group of a turn stays open while that turn runs, whether or not
-  it still owns the live segment. After the turn settles, ordinary groups with at
-  most four visible items, Task topology groups and groups that still render a
-  Thinking row remain open; larger ordinary groups of plain tool rows start
-  closed. Apart from visible reasoning these defaults do not depend on the
-  thinking preference. Closing the turn's disclosure hides every group and run
+- The current group and groups that still own live work stay open by default.
+  Other untouched groups fold regardless of size or reasoning visibility.
+  Closing the turn's disclosure hides every group and run
   row under it without erasing their choices; reopening restores their defaults
   and any explicit user choices.
 - The turn header reports `Failed`, `Stopped`, `Running`, or `Finished` in that
@@ -1111,11 +1198,11 @@ may be retained while exactly one workspace supplies the visible shell context.
   call stays a header row until the user opens it, including the literal final
   item of the last activity group. With `Show thinking` on, only the reasoning a
   live turn is still streaming starts expanded; completed rows start folded and
-  open on user action, or stay open when `Auto-fold finished thinking` is off. A
-  folded row shows only the Thinking indicator, with no excerpt.
-  With `Show thinking` off, no completed reasoning row renders; only a live
-  whole-run TextShimmer `Thinking` indicator remains while reasoning streams.
-  Stored reasoning is retained and reappears when the preference is turned back on.
+  open on user action, or stay open when `Auto-fold finished thinking` is off.
+  Both states show the latest excerpt in the header. With `Show thinking` off,
+  only the active reasoning row appears as a non-interactive status with the
+  live excerpt. Other reasoning rows are hidden in place and reappear when the
+  preference is turned back on. Tool rows keep their own visibility and controls.
   A group and its reasoning answer to their own switches: neither inherits the
   other's state, so folding a group hides the expanded reasoning inside it.
 - Activating a group or item header toggles only that level. Closing a parent
@@ -1179,9 +1266,13 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
 
 ## 5A. Plan and Goal workflow
 
-1. The user selects Plan or Goal while the session is idle, or the same Agent
-   calls `EnterPlanMode` / `EnterGoalMode`; the host persists/validates the
-   matching contract mode and the renderer projects `planning`.
+Selecting Goal and sending an objective starts a staged run. Input returns to
+Agent while the Host retains the Goal claim, stage policy and evidence gates.
+The UI shows run controls, not a proposal card. Stored legacy Goal approvals
+remain distinguishable from new runs. The following workflow is for Plan:
+
+1. The user selects Plan while idle, or the same agent calls `EnterPlanMode`
+   from Agent or PTC. The Host validates the transition to `planning`.
 2. The Agent investigates with the selected contract tool set. Read/Glob/Grep and
    BrowserPreview are allowed; Bash follows the visible permission mode. A
    contract-mode Bash command may mutate under Auto, so the mode chip remains visible.
@@ -1189,22 +1280,22 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
    Planning row occupies the same reserved tail slot as Working until completion
    or pending user interaction. A known runtime phase takes precedence; tool
    and answer output do not hide the running status.
-3. The Agent calls `SubmitPlan` or `SubmitGoal` alone in its tool batch.
+3. The Agent calls `SubmitPlan` alone in its tool batch.
    Host-core preserves the exact Markdown bytes in a new immutable
-   `.pi/plan/*.md` or `.pi/goal/*.md` artifact, records its path/hash/size and structured
+   `.pi/plan/*.md` artifact, records its path/hash/size and structured
    title/question, and the renderer displays the shared contract approval card with
    only the title and artifact opener; the question remains host-side contract data.
    The opener hands that path to the bundled file view when it is launchable and to
    the host file tab otherwise, so the artifact opens beside the conversation in the
    same view the user's other project files use (D452).
-4. Approve requires Ask / Accept edits / Auto selection. The renderer remembers
-   the last selected mode on this device and uses it as the next approval's
-   default. Host-core commits the approval, `mode = agent`, permission mode,
+4. Approve requires Ask / Accept edits / Auto selection. The default follows
+   the [owning session's effective permission](../../adr/plan-approval-session-permission.md).
+   Host-core commits the approval, `mode = agent`, permission mode,
    and `queued` state atomically; the same Agent continues on a fresh turn with
    Agent tools.
 5. Reject stops the pending run and keeps the durable session in its contract
    mode. The live state returns to editable planning; revisions are new-turn
-   `SubmitPlan`/`SubmitGoal` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
+   `SubmitPlan` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
    remain immutable; there is no request-changes action.
 6. Expiry, abort, persistence failure, renderer/host/sidecar crash, or stale
    response renders a failed-closed state. A host restart interrupts pending,
@@ -1218,9 +1309,10 @@ another session never covers it or moves focus; returning to the originating
   `plans.pending` can rehydrate a still-pending row. The approval card does not
   expose a validity/deadline concept.
 Mode/provider/model/permission/shell configuration and new prompts remain
-disabled while an active `pending` approval or turn exists. During pending
-approval the existing draft remains in the textarea but is read-only; only
-Approve and Reject remain enabled on the approval surface. Reject, expiry, or
+disabled while an active `pending` approval or turn exists. During local Plan
+approval, the composer accepts revision instructions. Sending them rejects the
+current proposal before starting another planning turn in that session.
+Approve and Reject remain available on the approval card. Reject, expiry, or
 interruption re-enables them; terminal proposal snapshots do not keep the gate
 closed. The renderer retains the latest checkpoint/execution status per session
 only for its current lifetime, so rejected, expired, interrupted, approved,
@@ -1228,7 +1320,7 @@ queued, and running outcomes may remain visible across session switches. A
 renderer reload rehydrates only a pending row; terminal cards are dropped and
 are not restored. Host restart interrupts prior work without replay or stale
 action, and the UI is not required to present the interrupted terminal
-snapshot. The Composer-left Agent/Plan/Goal chip is the only active-session mode
+snapshot. The Composer-left Agent/PTC/Plan/Goal chip is the only active-session mode
 control.
 
 During project or session initialization, the home composer can render before
@@ -1360,6 +1452,13 @@ Running turns and pending approvals continue to gate the controls.
 - Editable controls (`input`, `textarea`, `select`, and
   `[contenteditable]`) preserve normal text editing and `Cmd/Ctrl+A/C/V`
   behavior.
+- Editable text controls in the main window expose a native context menu:
+  Undo, Redo, Cut, Copy, Paste, and Select All. Availability follows Electron's
+  edit flags; native role labels use Electron/OS localization. The menu targets
+  the originating window and frame and retains the current text selection.
+- Menu Paste uses the existing paste event path, including composer text and
+  image/file attachments. Read-only controls and renderer-owned context menus
+  retain their existing behavior.
 - Transcript prose, rendered Markdown, code blocks, and tool input/output
   remain text-selectable for inspection and copying.
 - Interactive controls nested inside selectable content remain
@@ -1438,8 +1537,11 @@ Sidebar drag/drop is implemented:
 - The dragged row paints at opacity 0.5 and the eligible project group
   highlights with an accent outline. A session's own project group is not a
   drop target, so a same-project drag never issues a request.
-- Project reassignment is available through the drag/drop interaction only;
-  the session context menu does not contain a project list.
+- Project reassignment is also available from the conversation topbar's
+  project crumb, which can move an idle conversation into another open
+  project or out of any project (`session.moveProject` with `projectPath:
+  null`); the sidebar session context menu does not contain a project list.
+  When the moved conversation is active, the visible workspace follows it.
 - Dropping a folder on the projects list adds it as a project, or switches to
   it when it is already known; duplicate paths resolve to one project row. A
   drop that carries no folder reports why nothing happened.
@@ -1483,8 +1585,12 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
-  Accepting a directory keeps the full literal path in the draft so deeper
-  completion can continue.
+  Enter or clicking a local directory replaces the trigger with a removable
+  folder card, closes the menu and does not send. Only an exact directory in
+  the indexed workspace is accepted. A failed lookup preserves the draft.
+  Tab or the browse button continues with the quoted path as needed. For
+  `@dir/`, list children first and keep the indexed directory selectable at
+  the end without another browse action. Remote folders remain browse-only.
 
 ### 8a.2 Reference chips and clipboard files
 
@@ -1557,12 +1663,12 @@ Project drag/drop follows these patterns:
   persisted message and model context stay canonical `@path` text. Clicking a
   chip completes the reference through `pi-desktop/fs/resolveRef`, which
   searches the whole open project — its group's folders, primary first
-  (ADR 0263) — and then opens where it resolved: a project file in the bundled
-  `pi.file-manager` work-panel view (the host `file:` tab when that view is not
-  available), a session-scratch or attachment file in the host `file:` tab, and
-  an unpositioned `.html`/`.htm` page from any project folder or the current
-  session's scratch directory in the side browser. HTML navigation uses the
-  resolved absolute path after file-reference resolution checks its roots.
+  (ADR 0263) — and then prefers the bundled `pi.file-manager` work-panel view
+  for local project, scratch, attachment and exact external files. Compatible
+  File Manager versions accept source positions and MIME metadata; unavailable
+  views or older versions use the host `file:` fallback. An unpositioned
+  `.html`/`.htm` page from a project folder or the current session's scratch
+  directory stays in the side browser, using the resolved absolute path.
   No project is required to open a scratch artifact. Missing workspace state
   is normalized consistently across asynchronous session-change guards.
   Local `file:` Markdown URLs are converted to file references before
@@ -1571,6 +1677,14 @@ Project drag/drop follows these patterns:
   from plain text, inline code and Markdown links, including HTML; ranges open
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
+  Source coordinates come from the actual link destination, independent of its
+  displayed label. Inline code in a Markdown link label wraps with the surrounding
+  prose and never creates a second preview action. Standalone code references
+  keep their preview action. Positioned files activate source mode and reveal the requested
+  line/column in File Manager without changing ordinary Markdown preview preferences.
+  Repeated clicks reveal the position again and retain unsaved document drafts.
+  Plugin read refusals remain visible and do not trigger a host read workaround.
+  See [the location protocol decision](../../adr/positioned-chat-files-in-file-manager.md).
   The address handed to
   the work panel follows the folder that answered: a file of the primary folder
   travels as a project-relative path, a file of a sibling folder of the same
@@ -1601,7 +1715,8 @@ Project drag/drop follows these patterns:
 ### 8a.3 Keyboard while open
 
 - ↑/↓ move the highlight with wraparound; Home/End are left to the textarea.
-- Enter / Tab accept the highlighted item; Alt+Enter uses active-turn steering
+- Enter / Tab accept the highlighted item (Tab browses expandable folders);
+  Alt+Enter uses active-turn steering
   instead of accepting a suggestion. Enter and Cmd/Ctrl+Enter never send
   while the menu has a highlighted item (this precedes the Enter-to-send setting).
   otherwise keeps its behavior).
@@ -1647,12 +1762,25 @@ Project drag/drop follows these patterns:
   session-data reclamation.
 - Assistant prose may release its Markdown renderer outside a five-screen
   retention buffer and restore it inside a three-screen entry buffer, keeping
-  measured-height message/prose shells. Measurements must match the current
-  width; unknown geometry is rendered, not estimated. Streaming, focus,
+  measured-height message/prose shells. Buffers apply to the prose itself,
+  bounded by its transcript row, and come from intersection and resize
+  observation, so scrolling, typing, and selection changes read no prose
+  geometry. Prose inside one long turn is released individually. Prose whose
+  row content is skipped by `content-visibility` keeps its state until that
+  content is laid out again or its row leaves the buffer; prose that was never
+  laid out is measured once in idle time before it can be released. A hidden
+  pane neither releases nor restores prose, even when focus, selection, or size
+  changes reach it, schedules no decision frame while hidden, and decides it
+  again once shown. Mounted prose stays rendered while its measured width does
+  not match the current width. Released prose keeps its last placeholder and
+  renders again only when it enters the entry buffer; unknown or incomplete
+  geometry is rendered, not estimated. Streaming, focus,
   selection, and search targets protect mounted content. Fenced blocks and
   tables also stay mounted because they can own diagram/plugin state or a
-  portalled table preview. Collapsed disclosure scopes still release their prose
-  without losing explicit disclosure choices.
+  portalled table preview. A folded process, activity group or tool activity
+  disclosure mounts no child rows at all while keeping its header and explicit
+  disclosure choices, and the prose release rule above applies inside open
+  scopes.
   This bounds expensive offscreen prose, not retained data, row shells, or the
   size of a single intersecting answer; it never initiates a history request.
 - A real upward scroll gesture starts ahead-loading within a base lead of
@@ -1660,7 +1788,14 @@ Project drag/drop follows these patterns:
   latency plus `150ms` can increase the lead, capped at
   `max(base, min(12000px, 12 * clientHeight))`. Cached history mounts before Host
   IO; requests stay single-flight. The actual-message anchor tracks user
-  displacement and corrects prepend/layout changes before paint. Request
+  displacement and corrects prepend/layout changes before paint. While scroll
+  layout is unchanged, continuous scroll tracking advances cached row and line
+  bounds without querying DOM `getBoundingClientRect` or `Range` rects,
+  re-capturing only when the row or anchored line exits the viewport. If the
+  row has no eligible text blocks, skip viewport measurement and check for
+  newly available blocks on subsequent scrolls. Collapsed
+  disclosure bodies (`[hidden]`, including `.tool-activity-collapse[hidden]`)
+  resolve to `display: none`. Request
   settlement does not release the reading anchor: ordinary reading retains its
   actual message and, where available, visible prose block until follow or
   explicit navigation takes over. Row-level resize observation catches changes
@@ -1691,7 +1826,10 @@ Project drag/drop follows these patterns:
   action before retrying. Requests remain single-flight after their hold ends.
 - The first upward scroll **gesture** (wheel / trackpad / touch / scrollbar /
   keyboard) pauses auto-scroll and shows the "↓ Scroll to bottom" button;
-  queued stream or resize follow work must not reverse that movement
+  queued stream or resize follow work must not reverse that movement. An upward
+  wheel keeps its intent across rendered frames, not only a fixed time, so a
+  scroll event a busy main thread delivers late still pauses follow (#3132).
+  Ctrl+wheel, horizontal wheel and nested-scroller input carry no such intent
 - Programmatic follow scrolling and layout-driven clamps never release follow:
   a scroll event with no preceding user input (for example a scrollTop clamp
   when the composer collapses after send or an indicator row unmounts) is
@@ -1716,6 +1854,9 @@ Project drag/drop follows these patterns:
   final anchor. Leaving follow for any disclosure is not a re-pin: the transcript
   stays where the reader put it, with jump-to-latest visible, until real scroll
   input, that control, a new turn or navigation releases the hold (D430).
+- Checkpoint summaries are an exception to leaving follow mode: toggling a
+  summary keeps a pinned view at the bottom and does not pull a detached reader
+  to the latest message. Long text scrolls inside the summary panel.
 - Scroll input is attributed to the scroller that can consume it. A press on a
   row, a control or an editable field is an ordinary click rather than the start
   of a scroll; a keystroke inside a text field belongs to that field; and input a
@@ -1859,11 +2000,16 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- The standalone Sessions body is capped at five compact rows and scrolls
-  internally when additional sessions exist.
-- Retained project groups occupy the remaining sidebar height and scroll in a
-  separate region. Both regions stay independent from the footer and primary
-  navigation.
+- When Projects is shown, Recent sessions is capped at the height the user
+  dragged its bottom handle to (five compact rows by default), remembered per
+  device. Reaching the end of the list loads ten more rows. The section header
+  folds that list away; a folded section renders no rows and the fold is
+  remembered.
+  Recent and Pinned sessions scroll internally as the sidebar gets shorter,
+  keeping room for a project header and conversation row.
+- Retained project groups scroll in their own region. If the minimum heights
+  overflow the window, the sidebar body scrolls to expose Projects and the
+  Settings footer. Loaded conversations stay loaded when space returns.
 - No horizontal scroll in sidebar
 - Scroll indicators use the platform's subtle overlay treatment without
   changing either region's width. The 6px thumb is transparent at rest and
@@ -1945,8 +2091,8 @@ This does not prevent state changes — it makes them instant.
 2. Enter sends when Enter-to-send is on; when it is off, Cmd/Ctrl+Enter sends and Enter/Shift+Enter insert a newline
 3. Abort immediately cancels running turn and pending permissions without confirmation dialog
 3a. Send stays enabled while running and queues prompts per session. Send now
-    delivers promoted input into the current turn and wakes `TaskWait` without
-    canceling delegates; refused input stays queued.
+    delivers promoted input into the current turn while background delegates
+    keep running; refused input stays queued.
 4. Long content (>50 lines for messages, >10 for args, >20 for results) is collapsed by default with expand link
 5. Tool results that were cut short show a truncation marker or chip per D306; a filled Read window of a longer file does not
 6. Permission interrupt inserts an inline card, disables the composer, and
@@ -1992,3 +2138,53 @@ This does not prevent state changes — it makes them instant.
     the expanded sidebar yields at the threshold and returns when the panel
     closes, and divider cancellation restores the prior panel width
     (ADR 0033 / ADR 0151 / ADR 0238)
+
+
+## Native main-window gestures
+
+- Titlebar double-click and left/right edge tiling remain OS-owned. macOS
+  honors the user's titlebar double-click preference; edge tiling requires
+  macOS 15 or later and enabled system tiling. Linux behavior depends on its
+  compositor/window manager. The renderer must not duplicate native double-click.
+- On transparent Windows 10 main windows, Main observes `SC_MAXIMIZE` and
+  defers the public maximize API until Electron has consumed the otherwise
+  blocked native command. Caption double-click, keyboard and top-edge maximize
+  share this repair. Restore/minimize, opaque Windows 11 windows and fullscreen
+  are untouched; pending work is cancelled when the window closes.
+- The native main-window minimum width is capped to half the current display's
+  work area, with 16 DIP reserved for macOS tile margins. The nominal 800 DIP
+  chat-width contract is unchanged; this exception only relaxes the native
+  window constraint so small/scaled displays can accept side-by-side tiles.
+  The minimum height remains 560 DIP, capped to the work-area height.
+- On Windows a maximized main window rejects manual edge resizing and retains
+  native drag-to-restore. AppKit owns edge resizing and Zoom/Restore on macOS.
+  Both use the same cancellable resize event, so cancelling it would also block
+  restoration of the window's original frame. A zoomed, non-fullscreen macOS
+  window keeps its native caption regions for dragging within and between
+  displays. Titlebar buttons remain clickable and caption double-click follows
+  the system preference. Native zoom/green controls, fullscreen, and programmatic bounds
+  remain enabled. Linux retains compositor-owned maximized geometry and
+  drag-to-restore.
+- A settled cross-display move refreshes the native minimum without enlarging a
+  window already placed in a narrower tile. Normal bounds persistence and the
+  internal work-panel/chat-width IPC contracts are unchanged.
+
+## Background task details
+
+The task header keeps the command on a single line with an ellipsis when it
+overflows. Expanding the row shows the full, selectable command above the
+output, preserving whitespace and wrapping long lines within the dock. The
+command is visible as soon as the row expands, even when output is empty.
+
+## Background completion continuation
+
+Visible user and system rows and installed checkpoint dividers close the
+current display segment permanently. Join an automatic reply only to an
+adjacent open segment with a trusted source. An absent checkpoint anchor
+waits for its page. Within a request, copy and rendering use local parts;
+the final segment owns actions and the request-wide operation ledger. A
+settled Bash snapshot updates its matching launch card by source turn and
+job ID, without mutating the original protocol result. A late usage record
+belongs to its actual model call, not to the most recent user row.
+
+Agent behavior → Execution offers a default-off “Continue after background jobs” switch. Enabling it permits the assistant to arrange follow-up using the current permission mode, without separate per-job approval. The task dock labels running intents “Continue when finished” and finished intents “Waiting to resume”. Pending rows survive reload and expose “Cancel continuation”; they cannot be dismissed while still pending. Cancellation withdraws only continuation, leaving the process and log accessible. Other states distinguish started, received, cancelled and failed. Completion never switches the active conversation or steals focus.

@@ -14,6 +14,8 @@ pub struct Message {
     pub source_title: String,
     pub target_session_id: String,
     pub target_title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<String>,
     pub kind: String,
     pub content: String,
     pub status: String,
@@ -35,7 +37,8 @@ pub struct Message {
 
 pub(super) const SELECT: &str = "SELECT id,plugin_id,source_session_id,source_title,
  target_session_id,target_title,kind,content,status,notify_on_completion,turn_id,
- reply_to_message_id,result,error,created_at,updated_at,remaining_hops,permission_ceiling
+ reply_to_message_id,result,error,created_at,updated_at,remaining_hops,permission_ceiling,
+ (SELECT batch_id FROM completion_batch_members WHERE receipt_id=session_collaboration_messages.id)
  FROM session_collaboration_messages";
 
 pub(super) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
@@ -58,6 +61,7 @@ pub(super) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         updated_at: ms_to_ts(row.get(15)?),
         remaining_hops: row.get(16)?,
         permission_ceiling: row.get(17)?,
+        dispatch_id: row.get(18)?,
     })
 }
 
@@ -156,23 +160,57 @@ pub(super) fn latest_incoming(
 }
 
 pub fn pending_callbacks(db: &Database, session_id: Option<&str>) -> Result<Vec<Message>> {
-    let mut statement = db.conn().prepare_cached(&format!(
-        "{SELECT}
-        WHERE kind='completion' AND status='queued' AND (?1 IS NULL OR target_session_id=?1)
-        ORDER BY created_at LIMIT 64"
-    ))?;
-    let values = statement
-        .query_map(params![session_id], row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(values)
+    super::batches::pending(db, session_id)
 }
 
-pub fn fail_queued(db: &Database, id: &str, error: &str) -> Result<()> {
+/// An admission/dispatch failure addresses the stable queue key. A producer
+/// that needs to fail one unclaimed receipt must explicitly name that scope.
+#[derive(PartialEq)]
+pub(super) enum FailureScope {
+    Dispatch,
+    Receipt,
+}
+
+pub(super) fn fail_queued(
+    db: &Database,
+    key: &str,
+    error: &str,
+    session: Option<&str>,
+    scope: FailureScope,
+) -> Result<()> {
+    let Some(record) = get(db, key)? else {
+        return Ok(());
+    };
+    if session.is_some_and(|id| id != record.target_session_id) {
+        return Err(anyhow!(
+            "PERMISSION_DENIED: message belongs to another session"
+        ));
+    }
+    let batch = scope == FailureScope::Dispatch;
+    if batch && record.dispatch_id.as_deref().is_some_and(|id| id != key) {
+        return Err(anyhow!(
+            "CONFLICT: dispatch failure requires the batch's dispatchId"
+        ));
+    }
+    if !batch && record.kind != "completion" {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: receipt scope requires a completion"
+        ));
+    }
     db.conn().execute(
         "UPDATE session_collaboration_messages SET status='failed',error=?2,updated_at=?3
-        WHERE id=?1 AND status='queued'",
-        params![id, bounded(error, 2000), now_ms()],
+        WHERE status='queued' AND (id=?1 OR (?4 AND id IN
+        (SELECT receipt_id FROM completion_batch_members WHERE batch_id=?1)))",
+        params![key, bounded(error, 2000), now_ms(), batch],
     )?;
+    if let Some(batch) = record.dispatch_id {
+        super::batches::refresh_queue(db, &record.target_session_id, &batch)?;
+    } else {
+        db.conn().execute(
+            "DELETE FROM turn_queue WHERE session_id=?2 AND session_message_id=?1",
+            params![key, record.target_session_id],
+        )?;
+    }
     Ok(())
 }
 

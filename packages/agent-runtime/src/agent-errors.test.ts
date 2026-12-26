@@ -4,7 +4,11 @@ import {
   classifyAgentError,
   describeNetworkFailure,
 } from "./agent-errors.js";
-import { classifyProviderError } from "./provider-retry.js";
+import {
+  classifyProviderError,
+  isTransientProviderRetryCode,
+} from "./provider-retry.js";
+import { LocalContextLimitError } from "./model-request-context.js";
 
 describe("classifyAgentError", () => {
   it.each(["context-validation", "context-estimation", "request-preparation"])(
@@ -765,6 +769,73 @@ describe("classifyAgentError", () => {
     });
   });
 
+  // Anthropic bills an empty wallet as HTTP 400 with this sentence. DashScope
+  // uses code Arrearage, sometimes with only the "good standing" sentence
+  // left. pi-ai often drops the status, and a gateway may relabel the same
+  // text 429. Backing off cannot add credits.
+  it.each([
+    "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+    '{"code":"Arrearage","message":"Access denied, please make sure your account is in good standing.","type":"Arrearage"}',
+    "Arrearage",
+    "Access denied, please make sure your account is in good standing.",
+  ])(
+    "treats Anthropic credit-balance and DashScope Arrearage wording as terminal: %s",
+    (message) => {
+      expect(classifyAgentError(message)).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+      });
+      expect(classifyAgentError(new Error(message))).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+      });
+      expect(classifyAgentError(Object.assign(new Error(message), { status: 429 }))).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+      });
+      expect(classifyAgentError(Object.assign(new Error(message), { status: 400 }))).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+      });
+    },
+  );
+
+  it("treats a structured Arrearage code as terminal even when the message omits the word", () => {
+    expect(classifyAgentError(Object.assign(
+      new Error("Access denied"),
+      { code: "Arrearage" },
+    ))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it("does not treat nearby balance or access wording as account exhaustion", () => {
+    for (const message of [
+      "insufficient credentials",
+      "balance",
+      "credits",
+      "Access denied",
+      "Your account is in good standing.",
+    ]) {
+      expect(classifyAgentError(new Error(message))).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: true,
+      });
+    }
+    expect(classifyAgentError(Object.assign(new Error("Access denied"), { status: 429 }))).toMatchObject({
+      code: "PROVIDER_RATE_LIMITED",
+      retriable: true,
+    });
+    expect(classifyAgentError(Object.assign(
+      new Error("Your account is in good standing."),
+      { status: 429 },
+    ))).toMatchObject({
+      code: "PROVIDER_RATE_LIMITED",
+      retriable: true,
+    });
+  });
+
   it("treats a structured HTTP 402 as a terminal provider error", () => {
     expect(classifyAgentError(Object.assign(
       new Error("Payment Required"),
@@ -878,6 +949,118 @@ describe("classifyAgentError", () => {
     });
   });
 
+  // Volcengine Ark reports an overdue account as AccountOverdueError
+  // ("your account has an overdue balance"). pi-ai often drops the HTTP 403
+  // and leaves the message, a JSON body, or error.code. Backing off cannot
+  // clear the balance, so those shapes are terminal before the status table.
+  // A bare "overdue" / "account" / "forbidden" is not this failure.
+  it.each([
+    "The request failed because your account has an overdue balance.",
+    "AccountOverdueError: The request failed because your account has an overdue balance.",
+    JSON.stringify({
+      error: {
+        code: "AccountOverdueError",
+        message: "The request failed because your account has an overdue balance.",
+        type: "Forbidden",
+      },
+    }),
+  ])("treats statusless Volcengine overdue-balance text as terminal: %s", (message) => {
+    expect(classifyAgentError(message)).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+    expect(classifyAgentError(new Error(message))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+  });
+
+  it("treats a structured AccountOverdueError code as terminal billing exhaustion", () => {
+    expect(classifyAgentError(Object.assign(
+      new Error("The request failed because your account has an overdue balance."),
+      { code: "AccountOverdueError" },
+    ))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+      details: { providerCode: "AccountOverdueError" },
+    });
+    // The code alone is enough when the message text was replaced.
+    expect(classifyAgentError(Object.assign(
+      new Error("request rejected"),
+      { code: "AccountOverdueError" },
+    ))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+      details: { providerCode: "AccountOverdueError" },
+    });
+  });
+
+  it.each([429, 400])(
+    "does not retry AccountOverdueError when HTTP %s is still attached",
+    (status) => {
+      expect(classifyAgentError(Object.assign(
+        new Error("The request failed because your account has an overdue balance."),
+        { status, code: "AccountOverdueError" },
+      ))).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+        details: { providerStatus: status, providerCode: "AccountOverdueError" },
+      });
+    },
+  );
+
+  it("does not retry an overdue-balance message reported as HTTP 429", () => {
+    expect(classifyAgentError(Object.assign(
+      new Error("The request failed because your account has an overdue balance."),
+      { status: 429 },
+    ))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+      details: { providerStatus: 429 },
+    });
+  });
+
+  // Exhaustion is probed before the 403 branch, so a body that still carries
+  // 403 and the overdue wording is billing-terminal. A plain 403 is not.
+  it("classifies a 403 AccountOverdueError body as terminal billing exhaustion", () => {
+    expect(classifyAgentError(
+      "Error code: 403 - { 'error': { 'code': 'AccountOverdueError', 'message': 'The request failed because your account has an overdue balance.', 'type': 'Forbidden' } }",
+    )).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+      details: { providerStatus: 403 },
+    });
+  });
+
+  it("does not treat unrelated overdue, account, or forbidden wording as billing exhaustion", () => {
+    for (const message of [
+      "overdue library book",
+      "overdue",
+      "account",
+      "balance",
+      "credits",
+      "insufficient credentials",
+      "Forbidden",
+      "account has overdue",
+    ]) {
+      expect(classifyAgentError(message)).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: true,
+      });
+    }
+    expect(classifyAgentError("403 Forbidden")).toMatchObject({
+      code: "PROVIDER_UNAUTHORIZED",
+      retriable: false,
+    });
+    expect(classifyAgentError(Object.assign(
+      new Error("permission denied"),
+      { status: 403 },
+    ))).toMatchObject({
+      code: "PROVIDER_UNAUTHORIZED",
+      retriable: false,
+    });
+  });
+
   it.each([
     "Rate limit exceeded",
     "Too many requests",
@@ -897,7 +1080,32 @@ describe("classifyAgentError", () => {
     ).toMatchObject({
       code: "CONTEXT_COMPACTION_FAILED",
       retriable: false,
+      details: { origin: "local" },
     });
+  });
+
+  // #2879: the hard-limit guard thrown with automatic compaction disabled
+  // must not land in the retryable PROVIDER_ERROR bucket.
+  it("keeps the thrown local context hard-limit failure terminal", () => {
+    expect(classifyAgentError(new LocalContextLimitError())).toMatchObject({
+      code: "CONTEXT_TOO_LARGE",
+      retriable: false,
+      details: { origin: "local" },
+    });
+    expect(isTransientProviderRetryCode("CONTEXT_TOO_LARGE")).toBe(false);
+  });
+
+  it("never grants local origin to provider text that copies the guard wording", () => {
+    const copied = classifyAgentError(
+      "CONTEXT_TOO_LARGE: remote rejected the payload",
+    );
+    expect(copied).toMatchObject({ code: "PROVIDER_ERROR", retriable: true });
+    expect(copied.details?.origin).toBeUndefined();
+    const overflow = classifyAgentError(
+      "CONTEXT_TOO_LARGE: context exceeds the model context window while automatic compaction is disabled",
+    );
+    expect(overflow).toMatchObject({ code: "CONTEXT_TOO_LARGE", retriable: false });
+    expect(overflow.details?.origin).toBeUndefined();
   });
 
   it("classifies network failures via the cause chain", () => {
@@ -1238,6 +1446,262 @@ describe("classifyAgentError", () => {
       code: "HOST_UNAVAILABLE",
       retriable: true,
       details: { origin: "host" },
+    });
+  });
+
+  it.each([
+    "Unsupported Google thinking level mapping for google/gemini-3.1-pro-preview: xhigh -> null",
+    "Vertex AI requires a project ID. Set GOOGLE_CLOUD_PROJECT/GCLOUD_PROJECT or pass project in options.",
+    "Vertex AI requires a location. Set GOOGLE_CLOUD_LOCATION or pass location in options.",
+    "Azure OpenAI base URL is required. Set AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME, or pass azureBaseUrl, azureResourceName, or model.baseUrl.",
+    "Invalid Azure OpenAI base URL: not-a-url",
+    'Provider openai has no API implementation for "unknown"',
+    "No API provider registered for api: unknown",
+  ])("classifies deterministic adapter validation errors as non-retriable: %s", (message) => {
+    for (const input of [
+      message,
+      new Error(message),
+      { role: "assistant", stopReason: "error", errorMessage: message },
+      `502: ${message}`,
+    ]) {
+      const classified = classifyAgentError(input);
+      expect(classified).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+      });
+      expect(classified.details?.origin).toBeUndefined();
+    }
+  });
+
+  it.each([
+    "No API key for provider: google",
+    'No API key provided for provider "pi"',
+    "No credentials for provider: google",
+  ])("classifies missing local credentials as non-retriable unauthorized: %s", (message) => {
+    expect(classifyAgentError(new Error(message))).toMatchObject({
+      code: "PROVIDER_UNAUTHORIZED",
+      retriable: false,
+    });
+  });
+
+  it.each([
+    new TypeError("e.addEventListener is not a function"),
+    new TypeError("Cannot read properties of undefined (reading 'signal')"),
+    new TypeError("Cannot read properties of undefined (reading 'stream')"),
+    new TypeError("stream is not a function"),
+    new TypeError("upstream is not a function"),
+    new TypeError("Invalid URL"),
+    new TypeError("Cannot read properties of undefined", {
+      cause: Object.assign(new Error("upstream"), { status: 502 }),
+    }),
+    new RangeError("Maximum call stack size exceeded"),
+    new ReferenceError("foo is not defined"),
+    new URIError("URI malformed"),
+    new EvalError("invalid eval"),
+  ])("classifies non-network JS runtime error instances as non-retriable: %s", (error) => {
+    const classified = classifyAgentError(error);
+    expect(classified).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+    expect(classified.details?.origin).toBeUndefined();
+  });
+
+  it.each([
+    "e.addEventListener is not a function",
+    "TypeError: e.addEventListener is not a function",
+    "Connection error.: e.addEventListener is not a function",
+    "Connection error.: TypeError: e.addEventListener is not a function",
+    "Connection error.: Failed to parse URL from https://example.com",
+    "Connection error.: Invalid URL",
+    "Connection error.: TypeError: Invalid URL",
+    "Connection error.: Invalid URL (ERR_INVALID_URL)",
+    "Connection error.: foo is not defined",
+    "Connection error.: RangeError: Invalid count value",
+    "Cannot read properties of undefined (reading 'abort')",
+    "Cannot read properties of undefined (reading 'stream')",
+    "Cannot read properties of undefined (reading 'timeout')",
+    "Cannot read properties of undefined (reading 'rateLimit')",
+    "Cannot read properties of undefined (reading 'throttle')",
+    "Cannot read properties of undefined (reading 'terminated')",
+    "Cannot read properties of undefined (reading 'dns')",
+    "Cannot read properties of undefined (reading 'ssl')",
+    "Cannot read properties of undefined (reading 'handshake')",
+    "Cannot read properties of undefined (reading 'contextLength')",
+    "Cannot read properties of undefined (reading 'unauthorized')",
+    "TypeError: Cannot read properties of undefined (reading 'stream')",
+    "response.closed is not a function",
+    "stream.closed is not a function",
+    "model.unknown is not a function",
+    "stream is not a function",
+    "upstream is not a function",
+    "RangeError: Invalid count value",
+    "RangeError: Invalid status code: 500",
+    "Invalid time value",
+    "Invalid array length",
+    "Invalid string length",
+    "Invalid count value",
+    "URI malformed",
+    "ReferenceError: signal is not defined",
+    "foo is not defined",
+    "EvalError: invalid eval",
+    "Converting circular structure to JSON",
+    { role: "assistant", stopReason: "error", errorMessage: "e.addEventListener is not a function" },
+    { role: "assistant", stopReason: "error", errorMessage: "Cannot read properties of undefined (reading 'stream')" },
+    { role: "assistant", stopReason: "error", errorMessage: "upstream is not a function" },
+  ])("classifies flattened JS runtime errors as non-retriable: %j", (input) => {
+    const classified = classifyAgentError(input);
+    expect(classified).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+    });
+    expect(classified.details?.origin).toBeUndefined();
+    expect(classified.details?.providerStatus).toBeUndefined();
+  });
+
+  it("ignores loose mid-string status codes on deterministic JS runtime errors", () => {
+    for (const error of [
+      new TypeError("obj.fn(503) is not a function"),
+      new TypeError("Failed to parse URL from http://host/(502)"),
+      new RangeError("Invalid status code: 500"),
+    ]) {
+      const classified = classifyAgentError(error);
+      expect(classified).toMatchObject({
+        code: "PROVIDER_ERROR",
+        retriable: false,
+      });
+      expect(classified.details?.providerStatus).toBeUndefined();
+    }
+  });
+
+  it("falls back to assistant envelope.cause.message when errorMessage is empty or absent", () => {
+    expect(
+      classifyAgentError({
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "",
+        cause: new TypeError("some detail"),
+      }),
+    ).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: false,
+      message: "some detail",
+    });
+    expect(
+      classifyAgentError({
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "   ",
+        cause: new TypeError("terminated"),
+      }),
+    ).toMatchObject({
+      code: "STREAM_FAILED",
+      retriable: true,
+      message: "terminated",
+    });
+    expect(
+      classifyAgentError({
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: undefined,
+        cause: new TypeError("request timed out"),
+      }),
+    ).toMatchObject({
+      code: "TIMEOUT",
+      retriable: true,
+      message: "request timed out",
+    });
+  });
+
+  it("keeps transient network, stream, timeout, syntax, and 5xx errors retryable", () => {
+    for (const input of [
+      new TypeError("fetch failed"),
+      "TypeError: fetch failed",
+      new TypeError("Failed to fetch"),
+      "Failed to fetch",
+      "TypeError: Failed to fetch",
+      new TypeError("Load failed"),
+      "TypeError: Load failed",
+      new TypeError("Load failed: socket connection was closed unexpectedly"),
+      new TypeError("NetworkError when attempting to fetch resource."),
+      new TypeError("Network request failed"),
+      new TypeError("The socket connection was closed unexpectedly"),
+      new TypeError("error sending request for url (https://example.com)"),
+      new TypeError("socket unavailable"),
+      "Connection error.",
+      "Connection error.: ECONNRESET",
+      "Connection error.: fetch failed",
+      "Connection error.: TypeError: fetch failed",
+      "other side closed",
+      "connection reset by peer",
+    ]) {
+      expect(classifyAgentError(input)).toMatchObject({
+        code: "NETWORK_ERROR",
+        retriable: true,
+      });
+    }
+
+    expect(classifyAgentError(new TypeError("terminated"))).toMatchObject({
+      code: "STREAM_FAILED",
+      retriable: true,
+    });
+    expect(classifyAgentError(new TypeError("Premature close"))).toMatchObject({
+      code: "STREAM_FAILED",
+      retriable: true,
+    });
+    for (const streamFailure of [
+      new Error("stream error"),
+      "SSE stream error",
+      "upstream unavailable",
+    ]) {
+      expect(classifyAgentError(streamFailure)).toMatchObject({
+        code: "STREAM_FAILED",
+        retriable: true,
+      });
+    }
+    expect(classifyAgentError(new TypeError("request timed out"))).toMatchObject({
+      code: "TIMEOUT",
+      retriable: true,
+    });
+    expect(classifyAgentError(new SyntaxError("Unexpected end of JSON input"))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: true,
+    });
+    expect(classifyAgentError(new Error("something unexpected"))).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: true,
+    });
+    expect(classifyAgentError("The service is temporarily unavailable")).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: true,
+    });
+    expect(
+      classifyProviderError(
+        {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage: '{"error":{"message":"Account quota is not defined"}}',
+        },
+        429,
+      ),
+    ).toMatchObject({
+      code: "PROVIDER_RATE_LIMITED",
+      retriable: true,
+    });
+    expect(classifyAgentError("Tier limit is not defined; please retry later")).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: true,
+    });
+    expect(
+      classifyAgentError(Object.assign(new TypeError("upstream failed"), { status: 502 })),
+    ).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: true,
+      details: { providerStatus: 502 },
+    });
+    expect(classifyAgentError("Plugin load failed")).toMatchObject({
+      code: "PROVIDER_ERROR",
+      retriable: true,
     });
   });
 });

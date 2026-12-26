@@ -28,6 +28,7 @@ const [sessionRuntime, sessionSlice, sessionCoordination, events, sidebar, chatS
 const store = [sessionRuntime, sessionSlice, sessionCoordination, events].join("\n");
 const readingRuntime = await readStoreModule("runtime/transcript-reading-runtime.ts");
 const readingView = await read("../src/hooks/use-transcript-view.ts");
+const sessionRow = await read("../src/components/SidebarSessionRow.tsx");
 
 test("session reads use a bounded tail and load older pages on demand", () => {
   assert.match(store, /SESSION_TRANSCRIPT_PAGE_SIZE = 100/);
@@ -71,11 +72,15 @@ test("only the latest navigation may commit a loaded transcript", () => {
   const selection = sessionSlice.match(
     /selectSession: async[\s\S]*?\n    newSession: async/,
   )?.[0] ?? "";
-  assert.match(selection, /set\(\{ selectingSessionId: id, page: "chat" \}\)/);
+  assert.match(selection, /set\(\{ selectingSessionId: id, page: "chat", settingsOpen: false \}\)/);
   assert.match(selection, /navigationIntentIsCurrent\(intent\)/);
+  // The final commit carries the loaded detail window — unless a concurrent
+  // idle edit superseded the read while it was in flight, in which case the
+  // commit keeps the edit writer's cache content and cached window instead.
+  assert.match(selection, /commitSelection\(\s*committedMessages,/);
   assert.match(
     selection,
-    /commitSelection\(selectedMessages, false, historyWindow\)/,
+    /transcriptMovedWhileReading \? undefined : historyWindow/,
   );
   assert.ok(
     selection.indexOf("const detailPromise = runtime.loadSessionDetail(id)") <
@@ -105,8 +110,8 @@ test("only the latest navigation may commit a loaded transcript", () => {
 
 test("sidebar owns feedback and prefetch while store owns workspace alignment", () => {
   assert.match(sidebar, /const selectedSessionId = selectingSessionId \?\? activeSessionId/);
-  assert.match(sidebar, /onPointerEnter=\{\(\) => scheduleSessionPrefetch\(session\.id\)\}/);
-  assert.match(sidebar, /onFocus=\{\(\) => void prefetchSession\(session\.id\)/);
+  assert.match(sessionRow, /onPointerEnter=\{\(\) => actions\.current\.scheduleSessionPrefetch\(id\)\}/);
+  assert.match(sessionRow, /onFocus=\{event => \{[^}]*:focus-visible[^}]*prefetchSession\(id\)/);
   const projectSelection = sidebar.match(
     /const selectProjectSession[\s\S]*?\n  const selectTemporarySession/,
   )?.[0] ?? "";

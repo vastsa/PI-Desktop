@@ -73,7 +73,7 @@ test("a delegation card reads its outcome from the lifecycle rows", () => {
   // Delegates remain live across replies split by steering in the same runtime turn.
   assert.match(
     transcriptSource,
-    /collectDelegationStatuses\(delegationItems, \{ turnLive: isActive \|\| delegationsLive === true \}\)/,
+    /collectDelegationStatuses\(delegationItems, \{\s*turnLive: isActive \|\| delegationsLive === true,\s*liveSubagents,\s*\}\)/,
   );
   assert.match(transcriptSource, /const tools = reuseReferences\(toolsRef\.current, summary\.tools\)/);
   assert.match(transcriptSource, /delegationItems = useMemo\(\(\) => tools\.map/);
@@ -178,7 +178,7 @@ test("a Task node and detail header show the effective thinking level", () => {
   );
   assert.match(
     runtimeSource,
-    /modelId: record\.modelId,\s*\n\s*thinkingLevel: record\.thinkingLevel,/,
+    /modelId: record\.modelId,\s*thinkingLevel: record\.thinkingLevel,/,
   );
   assert.match(transcriptSource, /function delegateThinkingLevel\(message: UiMessage\)/);
   assert.match(transcriptSource, /value === "off"/);
@@ -229,7 +229,7 @@ test("the nested run is visibly one level inside the call", () => {
   assert.match(messagesCss, /\.tool-row-agent \{/);
 });
 
-test("every Task row renders as one accessible delegation topology", () => {
+test("transcript style renders Task rows as one accessible delegation topology", () => {
   // One delegation gets the same card as a fan-out: the compact row hid the
   // outcome, runtime and step count the card states outright.
   assert.match(

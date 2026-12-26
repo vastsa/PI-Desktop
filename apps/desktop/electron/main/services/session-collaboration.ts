@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ThinkingLevel } from "@pi-desktop/shared";
 import type {
   AgentStatus,
   AppSettings,
@@ -62,6 +63,18 @@ function messageKind(value: unknown): "task" | "message" {
   return value;
 }
 
+/**
+ * Delivery order for one send. `queue` is the historical behaviour: the message
+ * appends behind whatever the target already queued. `immediate` promotes it so a
+ * busy target runs it at the next turn boundary (ADR 0265). It never preempts a
+ * running turn, because steering stays restricted to a paired caller.
+ */
+function deliveryMode(value: unknown): "queue" | "immediate" {
+  if (value === undefined) return "queue";
+  if (value !== "queue" && value !== "immediate") fail("INVALID_ARGUMENT", "delivery must be queue or immediate");
+  return value;
+}
+
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return undefined;
   const value = error as { code?: string; errorCode?: string; data?: { errorCode?: string } };
@@ -113,8 +126,13 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
     return { pluginId: context.pluginId, sourceSessionId: context.sessionId, sourceTurnId: context.turnId };
   }
 
-  async function dispatch(message: SessionCollaborationMessage, signal?: AbortSignal): Promise<SessionCollaborationDelivery> {
-    const existing = dispatching.get(message.id);
+  async function dispatch(
+    message: SessionCollaborationMessage,
+    signal?: AbortSignal,
+    delivery_: "queue" | "immediate" = "queue",
+  ): Promise<SessionCollaborationDelivery> {
+    const dispatchId = message.dispatchId ?? message.id;
+    const existing = dispatching.get(dispatchId);
     if (existing) return existing;
     const operation = (async () => {
       const host = requireHost();
@@ -128,20 +146,38 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
         if (current.status !== "queued") return delivery(current);
         const bridge = deps.getBridge();
         if (!bridge || !deps.getSidecar()) fail("HOST_UNAVAILABLE", "The Agent runtime is unavailable");
-        if (bridge.queue.list(current.targetSessionId).some((entry) => entry.sessionMessageId === current.id)) {
+        if (bridge.queue.list(current.targetSessionId).some((entry) => entry.sessionMessageId === dispatchId)) {
+          await bridge.agentHost.refreshDeliveries(current.targetSessionId);
           return delivery(current);
         }
         if (!deps.isPluginLoaded(current.pluginId)) fail("ABORTED", "The sending plugin is no longer enabled");
         // beginTurn rechecks the persisted authorization ceiling at execution,
         // including when a queued turn resumes after settings have changed.
-        await bridge.agentHost.startTurn(DESKTOP_PRINCIPAL, {
+        const started = await bridge.agentHost.startTurn(DESKTOP_PRINCIPAL, {
           sessionId: current.targetSessionId,
-          input: { text: current.content, sessionMessageId: current.id },
+          input: { text: current.content, sessionMessageId: dispatchId },
           admission: "queue",
-          idempotencyKey: `session-message:${current.id}`,
-          context: { requestId: `session-message:${current.id}` },
+          idempotencyKey: `session-message:${dispatchId}`,
+          context: { requestId: `session-message:${dispatchId}` },
         });
         checkCurrent(host);
+        // A worker's report is not user input that was queued a minute ago, and a
+        // caller may ask for one specific follow-up to jump the queue the same way
+        // (`delivery: "immediate"`, ADR 0265). Either way a busy target runs it at
+        // the very next turn boundary; a turn that already started, or a queue move
+        // that lost a race, is not an error.
+        const promote = delivery_ === "immediate" || current.kind === "completion";
+        if (promote && started.turn.status === "queued") {
+          await bridge.queue.prioritize(started.turn.id).catch((error: unknown) => {
+            if (errorCode(error) !== "CONFLICT") {
+              deps.log("Session completion delivery could not be prioritized", {
+                messageId: current.id,
+                turnId: started.turn.id,
+                error: String(error),
+              });
+            }
+          });
+        }
         const accepted = (await host.call<{ message: SessionCollaborationMessage }>(
           "session.collaboration.message", { messageId: current.id },
         )).message;
@@ -151,12 +187,12 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
       } catch (error) {
         // A full callback inbox is deferred until a later queue/turn change.
         // It must not turn a successfully completed original task into failure.
-        if (deps.getHost() === host && !(message.kind === "completion" && errorCode(error) === "AGENT_BUSY")) {
+        if (deps.getHost() === host && !(message.kind === "completion" && ["AGENT_BUSY", "CONFLICT"].includes(errorCode(error) ?? ""))) {
           // The host persists free text, so the code is embedded to keep the
           // stored failure machine-readable and bounded.
           const persisted = `${errorCode(error) ?? "FAILED"}: ${errorMessage(error)}`;
           await host.call("session.collaboration.fail", {
-            messageId: message.id,
+            messageId: dispatchId, sessionId: message.targetSessionId,
             error: persisted.slice(0, 2000),
           }).catch((persistenceError: unknown) => deps.log("Session delivery failure could not be saved", {
             messageId: message.id, error: String(persistenceError),
@@ -165,9 +201,9 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
         throw error;
       }
     })();
-    dispatching.set(message.id, operation);
+    dispatching.set(dispatchId, operation);
     try { return await operation; }
-    finally { if (dispatching.get(message.id) === operation) dispatching.delete(message.id); }
+    finally { if (dispatching.get(dispatchId) === operation) dispatching.delete(dispatchId); }
   }
 
   async function cancel(host: Host, args: Record<string, unknown>) {
@@ -177,7 +213,7 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
     checkCurrent(host);
     const bridge = deps.getBridge();
     if (bridge) {
-      for (const messageId of result.messageIds) await bridge.queue.cancelSessionMessage(result.sessionId, messageId);
+      if (result.messageIds.length) await bridge.agentHost.refreshDeliveries(result.sessionId);
       for (const turnId of result.runningTurnIds) {
         // The exact turn guard prevents a late cancellation from stopping a
         // newer task in this reusable session.
@@ -275,7 +311,13 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
           const content = text(data, spawn ? "task" : "content");
           const notify = data.notifyOnCompletion;
           if (notify !== undefined && typeof notify !== "boolean") fail("INVALID_ARGUMENT", "notifyOnCompletion must be a boolean");
+          // Delivery order belongs to the follow-up a caller sends; a spawn's first
+          // task always takes the normal queue.
+          if (spawn && data.delivery !== undefined) fail("INVALID_ARGUMENT", "delivery is only valid for send");
+          if (!spawn && data.thinkingLevel !== undefined) fail("INVALID_ARGUMENT", "thinkingLevel is only valid for spawn");
+          const deliveryHint = spawn ? "queue" : deliveryMode(data.delivery);
           let model: { providerId: string; modelId: string } | null = null;
+          let requestedThinkingLevel: ThinkingLevel | undefined;
           if (spawn) {
             const [listed, settings] = await Promise.all([
               host.call<{ providers: Parameters<typeof listReadyPluginModels>[0] }>("providers.list", { includeDisabled: false }),
@@ -300,18 +342,34 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
             if (requested && !chosen.availableForSubagents && !chosen.isDefault) {
               fail("PERMISSION_DENIED", `Model "${requested}" is not enabled for AI delegation. Turn on "Available for AI delegation" for it in model settings, or omit modelKey to inherit.`);
             }
+            if (data.thinkingLevel !== undefined) {
+              if (typeof data.thinkingLevel !== "string" || !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(data.thinkingLevel)) {
+                fail("INVALID_ARGUMENT", "thinkingLevel must be a canonical thinking level");
+              }
+              if (data.thinkingLevel !== "off" && !chosen.thinkingLevels.includes(data.thinkingLevel as ThinkingLevel)) {
+                fail("UNSUPPORTED_THINKING_LEVEL", `Model "${chosen.key}" does not support thinking level "${data.thinkingLevel}"`);
+              }
+              requestedThinkingLevel = data.thinkingLevel as ThinkingLevel;
+            }
             model = parsePluginModelKey(chosen.key);
           }
           checkCurrent(host, input.signal);
           sender(input);
-          const response = await host.call<{ message: SessionCollaborationMessage }>(`session.collaboration.${spawn ? "spawn" : "send"}`, {
+          const response = await host.call<{
+            message: SessionCollaborationMessage;
+            modelKey?: string;
+            thinkingLevel?: SessionCollaborationDelivery["thinkingLevel"];
+          }>(`session.collaboration.${spawn ? "spawn" : "send"}`, {
             ...source, content,
             idempotencyKey: text(data, "idempotencyKey", false) ?? randomUUID(),
             ...(typeof notify === "boolean" ? { notifyOnCompletion: notify } : {}),
-            ...(spawn ? { ...model, title: text(data, "title", false) }
+            ...(spawn ? { ...model, title: text(data, "title", false), ...(requestedThinkingLevel ? { thinkingLevel: requestedThinkingLevel } : {}) }
               : { sessionId: text(data, "sessionId"), kind: messageKind(data.kind) }),
           });
-          return dispatch(response.message, input.signal);
+          const delivered = await dispatch(response.message, input.signal, deliveryHint);
+          return spawn
+            ? { ...delivered, ...(response.modelKey ? { modelKey: response.modelKey } : {}), ...(response.thinkingLevel ? { thinkingLevel: response.thinkingLevel } : {}) }
+            : delivered;
         }
         default: fail("NOT_FOUND", "Unknown session collaboration operation");
       }

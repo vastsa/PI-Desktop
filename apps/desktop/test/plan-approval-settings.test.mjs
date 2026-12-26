@@ -30,7 +30,7 @@ const [approvalBar, approvalPreferences, apiSource, storeSource, settingsPage, s
   ]);
 const interactionSource = readStoreModuleSync("slices/interaction-slice.ts");
 
-test("plan approval exposes only the artifact and remembers the selected mode", () => {
+test("plan approval exposes only the artifact and follows the session permission", () => {
   assert.match(approvalBar, /proposal\.title/);
   assert.match(
     approvalBar,
@@ -39,10 +39,8 @@ test("plan approval exposes only the artifact and remembers the selected mode", 
   assert.match(approvalBar, /openWorkPanelTabForSession/);
   assert.match(approvalBar, /const isPending = proposal\.status === "pending"/);
   assert.match(approvalBar, /PLAN_APPROVAL_DEFAULT_MODE/);
-  assert.match(approvalBar, /readPlanApprovalMode\(\)/);
-  assert.match(approvalBar, /rememberPlanApprovalMode\(selectedMode\)/);
-  assert.match(approvalPreferences, /PLAN_APPROVAL_MODE_STORAGE_KEY/);
-  assert.match(approvalPreferences, /store\.setItem\(PLAN_APPROVAL_MODE_STORAGE_KEY, mode\)/);
+  assert.match(approvalBar, /readPlanApprovalMode\(permissionMode, defaultPermissionMode\)/);
+  assert.doesNotMatch(approvalPreferences, /localStorage|rememberPlanApprovalMode/);
   assert.match(approvalPreferences, /PLAN_APPROVAL_FALLBACK_MODE/);
   assert.doesNotMatch(approvalBar, /proposal\.question|proposal\.expiresAt|autoWarning|expiresAt|statusText/);
   assert.doesNotMatch(approvalBar, /planApprovalPermissionMode|feedback|changes_requested/);
@@ -58,7 +56,7 @@ test("plan approval exposes only the artifact and remembers the selected mode", 
 });
 
 test("approval card omits validity details while the pending gate stays actionable", () => {
-  assert.doesNotMatch(approvalBar, /PLAN_APPROVAL_RECONCILE_RETRY_MS|window\.setTimeout|restorePendingPlan/);
+  assert.doesNotMatch(approvalBar, /PLAN_APPROVAL_RECONCILE_RETRY_MS|window\.setTimeout/);
   assert.doesNotMatch(approvalBar, /plan-approval-question|plan-approval-expiry|plan-approval-status|plan-approval-warning/);
   assert.match(approvalBar, /className="plan-approval-title"/);
   assert.match(approvalBar, /className="plan-approval-artifact"/);
@@ -103,7 +101,7 @@ test("terminal execution snapshots are represented and do not gate a later promp
   assert.match(planStateSource, /status === "expired"/);
   assert.match(planStateSource, /return "interrupted"/);
   assert.match(composerSource, /const runActive = isRunning \|\| executionActive/);
-  assert.match(composerSource, /const sendBlocked = approvalPending \|\| pasting/);
+  assert.match(composerSource, /const sendBlocked = inputBlocked/);
   assert.match(composerSource, /planCheckpoint\?\.status === "pending"[\s\S]*<PlanApprovalBar/);
   assert.doesNotMatch(approvalBar, /request_changes|requestChanges/);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
+import { fontFamilyPatch } from "../src/lib/fonts.ts";
 
 const rowSource = await readFile(
   new URL("../src/components/settings/FontFamilyRow.tsx", import.meta.url),
@@ -9,9 +10,9 @@ const rowSource = await readFile(
 );
 const styles = await loadStyles();
 
-test("font picker menu portals to the body so the settings card cannot clip it", () => {
-  assert.match(rowSource, /createPortal\(/);
-  assert.match(rowSource, /document\.body/);
+test("font picker menu portals out of the settings card so it cannot be clipped", () => {
+  // Body level, or the enclosing modal's layer host (portalToBody).
+  assert.match(rowSource, /portalToBody\(/);
   assert.match(styles, /\.settings-font-menu\s*\{[^}]*position:\s*fixed;/s);
   assert.match(styles, /\.settings-font-menu\.is-open\s*\{/);
   assert.doesNotMatch(
@@ -21,8 +22,12 @@ test("font picker menu portals to the body so the settings card cannot clip it",
 });
 
 test("selecting System default persists an empty stack so the override clears", () => {
-  assert.match(rowSource, /saveSettings\(value \? \{ fontFamily: value \} : \{ fontFamily: "" \}\)/);
+  // One row component serves both font settings, so it writes the field it was
+  // given; an empty pick stays an explicit "" instead of a removed key.
+  assert.match(rowSource, /saveSettings\(fontFamilyPatch\(field, value\)\)/);
   assert.doesNotMatch(rowSource, /fontFamily: undefined/);
+  assert.deepEqual(fontFamilyPatch("fontFamily", ""), { fontFamily: "" });
+  assert.deepEqual(fontFamilyPatch("codeFontFamily", ""), { codeFontFamily: "" });
 });
 
 test("the closed trigger and search use the localized system-default label", () => {

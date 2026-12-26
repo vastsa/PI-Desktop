@@ -40,13 +40,12 @@ test("every launch resolves the subagent catalog and its pinned models", () => {
     sessionLaunchSource,
     /const localInstructionRoot = remoteWorkspace \? undefined : projectPath/,
   );
-  assert.match(sessionLaunchSource, /await loadSubagentDefinitions\(localInstructionRoot, \{/);
-  assert.match(
-    sessionLaunchSource,
-    /userDocuments: await activeUserSubagentDocuments\(projectPath\),/,
-  );
+  assert.match(sessionLaunchSource, /sessionSubagents\(policy, async \(\) => loadSubagentDefinitions\(root,/);
+  assert.match(sessionLaunchSource, /userDocuments: await activeUserSubagentDocuments\(root\)/);
+  assert.match(sessionLaunchSource, /await catalogFor\(bundle, projectPath, mode\)/);
   assert.match(sessionLaunchSource, /await resolveSubagentProviders\(\{/);
-  assert.match(sessionLaunchSource, /subagents: subagentCatalog\.definitions,/);
+  assert.match(sessionLaunchSource, /const subagents =[\s\S]*?subagentCatalog\.definitions/);
+  assert.match(sessionLaunchSource, /\n\s+subagents,\n/);
   assert.match(sessionLaunchSource, /subagentProviders: subagentBindings\.providers,/);
   // Discovery problems must not fail the turn, only be reported.
   assert.match(sessionLaunchSource, /"subagent definitions have problems"/);
@@ -58,10 +57,9 @@ test("subagent models use the exact stored binding for thinking capability", () 
     providerCatalogSource,
     /const effectiveSubagentModelConfig = \([\s\S]*?modelsDevCatalog\.configureAccount\(provider\)[\s\S]*?modelsDevCatalog\.modelConfigFor\(/,
   );
-  // The helper is used for definition pins, the pre-resolved delegation
-  // catalog, and the on-demand Task.model path.
-  const modelSource = [providerCatalogSource, sessionLaunchSource, desktopSidecarSource].join("\n");
-  assert.equal(modelSource.match(/effectiveSubagentModelConfig\(/g)?.length, 3);
+  assert.match(desktopSidecarSource, /effectiveSubagentModelConfig\(/);
+  assert.match(sessionLaunchSource, /effectiveSubagentModelConfig\(row, pinnedModelId, vendor\.modelConfig\)/);
+  assert.match(sessionLaunchSource, /effectiveSubagentModelConfig\(row, binding\.id, catalogModelConfig\)/);
   assert.match(
     sessionLaunchSource,
     /const configuredProvider = providers\.providers\.find\([\s\S]*?effectiveSubagentModelConfig\(/,
@@ -118,7 +116,7 @@ test("a dead host transport degrades quietly instead of warning", () => {
   // genuinely cannot be read.
   for (const fn of [
     "refreshUserMcp",
-    "activeUserSkills",
+    // User skills have behavioral transport coverage in remote-workspace-skills.test.mjs.
     "activeUserSubagentDocuments",
     "disabledBuiltinSubagents",
   ]) {

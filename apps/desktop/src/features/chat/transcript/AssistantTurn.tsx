@@ -2,34 +2,21 @@ import {
   memo,
   useMemo,
   useRef,
+  useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type {
-  AgentActivity,
-  ContextCompactionMark,
-} from "@pi-desktop/shared";
-import { formatCompactTokenCount } from "@pi-desktop/shared";
+import type { AgentActivity } from "@pi-desktop/shared";
+import { compactionMarksEqual } from "../../../lib/transcript-compaction";
+import { CompactionRow } from "./CompactionRow";
 import {
-  reuseReadonlyMap,
   type AssistantTurnEntry,
   type TranscriptEntry,
 } from "../../../lib/assistant-turns";
-import {
-  collectDelegationStatuses,
-  collectDelegationTimings,
-} from "../../../lib/subagent-topology";
-import {
-  segmentTurnProcess,
-  type TurnProcessRunSegment,
-} from "../../../lib/turn-process";
 import { sessionAllows } from "../../../lib/remote-session-safety";
-import { resolveShowThinking } from "../../../lib/thinking-visibility";
-import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mode";
-import { reviewChangeFromMessage } from "../../../lib/workspace-review";
-import { cachedVisibleProcessSteps } from "../../../lib/transcript-activity-summary";
-import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
+import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useExpertsStore } from "../../experts/experts-store";
 import { IconBranch, IconReview } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -37,11 +24,8 @@ import {
   MessageMeta,
   MessageTimestamp,
 } from "./shared";
-import { activityItemsEqual } from "./ActivityGroup";
-import { GeneratedImages } from "./GeneratedImages";
+import { activityItemsEqual, RunActivityIndicator } from "./ActivityGroup";
 import { MessageRow } from "./MessageRow";
-import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
-import { ToolRow } from "./ToolRow";
 import { assistantTurnMenuItems } from "./menu-items";
 import {
   useChatTextActions,
@@ -49,15 +33,16 @@ import {
 } from "./TranscriptMenu";
 import {
   getAssistantTurnSummary,
+  getRequestSummary,
   getAssistantTurnContent,
   reuseReferences,
 } from "../../../lib/transcript-summary";
-import { AssistantTurnParts } from "./AssistantTurnParts";
-import { TurnProcess } from "./TurnProcess";
+import { AssistantTurnBody } from "./AssistantTurnBody";
 import { ActionSlotSide } from "./ActionBarSlots";
 import { EntryExtraStack } from "./EntryExtraStack";
 import { TurnChangesCard } from "./TurnChangesCard";
 import { slotMessage } from "../../../plugins/renderer-slots/slot-message";
+import { ResendConfirmDialog } from "./ResendConfirmDialog";
 
 type AssistantTurnProps = {
   entry: AssistantTurnEntry;
@@ -65,6 +50,15 @@ type AssistantTurnProps = {
   delegationsLive?: boolean;
   runtimeActivity?: AgentActivity;
 };
+
+function modelMessagesEqual(
+  previous: AssistantTurnEntry["modelMessages"],
+  next: AssistantTurnEntry["modelMessages"],
+): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || previous.length !== next.length) return false;
+  return previous.every((message, index) => message === next[index]);
+}
 
 function assistantTurnPropsEqual(
   previous: AssistantTurnProps,
@@ -74,8 +68,12 @@ function assistantTurnPropsEqual(
   if (previous.entry === next.entry) return true;
   if (
     previous.entry.id !== next.entry.id ||
+    previous.entry.continues !== next.entry.continues ||
+    previous.entry.earlierSegments !== next.entry.earlierSegments ||
+    previous.entry.reports !== next.entry.reports ||
     previous.entry.anchorId !== next.entry.anchorId ||
-    previous.entry.parts.length !== next.entry.parts.length
+    previous.entry.parts.length !== next.entry.parts.length ||
+    !modelMessagesEqual(previous.entry.modelMessages, next.entry.modelMessages)
   ) {
     return false;
   }
@@ -98,20 +96,6 @@ function assistantTurnPropsEqual(
     }
     return false;
   });
-}
-
-export function compactionMarksEqual(
-  previous: ContextCompactionMark,
-  next: ContextCompactionMark,
-): boolean {
-  return (
-    previous.id === next.id &&
-    previous.throughMessageId === next.throughMessageId &&
-    previous.generation === next.generation &&
-    previous.summaryTokens === next.summaryTokens &&
-    previous.summarized === next.summarized &&
-    previous.fallback === next.fallback
-  );
 }
 
 /** Compare the data that can change a transcript row's rendered output. */
@@ -162,7 +146,12 @@ export function TranscriptEntryView({
   if (entry.kind === "compaction") {
     return <CompactionRow mark={entry.mark} />;
   }
-  return <MessageRow message={entry.message} isRunning={isRunning} />;
+  return (
+    <>
+      <MessageRow message={entry.message} isRunning={isRunning} />
+      {runtimeActivity?.phase === "steering-pending" && <RunActivityIndicator activity={runtimeActivity} />}
+    </>
+  );
 }
 
 function transcriptEntryKey(entry: TranscriptEntry): string {
@@ -177,6 +166,8 @@ type TranscriptHistoryProps = {
   liveDelegations?: ReadonlyMap<string, true>;
   /** The running session's live turn, when it renders inside the history list (#1949). */
   liveTurnId?: string;
+  activeEntries?: ReadonlySet<string>;
+  pendingSteering?: Extract<AgentActivity, { phase: "steering-pending" }>;
 };
 
 /**
@@ -192,6 +183,8 @@ export const TranscriptHistory = memo(function TranscriptHistory({
   isRunning,
   liveDelegations,
   liveTurnId,
+  activeEntries,
+  pendingSteering,
 }: TranscriptHistoryProps) {
   return (
     <>
@@ -200,8 +193,9 @@ export const TranscriptHistory = memo(function TranscriptHistory({
           key={transcriptEntryKey(entry)}
           entry={entry}
           isRunning={isRunning}
-          isActive={entry.kind === "assistant-turn" && entry.id === liveTurnId}
+          isActive={entry.kind === "assistant-turn" && (activeEntries?.has(entry.id) ?? entry.id === liveTurnId)}
           delegationsLive={entry.kind === "assistant-turn" && liveDelegations?.has(entry.id)}
+          runtimeActivity={entry.kind === "message" && entry.message.id === pendingSteering?.messageId ? pendingSteering : undefined}
         />
       ))}
     </>
@@ -209,8 +203,10 @@ export const TranscriptHistory = memo(function TranscriptHistory({
 }, (previous, next) => {
   if (
     previous.isRunning !== next.isRunning ||
+    previous.pendingSteering !== next.pendingSteering ||
     previous.liveDelegations !== next.liveDelegations ||
     previous.liveTurnId !== next.liveTurnId ||
+    previous.activeEntries !== next.activeEntries ||
     previous.entries.length !== next.entries.length
   ) {
     return false;
@@ -247,31 +243,6 @@ export const TranscriptTail = memo(function TranscriptTail({
   transcriptEntryEqual(previous.entry, next.entry)
 );
 
-/**
- * A `Bash`/run call rendered on its own, outside every process and activity
- * disclosure. It stays visible with all disclosures collapsed, and its own
- * detail stays closed until the user opens it.
- */
-const StandaloneRunRow = memo(function StandaloneRunRow({
-  segment,
-}: {
-  segment: TurnProcessRunSegment;
-}) {
-  // A review-backed edit is one tool-level row. It cannot become a run row
-  // today, but keeping the branch here prevents a future alias from rendering
-  // both the file header and the generic tool header.
-  const reviewed = reviewChangeFromMessage(segment.item.message) !== null;
-  return (
-    <div className="turn-run-row" data-run-row="true">
-      {reviewed ? (
-        <ReviewChangeCard message={segment.item.message} asToolRow />
-      ) : (
-        <ToolRow imagesInTurn message={segment.item.message} />
-      )}
-    </div>
-  );
-});
-
 export const AssistantTurn = memo(function AssistantTurn({
   entry,
   isActive,
@@ -283,29 +254,32 @@ export const AssistantTurn = memo(function AssistantTurn({
   const { copyText, selectText } = useChatTextActions();
   const retryAssistantMessage = useAppStore((s) => s.retryAssistantMessage);
   const forkAssistantMessage = useAppStore((s) => s.forkAssistantMessage);
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
   const paneSessionId = useSlotSessionId();
+  const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const summary = getAssistantTurnSummary(entry);
-  const { actionMessage, metaMessage, latestUsageMessage, usage, responseDurationMs, responseOutputTokens } = summary;
+  const { actionMessage } = summary;
+  const request = getRequestSummary(entry);
+  const { metaMessage, latestUsageMessage, usage, responseDurationMs, responseOutputTokens } = request;
   const modelSource = metaMessage?.modelId ? metaMessage : latestUsageMessage;
   const modelId = modelSource?.modelId;
   const responseModelId = modelSource?.responseModelId;
-  const complete = !isActive && !summary.hasError && summary.hasContent && Boolean(actionMessage);
+  const complete = !entry.continues && !isActive && !summary.hasError && summary.hasContent && Boolean(actionMessage);
   // A live reply is joined only on menu/copy demand. Finished reply plugins
   // still receive exactly the text that the completed turn's Copy action uses.
   const content = useMemo(
     () => complete ? getAssistantTurnContent(entry) : "",
     [complete, entry],
   );
-  const slotReply = useMemo(() => complete && actionMessage
+  const hasActions = useHasMessageEntries("assistantAction");
+  const hasExtras = useHasMessageEntries("entryExtra");
+  const hasAttachments = Boolean(actionMessage?.attachments?.length);
+  const slotReply = useMemo(() => complete && actionMessage && (hasActions || hasExtras)
     ? slotMessage("assistant", { ...actionMessage, content }) : undefined,
-  [complete, actionMessage, content]);
+  [complete, actionMessage, content, hasActions, hasExtras]);
   const streaming = isActive && summary.streaming;
-  // The same preference the nested levels read: hidden reasoning is not a
-  // visible step of the turn's process.
-  const showThinking = useAppStore((state) => resolveShowThinking(state.settings));
-  const hideThinking = !showThinking;
   /*
     The turn owns the menu for its whole subtree, the answer rows it renders
     included: Regenerate and Branch act on the turn's answer message, so a menu
@@ -325,8 +299,8 @@ export const AssistantTurn = memo(function AssistantTurn({
           ].at(-1) ?? null,
         complete: complete && Boolean(actionMessage) && canEditMessages,
         actions: { copyText, selectText },
-        onRegenerate: () => {
-          if (actionMessage) void retryAssistantMessage(actionMessage.id);
+        onRegenerate: unavailable ? undefined : () => {
+          if (actionMessage) setConfirmingRegenerate(true);
         },
         onBranch: () => {
           if (actionMessage) void forkAssistantMessage(actionMessage.id);
@@ -335,66 +309,16 @@ export const AssistantTurn = memo(function AssistantTurn({
     });
   };
 
-  // Collect delegation statuses across ALL activity parts of this turn so that
-  // a TaskWait in one part can inform the Task cards in a different part.
-  const toolsRef = useRef(summary.tools);
-  const tools = reuseReferences(toolsRef.current, summary.tools);
+  const toolsRef = useRef(request.tools);
+  const tools = reuseReferences(toolsRef.current, request.tools);
   toolsRef.current = tools;
-  const generatedImages = useMemo(() => tools
-    .filter((message) => message.toolName === "GenerateImages")
-    .map((message) => <GeneratedImages key={message.id} message={message} />), [tools]);
-  // Delegation status/timing depends on actual tool messages, never on thinking
-  // or text and never on a Task's attached child transcript identity.
-  const delegationItems = useMemo(() => tools.map((message) => ({ kind: "tool" as const, message })), [tools]);
-  const rawDelegationStatuses = useMemo(
-    () => collectDelegationStatuses(delegationItems, { turnLive: isActive || delegationsLive === true }),
-    [delegationItems, isActive, delegationsLive],
-  );
-  const rawDelegationTimings = useMemo(
-    () => collectDelegationTimings(delegationItems),
-    [delegationItems],
-  );
-  const statusesRef = useRef(rawDelegationStatuses);
-  const timingsRef = useRef(rawDelegationTimings);
-  const turnDelegationStatuses = reuseReadonlyMap(
-    statusesRef.current,
-    rawDelegationStatuses,
-  );
-  const turnDelegationTimings = reuseReadonlyMap(
-    timingsRef.current,
-    rawDelegationTimings,
-    (left, right) =>
-      left.startedAt === right.startedAt && left.completedAt === right.completedAt,
-  );
-  statusesRef.current = turnDelegationStatuses;
-  timingsRef.current = turnDelegationTimings;
-  const { process, responses } = summary;
-  // Read at render time, never at entry-build time: the projection cache is keyed
-  // by messages and compactions only, so a grouping decision made there would
-  // stay stale until new messages arrived. Segmenting here makes the preference
-  // apply on the next paint.
-  const displayMode = useAppStore((state) => resolveTranscriptDisplayMode(state.settings));
-  const segments = useMemo(
-    () => segmentTurnProcess(process, displayMode),
-    [process, displayMode],
-  );
-  // The one disclosure exists if it reveals anything at all. This uses the same
-  // helper the activity rows use: progress text counts, completed thinking is
-  // hidden under the preference, and a live reasoning indicator still counts.
-  // Content facts come from the per-message cache, so a streaming delta reads
-  // only its own message body rather than every earlier one.
-  const visibleSteps = useMemo(
-    () => cachedVisibleProcessSteps(process, hideThinking, isActive),
-    [process, hideThinking, isActive],
-  );
-  // The live tail is the turn's actual last part. A process chunk opens and
-  // reports live state only while it owns that part, so a superseded thinking
-  // chunk cannot keep a false "Thinking" header once a Bash call or a separate
-  // streamed answer takes over the turn.
-  const activePart = isActive ? entry.parts.at(-1) : undefined;
-  const partContext = { isActive, activePart, runtimeActivity, turnDelegationStatuses, turnDelegationTimings };
-
+  const confirmRegenerate = () => {
+    setConfirmingRegenerate(false);
+    if (actionMessage) void retryAssistantMessage(actionMessage.id);
+  };
+  if (entry.parts.length === 0 && (entry.continues || isActive || !metaMessage)) return null;
   return (
+    <>
     <div
       className={`message-row assistant assistant-turn${streaming ? " streaming" : ""}`}
       data-minimap-id={entry.anchorId}
@@ -404,47 +328,30 @@ export const AssistantTurn = memo(function AssistantTurn({
       aria-label={t("chat.assistantMessage")}
     >
       <div className="message-col">
-        {process.length > 0 ? (
-          <TurnProcess
-            turnId={entry.id}
-            processParts={process}
-            turnParts={entry.parts}
-            visibleSteps={visibleSteps}
-            isActive={isActive}
-            failed={summary.hasError}
-            activity={runtimeActivity}
-          >
-            {segments.map((segment) => {
-              if (segment.kind === "run") {
-                return <StandaloneRunRow key={`run-${segment.key}`} segment={segment} />;
-              }
-              return (
-                <AssistantTurnParts key={`process-${segment.key}`} parts={segment.parts} {...partContext} />
-              );
-            })}
-          </TurnProcess>
-        ) : null}
-        {/* The answer stays outside the process disclosure: it is what the turn
-            produced, not part of what it did. */}
-        <AssistantTurnParts parts={responses} {...partContext} />
-        {generatedImages}
+        <AssistantTurnBody
+          entry={entry}
+          isActive={isActive}
+          delegationsLive={delegationsLive}
+          runtimeActivity={runtimeActivity}
+        />
         {/* Mounted with the reply slots, so a streaming turn never grows it;
             plugin entry extras stay beneath it. */}
-        {slotReply ? <TurnChangesCard tools={tools} /> : null}
-        {!isActive && metaMessage ? (
+        {complete && actionMessage ? <TurnChangesCard tools={tools} /> : null}
+        {!entry.continues && !isActive && metaMessage ? (
           <MessageMeta
             modelId={modelId}
             responseModelId={responseModelId}
             usage={usage}
+            legacyUsage={request.legacyUsage}
             responseDurationMs={responseDurationMs}
             responseOutputTokens={responseOutputTokens}
-            responseOutputEstimated={summary.responseOutputEstimated}
+            responseOutputEstimated={request.responseOutputEstimated}
           />
         ) : null}
         {complete && actionMessage ? (
           <div className="message-actions">
             <MessageTimestamp createdAt={actionMessage.createdAt} />
-            <ActionSlotSide slot="assistantAction" side="left" message={slotReply} />
+            {hasActions && <ActionSlotSide slot="assistantAction" side="left" message={slotReply} hasAttachments={hasAttachments} />}
             <CopyButton text={content} label={t("chat.copy")} />
             {canEditMessages ? <TooltipButton
               className="copy-btn icon"
@@ -454,44 +361,25 @@ export const AssistantTurn = memo(function AssistantTurn({
             >
               <IconBranch size={13} />
             </TooltipButton> : null}
-            {canEditMessages ? <TooltipButton
+            {canEditMessages && !unavailable ? <TooltipButton
               className="copy-btn icon"
               tooltip={t("chat.retry")}
               ariaLabel={t("chat.retry")}
-              onClick={() => void retryAssistantMessage(actionMessage.id)}
+              onClick={() => setConfirmingRegenerate(true)}
             >
               <IconReview size={13} />
             </TooltipButton> : null}
-            <ActionSlotSide slot="assistantAction" side="right" message={slotReply} />
+            {hasActions && <ActionSlotSide slot="assistantAction" side="right" message={slotReply} hasAttachments={hasAttachments} />}
           </div>
         ) : null}
-        {slotReply ? <EntryExtraStack message={slotReply} /> : null}
+        {hasExtras && slotReply ? <EntryExtraStack message={slotReply} hasAttachments={hasAttachments} /> : null}
       </div>
     </div>
+    <ResendConfirmDialog
+      open={confirmingRegenerate}
+      onConfirm={confirmRegenerate}
+      onCancel={() => setConfirmingRegenerate(false)}
+    />
+    </>
   );
 }, assistantTurnPropsEqual);
-
-/**
- * The transcript trace of one compaction, matching Codex's `ContextCompaction`
- * turn item: a divider that says the earlier turns above it are now a summary.
- * It carries no actions — nothing about a persisted checkpoint is undoable.
- */
-export function CompactionRow({ mark }: { mark: ContextCompactionMark & { summary?: string } }) {
-  const { t } = useTranslation();
-  return (
-    <div className="transcript-compaction-row" role="separator">
-      <span className="transcript-compaction-label">
-        {t("chat.compactionRow", { times: mark.generation })}
-      </span>
-      <span className="transcript-compaction-detail" title={mark.summarized && !mark.fallback && mark.summary?.trim() ? mark.summary : undefined}>
-        {mark.fallback
-          ? t("chat.compactionRowSummaryFailed")
-          : mark.summarized
-            ? t("chat.compactionRowSummary", {
-                tokens: formatCompactTokenCount(mark.summaryTokens),
-              })
-            : t("chat.compactionRowNoSummary")}
-      </span>
-    </div>
-  );
-}

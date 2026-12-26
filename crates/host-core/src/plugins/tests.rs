@@ -14,7 +14,7 @@ fn lock_market_env() -> std::sync::MutexGuard<'static, ()> {
     MARKET_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn with_local_market<T>(f: impl FnOnce() -> T) -> T {
+pub(super) fn with_local_market<T>(f: impl FnOnce() -> T) -> T {
     let _guard = lock_market_env();
     // Force offline/local fallback path for deterministic unit tests.
     // Safety: test-only process env mutation.
@@ -1185,6 +1185,50 @@ fn view_contributions_require_permission_and_an_existing_entry() {
 }
 
 #[test]
+fn view_contributions_validate_placement_and_scope() {
+    let dir = tempdir().unwrap();
+    let write_view = |name: &str, extra: Value| {
+        let root = dir.path().join(name);
+        let mut view = json!({ "id": "a", "title": "A", "entry": "views/a.html" });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": [view] }), json!(["ui.view"])),
+            &[("views/a.html", "<html></html>")],
+        );
+        root
+    };
+
+    let sidebar = write_view("sidebar", json!({ "placement": "sidebar" }));
+    assert!(PluginManager::read_manifest(&sidebar).is_ok());
+    for scope in ["global", "project", "session"] {
+        let root = write_view(
+            &format!("scope-{scope}"),
+            json!({ "placement": "sidebar", "scope": scope }),
+        );
+        assert!(PluginManager::read_manifest(&root).is_ok());
+    }
+
+    let bad_placement = write_view("bad-placement", json!({ "placement": "composer" }));
+    assert!(read_manifest_err(&bad_placement).contains("placement must be"));
+    let bad_scope = write_view("bad-scope", json!({ "scope": "window" }));
+    assert!(read_manifest_err(&bad_scope).contains("scope must be global, project or session"));
+    let sidebar_selection = write_view(
+        "sidebar-selection",
+        json!({ "placement": "sidebar", "acceptsTranscriptSelection": true }),
+    );
+    assert!(read_manifest_err(&sidebar_selection)
+        .contains("cannot accept transcript selection in the sidebar"));
+    let docked_selection = write_view(
+        "docked-selection",
+        json!({ "placement": "workPanel", "acceptsTranscriptSelection": true }),
+    );
+    assert!(PluginManager::read_manifest(&docked_selection).is_ok());
+}
+
+#[test]
 fn bundled_plugins_refresh_from_disk_but_keep_user_state() {
     let ship = tempdir().unwrap();
     let plugin_manifest = |version: &str| {
@@ -2230,6 +2274,25 @@ fn launcher_trigger_entries_are_capped_and_must_be_an_array() {
 }
 
 #[test]
+fn collaboration_sidebar_is_a_data_free_opt_in() {
+    let dir = tempdir().unwrap();
+    for value in [
+        json!(true),
+        json!(false),
+        Value::Null,
+        json!({"renderer": "custom"}),
+    ] {
+        let valid = value == json!(true);
+        write_plugin(
+            dir.path(),
+            capability_manifest(json!({"sessionCollaborationSidebar": value}), json!([])),
+            &[],
+        );
+        assert_eq!(PluginManager::read_manifest(dir.path()).is_ok(), valid);
+    }
+}
+
+#[test]
 fn composer_transforms_require_permission_and_localized_titles() {
     let dir = tempdir().unwrap();
     let transform = json!({
@@ -2272,6 +2335,41 @@ fn composer_transforms_require_permission_and_localized_titles() {
         &[],
     );
     assert!(read_manifest_err(&malformed).contains("has an invalid title"));
+}
+
+#[test]
+fn model_context_contribution_requires_true_and_permission() {
+    let dir = tempdir().unwrap();
+    let valid = dir.path().join("valid");
+    write_plugin(
+        &valid,
+        capability_manifest(
+            json!({ "modelContext": true }),
+            json!(["agent.modelContext"]),
+        ),
+        &[],
+    );
+    assert!(PluginManager::read_manifest(&valid).is_ok());
+
+    let denied = dir.path().join("denied");
+    write_plugin(
+        &denied,
+        capability_manifest(json!({ "modelContext": true }), json!(["session.observe"])),
+        &[],
+    );
+    assert!(read_manifest_err(&denied)
+        .contains("model context require the agent.modelContext permission"));
+
+    let invalid = dir.path().join("invalid");
+    write_plugin(
+        &invalid,
+        capability_manifest(
+            json!({ "modelContext": false }),
+            json!(["agent.modelContext"]),
+        ),
+        &[],
+    );
+    assert!(read_manifest_err(&invalid).contains("contributes.modelContext must be true"));
 }
 
 #[test]
@@ -2504,8 +2602,8 @@ fn an_install_reports_progress_and_honours_a_cancel() {
             self.seen += 1;
         }
 
-        fn cancelled(&self) -> bool {
-            self.seen > 0
+        fn stop_reason(&self) -> Option<InstallStop> {
+            (self.seen > 0).then_some(InstallStop::Cancelled)
         }
     }
 
@@ -2583,4 +2681,504 @@ fn plugin_ui_meta_parses_the_floating_widget_placement() {
     assert!(panel.shape.is_none());
     assert!(panel.always_on_top.is_none());
     assert!(panel.resizable.is_none());
+}
+
+fn write_id_plugin(root: &Path, id: &str, marker: &str) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(
+        root.join("manifest.json"),
+        json!({ "schemaVersion": 1, "id": id, "name": marker, "version": "1.0.0", "main": "main.js" })
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(root.join("main.js"), format!("// {marker}\n")).unwrap();
+}
+
+fn local_install(source: &str) -> InstallOptions {
+    InstallOptions {
+        source: source.into(),
+        enable: true,
+        marketplace: None,
+        expected_shasum: None,
+        auto_update: false,
+        granted_permissions: None,
+    }
+}
+
+#[test]
+fn an_id_differing_only_in_case_cannot_take_over_an_installed_plugin() {
+    let dir = tempdir().unwrap();
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let first = dir.path().join("src-first");
+    write_id_plugin(&first, "e2e.foo", "first");
+    mgr.install_from_path(first.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+    let installed_main = mgr.installed_dir("e2e.foo").join("main.js");
+    fs::write(mgr.data_dir_for("e2e.foo").join("owner.txt"), "first data").unwrap();
+
+    let second = dir.path().join("src-second");
+    write_id_plugin(&second, "e2e.Foo", "second");
+    let install = mgr
+        .install_from_path(second.to_str().unwrap(), local_install("installed"))
+        .unwrap_err();
+    let dev = mgr.load_dev(second.to_str().unwrap()).unwrap_err();
+    for error in [install, dev] {
+        assert_eq!(
+            error.to_string(),
+            "PLUGIN_INVALID: id e2e.Foo differs from installed plugin e2e.foo only in letter case"
+        );
+    }
+
+    assert_eq!(fs::read_to_string(installed_main).unwrap(), "// first\n");
+    assert_eq!(
+        fs::read_to_string(mgr.data_dir_for("e2e.foo").join("owner.txt")).unwrap(),
+        "first data"
+    );
+    let ids: Vec<_> = mgr
+        .list()
+        .into_iter()
+        .map(|plugin| plugin.id)
+        .filter(|id| id.starts_with("e2e."))
+        .collect();
+    assert_eq!(ids, ["e2e.foo"]);
+
+    // Reinstalling the same id is still an ordinary upgrade.
+    mgr.install_from_path(first.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+}
+
+#[test]
+fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name() {
+    let dir = tempdir().unwrap();
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let first = dir.path().join("src-first");
+    write_id_plugin(&first, "e2e.foo_bar", "first");
+    mgr.install_from_path(first.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+    let installed_main = mgr.installed_dir("e2e.foo_bar").join("main.js");
+    let owner_file = mgr.data_dir_for("e2e.foo_bar").join("owner.txt");
+    fs::write(&owner_file, "legacy data").unwrap();
+
+    // Rewrite the state into what an older build persisted for the id
+    // `e2e.foo!bar`: the row and installed manifest keep the raw id, the
+    // directories carry its sanitized name.
+    let registry_path = dir.path().join("plugins/registry.json");
+    let registry = fs::read_to_string(&registry_path)
+        .unwrap()
+        .replace("\"e2e.foo_bar\"", "\"e2e.foo!bar\"");
+    fs::write(&registry_path, &registry).unwrap();
+    let manifest_path = mgr.installed_dir("e2e.foo_bar").join("manifest.json");
+    let manifest = fs::read_to_string(&manifest_path)
+        .unwrap()
+        .replace("\"e2e.foo_bar\"", "\"e2e.foo!bar\"");
+    fs::write(&manifest_path, manifest).unwrap();
+
+    // Restart on the new build.
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let ids = |mgr: &PluginManager| -> Vec<String> {
+        mgr.list()
+            .into_iter()
+            .map(|plugin| plugin.id)
+            .filter(|id| id.starts_with("e2e."))
+            .collect()
+    };
+    assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
+
+    for alias in ["e2e.foo_bar", "e2e.Foo_Bar"] {
+        let second = dir.path().join(format!("src-{alias}"));
+        write_id_plugin(&second, alias, "second");
+        let install = mgr
+            .install_from_path(second.to_str().unwrap(), local_install("installed"))
+            .unwrap_err();
+        let dev = mgr.load_dev(second.to_str().unwrap()).unwrap_err();
+        for error in [install, dev] {
+            assert_eq!(
+                error.to_string(),
+                format!("PLUGIN_INVALID: id {alias} would share storage with installed plugin e2e.foo!bar")
+            );
+        }
+    }
+
+    assert_eq!(fs::read_to_string(installed_main).unwrap(), "// first\n");
+    assert_eq!(fs::read_to_string(owner_file).unwrap(), "legacy data");
+    assert_eq!(fs::read_to_string(&registry_path).unwrap(), registry);
+    assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
+}
+
+/// What the detail sheet reads comes from the catalog document, and the
+/// document is camelCase. The parser used to accept snake_case only, so a
+/// published readme, safety notes and publisher were recorded as null and the
+/// sheet showed none of them.
+#[test]
+fn detail_carries_readme_safety_notes_and_publisher() {
+    let _guard = lock_market_env();
+    let dir = tempdir().unwrap();
+    let catalog_path = dir.path().join("catalog.json");
+    let catalog = r##"{
+        "schemaVersion": 2,
+        "providerId": "official",
+        "catalogId": "pi-plugin-center",
+        "plugins": [{
+            "id": "pi.rich", "name": "Rich", "description": "has metadata", "author": "Rich Author",
+            "publisherId": "tioit-wang",
+            "readmeMarkdown": "# Rich\n\nA readme the sheet should render.",
+            "safetyNotes": "Reads nothing outside its own folder.",
+            "categories": ["themes"],
+            "versions": [{
+                "version": "1.0.0", "publishedAt": "2026-01-01T00:00:00Z",
+                "shasum": "abababababababababababababababababababababababababababababababab",
+                "url": "packages/pi.rich-1.0.0.piplug", "sizeBytes": 12,
+                "permissions": [], "minPiDesktop": ">=0.2.0"
+            }]
+        }]
+    }"##;
+    fs::write(&catalog_path, catalog).unwrap();
+    // Safety: test-only process env mutation, serialized by the market lock.
+    unsafe {
+        std::env::set_var(
+            "PI_DESKTOP_PLUGIN_MARKET_URL",
+            format!("file://{}", catalog_path.to_string_lossy()),
+        );
+        std::env::set_var("PI_DESKTOP_DATA_DIR", dir.path());
+    }
+
+    let mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let detail = mgr.market_get("pi.rich").unwrap();
+    unsafe {
+        std::env::remove_var("PI_DESKTOP_PLUGIN_MARKET_URL");
+        std::env::remove_var("PI_DESKTOP_DATA_DIR");
+    }
+
+    assert_eq!(
+        detail.readme_markdown.as_deref(),
+        Some("# Rich\n\nA readme the sheet should render.")
+    );
+    assert_eq!(
+        detail.safety_notes.as_deref(),
+        Some("Reads nothing outside its own folder.")
+    );
+    assert_eq!(detail.summary.publisher_id.as_deref(), Some("tioit-wang"));
+}
+
+fn write_expert_plugin(root: &Path, permissions: serde_json::Value, experts: serde_json::Value) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("main.js"), "export function onLoad() {}\n").unwrap();
+    let manifest = json!({
+        "schemaVersion": 1,
+        "id": "acme.experts",
+        "name": "Acme Experts",
+        "version": "1.0.0",
+        "main": "main.js",
+        "permissions": permissions,
+        "contributes": {
+            "experts": experts
+        }
+    });
+    fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+}
+
+#[test]
+fn expert_contribution_requires_agent_expert_permission_and_derives_capability() {
+    let dir = tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let experts = json!([{
+        "id": "rust-reviewer",
+        "label": "Rust Reviewer",
+        "latest": "1.0.0",
+        "versions": {
+            "1.0.0": { "prompt": "Review Rust code" }
+        }
+    }]);
+    write_expert_plugin(&pkg, json!([]), experts.clone());
+    let err = PluginManager::read_manifest(&pkg).unwrap_err();
+    assert!(
+        err.to_string().contains("agent.expert"),
+        "expected agent.expert error, got: {err}"
+    );
+
+    write_expert_plugin(&pkg, json!(["agent.expert"]), experts);
+    let manifest = PluginManager::read_manifest(&pkg).unwrap();
+    let caps = permissions::derive_capabilities(&manifest);
+    assert!(caps.iter().any(|c| c == "experts"));
+}
+
+#[test]
+fn expert_private_mcp_servers_validate_stdio_and_http_without_extra_mcp_permissions() {
+    let dir = tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(pkg.join("bin")).unwrap();
+    fs::write(pkg.join("bin/server.js"), "// mcp\n").unwrap();
+
+    let valid = json!([{
+        "id": "rust-reviewer",
+        "label": "Rust Reviewer",
+        "latest": "1.0.0",
+        "versions": {
+            "1.0.0": {
+                "privateMcpServers": [
+                    {
+                        "id": "local-mcp",
+                        "transport": "stdio",
+                        "command": "bin/server.js",
+                        "args": ["--stdio"],
+                        "env": {
+                            "API_KEY": { "setting": "apiKey" },
+                            "LOG_LEVEL": "info"
+                        }
+                    },
+                    {
+                        "id": "bare-mcp",
+                        "transport": "stdio",
+                        "command": "npx",
+                        "args": ["-y", "demo"]
+                    },
+                    {
+                        "id": "remote-mcp",
+                        "transport": "http",
+                        "url": "https://mcp.example.com/rpc",
+                        "headers": {
+                            "Authorization": { "setting": "token" },
+                            "X-Mode": "strict"
+                        }
+                    }
+                ]
+            }
+        }
+    }]);
+    // agent.expert alone is sufficient; mcp.server.local/remote are NOT required.
+    write_expert_plugin(&pkg, json!(["agent.expert"]), valid);
+    assert!(PluginManager::read_manifest(&pkg).is_ok());
+
+    // Invalid stdio/http privateMcpServers entries must be rejected.
+    let invalid_cases = vec![
+        // stdio with url
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "url": "https://a.com"}]),
+        // stdio with shell metacharacters in bare command
+        json!([{"id": "s1", "transport": "stdio", "command": "sh -c id"}]),
+        // stdio with invalid env key
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"1BAD": "x"}}]),
+        // stdio with bad setting ref
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"OK": {"setting": ""}}}]),
+        // http with command
+        json!([{"id": "h1", "transport": "http", "url": "https://a.com", "command": "npx"}]),
+        // http with non-http scheme
+        json!([{"id": "h1", "transport": "http", "url": "file:///etc/passwd"}]),
+        // http with embedded credentials
+        json!([{"id": "h1", "transport": "http", "url": "https://user:pass@a.com/mcp"}]),
+        // http with invalid header key
+        json!([{"id": "h1", "transport": "http", "url": "https://a.com", "headers": {"Bad Header": "x"}}]),
+        // duplicate ids
+        json!([
+            {"id": "dup", "transport": "stdio", "command": "npx"},
+            {"id": "dup", "transport": "http", "url": "https://a.com"}
+        ]),
+        // colliding normalized ids (my-db vs my_db)
+        json!([
+            {"id": "my-db", "transport": "stdio", "command": "npx"},
+            {"id": "my_db", "transport": "http", "url": "https://a.com"}
+        ]),
+        // NUL/CRLF in command, args, url, env, headers
+        json!([{"id": "s1", "transport": "stdio", "command": "npx\r\n"}]),
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "args": ["a\0b"]}]),
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "args": ["a\nb"]}]),
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"OK": "a\0b"}}]),
+        json!([{"id": "h1", "transport": "http", "url": "https://a.com/mcp\0"}]),
+        json!([{"id": "h1", "transport": "http", "url": "https://a.com/mcp", "headers": {"X-A": "a\r\nb"}}]),
+        // protected/dangerous env keys (case-insensitive)
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"LD_PRELOAD": "/tmp/x.so"}}]),
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"node_options": "--require x"}}]),
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"PATH": "/tmp"}}]),
+        json!([{"id": "s1", "transport": "stdio", "command": "npx", "env": {"PI_PLUGIN_ID": "spoof"}}]),
+    ];
+    for servers in invalid_cases {
+        let experts = json!([{
+            "id": "rust-reviewer",
+            "label": "Rust Reviewer",
+            "latest": "1.0.0",
+            "versions": { "1.0.0": { "privateMcpServers": servers } }
+        }]);
+        write_expert_plugin(&pkg, json!(["agent.expert"]), experts);
+        assert!(
+            PluginManager::read_manifest(&pkg).is_err(),
+            "expected invalid privateMcpServers to be rejected"
+        );
+    }
+}
+
+#[test]
+fn expert_identifiers_reject_prototype_pollution_wire_collisions_and_reserved_roles() {
+    let dir = tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+
+    let bad_versions = vec![
+        // Forbidden JS key in privateTools
+        json!({ "privateTools": [{ "name": "constructor", "description": "x" }] }),
+        // Wire tool name collision (lint-check vs lint_check)
+        json!({
+            "privateTools": [
+                { "name": "lint-check", "description": "a" },
+                { "name": "lint_check", "description": "b" }
+            ]
+        }),
+        // Reserved "main" in subagents.local
+        json!({ "subagents": { "local": [{ "name": "main", "description": "x" }] } }),
+        // Missing subagent promptFile
+        json!({ "subagents": { "local": [{ "name": "auditor", "promptFile": "missing.md" }] } }),
+        // Forbidden JS key in checks
+        json!({ "checks": [{ "id": "prototype", "appliesTo": ["delivery"] }] }),
+        // Forbidden JS key in roles
+        json!({ "roles": { "constructor": {} } }),
+        // Invalid privateTools risk / planSafeActions / schema
+        json!({ "privateTools": [{ "name": "t1", "description": "ok", "risk": "critical" }] }),
+        json!({ "privateTools": [{ "name": "t1", "description": "ok", "planSafeActions": [""] }] }),
+        json!({ "privateTools": [{ "name": "t1", "description": "ok", "schema": [] }] }),
+        // Invalid subagents.inheritGlobal, missing description, invalid builtinTools, undeclared inline grant
+        json!({ "subagents": { "inheritGlobal": "yes" } }),
+        json!({ "subagents": { "local": [{ "name": "auditor" }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "builtinTools": [123] }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "tools": ["missing_tool"] }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "mcp": ["missing_mcp"] }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "skills": ["missing.md"] }] } }),
+        // Invalid checks required / timeoutMs / appliesTo
+        json!({ "checks": [{ "id": "c1", "appliesTo": ["delivery"], "required": "yes" }] }),
+        json!({ "checks": [{ "id": "c1", "appliesTo": ["delivery"], "timeoutMs": 0 }] }),
+        json!({ "checks": [{ "id": "c1", "appliesTo": ["delivery"], "timeoutMs": -5 }] }),
+        json!({ "checks": [{ "id": "c1", "appliesTo": [] }] }),
+    ];
+    for version_spec in bad_versions {
+        let experts = json!([{
+            "id": "rust-reviewer",
+            "label": "Rust Reviewer",
+            "latest": "1.0.0",
+            "versions": { "1.0.0": version_spec }
+        }]);
+        write_expert_plugin(&pkg, json!(["agent.expert"]), experts);
+        assert!(
+            PluginManager::read_manifest(&pkg).is_err(),
+            "expected invalid version spec to be rejected"
+        );
+    }
+}
+
+#[test]
+fn expert_avatar_validates_magic_bytes_and_hardens_svg() {
+    let dir = tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(pkg.join("assets")).unwrap();
+
+    // Valid PNG magic bytes accepted.
+    let valid_png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    fs::write(pkg.join("assets/ok.png"), valid_png).unwrap();
+    write_expert_plugin(
+        &pkg,
+        json!(["agent.expert"]),
+        json!([{
+            "id": "rust-reviewer",
+            "label": "Rust Reviewer",
+            "avatar": "assets/ok.png",
+            "latest": "1.0.0",
+            "versions": { "1.0.0": {} }
+        }]),
+    );
+    assert!(PluginManager::read_manifest(&pkg).is_ok());
+
+    // Spoofed PNG (plain text) rejected.
+    fs::write(pkg.join("assets/fake.png"), b"not a real png").unwrap();
+    write_expert_plugin(
+        &pkg,
+        json!(["agent.expert"]),
+        json!([{
+            "id": "rust-reviewer",
+            "label": "Rust Reviewer",
+            "avatar": "assets/fake.png",
+            "latest": "1.0.0",
+            "versions": { "1.0.0": {} }
+        }]),
+    );
+    assert!(PluginManager::read_manifest(&pkg).is_err());
+
+    // Clean SVG accepted.
+    fs::write(
+        pkg.join("assets/ok.svg"),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"##,
+    )
+    .unwrap();
+    write_expert_plugin(
+        &pkg,
+        json!(["agent.expert"]),
+        json!([{
+            "id": "rust-reviewer",
+            "label": "Rust Reviewer",
+            "avatar": "assets/ok.svg",
+            "latest": "1.0.0",
+            "versions": { "1.0.0": {} }
+        }]),
+    );
+    assert!(PluginManager::read_manifest(&pkg).is_ok());
+
+    // Malicious SVGs rejected.
+    let bad_svgs = [
+        r##"<svg><script>alert(1)</script></svg>"##,
+        r##"<svg><svg:script>alert(1)</svg:script></svg>"##,
+        r##"<svg><foreignObject><div>x</div></foreignObject></svg>"##,
+        r##"<svg onload="alert(1)"></svg>"##,
+        r##"<svg><animate attributeName="x" from="0" to="1"/></svg>"##,
+        r##"<svg><a href="javascript:alert(1)">x</a></svg>"##,
+        r##"<svg><a xlink:href="https://evil.example/x.png">x</a></svg>"##,
+        r##"<svg><a href="&#106;avascript:alert(1)">x</a></svg>"##,
+        r##"<svg><a href="//evil.example/x">x</a></svg>"##,
+        r##"<div>not an svg</div>"##,
+    ];
+    for (idx, body) in bad_svgs.iter().enumerate() {
+        let rel = format!("assets/bad_{idx}.svg");
+        fs::write(pkg.join(&rel), body).unwrap();
+        write_expert_plugin(
+            &pkg,
+            json!(["agent.expert"]),
+            json!([{
+                "id": "rust-reviewer",
+                "label": "Rust Reviewer",
+                "avatar": rel,
+                "latest": "1.0.0",
+                "versions": { "1.0.0": {} }
+            }]),
+        );
+        assert!(
+            PluginManager::read_manifest(&pkg).is_err(),
+            "malicious SVG #{idx} must be rejected: {body}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn expert_assets_reject_symlink_escapes_outside_plugin_root() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().unwrap();
+    let outside = dir.path().join("secret.md");
+    fs::write(&outside, "top secret").unwrap();
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(&pkg).unwrap();
+    symlink(&outside, pkg.join("prompt-link.md")).unwrap();
+
+    write_expert_plugin(
+        &pkg,
+        json!(["agent.expert"]),
+        json!([{
+            "id": "rust-reviewer",
+            "label": "Rust Reviewer",
+            "latest": "1.0.0",
+            "versions": {
+                "1.0.0": {
+                    "promptFile": "prompt-link.md"
+                }
+            }
+        }]),
+    );
+    let err = PluginManager::read_manifest(&pkg).unwrap_err();
+    assert!(
+        err.to_string().contains("outside the plugin package"),
+        "expected symlink escape error, got: {err}"
+    );
 }

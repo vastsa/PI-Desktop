@@ -23,14 +23,19 @@ export const HOME_DRAFT_KEY = "__home__";
 export type ComposerDraftFileInput = {
   size?: number;
   localReference?: string;
+  lineRange?: import("@pi-desktop/shared").FileLineRange;
   sessionId?: string;
   path: string;
   name: string;
-  kind?: "image" | "file" | "session" | "directory" | "agent";
+  kind?: ComposerDraftFileReference["kind"];
   mimeType?: string;
   token?: string;
   plugin?: ComposerPluginPart;
 };
+
+export function isDraftAttachmentPath(path: string): boolean {
+  return path.startsWith("pi-draft:") || path.startsWith("pi-draft-ref:");
+}
 
 /** The draft-snapshot form of a live reference: its fields without session or id. */
 export function draftFileReference({
@@ -42,6 +47,7 @@ export function draftFileReference({
   mimeType,
   token,
   plugin,
+  lineRange,
 }: ComposerDraftFileInput): ComposerDraftFileReference {
   return {
     ...(size !== undefined ? { size } : {}),
@@ -52,6 +58,7 @@ export function draftFileReference({
     ...(mimeType ? { mimeType } : {}),
     ...(token ? { token } : {}),
     ...(plugin ? { plugin } : {}),
+    ...(lineRange ? { lineRange } : {}),
   };
 }
 
@@ -81,6 +88,8 @@ export function sameDraftFileReference(
     a.size === b.size &&
     a.localReference === b.localReference &&
     a.token === b.token &&
+    a.lineRange?.start === b.lineRange?.start &&
+    a.lineRange?.end === b.lineRange?.end &&
     samePluginPart(a.plugin, b.plugin)
   );
 }

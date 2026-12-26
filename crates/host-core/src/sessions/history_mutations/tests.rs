@@ -71,30 +71,6 @@ fn delete_removes_one_nonuser_or_the_selected_user_turn_and_is_retry_safe() {
 }
 
 #[test]
-fn delete_archives_revision_families_before_removing_their_roots() {
-    let (_dir, db, session) = fixture();
-    let root = message("root", "user", "prompt");
-    let answer = message("answer", "assistant", "answer");
-    stopped_turn(&db, &session, &[root, answer]);
-    // A live revision reference must become a stored payload before deletion.
-    save_live_branch_revision(
-        &db,
-        &session,
-        "root",
-        1,
-        &get_session(&db, &session).unwrap().unwrap().messages,
-    )
-    .unwrap();
-    delete_message(&db, &session, "root").unwrap();
-    let archived = transcripts::read_revision(db.data_dir(), &session, "root", 1)
-        .unwrap()
-        .unwrap();
-    assert!(matches!(archived, transcripts::RevisionPayload::Stored(_)));
-    let restored = activate_message_revision(&db, &session, "root", 1, &[]).unwrap();
-    assert_eq!(restored[1].content, "answer");
-}
-
-#[test]
 fn retract_removes_only_the_named_final_prompt_and_empty_reply_then_retry_is_safe() {
     let (_dir, db, session) = fixture();
     stopped_turn(&db, &session, &[message("old", "user", "keep")]);
@@ -116,6 +92,33 @@ fn retract_removes_only_the_named_final_prompt_and_empty_reply_then_retry_is_saf
             .reason,
         Some("message_not_found")
     );
+    assert_eq!(ids(&db, &session), ["old"]);
+}
+
+#[test]
+fn retract_ignores_the_turn_model_system_snapshot() {
+    let (_dir, db, session) = fixture();
+    stopped_turn(&db, &session, &[message("old", "user", "keep")]);
+    let snapshot: UiMessage = serde_json::from_value(json!({
+        "id": "state", "role": "system", "content": "", "createdAt": "2026-10-26T00:00:00Z",
+        "modelSystem": {"version": 1, "beforeMessageId": "pending", "messageJson": json!({
+            "role": "system", "content": "", "timestamp": 1
+        }).to_string()}
+    }))
+    .unwrap();
+    let turn = stopped_turn(
+        &db,
+        &session,
+        &[
+            message("pending", "user", "draft"),
+            snapshot,
+            message("empty", "assistant", ""),
+        ],
+    );
+    let result = retract_pending_prompt(&db, &session, "pending", Some(&turn)).unwrap();
+    assert_eq!(result.reason, None);
+    assert!(result.retracted);
+    assert_eq!(result.removed_count, 3);
     assert_eq!(ids(&db, &session), ["old"]);
 }
 
@@ -239,24 +242,6 @@ fn retract_refuses_unattributed_or_superseded_turns_and_durable_checkpoints() {
     assert!(transcripts::read_inflight(db.data_dir(), &session)
         .unwrap()
         .is_some());
-}
-
-#[test]
-fn canonical_activation_requires_a_durable_family_anchor_and_preserves_legacy_prefix() {
-    let (_dir, db, session) = fixture();
-    let root = message("root", "user", "archived");
-    save_message_revision(&db, &session, "root", &[root], false).unwrap();
-    stopped_turn(&db, &session, &[message("keep", "user", "safe")]);
-    let result = activate_message_revision_canonical(&db, &session, "root", 1);
-    assert!(result.unwrap_err().to_string().starts_with("NOT_FOUND"));
-    assert_eq!(ids(&db, &session), ["keep"]);
-    let prefix = message("legacy", "user", "explicit legacy prefix");
-    let restored = activate_message_revision(&db, &session, "root", 1, &[prefix]).unwrap();
-    assert_eq!(restored[0].id, "legacy");
-    assert_eq!(
-        activate_message_revision_canonical(&db, &session, "root", 1).unwrap()[0].id,
-        "legacy"
-    );
 }
 
 #[test]

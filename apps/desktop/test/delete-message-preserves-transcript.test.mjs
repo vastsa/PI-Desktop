@@ -31,7 +31,7 @@ test("deleteMessage merges the store read after the transcript reload, not a pre
   );
 });
 
-test("sessionReplaceMessages and sessionActivateRevision share one rewrite boundary with drain and guards", async () => {
+test("sessionReplaceMessages goes through the shared rewrite boundary with drain and guards", async () => {
   const sessionIpcSource = await readMainSource("ipc/session-ipc.ts");
 
   // The shared gate: refuse while a turn runs, serialize overlapping
@@ -47,17 +47,12 @@ test("sessionReplaceMessages and sessionActivateRevision share one rewrite bound
     "the rewrite gate must fence late appends before draining and settle the fence according to the host rewrite result",
   );
 
-  // Both rewrite entrances route through the gate — activation had no drain
-  // before #1612, and overlapping replaces could interleave (#1613).
+  // Rewrite entrances route through the gate; overlapping replaces used to
+  // interleave (#1613).
   assert.match(
     sessionIpcSource,
     /IPC\.invoke\.sessionReplaceMessages[\s\S]*?runTranscriptRewrite\(\s*sessionId,\s*"transcript replacement"[\s\S]*?session\.replaceMessages/,
     "sessionReplaceMessages must go through the shared rewrite gate",
-  );
-  assert.match(
-    sessionIpcSource,
-    /IPC\.invoke\.sessionActivateRevision[\s\S]*?runTranscriptRewrite\(\s*sessionId,\s*"revision activation"[\s\S]*?session\.activateRevision/,
-    "sessionActivateRevision must go through the shared rewrite gate (it rewrites the same transcript rows)",
   );
 });
 

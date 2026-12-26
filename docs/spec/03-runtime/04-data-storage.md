@@ -1,4 +1,93 @@
-# 04. Data Storage (Schema v28)
+# 04. Data Storage (Schema v46)
+
+The Shared TypeScript schema version mirrors the current Rust storage version.
+Changing the storage schema does not by itself change the IPC protocol version.
+
+### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41 / v44)
+
+The v40-to-v41 upgrade creates a verified database backup and runs an atomic
+Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`). Schema v43
+shipped as a stable release before Epoch 2, so the v43-to-v44 step applies the
+same rewrite after a verified `pi.sqlite.v43.bak` when the Epoch 2 columns are
+still absent; a v43 database that already passed the v40-to-v41 path only gets
+the idempotent schema check and a version stamp, so tasks started after the
+upgrade are never archived again. The migration:
+
+- Adds the following columns to `sessions`:
+  - `epoch INTEGER NOT NULL DEFAULT 2`
+  - `base_mode TEXT NOT NULL DEFAULT 'agent' CHECK (base_mode IN ('agent', 'ptc'))`
+  - `expert_plugin_id TEXT`
+  - `expert_id TEXT`
+  - `expert_bound_version TEXT`
+  - `task_kind TEXT NOT NULL DEFAULT 'none' CHECK (task_kind IN ('none', 'plan', 'goal'))`
+  - `task_phase TEXT`
+  - `plan_file_path TEXT`
+- Creates `idx_sessions_active_task`:
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_sessions_active_task
+  ON sessions(task_kind, task_phase) WHERE task_kind != 'none';
+```
+
+- Creates `session_expert_kv` for controlled per-session JSON key-value state:
+
+```sql
+CREATE TABLE IF NOT EXISTS session_expert_kv (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  key        TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, key)
+);
+```
+
+- Creates `expert_confirmations` to persist declarative Expert business
+  confirmations (`pending | resolved | interrupted | cancelled`). On host
+  startup, any stale `pending` confirmations are marked `interrupted` and any
+  `running` Goals are auto-paused so interrupted turns never auto-resume blindly:
+
+```sql
+CREATE TABLE IF NOT EXISTS expert_confirmations (
+  confirmation_id    TEXT PRIMARY KEY,
+  session_id         TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  turn_id            TEXT NOT NULL,
+  check_id           TEXT NOT NULL,
+  plugin_id          TEXT NOT NULL,
+  expert_id          TEXT NOT NULL,
+  expert_label       TEXT NOT NULL DEFAULT '',
+  expert_version     TEXT NOT NULL DEFAULT '',
+  kind               TEXT NOT NULL DEFAULT 'expert_confirmation'
+                     CHECK (kind IN ('expert_confirmation', 'revision_loop_guard')),
+  title              TEXT NOT NULL,
+  summary            TEXT NOT NULL,
+  preview_file_path  TEXT,
+  actions_json       TEXT NOT NULL,
+  status             TEXT NOT NULL
+                     CHECK (status IN ('pending', 'resolved', 'interrupted', 'cancelled')),
+  selected_action_id TEXT,
+  note               TEXT,
+  created_at         INTEGER NOT NULL,
+  resolved_at        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_expert_confirmations_session
+  ON expert_confirmations(session_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_expert_confirmations_one_pending
+  ON expert_confirmations(session_id) WHERE status = 'pending';
+```
+
+- Preserves all chat history and historical task rows, archives active legacy
+  Plan/Goal/`mode_runs` records, resets active `task_kind` to `none`, invalidates
+  pending approvals (`error_code = 'EPOCH_MIGRATED'`) / Goal auto-resume timers /
+  `turn_queue.start_goal = 1`, and normalizes legacy session modes and
+  `defaultMode` to `agent | ptc`.
+- Controlled per-session mutable Expert state combines SQLite
+  `session_expert_kv` rows with flat files under
+  `<dataDir>/session-experts/<sessionId>/state/files/` (10 MiB combined cap,
+  512 keys max, 128-char key/filename limit, 256 files max; deep-copied on
+  `session.fork`; removed on session hard delete or `projects.remove`; no
+  age-based expiry sweep). Legacy `kv.json` files are imported once
+  automatically into `session_expert_kv`.
 
 ### Project path aliases (#2148)
 
@@ -33,7 +122,7 @@ Arbitrary narrative text is never inferred to be an image or a result mirror.
 The public `UiMessage`, plugin card inputs, extension context, model history and
 existing RPC request/response objects contain the complete decoded values.
 
-Live transcripts, revisions, checkpoints, compaction tails and the Desktop
+Live transcripts, checkpoints, compaction tails and the Desktop
 outbox share the lossless representation. A first append/update converts an
 existing legacy file through a verified sibling temporary file and atomic
 replacement. Reading alone never converts files. Conversion failure preserves
@@ -91,8 +180,24 @@ with sessions is omitted from `detachedPaths` and remains readable as a standalo
 legacy group; removing a root from group membership never deletes sessions or files.
 Existing path projects are projected as legacy single-root groups at read time;
 their path-scoped memory and filesystem instructions remain readable.
-5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,
-   hash, and size; the existing approval row also carries execution fields.
+Replacing the sole root of a legacy or stored single-root group is an explicit
+project relocation, not a detach, only when the old root no longer exists on
+disk. The host retains the original project id and updates its canonical path
+in the same transaction as the group edit, moves the old path's
+`projectMemory` key and bound scheduled-task `workspacePath`, and absorbs only
+an empty target project row. Existing chats and scheduled tasks therefore
+retain their owner. A target that already owns chats, tasks, or memory blocks
+the edit without changing either project. When the old root still exists, the
+edit is an ordinary swap: the old project keeps its chats, tasks, and memory
+and stays readable as a standalone project. The two-step repair (#1869) is
+covered too: after the replacement was first saved next to the missing root,
+an edit that leaves only the replacement relocates the missing root's project
+onto it when exactly one removed root is missing on disk and owns chats, tasks,
+or memory and the replacement's project owns none; the stored group id is kept.
+Otherwise, and for removed roots that still exist, multi-root detachment keeps
+the existing standalone-project behavior.
+5. **Plan history is separate from the mutable workspace file.** Each approval
+   row stores its snapshot, path, hash, size, and execution fields.
    Startup interruption is the process-epoch fence and no work is replayed.
 
 ### Delegation settlement snapshots
@@ -158,7 +263,7 @@ resolves the nearest existing ancestor without creating an unused old profile.
 This does not recreate an unavailable custom storage volume during startup.
 
 Rust's offline `--relocate-data <old-root> <copied-root>` mode owns structured
-path relocation in the copied SQLite index, transcripts/revisions/checkpoints,
+path relocation in the copied SQLite index, transcripts/checkpoints,
 outbox, installed plugin registry and agent capability metadata. It does not boot
 RPC, upgrade schemas, recover turns, or sweep scratch or visualizations. It changes only known
 path-bearing fields under the old root. External projects, dev/builtin plugins,
@@ -225,7 +330,6 @@ to an absolute path before it reaches host-core as a child-process variable.
  ├── sessions/            # transcript file store (D119) — host-core only
 │    ├── <sessionId>.jsonl           # live transcript (header + messages)
 │    ├── <sessionId>.jsonl.layout    # disposable, versioned byte-offset cache
-│    ├── <sessionId>.revisions.jsonl # regenerate branches, append-only
  │    └── <sessionId>.inflight.json   # streaming reply checkpoint (D299), transient
  ├── secrets/             # encrypted secret blobs + .machine-key (unchanged)
  ├── config-sync/         # encrypted sync base/pending bundles — host-core only
@@ -238,6 +342,9 @@ to an absolute path before it reaches host-core as a child-process variable.
  ├── review-changes/<sessionId>/<snapshotId>/
  │    ├── before          # bounded pre-tool bytes, when reversible
  │    └── meta.json       # path, hashes, diff state, and ownership
+ ├── hashline-provenance/<sessionId>.json # displayed-line provenance
+ │                        # (spec 18 §4.4) — deleted with the session;
+ │                        # startup sweep removes orphans and temp files
  ├── scratch/<sessionId>/ # per-session agent temp files (D114), including
  │                        # composer pasted files under pasted/ and replayed/
  │                        # image fallbacks — deleted
@@ -291,7 +398,7 @@ are not materialized as a session-wide `UiMessage` array.
 
 The transcript layout separately indexes state-line offsets. Its disposable
 disk-cache version is 3; older caches are rebuilt from the JSONL source. A
-deliberate rewrite or revision archive stores the effective state in its message
+deliberate rewrite stores the effective state in its message
 payload, so no mutation log is needed to restore that payload. The snapshot's
 own metadata continues to guard repeated rollback. Older app versions that
 ignore this additive line type can show the previous card state until it is
@@ -370,54 +477,14 @@ assistant message under its turn. It is never appended to, never read by the sid
 mirrored into SQLite; a late checkpoint for an id that is already indexed is
 dropped. Delegate replies are not checkpointed.
 
-`sessions/<sessionId>.revisions.jsonl` — append-only, one line per archived
-regenerate branch; the *active* flag lives only in the DB index so switching
-revisions never rewrites this file:
+`sessions/<sessionId>.revisions.jsonl` — **retired.** Builds before the
+answer-version removal wrote an append-only regenerate-branch archive here,
+keyed by `(rootUserId, revisionIndex)` with `revision` and `revision_live`
+lines. New builds never create, read, or rewrite this file. Existing profiles
+may still hold one; it remains inert with no migration or cleanup sweep, and
+session deletion removes it together with the live transcript and checkpoint
+files.
 
-```jsonl
-{"type":"revision","rootUserId":"u1","revisionIndex":1,"createdAt":"…","messages":[…message records…],"turns":{"<messageId>":"<turnId>"}}
-{"type":"revision_live","rootUserId":"u2","revisionIndex":2,"createdAt":"…"}
-```
-
-A branch is the transcript suffix rooted at its user turn, so a branch that is
-**still live** is byte-identical to content the transcript already stores. That
-branch gets a `revision_live` line: identity only, no `messages` payload, with
-the reader resolving the branch against the transcript. Storing the suffix
-instead is what made this file grow quadratically — a measured session wrote
-107 MB to hold 16 MB of unique content, because every finished turn rewrote a
-tail that had grown since the turn before. `revision` stays the line for a
-branch that has **left** the transcript, and it is the only line kind a legacy
-file contains.
-
-A reference line is constant-sized (99 bytes for a UUID family in a measured
-session) and does not grow with the branch it names. It deliberately omits the
-`turns` map a stored branch carries: that map exists for messages a restore has
-to re-attach after they left the index, and a live branch's messages *are* the
-session's index rows, so a restore reads their turns from the index. A copy here
-would put one entry per branch message on every finished turn — measured at 197
-bytes on the first turn and 1943 by the fortieth, which is the same quadratic
-growth this line kind exists to remove.
-
-Rules:
-
-- `blocks` is the canonical block vocabulary (§4.7) — not the UiMessage
-  projection. `meta` is the parsed metadata object (usage / modelId /
-  providerId / status / error / revision fields).
-- Timestamps in files are RFC3339 wire spellings (readability); the DB index
-  keeps integer ms.
-- Readers skip unknown `type` lines and a torn trailing line: new line kinds
-  need no migration, and a crash mid-append cannot poison the file.
-- A `revision_live` line is meaningful only while its branch is the live
-  transcript suffix. Three writers keep that true: `archive_live_branch`
-  (revision switch) and `archive_discarded_regenerate_branch` (regenerate,
-  edit) each write the full `revision` line *before* the rewrite that stops
-  holding the branch, and `archive_dropped_live_branches` — reached through
-  `replace_messages` — does the same when a rewrite deletes the root turn
-  itself (message delete, smart Stop). A branch that is no longer live
-  therefore always ends with a stored payload, and a reader only ever resolves
-  a reference for the branch that is live right now. A new path that drops a
-  branch from the transcript without archiving it first would strand that
-  branch's reference line.
 - `compaction` is a model-context checkpoint, not a message — but it is
   rendered, as a divider row rather than a chat bubble (D203). Readers return
   every message unchanged and separately return **every** still-valid
@@ -427,8 +494,10 @@ Rules:
   longer exists is dropped, per record, on read and on fork.
   `throughMessageId` is the durable transcript boundary;
   `firstKeptMessageId` and `retainedTail` reproduce the summary + applicable
-  context after restart. `retainedTail` holds at most the latest user message
-  for an active turn; a completed-turn checkpoint has an empty tail. The
+  context after restart. By default `retainedTail` holds at most the latest user
+  message for an active turn; a completed-turn checkpoint has an empty tail.
+  `details.retainedTailShape = "codex-users-v1"` instead preserves an ordered,
+  bounded list of text-only user messages before the summary in either mode. The
   `details.retainedTailMode` value (`active_turn` or `completed_turn`) preserves
   that boundary, while legacy records are normalized to their latest user
   message. When the bound model requires DeepSeek-style reasoning replay,
@@ -438,15 +507,12 @@ Rules:
   completed turns are harvested: an `error`, `aborted`, or `deferred` assistant
   is left out, as it is from the rebuilt context. If the active message crossed the retention limit it is stored in
   marked, truncated form; the original message lines stay complete and
-  authoritative for UI/diagnostics. An automatic compaction failure may store
-  `details.fallback = "retained_tail"` and a short recovery summary instead of
-  an LLM-generated summary; the complete transcript remains authoritative and
-  the fallback tail is only a model-context recovery view. `details` also
+  authoritative for UI/diagnostics. Existing `details.fallback = "retained_tail"`
+  records remain readable. Failed compactions append no checkpoint. `details` also
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
-  `synchronous=NORMAL`); full transcript rewrites (regenerate/edit, revision
-  switch, import) go through a sibling temp file + atomic rename. A normal
+  `synchronous=NORMAL`); full transcript rewrites (message delete, import) and suffix cuts (regenerate/edit) go through a sibling temp file + atomic rename. A normal
   context checkpoint is one appended line and never rewrites visible messages.
   A rewrite carries forward every checkpoint that is still valid against the
   rewritten messages, not just the newest one.
@@ -513,12 +579,20 @@ reasoning visibility. It is a portable application preference and synchronizes
 across devices like the legacy field. Missing values fall back to the legacy
 `thinkingDisplayMode` field (`compact` hides, `detailed`/unknown/absent shows),
 which is retained only for persisted-settings compatibility and as that
-fallback. The app settings JSON also optionally stores `transcriptDisplayMode`
-(`flat` | `command-first` | `fully-folded`) for transcript process grouping:
-`flat` renders no nested activity groups, `command-first` renders `Bash`/run rows
+fallback.
+
+Settings reads omit `radialMenu`, `sidebarRunningRail`,
+`sidebarRecentSessionsFoldable`, `autoCollapseSettledGroups`, `smoothStreaming`,
+`scheduledTasksEnabled` and `recentSessionsPageSize`. Writes containing these keys or the retired `flat`
+layout are rejected before mutation. Other saved fields survive upgrades;
+no database schema change or eager rewrite is needed.
+
+The app settings JSON also optionally stores `transcriptDisplayMode`
+(`command-first` | `fully-folded`) for transcript process grouping:
+`command-first` renders `Bash`/run rows
 as standalone rows beside activity groups, and `fully-folded` keeps each command
-inside the group around it. Missing or unknown values normalize to
-`fully-folded` in both the renderer and main-process settings normalizers. It is
+inside the group around it. Missing, legacy `flat` or unknown values normalize to
+`fully-folded` on settings reads and when capturing or applying synced settings. It is
 a portable application preference and changes presentation only. The deprecated
 `keepCommandsExpanded` boolean is retained only for persisted-settings
 compatibility; it is no longer exposed in Settings and no longer read for
@@ -682,6 +756,7 @@ CREATE TABLE models (
   source            TEXT NOT NULL DEFAULT 'user',  -- bundled | discovered | user
   capabilities_json TEXT NOT NULL DEFAULT '[]',
   context_window    INTEGER,
+  reported_context_window INTEGER,
   max_output_tokens INTEGER,
   deprecated        INTEGER NOT NULL DEFAULT 0,
   discovery_state   TEXT CHECK (discovery_state IN ('published', 'unlisted')),
@@ -693,6 +768,10 @@ CREATE TABLE models (
 Refresh (spec 13 §6/§9) upserts `discovered` rows and **never overwrites
 `source='user'`** rows. Recent-model MRU stays in `kv(cache)` — it is a
 bounded display list, not relational data.
+
+Schema v34 adds nullable `models.reported_context_window` for a limit explicitly
+reported by the endpoint. The backed-up migration preserves the display cache
+and leaves the new field unknown until the next successful discovery refresh.
 
 Schema v25 adds nullable `discovery_state`, distinct from metadata deprecation.
 The v24 upgrade backs up first, adds the field transactionally, and marks
@@ -831,8 +910,8 @@ CREATE INDEX idx_session_import_origins_plugin
   queued, or running approval rows.
 - A message-scoped fork copies only the canonical prefix through the selected
   message. Assistant Edit uses that child and records the original/edited
-  response tails in the child's existing `message_revisions` store; the source
-  transcript and source revisions are never rewritten.
+  child transcript only; the source transcript is never rewritten and no
+  answer-version store is involved.
 - Forks copy existing referenced files from `scratch/<sourceId>/pasted/` to
   `scratch/<childId>/pasted/` and rewrite message/checkpoint paths before
   indexing. Source deletion cannot remove the child copies. Unreferenced files,
@@ -848,6 +927,44 @@ CREATE INDEX idx_session_import_origins_plugin
   old absolute data prefix, JSON escaping, or canonical alias spelling.
   Relocating the data directory before forking must retain those child copies.
   Cleanup and copying refuse redirected visualization base/session directories.
+
+### 4.5a Derived context strategy cache (schema v39)
+
+The global choice lives only in the `app` settings blob. The v38 → v39
+migration backs up the database and transactionally creates the empty
+`context_strategy_cache` table and invalidation triggers without modifying
+transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
+`revision` is an opaque compare-and-swap token and `payload` is a bounded
+JSON string map. A write must also match the captured transcript layout
+lineage. A missing or unverifiable transcript cannot issue a strategy snapshot;
+the first prompt persists history before projection. Appending messages to the
+same transcript preserves the captured prefix; rewriting it invalidates
+pending writes. Index rebuilds may evict derived
+state. Deleting messages, changing a user message's text or changing roles
+invalidates the session's cache. Session deletion cascades. A fork has its own
+empty namespace. Disabling a plugin preserves the cache; uninstall clears it
+before removing the registry entry, so a failed cleanup blocks uninstall.
+Bundled plugins are rejected before eviction. Once removal starts, a later
+registry save failure does not restore derived state: the registry may already
+have changed, and a reinstall must not inherit the previous plugin's notes.
+
+Canonical history replacements (including deletion and truncation
+switches) and unindexed replay repairs commit cache eviction before modifying
+the transcript. Eviction failure prevents the rewrite. Index triggers remain
+a backstop, not the sole guard: a crash or failed index transaction after the
+file replacement must not resurrect state derived from removed content.
+
+Manual compression sends staged state separately from the checkpoint. The
+host validates ownership and revision under the session write lock, then holds
+the SQLite write uncommitted until the transcript append has synced. An append
+failure rolls back the cache. Each opaque revision includes the number of
+checkpoint records in the append-only layout. A staged checkpoint write targets
+the next generation. A read-only manual plan advances only its own matching
+revision in the same transaction, without replacing the payload or reviving
+an expired row. A crash after sync but before SQLite commit can leave the
+previous row on disk, but reads treat mismatched generations as empty and
+reject stale writes, even after restart. Other strategies' older cache entries
+expire at the boundary. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 
@@ -866,17 +983,27 @@ CREATE TABLE turns (
   output_tokens INTEGER NOT NULL DEFAULT 0,
   usage_json    TEXT,                            -- full provider usage (cached breakdown, …)
   started_at    INTEGER NOT NULL,
-  ended_at      INTEGER
+  ended_at      INTEGER,
+  permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto'))
 );
 CREATE INDEX idx_turns_session ON turns(session_id, started_at DESC);
 CREATE INDEX idx_turns_ended_at ON turns(ended_at DESC);
 ```
 
+`permission_ceiling` (schema v35) is the remote permission ceiling a turn was
+admitted under (remote-control security §4.3), written by `session.beginTurn`
+when its caller passes `permissionCeiling`. Every tool decision that names the
+turn, or that names none while the turn is the session's running turn, uses the
+stricter of the current session mode and this ceiling. The row keeps it after
+the turn ends so delegated work started by the turn stays bound. NULL means no
+ceiling. A ceiling that cannot be recorded ends the new turn with
+`PERMISSION_CEILING_UNAVAILABLE` and the turn never runs.
+
 ### 4.6a plan_approvals — immutable checkpoint and execution fields (schema v11)
 
-The host writes each submitted Markdown snapshot to a new unique file under the
-proposal kind's directory: `<workspaceRoot>/.pi/plan/` for a plan and
-`<workspaceRoot>/.pi/goal/` for a goal. The existing `plan_approvals` row stores
+The host writes a Plan task's Markdown to `<workspaceRoot>/.pi/plan/`.
+Legacy Goal records can refer to `<workspaceRoot>/.pi/goal/`.
+The existing `plan_approvals` row stores
 the kind, the structured title/question, artifact metadata, and post-approval
 execution descriptor. The file path is relative to the session workspace and
 always has the form `.pi/<kind>/<unique-name>.md`. One table serves both kinds
@@ -930,10 +1057,11 @@ CREATE INDEX idx_plan_approvals_execution_id
 
 `plan_json` is the exact Markdown snapshot kept for the approval/execution
 record; it is not a canonical wrapper. `title` and `question` are separate
-structured fields. Each artifact file is immutable and unique, so a later
-Plan/Goal turn creates a new complete snapshot/approval row and never replaces an
-earlier file. Hash and byte size authenticate the file before approval, but the
-approval UI may simply open the relative path.
+structured fields. Revising the same Plan overwrites its workspace file but
+creates a new approval row without changing the rejected snapshot or its hash.
+Goal rows here are legacy records, not the current staged runs. Approval checks
+the file against the pending snapshot; a changed file requires explicit
+confirmation of its current hash before execution.
 
 Approval changes `status` to `approved`, sets `execution_id` and
 `execution_state = 'queued'`, updates `sessions.mode` to `agent`, and stores
@@ -952,7 +1080,7 @@ within the same host can list the pending row and its original `expires_at`;
 `plans.pending` returns no terminal rows, so rejected, expired, approved,
 completed, and interrupted cards are not rehydrated.
 
-Serves: mid-session model switches ("next turn only", spec 13 §4), the
+Serves: mid-session model switches (Desktop next normal request, spec 13 §4), the
 per-message cost chip's session rollup (benchmark §3.2), failed/aborted badges
 (§3.8), and retry lineage.
 
@@ -973,7 +1101,11 @@ CREATE TABLE turn_queue (
   position         INTEGER NOT NULL,
   priority         INTEGER,
   voice_origin_json TEXT,
-  created_at       INTEGER NOT NULL
+  created_at       INTEGER NOT NULL,
+  start_goal       INTEGER NOT NULL DEFAULT 0 CHECK (start_goal IN (0, 1)),
+  permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto')),
+  steer_attempted  INTEGER,
+  steering_message_id TEXT
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
 CREATE UNIQUE INDEX idx_turn_queue_idempotency
@@ -983,8 +1115,9 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 
 - One row per prompt admitted behind an active turn (D375 / ADR 0213). The
   headless Agent Host module is the only writer through `session.queuePush`,
-  `session.queueList`, `session.queueRemove`, `session.queuePrioritize`, and
-  `session.queueReorder`; the store never starts a turn.
+  `session.queueList`, `session.queueRemove`, `session.queuePrioritize`,
+  `session.queueReorder`, and `session.queueSteerAttempt`; the store never
+  starts a turn.
 - `position` is per session and only grows, so a removed entry never
   reorders the rest. `principal` plus `idempotency_key` make a retried push
   return the same row; a reused key with a different `input_hash` fails with
@@ -994,10 +1127,22 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
   promoted entries are delivered first in click order and the remaining entries
   keep their `position` order. `queueReorder` swaps two adjacent non-promoted
   `position` values and refuses a promoted entry.
-- `user_message_id` and `voice_origin_json` (schema v20) retain the stable
-  user-message identity and optional Live Voice operation provenance across
-  restart. They are metadata only: queue recovery still does not replay work.
-  `IDEMPOTENCY_CONFLICT`. A session holds at most eight entries.
+- `user_message_id` and `voice_origin_json` (schema v20) retain the client
+  message identity and optional Live Voice operation provenance across restart.
+  Promoted steering uses the separate server-minted `steering_message_id` for
+  its transcript identity, so the client id remains metadata. Rows promoted
+  before schema v41 have no server-minted identity and restore as uncertain
+  instead of reconciling through a possibly reused client id. Queue recovery
+  still does not replay work.
+- `steering_message_id` (schema v41) is a nullable UUID minted when a row is
+  promoted. It is the transcript message id of that steering delivery and the
+  value Main validates, reserves, and confirms through
+  `session.containsMessage`. Rows promoted before the upgrade keep `NULL`.
+- `steer_attempted` (schema v41) distinguishes a promoted entry that entered
+  steering from one still waiting at a turn boundary. New rows start `0`; a
+  promotion of any row sets `0`, steering sets `1`, and an explicit refusal
+  clears it back to `0`. Rows stored before schema v41 stay `NULL`, so restart
+  recovery keeps the conservative existing rule for their unknown history.
 - `attachments_json` keeps the prompt's attachment references; bytes stay in
   the session scratch or project root like any other prompt attachment.
 - After a restart the module lists every entry, holds each session's queue
@@ -1030,7 +1175,7 @@ The row content is bounded at 500 Unicode scalar values, contains no NUL, and
 is trimmed before storage. TodoWrite is the only writer; renderer and sidecar
 code access this state through host RPC.
 
-### 4.6c session collaboration ledger — Host-owned delivery state (schema v16)
+### 4.6c session collaboration ledger — Host-owned delivery state (schema v16; batching v36)
 
 ```sql
 CREATE TABLE session_collaboration_links (
@@ -1065,8 +1210,13 @@ CREATE TABLE session_collaboration_messages (
   UNIQUE(plugin_id, source_session_id, idempotency_key)
 );
 
-CREATE UNIQUE INDEX idx_session_collaboration_turn
-  ON session_collaboration_messages(turn_id) WHERE turn_id IS NOT NULL;
+CREATE TABLE completion_batch_members (
+  arrival INTEGER PRIMARY KEY,
+  receipt_id TEXT NOT NULL UNIQUE REFERENCES session_collaboration_messages(id) ON DELETE CASCADE,
+  batch_id TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_collaboration_single_turn ON session_collaboration_messages(turn_id)
+  WHERE turn_id IS NOT NULL AND kind <> 'completion';
 CREATE UNIQUE INDEX idx_session_collaboration_receipt
   ON session_collaboration_messages(reply_to_message_id)
   WHERE kind = 'completion';
@@ -1082,7 +1232,7 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   receipt outlive a deleted sender. Read projections therefore report such
   references with `available: false` instead of dropping the row.
 - `turn_queue.session_message_id` binds a queued Agent Host admission to its
-  ledger row. A retry with the same `(plugin_id, source_session_id,
+  ledger row or stable completion batch key. A retry with the same `(plugin_id, source_session_id,
   idempotency_key)` returns the original delivery; changing its target, body,
   kind, or callback flag fails with `IDEMPOTENCY_CONFLICT`.
 - A callback is a `kind = 'completion'` row with
@@ -1090,6 +1240,10 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   index and the host settlement transaction make callback creation
   at-most-once. Callback bodies contain a bounded result/error projection; the
   original target transcript remains the full source of truth.
+  Compatible, unclaimed callbacks to the same target can share a queue entry
+  and a turn. Membership records preserve each receipt's id and durable arrival
+  order. The queue preview can change until the transaction that claims the
+  batch; a later receipt cannot change already claimed input.
 - The host snapshots the sender's effective permission ceiling and rejects a
   target whose current effective mode exceeds it. Autonomous chains decrement
   `remaining_hops`; completion rows cannot create another automatic callback.
@@ -1175,8 +1329,10 @@ type Block =
   answer previews do not expose or mix reasoning.
 - Per-response usage/model metadata rides in the file line's `meta` object;
   `turns` holds the summable rollup — no `json_each` at query time. Optional
-  response stream duration and estimated tool token footprints are preserved
-  with the message metadata so the context inspector survives reload.
+  `providerWaitMs`, `modelStreamDurationMs`, response duration and estimated
+  tool token footprints survive reload. Per-operation `modelCall` remains in
+  `meta.usage` and the usage ledger. Missing fields require no backfill or
+  schema migration.
 - Ordering: `seq` is allocated O(1) inside the index transaction via
   `UPDATE sessions SET last_seq = last_seq + 1 … RETURNING last_seq`; the
   file's line order is the same ordering. `UNIQUE(session_id, seq)` doubles
@@ -1264,71 +1420,15 @@ index too; this is why `trusted_schema = ON` is part of the bootstrap. DDL
 validated end-to-end (insert/update/delete/cascade + CJK trigram match) with
 `sqlite3` 3.43+.
 
-### 4.9 message_revisions — regenerate history index
+### 4.9 message_revisions — retired
 
-Archives discarded regenerate branches so users can page previous variants
-without stacking them in the live transcript (D105/D109). One row is one
-linear branch rooted at a user turn; the branch **payload** lives in the
-append-only `sessions/<id>.revisions.jsonl` (§2.1), keyed by
-`(rootUserId, revisionIndex)`. A branch that is still live stores a reference
-(`revision_live`) instead of a second copy of a transcript suffix the session
-already has; see §2.1.
-
-```sql
-CREATE TABLE message_revisions (
-  id              TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  root_user_id    TEXT NOT NULL,            -- wire id of the root user message
-  revision_index  INTEGER NOT NULL,         -- 1-based per (session, root)
-  is_active       INTEGER NOT NULL DEFAULT 0,
-  message_count   INTEGER NOT NULL DEFAULT 0, -- pager label, no payload parse
-  created_at      INTEGER NOT NULL,
-  UNIQUE (session_id, root_user_id, revision_index)
-);
-CREATE INDEX idx_message_revisions_root
-  ON message_revisions(session_id, root_user_id, revision_index);
-```
-
-- Live transcript remains the active branch only (transcript file + index).
-- Switching a pager entry reads the branch from the revisions file, rewrites
-  the live transcript file, rebuilds index rows, and flips `is_active` —
-  the revisions file itself is never rewritten.
-- Cascade on `session_id` clears index rows; file deletion rides on session
-  deletion.
-- `root_user_id` is the stable regenerate-family key. Live rewritten user
-  prompts may carry a new message `id`, but `meta.revisionRootId` keeps
-  pointing at the original family so later regenerates append to one set.
-- Root user `meta` also stores `revisionCount` / `activeRevision` for the
-  transcript pager; those fields are presentation metadata, not a second source
-  of truth for branch payloads.
-- The branch that finished a turn is archived by `session.saveActiveRevision`,
-  which reads the transcript, appends the revision line, and stamps the root's
-  pager metadata inside one host call. The stamp rewrites only the root's own
-  transcript line, and the file is re-read at write time, so an assistant or
-  tool line appended by the persistence outbox in the meantime survives. A
-  whole-transcript rewrite from a snapshot taken outside the host lock would
-  delete it (ADR 0060).
-- Electron acknowledges the stamped root with `user_message_persisted`, using
-  the root's current message `id` as `optimisticMessageId`. This updates the
-  pager only where that exact user row is already loaded: the active transcript,
-  retained pane, and session cache. A root outside the current history window
-  must not be appended after the latest reply. Archive completion is not a new
-  user-message lifecycle event and does not change the loaded history boundary.
-  If no projection exists, the acknowledgement leaves the cache absent and
-  does not mark the session live, so later prefetch still loads durable history.
-- A branch keeps growing after its archive: later prompts append to it and an
-  error-ended turn never reaches `agent_end`. So every operation that discards
-  the live branch first writes it back over the revision it belongs to (D307):
-  `session.activateRevision` re-archives the live branch of the family from
-  the durable transcript before the switch, `session.truncateFrom` archives the
-  discarded tail on regenerate/retry (refreshing the stamped variant, or
-  minting an inactive one), and `session.saveActiveRevision` refreshes an
-  already-archived index instead of skipping it. The refresh is one more line
-  in the append-only file (last record for `(rootUserId, revisionIndex)` wins)
-  plus a `message_count` update. The variant named by the live root's
-  `activeRevision` stamp is the one refreshed; a stamped variant with no index
-  row yet (its turn failed before archive) is stored as its own new variant,
-  never over a previous one.
+The fresh schema no longer creates `message_revisions` or its index, and no
+code reads or writes it. Older profiles may still contain the table and its
+rows; they are left inert rather than dropped by a destructive migration,
+because there is no schema version bump; deleting a session removes its
+legacy rows through the existing foreign-key cascade. Regenerate, retry,
+edit-resend, and truncate simply rewrite the transcript tail and discard the
+old answer, its following messages, and retained artifacts permanently.
 
 
 ### 4.10 artifacts — files a session produced
@@ -1354,6 +1454,64 @@ whenever Write/Edit (or a plugin tool declaring file effects) succeeds —
 repeat edits update `op`/`updated_at`, keeping one row per file per session.
 Writes into the session scratch directory (D114) or the session visualization
 directory (D671) are excluded: artifacts list workspace deliverables only.
+
+### 4.10a Session artifact history
+
+The [session artifact ledger](../../adr/session-artifacts.md) is independent of
+the one-row-per-path `artifacts` table. `session_artifact_versions` records a
+monotonic revision, opaque version ID, owning session, original runtime turn,
+tool call, execution, optional background job, source, path, outcome, size,
+capture time and either a digest or an unavailable reason. A managed path is
+relative to the execution output directory; a native path is the resolved
+file, including approved external, scratch and visualization targets. A native
+execution uses its Review snapshot ID. A command uses a fresh UUID. A
+`declared` version records the authorized absolute destination at presentation
+time, independently of the command or writer that may have produced it.
+Automatic Bash and TaskReport turns inherit only an unambiguous request root
+from a trusted handoff. Host verifies the root's top-level user prompt in the
+same session at admission and again at version commit. Managed output paths
+and all three version sources use this owner. The execution UUID or Review
+snapshot stays distinct. Neither the latest prompt nor transcript metadata
+can choose the owner. Internal turns without a visible owner retain no version
+and emit no change notification. Explicit presentation then reports
+`ARTIFACT_UNAVAILABLE`. Removing the owning prompt prunes its versions,
+including those produced by later continuations.
+
+`session_artifact_objects` maps `(session_id, SHA-256)` to one UUID-named file
+under `session-artifacts/<session>/objects/`. The Host verifies the size and
+digest on read and never substitutes live bytes. There is no session, global
+or per-execution storage quota. A single file larger than 16 MiB is not copied
+into the object store and records metadata with `tooLarge`; previews over 2 MiB
+report `previewLimit`. These are per-file safety bounds, not quota rejection
+or eviction. The original file is untouched, and `sessionArtifacts.target`
+locates its original path whenever the file still exists, independently of
+the object store, size, digest or unavailable reason.
+
+Managed command outputs stay under
+`session-artifacts/<session>/outputs/<turn>/<execution>/` for every recorded
+version, including `tooLarge` versions, until that turn/version is pruned or
+the session is deleted (or the user removes the file). Capture settlement and
+startup reconciliation remove explicit credentials, symbolic links, directory
+junctions and hard links without following links or touching project files.
+Unrecorded regular files in a visible turn are preserved because they may be
+incomplete, failed or legacy captures; a complete successful settlement
+removes the remaining unrecorded entries in its own execution directory.
+Running captures are protected for their whole lifetime, including cross-turn
+background tasks and output not yet recorded, so a transcript rewrite never
+deletes live intermediate output. A transcript rewrite that hides or deletes
+turns prunes versions whose turn has no visible `role='user' AND user_round=1`
+message, then reconciles unreferenced object rows/files and hidden output
+directories; a hidden turn's live execution is reclaimed after it settles.
+Retained versions are never evicted for quota. Schema v43 normalizes legacy
+`quotaExceeded` and `captureLimit` metadata to `tooLarge` without changing
+stored objects or original output files.
+
+Session deletion cascades to both tables and retires only the Host-managed
+session directory. Startup reconciles orphan directories, unreferenced
+objects and live-session outputs, never aging out live sessions with the
+scratch policy. A history rewrite selects versions through the current
+user-message/turn mapping; inactive branches cannot be previewed by retaining
+a version ID. A fork does not inherit the source session's object authority.
 
 ### 4.11 scheduled_tasks + task_runs — automations
 
@@ -1412,8 +1570,8 @@ The task page also reads at most 200 runs per task, the bound
 The existing JSON extension stores `schedule: {hour, minute, weekday}`,
 `intervalMinutes` (5–1440; required by an `interval` cadence and read by no other
 one, so a schedule that keeps the field keeps its value), `nextRunAt` (epoch
-milliseconds), `workspacePath`, and `sessionMode` (`perRun` or `reuse`, absent
-means `perRun`) for desktop automations.
+milliseconds), `workspacePath`, `sessionMode` (`perRun` or `reuse`, absent
+means `perRun`), and optional `targetSessionId` for desktop automations.
 Optional `weekdays` stores 1–7 unique integers in 0–6, overriding legacy
 `weekday` for weekly schedules. Missing `weekdays` preserves the single-day
 behavior. Invalid or empty selections are rejected before mutation. No table
@@ -1441,14 +1599,28 @@ legacy `off` behavior; no database migration is required.
 Scheduled task `config_json.mode` is a durable operating-mode value. There is
 intentionally no physical `scheduled_tasks.mode` column. The v7→v8
 and v9/v10→v11 migration paths map legacy `chat` values to `plan`; new scheduled
-tasks default to `agent`, and create/update/import normalize the same values.
-The top-level wire `ScheduledTask.mode` is only a normalized projection of this
-JSON value.
+tasks default to `agent`. Create and update accept explicit `ptc`. Importing
+the old Electron JSON file after upgrade keeps the prior Agent fallback for
+`ptc` in `mode` or `operatingMode`, including serialized task configuration.
+The top-level wire `ScheduledTask.mode` is a normalized projection of this
+JSON value. Manual and automatic dispatch use that mode for the run session.
+With `sessionMode: "reuse"`, if `targetSessionId` is set and that session still
+exists, belongs to the same project, and matches the task's built-in mode, the
+run writes directly into that conversation without creating a scheduler-owned
+session (`task_runs.owns_session = 0`, keeping the user conversation visible in
+the sidebar and session search). Otherwise, check only the most recent
+scheduler-owned run (`COALESCE(owns_session, 1) = 1`). Its session must
+still exist, belong to the same project and match the task's built-in mode.
+A saved custom `ptc` snapshot or open legacy `ptc` run cannot serve as built-in
+PTC. If reuse fails, open a fresh conversation without reconfiguring the old
+one or searching older runs for a match. In `perRun` mode, `targetSessionId` is
+ignored. Workspace-scoped callers that cannot override `workspacePath` cannot
+point `targetSessionId` at a session outside their workspace.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code
 for both kinds. It cannot display an approval card or auto-approve a proposal in
-the background. The user must explicitly switch the task/session to Agent before
+the background. The user must explicitly switch the task/session to Agent or PTC before
 an unattended run can execute.
 
 ### 4.12 secrets_meta
@@ -1521,9 +1693,13 @@ CREATE INDEX idx_notifications_unread
 
 - `session.endTurn` always updates the turn and, when `createNotification` is
   true, inserts `task.completed` for `completed` or `task.failed` for `error`
-  in the **same transaction**. Electron passes false only when the main window
-  is visible/focused and that exact session is the current chat. `aborted`
-  never inserts a row.
+  in the **same transaction**. Electron passes false when the main window
+  is visible/focused and that exact session is the current chat, and for a
+  `completed` turn whose request is not yet eligible to announce (finite
+  background work, pending delivery or recovery, a late or cancelled source,
+  or ordinary queued input waiting behind it). Failed turns retain
+  `task.failed`, and `aborted` never inserts a row (see
+  `docs/spec/03-runtime/10-session-state-machine.md`).
 - Repeating a terminal update cannot duplicate a notification because
   `turn_id` is unique. The RPC result includes the record only when this call
   inserted it; otherwise the `notification` field is omitted.
@@ -1565,15 +1741,12 @@ is the source of truth, the index is derived and self-healing.
 | context checkpoint (`session.appendCompaction`) | append typed checkpoint line after its referenced message boundary | — (checkpoint is not searchable transcript content) |
 | tool succeeded (Write/Edit) | — | upsert `artifacts` + `audit_log` row, same tx as result persistence |
 | turn terminal via `session.endTurn` | `completed`/`error`: remove the in-flight checkpoint only when its id is already indexed; otherwise leave it for the outbox or boot (D327). `recoverInflight`: append the leftover as `complete` when the turn is `completed`, otherwise as `aborted`, when its final row never landed | update `turns`; for completed/error insert one notification and prune to 200 in the same tx; aborted inserts none; a promoted checkpoint gets an index row under the turn |
-| plan/goal submission | host writes the exact Markdown bytes to a new unique `<workspaceRoot>/.pi/<kind>/*.md` file | insert one `plan_approvals(pending)` row with the kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
-| plan/goal approval | verify the immutable artifact path/hash/size | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
-| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, archive discarded regenerate tail, atomic prefix rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx via `replace_messages`: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; drop inflight checkpoint |
+| Plan submission | host writes exact Markdown bytes to the task's `.pi/plan/*.md` file, reusing it on revision | insert one `plan_approvals(pending)` row with the snapshot, kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
+| Plan approval | verify the file path/hash/size and require confirmation of any changed content | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
+| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, discard the tail without archiving, copy the kept prefix byte for byte into a temp file and rename it over the transcript; re-append only a checkpoint behind the cut whose boundary remains | single tx: delete only the discarded index rows and reset `last_seq`; the file is replaced before that tx commits; drop inflight checkpoint. A history that cannot be cut this way takes the full rewrite in the next row |
 | message delete / unanswered smart Stop (`session.replaceMessages`) | atomic transcript rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; smart Stop keeps its structured composer snapshot only in renderer memory |
 
 | session fork (`session.fork`) | write a new transcript with remapped message/tool-call ids; copy/remap the checkpoint only when its boundary is included | single tx: clone session configuration, insert child index rows, set `last_seq`; remove child file on failure |
-| regenerate branch save | append revision line (with `revisionIndex`: a refresh line for that existing variant) | index row with `message_count` (+ `is_active` flip); a refresh only updates `message_count` |
-| turn-completion branch archive (`session.saveActiveRevision`) | append a `revision_live` reference line — the branch is still live, so its payload is the transcript — then rewrite only the root user's transcript line for the pager stamp | index row with `message_count` (+ `is_active` flip); index rows for other messages untouched |
-| revision switch | append a full `revision` line for the live branch's own variant (it is about to leave the transcript, so its reference is materialized), read the target branch, atomic transcript rewrite keeping checkpoints whose anchors survive | flip `is_active`, rebuild index rows carrying each surviving message's owning `turn_id`, reset `last_seq` |
 | import | write transcript file | one tx per session: session row + index rows; on failure the file is removed |
 | session delete | remove both session files after row delete | `DELETE FROM sessions` (cascades); Electron main drops that session's outbox entries (D318) |
 | project delete (`projects.remove`) | remove each owned session's files after its row delete | one tx per session (`DELETE FROM sessions`, cascades) plus the project row and its `projectMemory` kv entry; the project folder on disk is never touched |
@@ -1606,12 +1779,28 @@ An append failure after the file write leaves the transcript authoritative while
 its derived index is repaired by the next rewrite or by replaying an unindexed
 outbox message with a stale turn reference; repeated ids are deduped keep-last.
 
+A suffix cut (`session.truncateFrom`) keeps the bytes and index rows in front
+of the cut, so it neither decodes nor re-indexes them. It falls back to the
+full rewrite when that prefix cannot stand on its own:
+
+- the index does not list exactly the transcript's messages in order, or a user
+  row predates `user_round`;
+- a message line has no readable id, or a kept message has a later copy behind
+  the cut;
+- the file holds tool review states, which only a rewrite folds into their
+  message, or an unreadable checkpoint or one whose boundary is gone.
+
+The live file is replaced, never shortened in place, so a reader outside the
+state lock finishes on the file it opened. A crash between the replacement and
+the index commit leaves extra index rows; the next cut detects the mismatch
+and rewrites.
+
 The renderer never needs the whole JSONL file to open a session. Its
 `session.get` request may specify a zero-based exclusive `messageBefore`, a
 positive `messageLimit`, and a positive `contentLimit`. Host-core returns only
 that message window and applies the content cap only to the derived `UiMessage`
 projection. The full transcript remains lossless on disk and the sidecar's
-uncapped `session.get` path is unchanged for model context, edits, revisions,
+uncapped `session.get` path is unchanged for model context and edits,
 and other host-owned mutations. The renderer opens with the newest window and
 requests older windows on demand; the response's `messageStart` and
 `hasMoreBefore` fields support backward paging. Search navigation additionally
@@ -1697,6 +1886,24 @@ truncating at a guessed position.
 
 ## 6. Performance notes
 
+The renderer targets 20 transcript cache entries and budgets 16 MiB across
+idle snapshots. The estimate counts UTF-16 text and nested tool data. The
+renderer evicts the oldest reloadable pages with their paging metadata and
+skips caching idle pages larger than the budget. Active, retained, running
+and pending sessions keep their snapshots. Pending reads also keep their
+snapshots so that concurrent edits remain detectable.
+
+Idle live snapshots count toward the budget. Under pressure, check one local
+session at a time using a content-limited Host read. Release only an unchanged,
+still idle snapshot whose settled message IDs the same session covers in one
+page. A Task can update its delegation result under the same message ID after
+the tool call has returned. For these rows, reclamation and history hydration
+require the matching, untruncated terminal payload, not just outer tool success.
+Under pressure the proof read remains bounded; ambiguous or clipped results stay
+live. A failed or incomplete check can retry on new pressure after 30 seconds.
+Unconfirmed rows, including live snapshots beyond the Host's 1,000-row page
+limit, may exceed the targets. No cache eviction changes durable history.
+
 - Single writer + WAL: readers never block; no lock contention by design.
 - All timestamps INTEGER Unix ms — smaller rows, integer compares, index-friendly.
 - Hot queries and their indexes:
@@ -1747,7 +1954,7 @@ truncating at a guessed position.
      `mode: "chat"` to `"plan"`, leaving nested extension modes untouched;
   4. preserves/migrates the existing `plan_approvals` table and adds its
      artifact and execution fields/indexes;
-  5. preserves transcripts, turns, revisions, projects, permissions, grants,
+  5. preserves transcripts, turns, projects, permissions, grants,
      providers, and scheduled task history;
   6. validates all new mode values as `plan | goal | agent`; and
   7. validates `defaultCommandShell` as a known current-platform catalog ID,
@@ -1808,6 +2015,80 @@ truncating at a guessed position.
   session `/fast` switch, defaulting to `0` for every existing session. Forks
   copy it; scheduled runs and delegated workers start at `0`. The migration
   keeps a v26 backup.
+- **Schema v35 is additive.** It adds nullable `turns.permission_ceiling` and
+  `turn_queue.permission_ceiling` (ADR turn-permission-ceiling). Existing turns
+  keep NULL. A queue entry persisted before v35 recorded its admitted mode but
+  not whether a ceiling bound it, so the migration uses that mode (`ask` for an
+  unrecognized value) as its ceiling: a restored remote entry cannot start
+  broader than it was admitted. The migration keeps a v34 backup.
+- **Schema v36** records ordered completion batch membership and permits
+  multiple completion receipts to share one turn. Migration backs up v35 and
+  registers existing receipts as singletons without rewriting transcript text,
+  changing queue identities, or replaying settled work.
+- **Schema v38** creates or repairs `session_goal_state` on v36 and v37,
+  including the acceptance revision and per-run usage baselines. The retired
+  `session_goals` history remains separate.
+- **Schema v39** adds the derived context strategy cache and invalidation
+  triggers (§4.5a), keeping `pi.sqlite.v38.bak` before the upgrade.
+- **Schema v40** reserves `ptc` for programmatic tool calling. After a verified
+  `pi.sqlite.v39.bak`, restore a missing session snapshot reference from an open
+  `ptc` run where possible. Preserve matching `ptc` snapshots and their policy.
+  In the same transaction, change other pre-existing `ptc` sessions to `plan` and
+  clear their unusable references. For a snapshot with `returnTo: "ptc"`, store
+  a new content-addressed copy with `returnTo: "plan"` and rebind the sessions
+  and open runs that reference it. Preserve original rows and closed runs.
+  Validate the source and replacement, including their content hashes and the
+  256 KiB limit. If either is unusable, stop only open runs referencing that
+  source with `MODE_SNAPSHOT_INVALID`. Clear claims, gates and running clocks
+  without charging offline time, and pause a linked active Goal. Move sessions
+  still using that definition to Plan, not sessions that have switched away.
+  Log counts without snapshot contents. SQLite and backup errors are fatal.
+  An unsupported `app.defaultMode` of `ptc` keeps its prior Agent fallback.
+  In `scheduled_tasks.config_json`, replace an
+  effective top-level `ptc` with its old fallback `agent` (`mode` takes precedence
+  over `operatingMode`). Do not rewrite malformed configurations, nested fields
+  or unrelated tasks. Leave supported defaults, other modes, transcripts
+  and timestamps intact. On failure retain v39. Do not repeat this step on
+  reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
+  reject v40; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
+- **Schema v41** adds nullable `turn_queue.steer_attempted` and
+  `turn_queue.steering_message_id`. After a verified `pi.sqlite.v40.bak`,
+  existing rows keep `NULL` (their steering history is unknown); new rows and
+  rows promoted after the upgrade record `0` until steering begins, `1` once it
+  starts, and `0` after an explicit refusal. Promotion mints a UUID in
+  `steering_message_id`, separate from the queue row id and client message id.
+  Queue positions, identities, and transcript content stay unchanged. Older
+  binaries reject v41; rollback requires restoring the v40 backup.
+- **Schema v42** adds the version and object tables in §4.10a and a nullable
+  `messages.user_round` projection after a verified `pi.sqlite.v41.bak`.
+  Index writes and rebuilds classify top-level user prompts with the Review
+  predicate. Historical user rows are classified on first artifact query
+  from the transcript, without inventing versions from current file contents;
+  remaining unmatched legacy user rows are marked `0` in that pass so later
+  artifact queries skip the transcript read.
+  The transaction leaves existing queue, review, transcript and artifact rows intact.
+  Older binaries reject v42; restore the previous profile to downgrade.
+- **Schema v43** normalizes legacy `session_artifact_versions.unavailable`
+  values `quotaExceeded` and `captureLimit` to `tooLarge` after a verified
+  `pi.sqlite.v42.bak`. Objects, versions, paths and output files are unchanged;
+  the read API also normalizes either legacy value defensively. Older binaries
+  reject v43; restore the v42 backup to downgrade.
+- **Schema v44** upgrades a stable v43 database to Epoch 2 after a verified
+  `pi.sqlite.v43.bak` (§ Epoch 2): when `sessions.epoch` is missing it adds the
+  Epoch 2 columns, indexes and tables and archives legacy active Plan / Goal /
+  ModeRun state; otherwise it only rechecks the schema idempotently. Transcripts,
+  messages, artifacts and ordinary queued messages are unchanged. Older
+  binaries reject v44; restore the v43 backup to downgrade.
+- **Schema v45** records that a folder may be registered as an additional root
+  of a project that does not own it (ADR 0249). No table changes shape. After a
+  verified `pi.sqlite.v44.bak`, only the database version advances, so a build
+  that predates sharing refuses this database instead of applying its own delete
+  rules to an owner's chats together with a borrowing project. On failure retain
+  v44; older binaries reject v45.
+- **Schema v46** adds an opaque nullable checkpoint identity to
+  `session_goal_state`. The v45 backup precedes the additive migration,
+  which assigns an ID to each existing timed Goal without changing its
+  deadline, revision or carrying run. Older binaries reject v46.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded
@@ -1898,14 +2179,12 @@ columns for anything the host filters, joins, sums, or indexes.
 11. A session's thinking level survives restart
 12. Assistant thinking blocks round-trip independently from final answer text;
     the derived search text excludes thinking content
-13. Regenerated assistant variants survive restart in
-    `sessions/<id>.revisions.jsonl`; the live root user turn reloads with
-    `revisionCount` / `activeRevision`, the pager can restore any archived
-    branch, and switching branches never rewrites the revisions file. A branch
-    that is still live is referenced, not copied, so repeated turns over one
-    branch cost the file nothing; a branch that leaves the transcript is stored
-    in full first, and a file written only by an older build still reads back
-    message-for-message.
+13. Regenerated assistant variants are a removed feature: legacy
+    `.revisions.jsonl` files left by a previous build stay byte-for-byte
+    untouched across restart while the session exists, new builds neither
+    create nor read them, and session deletion removes them with its files.
+    Regenerate/edit-resend discard the old answer permanently with a renderer
+    confirmation first.
 14. Completed and failed turns atomically create one durable notification;
     repeated terminal updates do not duplicate it, aborted turns create none,
     and the newest-200 cap survives restart
@@ -1922,8 +2201,9 @@ columns for anything the host filters, joins, sums, or indexes.
     defaulting to `plan`, and malformed app settings/scheduled config,
     invalid modes, or invalid default shells fail closed with the pre-migration
     schema intact
-17. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file
+17. SubmitPlan writes exact Markdown bytes to one `.pi/plan/*.md` file per
+    Plan task; revisions retain earlier snapshots in separate approval rows.
+    Both new Plan and historical `.pi/goal/*.md` artifacts are recorded
     with SHA-256 and size; title/question stay structured and renderer reload
     retains only the pending row and original absolute deadline
 18. Full process restart marks pending/queued/running approval rows interrupted,
@@ -1983,6 +2263,11 @@ and host error, so one unclassifiable head cannot starve every session's writes
 (D656). A restarted host is a new generation and retries the head at once.
 Quarantined appends are never replayed automatically, and `session.delete`
 drops that session's quarantined appends too.
+Before archiving, the outbox saves the rejection reason, timestamp, and a
+unique transfer ID with the queued snapshot. It removes that snapshot only
+after the dead-letter file has been replaced successfully. On restart, a
+pending transfer finishes using the same ID, even without a host. A later
+enqueue with the same message key remains independent.
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.
 Interrupted writes leave the previous committed snapshot readable; a failed
@@ -2046,7 +2331,7 @@ A native prompt opens the original file only after exact-v3, newline, cwd,
 trust, saved-provider/auth, canonical-path, identity, and lease checks pass.
 `AgentSession` and `SessionManager` append the native entries. Desktop host turn
 and transcript append APIs are not invoked. Rename, delete, project move,
-revision, Plan/Goal, collaboration, and queue operations remain unsupported
+Plan/Goal, collaboration, and queue operations remain unsupported
 for native sessions in this slice. Forking is supported as described here and in
 the runtime spec.
 
@@ -2137,5 +2422,78 @@ Gate results record the stage, action, outcome and bounded evidence. At most
 one open run exists per session. Restart clears in-flight claims and pauses
 those runs without replaying work. Deleting a session cascades its run records.
 
-Host-started turns evaluate Auto as Accept edits. A run's original snapshot
-remains authoritative even when its source file changes.
+Host-started custom modes evaluate Auto as Accept edits; builtin Goal retains
+the selected session permission. A run's original snapshot remains authoritative
+even when its source file changes or its input preference returns to Agent.
+
+### Active elapsed time and queued Goal intent (schema 30)
+
+The backed-up, transactional v29-to-v30 migration adds `mode_runs.elapsed_ms`
+(nonnegative safe integer, default 0), `mode_runs.active_since_ms` (nullable epoch
+milliseconds), and `turn_queue.start_goal` (boolean integer, default 0).
+Fresh databases use the same column definitions. Existing rows and queue order
+are preserved; old timestamps are never interpreted as active work.
+
+Run saves checkpoint the persisted clock under the same revision CAS. Running
+time accumulates; waiting, pause, budget exhaustion, completion and stop freeze
+it. Repeated settlement cannot charge twice. Startup pauses Running rows even
+between claims, clears active intervals, keeps only checkpointed elapsed time,
+and does not count offline time or replay execution.
+
+`start_goal` is explicit new-Goal input intent, not an execution permission.
+It round-trips with the existing queue identity and participates in idempotency;
+legacy queue rows remain ordinary input. Restored work is still held until a
+controller attaches. Replacement preserves old run accounting independently.
+
+### Structured completion reports (schema 31)
+
+A backed-up transactional v30-to-v31 migration adds nullable
+`mode_runs.completion_report_json`. Fresh databases and upgrades through earlier
+mode migrations use the same structure; an already-present column is retained.
+Existing elapsed time, Goal queue intent, accounting and immutable snapshots
+are preserved. The migration backup precedes the column and version stamp.
+The existing wait-reason CHECK is widened transactionally by a lossless table
+replacement. All columns, indexes, triggers and child gate rows are retained;
+foreign keys are checked and enforcement restored, including on rollback.
+
+The optional wire `completionReport` retains the last bounded model-submitted
+criterion outcomes, evidence, remaining work and blocker reason. It is not an
+independent verification of their truth. Missing legacy reports remain absent.
+The report is saved under the existing run revision CAS with its gate/state
+transition. A blocked report stores `waiting/blocked`, not `finished`; settlement
+releases the claim without autonomous continuation. Startup retains that wait
+and report rather than replaying work. A completed report never bypasses gates.
+
+### Custom session mode identifiers (schema 32)
+
+The backed-up transactional v31-to-v32 migration removes a retained builtin-only
+`sessions.mode` CHECK so upgraded databases accept the same validated custom mode
+ids as fresh databases. It preserves the actual table's other columns and checks,
+all session data, indexes, triggers, views, and referencing child records. Foreign
+keys are checked before commit; connection settings are restored on success or
+rollback. An already-unconstrained table is not rebuilt, and reopening schema 32
+does not repeat the migration. Earlier supported mode schemas upgrade through
+their existing migrations first. Host mode-id, snapshot, and permission validation
+is unchanged. Older binaries reject schema 32; rollback uses the retained
+`pi.sqlite.v31.bak` rather than deleting user data.
+
+### Retired independent Goal storage (schema 33)
+
+Before the v32-to-v33 transaction, the Host verifies a `pi.sqlite.v32.bak`
+backup. The transaction retires only the obsolete
+`turn_execution_snapshot` trigger from the withdrawn independent Goal
+implementation. Its `turn_execution`, `goal_turns`, and `session_goals` tables,
+records, indexes, and other triggers remain intact; no new turns are written to
+that archived execution ledger. A custom mode can then start and finish a turn
+without being copied into its builtin-only mode CHECK.
+
+That historical candidate also used schema 32. The new migration therefore
+checks the actual sessions definition again and reuses the schema-32 repair
+when its builtin-only CHECK remains. Already-unconstrained sessions are not
+rebuilt. Foreign-key validation precedes commit, failures roll back both the
+trigger retirement and any table replacement, and connection PRAGMAs are
+restored on all exit paths. Earlier supported versions follow their existing
+upgrade chain first. Reopening schema 33 does not repeat the repair or replace
+the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
+Older Host binaries reject schema 33; retain the compatible backup rather than
+deleting application data or manually lowering the version marker.

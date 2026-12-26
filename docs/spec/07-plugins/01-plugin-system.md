@@ -534,10 +534,11 @@ Rules the control encodes:
 - Enablement and project scope are checked before and after recovery. Removing
   a server or disposing the runtime discards its remembered names; an obsolete
   in-flight handshake cannot restore them. Concurrent calls share a handshake.
-- A failed recovery reports `UNAVAILABLE` and retains the existing failed-server
-  policy (edit or Test connection to retry), rather than repeatedly connecting
-  on each call. Removed tools return `TOOL_NOT_FOUND`. Recovery never replays a
-  failed `tools/call`, which may already have performed a mutation.
+- A failed recovery reports `UNAVAILABLE`. Session assembly does not repeatedly
+  dial the failed server, but a later explicit tool call retries the handshake
+  and can recover without an edit or Test connection. Removed tools return
+  `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
+  already have performed a mutation, including when HTTP returns `404`.
 - Test connection uses the requested settings project, or the currently open
   project when no project is supplied. It retries that workspace and clears the
   same server's other idle failed workspace connections, so a successful test
@@ -545,6 +546,24 @@ Rules the control encodes:
   connections in other projects, active tool calls, and ongoing handshakes are
   preserved. The returned test status describes the tested workspace.
 
+- A Streamable HTTP request that actually carried the session id obtained by
+  `initialize` and receives HTTP `404` invalidates that cached session. The
+  client shares one fresh handshake and full catalog discovery across concurrent
+  callers, within the original call deadline. A tool call still returns its
+  failure: HTTP status alone cannot establish whether a proxy or handler failed
+  after execution, so the client never resends it automatically. Later explicit
+  calls reuse the repaired connection and validate against the fresh catalog.
+  Cancellation, close, configuration changes, and narrowed scope stop recovery
+  or prevent later dispatch. Already accepted calls on the retiring transport may
+  finish without being replayed. Old replies, close callbacks, and settings
+  probes cannot overwrite the replacement session. An expiry probe without a
+  replacement reports `idle` and permits rediscovery. Catalog assembly adopts
+  background recovery completed after caller cancellation or timeout. Repeated
+  failures do not recurse; a later explicit call can recover. Initial or
+  stateless `404`, cross-origin requests without a forwarded session, other HTTP
+  errors, network failures, timeouts, JSON-RPC errors, and tool errors do not
+  trigger this session repair. A generic HTTP `404` after actual execution
+  receives the same no-replay guarantee as a genuine session-expiry response.
 - Streamable HTTP `202 Accepted` acknowledgements for notifications and client
   responses are not JSON-RPC replies. Any acknowledgement body is discarded,
   including plain-text `Accepted`; ordinary request replies still follow the
@@ -555,6 +574,16 @@ Rules the control encodes:
   `tools/list` page completes on its reply instead of on the end of the stream.
   The request budget still bounds the exchange: a server that never replies
   still times out, and a stream left open past its request is aborted.
+- An `http` server that still speaks the 2024-11-05 HTTP+SSE transport rejects
+  the streamable initialize POST. When that POST fails with `400`, `404`, or
+  `405`, the client follows the MCP backwards-compatibility path: it opens
+  `GET <url>` as an event stream, waits for the `endpoint` event, and then
+  POSTs every message to that endpoint while replies arrive on the stream. The
+  endpoint must share the configured URL's origin because it receives the
+  configured headers. Other statuses, including `401`, never fall back. A
+  server that opens no event stream keeps the original streamable HTTP error.
+  The transport chosen by initialize is fixed for the session; closing the
+  client aborts the stream, and a stream that ends closes the session.
 - The MCP row shows “Authorization required” only when runtime status explicitly
   reports `authRequired`. Missing credentials, an untested connection, and
   non-authentication failures do not imply OAuth is required. A stored OAuth

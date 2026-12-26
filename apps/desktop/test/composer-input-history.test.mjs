@@ -94,6 +94,19 @@ test("local file history restores path, size and reference metadata without a so
   assert.deepEqual(harness.state.applied[0].references, [{ ...reference, attached: true }]);
 });
 
+test("input recall preserves line selections alongside local disk references", () => {
+  installStorage();
+  const references = [
+    { path: "/project/gpt.py", name: "gpt.py", kind: "file", token: "\ue001", lineRange: { start: 85, end: 86 } },
+    { path: "/outside/large.bin", name: "large.bin", kind: "file", token: "\ue002", size: 67108865, localReference: "11111111-2222-4333-8444-555555555555" },
+  ];
+  rememberComposerInput("source", snap("Compare \ue001 and \ue002", references));
+  assert.deepEqual(loadComposerInputHistory("source")[0].fileReferences, references);
+  const harness = createHarness("store", { sessionId: "source" });
+  harness.run("older", { draftEmpty: true });
+  assert.deepEqual(harness.state.applied[0].references, references.map(row => ({ ...row, attached: true })));
+});
+
 test("a conversation never recalls another conversation's prompts (AC1)", () => {
   installStorage();
   rememberComposerInput("s1", snap("from A"));
@@ -301,7 +314,7 @@ test("accepted history uses sendPrompt's materialized session, not later global 
 test("sendPrompt returns the accepted session for Home history recording", async () => {
   const source = await readStoreModule("slices/queue-slice.ts");
   const sendPrompt = source.slice(
-    source.indexOf("sendPrompt: async (content, draft, requestedSessionId, onAccepted)"),
+    source.indexOf("sendPrompt: async (content, draft, requestedSessionId, onAccepted, immediateSend)"),
   );
   assert.ok(sendPrompt.length > 0, "sendPrompt implementation not found");
   assert.match(
@@ -310,7 +323,7 @@ test("sendPrompt returns the accepted session for Home history recording", async
   );
   assert.match(
     sendPrompt,
-    /const accepted = await get\(\)\.enqueuePrompt\(content, draft, sessionId\);\s*if \(accepted\) onAccepted\?\.\(sessionId\);\s*return accepted/,
+    /const accepted = await get\(\)\.enqueuePrompt\(content, draft, sessionId, immediateSend === true\);\s*if \(accepted\) onAccepted\?\.\(sessionId\);\s*return accepted/,
   );
   const submit = await readComposerModule("hooks/useComposerSubmit.ts");
   assert.match(submit, /captureAcceptedSession = \(sessionId: string\) => \{\s*acceptedSessionId = sessionId;/);
@@ -339,8 +352,14 @@ test("the composer wires recall, its exits, and the record point (AC3)", async (
   // leave browsing before the draft is cleared.
   assert.match(
     composer,
-    /const submitFromComposer = \(steering\?: boolean\) => \{\s*inputHistory\.exitBrowsing\(\);\s*return submit\(steering\);\s*\};/,
+    /const submitFromComposer = \(steering\?: boolean, promoteDraft\?: boolean\) => \{\s*inputHistory\.exitBrowsing\(\);\s*const steeringTurn = revisionPlan \? false : steering;\s*return submit\(steeringTurn, !steeringTurn && promoteDraft === true\);\s*\};/,
   );
-  assert.match(composer, /onSubmit=\{\(steering\) => void submitFromComposer\(steering\)\}/);
+  assert.match(composer, /runActive=\{runActive\}/);
+  assert.match(composer, /onSubmit=\{\(steering, promoteDraft\) => void submitFromComposer\(steering, promoteDraft\)\}/);
   assert.match(composer, /submit=\{submitFromComposer\}/);
+  const input = await readComposerModule("ComposerInput.tsx");
+  assert.match(
+    input,
+    /if \(event\.key === "Enter" && event\.altKey && !event\.shiftKey && !event\.metaKey && !event\.ctrlKey\) \{\s*event\.preventDefault\(\);\s*composerAc\.close\(\);\s*onSubmit\(runActive, true\);/,
+  );
 });

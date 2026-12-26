@@ -33,7 +33,7 @@ export function modeRunStateKey(run: Pick<ModeRun, "state" | "waitReason">): Mod
       return "budgetExhausted";
     case "waiting":
       if (run.waitReason === "approval") return "waitingApproval";
-      if (run.waitReason === "retries") return "blocked";
+      if (run.waitReason === "retries" || run.waitReason === "blocked") return "blocked";
       if (run.waitReason === "error") return "error";
       return "waitingInput";
     default:
@@ -67,9 +67,10 @@ export type ModeRunControls = {
 export function modeRunControls(run: Pick<ModeRun, "state" | "waitReason">): ModeRunControls {
   const open = run.state === "running" || run.state === "waiting" || run.state === "paused" || run.state === "budget_exhausted";
   const awaitingApproval = run.state === "waiting" && run.waitReason === "approval";
+  const reportedBlocker = run.state === "waiting" && run.waitReason === "blocked";
   return {
-    pause: run.state === "running" || run.state === "waiting",
-    resume: run.state === "paused" || run.state === "budget_exhausted",
+    pause: run.state === "running" || (run.state === "waiting" && !reportedBlocker),
+    resume: run.state === "paused" || run.state === "budget_exhausted" || reportedBlocker,
     stop: open,
     remove: open,
     edit: open,
@@ -142,7 +143,6 @@ const MODE_ERROR_KEYS: Record<string, string> = {
   MODE_RUN_ACTIVE: "modes.errors.runActive",
   MODE_NOT_FOUND: "modes.errors.notFound",
   MODE_DEFINITION_INVALID: "modes.errors.definitionInvalid",
-  MODE_ID_RESERVED: "modes.errors.idReserved",
   MODE_ID_INVALID: "modes.errors.idInvalid",
   MODE_REVISION_CONFLICT: "modes.errors.revisionConflict",
   MODE_NOT_AWAITING_APPROVAL: "modes.errors.notAwaitingApproval",
@@ -152,6 +152,12 @@ const MODE_ERROR_KEYS: Record<string, string> = {
 };
 
 export const MODE_ERROR_MESSAGE_KEYS: readonly string[] = Object.values(MODE_ERROR_KEYS);
+
+const EXPERT_MODE_ERROR_KEYS: Record<string, string> = {
+  EXPERT_BASE_MODE_NOT_ALLOWED: "errors.EXPERT_BASE_MODE_NOT_ALLOWED",
+  EXPERT_BASE_MODE_RESTRICTED: "errors.EXPERT_BASE_MODE_NOT_ALLOWED",
+  MODES_RETIRED: "errors.MODES_RETIRED",
+};
 
 export function modeErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return undefined;
@@ -168,7 +174,7 @@ export function modeErrorCode(error: unknown): string | undefined {
 export function modeErrorMessage(t: (key: string) => string, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const code = modeErrorCode(error);
-  const key = code ? MODE_ERROR_KEYS[code] : undefined;
+  const key = code ? (MODE_ERROR_KEYS[code] ?? EXPERT_MODE_ERROR_KEYS[code]) : undefined;
   if (!key) return message;
   if (code === "MODE_DEFINITION_INVALID" && message) return `${t(key)} ${message}`;
   return t(key);

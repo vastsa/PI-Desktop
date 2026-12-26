@@ -24,6 +24,16 @@ Object.assign(globalThis, { copyConversationProbe: async () => {
     content: `HISTORY-${String(index + 1).padStart(3, "0")}`,
     createdAt: new Date(1700000000000 + index * 1000).toISOString(), status: "complete",
   }));
+  // #1887: the first answer is outside the loaded tail and shares a row with progress.
+  const progress = "Checking files.";
+  const firstAnswer = messages[1].content;
+  messages[1] = {
+    ...messages[1], content: progress + firstAnswer,
+    providerReplay: { version: 1, blocks: [
+      { type: "text", length: progress.length, signature: JSON.stringify({ v: 1, id: "m1", phase: "commentary" }) },
+      { type: "text", length: firstAnswer.length },
+    ] },
+  };
   let copied: string[] = [];
   let requested: string[] = [];
   let failRead = false;
@@ -57,6 +67,7 @@ Object.assign(globalThis, { copyConversationProbe: async () => {
     await settle();
   };
   const assertComplete = () => {
+    check(!copied.at(-1)?.includes(progress), "Copy included progress from unloaded history");
     const ids = copied.at(-1)?.match(/HISTORY-\d{3}/g) ?? [];
     check(ids.length === 140 && ids[0] === "HISTORY-001" && ids.at(-1) === "HISTORY-140",
       `Copy returned ${ids.length} messages, starting with ${ids[0]}`);

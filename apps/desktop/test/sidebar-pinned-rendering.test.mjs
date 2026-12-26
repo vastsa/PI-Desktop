@@ -25,7 +25,7 @@ test("sidebar renders global pins once, outside project folding and history limi
     const old = "2020-01-01T00:00:00Z";
     const session = (id, projectPath, updatedAt = old) => ({
       id,
-      title: id,
+      title: id === "normal-00" ? `${id} with a deliberately long session title that must not crowd its project` : id,
       projectPath,
       createdAt: old,
       updatedAt,
@@ -86,6 +86,9 @@ test("sidebar renders global pins once, outside project folding and history limi
     const pinnedSection = (html) =>
       html.match(/<section[^>]*data-sidebar-session-section="pinned"[\s\S]*?<\/section>/)?.[0] ??
       "";
+    const recentSection = (html) =>
+      html.match(/<section[^>]*data-sidebar-session-section="temporary"[\s\S]*?<\/section>/)?.[0] ??
+      "";
     const html = render();
     const expectedPins = [
       "blank-path-pin",
@@ -107,31 +110,82 @@ test("sidebar renders global pins once, outside project folding and history limi
       html.indexOf('data-sidebar-session-section="pinned"') <
         html.indexOf('data-sidebar-session-section="temporary"'),
     );
-    assert.equal(rows(html).length, new Set(rows(html)).size, "pins have no duplicate rows");
-    assert.equal(rows(html).filter((id) => id.startsWith("normal-")).length, 10);
-    assert.ok(rows(html).includes("temporary-normal"));
+    for (const id of expectedPins) {
+      assert.equal(rows(html).filter((row) => row === id).length, 1, `${id} renders once`);
+    }
+    const recentRows = rows(recentSection(html));
+    assert.equal(recentRows.length, 10, "Recent opens with ten roots");
+    assert.ok(recentRows.every((id) => !expectedPins.includes(id)), "Recent skips pins");
+    assert.deepEqual(recentRows.slice(0, 3), ["normal-00", "normal-01", "normal-02"]);
+    assert.match(recentSection(html), /data-action="recent-sessions-load-more"/);
+    assert.match(
+      recentSection(html),
+      /class="thread-item[^\"]*recent-project-session[^\"]*" data-sidebar-session-row="normal-00"/,
+    );
+    const normalRowStart = recentSection(html).indexOf('data-sidebar-session-row="normal-00"');
+    const normalRowNext = recentSection(html).indexOf("data-sidebar-session-row=", normalRowStart + 1);
+    const normalRow = recentSection(html).slice(normalRowStart, normalRowNext === -1 ? undefined : normalRowNext);
+    assert.match(
+      normalRow,
+      /class="thread-item-title">normal-00 with a deliberately long session title that must not crowd its project<\/span><\/button><div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project" title="[^"]+">[^<]+<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    const openPinStart = pinnedHtml.indexOf('data-sidebar-session-row="open-pin"');
+    const openPinNext = pinnedHtml.indexOf("data-sidebar-session-row=", openPinStart + 1);
+    const openPinRow = pinnedHtml.slice(openPinStart, openPinNext === -1 ? undefined : openPinNext);
+    assert.match(
+      openPinRow,
+      /<div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project">[^<]+<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    assert.match(
+      blankPathRow,
+      /<div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project">Temporary<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    assert.doesNotMatch(normalRow, /data-project-label/);
+    assert.doesNotMatch(pinnedHtml, /data-project-label/);
+    assert.doesNotMatch(blankPathRow, /data-project-label/);
+    assert.doesNotMatch(pinnedSection(html), /recent-project-session/);
+    assert.doesNotMatch(recentSection(html), /recent-project-session[^\"]*" data-sidebar-session-row="temporary-normal"/);
+    const openProject =
+      html.match(/data-sidebar-project-group="\/open"[\s\S]*?<\/section>/)?.[0] ?? "";
+    assert.equal(rows(openProject).filter((id) => id.startsWith("normal-")).length, 10);
+    // 11 normal + date-row + temporary-normal: three wait behind Load more.
+    assert.ok(!recentRows.includes("temporary-normal"));
+    assert.ok(recentSection(html).includes(
+      catalogs.en.nav.loadMoreCount.replace("{{count}}", "3"),
+    ));
     assert.ok(!rows(html).includes("archived-pin"));
+    const temporaryOnly = render({
+      sessionMeta: {},
+      sessions: [session("temporary-only", null)],
+    });
+    const temporaryOnlyRows = recentSection(temporaryOnly);
+    assert.deepEqual(rows(temporaryOnlyRows), ["temporary-only"]);
+    assert.doesNotMatch(temporaryOnlyRows, /recent-project-session/);
+    assert.match(
+      temporaryOnlyRows,
+      /<div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project">Temporary<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    assert.doesNotMatch(temporaryOnlyRows, /data-project-label/);
     assert.ok(!rows(html).includes("archived-project-pin"));
 
     const unpinned = render({ sessionMeta: {} });
     assert.equal(pinnedSection(unpinned), "");
-    assert.ok(rows(unpinned).includes("temporary-pin"));
     assert.ok(!rows(unpinned).includes("closed-pin"), "unpin respects closed project tabs");
+    // Unpinned rows return to Recent; a closed or archived project stays out.
+    const unpinnedRecent = rows(recentSection(render({ sessionMeta: {}, sessions: pins })));
+    assert.deepEqual(
+      [...unpinnedRecent].sort(),
+      ["archived-pin", "blank-path-pin", "collapsed-pin", "open-pin", "temporary-pin"],
+    );
     const collapsedGroup =
       unpinned.match(/data-sidebar-project-group="\/collapsed"[\s\S]*?<\/section>/)?.[0] ?? "";
     assert.match(
       collapsedGroup,
       /class="sidebar-session-group-body project collapsed"[^>]*aria-hidden="true"/,
     );
-    // A folded group keeps its rows mounted inside a 0fr grid row, so the same
-    // element has to leave the tab order too: `aria-hidden` alone still lets a
-    // keyboard walk into invisible rows.
     assert.match(collapsedGroup, /inert=""/);
-    assert.match(
-      collapsedGroup,
-      /<div class="sidebar-session-group-clip"><div class="sidebar-session-group-list">/,
-    );
-    assert.deepEqual(rows(collapsedGroup), ["collapsed-pin"], "unpin returns to folded history");
+    assert.deepEqual(rows(collapsedGroup), [], "folded history has no mounted session rows");
+    assert.doesNotMatch(collapsedGroup, /sidebar-load-more|sidebar-session-empty/);
 
     // The same three layers carry an expanded group, which is neither hidden
     // from AT nor inert.
@@ -148,6 +202,7 @@ test("sidebar renders global pins once, outside project folding and history limi
     );
     assert.ok(rows(openGroup).length > 0, "an expanded group renders its rows");
     assert.doesNotMatch(openGroup, /sidebar-time-group-header/);
+    assert.doesNotMatch(openGroup, /recent-project-session/);
     assert.match(openGroup, /class="sidebar-load-more"/);
 
     const datedGroup =
@@ -169,13 +224,23 @@ test("sidebar renders global pins once, outside project folding and history limi
     assert.deepEqual(rows(emptyGroup), [], "an empty project renders no session rows");
     const restored = render({ sessionView: { sort: "recent", archived: true } });
     assert.equal(rows(pinnedSection(restored)).length, pins.length);
-    assert.equal(rows(restored).length, new Set(rows(restored)).size);
+    for (const { id } of pins) {
+      assert.equal(rows(restored).filter((row) => row === id).length, 1, `${id} renders once`);
+    }
 
-    const selectedRows = (markup) => [...markup.matchAll(
+    // A project session can show in Recent and in its project at once; both
+    // copies mark the same selection, so compare the distinct ids.
+    const selectedRows = (markup) => [...new Set([...markup.matchAll(
       /class="thread-item active[^"]*" data-sidebar-session-row="([^"]+)"/g,
-    )].map((match) => match[1]);
+    )].map((match) => match[1]))];
+    // `temporary-normal` is older than the first Recent page, so render it
+    // with only the pins around it to keep its row on screen.
     for (const id of ["normal-00", "open-pin", "temporary-normal", "temporary-pin"]) {
-      const selected = render({ activeProjectPath: "/open", activeSessionId: id });
+      const selected = render({
+        activeProjectPath: "/open",
+        activeSessionId: id,
+        ...(id === "temporary-normal" ? { sessions: [...pins, session(id, null)] } : {}),
+      });
       assert.deepEqual(selectedRows(selected), [id]);
       assert.match(selected, /data-sidebar-project-group="\/open" data-current-workspace="true"/);
       assert.match(selected, /sidebar-project-active-dot/);

@@ -56,6 +56,16 @@ const provider: HostProviderRecord = {
 };
 
 describe("createHeadlessLaunchResolver", () => {
+  it("launches with the same saved context cap after a new session selects the model", async () => {
+    const row = { ...provider, models: [{ ...provider.models![0]!, contextWindow: 1_000_000, contextWindowPercent: 20 }] };
+    const { host } = hostWith([row], { p1: "fixture" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    for (const sessionId of ["existing", "new"]) {
+      const launch = await resolver.resolve(sessionId, { providerId: row.id, modelId: "gpt-a" }, {});
+      expect(launch.sidecarParams.provider.modelConfig).toMatchObject({ contextWindow: 200_000, ceilingContextWindow: 1_000_000 });
+    }
+    expect(row.models[0]!.contextWindow).toBe(1_000_000);
+  });
   it("resolves the session's provider, its secret, the shell, skills and project memory", async () => {
     const { host, calls } = hostWith([provider], { p1: "sk-test" });
     const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
@@ -125,6 +135,20 @@ describe("createHeadlessLaunchResolver", () => {
     await expect(resolver.resolve("s1", { providerId: "p2", modelId: "gpt-a" }, {})).rejects.toMatchObject({
       errorCode: "PROVIDER_SECRET_MISSING",
     });
+  });
+
+  it("keeps native strategies but rejects a desktop-only strategy before resolving credentials", async () => {
+    const { host, calls } = hostWith([provider], { p1: "sk-test" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    const session = { providerId: "p1", modelId: "gpt-a" };
+    await expect(resolver.resolve("s1", session, { contextStrategy: "plugin:demo/notes" })).rejects.toMatchObject({
+      errorCode: "CONTEXT_COMPACTION_FAILED", message: expect.stringContaining("headless"),
+    });
+    expect(calls.some((call) => call.method === "providers.getSecret")).toBe(false);
+    for (const contextStrategy of [undefined, "pi-desktop", "codex"]) {
+      const launch = await resolver.resolve("s1", session, { contextStrategy });
+      expect(launch.sidecarParams.contextStrategy).toBe(contextStrategy);
+    }
   });
 
   it("refuses vendor accounts and plugin agents, which need the desktop", async () => {

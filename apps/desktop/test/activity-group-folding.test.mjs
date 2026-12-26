@@ -35,36 +35,11 @@ function translator(catalog) {
 
 const buckets = (...pairs) => pairs.map(([id, count]) => ({ id, count }));
 
-test("a settled group folds by default and follows the switch", () => {
-  // The old size tier is gone: a two-row group and a twenty-row group answer the
-  // same way, because the setting - not the row count - decides.
-  for (const collapseSettled of [true]) {
-    assert.equal(
-      activityGroupStartsOpen({ turnActive: false, groupActive: false, collapseSettled }),
-      false,
-    );
-  }
-  assert.equal(
-    activityGroupStartsOpen({ turnActive: false, groupActive: false, collapseSettled: false }),
-    true,
-    "turning auto-collapse off keeps every settled group open",
-  );
+test("only groups with live work stay open by default", () => {
+  assert.equal(activityGroupStartsOpen({ live: true, runningOperation: false }), true);
+  assert.equal(activityGroupStartsOpen({ live: false, runningOperation: true }), true);
+  assert.equal(activityGroupStartsOpen({ live: false, runningOperation: false }), false);
   assert.equal(ACTIVITY_LABEL_MAX_BUCKETS, 3);
-});
-
-test("live work never folds", () => {
-  for (const collapseSettled of [true, false]) {
-    assert.equal(
-      activityGroupStartsOpen({ turnActive: true, groupActive: false, collapseSettled }),
-      true,
-      "a running turn keeps every group visible",
-    );
-    assert.equal(
-      activityGroupStartsOpen({ turnActive: false, groupActive: true, collapseSettled }),
-      true,
-      "a group that still owns live work keeps its rows visible",
-    );
-  }
 });
 
 test("reasoning stays open only while the live turn is generating it", () => {
@@ -166,10 +141,9 @@ test("the group header states composition and count and drops the issue badge", 
   // The count token is the part that never truncates.
   assert.match(styles, /\.tool-activity-count\.tool-activity-ops\s*\{[^}]*flex:\s*none;/);
   assert.match(styles, /\.tool-activity-label\s*\{[^}]*text-overflow:\s*ellipsis;/);
-  // Both nested levels read their own switch; neither inherits the other.
   assert.match(
     activityGroup,
-    /activityGroupStartsOpen\(\{\s*turnActive,\s*groupActive: live,\s*collapseSettled: collapseSettledGroups,\s*\}\)/,
+    /activityGroupStartsOpen\(\{ live, runningOperation \}\)/,
   );
   assert.match(items, /autoOpen=\{thinkingRowStartsOpen\(\{ streaming, collapseSettled: collapseThinking \}\)\}/);
 });

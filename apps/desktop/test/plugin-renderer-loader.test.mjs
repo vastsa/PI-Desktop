@@ -181,6 +181,49 @@ test("onLoad gets a frozen pi bound to its plugin, and what it registers shows u
   assert.deepEqual(h.warnings, []);
 });
 
+test("one load owns batched updates, lazy work and nested resource teardown", async () => {
+  let pi;
+  let handle;
+  let signal;
+  const pending = deferred();
+  const changes = [];
+  const host = harness({ [url()]: { onLoad(api) {
+    pi = api;
+    handle = api.slots.register({ id: "chart", slot: "entryExtra", load: async (active) => {
+      signal = active;
+      return pending.promise;
+    } });
+    api.slots.register({ slot: "entryExtra", component });
+  } } });
+  host.registry.subscribe(() => changes.push(host.registry.stats().registrations));
+  await host.loader.load(spec());
+  assert.deepEqual(changes, [2]);
+  assert.equal(signal, undefined);
+  pi.slots.batch(() => { handle.update({ order: -1 }); handle.update({ order: -2 }); });
+  const entry = host.registry.entriesFor("entryExtra")[0];
+  const loading = entry.load();
+  assert.equal(entry.load(), loading);
+  await tick();
+  assert.equal(signal.aborted, false);
+  const scope = pi.slots.createScope();
+  const cleaned = [];
+  scope.add(() => cleaned.push("first"));
+  scope.add(() => { throw new Error("cleanup"); });
+  scope.add(() => cleaned.push("last"));
+  await host.loader.unload(PLUGIN);
+  assert.equal(scope.signal.aborted, true);
+  assert.equal(signal.aborted, true);
+  scope.dispose();
+  scope.add(() => cleaned.push("late"));
+  assert.deepEqual(cleaned, ["last", "first", "late"]);
+  assert.equal(host.warnings.length, 1);
+  assert.deepEqual(changes, [2, 2, 0]);
+  pending.resolve(component);
+  await assert.rejects(loading, { name: "AbortError" });
+  assert.throws(() => handle.update({ order: 1 }), unloadedError);
+  assert.throws(() => pi.slots.createScope(), unloadedError);
+});
+
 test("a module's default export can carry onLoad and onUnload", async () => {
   const seen = [];
   const h = harness({
@@ -491,6 +534,51 @@ test("the same generation is one load; a new generation ends it at once and repl
   assert.deepEqual(seen, ["g1 load", "g1 unload", "g2 load"]);
   assert.deepEqual(labels(), ["g2"]);
   assert.deepEqual(h.imports, [url(), url(PLUGIN, 2)]);
+});
+
+test("manifest demand loads once per live generation, ignores stale requests and retires old mounts", async () => {
+  const activateOn = [{ slot: "blockRenderer", key: "demo.lab:chart" }, { slot: "toolCard", key: "lookup" }, { slot: "composerTrigger", key: "#" }];
+  const host = harness({ [url()]: { onLoad(pi) {
+    pi.slots.register({ slot: "blockRenderer", language: "demo.lab:chart", component });
+  } } });
+  const first = spec(PLUGIN, { activateOn });
+  host.loader.sync([first]);
+  const demand = host.registry.demand;
+  const stale = demand.getSnapshot().get("composerTrigger:#");
+  host.loader.sync([]);
+  stale();
+  assert.deepEqual(host.imports, []);
+  host.loader.sync([first]);
+  assert.equal(demand.getSnapshot().has("blockRenderer:other:chart"), false);
+  demand.getSnapshot().get("blockRenderer:demo.lab:chart")();
+  demand.getSnapshot().get("toolCard:plugin_demo_lab_lookup")();
+  await tick();
+  assert.deepEqual(host.imports, [url()]);
+  assert.ok(host.registry.entryForKey("blockRenderer", "demo.lab:chart"));
+  assert.equal(demand.getSnapshot().size, 0);
+  host.loader.sync([spec(PLUGIN, { activateOn, generation: 2 })]);
+  assert.equal(host.registry.stats().registrations, 0);
+  assert.deepEqual(host.imports, [url()]);
+  host.loader.sync([]);
+  assert.equal(demand.getSnapshot().size, 0);
+});
+
+test("a withdrawn pending renderer cannot start and releases a shared symbol to the next candidate", async () => {
+  const trigger = { activateOn: [{ slot: "composerTrigger", key: "@" }] };
+  const host = harness({ [url("demo.b")]: { onLoad(pi) {
+    pi.slots.register({ slot: "composerTrigger", trigger: "@", items: () => [] });
+  } } });
+  host.loader.sync([spec(PLUGIN, trigger), spec("demo.b", trigger)]);
+  const demand = host.registry.demand;
+  const obsolete = demand.getSnapshot().get("composerTrigger:@");
+  await host.loader.unload(PLUGIN);
+  obsolete();
+  assert.deepEqual(host.imports, []);
+  demand.getSnapshot().get("composerTrigger:@")();
+  await tick();
+  assert.equal(host.registry.triggerFor("@")?.pluginId, "demo.b");
+  assert.equal(demand.getSnapshot().size, 0);
+  host.loader.sync([]);
 });
 
 test("sync loads exactly the given plugins and leaves failed ones failed", async () => {

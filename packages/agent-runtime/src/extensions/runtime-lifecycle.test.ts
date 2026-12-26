@@ -2,9 +2,10 @@ import { createServer } from "node:http";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventEnvelope } from "@pi-desktop/shared";
 import { DesktopAgentRuntime } from "../runtime.js";
+import { builtinModeDefinition } from "../mode-definitions.js";
 import { clearTrustedExtensionCache } from "./runner.js";
 
 afterEach(() => clearTrustedExtensionCache());
@@ -54,6 +55,44 @@ async function probeExtensionCwd(options: { projectPath?: string; scratchDir: st
 }
 
 describe("Desktop extension lifecycle", () => {
+  it("does not turn a legacy ptc snapshot into builtin PTC through an extension's newSession", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-hooks-new-session-"));
+    const entry = join(root, "extension.ts");
+    writeFileSync(entry, `export default function (pi) {
+      pi.registerCommand("fresh", { handler: async (_args, ctx) => { await ctx.newSession(); } });
+    }`);
+    const created: unknown[] = [];
+    const runtime = new DesktopAgentRuntime({
+      host: {
+        call: async <Result>(method: string, params?: unknown) => {
+          if (method === "session.create") created.push(params);
+          return {} as Result;
+        },
+        onNotification: () => () => {},
+      },
+      sessionId: "legacy", projectPath: root, mode: "ptc", thinkingLevel: "off",
+      modeDefinition: { ...builtinModeDefinition("plan")!, source: "user", id: "ptc", legacyPtc: true },
+      provider: {
+        id: "fixture", name: "Fixture", apiKey: "", authKind: "none",
+        baseUrl: "http://127.0.0.1:1/v1", modelId: "fixture",
+        supportsReasoning: false, supportedThinkingLevels: ["off"],
+      },
+      commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+      trustedExtensions: [{ id: entry, entry, label: "Fresh", root, source: "plugin" }],
+      onEvent: () => {},
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.runTrustedExtensionCommand("fresh", "");
+      runtime.setMode("ptc");
+      await runtime.runTrustedExtensionCommand("fresh", "");
+      expect(created).toMatchObject([{ mode: "plan" }, { mode: "ptc" }]);
+    } finally {
+      await runtime.dispose();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("loads trusted extensions once when the first calls race the lazy import", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-hooks-load-race-"));
     const entry = join(root, "extension.ts");
@@ -262,5 +301,108 @@ it("retains local extension loading but rejects implicit workspace exec for a re
     expect((globalThis as Record<string, unknown>)[key]).toEqual({ cwd: "/remote/workspace", errorCode: "CAPABILITY_UNAVAILABLE", helper: "local-model-helper" });
   } finally {
     await runtime.dispose(); delete (globalThis as Record<string, unknown>)[key]; rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("correlates provider request and response hooks with a local contextRequestId and exposes autoCompactAt", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-context-request-id-"));
+  const entry = join(root, "telemetry.mjs");
+  const slowFirstResponse = deferred<void>();
+  const key = `__piProviderHookProbe_${Math.random().toString(36).slice(2)}`;
+  const observed: {
+    requests: Array<{ handler: number; id: unknown; step: unknown }>;
+    responses: Array<{ id: unknown; tag: unknown }>;
+    usages: unknown[];
+  } = { requests: [], responses: [], usages: [] };
+  (globalThis as Record<string, unknown>)[key] = { observed, waitFirst: () => slowFirstResponse.promise };
+  writeFileSync(entry, `export default function (pi) {
+    const probe = globalThis[${JSON.stringify(key)}];
+    pi.on("before_provider_request", async (event) => {
+      probe.observed.requests.push({ handler: 1, id: event.contextRequestId, step: event.payload.step });
+      return { ...event.payload, chain: ["h1"] };
+    });
+    pi.on("before_provider_request", async (event) => {
+      probe.observed.requests.push({ handler: 2, id: event.contextRequestId, step: event.payload.step });
+      return { ...event.payload, chain: [...event.payload.chain, "h2"] };
+    });
+    pi.on("after_provider_response", async (event) => {
+      if (event.response?.tag === "first") await probe.waitFirst();
+      probe.observed.responses.push({ id: event.contextRequestId, tag: event.response?.tag });
+    });
+    pi.registerCommand("usage", { handler: (_args, ctx) => {
+      probe.observed.usages.push(ctx.getContextUsage());
+    } });
+  }`);
+  const runtime = new DesktopAgentRuntime({
+    host: { call: async () => ({}), onNotification: () => () => {} } as never,
+    sessionId: "context-request-id",
+    projectPath: root,
+    mode: "agent",
+    thinkingLevel: "off",
+    provider: {
+      id: "gateway",
+      name: "Local Gateway",
+      apiKey: "",
+      authKind: "none",
+      baseUrl: "http://127.0.0.1:1/v1",
+      modelId: "gateway/coder-max",
+      supportsReasoning: false,
+      supportedThinkingLevels: ["off"],
+      modelConfig: {
+        source: "generic",
+        name: "gateway/coder-max",
+        baseUrl: "http://127.0.0.1:1/v1",
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128_000,
+        maxTokens: 16_000,
+      },
+    },
+    commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+    trustedExtensions: [{ id: entry, entry, label: "Telemetry", root, source: "plugin" }],
+    onEvent: () => {},
+  });
+  try {
+    await runtime.loadTrustedExtensions();
+    const rt = runtime as any;
+    const notePayloadReplacement = vi.fn();
+    const first = rt.withExtensionProviderHooks({}, rt.model, rt.provider, notePayloadReplacement, () => 0);
+    const second = rt.withExtensionProviderHooks({}, rt.model, rt.provider, notePayloadReplacement, () => 0);
+    const firstPayload = await first.onPayload({ step: "one" }, rt.model);
+    const secondPayload = await second.onPayload({ step: "two" }, rt.model);
+    expect(firstPayload).toEqual({ step: "one", chain: ["h1", "h2"] });
+    expect(secondPayload).toEqual({ step: "two", chain: ["h1", "h2"] });
+    expect(notePayloadReplacement).toHaveBeenCalledTimes(2);
+    expect("contextRequestId" in firstPayload).toBe(false);
+
+    await first.onResponse({ tag: "first" }, rt.model);
+    await second.onResponse({ tag: "second" }, rt.model);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(observed.responses).toEqual([{ id: 2, tag: "second" }]);
+    slowFirstResponse.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(observed.requests).toEqual([
+      { handler: 1, id: 1, step: "one" },
+      { handler: 2, id: 1, step: "one" },
+      { handler: 1, id: 2, step: "two" },
+      { handler: 2, id: 2, step: "two" },
+    ]);
+    expect(observed.responses).toEqual([
+      { id: 2, tag: "second" },
+      { id: 1, tag: "first" },
+    ]);
+
+    await runtime.runTrustedExtensionCommand("usage", "");
+    rt.compactionEnabled = false;
+    await runtime.runTrustedExtensionCommand("usage", "");
+    expect(observed.usages).toMatchObject([
+      { contextWindow: 121_600, autoCompactAt: 108_800 },
+      { contextWindow: 121_600, autoCompactAt: null },
+    ]);
+  } finally {
+    await runtime.dispose();
+    delete (globalThis as Record<string, unknown>)[key];
+    rmSync(root, { recursive: true, force: true });
   }
 });

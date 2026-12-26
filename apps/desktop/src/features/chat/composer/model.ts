@@ -8,12 +8,13 @@ import type {
   ThinkingLevel,
 } from "@pi-desktop/shared";
 import {
+  BUILTIN_MODE_IDS,
   isSessionThinkingLevel,
   PERMISSION_MODES,
   sessionThinkingMenuLevels,
 } from "@pi-desktop/shared";
 import { sameComposerModelId } from "../../../lib/composer-models.ts";
-import type { ComposerPluginPart } from "../../../lib/composer-smart-stop";
+import type { ComposerDraftFileReference, ComposerPluginPart } from "../../../lib/composer-smart-stop";
 import { providerThinkingLevels } from "../../../lib/session-thinking.ts";
 
 export const COMPOSER_MIN_HEIGHT_PX = 28;
@@ -32,11 +33,12 @@ export const PLACEHOLDER_KEYS = {
   ],
 } as const;
 
-export const MODE_CYCLE: readonly Mode[] = ["agent", "plan", "goal"];
+export const MODE_CYCLE: readonly Mode[] = BUILTIN_MODE_IDS;
 
 /** Builtin modes only; a user mode is labelled as written (features/modes). */
 export const MODE_LABEL_KEYS: Record<BuiltinMode, string> = {
   agent: "settings.modeAgent",
+  ptc: "settings.modePtc",
   plan: "settings.modePlan",
   goal: "settings.modeGoal",
 };
@@ -61,11 +63,12 @@ export type ComposerPrefill = {
 export type ComposerFileReference = {
   size?: number;
   localReference?: string;
+  lineRange?: import("@pi-desktop/shared").FileLineRange;
   id: string;
   sessionId: string;
   path: string;
   name: string;
-  kind: "image" | "file" | "session" | "directory" | "agent";
+  kind: NonNullable<ComposerDraftFileReference["kind"]>;
   mimeType?: string;
   token?: string;
   plugin?: ComposerPluginPart;

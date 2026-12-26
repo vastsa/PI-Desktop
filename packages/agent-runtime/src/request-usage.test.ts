@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { accountModelStream } from "./request-usage.js";
 import { usageFromPi } from "./agent-messages.js";
@@ -11,6 +11,78 @@ function response(): AssistantMessage {
 }
 
 describe("physical request accounting", () => {
+  it.each(["thinking_delta", "text_delta"] as const)("measures the first nonempty %s, not stream start", async (type) => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      const message = response();
+      const inner = createAssistantMessageEventStream();
+      const stream = accountModelStream({ id: message.model, provider: message.provider }, () => inner);
+      const iterator = stream[Symbol.asyncIterator]();
+      inner.push({ type: "start", partial: message });
+      await iterator.next();
+      inner.push({ type, contentIndex: 0, delta: "", partial: message });
+      await iterator.next();
+      clock.mockReturnValue(180);
+      inner.push({ type, contentIndex: 0, delta: "first", partial: message });
+      await iterator.next();
+      clock.mockReturnValue(360);
+      inner.push({ type: "done", reason: "stop", message });
+      inner.end();
+      await iterator.next();
+      clock.mockReturnValue(500);
+      expect(usageFromPi((await stream.result()).usage)?.modelCall).toEqual({
+        firstTokenMs: 80, durationMs: 260, stopReason: "stop",
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("keeps a tool-only stop without inventing first-token latency", async () => {
+    const message = response();
+    message.stopReason = "toolUse";
+    const stream = accountModelStream({ id: message.model, provider: message.provider }, () => {
+      const inner = createAssistantMessageEventStream();
+      inner.push({ type: "done", reason: "toolUse", message });
+      inner.end();
+      return inner;
+    });
+    const call = usageFromPi((await stream.result()).usage)?.modelCall;
+    expect(call?.stopReason).toBe("toolUse");
+    expect(call?.firstTokenMs).toBeUndefined();
+  });
+
+  it.each([[0, 0], [0, 4], [9, 0]])("retains cache read/write %j/%j through accounting and replay", async (cacheRead, cacheWrite) => {
+    const reports: MessageUsage[] = [];
+    const stream = accountModelStream({ id: "physical", provider: "openai" }, () => {
+      const inner = createAssistantMessageEventStream();
+      const message = response();
+      Object.assign(message.usage, { cacheRead, cacheWrite, totalTokens: 15 + cacheRead + cacheWrite });
+      inner.push({ type: "done", reason: "stop", message });
+      inner.end();
+      return inner;
+    }, { onUsage: (usage) => reports.push(usage) });
+    for await (const _event of stream) { /* Consume the actual Pi stream. */ }
+    const replayed = usageFromPi((await stream.result()).usage);
+    expect(reports).toHaveLength(1);
+    for (const usage of [reports[0], replayed, addUsage(reports[0], replayed)]) {
+      expect(usage).toMatchObject({ cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite,
+        totalTokens: 15 + cacheRead + cacheWrite });
+    }
+  });
+
+  it.each([undefined, NaN, -1])("keeps invalid or absent cache usage unknown: %s", (value) => {
+    const message = response();
+    for (const key of ["cacheRead", "cacheWrite"] as const) {
+      if (value === undefined) Reflect.deleteProperty(message.usage, key);
+      else message.usage[key] = value;
+    }
+    const usage = usageFromPi(message.usage);
+    expect(usage).toBeDefined();
+    expect(usage?.cacheReadTokens).toBeUndefined();
+    expect(usage?.cacheWriteTokens).toBeUndefined();
+  });
+
   it("reports once across iteration and result and preserves unknown price through replay", async () => {
     const reports: MessageUsage[] = [];
     const stream = accountModelStream({ id: "physical", provider: "openai" }, () => {

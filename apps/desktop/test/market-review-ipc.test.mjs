@@ -70,6 +70,40 @@ function setup(responses = {}, { host = true } = {}) {
   return { invoke, calls };
 }
 
+test("host slot commands stay with the declared live owner through workspace lookup", async () => {
+  const handlers = new Map();
+  const calls = [];
+  const owner = { pluginId: "demo.lab", slotId: "run" };
+  let live = { ready: true, manifest: { contributes: { uiSlots: [{ id: "run", command: "demo.run" }] } } };
+  let commandOwner = owner.pluginId;
+  let inScope = true;
+  loadMarketIpc()({
+    registrar: { handle: (name, handler) => handlers.set(name, handler) },
+    getHost: () => null,
+    optionalWorkspaceRoot: async () => "/app",
+    pluginActiveInProject: () => inScope,
+    plugins: {
+      getLoaded: () => live,
+      getCommands: () => [{ id: "demo.run", pluginId: commandOwner, run: async (...args) => calls.push(args) }],
+      drainToasts: () => [],
+    },
+  });
+  const run = handlers.get(IPC.invoke.commandPaletteExecute);
+  await run("demo.run", owner);
+  await assert.rejects(run("builtin.settings", owner));
+  await assert.rejects(run("demo.run", { ...owner, slotId: "missing" }));
+  commandOwner = "other.plugin";
+  await assert.rejects(run("demo.run", owner));
+  commandOwner = owner.pluginId;
+  inScope = false;
+  await assert.rejects(run("demo.run", owner));
+  inScope = true;
+  const pending = run("demo.run", owner);
+  live = { ...live };
+  await assert.rejects(pending);
+  assert.deepEqual(calls, [[]]);
+});
+
 test("review channels are registered and allowed through the preload gate", () => {
   assert.equal(IPC.invoke.marketReviewSummaries, "pi-desktop/market/reviewSummaries");
   assert.equal(IPC.invoke.marketReviews, "pi-desktop/market/reviews");
@@ -165,4 +199,48 @@ test("review reads require a running host", async () => {
   await assert.rejects(invoke(IPC.invoke.marketReviewSummaries, { pluginIds: ["demo.hello"] }), {
     message: "host unavailable",
   });
+});
+
+test("browse forwards only the shaped query and returns the host page unchanged", async () => {
+  assert.equal(IPC.invoke.marketBrowse, "pi-desktop/market/browse");
+  assert.equal(IPC_WHITELIST.has(IPC.invoke.marketBrowse), true);
+  const page = { plugins: [], total: 0, page: 1, pageSize: 24, pageCount: 0, source: "remote" };
+  const { invoke, calls } = setup({ "market.browse": page });
+  const answer = await invoke(IPC.invoke.marketBrowse, {
+    query: "todo",
+    category: "Tools",
+    sort: "popular",
+    seed: 42,
+    page: 3,
+    pageSize: 24,
+    extra: "dropped",
+  });
+  assert.equal(answer, page);
+  assert.deepEqual(calls, [
+    {
+      method: "market.browse",
+      params: { query: "todo", category: "Tools", sort: "popular", seed: 42, page: 3, pageSize: 24 },
+    },
+  ]);
+});
+
+test("browse drops malformed fields instead of passing them to the host", async () => {
+  const { invoke, calls } = setup({ "market.browse": {} });
+  await invoke(IPC.invoke.marketBrowse, { query: 7, sort: null, seed: -1, page: 1.5, pageSize: "24" });
+  await invoke(IPC.invoke.marketBrowse);
+  for (const call of calls) {
+    assert.deepEqual(call.params, {
+      query: "",
+      category: "",
+      sort: "",
+      seed: undefined,
+      page: undefined,
+      pageSize: undefined,
+    });
+  }
+});
+
+test("browse without a host rejects instead of answering an empty page", async () => {
+  const { invoke } = setup({}, { host: false });
+  await assert.rejects(() => invoke(IPC.invoke.marketBrowse, {}), /host unavailable/);
 });

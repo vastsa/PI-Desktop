@@ -18,8 +18,16 @@ const toolSources = await readFile(
   new URL("../../../crates/host-core/src/tools/mod.rs", import.meta.url),
   "utf8",
 );
+const bashLaunch = await readFile(
+  new URL("../../../crates/host-core/src/tools/bash_launch.rs", import.meta.url),
+  "utf8",
+);
 const rpcSources = await readFile(
   new URL("../../../crates/host-core/src/rpc/mod.rs", import.meta.url),
+  "utf8",
+);
+const projectRemoveRpcSources = await readFile(
+  new URL("../../../crates/host-core/src/rpc/project_remove_rpc.rs", import.meta.url),
   "utf8",
 );
 const backgroundTasks = await readFile(
@@ -32,6 +40,10 @@ const bar = await readFile(
 );
 const controller = await readFile(
   new URL("../src/features/chat/background-tasks/useBackgroundTasks.ts", import.meta.url),
+  "utf8",
+);
+const liveSubagents = await readFile(
+  new URL("../src/features/chat/subagents/live-subagents-store.ts", import.meta.url),
   "utf8",
 );
 const api = await readFile(new URL("../src/lib/api.ts", import.meta.url), "utf8");
@@ -50,7 +62,7 @@ const i18nEn = await readFile(
 
 test("the Bash schema advertises runInBackground and the tool description explains when to use it", () => {
   assert.match(runtime, /runInBackground: Type\.Optional\(\s*Type\.Boolean/);
-  assert.match(runtime, /runInBackground: true for long-lived processes/);
+  assert.match(runtime, /runInBackground: true for long-lived/);
 });
 
 test("the runtime forwards runInBackground on a Bash tools.execute call", () => {
@@ -60,19 +72,20 @@ test("the runtime forwards runInBackground on a Bash tools.execute call", () => 
   );
 });
 
-test("host-core parses runInBackground on ToolsExecuteParams and skips the cancellation registry for it", () => {
+test("host-core accepts optional Bash background and initial-wait flags", () => {
+  const params = toolSources.match(/pub struct ToolsExecuteParams \{([\s\S]*?)^\}/m)?.[1];
+  assert.ok(params, "ToolsExecuteParams must define the Host wire fields");
+  assert.match(params, /#\[serde\(default\)\]\s+pub run_in_background: bool,/);
+  assert.match(params, /#\[serde\(default\)\]\s+pub yield_after_initial_wait: bool,/);
+  assert.match(toolSources, /use bash_launch::tool_bash;/);
   assert.match(
-    toolSources,
-    /pub run_in_background: bool,\s*\n\s*pub timeout_ms/,
-  );
-  assert.match(
-    toolSources,
-    /if options\.run_in_background \{[\s\S]*?spawn_background_task_detached/,
+    bashLaunch,
+    /if options\.run_in_background \{[\s\S]*?spawn_background_task_with_continuation/,
   );
 });
 
 test("a background Bash call returns a backgroundTaskId and never a blocking stdout payload", () => {
-  assert.match(toolSources, /"backgroundTaskId": started/);
+  assert.match(bashLaunch, /"backgroundTaskId": started/);
 });
 
 test("turn cancellation and timeout cannot reach a background task: it never registers a bash cancellation", () => {
@@ -144,32 +157,52 @@ test("the running/stopped/failed/exited labels are translated", () => {
   assert.match(i18nEn, /backgroundTasks: \{[^}]*running: "Running"/);
 });
 
-test("the container shows only live work: a finished row expires and can be removed", async () => {
+test("the container shows only live work: a finished row leaves as soon as it ends", async () => {
   const visibility = await readFile(
     new URL("../src/features/chat/background-tasks/bar-visibility.ts", import.meta.url),
     "utf8",
   );
-  // The grace window is a named constant, not a magic number in the component.
-  assert.match(visibility, /export const ENDED_VISIBLE_MS = 10_000;/);
-  assert.match(controller, /selectVisibleTasks\(visibility, sessionTasks, clock, expandedId\)/);
-  assert.match(controller, /observeTasks\(current, result\.tasks, observedAt\)/);
+  // Live means running, or a continuation decision still pending; the row
+  // being read is the only ended row that stays (#2632).
+  assert.match(visibility, /task\.state === "running"/);
+  assert.match(visibility, /task\.continuation === "pending"/);
+  assert.match(visibility, /task\.id === pinnedId/);
+  assert.match(controller, /selectVisibleTasks\(sessionTasks, expandedId\)/);
+  // The pin on a row being read ends when its preview leaves the screen —
+  // collapse, or a switch to a Todo panel that is actually visible — unless
+  // the task still runs, whose preview survives the switch and picks up the
+  // same read on return (#2634). The panel that resolves decides, not the
+  // remembered choice: a remembered Todo whose side emptied has already
+  // fallen back to Tasks.
+  assert.match(controller, /const reading = isReading\(dock, sides, expandedId\)/);
+  assert.match(controller, /if \(expandedId === null \|\| reading\) return;/);
+  assert.match(controller, /if \(pinnedTask\?\.state !== "running"\) setExpandedId\(null\)/);
+  // The effect re-runs on every session task snapshot: that is what closes
+  // the pin when a running task ends while its panel is hidden.
+  assert.match(controller, /\}, \[reading, expandedId, sessionTasks\]\)/);
+  // A session switch closes the preview too.
+  assert.match(controller, /useEffect\(\(\) => \{\n    setExpandedId\(null\);\n  \}, \[sessionId\]\)/);
   // Removal is refused for a live task in the state layer, not just by hiding
   // the control.
-  assert.match(visibility, /task\.state === "running"\) return state;/);
   assert.match(controller, /if \(!task \|\| task\.state === "running"\)/);
-  assert.match(controller, /dismissTask\(current, task\)/);
   // A finished row offers removal instead of stopping.
   assert.match(bar, /\{t\("backgroundTasks\.dismiss"\)\}/);
   assert.match(bar, /onClick=\{\(\) => onRemove\(task\.id\)\}/);
 });
 
-test("the container filters to the active session and badges new work", () => {
+test("the container filters to the active session and badges its running work", () => {
   assert.match(controller, /task\.sessionId === sessionId/);
   // The wire contract stays session-agnostic.
   assert.match(controller, /api\.backgroundTasksList\(\)/);
-  // The badge clears only when the user enters the tasks tab.
-  assert.match(controller, /const openTasksTab = useCallback/);
-  assert.match(controller, /clearBadge\(selectTab\(current, sessionId, "tasks"\), sessionId\)/);
+  // The badge is the running-row count, derived from the rows — never view
+  // state a tab click can clear (#2632).
+  assert.match(controller, /const badge = sides\.runningTasks/);
+  // Both sides and the panel rule come from dock-state, so the render rule,
+  // the badge rule, and the preview rule share one tab decision.
+  assert.match(controller, /import \{[\s\S]*?sidesFor,[\s\S]*?visibleDockTab,[\s\S]*?\} from "\.\/dock-state"/);
+  // A row being read keeps the tasks panel on screen: the auto tab rule does
+  // not switch to Todo underneath an open preview (#2634).
+  assert.match(controller, /visibleDockTab\(dock, sides, reading\)/);
 });
 
 test("deleting a session signals its tasks from the shared cleanup path only", () => {
@@ -177,15 +210,60 @@ test("deleting a session signals its tasks from the shared cleanup path only", (
   // the one place a stop is issued. There is no archive RPC: archiving is a
   // renderer flag, which is what keeps it from killing live processes.
   const cleanup = rpcSources.match(
-    /fn drop_session_side_data\(st: &AppState, id: &str\) \{([\s\S]*?)\n\}/,
+    /fn drop_session_side_data\(st: &mut AppState, id: &str\) \{([\s\S]*?)\n\}/,
   );
   assert.ok(cleanup, "the shared per-session cleanup must exist");
   assert.match(cleanup[1], /st\.background_tasks\.stop_session_running\(id\);/);
+  assert.equal(rpcSources.match(/st\.background_tasks\.stop_session_running\(id\);/g)?.length, 1,
+    "only the shared deletion cleanup signals background tasks");
   // Deleting is the only caller of that cleanup, and no archive method exists.
+  // Project removal lives in its own RPC module, so count both sources.
   assert.equal(
-    rpcSources.match(/drop_session_side_data\(&st, id\);/g)?.length,
+    (rpcSources + projectRemoveRpcSources).match(/drop_session_side_data\(&mut st, id\);/g)?.length,
     2,
     "both deletion paths reach the shared cleanup",
   );
   assert.doesNotMatch(rpcSources, /"session\.archive"/);
+});
+
+test("TaskDock stops subagents through the shared coordinator and uses labeled regions without tabs", () => {
+  assert.match(bar, /import \{ requestSubagentStop, useStops \} from "\.\.\/lib\/subagent-stops"/);
+  assert.doesNotMatch(bar, /api\.stopSubagents/);
+  assert.match(bar, /onStop=\{\(id\) => void requestSubagentStop\(sessionId, \[id\]\)\}/);
+  assert.match(bar, /const stoppingSubagentIds = useMemo/);
+  assert.match(bar, /tabbed=\{showTabs\}/);
+  assert.match(bar, /role=\{tabbed \? "tabpanel" : "region"\}/);
+});
+
+test("background output polling is serialized with request sequencing and recovers stale errors", () => {
+  assert.match(controller, /let inFlight = false;[\s\S]*?if \(inFlight\) \{\s*queued = true;/);
+  assert.match(controller, /const seq = \+\+requestSeq;/);
+  assert.match(controller, /seq < appliedSeq \|\| seq !== requestSeq/);
+  assert.match(controller, /current\.collapsed === collapsed \? current : \{\s*\.\.\.current, collapsed \}/);
+  assert.match(controller, /current === "load" \? null : current/);
+  assert.match(controller, /current === "stop" \|\| current === "remove" \? null : current/);
+  assert.match(controller, /current === "remove" \? null : current/);
+});
+
+test("a stop or remove failure clears when switching to another session", () => {
+  assert.match(
+    controller,
+    /useEffect\(\(\) => \{\s*setError\(\(current\) => \(current === "stop" \|\| current === "remove" \? null : current\)\);\s*\}, \[sessionId\]\);/,
+  );
+});
+
+test("passive live subagent surfaces load the initial snapshot once and ignore stale loads", () => {
+  assert.match(liveSubagents, /export function syncLiveBackgroundTasks\(\): void \{/);
+  assert.match(liveSubagents, /function scheduleLoadRetry\(sessionId: string\): void \{/);
+  assert.match(liveSubagents, /function scheduleBackgroundRetry\(\): void \{/);
+  assert.match(liveSubagents, /const LOAD_RETRY_LIMIT = 5;/);
+  assert.match(liveSubagents, /export function loadLiveSubagents\(sessionId: string, options: \{ force\?: boolean \} = \{\}\): void/);
+  assert.match(liveSubagents, /if \(!options\.force && loadedSessions\.has\(sessionId\)\) return;/);
+  assert.match(liveSubagents, /if \(loadsInFlight\.has\(sessionId\)\) return;/);
+  assert.match(liveSubagents, /if \(\(sessionEpochs\.get\(sessionId\) \?\? 0\) !== epoch\) return;/);
+  assert.match(
+    liveSubagents,
+    /export function useLiveSubagentsBootstrap\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);[\s\S]*?syncLiveBackgroundTasks\(\);[\s\S]*?loadLiveSubagents\(sessionId\);/,
+  );
+  assert.match(liveSubagents, /export function useLiveSubagentsPassive\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);/);
 });

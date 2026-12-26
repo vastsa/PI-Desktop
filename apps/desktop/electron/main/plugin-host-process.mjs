@@ -17,28 +17,105 @@
  *   *      -> *      { t: "res", id, ok, value } | { t: "res", id, ok: false, error: { code, message } }
  *   parent -> child  { t: "event", event, ... }           push, no reply (bus.message, host events)
  *   child  -> parent { t: "log", level, message }         diagnostics, fire and forget
+ *   child  -> parent { t: "ping", id } / parent -> child { t: "pong", id }
+ *                                                    keepalive proving the parent is alive
  */
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { parseContextCardItems } from "@pi-desktop/plugin-sdk";
+import { clearLoadedExpertModules, handleExpertParentCall } from "./experts/plugin-expert-host.mjs";
 
 const parentPort = process.parentPort;
 
-/** Electron utilityProcess and node:child_process disagree on the transport. */
-function send(message) {
-  if (parentPort) parentPort.postMessage(message);
-  else process.send?.(message);
+// Once the parent channel is gone, diagnostics must never re-enter it: every
+// further send attempt would only produce a new failure to report. One stderr
+// note is the last thing a broken channel gets. The terminal path is
+// idempotent: whichever failure surface gets here first (a synchronous throw
+// in `send`, an async delivery error callback, or a process-level transport
+// error) runs the single `process.exit` — later arrivals see the flag and stop.
+let transportBroken = false;
+let exitStarted = false;
+
+function markBrokenAndExit(error) {
+  if (transportBroken) return;
+  transportBroken = true;
+  const reason = error?.code || error?.message || String(error ?? "unknown");
+  try {
+    process.stderr.write(`plugin host: parent IPC channel is broken (${reason})\n`);
+  } catch {
+    // Even stderr can be gone (closed pipe); nothing left to report to.
+  }
+  if (exitStarted) return;
+  exitStarted = true;
+  // The channel to the owner is gone: nothing this process does is useful
+  // anymore, and lingering here would leak the plugin host. A settled
+  // process.exit cannot recurse through further diagnostics.
+  process.exit(0);
 }
 
-function onHostMessage(handler) {
-  if (parentPort) parentPort.on("message", (event) => handler(event.data));
-  else process.on("message", handler);
+// Async delivery failures on the node IPC channel do not throw inside `send`:
+// with the parent connector gone, `process.send` fails asynchronously and the
+// channel reports it as a process-level `error` event (typically EPIPE).
+// Handling it here keeps it out of `uncaughtException`, where the diagnostics
+// send would otherwise recurse forever. It is the same terminal break.
+process.on("error", (error) => {
+  markBrokenAndExit(error);
+});
+if (parentPort) {
+  // Electron's pinned parent-port never surfaces `disconnect`: the gone
+  // connector shows up as `close`, and undeliverable frames as `messageerror`.
+  // Treat both as the same terminal break.
+  parentPort.on("close", () => markBrokenAndExit(new Error("parent-port closed")));
+  parentPort.on("messageerror", (error) => markBrokenAndExit(error));
+}
+
+/**
+ * Send over the parent transport. On the node IPC channel delivery is
+ * asynchronous: failures are reported through `onDeliveryError` (or the
+ * process-level `error` handler above), never synchronously, so callers must
+ * not assume `send` returning means the parent received the frame.
+ */
+function send(message, onDeliveryError) {
+  if (parentPort) parentPort.postMessage(message);
+  else process.send?.(message, (error) => onDeliveryError?.(error));
+}
+
+/** Best-effort send. Never throws, so callers that report failures through
+ * this channel cannot recurse into reporting the failure of the report. */
+function trySend(message) {
+  if (transportBroken) return false;
+  try {
+    send(message, (error) => {
+      if (error) markBrokenAndExit(error);
+    });
+    return true;
+  } catch (error) {
+    markBrokenAndExit(error);
+  }
+  return false;
 }
 
 function log(level, message) {
-  send({ t: "log", level, message: String(message) });
+  trySend({ t: "log", level, message: String(message) });
 }
+
+// Keepalive tunables. The parent answers every `ping` with a `pong`; missing
+// that round-trip repeatedly means the parent (or its connector) is gone.
+function positiveIntEnv(name, fallback) {
+  const raw = Number(process.env[name]);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+const PING_INTERVAL_MS = positiveIntEnv("PI_PLUGIN_PING_INTERVAL_MS", 10_000);
+const PING_MISSES = positiveIntEnv("PI_PLUGIN_PING_MISSES", 2);
+// Exit status for "the parent stopped answering pings" (EX_TEMPFAIL). The
+// parent may only be stalled, so the broker treats this as recoverable.
+// Must match PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE in plugin-runtime.ts.
+const PARENT_UNRESPONSIVE_EXIT_CODE = 75;
+let missedPings = 0;
+let lastPongAt = Date.now();
+let nextPingId = 1;
 
 let pluginId = "";
 let pluginPath = "";
@@ -48,7 +125,20 @@ let pluginModule = null;
 const pending = new Map();
 const invocations = new Map();
 const invocationContext = new AsyncLocalStorage();
+const userGestureContext = new AsyncLocalStorage();
 let nextCallId = 1;
+
+function runWithUserGesture(token, callback) {
+  if (!token) return callback();
+  const gesture = { token };
+  try {
+    return userGestureContext.run(gesture, callback);
+  } finally {
+    // Async descendants can inherit the context, not the gesture. Revoke it
+    // when the handler returns, without waiting for its returned promise.
+    gesture.token = undefined;
+  }
+}
 
 /** Proxy a host API call to the broker and await its verdict. */
 function call(api, args = []) {
@@ -56,11 +146,34 @@ function call(api, args = []) {
   if (invocation && (invocation.controller.signal.aborted || invocations.get(invocation.id) !== invocation)) {
     return Promise.reject(invocation.controller.signal.reason ?? toolAbortedError("Plugin tool invocation finished"));
   }
+  const gestureToken = !invocation && api === "desktop.invoke" ? userGestureContext.getStore()?.token : undefined;
   const id = `c${nextCallId++}`;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, invocationId: invocation?.id });
     try {
-      send({ t: "call", id, api, args, ...(invocation ? { invocationId: invocation.id } : {}) });
+      send(
+        {
+          t: "call",
+          id,
+          api,
+          args,
+          ...(invocation ? { invocationId: invocation.id } : {}),
+          ...(typeof gestureToken === "string" && gestureToken ? { userGestureToken: gestureToken } : {}),
+        },
+        // An async delivery failure means the channel to the broker is gone:
+        // fail the pending call and take the same terminal break as every
+        // other transport error. A null argument is a successful flush, not
+        // a failure: the child channel reports delivery as callback(null).
+        (error) => {
+          if (!error) return;
+          const entry = pending.get(id);
+          if (entry) {
+            pending.delete(id);
+            entry.reject(error);
+          }
+          markBrokenAndExit(error);
+        },
+      );
     } catch (error) {
       pending.delete(id);
       reject(error);
@@ -168,6 +281,7 @@ function buildApi() {
       getVersion: () => call("app.getVersion"),
       getLocale: () => call("app.getLocale"),
       getAppearance: () => call("app.getAppearance"),
+      getCapabilities: () => call("app.getCapabilities"),
       setTheme: (themeId) => call("app.setTheme", [themeId]),
     },
     themes: {
@@ -244,6 +358,7 @@ function buildApi() {
       openPanel: (options) => call("ui.openPanel", [options]),
       closePanel: () => call("ui.closePanel"),
       showToast: (message, level) => call("ui.showToast", [message, level]),
+      refreshContextCard: (id, sessionId) => call("ui.refreshContextCard", [id, sessionId]),
       // The work panel is the shell's own surface: the plugin names one of its
       // declared views and the subject, and the main process refuses a session
       // that stopped being the one the user is looking at.
@@ -258,6 +373,8 @@ function buildApi() {
     // spending another completion.
     composer: {
       suggest: (input) => call("composer.suggest", [input ?? {}]),
+      getSuggestionTarget: (input) => call("composer.getSuggestionTarget", [input]),
+      suggestCandidates: (input) => call("composer.suggestCandidates", [input]),
       clearSuggestion: (input) => call("composer.clearSuggestion", [input ?? {}]),
     },
     project: {
@@ -298,6 +415,7 @@ function buildApi() {
       requestDirectory: () => call("fs.requestDirectory"),
     },
     agent: {
+      setSessionContext: async (key) => { await call("agent.setSessionContext", [key]); },
       registerTool: async (tool) => {
         if (!tool || typeof tool.name !== "string" || !tool.name) {
           throw new Error("tool.name is required");
@@ -313,6 +431,10 @@ function buildApi() {
               description: tool.description,
               risk: tool.risk,
               schema: tool.schema,
+              // The broker validates this list against the schema action
+              // enum (ADR 0211); dropping it here hides every declared
+              // plan-safe action from Plan and Goal.
+              planSafeActions: tool.planSafeActions,
             },
           ]);
         } catch (error) {
@@ -333,6 +455,9 @@ function buildApi() {
       // The selected session, as the shell shows it. A snapshot is a value: a
       // plugin compares `sessionId` rather than assuming the session still holds.
       getActive: () => call("session.getActive"),
+      getActiveDirectory: () => call("session.getActiveDirectory"),
+      artifacts: Object.fromEntries(["list", "preview", "reveal", "saveAs"].map(method =>
+        [method, input => call(`session.artifacts.${method}`, [input])])),
       getLlmContext: () => call("session.getLlmContext"),
       getAutoTitleContext: (input) => call("session.getAutoTitleContext", [input ?? {}]),
       setAutoTitle: (input) => call("session.setAutoTitle", [input ?? {}]),
@@ -544,8 +669,83 @@ async function handleInit(message) {
   return { pluginId };
 }
 
-async function handleParentCall(method, payload, invocationId, callId) {
+// Even a hook that ignores a host timeout cannot accumulate unbounded calls.
+let pendingCardHooks = 0;
+let unsettledCardHooks = 0;
+const MAX_PENDING_CARD_HOOKS = 16;
+const MAX_UNSETTLED_CARD_HOOKS = 64;
+const MAX_CONCURRENT_EXPERT_CALLS = 16;
+let pendingExpertCalls = 0;
+
+async function handleParentCall(method, payload, invocationId, callId, gestureToken) {
   switch (method) {
+    case "contextCards.items":
+    case "contextCards.action": {
+      const items = method === "contextCards.items";
+      const handler = items ? pluginModule?.onContextCardItems : pluginModule?.onContextCardAction;
+      if (
+        typeof handler !== "function" ||
+        pendingCardHooks >= MAX_PENDING_CARD_HOOKS ||
+        unsettledCardHooks >= MAX_UNSETTLED_CARD_HOOKS
+      ) {
+        throw new Error("Context card hook unavailable");
+      }
+      pendingCardHooks++;
+      unsettledCardHooks++;
+      let releasedPending = false;
+      const releasePending = () => {
+        if (releasedPending) return;
+        releasedPending = true;
+        pendingCardHooks = Math.max(0, pendingCardHooks - 1);
+      };
+      let releasedUnsettled = false;
+      const releaseUnsettled = () => {
+        if (releasedUnsettled) return;
+        releasedUnsettled = true;
+        unsettledCardHooks = Math.max(0, unsettledCardHooks - 1);
+      };
+      let controller;
+      if (items && typeof callId === "string" && callId && !parentCallControllers.has(callId)) {
+        controller = new AbortController();
+        parentCallControllers.set(callId, controller);
+      }
+      try {
+        const runHandler = () =>
+          Promise.resolve()
+            .then(() => (controller ? handler(payload, { signal: controller.signal }) : handler(payload)))
+            .finally(releaseUnsettled);
+        const answer = controller
+          ? await new Promise((resolve, reject) => {
+              const onAbort = () => {
+                releasePending();
+                reject(controller.signal.reason ?? toolAbortedError("Context card hook cancelled"));
+              };
+              if (controller.signal.aborted) {
+                onAbort();
+                return;
+              }
+              controller.signal.addEventListener("abort", onAbort, { once: true });
+              runHandler().then(
+                (value) => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  resolve(value);
+                },
+                (err) => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  reject(err);
+                },
+              );
+            })
+          : await runHandler();
+        return items ? parseContextCardItems(answer) : null;
+      } catch (error) {
+        if (controller?.signal.aborted) throw error;
+        throw new Error("Context card hook failed");
+      } finally {
+        if (controller) parentCallControllers.delete(callId);
+        releasePending();
+      }
+    }
     case "panel.invoke": {
       const invoke = pluginModule?.onPanelInvoke;
       if (typeof invoke !== "function") {
@@ -553,7 +753,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
         error.code = "UNSUPPORTED";
         throw error;
       }
-      return invoke(String(payload?.channel ?? ""), payload?.payload ?? {});
+      return runWithUserGesture(gestureToken, () => invoke(String(payload?.channel ?? ""), payload?.payload ?? {}));
     }
     case "provider.oauth": {
       const handle = pluginModule?.onProviderOAuth;
@@ -651,7 +851,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
         error.code = "PLUGIN_CALL_NO_HANDLER";
         throw error;
       }
-      const answer = await handler(String(payload?.method ?? ""), payload?.args ?? {});
+      const answer = await runWithUserGesture(gestureToken, () => handler(String(payload?.method ?? ""), payload?.args ?? {}));
       // The relay answers JSON only. A cycle, a BigInt or a bare function is
       // the plugin's bug and is reported as one, instead of surfacing as a
       // structured-clone failure without a code.
@@ -687,24 +887,64 @@ async function handleParentCall(method, payload, invocationId, callId) {
       }
       return answer;
     }
+    case "agent.sessionContext":
+    case "agent.modelContext": {
+      const handler = method === "agent.sessionContext" ? pluginModule?.onSessionContext : pluginModule?.onModelContext;
+      if (typeof handler !== "function") return null;
+      const controller = new AbortController();
+      parentCallControllers.set(callId, controller);
+      // Release the controller even if the plugin never settles its promise.
+      const release = () => parentCallControllers.delete(callId);
+      controller.signal.addEventListener("abort", release, { once: true });
+      try {
+        const answer = await handler(payload, { signal: controller.signal });
+        if (controller.signal.aborted || answer === undefined || answer === null) return null;
+        // Reject before crossing IPC; don't copy arbitrary plugin objects.
+        const text = answer.text;
+        if (typeof text !== "string" || text.length > 4096 || Buffer.byteLength(text, "utf8") > 4096) {
+          throw Object.assign(new Error(`${method} requires text of at most 4096 UTF-8 bytes`), {
+            code: "PLUGIN_INVALID_RESULT",
+          });
+        }
+        return { text };
+      } finally {
+        release();
+      }
+    }
+    case "expert.activate":
+    case "expert.deactivate":
+    case "expert.executeTool":
+    case "expert.beforeTurnFinish": {
+      if (pendingExpertCalls >= MAX_CONCURRENT_EXPERT_CALLS) {
+        const error = new Error(`Too many concurrent expert calls (limit ${MAX_CONCURRENT_EXPERT_CALLS})`);
+        error.code = "LIMIT_EXCEEDED";
+        throw error;
+      }
+      pendingExpertCalls += 1;
+      const controller = new AbortController();
+      parentCallControllers.set(callId, controller);
+      const release = () => parentCallControllers.delete(callId);
+      controller.signal.addEventListener("abort", release, { once: true });
+      try {
+        return await handleExpertParentCall({ method, payload, pluginPath, pluginModule, callBroker: call, signal: controller.signal });
+      } finally {
+        pendingExpertCalls = Math.max(0, pendingExpertCalls - 1);
+        release();
+      }
+    }
     case "lifecycle.unload": {
+      clearLoadedExpertModules();
       for (const id of invocations.keys()) cancelInvocation(id, "Plugin unloaded");
       for (const [id, controller] of parentCallControllers) {
         controller.abort(toolAbortedError("Plugin unloaded"));
         parentCallControllers.delete(id);
       }
-      // Best effort: a throwing onUnload must not block teardown.
       try {
         if (pluginModule?.onUnload) await pluginModule.onUnload();
       } catch (error) {
         log("warn", `onUnload failed: ${error?.message ?? error}`);
       }
-      commands.clear();
-      tools.clear();
-      speechHandles.clear();
-      services.clear();
-      busHandlers.clear();
-      eventListeners.clear();
+      commands.clear(); tools.clear(); speechHandles.clear(); services.clear(); busHandlers.clear(); eventListeners.clear();
       return { ok: true };
     }
     default: {
@@ -715,8 +955,62 @@ async function handleParentCall(method, payload, invocationId, callId) {
   }
 }
 
+function onHostMessage(handler) {
+  if (parentPort) parentPort.on("message", (event) => handler(event.data));
+  else process.on("message", handler);
+}
+
+// Parent liveness keepalive (utilityProcess parent-port or child_process disconnect).
+if (parentPort) {
+  const heartbeat = setInterval(() => {
+    missedPings += 1;
+    if (missedPings > PING_MISSES) {
+      clearInterval(heartbeat);
+      // The parent may only be stalled, not gone. Record why this exit is
+      // recoverable with numeric counters only; a parent-port frame queued
+      // behind earlier pings can be dropped when the host exits, so write a
+      // short line to stderr for the broker's plugin.stdio audit stream.
+      let exiting = false;
+      let flushFallback;
+      const exitAfterFlush = () => {
+        if (exiting) return;
+        exiting = true;
+        if (flushFallback) clearTimeout(flushFallback);
+        process.exit(PARENT_UNRESPONSIVE_EXIT_CODE);
+      };
+      flushFallback = setTimeout(exitAfterFlush, 100);
+      try {
+        process.stderr.write(
+          `plugin host: parent unresponsive after ${missedPings} missed pings ` +
+            `(heartbeat timeout: pingMisses=${PING_MISSES} ` +
+            `pingIntervalMs=${PING_INTERVAL_MS} ` +
+            `sinceLastPongMs=${Date.now() - lastPongAt})\n`,
+          exitAfterFlush,
+        );
+      } catch {
+        // stderr may be gone too; the exit code still reaches the broker.
+        exitAfterFlush();
+      }
+    }
+    if (!trySend({ t: "ping", id: nextPingId++ })) {
+      clearInterval(heartbeat);
+      process.exit(0);
+    }
+  }, PING_INTERVAL_MS);
+  heartbeat.unref?.();
+} else {
+  process.on("disconnect", () => {
+    process.exit(0);
+  });
+}
+
 onHostMessage((message) => {
   if (!message || typeof message !== "object") return;
+  if (message.t === "pong") {
+    missedPings = 0;
+    lastPongAt = Date.now();
+    return;
+  }
   if (message.t === "res") {
     settle(message);
     return;
@@ -737,9 +1031,11 @@ onHostMessage((message) => {
   }
   if (message.t === "init") {
     void handleInit(message)
-      .then((value) => send({ t: "res", id: message.id, ok: true, value }))
-      .catch((error) =>
-        send({
+      .then((value) => {
+        trySend({ t: "res", id: message.id, ok: true, value });
+      })
+      .catch((error) => {
+        trySend({
           t: "res",
           id: message.id,
           ok: false,
@@ -747,15 +1043,23 @@ onHostMessage((message) => {
             code: error?.code || "PLUGIN_LOAD_FAILED",
             message: error?.message ? String(error.message) : String(error),
           },
-        }),
-      );
+        });
+      });
     return;
   }
   if (message.t === "call") {
-    void invocationContext.run(undefined, () => handleParentCall(message.method, message.payload, message.invocationId, message.id))
-      .then((value) => send({ t: "res", id: message.id, ok: true, value: value ?? null }))
-      .catch((error) =>
-        send({
+    const gestureToken =
+      typeof message.userGestureToken === "string" && message.userGestureToken
+        ? message.userGestureToken
+        : undefined;
+    void invocationContext.run(undefined, () =>
+      handleParentCall(message.method, message.payload, message.invocationId, message.id, gestureToken),
+    )
+      .then((value) => {
+        trySend({ t: "res", id: message.id, ok: true, value: value ?? null });
+      })
+      .catch((error) => {
+        trySend({
           t: "res",
           id: message.id,
           ok: false,
@@ -763,16 +1067,19 @@ onHostMessage((message) => {
             code: error?.code || "PLUGIN_CALL_FAILED",
             message: error?.message ? String(error.message) : String(error),
           },
-        }),
-      );
+        });
+      });
   }
 });
 
-// A misbehaving plugin must not take down its own host process silently, and it
-// can never take down the app: the broker owns teardown decisions.
+// Keep diagnostics bounded without crashing the parent process.
 process.on("uncaughtException", (error) => {
-  log("error", `uncaught exception: ${error?.stack || error}`);
+  try { log("error", `uncaught exception: ${error?.stack || error}`); } catch {}
 });
 process.on("unhandledRejection", (reason) => {
-  log("error", `unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}`);
+  try {
+    log("error", `unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}`);
+  } catch {
+    // Reporting failed; survive to keep the transport diagnostics bounded.
+  }
 });

@@ -1,21 +1,25 @@
+import type { PluginComposerSuggestInput, PluginComposerSuggestResult, PluginComposerClearSuggestionInput, PluginComposerSuggestCandidatesInput, PluginComposerSuggestionTargetInput } from "./composer-suggestions.js";
+export * from "./composer-suggestions.js";
+export type * from "./session-artifacts.js";
+import type { PluginActiveSession } from "./session-selection.js";
+export type * from "./session-selection.js";
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
-import {
-  parseFsPolicy,
-  resolveFsAccess,
-  PLUGIN_FS_MODES,
-  type PluginFsPolicy,
-} from "./fs-policy.js";
+import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
+import type { PluginLocalizedString } from "./localized-string.js";
+import { validateUiSlots, type PluginUiSlot, type PluginRendererActivation } from "./ui-slots.js";
+export type { PluginUiSlot, PluginRendererActivation } from "./ui-slots.js";
+export * from "./context-cards.js";
+import { validateAgentContributions, type ContextStrategyContribution } from "./context-strategies.js";
+export type * from "./context-strategies.js";
+export { MAX_AGENT_EXTENSIONS_PER_PLUGIN } from "./context-strategies.js";
+import { validateExpertContributions, type PluginExpertContrib } from "./experts.js";
+export * from "./experts.js";
+export * from "./localized-string.js";
+import { parseFsPolicy, resolveFsAccess, PLUGIN_FS_MODES, type PluginFsPolicy } from "./fs-policy.js";
 import { validateMcpServer } from "./mcp-config.js";
 import { parseNetDomains, type PluginNetDomain } from "./net-policy.js";
-import {
-  isThemeAssetPath,
-  normalizeThemeAssetPath,
-  THEME_ASSET_EXTENSIONS,
-} from "./theme-css.js";
-import {
-  validatePluginThemeVariableDeclaration,
-  type PluginThemeVariableContrib,
-} from "./theme-variables.js";
+import { isThemeAssetPath, normalizeThemeAssetPath, THEME_ASSET_EXTENSIONS } from "./theme-css.js";
+import { validatePluginThemeVariableDeclaration, type PluginThemeVariableContrib } from "./theme-variables.js";
 
 /** Host-mediated HTTP request; redirect defaults to the legacy follow policy. */
 export type PluginNetFetchInput = {
@@ -24,6 +28,10 @@ export type PluginNetFetchInput = {
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  /** Defaults to text. Base64 returns bounded binary response bytes. */
+  responseType?: "text" | "base64";
+  /** Required upper bound for base64 responses when supplied. */
+  maxResponseBytes?: number;
   /** Defaults to follow. error refuses any 3xx; manual returns it unchanged. */
   redirect?: "follow" | "error" | "manual";
 };
@@ -32,6 +40,16 @@ export type PluginNetFetchResult = {
   status: number;
   headers: Record<string, string>;
   bodyText: string;
+  /** Present only when responseType is base64. */
+  bodyBase64?: string;
+  contentType?: string;
+  byteLength?: number;
+};
+
+export type PluginNetCapabilities = {
+  fetchRedirectModes: ("follow" | "error" | "manual")[];
+  binaryResponseBody?: true;
+  maxResponseBodyBytes?: number;
 };
 
 /**
@@ -126,6 +144,8 @@ export type PluginManifest = {
     resizable?: boolean;
   };
   contributes?: {
+    uiSlots?: PluginUiSlot[];
+    rendererActivation?: PluginRendererActivation[];
     commands?: Array<{
       id: string;
       title: string;
@@ -155,6 +175,9 @@ export type PluginManifest = {
      * the plugin directory (spec 07-plugins/16).
      */
     agentExtensions?: string[];
+    contextStrategies?: ContextStrategyContribution[];
+    /** Multi-version Session Experts contributed by this plugin. */
+    experts?: PluginExpertContrib[];
     /**
      * Providers this plugin adds to Settings' provider list. Requires the
      * `provider.register` permission; each row is read-only for the user and
@@ -175,6 +198,8 @@ export type PluginManifest = {
     bus?: PluginBusContrib;
     /** Surfaces the plugin docks inside the host's work panel. */
     views?: PluginViewContrib[];
+    /** Host-rendered rows for the selected local session. Requires ui.contextCards. */
+    contextCards?: PluginContextCardContrib[];
     /** External session namespaces this plugin may import and own. */
     sessionSources?: PluginSessionSourceContrib[];
     /**
@@ -185,6 +210,11 @@ export type PluginManifest = {
     globalShortcuts?: PluginGlobalShortcutContrib[];
     /** User-invoked text actions beside the Composer controls. */
     composerTransforms?: PluginComposerTransformContrib[];
+    /** Opt into the process-only `onModelContext` hook (`agent.modelContext`). */
+    modelContext?: true;
+    sessionContext?: true;
+    /** Opt in to a native worker hierarchy; no session data is sent to the plugin. */
+    sessionCollaborationSidebar?: true;
     /**
      * Launcher triggers: the plugin claims launcher input that matches its
      * pattern. Each `pattern` is matched against the *whole* trimmed launcher
@@ -218,16 +248,6 @@ export type PluginManifest = {
   activationEvents?: string[];
 };
 
-/**
- * Host-owned chrome labels (`ui.title`, views, destinations, session sources).
- * Do not use this for plugin-owned copy; read `pi.app.getLocale` instead
- * (ADR 0280). Shell UI may add locales; plugins still ship en + zh-CN.
- */
-export type PluginLocalizedString = {
-  en: string;
-  "zh-CN": string;
-};
-
 export type PluginSessionSourceContrib = {
   id: string;
   label?: string | PluginLocalizedString;
@@ -247,75 +267,6 @@ export type PluginComposerTransformInput = {
   modelKey?: string;
 };
 
-/**
- * Longest suggestion text the host keeps, in characters. Longer text is cut;
- * the composer draws it in one line with an ellipsis either way.
- */
-export const PLUGIN_COMPOSER_SUGGESTION_MAX_CHARS = 200;
-/** Lifetime of one suggestion when `ttlMs` is omitted, in milliseconds. */
-export const PLUGIN_COMPOSER_SUGGESTION_TTL_MS = 120_000;
-/** Shortest and longest lifetime a caller may ask for, in milliseconds. */
-export const PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS = 1_000;
-export const PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS = 600_000;
-
-/**
- * `pi.composer.suggest`: one dismissible line the composer shows in its
- * placeholder layer while the draft is empty (`composer.suggest`).
- *
- * `sessionId` and `turnId` are the ones the plugin learned from
- * `session:turnEnded`. The host shows the text only while that session is
- * still the one on screen, no newer turn has started, and the draft is empty,
- * so an answer that took a model request to produce cannot surface in a place
- * the user already left. `text` is one line: the host folds line breaks and
- * runs of whitespace into single spaces and cuts the result at
- * `PLUGIN_COMPOSER_SUGGESTION_MAX_CHARS`. `ttlMs` defaults to
- * `PLUGIN_COMPOSER_SUGGESTION_TTL_MS` and is clamped into
- * `PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS`..`PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS`.
- */
-export type PluginComposerSuggestInput = {
-  readonly sessionId: string;
-  /** The turn the suggestion belongs to; a older turn that already ran is stale. */
-  readonly turnId?: string;
-  readonly text: string;
-  readonly ttlMs?: number;
-};
-
-/**
- * Why a suggestion is not on screen.
- * - `session-not-visible`: that session is not the one the user is looking at.
- * - `draft-not-empty`: the composer already holds text or an attachment.
- * - `stale-turn`: the session has run a newer turn since `turnId`, so the
- *   suggestion would arrive about a moment that is already over.
- * - `replaced`: a newer suggestion took the slot before this one was answered.
- * - `unsupported`: nothing could take it — no window, no composer mounted, or
- *   the shell did not answer in time.
- */
-export const PLUGIN_COMPOSER_SUGGESTION_REFUSALS = [
-  "session-not-visible",
-  "draft-not-empty",
-  "stale-turn",
-  "replaced",
-  "unsupported",
-] as const;
-
-export type PluginComposerSuggestionRefusal =
-  (typeof PLUGIN_COMPOSER_SUGGESTION_REFUSALS)[number];
-
-/**
- * `pi.composer.suggest` answer. A place that will not show the text is not an
- * error: `shown: false` and a `reason` let a plugin log the miss and decide
- * whether to spend another completion. Only malformed input throws —
- * `INVALID_PARAMS`, like every other host API.
- */
-export type PluginComposerSuggestResult =
-  | { readonly shown: true }
-  | { readonly shown: false; readonly reason: PluginComposerSuggestionRefusal };
-
-/**
- * `pi.composer.clearSuggestion`: drop this plugin's suggestion. `sessionId`
- * defaults to the session the user is looking at.
- */
-export type PluginComposerClearSuggestionInput = { readonly sessionId?: string };
 
 export type PluginSessionMessage =
   | { role: "user"; content: string; createdAt: string }
@@ -460,6 +411,10 @@ export type PluginUsageTurn = {
   sessionId: string;
   sessionTitle: string | null;
   projectId: number | null;
+  /**
+   * Model the turn was admitted with. Counters cover the whole turn, which may
+   * include requests after a mid-turn model switch or subagents on other models.
+   */
   providerId: string | null;
   modelId: string | null;
   startedAt: number;
@@ -545,27 +500,6 @@ export type PluginSessionTruncateResult = {
   keptCount: number;
   discardedCount: number;
 };
-
-/** Resolve a plugin label using the active PI-Desktop locale. */
-export function resolvePluginLocalizedString(
-  value: string | PluginLocalizedString | undefined,
-  locale: string | undefined,
-  fallback = "",
-): string {
-  if (typeof value === "string") return value || fallback;
-  if (!value) return fallback;
-  const normalized = locale?.replaceAll("_", "-").toLowerCase();
-  const simplifiedChinese =
-    normalized === "zh" ||
-    normalized === "zh-cn" ||
-    normalized?.startsWith("zh-cn-") ||
-    normalized === "zh-hans" ||
-    normalized?.startsWith("zh-hans-") ||
-    normalized === "zh-sg" ||
-    normalized?.startsWith("zh-sg-");
-  const preferred = simplifiedChinese ? value["zh-CN"] : value.en;
-  return preferred || value.en || value["zh-CN"] || fallback;
-}
 
 export type PluginSettingType =
   | "string"
@@ -743,6 +677,10 @@ export type PluginProviderModelContrib = {
    * one of them. Omit to let the runtime pick the first available level.
    */
   defaultThinkingLevel?: string;
+  /** Chat Completions reasoning_effort support; omit to use host compatibility defaults. */
+  supportsReasoningEffort?: boolean;
+  /** Whether Anthropic Messages requests can replay unsigned thinking blocks. */
+  allowEmptyThinkingSignature?: boolean;
 };
 
 /**
@@ -888,6 +826,9 @@ export const PLUGIN_VIEW_ICONS = [
 
 export type PluginViewIcon = (typeof PLUGIN_VIEW_ICONS)[number];
 
+/** User-selected transcript text sent to a single docked view. */
+export type PluginViewSelection = { sessionId: string; text: string };
+
 /**
  * One surface the plugin docks inside the host's work panel.
  *
@@ -896,6 +837,8 @@ export type PluginViewIcon = (typeof PLUGIN_VIEW_ICONS)[number];
  * plugin can ship "Changes" and "History" as two independent entries.
  */
 export type PluginViewContrib = {
+  /** Also offer this view in the context menu for selected transcript text. */
+  acceptsTranscriptSelection?: boolean;
   /** Plugin-local view id; `<pluginId>/<id>` addresses it globally. */
   id: string;
   /** Menu label. Localized objects are resolved against the host locale. */
@@ -906,7 +849,28 @@ export type PluginViewContrib = {
   entry: string;
   /** Ascending sort key within the plugin-views menu group. Defaults to 0. */
   order?: number;
+  /**
+   * Where the host offers the view. `"workPanel"` (default) docks it in a
+   * conversation's work panel; `"sidebar"` adds an entry to the sidebar's
+   * primary navigation and shows the view as a full page in the main area.
+   */
+  placement?: PluginViewPlacement;
+  /**
+   * How many live instances of the view exist, and so which context one
+   * instance serves. `"global"` (default) keeps one page for the whole app;
+   * `"project"` keeps one page per project, so switching between
+   * conversations of the same project neither swaps nor reloads it;
+   * `"session"` keeps one page per conversation. The host names the
+   * instance's context in the entry URL: `piViewScope`, plus `piProjectPath`
+   * for project and session scope and `piSessionId` for session scope.
+   */
+  scope?: PluginViewScope;
 };
+
+export const PLUGIN_VIEW_PLACEMENTS = ["workPanel", "sidebar"] as const;
+export const PLUGIN_VIEW_SCOPES = ["global", "project", "session"] as const;
+export type PluginViewScope = (typeof PLUGIN_VIEW_SCOPES)[number];
+export type PluginViewPlacement = (typeof PLUGIN_VIEW_PLACEMENTS)[number];
 
 export type PluginCommand = {
   id: string;
@@ -971,7 +935,6 @@ export type PluginTool = {
 export type PluginToolExecContext = {
   sessionId?: string;
   turnId?: string;
-  /** Durable session operating mode. Host-core is authoritative (ADR 0211). */
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
   modelKey?: string;
@@ -1010,37 +973,16 @@ export type PluginLlmContext = {
   truncated: boolean;
 };
 
-/**
- * The host turn one session is running right now (spec 07-plugins/03 §session).
- *
- * `turnId` is the durable identity the host opened for that turn, so a plugin
- * can scope its own work by turn instead of guessing from the previous turn's
- * end event or from draft changes. `startedAt` is the host's clock in epoch ms.
- */
-export type PluginActiveTurn = {
-  readonly turnId: string;
-  readonly startedAt: number;
-};
 
-/**
- * The session the user is looking at, as the host shows it.
- *
- * `projectPath` is the working directory of the session's project (`null` for a
- * session without one). `activeTurn` is `null` while the session is idle. The
- * snapshot is a value, not a handle: the session can change or stop between two
- * calls, so a plugin must compare `sessionId` instead of assuming it held.
- */
-export type PluginActiveSession = {
-  readonly sessionId: string;
-  readonly projectPath: string | null;
-  readonly activeTurn: PluginActiveTurn | null;
+export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "projectPath"> & {
+  readonly path: string;
 };
 
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
 export type PluginRevealViewInput = {
   /**
-   * One of the plugin's own `contributes.views`. Omitting it names the view only
-   * when the plugin contributes exactly one.
+   * One of the plugin's own work panel views. Omitting it names the view only
+   * when the plugin contributes exactly one (sidebar views are not counted).
    */
   readonly viewId?: string;
   /** Opaque subject for the view, the same value `piViewOpen` carries. */
@@ -1282,6 +1224,16 @@ export type PluginAppearance = {
   base: "light" | "dark" | "system";
   /** Active app language tag (e.g. "en", "zh-CN"). */
   locale: string;
+  /**
+   * The host's Appearance type scale (D343 / ADR 0180); `1` is the product
+   * default and the field is absent on hosts older than it.
+   *
+   * A docked plugin view page is already zoomed by this factor by the host, so
+   * do NOT multiply CSS font sizes or page zoom by it — that scales the same
+   * content twice. Use it only for logic that needs the number itself: canvas,
+   * PDF, image, or any other surface that is not sized by CSS.
+   */
+  fontScale?: number;
   /** The active contributed theme, when the preference selects one. */
   pluginTheme: { id: string; base: "light" | "dark"; css: string } | null;
 };
@@ -1307,12 +1259,36 @@ export type PluginThemeSummary = {
   base: "light" | "dark";
 };
 
+export type PluginAppCapabilities = {
+  sessionUserMessagePersisted?: boolean;
+  composerSuggestionCandidates?: boolean;
+  composerSessionSuggestions?: boolean;
+  /** Host brings the main window forward for a click-originated `session/open`. */
+  sessionOpenActivatesWindow?: boolean;
+};
+
+
+export type PluginSessionTurnStarted = { sessionId: string; turnId: string };
+export type PluginSessionUserMessagePersisted = PluginSessionTurnStarted & { messageId: string };
+
+export type PluginModelContextInput = PluginSessionTurnStarted & { projectId?: string; modelKey?: string };
+export type PluginModelContextResult = { text: string };
+
+type PluginObservedSessionEvents = {
+  "session:artifactsChanged": import("./session-artifacts.js").PluginArtifactsChanged;
+  "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
+  "session:turnStarted": PluginSessionTurnStarted;
+  "session:userMessagePersisted": PluginSessionUserMessagePersisted;
+};
+
 export type PluginHostApi = {
+  /** Host capabilities are feature flags, not permission grants. */
   app: {
     getVersion: () => Promise<string>;
     /** Active app language. Plugin-owned UI localizes from this (ADR 0280). */
     getLocale: () => Promise<string>;
     getAppearance: () => Promise<PluginAppearance>;
+    getCapabilities: () => Promise<PluginAppCapabilities>;
     /**
      * Apply the host's app theme preference (`ui.theme`). Accepts a built-in
      * preference or a currently registered plugin theme id.
@@ -1356,6 +1332,10 @@ export type PluginHostApi = {
      * a new turn, this plugin unloading, a renderer reload, or a window close.
      */
     suggest: (input: PluginComposerSuggestInput) => Promise<PluginComposerSuggestResult>;
+    /** Obtain a short-lived, opaque offer target for an eligible Composer. */
+    getSuggestionTarget: (input: PluginComposerSuggestionTargetInput) => Promise<string | null>;
+    /** Offer up to three alternatives without reading, editing, or sending the draft. */
+    suggestCandidates: (input: PluginComposerSuggestCandidatesInput) => Promise<PluginComposerSuggestResult>;
     /** Drop this plugin's suggestion; nothing is shown when it is already gone. */
     clearSuggestion: (input?: PluginComposerClearSuggestionInput) => Promise<{ ok: true }>;
   };
@@ -1363,6 +1343,8 @@ export type PluginHostApi = {
     openPanel: (opts?: { title?: string }) => Promise<void>;
     closePanel: () => Promise<void>;
     showToast: (message: string, level?: "info" | "warn" | "error") => Promise<void>;
+    /** Invalidate one declared card for the selected local session; this does not open UI. */
+    refreshContextCard: (id: string, sessionId: string) => Promise<void>;
     notify: (input: { title: string; body?: string }) => Promise<void>;
     getNotificationPermission: () => Promise<PluginNotificationPermission>;
     requestNotificationPermission: () => Promise<PluginNotificationPermission>;
@@ -1378,6 +1360,10 @@ export type PluginHostApi = {
      * Rejects with `INVALID_ARGUMENT` when no session is active, when the named
      * `sessionId` is no longer the one the user is looking at, or when `viewId`
      * does not name exactly one of the plugin's views.
+     *
+     * Only `placement: "workPanel"` views can be revealed: a plugin cannot take
+     * over the main area by opening its sidebar page. Sidebar views are ignored
+     * when `viewId` is omitted, and naming one rejects with `NOT_FOUND`.
      */
     revealView: (input?: PluginRevealViewInput) => Promise<void>;
   };
@@ -1482,6 +1468,7 @@ export type PluginHostApi = {
   };
   agent: {
     registerTool: (tool: PluginTool) => Promise<void>;
+    setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
   };
@@ -1490,15 +1477,11 @@ export type PluginHostApi = {
   };
   session: {
     getLlmContext: () => Promise<PluginLlmContext>;
-    /**
-     * The session the user is looking at, or `null` at home and while no chat
-     * session is selected. This is the snapshot the `session:activated` event
-     * carries, so a plugin that subscribes does not need to poll.
-     *
-     * It takes no session id: the host reports the selection instead of letting
-     * a plugin address a session the user is not looking at.
-     */
+    /** The `session:activated` snapshot, or null without a selection. Neither method accepts a session id. */
     getActive: () => Promise<PluginActiveSession | null>;
+    /** Local scratch location only. Requires workspace fs.read; does not extend the plugin's file grants. */
+    getActiveDirectory?: () => Promise<PluginSessionDirectory | null>;
+    artifacts?: import("./session-artifacts.js").PluginSessionArtifacts;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {
       sessionId: string;
@@ -1628,7 +1611,7 @@ export type PluginHostApi = {
   };
   net: {
     /** Query before using redirect on hosts that may predate this API. */
-    getCapabilities: () => Promise<{ fetchRedirectModes: ("follow" | "error" | "manual")[] }>;
+    getCapabilities: () => Promise<PluginNetCapabilities>;
     fetch: (input: PluginNetFetchInput) => Promise<PluginNetFetchResult>;
     /**
      * Real-time bidirectional sockets (`net.websocket`). A connect is confined
@@ -1642,12 +1625,18 @@ export type PluginHostApi = {
     };
   };
   events: {
-    on: (event: string, handler: (...args: unknown[]) => void) => void;
-    off: (event: string, handler: (...args: unknown[]) => void) => void;
+    on: {
+      <K extends keyof PluginObservedSessionEvents>(event: K, handler: (payload: PluginObservedSessionEvents[K]) => void): void;
+      (event: string, handler: (...args: unknown[]) => void): void;
+    };
+    off: {
+      <K extends keyof PluginObservedSessionEvents>(event: K, handler: (payload: PluginObservedSessionEvents[K]) => void): void;
+      (event: string, handler: (...args: unknown[]) => void): void;
+    };
   };
 };
 
-export type PluginModule = {
+export type PluginModule = PluginContextCardHooks & {
   onLoad?: () => Promise<void> | void;
   onUnload?: () => Promise<void> | void;
   /** Performs OAuth login or refresh for one `contributes.providers` entry. */
@@ -1667,16 +1656,19 @@ export type PluginModule = {
   onComposerTransform?: (
     input: PluginComposerTransformInput,
   ) => Promise<string> | string;
+  onModelContext?: ContextHook<PluginModelContextInput>;
+  onSessionContext?: ContextHook<PluginModelContextInput & { reason: "initial" | "after_compaction" }>;
 };
 
-/** Upper bound on ExtensionAPI modules one plugin may contribute. */
-export const MAX_AGENT_EXTENSIONS_PER_PLUGIN = 8;
+type ContextHook<Input> = (input: Input, context: { signal: AbortSignal }) => PluginModelContextResult | void | Promise<PluginModelContextResult | void>;
+
 /** Upper bound on system-wide accelerators one plugin may declare. */
 export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
 
 export const PLUGIN_PERMISSIONS = [
   "ui.panel",
   "ui.view",
+  "ui.contextCards",
   "ui.microphone",
   "ui.theme",
   "ui.settings",
@@ -1690,12 +1682,14 @@ export const PLUGIN_PERMISSIONS = [
   "agent.tool.register",
   "agent.prompt.inject",
   "agent.complete",
+  "agent.modelContext",
   "composer.transform",
   // One dismissible line in the composer's placeholder layer. A grant here can
   // put text into a draft the user may send, so it sits with the draft writer
   // (`composer.transform`) rather than with the display-only grants.
   "composer.suggest",
   "agent.extension",
+  "agent.expert",
   // Renderer slots (`docs/plugin-plan/ui/`): the entry module loads into the
   // host renderer's own document, so the surface it can touch is the
   // renderer itself. One umbrella permission, like `agent.extension`.
@@ -1706,6 +1700,9 @@ export const PLUGIN_PERMISSIONS = [
   "models.list",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
+  "session.observe",
   "session.import",
   "session.read.own",
   "session.update.own",
@@ -1755,6 +1752,23 @@ export function validateManifest(raw: unknown): {
   const m = raw as Partial<PluginManifest>;
   if (typeof m.id !== "string" || !m.id) {
     return { ok: false, error: "manifest.id is required" };
+  }
+  // The id names the plugin's install and data directories and its browser
+  // session partition, which map any other character to `_`; only these
+  // characters keep two plugins apart (the host enforces the same rule).
+  if (!/^[A-Za-z0-9._-]+$/.test(m.id) || m.id === "." || m.id === "..") {
+    return {
+      ok: false,
+      error: "manifest.id may only contain letters, digits, '.', '-' and '_'",
+    };
+  }
+  // Windows drops a trailing `.` and maps device names to devices, so such
+  // ids cannot name a directory of their own.
+  if (m.id.endsWith(".")) {
+    return { ok: false, error: "manifest.id must not end with '.'" };
+  }
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(m.id)) {
+    return { ok: false, error: "manifest.id must not start with a Windows device name" };
   }
   if (typeof m.name !== "string" || !m.name) {
     return { ok: false, error: "manifest.name is required" };
@@ -1819,12 +1833,30 @@ export function validateManifest(raw: unknown): {
     }
   }
   const contributesError = validateContributions(m.contributes);
+  if (!contributesError) {
+    const slotsError = validateUiSlots(m);
+    if (slotsError) return { ok: false, error: slotsError };
+  }
+  if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
+    return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
+  }
+  for (const name of ["modelContext", "sessionContext"] as const) {
+    const value = m.contributes?.[name];
+    if (value === undefined) continue;
+    if (value !== true) return { ok: false, error: `contributes.${name} must be true` };
+    if (!Array.isArray(m.permissions) || !m.permissions.includes("agent.modelContext")) {
+      return { ok: false, error: `contributes.${name} requires the agent.modelContext permission` };
+    }
+  }
   if (
     !contributesError &&
     (m.contributes?.agentExtensions?.length ?? 0) > 0 &&
     !(m.permissions ?? []).includes("agent.extension")
   ) {
     return { ok: false, error: "contributes.agentExtensions requires the agent.extension permission" };
+  }
+  if (!contributesError && m.contributes?.experts?.length && !(Array.isArray(m.permissions) && m.permissions.includes("agent.expert"))) {
+    return { ok: false, error: "contributes.experts requires the agent.expert permission" };
   }
   if (
     !contributesError &&
@@ -1912,7 +1944,14 @@ export function validateContributions(
   if (typeof contributes !== "object" || contributes === null || Array.isArray(contributes)) {
     return "manifest.contributes must be an object";
   }
+  const cardsError = validateContextCardDeclarations(contributes.contextCards);
+  if (cardsError) return cardsError;
+  const expertsError = validateExpertContributions(contributes.experts);
+  if (expertsError) return expertsError;
 
+  if (contributes.sessionCollaborationSidebar !== undefined && contributes.sessionCollaborationSidebar !== true) {
+    return "contributes.sessionCollaborationSidebar must be true when present";
+  }
   const settings = contributes.settings ?? [];
   const settingKeys = new Set<string>();
   const commands = contributes.commands ?? [];
@@ -2072,21 +2111,8 @@ export function validateContributions(
     if (pathError) return pathError;
   }
 
-  const agentExtensions = contributes.agentExtensions ?? [];
-  if (!Array.isArray(agentExtensions)) return "contributes.agentExtensions must be an array";
-  if (agentExtensions.length > MAX_AGENT_EXTENSIONS_PER_PLUGIN) {
-    return `contributes.agentExtensions allows at most ${MAX_AGENT_EXTENSIONS_PER_PLUGIN} entries`;
-  }
-  for (const entry of agentExtensions) {
-    if (typeof entry !== "string" || !entry.trim()) {
-      return "contributes.agentExtensions entries must be paths";
-    }
-    const pathError = relativePathError(entry, "contributes.agentExtensions path");
-    if (pathError) return pathError;
-    if (!/\.(ts|mts|js|mjs)$/.test(entry)) {
-      return "contributes.agentExtensions entries must be .ts or .js files";
-    }
-  }
+  const agentError = validateAgentContributions(contributes.agentExtensions ?? [], contributes.contextStrategies, relativePathError);
+  if (agentError) return agentError;
 
   const declaredProviders = contributes.providers ?? [];
   if (!Array.isArray(declaredProviders)) return "contributes.providers must be an array";
@@ -2254,6 +2280,15 @@ export function validateContributions(
       if (model.defaultThinkingLevel !== undefined && typeof model.defaultThinkingLevel !== "string") {
         return `provider "${provider.id}" model ${modelId} defaultThinkingLevel must be a string`;
       }
+      if (model.supportsReasoningEffort !== undefined && typeof model.supportsReasoningEffort !== "boolean") {
+        return `provider "${provider.id}" model ${modelId} supportsReasoningEffort must be a boolean`;
+      }
+      if (
+        model.allowEmptyThinkingSignature !== undefined &&
+        typeof model.allowEmptyThinkingSignature !== "boolean"
+      ) {
+        return `provider "${provider.id}" model ${modelId} allowEmptyThinkingSignature must be a boolean`;
+      }
     }
   }
 
@@ -2384,6 +2419,19 @@ export function validateContributions(
     if (entryError) return entryError;
     if (view.order !== undefined && !Number.isFinite(view.order)) {
       return `view "${view.id}" order must be a number`;
+    }
+    if (view.acceptsTranscriptSelection !== undefined && typeof view.acceptsTranscriptSelection !== "boolean") {
+      return `view "${view.id}" acceptsTranscriptSelection must be a boolean`;
+    }
+    if (view.placement !== undefined && !(PLUGIN_VIEW_PLACEMENTS as readonly unknown[]).includes(view.placement)) {
+      return `view "${view.id}" placement must be one of: ${PLUGIN_VIEW_PLACEMENTS.join(", ")}`;
+    }
+    if (view.scope !== undefined && !(PLUGIN_VIEW_SCOPES as readonly unknown[]).includes(view.scope)) {
+      return `view "${view.id}" scope must be one of: ${PLUGIN_VIEW_SCOPES.join(", ")}`;
+    }
+    // A sidebar page is not in the transcript's "send selection" menu.
+    if (view.placement === "sidebar" && view.acceptsTranscriptSelection === true) {
+      return `view "${view.id}" cannot accept transcript selection in the sidebar`;
     }
     // `icon` is intentionally unchecked: an unknown token degrades to a letter
     // tile, so rejecting one would break a plugin over a cosmetic detail.
@@ -2692,44 +2740,7 @@ export {
   type ResolvedFsAccess,
 } from "./fs-policy.js";
 
-export {
-  PLUGIN_RENDERER_SCHEME,
-  PLUGIN_RENDERER_SLOTS,
-  PLUGIN_SLOT_POSITIONS,
-  PLUGIN_RENDERER_ACTIONS,
-  PLUGIN_INSERT_TEXT_MAX_BYTES,
-  blockRendererLanguageKey,
-  slotRegistrationRefusal,
-  type PiRendererApi,
-  type PiRendererModule,
-  type PluginRendererSlot,
-  type PluginSlotPosition,
-  type PluginSlotMessage,
-  type PluginActionSlotProps,
-  type PluginEntryExtraSlotProps,
-  type PluginToolCardStatus,
-  type PluginToolCardSlotProps,
-  type PluginBlockRendererSlotProps,
-  type PluginComposerControlSlotProps,
-  type PluginSlotComponent,
-  type PluginActionSlotRegistration,
-  type PluginEntryExtraSlotRegistration,
-  type PluginToolCardSlotRegistration,
-  type PluginBlockRendererSlotRegistration,
-  type PluginComposerControlSlotRegistration,
-  type PluginSlotRegistration,
-  type PluginDisposer,
-  type PluginLayer,
-  type PluginRendererActionName,
-  type PluginRendererActionMap,
-  type PluginRendererDispatch,
-  type PluginCallPayload,
-  type PluginInsertTextPayload,
-  type PluginSlotErrorCode,
-  type PluginRendererErrorCode,
-  type PluginSlotRefusal,
-  type PluginComponentSlot,
-} from "./renderer.js";
+export * from "./renderer.js";
 
 export {
   PLUGIN_COMPOSER_TRIGGERS,

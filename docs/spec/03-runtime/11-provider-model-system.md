@@ -121,6 +121,12 @@ showing Name, Base URL, or API format on the named-service path. Chat turns
 still use the selected pi-ai adapter (`chat_completions`, `responses`,
 `anthropic_messages`, `google_generative_ai`, or `opencode_go`). Zhipu / Z.AI
 Completions requests use `thinkingFormat: "zai"` and `zaiToolStream: true`.
+Mistral Chat Completions requests suppress pi-ai's OpenAI-only `store` field,
+which the endpoint rejects with HTTP 422 (`extra_forbidden`, #2539). Detection
+uses the configured Mistral host or named `vendorKey`; custom rows pointed at
+Mistral are covered, while unrelated custom endpoints and OpenAI keep their
+existing request bodies. DeepSeek-family compatibility remains layered on top
+for Mistral-hosted DeepSeek models.
 DeepSeek-family Completions requests set
 `requiresReasoningContentOnAssistantMessages: true` when the row's `vendorKey`,
 base URL, model id, or catalog `family` identifies DeepSeek. pi-ai only
@@ -278,6 +284,11 @@ Catalog and custom model entry must support common capability classes:
   `name` or `arguments`. Existing replay records remain compatible: a stored
   record this app wrote without replay ids degrades to "no replay" for that
   message instead of failing the turn, so pre-upgrade history stays usable.
+- A paired search phase (`server_tool_use` / `web_search_tool_result`) is sent
+  only with its partner in the same assistant message. When a stream ended
+  before the result arrived, the provider request omits the unpaired half and
+  logs a warning; stored history is not rewritten. One interrupted search must
+  not make every later request in the session fail.
 - Replay and token estimation share the search-phase interpretation. Valid
   usage covers its prefix once; zero or invalidated usage triggers a complete
   estimate which includes search replay data. Display rounds and streaming
@@ -484,7 +495,8 @@ is the endpoint that vendor actually publishes:
   with the account id taken from the access token. The endpoint requires
   `client_version` and hides models whose minimum Codex client is newer, so
   the value is a pinned Codex CLI version (`CODEX_MODELS_CLIENT_VERSION`) that
-  is bumped when an account model goes missing. A `{ data: [...] }` payload is
+  is bumped when an account model goes missing (0.177.1 since `gpt-6.3-astra`
+  requires 0.177.0). A `{ data: [...] }` payload is
   not accepted. A newly published id such as `gpt-6-luna` is selectable
   without a client update when that response includes it.
 - GitHub Copilot: `GET {base}/models` with the pinned IDE identity headers and
@@ -510,6 +522,13 @@ the selected pi-ai adapter still handles transport. Pi's OAuth account list
 cannot add an id the account endpoint did not return. A vendor
 may span wire APIs — Copilot serves Anthropic, Chat Completions and Responses
 models — so the row's `apiStyle` follows the selected model.
+
+GPT-6.3 Astra uses Responses on OpenAI API-key accounts and Codex Responses on
+ChatGPT accounts. Both expose `low`, `medium`, `high`, `xhigh`, and `max`.
+The OpenAI API uses the 1,050,000-token models.dev window. The official ChatGPT
+deployment defaults to 272,000 tokens, matching Codex and Pi's documented model
+record. Both routes have a published 128,000-token output limit.
+
 Deleting a row calls the normal host `providers.delete` path, which removes its
 OAuth secret and metadata; it never logs out or deletes another row with the
 same vendor key.
@@ -755,6 +774,17 @@ The OpenAI Responses adapter treats `response.completed` and
 the TCP connection open cannot hold the turn after the final event. Pi-ai
 1.0.0 includes this upstream fix. The 1.0.0 hosted-search patch does not need to
 reapply the old 0.99.1 terminal-event hunk.
+
+### 16.2 Responses function tool strictness
+
+When the effective Responses adapter compatibility disables strict tool sampling,
+pi-ai sends `strict: false` on function declarations to override the endpoint's
+default. This applies to current `tools` and replayed declarations in
+`additional_tools` and `tool_search_output`. Function schemas retain their
+constraints, including `uniqueItems` for scheduled task weekdays, and local tool
+validation still rejects duplicate weekdays. With strict sampling support enabled,
+the adapter continues to honor constrained sampling and its existing default,
+including Codex's `strict: null`. Custom grammar tools keep their wire shape.
 
 ## 17. Multi-provider product rules
 

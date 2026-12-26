@@ -452,18 +452,22 @@ test("autoRestart:false leaves a crashed service down", async (t) => {
 });
 
 test("supervision gives up after a bounded number of restarts", () => {
-  const supervise = runtimeSrc.slice(
-    runtimeSrc.indexOf("private superviseCrash"),
-    runtimeSrc.indexOf("private restartAfterCrash"),
+  const supervisorSrc = readFileSync(
+    join(desktopRoot, "electron/main/plugin-crash-supervisor.ts"),
+    "utf8",
   );
-  assert.match(runtimeSrc, /MAX_SERVICE_RESTARTS = 5/);
-  assert.match(runtimeSrc, /SERVICE_RESTART_MAX_DELAY_MS = 30_000/);
+  const supervise = supervisorSrc.slice(
+    supervisorSrc.indexOf("supervise({"),
+    supervisorSrc.indexOf("private async restartAfterCrash"),
+  );
+  assert.match(supervisorSrc, /MAX_SERVICE_RESTARTS = 5/);
+  assert.match(supervisorSrc, /SERVICE_RESTART_MAX_DELAY_MS = 30_000/);
   assert.match(supervise, /record\.attempts > MAX_SERVICE_RESTARTS/);
   assert.match(supervise, /restart limit reached/);
   assert.match(supervise, /SERVICE_RESTART_MAX_DELAY_MS/);
   // A healthy run clears the counter so old crashes never shorten a later life.
-  assert.match(runtimeSrc, /SERVICE_HEALTHY_MS = 60_000/);
-  assert.match(runtimeSrc, /private scheduleHealthyReset/);
+  assert.match(supervisorSrc, /SERVICE_HEALTHY_MS = 60_000/);
+  assert.match(supervisorSrc, /markHealthy\(/);
   assert.match(runtimeSrc, /MAX_SERVICES_PER_PLUGIN = 4/);
 });
 
@@ -503,7 +507,7 @@ test("the plugins page keeps capability and service chips in row details", () =>
 
 test("capability badges include every declared plugin capability", () => {
   const block = pluginsPageSrc.match(
-    /const CAPABILITY_ORDER: PluginCapability\[\] = \[([\s\S]*?)\];/,
+    /const CAPABILITY_ORDER:[^=]*= \[([\s\S]*?)\];/,
   )?.[1];
   assert.ok(block, "capability badge order is missing");
   const order = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
@@ -515,6 +519,7 @@ test("capability badges include every declared plugin capability", () => {
     "commands",
     "tools",
     "agentExtension",
+    "experts",
     "skills",
     "themes",
     "mcp",

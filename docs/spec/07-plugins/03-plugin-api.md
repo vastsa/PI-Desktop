@@ -8,6 +8,75 @@ in private plugin settings, and refreshes an active theme without selecting a
 new theme or reloading the renderer. It never accepts stylesheet text, URLs,
 selectors, images, fonts, or arbitrary property names.
 
+## Local session context cards
+
+Declare `contributes.contextCards` and request `ui.contextCards`. Export these
+operation hooks from the ordinary plugin main module, not a renderer entry:
+
+```ts
+type CardItems = (input: { id: string; sessionId: string; locale: string }) =>
+  PluginContextCardItem[] | Promise<PluginContextCardItem[]>; // onContextCardItems
+type CardAction = (input: { id: string; sessionId: string; action: string; itemId?: string; locale: string }) =>
+  void | Promise<void>; // onContextCardAction
+```
+
+The first hook returns the complete group, in display order, not a preview or
+an envelope. Each row has exactly `id`, `title`, and optional `detail`, `status`
+(`running`, `completed`, `failed`, `idle`), `onSelect`, `additions`, `deletions`,
+and `value`. Counts are nonnegative safe integers; value is text ≤256 UTF-8 bytes. Row IDs are unique
+within a group and match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`. `onSelect` and
+manifest `onAction` match `[A-Za-z][A-Za-z0-9_-]{0,63}`. Titles are nonblank
+single-line text ≤256 UTF-8 bytes; detail is text ≤1,024 UTF-8 bytes. At most
+100 rows and 64 KiB of JSON per group. Return `[]` for no records. Text is
+literal: neither HTML nor Markdown is interpreted.
+
+One shell read gathers up to 32 groups in ascending order (ties: plugin ID,
+then group ID) from ready, granted plugins active in the selected local session's
+project and the current workspace. Remote sessions/projects and native-pi
+history are not queried. Unavailable, malformed or timed-out groups are omitted
+individually, not partially truncated; the entire response is capped at 256 KiB.
+The read timeout is 1.2 s per hook, in parallel; actions have 3 s. Return
+values from action hooks are discarded. The plugin receives only the fields
+shown above, never credentials, a project path, message bodies or other rows.
+
+For a nonempty group with manifest `onAction`, **All** invokes that action
+directly (no `itemId` and no host list dialog). Use it to open the plugin's
+full view. Omit `onAction` to retain the host's list dialog when rows overflow
+the preview.
+
+An `inlineList` displays every admitted row in one scroller without **All**.
+The host preserves source order within the running and non-running tiers and
+does not look up native session status from third-party row IDs. Set
+`maxVisibleRows` (3–8 in half-row steps; default 5.5) and `rowStyle`:
+
+- `compact` (default): title, detail, and status in a compact layout.
+- `collaboration`: relationship detail with a branch marker and status badge.
+- `fileChange`: file label, source detail, and optional additions/deletions.
+- `activity`: two-line activity with optional value (e.g. elapsed time).
+- `checklist`: a read-only status marker; row clicks are still plugin callbacks.
+- `keyValue`: a label and a literal value, with optional supporting detail.
+
+Inline groups with `onAction` retain a separate complete-destination button.
+Leave these fields out for older Desktop hosts; strict old validators reject
+unknown manifest keys. No layout grants access to session data or custom code.
+
+Only a click on the exact row from the last successful read sends its `onSelect`
+and `itemId`. These are plugin-local messages, not host commands.
+A callback still needs the existing permissions for any other work it performs.
+Refresh, scope changes, selection changes and plugin/window reload invalidate
+the grant. A hook that opens another session may finish normally; its reply
+cannot update that new session. An action timeout is not proof that no side
+effect occurred; do not retry automatically.
+
+After a durable write, a process plugin may call
+`pi.ui.refreshContextCard(cardId, sessionId)` with its own declared card and
+the affected local session. This is a refresh hint, not a push payload or a
+request to open the card. The host requires `ui.contextCards`, validates the
+selected session and both project scopes, coalesces bursts, and drops hints
+when the selection, registration, or scope no longer matches. The shell
+pulls a fresh bounded snapshot; only newly admitted item IDs can qualify for
+automatic reveal, which remains a shell decision.
+
 ## 1. Design principles
 
 1. Small and stable
@@ -48,6 +117,7 @@ type PluginAppearance = {
   theme: string        // raw preference: "light" | "dark" | "system" | "plugin:<pluginId>:<themeId>"
   base: "light" | "dark" | "system"  // palette the preference resolves to
   locale: string       // active language tag (e.g. "en", "zh-CN")
+  fontScale?: number   // host Appearance type scale (1 = default); absent on older hosts
   pluginTheme: { id: string; base: "light" | "dark"; css: string } | null
 }
 ```
@@ -57,6 +127,12 @@ receive live updates on the `appearance:changed` event (below). Plugin processes
 receive the same event on `pi.events`. On hosts older than the channel, the call
 rejects with `UNSUPPORTED`; panels should fall back to the OS preference and
 their own in-panel choice.
+
+`fontScale` is the host's Appearance type scale (D343 / ADR 0180). A docked
+plugin view page is already zoomed by that factor by the host, so a plugin must
+**not** multiply its CSS font sizes or page zoom by it — the same content would
+be scaled twice. Read it only where the surface needs a number instead of CSS:
+canvas, PDF, image, or another non-CSS coordinate space.
 
 `app.getLocale` is the same language tag as `getAppearance().locale`. Plugin-owned
 UI (panels, views, widgets, settings destinations, toasts, runtime command titles)
@@ -136,6 +212,39 @@ command, but registering an ID owned by another loaded plugin rejects with
 `CONFLICT`. Unregistering another plugin's command rejects with
 `PERMISSION_DENIED`. Unregistering an absent ID succeeds without changes.
 Disabling or unloading a plugin removes its commands and releases their IDs.
+
+### Renderer slots (`renderer.extension`)
+
+`pi.slots.register` returns an idempotent callable disposer. The optional `id`
+is unique among the plugin's live registrations (1–80 ASCII letters, digits,
+dots, underscores or hyphens). A component registration supplies exactly one
+of `component` or `load(signal)` returning a promise for the component function.
+One registration shares its first load across all mounts. Errors stay local;
+tool and code outlets keep the host fallback while pending or failed.
+
+- `order` is a safe integer, default 0. Lower values come first, ties retain
+  registration order. `handle.update({ order, when, visibility })` changes only
+  supplied options, without changing identity. Dispose and re-register to
+  change a key, component or position. Trigger providers have no such options.
+- Only `userAction`, `assistantAction` and `entryExtra` accept `when`. The host
+  tests the conjunction of optional `sessionId`, `messageId` (nonempty strings),
+  `hasAttachments` and `hasCode` (booleans) before mounting. `hasCode` detects
+  a triple-backtick or tilde fence at a line start with up to three spaces,
+  not inline code. No plugin predicate runs and attachments are not passed.
+- `visibility: "mounted"` is the default. `"visible"` unmounts outside the
+  viewport margin or when the transcript pane hides. Local state can reset.
+- `pi.slots.batch(fn)` coalesces notifications during synchronous work, including
+  nested calls. It neither rolls back changes nor waits across `await`.
+- `pi.slots.createScope()` returns `{ signal, add, dispose }`. `add(cleanup)`
+  returns an early release. Disposal aborts the signal, then runs remaining
+  cleanups once in reverse order. Dispose in the component's effect cleanup;
+  renderer teardown is a backstop, not a substitute for that cleanup.
+- `composerTrigger.items(query, signal)` gets a cancellation signal. Replacing
+  the query, losing the provider or timing out invalidates late answers. Old
+  one-argument providers still work.
+
+See [manifest §3.3](02-plugin-manifest-schema.md) for data-only controls and
+module activation, and [the author guide](../../plugin-development.md) for examples.
 
 ### Composer text transforms (`composer.transform`)
 
@@ -250,6 +359,62 @@ pi.events.on("session:turnEnded", async (event) => {
 });
 ```
 
+For grouped offers, check `await pi.app.getCapabilities?.()` for
+`composerSuggestionCandidates`. Both new calls use the same `composer.suggest`
+grant. Probe before generating so an inactive, nonempty, or stale Composer
+does not consume a completion. The probe never returns draft text.
+
+```js
+pi.events.on("session:turnEnded", async ({ sessionId, turnId, reason }) => {
+  if (reason !== "completed") return;
+  const target = await pi.composer.getSuggestionTarget({ sessionId, turnId });
+  if (!target) return;
+  const candidates = await writeFollowUps(sessionId); // one call, up to 3 lines
+  if (candidates.length) await pi.composer.suggestCandidates({ target, candidates });
+});
+```
+
+The opaque target belongs to the plugin, session, turn, and Composer revision.
+Revisiting the session or clearing text after an edit cannot restore an old
+target. Up to three folded, bounded, distinct candidates share one slot and
+lifetime; a newer offer replaces the group. With more than one candidate,
+arrow buttons or Up/Down cycle it. Autocomplete and IME keep key ownership;
+Tab fills only the selected text and Escape dismisses the group. A single
+candidate does not take the history keys. Candidates cannot send messages.
+
+### Session-retained suggestions (`composer.suggest`)
+
+If `composerSessionSuggestions` is true, opt in at the probe, not at delivery:
+
+```js
+const target = await pi.composer.getSuggestionTarget({ sessionId, turnId, retainForSession: true });
+if (target) {
+  const candidates = await writeFollowUps(sessionId);
+  if (candidates.length) await pi.composer.suggestCandidates({
+    target, candidates, controls: { navigate: true, regenerate: true },
+  });
+}
+```
+
+Only a visible, empty draft can issue a target. Unlike the ordinary target,
+this single-use target can deliver within 60 seconds after issuance even if
+the session is no longer selected. `ttlMs` bounds delivery, not the lifetime
+of an accepted retained group. An inactive delivery returns `shown: false`,
+`reason: "session-not-visible"`; do not retry on activation. At most 64
+sessions are retained in renderer memory. Changing the project or draft,
+starting another turn, accepting, dismissing, clearing, disabling or reloading
+invalidates the corresponding group. A session hop alone preserves its index.
+`clearSuggestion({ sessionId })` targets one session; `clearSuggestion()`
+invalidates all offers and pending targets owned by the calling plugin.
+
+Both `controls` flags default to false. `navigate` requests the left
+`composerControl` slot's previous/accept/next group (accept only for a single
+candidate). `regenerate` independently requests a refresh button. The owner
+receives `composer:suggestionRegenerate` with `{ sessionId, turnId, requestId }`.
+Probe again with `retainForSession: true` and `replaceRequestId: requestId`
+before generating. A stale request returns no target. Only successful delivery
+replaces the group. No `renderer.extension` grant is needed.
+
 ### speech (`speech.adapter.register`)
 ```ts
 pi.speech.registerAdapter(adapter: {
@@ -305,7 +470,11 @@ pi.ui.revealView(input?: {
 }): Promise<void>
 ```
 
-Requires `ui.view`, like the view itself. The host resolves the view and refuses
+Requires `ui.view`, like the view itself. Only work panel views
+(`placement` absent or `workPanel`) are revealable: sidebar pages are left out
+before the view is resolved, so omitting `viewId` still works for a plugin with
+one work panel view and any number of sidebar pages, and naming a sidebar page
+rejects with `NOT_FOUND`. The host refuses
 a `viewId` that does not name exactly one declared view (`NOT_FOUND` when the
 plugin declares none or the name is unknown, `INVALID_ARGUMENT` when the plugin
 declares several and the call names none). `location` is capped at 8 KiB.
@@ -491,6 +660,14 @@ Under the `workspace` root, paths are relative to the project of the tool sessio
 that invoked the call, falling back to the visible workspace for a panel call,
 which has no tool session (ADR 0266).
 
+`glob` walks the current root without blocking the main process on directory
+and file metadata reads. It returns at most 500 matches. If the plugin
+unloads or its workspace changes during the scan, the host rejects the
+request rather than returning a partial or stale result.
+Its `fs.glob` audit entry also records `durationMs`, `directories`, `entries`,
+`skippedDirs`, and `truncated` alongside the pattern and match count, never
+matched file names.
+
 `list` returns one directory's entries, name-sorted, so a plugin can walk a tree
 lazily instead of pulling a whole-repo `glob` and reassembling it. It applies the
 same guards as `glob`, because a listing is a read: files outside the declared
@@ -527,6 +704,7 @@ sandbox (ADR 0211).
 type ToolExecContext = {
  sessionId: string
  turnId?: string
+ mode?: "agent" | "plan" | "goal"
  /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
  modelKey?: string
  thinkingLevel?: ThinkingLevel
@@ -537,6 +715,13 @@ type ToolExecContext = {
 
 `turnId` is populated for host-driven turns and matches the `turnId` of the
 corresponding `session:turnEnded` event (§5).
+
+`PluginToolExecContext.mode` is the Host-resolved plugin policy, not the
+Composer selection. Agent and built-in PTC both deliver `agent`; PTC changes
+how the call is made, not the plugin's privileges. A contract call gets `plan`
+or `goal`, including `plan` for a custom contract. A plugin cannot infer that
+a call was direct from `mode === "agent"`. Host approval, project scope and
+the plugin's own authorization checks still apply to every call.
 
 ### models (requires `models.list`)
 ```ts
@@ -674,6 +859,50 @@ session (D333 / D336). Calling this outside a tool execution fails with
 `INVALID_ARGUMENT`. Subagent rows are omitted. An in-flight call of the
 plugin's own tool is stripped from the tail. A compaction summary replaces
 pre-checkpoint history. Combined content is capped at 200k characters.
+
+### Session artifacts (local, selected session only)
+
+`pi.session.artifacts` is optional on older hosts. A process or docked view
+reads `session.getActive()` first. Every artifact operation requires
+`expectedSessionId`, an assertion about the selection, never a lookup key.
+Unknown fields, including `sessionId`, paths and destinations, are invalid.
+The host checks the plugin instance, current grants, project, host generation
+and selection revision across asynchronous boundaries, including A → B → A.
+After a selection change, discard the list, version IDs and preview together.
+
+- `list({expectedSessionId, recentTurns?, limit?, beforeRevision?})` requires
+  `session.artifacts.read`. See the [Host page and version fields](../03-runtime/06-host-rpc-protocol.md#session-artifacts-local-host-only).
+  Native and declared paths are absolute; command outputs are relative to
+  their execution directory. Paths are display data, not read capabilities.
+- `reveal({expectedSessionId, versionId})` uses the same grant. The host
+  resolves the original and reveals it without opening or returning its path.
+- `preview({expectedSessionId, versionId})` additionally requires
+  `session.artifacts.preview`. Returns `{base64}` or `{unavailable}`. Never
+  treat an untrusted snapshot as executable HTML or as current disk contents.
+- `saveAs({expectedSessionId, versionId})` requires both grants. The system
+  dialog proposes the stored basename. A cancelled dialog returns `{saved:false}`;
+  otherwise the host creates a new copy from verified bytes, never replacing
+  an existing file. An unavailable snapshot, `exists` or `saveFailed` is explicit.
+- `session:artifactsChanged` carries only `{sessionId, revision}` after commit,
+  including background settlement. It requires the read grant, the current
+  session and project scope. It reaches processes and docked views, not detached
+  panels. Requery on activation or turn completion too: empty rounds matter.
+
+### Active session directory (workspace `fs.read`)
+
+`await pi.session.getActiveDirectory?.()` returns `{ sessionId, projectPath,
+path }` for the selected local Desktop session. `path` is its absolute scratch
+directory, created on demand only while the session still exists with the
+same project binding. `projectPath` remains null for temporary chats.
+This process API takes no target id. Older hosts omit the method. Refresh on
+`session:activated`; compare the returned identity before using cached state.
+No selection, a native or remote session, stale selection, missing metadata or
+an unsafe directory yields null. A missing workspace read grant or inactive
+plugin is refused. Unexpected I/O or RPC errors reject the call.
+
+Discovery is metadata only: neither `workspace.get()` nor project roots,
+`pi.fs` containment, permissions, or session cleanup change. Do not persist the
+directory as a project or infer another session's path from it.
 
 ### session follow (no extra permission)
 
@@ -944,6 +1173,10 @@ Semantics:
   as `null`.
 - A missing or malformed `usage_json` yields zero cache/reasoning counters —
   never a partial row.
+- `providerId`/`modelId` name the model the turn was admitted with. Token
+  counters cover the whole turn, so a turn whose model was switched at a
+  request boundary (or that ran subagents on other models) still reports its
+  admission model; per-model shares are therefore approximate for such turns.
 
 ### session collaboration (requires `desktop.control`)
 
@@ -965,6 +1198,7 @@ type SpawnInput = {
   task: string
   title?: string
   modelKey?: string
+  thinkingLevel?: ThinkingLevel
   notifyOnCompletion?: boolean
   idempotencyKey?: string
 }
@@ -981,8 +1215,17 @@ type ResultInput = { sessionId: string; messageId?: string; turnId?: string }
 type CancelInput = { sessionId: string; messageId?: string }
 ```
 
-`spawn` returns a real durable target `sessionId` and host delivery
-`messageId`. `send` addresses an existing Session ID in either direction and
+`spawn` returns a real durable target `sessionId`, host delivery `messageId`,
+and the effective `modelKey` and `thinkingLevel` read back from the newly
+created session. Omitting `thinkingLevel` preserves the source session's
+existing inherited value. An explicit canonical level is validated against the
+selected model's enabled `thinkingLevels` by the host before the session is
+created; `off` is valid for any model, while unsupported reasoning levels are
+rejected with `UNSUPPORTED_THINKING_LEVEL` rather than clamped or substituted.
+The error uses JSON-RPC invalid-params code `1002` and carries the same stable
+`errorCode` in `data`.
+The level is stored before the first task can run and is reported by `status`.
+`send` addresses an existing Session ID in either direction and
 reuses that session's project, model, context, and permission configuration;
 `messageId` identifies one delivery and is never a worker identity. `status`
 and `result` are bounded projections and do not load a full transcript.
@@ -1011,10 +1254,24 @@ invocation. The broker injects `pluginId`, source `sessionId`, source `turnId`,
 and an invocation identity; plugin arguments cannot supply or override those
 values. A user-facing plugin panel may use `cancel` with its own plugin
 identity, but cannot use that path to send or spawn work. The host enforces
-the source permission ceiling, Agent-mode target, inbox and worker limits,
-idempotency, and bounded autonomous hops. A requested completion callback is
-a host-owned `completion` message linked to the source delivery and is created
-at most once after the actual target turn settles.
+the source permission ceiling, Agent-mode target, inbox bound, idempotency, and
+bounded autonomous hops, and refuses a worker that tries to create a further
+worker. How many workers run at once is the calling plugin's own policy: the
+host records creator provenance and does not impose a fixed concurrency ceiling.
+A requested completion callback is a host-owned `completion` message linked to
+the source delivery and is created at most once after the actual target turn
+settles, including a delivery fenced as `interrupted` by an application restart.
+A completion receipt is promoted in the target session's turn queue, so a busy
+target runs it at the next turn boundary ahead of input the user queued earlier
+(ADR 0265); it is never injected into another session's running turn. Its content
+is a readable section with the worker's title, terminal status, and any nonempty
+report or failure reason. It has no JSON envelope, empty error field or transport
+IDs. Compatible completions still queued for the same recipient may be delivered
+as one message and turn, in arrival order; each original receipt and delivery
+remains identifiable in the Host ledger. Once claimed, a batch is immutable.
+An explicit `send` may request priority with `delivery: "immediate"`, but is
+never batched; the default `queue` appends behind already queued input.
+
 The callback is session data, not a new user authorization, and completion
 messages do not trigger another callback.
 
@@ -1131,14 +1388,62 @@ history and CDP; session-scoped metadata restores the side-panel tabs without
 opening a collapsed panel. Closing a tab/session, disabling the plugin, window
 destruction or app shutdown releases the relevant pages. No restart DOM recovery
 or cross-session page sharing is introduced.
+A hidden page that nobody has used for 30 minutes also releases its guest: the
+sweep skips the selected page, a page with an agent call in flight, a page of a
+conversation whose turn is running, and a loading or audible page. The tab keeps
+its URL, last state and mute choice. Selecting the tab reopens it in view; the
+next agent call reopens it hidden before running, and back, forward or reload
+reopen it. A reopened page loses scroll position, unsaved input, script state
+and history; cookies and storage persist
+([idle page release](../../adr/browser-idle-page-release.md)).
 Hidden guests are parked in a lazy, invisible sandboxed backing window, keeping
 Chromium's input/capture widget connected without a visible window or native focus.
 The same view moves back to the side panel on show; closing the last parked page
 releases the backing window. Host-only focus emulation and page-relative target
 coordinates do not expand raw-CDP permissions. Pointer/capture work pins the
 viewport per page, temporarily disables throttling and restores it on completion.
+Host Browser operations never enable the page-observable `Runtime` domain:
+`evaluate`, `click` and `fill` call `Runtime` methods directly, and `console`
+reads the `Console` domain, which also replays messages the current document
+logged before the first attach. The console-timing check that anti-debugging
+pages use to close their own tab therefore does not see the host (#2599). A plugin that
+sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
+
+Element picking (#2393) is a host-owned affordance of the bundled Browser
+chrome, not a `pi.browser` API. Main answers the panel channels
+`browser.pickElement` and `browser.cancelElementPick` only for the
+visible bundled `pi.browser` chrome with `ui.view`, `browser.cdp`, and an
+active grant in the selected project; other plugins' calls
+fall through to the normal panel bridge. A pick runs Chromium inspect mode on
+the visible page only, one at a time. Out-of-process (cross-origin) iframes,
+including nested ones, are auto-attached for the duration of the pick and
+inspected in their own CDP sessions; other auto-attached targets are detached
+at once, and every frame session is detached when the pick ends. The chrome
+waits for `browser:pickReady` for its request before prompting for a click.
+Agent clicks and raw CDP input are mutually exclusive with a pick on the
+same page, including setup and teardown. A pick ends on a click, Escape (page or
+chrome), main-frame navigation, a tab/session switch, hiding or closing the
+page, renderer reload, or a newer pick. A pseudo-element or text node under
+the pointer stands for the element it belongs to. The picked element and its
+descendants are read in the clicked document's isolated world, without
+cloning or serializing the entire subtree first. Stop after 12,000 nodes
+and attributes, depth 128, or 100,000 markup characters and mark truncation.
+Omit scripts, styles, event handlers, custom data attributes, templates and
+embedded documents; redact password, hidden and credential-autocomplete
+controls. Strip credentials, queries and fragments from URL metadata.
+The comment header includes page and optional frame context, selector and
+bounded role/label hints from the selected subtree, not computed names from
+other controls. A restrictive content security policy precedes the markup.
+
+Main saves the reference as `<date>_<time>_<label>.html` in the session's
+paste scratch only for an accepting Composer with local scratch access.
+The Composer inserts its file card at the current caret, preserving other
+references. Main focuses the window and reports `{ status: "added" }` only
+on acknowledgement; `{ status: "cancelled" }` restores the address bar
+without adding a card. A refused add stays in the pick bar until closed.
+Picking never submits a prompt or changes the clipboard.
 
 Full-page `screenshot` captures are proportionally scaled to no more than
 1280×2048 output pixels. Viewport screenshots and raw `Page.captureScreenshot`
@@ -1207,10 +1512,37 @@ pi.net.fetch(input: {
  headers?: Record<string, string>
  body?: string
  timeoutMs?: number
+ responseType?: "text" | "base64"
+ maxResponseBytes?: number
  redirect?: "follow" | "error" | "manual"
-}): Promise<{ status: number; headers: Record<string, string>; bodyText: string }>
+}): Promise<{
+ status: number
+ headers: Record<string, string>
+ bodyText: string
+ bodyBase64?: string
+ contentType?: string
+ byteLength?: number
+}>
 ```
 
+`responseType` defaults to `text` and preserves the existing bodyText response.
+`responseType: "base64"` reads the response body as bounded bytes and returns
+canonical standard Base64 in `bodyBase64`, with `contentType` and `byteLength`.
+The host enforces a maximum of 16 MiB and accepts a smaller positive integer in
+`maxResponseBytes`. A response over the limit fails with
+`RESPONSE_TOO_LARGE`; no partial bytes are returned. Binary response mode is
+intended for bounded media downloads and does not grant filesystem access.
+
+Before using the redirect option or binary mode on a potentially older host,
+query
+`pi.net.getCapabilities(): Promise<{ fetchRedirectModes: ("follow" | "error" | "manual")[]; binaryResponseBody?: true; maxResponseBodyBytes?: number }>`
+and require the desired redirect mode, or `binaryResponseBody` plus a
+sufficient `maxResponseBodyBytes`. This read-only query needs no network
+permission and performs no network I/O. A missing method, rejected query,
+absent mode, or absent binary capability means unsupported: do not send the
+request. Older hosts may silently ignore unknown fetch options, so passing
+`redirect` or `responseType` alone is **not** capability detection.
+No same-origin-only mode is introduced by this change.
 
 `redirect` is optional: omitted or `follow` preserves the existing policy (up to
 five followed 3xx responses with Location, relative to the current URL, each
@@ -1229,22 +1561,13 @@ transport. Every followed hop still passes the existing permission/egress
 checks; these modes grant no additional network access. Policy refusals are
 audited without response bodies or headers.
 
-Before using the option on a potentially older host, query
-`pi.net.getCapabilities(): Promise<{ fetchRedirectModes: ("follow" | "error" | "manual")[] }>` and require
-the desired mode. This read-only query needs no network permission and performs
-no network I/O. A missing method, rejected query, or absent mode means
-unsupported: do not send the request. Older hosts may silently ignore unknown
-fetch options, so passing `redirect` alone is **not** capability detection.
-Current source implements this query; older hosts may not advertise it.
-No same-origin-only mode is introduced by this change.
-
-`fetch` answers with the upstream response unchanged — `status`, `headers`, and
-`bodyText` — so a `429` is data your plugin can read, `Retry-After` included,
-rather than an error the host hides. The host does not retry, throttle, or
-re-issue the request: retry and backoff after a `429` are your plugin's own
-policy, and the response headers are the only backoff signal you get. A failed
-call (`status >= 400`) is audited as `ok: false`, together with the
-`retryAfter` it advertised when the response states one (§7).
+`fetch` answers with the upstream response unchanged — `status`, `headers`,
+and either text or bounded Base64 body data — so a `429` is data your plugin can
+read, `Retry-After` included, rather than an error the host hides. The host does
+not retry, throttle, or re-issue the request: retry and backoff after a `429`
+are your plugin's own policy, and the response headers are the only backoff
+signal you get. A failed call (`status >= 400`) is audited as `ok: false`,
+together with the `retryAfter` it advertised when the response states one (§7).
 
 ```ts
 pi.net.websocket.connect(input: {
@@ -1294,6 +1617,20 @@ The reviewed catalog includes `session/open(sessionId)` for a plugin UI to
 open an existing durable session. Plugin-originated `session/create` and
 `agent/prompt` calls refresh session state without changing the active
 renderer session; `session/open` is explicit navigation.
+
+To bring the main window forward, begin the panel/widget/view bridge call or
+renderer slot `plugin.call` directly from trusted UI input. In the plugin's
+`onPanelInvoke` or `onRendererCall` handler, start `pi.desktop.invoke` before
+yielding to asynchronous work. You can await the navigation itself; an open
+started later from a timer, I/O callback, or promise continuation instead
+navigates in the background, even if the original handler is still pending.
+When the target resolves successfully, the host restores, shows, and focuses
+the main window (waiting for the renderer as needed) before delivering one
+selection event. MCP, agent tools, and unrelated operations remain
+focus-neutral. Invalid IDs, permission refusals, and failed opens do not
+select a session or activate the window. A plugin can feature-detect this
+with `(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`;
+the resolved `pi.desktop.invoke` promise is the UI receipt.
 
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's
@@ -1518,12 +1855,32 @@ Delivered today:
   first push.
 - `plugin:settingsChanged` is delivered after edits from the generated Plugins
   settings UI.
-- `appearance:changed` — payload is `PluginAppearance`, sent whenever the app
-  palette or language changes, so a plugin process can relabel live the same way
-  an open panel does (ADR 0280).
+- `appearance:changed` — payload is `PluginAppearance`, sent when that payload
+  actually changes: the palette (preference, contributed theme, or the OS
+  light/dark under `system`), the app language, or the Appearance type scale in
+  `fontScale`. A settings write that touches none of those sends nothing, so a
+  plugin process can relabel and rescale live the same way an open panel does
+  (ADR 0280).
 - `session:modelChanged` — `{ sessionId, modelKey, thinkingLevel }`, sent after
   a successful `session.configure` that changes provider, model, or thinking
   level.
+- `session:turnStarted` — `{ sessionId, turnId }`, after the host opens a
+  durable turn and before the agent is dispatched. It is a turn lifecycle
+  event, not a signal that the user sent a message or that a model was called.
+- `session:userMessagePersisted` — `{ sessionId, turnId, messageId }`, only
+  after the user submission that opens a managed turn is first durably inserted.
+  Queued input counts only when accepted for a new turn and saved; steering,
+  scheduled or automation inputs, collaboration and mode notices, imports,
+  plugin writes, replays, and updates of existing rows do not generate it.
+  Native Pi sessions do not use these managed-session events.
+
+  Both new events require `session.observe`, only reach the plugin process,
+  and obey its activation scope against the event session's project, not the
+  visible workspace. Neither delivers text, attachments, draft, transcript,
+  tokens, or tool data. Delivery is best effort without replay. On older hosts
+  `pi.app.getCapabilities()` may be absent; on supporting hosts
+  `sessionUserMessagePersisted` is true for callers granted `session.observe`.
+  `session:turnEnded` is unchanged.
 - `session:turnEnded` — payload is
   `{ sessionId: string; turnId: string; reason: "completed" | "aborted" | "error" }`,
   sent once per host turn at the end of its teardown, after the durable
@@ -1557,6 +1914,54 @@ Delivered today:
 A throwing handler is logged and does not affect other listeners or the plugin.
 
 Planned events: none.
+
+### Per-turn model context (`agent.modelContext`)
+
+With `contributes.modelContext: true` and the `agent.modelContext` grant, an
+enabled, in-scope plugin may export:
+
+```ts
+export async function onModelContext(
+  input: { sessionId: string; turnId: string; projectId?: string; modelKey?: string },
+  context: { signal: AbortSignal },
+): Promise<{ text: string } | void> { /* ... */ }
+```
+
+The managed session's first model request freezes the contributions for that
+durable turn. Up to eight eligible plugins are asked in parallel; each answer
+has a 250 ms deadline and is limited to 4,096 UTF-8 bytes. Empty, malformed,
+failed, and late answers are ignored. The abort signal is cooperative. Later
+steps and retries reuse the same snapshot, excluding contributions whose
+permission, process, or project scope is no longer valid. Plugins do not see
+prompts, messages, file paths, drafts, or tool output through this hook.
+
+The model receives a tagged, lower-trust reference text block on the outgoing
+user message only. The system instructions, durable transcript, renderer, and
+subagents are unchanged. The hook does not run for `pi.agent.complete`, native
+Pi sessions, standalone requests, or compaction summaries.
+
+### Frozen session context (`agent.modelContext`)
+
+With `contributes.sessionContext: true` and the grant, a process plugin can
+call `await pi.agent.setSessionContext?.(accessKey)` to register its read
+policy. Use 1–128 ASCII letters, digits, dots, underscores or hyphens. Keep the
+key stable across restarts and ordinary content edits. Pass `null` to stop
+sharing and rotate the key when changing scope or restoring access. Never
+put a credential or memory text in this key. No registration means no reads.
+
+`onSessionContext(input, { signal })` receives the session and turn IDs and
+`reason: "initial" | "after_compaction"`. It returns `{ text }` or no value.
+The same process isolation, 250 ms timeout, eight-provider limit and 4,096
+UTF-8 byte limit apply independently of `onModelContext`. An empty string
+freezes an empty window. Missing, late or failed results are not persisted.
+
+The first accepted snapshot and its user ordinal are saved locally for the
+session, plugin, project, read policy and checkpoint. Subsequent requests,
+including cold restores, replay it as untrusted reference data on the same
+outgoing user message. A new window refreshes the snapshot. The host checks
+eligibility on replay and skips optional data that would exceed model limits.
+It never edits history or sends this hook's result to standalone completions.
+Data already sent to a provider cannot be withdrawn.
 
 ## 6. Panel bridge API
 
@@ -1593,6 +1998,65 @@ Detached panel pages using the current chrome contract declare
 for normal-flow top spacing. The host preserves that page-owned spacing. A
 page without the marker remains supported through the legacy additive offset.
 
+### 6.0 View placement and scope
+
+`views[].placement` chooses where a view lives. `workPanel` (the default) is a
+tab of the right-hand work panel. `sidebar` is an entry in the left navigation,
+next to New task / Scheduled tasks / Plugin market, that opens the view as a
+full page in the center area; the host draws that page's header (icon, title,
+plugin name), and a sidebar view is never offered as a work panel tab.
+
+Sidebar entries follow the built-in destinations in the host's view order;
+their tooltip names the plugin, so two plugins' same-named views stay apart,
+and a long list scrolls inside its own group. A sidebar page is a navigation
+route:
+
+- opening it records a history entry with the view, so back / forward reopen
+  the same plugin page; activating the open entry again goes back, like the
+  marketplace entry, and returning to the conversation keeps its draft, work
+  panel, and selection (no new conversation is created).
+- a page whose view is no longer offered (plugin disabled or uninstalled, view
+  grant revoked, plugin not active in the current project) returns to the
+  conversation and leaves the history, so back / forward cannot reopen it.
+- Settings, search, and blocking dialogs hide the native page while open and
+  restore it when they close. A page that fails to load shows a retry action.
+- the work panel is hidden while a plugin page is open; it reappears unchanged
+  on return.
+
+A sidebar view cannot set `acceptsTranscriptSelection`, takes no `location`
+(`piViewOpen` with one rejects with `INVALID_ARGUMENT`), and is not a
+`pi.ui.revealView` target.
+
+`views[].scope` chooses how many pages a view has. It is independent of
+placement:
+
+| scope | pages | entry URL parameters |
+| --- | --- | --- |
+| `global` (default) | one for the app | none — the URL is exactly what it was before scopes existed |
+| `project` | one per local project | `piViewScope=project`, `piProjectPath` |
+| `session` | one per local conversation | `piViewScope=session`, `piSessionId`, `piProjectPath` |
+
+The host derives the page from the conversation the request names (or the
+current project when none is selected); a plugin cannot address another
+project's or conversation's page. A project or session view cannot open without
+a local project / conversation: the work panel tab shows its load-failure
+state, and a sidebar page shows an "open a project / conversation" empty state.
+Remote projects and conversations have no scoped pages.
+
+Switching conversations re-targets a view only when its page changes:
+
+- a `project` view that is on screen stays attached, and is neither replaced nor
+  reloaded, when the user switches to another conversation of the same project;
+  the incoming conversation's panel opens on that view (adding its tab if it
+  never had one). Switching to another project shows that project's page.
+- a `session` view shows the incoming conversation's own page.
+- a `global` view keeps the per-conversation tab behavior it always had.
+
+Pages are kept with the same LRU budget as other docked views. A session page
+is released when its conversation is deleted, project and session pages are
+released when their project is removed, and all of a plugin's pages are
+released when it is disabled, reloaded, or uninstalled.
+
 ### 6.1 Floating widgets
 
 A manifest may declare `"ui": { "shape": "widget" }`. The panel then opens as a
@@ -1623,10 +2087,16 @@ A docked view may also be given one subject to show. The `location` a work-panel
 tab already carries is delivered to any contributed view — not only
 `pi.browser`, whose address bar keeps its own navigation channel: on creation it
 travels as the view entry URL's `piViewOpen` query parameter, and once the
-document has finished loading it arrives as the `view:open` event. A location
+document has finished loading it arrives as the `view:open` event. If the page
+has not installed its first `view:open` subscription yet, preload retains the
+latest request for both ordinary and standby pages. It delivers that request
+in a microtask after subscription, allowing the plugin to consume its older
+initial URL first; unsubscribing before delivery cancels that callback. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
-is not discarded; re-opening the same location does nothing. The payload is
+is not discarded. Explicit opens carry an optional request identity: distinct
+ids deliver even for the same path; a repeated id is idempotent. Legacy calls
+without an id retain path deduplication. The payload is
 opaque to the host — each plugin decides what its `location` means — and it
 needs no permission and adds no SDK method.
 
@@ -1649,6 +2119,8 @@ which handles these built-in channels before falling back to `onPanelInvoke`:
 | `net.fetch` | `net.fetch` |
 | `net.getCapabilities` | None |
 | `session.getActive` | None |
+| `session.artifacts.list`, `session.artifacts.reveal` | `session.artifacts.read` |
+| `session.artifacts.preview`, `session.artifacts.saveAs` | `session.artifacts.read` and `session.artifacts.preview` |
 | `ui.revealView` | `ui.view` |
 
 `plugin.setSettings`, `fs.remove`, and arbitrary Electron IPC are not exposed. A
@@ -1667,16 +2139,32 @@ channels, not general host bridge APIs.
 sends the same events to detached panel windows and to docked work-panel views.
 Delivered today:
 
-- `appearance:changed` — payload is the `PluginAppearance` above, sent whenever
-  the app's palette or language changes, so a panel can restyle and relabel live.
+- `appearance:changed` — payload is the `PluginAppearance` above, sent when it
+  actually changes: palette, language, or the Appearance type scale
+  (`fontScale`); an unrelated settings write sends nothing. A panel restyles and
+  relabels live, and redraws its non-CSS surfaces (canvas, PDF, image) with the
+  new `fontScale`. Do not multiply page CSS by it: the host already zoomed the
+  page.
 - `workspace:changed` — payload is the `workspace.get()` object or `null`,
   sent when the open project changes: the primary `path` and `name`, plus
   `projectId` and `roots` when the folder belongs to a project group
   (ADR 0263).
 - `view:open` (docked work-panel views only; a detached `ui.panel` window never
-  receives it) — payload is `{ path: string }`, the location the host asked this
-  view to show. A view created with a location already carried it in its entry
-  URL; this event delivers a later one.
+  receives it) — payload is `{ path: string; requestId?: string }`. A cold
+  entry carries the path in `piViewOpen` and its optional id in
+  `piViewOpenRequestId`. Treat different ids as distinct requests, including
+  identical paths; deduplicate repeated ids, not their paths. Without an id,
+  retain legacy path deduplication. Ids are non-empty and at most 256 characters.
+  The host consumes identified requests in their owning tab, so ordinary
+  remounts and A-to-B-to-A session switches do not replay delivered commands.
+  A plugin recreation may restore the last subject into a new page; a live
+  page is never navigated to execute an open.
+- `view:selection` — payload is `{ sessionId: string; text: string }`. A view
+  with `acceptsTranscriptSelection: true` receives this only when the user
+  selects its item in the transcript menu. Register the listener in the
+  view's initial script. The host waits for the document to load, discards
+  a pending excerpt if the user has switched sessions, and delivers each
+  accepted click to that view only. The text is under 64 KiB in UTF-8.
 - `session:turnEnded` — the same payload as the plugin-process event in §5,
   sent when a host turn reaches a terminal state.
 - `session:activated` — the same payload as the plugin-process event in §5, sent
@@ -1774,3 +2262,8 @@ Renderer ES modules may import `react/jsx-runtime` or
 its runtimes alongside `react`, `react-dom`, and `react-dom/client`, before
 evaluating plugin entries. This keeps compiled JSX, hooks and context on the
 host React instance in production and development builds.
+
+A renderer may set optional `restoreOnly: true` when ensuring a consumed tab
+surface. Main validates this as a boolean. The retained location and request id
+initialize a newly created page, but do not deliver a command to an existing
+page. This prevents A-to-B-to-A navigation from replaying consumed requests.
