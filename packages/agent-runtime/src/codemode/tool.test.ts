@@ -182,6 +182,23 @@ describe("codemode tool", () => {
     expect(max).toBe(1);
   });
 
+  it("hands scripts Host file results as objects with the raw file text", async () => {
+    const host = (name: string, result: unknown) => textTool(name, "parallel", async () =>
+      typeof result === "string" ? result : JSON.stringify(result, null, 2));
+    const { run } = harness([
+      host("Read", { path: "a.log", tag: "1F2E", content: "[a.log#1F2E]\n9:12:30 start\n10:[b.log#0000]", lineCount: 2 }),
+      host("Grep", "a hook replaced this result"),
+      host("plugin_report", { ok: true }),
+    ]);
+    const result = await run(`return [await tools.Read({}), await tools.Grep({}), await tools.plugin_report({}), await api("Read")];`);
+    const [read, grep, plugin, signature] = JSON.parse(text(result).split("Output:\n")[1] ?? "[]") as unknown[];
+    expect(read).toEqual({ path: "a.log", tag: "1F2E", content: "12:30 start\n[b.log#0000]\n", lineCount: 2 });
+    // Not the Host's JSON, or not a Host file tool: the text arrives unchanged.
+    expect(grep).toBe("a hook replaced this result");
+    expect(plugin).toBe(JSON.stringify({ ok: true }, null, 2));
+    expect(signature).toContain("content: string");
+  });
+
   it("rejects a failed call even when it carries structured content", async () => {
     const structured: AgentTool = {
       ...textTool("mcp_probe", "sequential", async () => "unused"),

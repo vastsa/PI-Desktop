@@ -207,8 +207,8 @@ async function verifyScheduledPtc() {
       assert.equal(session.permissionMode, "ask");
       assert.equal(scheduledPrompt, task.prompt);
       const turn = await prompt(session, session.mode, [script(`
-        const text = await tools.Read({ path: 'source.txt' });
-        if (!text.includes('fixture-line')) throw new Error('wrong content');
+        const { content } = await tools.Read({ path: 'source.txt' });
+        if (!content.includes('fixture-line')) throw new Error('wrong content');
         return 'verified';
       `)], { scheduledPrompt });
       const names = turn.requests[0].tools.map(entry => entry.function.name);
@@ -220,11 +220,34 @@ async function verifyScheduledPtc() {
   console.log("PASS scheduled PTC: persisted mode, script-only declarations and nested read");
 }
 
+async function verifyScriptResults() {
+  await writeFile(join(workspace, "data.json"), '{\n  "name": "demo"\n}\n');
+  await writeFile(join(workspace, "open-end.txt"), "first\nlast");
+  const session = await createSession(host, workspace, "PTC tool results", "ptc");
+  const turn = await prompt(session, "ptc", [script(`
+    const { content, tag } = await tools.Read({ path: 'data.json' });
+    const { matches: [hit] } = await tools.Grep({ pattern: 'demo', path: 'data.json' });
+    const { matches: files } = await tools.Glob({ pattern: 'data.*' });
+    const { stdout } = await tools.Bash({ command: 'echo ok' });
+    await tools.Write({ path: 'copy.json', content });
+    await tools.Write({ path: 'copy.txt', content: (await tools.Read({ path: 'open-end.txt' })).content });
+    await tools.Edit({ path: 'data.json', tag, ops: 'PUT 2.=2:\\n+  "name": "edited"' });
+    return { name: JSON.parse(content).name, line: hit.line, files, stdout };
+  `)]);
+  const { result } = turn.results.find(row => row.start?.toolName === "codemode");
+  assert.deepEqual(JSON.parse(result.content[0].text.split("Output:\n")[1]),
+    { name: "demo", line: 2, files: ["data.json"], stdout: "ok\n" });
+  assert.equal(await readFile(join(workspace, "copy.json"), "utf8"), '{\n  "name": "demo"\n}\n');
+  assert.equal(await readFile(join(workspace, "copy.txt"), "utf8"), "first\nlast");
+  assert.match(await readFile(join(workspace, "data.json"), "utf8"), /"edited"/);
+  console.log("PASS PTC scripts: Host tool results arrive as objects with raw file text");
+}
+
 async function verify() {
   const session = await createSession(host, workspace, "PTC offline fixture", "ptc");
   const batch = await prompt(session, "ptc", [search(descriptor.fullName), search(plugin.name), script(`
-    const text = await tools.Read({ path: 'source.txt' });
-    if (!text.includes('fixture-line')) throw new Error('wrong content');
+    const { content } = await tools.Read({ path: 'source.txt' });
+    if (!content.includes('fixture-line')) throw new Error('wrong content');
     await tools.Write({ path: 'report.txt', content: 'draft' });
     await tools.Edit({ path: 'report.txt', old_string: 'draft', new_string: 'final' });
     await tools.Bash({ command: 'echo test' });
@@ -303,6 +326,7 @@ try {
   sidecar = startSidecar();
   await verifyScheduledPtc();
   await verify();
+  await verifyScriptResults();
   for (const mode of ["agent", "ptc"]) await verifyScriptBindings(servers, mode);
   if (process.argv.includes("--benchmark")) {
     const { measurePtc } = await import("./e2e/ptc-baseline.mjs");

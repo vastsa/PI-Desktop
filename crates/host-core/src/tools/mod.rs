@@ -1827,6 +1827,9 @@ fn tool_read(
         "totalLines": total_line_count,
         "fileBytes": window.file_bytes,
     });
+    if window.open_end {
+        out["finalNewline"] = json!(false);
+    }
     if !notes.is_empty() {
         out["notice"] = json!(notes.join("; "));
     }
@@ -4048,6 +4051,26 @@ mod tests {
             .unwrap()
             .contains(&format!("longer than {MAX_LINE_CHARS} characters")));
         assert_eq!(result.content["truncated"].as_bool(), Some(true));
+    }
+
+    #[tokio::test]
+    async fn read_reports_only_a_missing_final_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        for (body, limit, expected) in [
+            ("one\ntwo", 10, Some(false)),
+            ("one\r\ntwo", 10, Some(false)),
+            ("one\ntwo\n", 10, None),
+            // The window stops before the open last line.
+            ("one\ntwo", 1, None),
+            ("", 10, None),
+        ] {
+            std::fs::write(dir.path().join("end.txt"), body).unwrap();
+            let args = serde_json::json!({ "path": "end.txt", "limit": limit });
+            let read = execute_tool(Some(dir.path()), None, "Read", &args, 5_000).await;
+            assert!(read.ok, "read failed: {:?}", read.content);
+            let reported = read.content.get("finalNewline").and_then(Value::as_bool);
+            assert_eq!(reported, expected, "{body:?} limit {limit}");
+        }
     }
 
     #[tokio::test]

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- PTC scripts now get fields from Read, Grep, Bash and the other workspace
+  tools instead of one JSON string, and Read returns the file text without
+  line numbers. Copies keep the file's final newline.
+
 - Alt+Enter now sends the current draft ahead of waiting prompts even while
   only background work remains. Empty shortcuts leave the queue alone. Send
   now and corrections share a two-second pause after the last input and show
