@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
+  conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,
   or configured model ID (#3204).
 

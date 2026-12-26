@@ -163,6 +163,7 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
     keywordKeys: [
       "settings.keyboard",
       "settings.shortcutAction.openSearch",
+      "settings.shortcutAction.findInChat",
       "settings.shortcutAction.openCommandPalette",
       "settings.shortcutAction.toggleSidebar",
       "settings.shortcutAction.openWorkPanel",
