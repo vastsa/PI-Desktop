@@ -140,6 +140,15 @@ Status: Automated (unit / component / Electron E2E):
 - **Milestone**: M4
 - **Status**: Documented
 
+## E2E-SETTINGS-command-shell-rejected-write-names-reason
+
+- **Preconditions**: App running with a host that reports at least two available command shells; a session with a running turn, or a pending Plan/Goal approval, or a queued/running Plan/Goal execution (scenario S1), and separately an idle app with no live turn, pending approval, or execution (scenario S2).
+- **Steps**: 1) With S1 active, open Settings → Behavior / 行为, open the Session defaults card's Command shell control, and select a different available shell. 2) Read the error toast. 3) Resolve the blocking work (finish or stop the turn; approve or reject the pending proposal; wait for or stop the queued/running execution), retry the selection, and read the row. 4) In the S2 idle app, select a different shell while the host rejects the write with an unrelated failure (for example a storage error), and read the toast.
+- **Expected**: In S1 the toast is the localized blocked message naming both blocking sources (idle sessions and pending or running Plan/Goal work), not a generic refusal; the selection falls back to the previous value and nothing is written. After the blocking work resolves, the same selection saves. In S2 the toast shows the host's underlying error message with the localized prefix, and the selection again falls back without writing.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `03-runtime/08-error-codes.md` (`PLAN_CONFIGURATION_BLOCKED`)
+- **Acceptance**: The rejected reason is distinguishable in the UI and no rejected value persists.
+- **Milestone**: Maintenance. **Status**: Documented; source-level coverage in `apps/desktop/test/plan-approval-settings.test.mjs` (issue #3200).
+
 ## E2E-033: Window bounds persist across restart
 
 - **Preconditions**: App running with default window size.

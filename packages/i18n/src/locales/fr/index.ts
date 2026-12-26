@@ -2125,7 +2125,9 @@ sklm: {
     "commandShellNoEffective": "Aucun shell n'est disponible pour exécuter des commandes.",
     "commandShellDefault": "En vigueur : {{shell}} (par défaut)",
     "commandShellFallback": "Shell configuré indisponible ; en utilisant {{shell}}.",
-    "commandShellSaveError": "Impossible d'enregistrer le shell de commande.",
+    "commandShellSaveBlocked":
+      "Le shell de commande ne peut être modifié que lorsque toutes les sessions sont inactives et qu'aucune approbation ou exécution Plan/Objectif n'est en attente. Terminez ce travail, puis réessayez.",
+    "commandShellSaveErrorReason": "Impossible d'enregistrer le shell de commande : {{reason}}",
     "editProvider": "Modifier",
     "copyProvider": "Copier la configuration",
     "copyProviderTitle": "Copier le service IA",

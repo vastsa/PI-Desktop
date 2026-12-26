@@ -532,8 +532,13 @@ Card order is **Session defaults → Sessions → Execution → Retry policy →
   PowerShell 5.1, PowerShell 7, cmd, Git Bash, and Bash with IDs
   `windows-powershell`, `windows-pwsh`, `cmd`, `git-bash`, and
   `bash` where supported. The selected `defaultCommandShell` persists across
-  restart; writes reject unavailable or wrong-platform IDs. If a persisted
-  choice later becomes unavailable, the first available platform shell is used
+  restart; writes reject unavailable or wrong-platform IDs, and a rejected
+  write names its reason: the idle-only refusal (a running turn or pending/
+  queued/running Plan/Goal work anywhere) explains that the shell can only
+  change while every session is idle and no Plan/Goal approval or execution
+  is pending or running, and any other failure shows the host's error
+  message. If a persisted choice later becomes unavailable, the first
+  available platform shell is used
   and the fallback state is shown. When the selected shell is available, the
   selector is the only configured-state indicator; status text is reserved for
   the default, fallback, and no-effective-shell cases. A Bash turn verifies its

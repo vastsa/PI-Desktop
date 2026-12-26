@@ -2145,7 +2145,9 @@ sklm: {
     commandShellNoEffective: "No shell is available to run commands.",
     commandShellDefault: "Effective: {{shell}} (default)",
     commandShellFallback: "Configured shell unavailable; using {{shell}}.",
-    commandShellSaveError: "Couldn't save the command shell.",
+    commandShellSaveBlocked:
+      "The command shell can only be changed while every session is idle and no Plan/Goal approval or execution is pending or running. Resolve that work, then retry.",
+    commandShellSaveErrorReason: "Couldn't save the command shell: {{reason}}",
     editProvider: "Edit",
     "copyProvider": "Copy configuration",
     "copyProviderTitle": "Copy AI service",

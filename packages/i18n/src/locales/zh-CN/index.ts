@@ -2116,7 +2116,9 @@ sklm: {
     commandShellNoEffective: "没有可用于运行命令的 Shell。",
     commandShellDefault: "实际使用：{{shell}}（默认）",
     commandShellFallback: "已配置的 Shell 不可用，当前使用 {{shell}}。",
-    commandShellSaveError: "无法保存命令 Shell。",
+    commandShellSaveBlocked:
+      "仅当所有会话空闲且没有待审批或执行中的规划/目标工作时才能修改命令 Shell。请先处理这些任务，再重试。",
+    commandShellSaveErrorReason: "无法保存命令 Shell：{{reason}}",
     editProvider: "编辑",
     "copyProvider": "复制配置",
     "copyProviderTitle": "复制 AI 服务",
