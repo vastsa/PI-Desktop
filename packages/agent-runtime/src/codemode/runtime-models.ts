@@ -9,7 +9,7 @@ import type { Context } from "@earendil-works/pi-ai";
 import type { MessageUsage, ProviderRetryRule } from "@pi-desktop/shared";
 import { usageFromPi } from "../agent-messages.js";
 import { classifyWithJev, JEV_MODEL_REF } from "../jev-classifier-tool.js";
-import { completeOneShot } from "../one-shot-complete.js";
+import type { completeOneShot } from "../one-shot-complete.js";
 import { buildProviderModel, type RuntimeProviderConfig } from "../provider-binding.js";
 import { requestUsageIdentity } from "../request-usage.js";
 import type { CodemodeModelHost, CodemodeModelInfo } from "./model-globals.js";
@@ -52,7 +52,11 @@ export function chatModelInfo(provider: RuntimeProviderConfig): CodemodeModelInf
 }
 
 export function createRuntimeModelHost(options: RuntimeModelHostOptions): CodemodeModelHost {
-  const complete = options.complete ?? completeOneShot;
+  const complete: typeof completeOneShot = options.complete ?? (async (...args) => {
+    const { completeOneShot } = await import("../one-shot-complete.js");
+    args[3]?.signal?.throwIfAborted();
+    return completeOneShot(...args);
+  });
   const classify = options.classify ?? classifyWithJev;
   const jevApiKey = options.jevApiKey;
   return {
