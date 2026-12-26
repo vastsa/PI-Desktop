@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+import { compile } from 'tailwindcss';
 import { repositoryRoot, resolveElectronBinary } from '../../../scripts/e2e/boot.mjs';
 
 // Starts a standalone Chromium renderer with an isolated profile and demo IPC.
@@ -30,7 +31,8 @@ test('session context: native and contributed navigation, layout, focus and sess
       nodePaths:[join(app,'node_modules')],
     });
     const styles = await Promise.all(['tokens','base','chrome','chat-shell','composer','ui-kit','messages','prose','work-panel','overlays'].map(s=>readFile(join(app,'src/styles',s+'.css'),'utf8')));
-    await writeFile(join(temp,'shell.css'),styles.join('\n')+`
+    const shell = await compile(styles.join('\n') + '\n@tailwind utilities;');
+    await writeFile(join(temp,'shell.css'),shell.build(['sr-only'])+`
       .demo-workspace {display:flex;height:100%}
       .demo-dock {display:flex;flex-direction:column;min-height:0;flex:0 0 360px;min-width:0;background:var(--ds-bg-secondary)}
     `);
@@ -60,7 +62,7 @@ test('session context: native and contributed navigation, layout, focus and sess
             ...(type === 'keyDown' && name === 'Enter' ? { text: String.fromCharCode(13) } : {}) });
         };
         for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['streamingQuiet'], ['collaboration', 'collaboration'], ['contributions'],
-          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['externalPanel'], ['widePanel'], ['ownership'], ['autoReveal'], ['switchClose'], ['maximizeSwitch'], ['composerSubmit']]) {
+          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['externalPanel'], ['widePanel'], ['ownership'], ['autoReveal'], ['switchClose'], ['maximizeSwitch'], ['composerSubmit'], ['goalDock', 'goal-dock']]) {
           phase = name;
           if (name === 'narrowBaseline') window.setContentSize(720, 560);
           if (name === 'widePanel') window.setContentSize(1480, 720);
