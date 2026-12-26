@@ -460,7 +460,7 @@ The session background jobs E2E (`scripts/e2e-session-background-jobs.mjs`)
 also covers ordinary Bash with a real Host and a deterministic local provider.
 A short command returns its original exit code. A longer command returns a
 running job, allows another tool call, and runs exactly once before
-`TaskWait` receives the terminal output and exit code. The original deadline
+`BashOutput` reads the terminal output and exit code. The original deadline
 and explicit stop are exercised after the initial return.
 
 The vendored File Manager journeys exercise the production view:

@@ -3225,25 +3225,19 @@ permission-request UI below has isolated fixture automation.
 
 - Entry: build shared/agent-runtime/host-runtime and Host, then run
   `PI_DESKTOP_HOST_BIN=<candidate-host> node scripts/e2e-session-background-jobs.mjs`.
+- The Windows Host CI job builds agent-runtime and its workspace dependencies
+  and runs this script against its debug Host.
 - Environment: isolated Host data and workspace, production runtime and pi tool
   loop, deterministic localhost HTTP provider. No external model account.
-- Sequence: start a background test, list it, wait for failure and Unicode
-  output tails; start a service, time out waiting, call default stop, then
-  explicitly stop and wait for the same job using plain `{job}` selectors.
-  Then re-read the failed job with empty `delegationIds`, `mode: all`, and
-  `minCompleted: 1`; start a second service, time out with `mode: any` and the
-  same defaults, stop with empty `delegationIds`, and confirm it is stopped.
-  Both plain and model-generated redundant forms retain independent coverage.
+- Sequence: list the failed command with `BashList` and read its Unicode
+  output tails with `BashOutput`. Check that a Host wait timeout and a
+  default subagent `TaskStop` leave a service running. Stop it by ID with
+  `BashStop`, read the original failure again, then list and stop a second
+  service. Only the fixture waits for settlement via `backgroundJobs.wait`.
 - Expected: correct exit code and both final tails, per-stream UTF-8 limits,
   cross-session list/read/stop isolation, timeout and default stop preserve Bash,
   explicit stop reaches terminal state, repeated reads and desktop output agree.
   Plan-mode access is rejected.
-- Runtime tests cover new input/parent abort during a pending Host wait, late
-  Host rejection, old Host/remote capability behavior, conflicting/malformed
-  delegation selectors, harmless Bash defaults and conflicting/malformed Bash
-  selector rejection, existing delegation controls and registration without a
-  subagent catalog. Plain-job timeout/abort cases remain intact; additional
-  cases exercise both `all` and `any` defaults through those same lifecycles.
 - Host tests cover pre-settled observation, repeatable output, Unicode clipping,
   ownership lookup, idempotent stop and stop acknowledgement before termination.
   On macOS, after a successful group stop and child exit, check that a cleanup
