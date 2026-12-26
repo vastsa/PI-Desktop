@@ -6,10 +6,10 @@ const { contextDelegates, delegateElapsedMs, delegateSpeed } = await import('../
 const { isSubagentStyle, resolveSubagentStyle } = await import('@pi-desktop/shared');
 
 const createdAt = '2026-11-30T00:00:00.000Z';
-const call = (id, delegationId, { status = 'running', startedAt, completedAt, resume, model } = {}) => ({
+const call = (id, delegationId, { status = 'running', startedAt, completedAt, resume, model, thinkingLevel } = {}) => ({
   id, role: 'tool', toolName: 'Task', toolCallId: id, toolStatus: 'success', createdAt, content: '',
   toolArgs: { agent: 'explorer', task: `Brief ${id}`, ...(resume ? { resume } : {}) },
-  toolResult: { details: { delegationId, status, ...(model ? { modelId: model } : {}),
+  toolResult: { details: { delegationId, status, thinkingLevel, ...(model ? { modelId: model } : {}),
     ...(startedAt === undefined ? {} : { startedAt }), ...(completedAt === undefined ? {} : { completedAt }) } },
 });
 const reply = (parent, input, output, extra = {}) => ({
@@ -36,6 +36,16 @@ test('a resumed chain is one row whose run time, tokens and speed add up across 
   assert.deepEqual([live.id, live.status, live.model, live.runningSince], ['d-b', 'running', 'model-b', 2_000]);
   assert.equal(delegateElapsedMs(live, 7_000), 5_000, 'running time ticks from its start');
   assert.equal(delegateSpeed(live, 5_000), 6);
+});
+
+test('context uses the latest effective thinking level, never the requested level or an earlier run', () => {
+  const original = call('a', 'd-a', { status: 'completed', thinkingLevel: 'low' });
+  for (const level of ['high', 'off', 'omit', 'unknown', undefined]) {
+    const resumed = call('b', 'd-b', { resume: 'd-a', thinkingLevel: level });
+    resumed.toolArgs.thinkingLevel = 'max';
+    const [chain] = contextDelegates([original, resumed], true);
+    assert.equal(chain.thinkingLevel, level === 'high' ? 'high' : undefined);
+  }
 });
 
 test('unrecorded time and usage are not estimated; a creating call ticks from its own timestamp', () => {

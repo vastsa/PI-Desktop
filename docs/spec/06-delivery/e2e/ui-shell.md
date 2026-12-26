@@ -39,8 +39,10 @@
   opens its latest recorded snapshots.
 - Seed seven subagents with running, failed and completed outcomes. Verify
   distinct avatars and a running ring that stops animating with reduced motion.
-  Each row shows its model and recorded elapsed time, total tokens and output
-  speed where available. Only five and a half rows fit before inline scrolling;
+  Each row shows its model and effective thinking level (no suffix for `off`,
+  `omit` or missing metadata), recorded elapsed time, total tokens and output
+  speed where available. A long model name leaves the level visible; the full
+  pair is in the tooltip. Only five and a half rows fit before inline scrolling;
   the group has no All button. A row opens that delegate's recorded transcript.
 - Seed 23 collaboration sessions with a running session outside the preview.
   Verify all 23 are in one group, the running session moves to the top, no All
@@ -117,7 +119,12 @@ Status: Automated (unit / component / Electron E2E):
   A read opened on the panel a remembered Todo fell back to stays a visible
   read: the log stays on screen through the task ending instead of being
   dropped mid-read.
-- **Entry:** `node scripts/e2e-task-dock-tabs.mjs`.
+- **Goal interaction:** In the real Composer, expand Todo, hide completed items,
+  then start Goal. The filtered dock stays open above Goal. Toggle both surfaces
+  independently, show completed items, then clear the checklist. Only the dock
+  disappears; new work brings it back above the collapsed Goal.
+- **Entry:** `node scripts/e2e-task-dock-tabs.mjs`; Goal interaction in
+  `apps/desktop/test/session-context-user-path.test.mjs`.
 - **Specs:** `03-runtime/03-tools-and-permissions.md`, shared task container.
 - **Acceptance:** Both switch directions preserve task state and log selection,
   and a fallback-panel read survives the task ending.
