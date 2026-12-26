@@ -9,6 +9,9 @@ import { ComposerModelPicker } from "../../apps/desktop/src/features/chat/compos
 import { useComposerModelMenu } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerModelMenu";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { api } from "../../apps/desktop/src/lib/api";
+import "../../apps/desktop/src/styles/ui-kit.css";
+import "../../apps/desktop/src/styles/settings.css";
+import "../../apps/desktop/src/styles/providers.css";
 import "../../apps/desktop/src/styles/model-config.css";
 import "../../apps/desktop/src/styles/composer.css";
 
@@ -81,6 +84,18 @@ globalThis.providerOrderProbe = async (restart = false, searchAndOrderOnly = fal
     assert(!host.querySelector(".model-provider-reorder"), "cards should not display a separate drag handle");
     const original = useAppStore.getState().providers;
     const search = host.querySelector<HTMLInputElement>('.model-config-page input[type="search"]')!;
+    const boundsOf = (selector: string) => host.querySelector(selector)!.getBoundingClientRect();
+    const searchBox = () => boundsOf(".agent-capability-search-wrap");
+    const actions = () => boundsOf(".provider-section-head-actions");
+    host.style.width = "715px";
+    assert(searchBox().right < actions().left && Math.abs(searchBox().top - actions().top) < 6,
+      "wide provider search must sit beside the actions");
+    host.style.width = "480px";
+    assert(searchBox().top > actions().bottom && searchBox().width >= 470,
+      "compact provider search must span its own row");
+    assert(row("A").getBoundingClientRect().top - searchBox().bottom >= 8,
+      "search must not touch the first service");
+    host.style.width = "850px";
     const filter = (query: string) => flushSync(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, query);
       search.dispatchEvent(new Event("input", { bubbles: true }));

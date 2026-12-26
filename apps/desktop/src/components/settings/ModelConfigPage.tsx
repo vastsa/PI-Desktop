@@ -462,6 +462,13 @@ export function ModelConfigPage() {
               <span className="provider-section-count">{providers.length}</span>
             ) : null}
           </div>
+          {providers.length > 0 ? (
+            <CapabilityToolbar
+              search={providerSearch}
+              onSearchChange={setProviderSearch}
+              searchPlaceholder={t("settings.searchProviders")}
+            />
+          ) : null}
           <div className="provider-section-head-actions">
             <ImportToggleButton
               open={importOpen}
@@ -489,14 +496,6 @@ export function ModelConfigPage() {
         >
           <ModelConfigImportPanel />
         </div>
-
-        {providers.length > 0 ? (
-          <CapabilityToolbar
-            search={providerSearch}
-            onSearchChange={setProviderSearch}
-            searchPlaceholder={t("settings.searchProviders")}
-          />
-        ) : null}
 
         <div className="settings-panel model-provider-panel">
           {providers.length === 0 ? (
