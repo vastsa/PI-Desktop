@@ -468,6 +468,71 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone:** M6+.
 - **Status:** Offline runtime/adapter regression coverage added.
 
+## E2E-PROVIDER-gemini-tool-schema-required-ref-loops
+
+- **Preconditions:** A Google Generative AI, Google Vertex, or Google
+  Interactions Gemini provider behind a stubbed transport, with no live
+  credentials or external API calls, alongside non-Google provider fixtures
+  (`openai-completions`, `openai-responses`, `anthropic-messages`) and the
+  installed `validateToolArguments` (`@earendil-works/pi-schema`) validator.
+- **Steps:** Convert and send generic synthetic tool JSON Schemas containing
+  direct self-recursion through a required property, indirect recursion through
+  `anyOf` + `additionalProperties` + nested required properties, multi-hop
+  mutual recursion, duplicate `required` entries, overlapping mandatory cycles,
+  shared JS object references across optional/required edges, non-empty cyclic
+  array `items` / tuple `prefixItems` / `additionalItems` / `unevaluatedItems`
+  (`minItems > 0`) and `contains`, pure `additionalProperties` cycles, root
+  self-references (`#`), Draft-07 `definitions`, non-`$defs` pointers,
+  `allOf`-split and `allOf`+`$ref` inherited `required`, RFC 6901 §6
+  whole-fragment percent-decoded pointers (`#/%24defs%2FNode`,
+  `#%2F$defs%2FNode`, `%2520`, `a%2Fb`, `%7E01b`, `%7E1`, `~0`, `~1`, `%20`,
+  empty keys, malformed `%` rejection, and literal-equivalence checks), and
+  alias / `anyOf` self-cycles. Also activate an MCP-shaped recursive tool inside
+  `DesktopAgentRuntime` on a Gemini 3+ provider for a turn that does not invoke
+  the tool. Test already-safe recursive schemas (optional property, nullable
+  `anyOf`/`oneOf`, `type` null union, `nullable: true`, `const: null`, `enum:
+  [null]`, unconstrained `{}` / boolean `true` (literal and via `$ref`,
+  including nested refs), neutral `allOf` conjunctions, `not: false` /
+  `not: { $ref }` to `false`, `if`/`then`/`else`, indirect `$ref` to nullable
+  defs, zero-length-capable array `items`, and nullable array `items` / tuple
+  `prefixItems` / `additionalItems` / `unevaluatedItems` / `contains` exits
+  alongside wire-vs-local `validateToolArguments` parity checks), contradictory
+  non-nullable combinators (including `not: {}` / `not: true` / `not: { $ref }`
+  to `true`, literal and referenced `boolean false`, and multi-null `oneOf`),
+  non-cyclic diamonds, deep DAGs, deep acyclic/cyclic/nullable `$ref` chains,
+  thousands of independent cycles (including required-alias cycles beneath
+  required root properties), coupled next-before-self `allOf` / owner-loss /
+  `properties`-container / `additionalProperties` / ancestor-ref / reverse-order
+  `contains` / reverse-order `contains`+`not` chains, stale container
+  `required-property` controls, cascading `not` secondary cycles, `oneOf` with
+  cyclic `allOf` branches, shared `allOf` DAGs under `required`,
+  `dependentSchemas`, required owners crossing `$ref` into `anyOf`, `oneOf`,
+  `if`/`then`/`else`, `dependentSchemas`, and object-form `dependencies`
+  (with referenced-vs-inline equivalence, optional/nullable isolation controls,
+  and shared-branch fan-in scaling), literal keyword-named properties,
+  unresolvable/external/proto refs, and `const` to `enum` rewriting.
+- **Expected:** Google wire payloads break only mandatory `$ref` cycles
+  (Phase 1 breaks pure-structural `$ref` cycles first, then Phase 2 drops the
+  deepest required back-edge property first, then positive `minItems`, then a
+  `$ref` back-edge as fallback) across
+  `google-generative-ai`, `google-vertex`, `google-interactions`, and
+  `DesktopAgentRuntime` without mutating input schemas or the runtime's
+  in-memory `toolCatalog`. Percent-encoded URI fragments resolve identically to
+  their literal RFC 6901 JSON Pointers, nullable array-item/tuple/`contains`
+  exits keep wire schemas aligned with local `validateToolArguments`, and
+  already-safe recursive schemas, non-cyclic schemas, unresolvable/external
+  refs, `const` rewriting, and non-Google provider tool schemas remain
+  untouched.
+- **Coverage:** `packages/agent-runtime/src/google-tool-schema-ref-loops.test.ts`,
+  `packages/agent-runtime/src/google-tool-schema-ref-loops-wire.test.ts`, and
+  `packages/agent-runtime/src/google-tool-schema-ref-loops-scale.test.ts`.
+  Live Gemini API / Vertex / Interactions verification and Host-backed E2E
+  (`pnpm test:e2e`) remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
 ## E2E-PROVIDER-anthropic-thinking-synthetic-completion
 
 - **Preconditions:** An `anthropic_messages` provider with thinking enabled,
