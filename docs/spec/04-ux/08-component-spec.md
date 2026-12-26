@@ -2286,6 +2286,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   decode to the same text. Ordinary prose escapes and image access rules are
   unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
+  Inline images with local `file:///` or `file://localhost/` URLs use that
+  channel too. The renderer converts the URL to a path before sanitization
+  and never loads the file URL directly.
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
   referenced file's name) before the file actions.
