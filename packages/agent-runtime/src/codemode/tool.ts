@@ -14,6 +14,7 @@ import { renderToolSample, toCodemodeIdentifier } from "@earendil-works/pi-codem
 import { discover, type DiscoveryTool } from "@earendil-works/pi-codemode/discovery";
 import { CodemodeSourceError, parseCodemodeSource } from "@earendil-works/pi-codemode/source";
 import { Type } from "typebox";
+import { hostResultSchema } from "./host-results.js";
 import { CODEMODE_LIMITS, CODEMODE_TOOL_NAME } from "./limits.js";
 import { createModelGlobals, type CodemodeModelHost } from "./model-globals.js";
 import { NestedCallRecorder, scriptValueOf, type NestedCallRecord, type NestedToolRunner } from "./nested-calls.js";
@@ -47,7 +48,7 @@ export type CodemodeToolOptions = {
 function description(models: boolean): string {
   return [
     "Run JavaScript in an isolated QuickJS sandbox to batch, chain, or filter tool calls locally, so only the final result enters the conversation. `code` is the body of an async function: top-level `await` and `return` work. There is no Node API, filesystem, network, timer, or module access.",
-    "- `await tools.<Name>(args)` runs a callable tool through the normal permission and approval flow. It resolves to the tool's text result and rejects with an Error on failure. On-demand tools must be activated with ToolSearch first. Use `await api(name, ...)` for signatures or `await api({ query })` to search. `ALL_TOOLS` lists callable tools.",
+    "- `await tools.<Name>(args)` runs a callable tool through the normal permission and approval flow. It rejects with an Error on failure. Read (`content` is the plain file text), Glob, Grep (`matches`), Bash (`stdout`), Write and Edit resolve to objects; other tools resolve to their text. On-demand tools must be activated with ToolSearch first. Use `await api(name, ...)` for signatures or `await api({ query })` to search. `ALL_TOOLS` lists callable tools.",
     "- Read, Glob, and Grep calls may overlap (for example with `Promise.all`); every other tool runs one call at a time.",
     "- `text(value)`, `console.log(...)`, `image(dataUrl)`, and `return value` produce output; `exit()` ends the script early. Calls still running when the script ends are cancelled.",
     ...(models ? ["- `await models.list()`, `await models.complete({ prompt, system?, maxOutputTokens? })`, `await models.classify({ state, questions })` and `await models.generateImages(args)` reach this session's auxiliary models when they are configured."] : []),
@@ -65,7 +66,7 @@ function declaration(tool: AgentTool): DiscoveryTool {
     name: tool.name,
     description: tool.description,
     inputSchema: tool.parameters as Record<string, unknown>,
-    outputSchema: (tool.outputSchema as Record<string, unknown> | undefined) ?? { type: "string" },
+    outputSchema: (tool.outputSchema as Record<string, unknown> | undefined) ?? hostResultSchema(tool.name) ?? { type: "string" },
   };
 }
 

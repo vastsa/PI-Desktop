@@ -159,6 +159,7 @@ type ReadResult = {
   offset: number; lineCount: number
   totalLines: number       // always reported via fast pre-scan
   fileBytes: number
+  finalNewline?: false     // only when the window ends in a last line without one
   truncated: boolean
   notice?: string          // next offset, budget stop, clipped-line count
 }

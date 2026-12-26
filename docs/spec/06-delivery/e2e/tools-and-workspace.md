@@ -3330,7 +3330,8 @@ session data is used.
      its saved session without reconfiguration. Activate local MCP and plugin
      tools in an interactive session, run a six-call script, restart, approve once, deny after a
      write and stop at a second write. Switch to Agent, back to PTC, and spawn
-     a collaboration worker. In PTC and in Agent with legacy scripts enabled,
+     a collaboration worker. Read, search, copy and edit a JSON file and run
+     Bash in one script. In PTC and in Agent with legacy scripts enabled,
      replace a saved MCP record during approval and retry with a fresh catalog.
   2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
      separately. Change defaults, disable legacy Agent scripts, inspect pending
@@ -3376,7 +3377,10 @@ session data is used.
   a mismatch starts a new conversation without changing history. Deleting
   that session clears the last run's reference. Never skip that run to
   resume an older conversation, even if the older mode matches again.
-  Six child calls share a script result. Declarations stay stable,
+  Six child calls share a script result. A script parses the JSON it read
+  without stripping line numbers and gets search hits and stdout as fields.
+  Copies keep a present or missing final newline.
+  Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during
   approval is refused; Stop aborts the script and records its pending Write as

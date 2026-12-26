@@ -233,6 +233,14 @@ filesystem, network, timer, or module access.
   Edit, run one at a time. A script that follows a writable `Task` in the same
   assistant message waits for that delegate before any nested call, as a direct
   read does. A failed nested call always rejects inside the script.
+- Read, Glob, Grep, Write, Edit and Bash resolve to the Host's result object,
+  and `api()` declares its type. Read's `content` is the file text of the lines
+  read, with `\n` line endings and without the `[path#TAG]` header and line
+  numbers. It keeps the final newline; for a last line without one the Host
+  sets `finalNewline: false`. `tag` still anchors a later Edit. A result that is not the Host's JSON object, such as an
+  image note or one rewritten by an extension hook, and every plugin or MCP
+  result without an output schema resolve to their text. The transcript and
+  direct calls keep the numbered text.
 - Stop aborts the script and sends `tools.abort` for an in-flight nested Host
   call. A failed script lists the nested calls that already ran; their side
   effects are not undone. In both Agent scripts and PTC, nested denials carry
