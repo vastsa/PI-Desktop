@@ -133,3 +133,55 @@ test("a catalog-sourced output cap follows the published record for a subagent b
   assert.equal(effective.modelConfig.maxTokens, PUBLISHED_MAX_TOKENS);
   assert.equal(effective.modelConfig.contextWindow, PUBLISHED_CONTEXT_WINDOW);
 });
+
+test("gpt-6.3-astra on openai-codex honors a user 1M window while catalog bindings keep 272K", async () => {
+  const catalog = await loadCatalog();
+  const codexModelId = "gpt-6.3-astra";
+  const resolveCodex = async (binding) => {
+    const provider = {
+      id: "codex-row",
+      name: "OpenAI (ChatGPT)",
+      vendorKey: "openai-codex",
+      baseUrl: "https://chatgpt.com/backend-api",
+      authKind: "api-key",
+      hasSecret: true,
+      models: [binding],
+    };
+    const resolve = createSessionModelResolver({
+      runtimeState: {
+        host: {
+          async call(method) {
+            if (method === "providers.list") return { providers: [provider] };
+            if (method === "providers.getSecret") return { value: "key" };
+            assert.fail(`Unexpected Rust RPC ${method}`);
+          },
+        },
+      },
+      modelsDevCatalog: catalog,
+      vendorOAuth: { bindingFor: async () => undefined },
+      bindingForModel: (item, modelId) => item.models?.find((entry) => entry.id === modelId),
+      normalizeThinkingLevel: (level) => level ?? "off",
+      discoveredContextWindow: async () => undefined,
+    });
+    return resolve(
+      "session",
+      { providerId: provider.id, modelId: codexModelId, thinkingLevel: "off", fastMode: false },
+      { defaultProviderId: provider.id, defaultModelId: codexModelId },
+    );
+  };
+
+  const base = {
+    id: codexModelId,
+    contextWindow: 1_000_000,
+    maxTokens: 128_000,
+    maxTokensSource: "user",
+    thinkingLevels: ["off"],
+    defaultThinkingLevel: "off",
+  };
+  const userFull = await resolveCodex({ ...base, contextWindowSource: "user" });
+  assert.equal(userFull.modelConfig.contextWindow, 1_000_000);
+  const userHalf = await resolveCodex({ ...base, contextWindowSource: "user", contextWindowPercent: 50 });
+  assert.equal(userHalf.modelConfig.contextWindow, 500_000);
+  const catalogBound = await resolveCodex({ ...base, contextWindowSource: "catalog" });
+  assert.equal(catalogBound.modelConfig.contextWindow, 272_000);
+});

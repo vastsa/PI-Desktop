@@ -100,10 +100,8 @@ export function modelContextCapacity(
     ? liveContextWindowForProvider(live, provider.id, modelId, provider) : undefined;
   const configured = effectiveContextWindow(modelContextWindow(metadata), binding?.contextWindow, binding?.contextWindowSource);
   const fallback = !modelId || !provider?.models?.length ? providerContextWindow(provider) : undefined;
-  const window = reported ?? configured ?? fallback;
-  if (!window) return undefined;
-  const published = metadata?.catalogSource === "models.dev" ? metadata.limit?.context : undefined;
-  const ceiling = !reported && published && published > 0 ? Math.min(window, published) : window;
+  const ceiling = reported ?? configured ?? fallback;
+  if (!ceiling) return undefined;
   const cap = applyContextWindowPercent(ceiling, binding?.contextWindowPercent);
   const inputLimit = resolveEffectiveInputLimit({ limit: metadata?.limit }, cap.effectiveWindow);
   return { ...cap, ceiling, inputLimit };
