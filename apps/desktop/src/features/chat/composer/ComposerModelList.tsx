@@ -59,39 +59,47 @@ function ModelRow({ t, provider, model, index, highlighted, active, showProvider
           <span className={`composer-model-label ${alias ? "is-alias" : ""}`}>
             {alias || optionDisplayName}
           </span>
-          <span className="composer-model-option-meta">
-            {showProvider ? (
+          {showProvider ? (
+            <span className="composer-model-option-meta has-provider">
               <span className="composer-model-option-provider">{providerDisplayName(provider)}</span>
-            ) : (
-              <>
-                {composerModelBadges(model, provider).map((badge) => {
-                  const badgeLabel = t(
-                    badge === "reasoning" ? "chat.modelBadgeReasoning" : "chat.modelBadgeVision",
-                  );
-                  return (
-                    <span
-                      key={badge}
-                      className="composer-model-option-badge"
-                      title={badgeLabel}
-                      aria-label={badgeLabel}
-                      role="img"
-                    >
-                      {badge === "reasoning" ? (
-                        <IconSparkles size={12} aria-hidden="true" />
-                      ) : (
-                        <IconEye size={12} aria-hidden="true" />
-                      )}
-                    </span>
-                  );
-                })}
-                {!scrub && model.contextWindow ? (
-                  <span className="composer-model-option-ctx">{formatContextBudget(model.contextWindow)}</span>
-                ) : null}
-              </>
-            )}
-            {capacity && !adjustable && <span className="composer-model-option-ctx"
-              title={capacity.adjustable ? undefined : t("chat.contextLocked")}>{formatContextBudget(capacity.effectiveWindow)}</span>}
-          </span>
+            </span>
+          ) : (
+            <span className="composer-model-option-meta">
+              {composerModelBadges(model, provider).map((badge) => {
+                const badgeLabel = t(
+                  badge === "reasoning" ? "chat.modelBadgeReasoning" : "chat.modelBadgeVision",
+                );
+                return (
+                  <span
+                    key={badge}
+                    className="composer-model-option-badge"
+                    title={badgeLabel}
+                    aria-label={badgeLabel}
+                    role="img"
+                  >
+                    {badge === "reasoning" ? (
+                      <IconSparkles size={12} aria-hidden="true" />
+                    ) : (
+                      <IconEye size={12} aria-hidden="true" />
+                    )}
+                  </span>
+                );
+              })}
+              {!scrub && model.contextWindow ? (
+                <span className="composer-model-option-ctx">{formatContextBudget(model.contextWindow)}</span>
+              ) : null}
+              {capacity && !adjustable ? (
+                <span className="composer-model-option-ctx" title={t("chat.contextLocked")}>
+                  {formatContextBudget(capacity.effectiveWindow)}
+                </span>
+              ) : null}
+            </span>
+          )}
+          {showProvider && capacity && !adjustable ? (
+            <span className="composer-model-option-ctx" title={t("chat.contextLocked")}>
+              {formatContextBudget(capacity.effectiveWindow)}
+            </span>
+          ) : null}
         </span>
         <span className="composer-model-check-slot" aria-hidden="true">
           {active ? <IconCheck size={13} className="composer-model-check" /> : null}

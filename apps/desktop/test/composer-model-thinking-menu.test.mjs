@@ -140,7 +140,8 @@ test("the combined chip and menu meet the compact accessible visual contract", (
   assert.match(composerSource, /event\.key === "Escape"/);
   assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?position:\s*fixed;/);
   assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?top:\s*0;/);
-  assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?width:\s*min\(320px,\s*calc\(100vw - 24px\)\)/);
+  assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?width:\s*min\(380px,\s*calc\(100vw - 24px\)\)/);
+  assert.match(stylesSource, /\.composer-model-thinking-menu\.has-rail\s*\{[\s\S]*?width:\s*min\(540px,\s*calc\(100vw - 24px\)\)/);
   // The glyph is the collapsed-only form of the trigger: at full width the
   // model name already identifies the control.
   assert.match(stylesSource, /\.composer-model-thinking-icon\s*\{[\s\S]*?display:\s*none;/);
@@ -215,11 +216,15 @@ test("a model row stays on one line and truncates a name that outgrows it", () =
     stylesSource,
     /\.composer-model-label\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/,
   );
-  // The provider trailing a row yields width before the model name, so a long
-  // name keeps its own space on the shared line.
+  // Non-provider meta stays unclipped; provider labels yield width before the
+  // model name on the shared line.
   assert.match(
     stylesSource,
-    /\.composer-model-option-meta\s*\{[^}]*flex:\s*0 1 auto;/,
+    /\.composer-model-option-meta\s*\{[^}]*flex:\s*0 0 auto;/,
+  );
+  assert.match(
+    stylesSource,
+    /\.composer-model-option-meta\.has-provider\s*\{[^}]*flex:\s*0 99 auto;[^}]*max-width:\s*38%;/,
   );
   assert.doesNotMatch(stylesSource, /\.composer-model-full-id/);
   assert.doesNotMatch(stylesSource, /\.composer-model-display-name/);
