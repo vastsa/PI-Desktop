@@ -17,7 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { TooltipButton, cx } from "./ui";
+import { Button, TooltipButton, cx } from "./ui";
 
 import { portalToBody } from "../lib/portal-visibility";
 import {
@@ -673,6 +673,12 @@ export function Sidebar({
     return candidates;
   }, [sessions, showArchived, sessionMeta]);
 
+  const hasArchivedSessions = useMemo(
+    () => listableSessions(sessions).some((session) => sessionArchived(session, sessionMeta[session.id])),
+    [sessions, sessionMeta],
+  );
+  const hasArchivedProjects = showProjectsSection && openProjectPaths.some((path) => projectMetaFor(path, projectMeta).archived);
+
   const compareSessions = useCallback((a: SessionSummary, b: SessionSummary) => {
     const aMeta = sessionMeta[a.id] ?? {};
     const bMeta = sessionMeta[b.id] ?? {};
@@ -1232,10 +1238,9 @@ export function Sidebar({
     closeMenus();
   };
 
-  const toggleShowArchived = () => {
-    const next = !showArchived;
-    setSessionArchiveVisibility(next);
-    closeMenus();
+  const toggleShowArchived = (restoreFocus = true) => {
+    setSessionArchiveVisibility(!showArchived);
+    closeMenus(restoreFocus);
   };
 
   const expandProjectSessions = (projectKey: string) => {
@@ -2557,6 +2562,21 @@ export function Sidebar({
               ) : null}
             </div>}
           />
+        ) : null}
+
+        {(showSessionsSection || showProjectsSection) && (showArchived || hasArchivedSessions || hasArchivedProjects) ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="sidebar-archive-visibility"
+            data-action="toggle-archive-visibility"
+            aria-pressed={showArchived}
+            onClick={() => toggleShowArchived(false)}
+          >
+            <IconArchive size={14} />
+            <span className="sidebar-primary-label">{t("nav.showArchived")}</span>
+          </Button>
         ) : null}
 
         {showProjectsSection ? (

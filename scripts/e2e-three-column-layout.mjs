@@ -526,6 +526,22 @@ async function main() {
       "work-panel toggle enabled",
     );
 
+    if (process.argv.includes("--sidebar-archive")) {
+      // The standard automation hook keeps startup overlays out of this
+      // throwaway profile; the focused test still drives the real settings UI.
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1360, height: 1100, deviceScaleFactor: 1, mobile: false,
+      });
+      await cdp.evaluate(`window.__PI_DESKTOP__?.skipStartupOverlays?.()`);
+      await waitFor(() => cdp.evaluate(`!document.querySelector(".update-cards-scrim")`), "startup overlays suppressed");
+      await checkSessionAutoArchive({ cdp, check, waitFor, artifactDir: process.env.PI_DESKTOP_LAYOUT_ARTIFACT_DIR });
+      const failed = results.filter(entry => !entry.ok);
+      console.log(`E2E-SIDEBAR-archive: ${results.length - failed.length}/${results.length} checks passed`);
+      cleanup();
+      clearTimeout(timeout);
+      process.exit(failed.length ? 1 : 0);
+    }
+
     if (process.argv.includes("--sidebar-sessions")) {
       await checkSidebarFold({ cdp, check, waitFor, sidebarSeed, clickSidebarToggle });
       await checkSessionAutoArchive({ cdp, check, waitFor });
