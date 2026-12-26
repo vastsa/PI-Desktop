@@ -48,3 +48,35 @@ export function writeSidebarBackup(dataDir: string, value: unknown): void {
     try { unlinkSync(temporary); } catch { /* The completed rename already consumed it. */ }
   }
 }
+
+/** Commit a session archive flag before notifying renderers that it changed. */
+export function setSessionArchivedInSidebarBackup(
+  dataDir: string,
+  sessionId: string,
+  archived: boolean,
+): boolean {
+  const current = readSidebarBackup(dataDir) as {
+    sessionMeta?: Record<string, unknown>;
+    [key: string]: unknown;
+  } | null;
+  const preferences = current ?? {
+    openProjectPaths: [],
+    projectSort: "manual",
+    projectMeta: {},
+    sessionView: { sort: "updated", archived: false },
+    sessionMeta: {},
+  };
+  const previous = preferences.sessionMeta?.[sessionId];
+  const previousMeta = previous && typeof previous === "object" && !Array.isArray(previous)
+    ? previous as Record<string, unknown>
+    : {};
+  if (previousMeta.archived === archived) return false;
+  writeSidebarBackup(dataDir, {
+    ...preferences,
+    sessionMeta: {
+      ...preferences.sessionMeta,
+      [sessionId]: { ...previousMeta, archived },
+    },
+  });
+  return true;
+}

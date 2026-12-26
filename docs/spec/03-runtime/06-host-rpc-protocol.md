@@ -668,6 +668,9 @@ Electron main after plugin permission and manifest-source checks:
 - `plugin.session.setAutoTitle` — validate a title and update only when the
   expected title and `default` source still match; returns `{ updated }`
 - `plugin.session.rename` — rename an owned active imported session
+- `plugin.session.setArchived` — durably set a session's sidebar archive flag
+  in Main before emitting `sessionsChanged`; a repeated request with the
+  current value returns `{ updated: false }` without another notification
 - `plugin.session.delete` — `trash` hides and retains the transcript; `purge`
   removes it and permits re-import
 - `plugin.usage.listTurns` — keyset page of completed-turn facts (identifiers

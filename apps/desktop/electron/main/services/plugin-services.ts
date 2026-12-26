@@ -63,6 +63,7 @@ import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
+import { setSessionArchivedInSidebarBackup } from "../sidebar-preferences";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
@@ -432,6 +433,27 @@ export function createPluginServices({
       importBatch: (pluginId, input) =>
         callPluginSessionHost("plugin.session.importBatch", pluginId, input),
       rename: (pluginId, input) => callPluginSessionHost("plugin.session.rename", pluginId, input),
+      setArchived: async (pluginId, input) => {
+        const host = getHost();
+        if (!host) throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
+        const sessionId = typeof input.sessionId === "string" ? input.sessionId : "";
+        const archived = input.archived === true;
+        const result = await host.call<{ session?: unknown }>("session.get", {
+          id: sessionId,
+          messageLimit: 1,
+        });
+        if (!result.session) throw Object.assign(new Error(`session ${sessionId} was not found`), { code: "NOT_FOUND" });
+        const updated = setSessionArchivedInSidebarBackup(dataDir, sessionId, archived);
+        if (updated) {
+          sendToRenderer(IPC.event.sessionsChanged, {
+            reason: "plugin.session.setArchived",
+            pluginId,
+            sessionId,
+            archived,
+          });
+        }
+        return { sessionId, archived, updated };
+      },
       delete: (pluginId, input) => callPluginSessionHost("plugin.session.delete", pluginId, input),
       appendMessage: (pluginId, input) =>
         callPluginSessionHost("plugin.session.appendMessage", pluginId, input),

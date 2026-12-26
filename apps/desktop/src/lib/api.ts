@@ -2243,6 +2243,7 @@ export const api = {
        * it so the shell can repaint an already open transcript (ADR 0339).
        */
       sessionId?: string;
+      archived?: boolean;
     }) => void,
   ) => {
     if (!window.piDesktop?.on) return () => undefined;
@@ -2254,6 +2255,7 @@ export const api = {
           projectPath?: string | null;
           selectSessionId?: string;
           sessionId?: string;
+          archived?: boolean;
         },
       ),
     );

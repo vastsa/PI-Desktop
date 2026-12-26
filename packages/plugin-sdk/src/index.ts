@@ -1600,6 +1600,12 @@ export type PluginHostApi = {
     import: (input: PluginSessionImportInput) => Promise<PluginSessionImportResult>;
     importBatch: (input: PluginSessionBatchImportInput) => Promise<PluginSessionBatchImportResult>;
     rename: (input: { sessionId: string; title: string }) => Promise<{ updated: boolean }>;
+    /** Archive or restore a session in the desktop sidebar without altering its transcript. Requires `session.update.all`. */
+    setArchived: (input: { sessionId: string; archived: boolean }) => Promise<{
+      sessionId: string;
+      archived: boolean;
+      updated: boolean;
+    }>;
     delete: (input: {
       sessionId: string;
       mode?: "trash" | "purge";

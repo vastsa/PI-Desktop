@@ -485,6 +485,7 @@ function buildApi() {
       import: (input) => call("session.import", [input ?? {}]),
       importBatch: (input) => call("session.importBatch", [input ?? {}]),
       rename: (input) => call("session.rename", [input ?? {}]),
+      setArchived: (input) => call("session.setArchived", [input ?? {}]),
       delete: (input) => call("session.delete", [input ?? {}]),
       // Message-level writes (`session.update.all` / `session.delete.all`, ADR
       // 0339). The plugin supplies no scope: the main-process gateway derives it

@@ -1046,6 +1046,11 @@ pi.session.listMessages(input: {
 // session.update.own or session.update.all
 pi.session.rename(input: { sessionId: string; title: string }): Promise<{ updated: boolean }>
 
+// session.update.all — changes sidebar metadata; never edits the transcript
+pi.session.setArchived(input: {
+  sessionId: string; archived: boolean
+}): Promise<{ sessionId: string; archived: boolean; updated: boolean }>
+
 // session.delete.own or session.delete.all
 pi.session.delete(input: {
   sessionId: string; mode?: "trash" | "purge"
@@ -1103,11 +1108,12 @@ When a session has an explicit project binding, `projectId` and
 bound project's current path. The original import `projectPath` remains in
 `get().history`.
 
-After a successful import, rename, delete, or message-level write, Electron main
-emits one host-owned `sessionsChanged` event for the affected mutation, naming
-the `sessionId` it touched so the shell can repaint an open transcript. The
-renderer refreshes its authoritative session list and the Projects page
-refreshes its durable project index from that list. Plugins do not emit or
+After a successful import, rename, archive/restore, delete, or message-level
+write, Electron main emits one host-owned `sessionsChanged` event for the
+affected mutation, naming the `sessionId` it touched so the shell can repaint
+the relevant UI. The renderer refreshes its authoritative session list and the
+Projects page refreshes its durable project index from that list. Plugins do
+not emit or
 coordinate this event themselves. A project created through this API is not
 automatically opened as a sidebar tab, preserving the existing closed-project
 behavior.
