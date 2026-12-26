@@ -24,6 +24,7 @@ import {
   IconTrash,
 } from "../../../components/icons";
 import type { ContextMenuItem } from "../../../components/ContextMenu";
+import { conversationMessageText, type TranscriptTextMessage } from "../../../lib/chat-transcript-text";
 
 /** Actions the builders call; the components own their real implementations. */
 export type MenuItemActions = {
@@ -164,17 +165,13 @@ export function hasConversationToCopy({
   sessionId: string | undefined;
   hasMoreBefore: boolean;
   hasMoreAfter: boolean;
-  messages: readonly { role: string; content: string }[];
+  messages: readonly TranscriptTextMessage[];
 }): boolean {
   return (
     Boolean(sessionId) &&
     (hasMoreBefore ||
       hasMoreAfter ||
-      messages.some(
-        (message) =>
-          (message.role === "user" || message.role === "assistant") &&
-          message.content.trim().length > 0,
-      ))
+      messages.some((message) => conversationMessageText(message).length > 0))
   );
 }
 
