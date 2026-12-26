@@ -15,7 +15,6 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import type { AgentEvent } from "@pi-desktop/shared";
-import { hostResultValue } from "./host-results.js";
 import { CODEMODE_LIMITS } from "./limits.js";
 
 export type NestedCallStatus = "running" | "ok" | "error" | "cancelled";
@@ -269,9 +268,8 @@ export class NestedToolRunner {
 
 /**
  * The value a script receives: `structuredContent` for tools that declare an
- * output schema, the Host's object for the built-in workspace tools, else the
- * text content. Every failure rejects with the tool's text, also when it
- * carries structured content.
+ * output schema, else the text content. Every failure rejects with the tool's
+ * text, also when it carries structured content.
  */
 export function scriptValueOf(tool: AgentTool | undefined, outcome: NestedToolOutcome): unknown {
   if (outcome.isError) {
@@ -280,6 +278,5 @@ export function scriptValueOf(tool: AgentTool | undefined, outcome: NestedToolOu
   if (tool?.outputSchema && outcome.result.structuredContent !== undefined) {
     return outcome.result.structuredContent;
   }
-  const text = textOf(outcome.result);
-  return tool ? hostResultValue(tool.name, text) : text;
+  return textOf(outcome.result);
 }

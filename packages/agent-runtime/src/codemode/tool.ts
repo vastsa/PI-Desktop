@@ -14,7 +14,6 @@ import { renderToolSample, toCodemodeIdentifier } from "@earendil-works/pi-codem
 import { discover, type DiscoveryTool } from "@earendil-works/pi-codemode/discovery";
 import { CodemodeSourceError, parseCodemodeSource } from "@earendil-works/pi-codemode/source";
 import { Type } from "typebox";
-import { hostResultSchema } from "./host-results.js";
 import { CODEMODE_LIMITS, CODEMODE_TOOL_NAME } from "./limits.js";
 import { createModelGlobals, type CodemodeModelHost } from "./model-globals.js";
 import { NestedCallRecorder, scriptValueOf, type NestedCallRecord, type NestedToolRunner } from "./nested-calls.js";
@@ -57,16 +56,16 @@ function description(models: boolean): string {
   ].join("\n");
 }
 
-export function scriptSignature(tool: AgentTool): string {
-  return renderToolSample(declaration(tool));
+export function scriptSignature(tool: AgentTool, resultSchema?: Record<string, unknown>): string {
+  return renderToolSample(declaration(tool, resultSchema));
 }
 
-function declaration(tool: AgentTool): DiscoveryTool {
+function declaration(tool: AgentTool, resultSchema?: Record<string, unknown>): DiscoveryTool {
   return {
     name: tool.name,
     description: tool.description,
     inputSchema: tool.parameters as Record<string, unknown>,
-    outputSchema: (tool.outputSchema as Record<string, unknown> | undefined) ?? hostResultSchema(tool.name) ?? { type: "string" },
+    outputSchema: (tool.outputSchema as Record<string, unknown> | undefined) ?? resultSchema ?? { type: "string" },
   };
 }
 
@@ -105,6 +104,10 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
       const timeoutMs = clamp(parsed.options.timeoutMs, CODEMODE_LIMITS.defaultTimeoutMs, CODEMODE_LIMITS.maxTimeoutMs);
       const maxOutputTokens = clamp(parsed.options.maxOutputTokens, CODEMODE_LIMITS.defaultMaxOutputTokens, CODEMODE_LIMITS.maxOutputTokens);
 
+      // Loaded with the first script to keep it out of the sidecar entry.
+      const { hostResultSchema, hostResultValue } = await import("./host-results.js");
+      const signature = (tool: AgentTool) => scriptSignature(tool, hostResultSchema(tool.name));
+
       const publish = () => {
         const snapshot = recorder.snapshot();
         onUpdate?.({ content: [], details: { ...snapshot, status: "running" } });
@@ -122,11 +125,12 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
           terminate = true;
           options.onTerminate?.(toolCallId);
         }
-        return scriptValueOf(tool, outcome);
+        const value = scriptValueOf(tool, outcome);
+        return typeof value === "string" ? hostResultValue(name, value) : value;
       };
       const tools: CodemodeTool[] = callable.map((tool) => ({
         name: tool.name,
-        description: scriptSignature(tool),
+        description: signature(tool),
         execute: (args, context) => runNested(tool.name, args, context.signal),
       }));
       const describe: CodemodeTool = {
@@ -135,7 +139,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
         execute: (name) => {
           if (typeof name !== "string") throw new Error("describeTool() expects a tool name.");
           const tool = callable.find((candidate) => candidate.name === name || toCodemodeIdentifier(candidate.name) === name);
-          return tool ? scriptSignature(tool) : undefined;
+          return tool ? signature(tool) : undefined;
         },
       };
       const search: CodemodeTool = {
@@ -156,7 +160,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
       const api: CodemodeTool = {
         name: "api",
         spread: true,
-        execute: (args) => discover({ tools: callable.map(declaration), namespaces: [] }, "api", Array.isArray(args) ? args : []),
+        execute: (args) => discover({ tools: callable.map((tool) => declaration(tool, hostResultSchema(tool.name))), namespaces: [] }, "api", Array.isArray(args) ? args : []),
       };
       const globals = [
         api,
