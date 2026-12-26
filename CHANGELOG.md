@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In Settings → Models, find AI services by name, account label, base URL,
+  or configured model ID (#3204).
+
 - Plugins can run bounded background agent tasks with your models after you
   grant the new `agent.run` permission. Runs use only the supplied context,
   have no tools by default, and leave no chat history unless the plugin opts

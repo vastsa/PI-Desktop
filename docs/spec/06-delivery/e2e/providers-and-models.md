@@ -2518,6 +2518,11 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   unmarked record, and the dropped unknown marker. The end-to-end settings journey
 ## E2E-PROVIDER-ORDER: Reorder configured AI services
 
+- Search by a secondary model ID, then by a shared base URL. Verify only
+  matching services appear in saved order and arrow keys cannot move them.
+  Enter an unmatched query, verify the no-match message, then clear the search
+  and verify the full list returns before dragging.
+
 - Open Model configuration with three providers and drag the last before the
   first, then after the last; verify pointer-following cards, live slot preview,
   and saved order. Check movement threshold, action-button exclusion, edge

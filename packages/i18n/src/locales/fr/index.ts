@@ -2304,6 +2304,8 @@ sklm: {
     "reorderProvider": "Réordonner {{name}}. Faites glisser ou utilisez les flèches haut et bas.",
     "serviceRowLabel": "{{name}}. Appuyez sur Entrée pour modifier ; faites glisser ou utilisez les flèches haut et bas pour réordonner.",
     "serviceRowActions": "Actions pour {{name}}",
+    searchProviders: "Rechercher un fournisseur d’IA",
+    noMatchingProviders: "Aucun fournisseur d’IA correspondant",
     providerOrderFailed: "Impossible d’enregistrer l’ordre des fournisseurs : {{error}}",
     "modelAlias": "Alias",
     "modelAliasHint": "Affiché partout où le modèle est nommé ; l'id reste l'identité de la requête.",
