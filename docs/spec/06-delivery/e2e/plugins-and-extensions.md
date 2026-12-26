@@ -2434,7 +2434,11 @@ window; opening a normal panel afterward must still work.
   6. Start background work, observe queued/running/finished status, send user
      text, pause and resume across a model/tool boundary, then stop a second
      run. Check plugin ownership, concurrency/start-rate/queue limits, timeout
-     while waiting, token limits, and result expiry.
+     while waiting, token limits, and result expiry. Truncate a tool call without
+     a caller token budget: expect `max_tokens` and no tool execution. Resume a
+     saved follow-up and check both replies in order. Cancel during a pending
+     save: expect `SAVE_UNKNOWN` without replay; confirmed saves keep their ID.
+     Uninstall one plugin and verify only its hidden chats are removed.
   7. Try project reads, writes, an owned tool, persistence, and visible chats
      with required grants missing, then grant only the needed capability.
      Verify explicit project scope and read-only restrictions still apply.

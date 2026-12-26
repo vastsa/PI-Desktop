@@ -16,6 +16,7 @@ use crate::state::AppState;
 use crate::tools::{plugin_agent as files, write_scope};
 
 mod durable;
+pub(crate) use durable::remove_hidden_sessions;
 mod project;
 mod saved_chat;
 pub(crate) use saved_chat::{finish_pending, mark_pending, recover_pending_saves};

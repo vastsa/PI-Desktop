@@ -222,7 +222,39 @@ test("abort during save does not report completion or replay a successful model 
   saved.resolve({ sessionId: "late" });
   assert.equal(result.stopReason, "cancelled");
   assert.equal(result.sessionId, undefined);
+  assert.equal(result.saveError, "SAVE_UNKNOWN");
   assert.equal(calls, 1);
+});
+
+for (const turns of [1, 2]) test(`save keeps each reply once across a follow-up (${turns} turns) and preserves the acknowledged id`, async () => {
+  const { start, grants, control } = fixture();
+  grants.add("session.import");
+  let payload;
+  const host = { call: async (method, params) => {
+    if (method === "pluginAgent.save") {
+      payload = params;
+      grants.delete("session.import");
+      return { sessionId: "committed" };
+    }
+    return { token: "ok" };
+  } };
+  let runId;
+  const service = createPluginRunService({ getHost: () => host, dataDir: "profile",
+    resolveSessionModel: async () => ({ binding: { id: "test", modelId: "model", supportedThinkingLevels: [] } }),
+  }, assert.fail, async request => {
+    await control("send", runId, { messages: [{ role: "user", content: "follow-up" }] });
+    await request.beforeTurn({ text: "first reply", turn: 1 });
+    return turns === 1 ? { ...answer, text: "first reply", stopReason: "max_tokens" } : { ...answer, turns };
+  });
+  const result = await start({ keepTemporaryChat: true }, request => {
+    runId = request.runId;
+    return service(request);
+  });
+  assert.deepEqual(payload.messages, [...input.messages, { role: "assistant", content: "first reply" },
+    { role: "user", content: "follow-up" }]);
+  assert.equal(payload.text, turns === 1 ? "" : "answer");
+  assert.equal(result.sessionId, "committed");
+  assert.equal(result.saveError, "REFRESH_FAILED");
 });
 
 test("project search exposes a relative path and cannot override the run's scope", async () => {

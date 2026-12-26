@@ -673,7 +673,9 @@ pub(crate) fn visible_agent_history(
     if transcripts::read_inflight(db.data_dir(), id)?.is_some() {
         return Err(conflict());
     }
-    let path = transcripts::transcript_path(db.data_dir(), id)?;
+    // Resolve host root aliases (e.g. /var on macOS), never the transcript itself.
+    let root = crate::workspace::simple_canonicalize(db.data_dir())?;
+    let path = transcripts::transcript_path(&root, id)?;
     // JSON escaping and per-record metadata can amplify the 4 MiB text bound.
     const MAX_TRANSCRIPT: u64 = 32 * 1024 * 1024;
     let file = crate::tools::write_scope::open_artifact_file(&path).map_err(|_| conflict())?;

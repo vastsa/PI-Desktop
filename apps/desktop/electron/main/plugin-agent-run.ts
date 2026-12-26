@@ -141,31 +141,41 @@ export function createPluginRunService(
         }
       }))];
       const submitted = [...input.messages];
+      let recordedTurn: number | undefined;
       const result: PluginRunResult = { runId, ...await run({
         pluginId, agentId, projectId: grant.projectId, profile: dataDir, modelId: binding.modelId, provider,
         messages: [...(grant.messages ?? []), ...submitted], system, cacheKey: input.cacheKey,
         maxTurns: input.maxTurns ?? 8, signal, tools, maxTokens: input.maxTokens,
         thinkingLevel: input.thinkingLevel, attachments: input.attachments,
         onEvent: request.emit, hasPending: request.hasPending,
-        beforeTurn: async () => {
+        beforeTurn: async completedReply => {
           await authorize();
           const texts = await request.beforeTurn();
+          if (texts.length && completedReply?.text) {
+            submitted.push({ role: "assistant", content: completedReply.text });
+            recordedTurn = completedReply.turn;
+          }
           for (const content of texts) submitted.push({ role: "user", content });
           return texts;
         },
       }) };
       request.seal();
       if (input.keepTemporaryChat || session?.persist || session?.id) {
+        let dispatched = false;
         try {
           assertLive();
+          dispatched = true;
           const { sessionId } = await duringSetup(signal, host.call<{ sessionId: string }>("pluginAgent.save", {
-            ...identity, messages: submitted, text: result.text, toolNames: [...new Set(toolNames)], stopReason: result.stopReason,
+            ...identity, messages: submitted, text: recordedTurn === result.turns ? "" : result.text,
+            toolNames: [...new Set(toolNames)], stopReason: result.stopReason,
           }));
-          assertLive();
           result.sessionId = sessionId;
+          assertLive();
           if (input.keepTemporaryChat || grant.visible) saved(pluginId, sessionId);
         } catch {
-          result.saveError = result.sessionId ? "REFRESH_FAILED" : "SAVE_FAILED";
+          if (result.sessionId) result.saveError = "REFRESH_FAILED";
+          else if (dispatched && (signal.aborted || host !== getHost())) result.saveError = "SAVE_UNKNOWN";
+          else result.saveError = "SAVE_FAILED";
         }
       }
       return result;

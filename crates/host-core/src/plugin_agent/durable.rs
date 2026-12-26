@@ -61,6 +61,14 @@ fn denied() -> anyhow::Error {
     anyhow!("PERMISSION_DENIED: plugin agent session is not available to this caller")
 }
 
+pub(crate) fn remove_hidden_sessions(tx: &rusqlite::Transaction<'_>, plugin: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM kv WHERE ns = ?1 AND json_extract(value_json, '$.plugin_id') = ?2",
+        params![HIDDEN_NS, plugin],
+    )?;
+    Ok(())
+}
+
 fn read_hidden_raw(db: &Database, id: &str) -> Result<Option<String>> {
     Ok(db
         .conn()

@@ -1358,7 +1358,14 @@ A foreground start (omitted or `false` `background`) resolves to
   Alternatively,
   `keepTemporaryChat: true` uses `session.import` to save one visible temporary
   chat and cannot be combined with `session`. No history is saved by default.
-  `saveError` is separate from the outcome; retries can repeat external effects.
+  Saved history keeps completed assistant replies before queued follow-ups.
+  Uninstall removes the plugin's hidden sessions, not user-visible chats.
+  `saveError` is separate from the outcome. `SAVE_FAILED` indicates a save
+  failure; `SAVE_UNKNOWN` means cancellation or host replacement interrupted
+  confirmation. Never automatically retry: the write may have committed and
+  retries can repeat external effects. `REFRESH_FAILED` retains the confirmed
+  session ID. Provider output truncation reports `max_tokens` even when the
+  caller omits `maxTokens`; truncated tool calls are never dispatched.
 - `onEvent` receives `PluginRunEvent` (`text`, `turn`, `tool`, `state`, or
   `delegate`), with `runId` and optional `text`, `name`, `turn`, `state`, and
   `target`. The event-only tool `Delegate` takes `{ target, text }` and

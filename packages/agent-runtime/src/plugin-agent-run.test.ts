@@ -299,6 +299,19 @@ describe("headless plugin agent over loopback", () => {
     expect(requests).toHaveLength(2);
   });
 
+  it("reports provider truncation without a caller budget and never dispatches partial calls", async () => {
+    const execute = vi.fn(async () => "unexpected");
+    handler = (_, res) => {
+      const chunk = { id: "truncated", object: "chat.completion.chunk", created: 1, model: "fixture" };
+      const delta = { content: "partial", tool_calls: [{ index: 0, id: "cut", type: "function",
+        function: { name: "lookup", arguments: '{"q":"term"}' } }] };
+      sse(res, [{ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] },
+        { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "length" }] }, "[DONE]"]);
+    };
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "max_tokens", turns: 1 });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("pauses before each dispatch, drains queued text after tool results, and accepts a pending final follow-up", async () => {
     const paused = deferred<void>();
     const entered = deferred<void>();
@@ -339,6 +352,7 @@ describe("headless plugin agent over loopback", () => {
     paused.resolve();
     expect(await running).toMatchObject({ stopReason: "completed", text: "updated", turns: 3, toolCalls: 1 });
     expect(beforeTurn).toHaveBeenCalledTimes(3);
+    expect(beforeTurn).toHaveBeenLastCalledWith({ text: "one two", turn: 2 });
     expect(execute).toHaveBeenCalledOnce();
     expect(requests[0]?.body.messages?.map(message => message.content)).toEqual(["question", "queued at start"]);
     expect(requests[1]?.body.messages?.slice(-2).map(message => [message.role, message.content])).toEqual([

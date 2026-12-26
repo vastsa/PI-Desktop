@@ -425,6 +425,33 @@ impl Host {
 }
 
 #[tokio::test]
+async fn uninstall_removes_only_owned_hidden_chats() {
+    let host = Host::new();
+    for plugin in ["test.durable", "test.reader"] {
+        let (run, _) = host
+            .open_run(plugin, "bot", json!({"persist": true}), Value::Null, &[])
+            .await
+            .unwrap();
+        host.save_turn(&run, "question", "reply").await.unwrap();
+        host.rpc("pluginAgent.end", run).await.unwrap();
+    }
+    host.rpc("plugins.uninstall", json!({"id":"test.durable"}))
+        .await
+        .unwrap();
+    let state = host.state.lock().await;
+    let owners: String = state
+        .db
+        .conn()
+        .query_row(
+            "SELECT group_concat(json_extract(value_json, '$.plugin_id')) FROM kv WHERE ns = 'host.plugin-agent.sessions.v1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(owners, "test.reader");
+}
+
+#[tokio::test]
 async fn hidden_chat_continues_after_restart_and_isolated_by_plugin_and_agent() {
     let host = Host::new();
     let plugin = "test.durable";

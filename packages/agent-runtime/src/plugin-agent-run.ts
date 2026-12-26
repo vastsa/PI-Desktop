@@ -42,7 +42,7 @@ export type PluginAgentRunInput = {
   /** Cumulative token budget, including uncached input, output and cache activity. */
   maxTokens?: number;
   /** Host-owned cancellation/permission/pause check and pending user-message drain. */
-  beforeTurn?: () => Promise<string[]>;
+  beforeTurn?: (completedReply?: { text: string; turn: number }) => Promise<string[]>;
   /** With beforeTurn, permit another turn after a terminal reply if messages are queued. */
   hasPending?: () => boolean;
   onEvent?: (event: PluginAgentRunEvent) => void;
@@ -173,7 +173,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       if (beforeTurn) {
         let queued: string[];
         try {
-          queued = await abortable(signal, beforeTurn);
+          queued = await abortable(signal, () => beforeTurn(pendingFollowUp ? { text, turn: turns } : undefined));
         } catch (error) {
           return finish(callbackFailure(error));
         }
@@ -185,7 +185,6 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
           context.messages.push({ role: "user", content, timestamp: 0 });
         }
       }
-      pendingFollowUp = false;
       const estimatedInput = maxTokens === undefined ? 0 : estimateOutputCapInputTokens(context, model);
       const remaining = remainingOutput(estimatedInput);
       if (remaining < minOutput) return finish("max_tokens");
@@ -211,6 +210,8 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       const reply = await abortable(signal, async () => {
         onEvent?.({ type: "turn", turn: turns + 1 });
         signal.throwIfAborted();
+        if (pendingFollowUp) text = "";
+        pendingFollowUp = false;
         turns++;
         const stream = models.streamSimple(requestModel, context, options);
         if (onEvent) {
@@ -236,10 +237,11 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       }
       const visible = assistantContent(reply.content).text;
       if (visible) text = visible;
+      if (reply.stopReason === "length") return finish("max_tokens");
       if (maxTokens !== undefined) {
         const estimatedOutput = estimateOutputCapInputTokens({ messages: [reply] }, model);
         spentTokens += turnUsage.countForBudget(reply.usage, estimatedInput, estimatedOutput);
-        if (spentTokens >= maxTokens || (reply.stopReason === "length" && remaining <= contextOutput)) {
+        if (spentTokens >= maxTokens) {
           return finish("max_tokens");
         }
       }
