@@ -37,6 +37,7 @@ import {
   type ModelInfo,
   modelWireIdsEqual,
   normalizeMode,
+  streamIdleTimeoutSecondsToMs,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
   trustedExtensionAgentKeyFromProviderId,
@@ -716,6 +717,7 @@ export function createSessionLaunchRuntime({
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
+        streamIdleTimeoutMs: streamIdleTimeoutSecondsToMs(settings.streamIdleTimeoutSeconds),
         backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== false && mode === "agent",
         // The session `/fast` switch only reaches a model the user allowed it
         // for in model settings (ADR 0334).

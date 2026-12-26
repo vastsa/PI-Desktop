@@ -896,6 +896,9 @@ fn drop_session_side_data(st: &mut AppState, id: &str) {
 const DEFAULT_LARGE_PASTE_THRESHOLD: i64 = 600;
 const MIN_LARGE_PASTE_THRESHOLD: i64 = 1;
 const MAX_LARGE_PASTE_THRESHOLD: i64 = 1_000_000;
+const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: i64 = 180;
+const MIN_STREAM_IDLE_TIMEOUT_SECONDS: i64 = 30;
+const MAX_STREAM_IDLE_TIMEOUT_SECONDS: i64 = 86_400;
 /// Upper bound for a legacy prompt-enhancement template, in characters. The
 /// setting remains validated while older profiles and config-sync backups can
 /// still contain it for the optional plugin's one-time migration.
@@ -954,6 +957,20 @@ fn normalize_settings_value(mut value: Value) -> Value {
             object.insert(
                 "largePasteThreshold".into(),
                 Value::Number(DEFAULT_LARGE_PASTE_THRESHOLD.into()),
+            );
+        }
+        let valid_stream_idle_timeout = object
+            .get("streamIdleTimeoutSeconds")
+            .and_then(Value::as_i64)
+            .is_some_and(|seconds| {
+                seconds == 0
+                    || (MIN_STREAM_IDLE_TIMEOUT_SECONDS..=MAX_STREAM_IDLE_TIMEOUT_SECONDS)
+                        .contains(&seconds)
+            });
+        if !valid_stream_idle_timeout {
+            object.insert(
+                "streamIdleTimeoutSeconds".into(),
+                Value::Number(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS.into()),
             );
         }
         // The network policy replaced three per-feature switches. A section that
@@ -1269,6 +1286,27 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 1002,
                 format!(
                     "largePasteThreshold must be between {MIN_LARGE_PASTE_THRESHOLD} and {MAX_LARGE_PASTE_THRESHOLD}"
+                ),
+                "INVALID_PARAMS",
+            ));
+        }
+    }
+    if let Some(timeout_value) = object.get("streamIdleTimeoutSeconds") {
+        let Some(seconds) = timeout_value.as_i64() else {
+            return Err(rpc_err(
+                1002,
+                "streamIdleTimeoutSeconds must be an integer",
+                "INVALID_PARAMS",
+            ));
+        };
+        if seconds != 0
+            && !(MIN_STREAM_IDLE_TIMEOUT_SECONDS..=MAX_STREAM_IDLE_TIMEOUT_SECONDS)
+                .contains(&seconds)
+        {
+            return Err(rpc_err(
+                1002,
+                format!(
+                    "streamIdleTimeoutSeconds must be 0 or between {MIN_STREAM_IDLE_TIMEOUT_SECONDS} and {MAX_STREAM_IDLE_TIMEOUT_SECONDS}"
                 ),
                 "INVALID_PARAMS",
             ));
@@ -2374,6 +2412,7 @@ pub(crate) async fn handle_request(
                     "theme": "dark",
                     "enterToSend": true,
                     "largePasteThreshold": DEFAULT_LARGE_PASTE_THRESHOLD,
+                    "streamIdleTimeoutSeconds": DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS,
                     "contextCompaction": {
                         "enabled": true,
                         "reserveTokens": 16384,

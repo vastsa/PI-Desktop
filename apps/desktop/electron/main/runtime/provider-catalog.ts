@@ -4,6 +4,7 @@ import {
   defaultCommandShellForPlatform,
   isCommandShellId,
   normalizeSidebarModulePreferences,
+  normalizeStreamIdleTimeoutSeconds,
   sidebarModulesWriteError,
   validateNetworkProxy,
   validateSpeechSettings,
@@ -218,6 +219,9 @@ export function createProviderCatalogRuntime({
       backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled !== false,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
+      streamIdleTimeoutSeconds: normalizeStreamIdleTimeoutSeconds(
+        (value as T & { streamIdleTimeoutSeconds?: unknown }).streamIdleTimeoutSeconds,
+      ),
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
         .keepAwakeWhileRunning === true,
       jevEnabled: (value as T & { jevEnabled?: unknown }).jevEnabled === true,
@@ -253,6 +257,7 @@ export function createProviderCatalogRuntime({
     const value = settings as T & {
       defaultCommandShell?: unknown;
       infiniteProviderRetry?: unknown;
+      streamIdleTimeoutSeconds?: unknown;
       backgroundJobContinuationEnabled?: unknown;
       keepAwakeWhileRunning?: unknown;
       jevEnabled?: unknown;
@@ -294,6 +299,15 @@ export function createProviderCatalogRuntime({
       typeof value.infiniteProviderRetry !== "boolean"
     ) {
       throw Object.assign(new Error("infiniteProviderRetry is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "streamIdleTimeoutSeconds") &&
+      normalizeStreamIdleTimeoutSeconds(value.streamIdleTimeoutSeconds) !==
+        value.streamIdleTimeoutSeconds
+    ) {
+      throw Object.assign(new Error("streamIdleTimeoutSeconds is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
     }

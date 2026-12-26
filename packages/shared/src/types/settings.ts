@@ -244,6 +244,11 @@ export type AppSettings = {
    */
   contextCompaction?: ContextCompactionSettings;
   contextStrategy?: string;
+  /**
+   * Provider stream zero-event idle timeout in seconds.
+   * Defaults to 180s; minimum positive value is 30s; `0` disables the watchdog.
+   */
+  streamIdleTimeoutSeconds?: number;
   /** User overrides for the shared application shortcut map. */
   keybindings?: KeybindingOverrides;
   /** Unlocks the devtools console (settings button, F12, macOS View menu). */

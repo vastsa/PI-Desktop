@@ -145,6 +145,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.contextManagement",
       "settings.contextStrategy",
       "settings.contextStrategyDesc",
+      "settings.streamIdleTimeout",
+      "settings.streamIdleTimeoutDesc",
       "settings.contextPi",
       "settings.contextCodex",
       "settings.chatInput",

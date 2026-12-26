@@ -1457,6 +1457,25 @@ describe("stream idle watchdog", () => {
     }
   });
 
+  it("uses configured timeout when env is unset, while env retains precedence", () => {
+    const previous = process.env.PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS;
+    try {
+      delete process.env.PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS;
+      expect(streamIdleTimeoutMs(600_000)).toBe(600_000);
+      expect(streamIdleTimeoutMs(0)).toBe(0);
+      expect(streamIdleTimeoutMs(1_000)).toBe(STREAM_IDLE_TIMEOUT_FLOOR_MS);
+      expect(streamIdleTimeoutMs(-1)).toBe(STREAM_IDLE_TIMEOUT_DEFAULT_MS);
+      process.env.PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS = "45000";
+      expect(streamIdleTimeoutMs(600_000)).toBe(45_000);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS;
+      } else {
+        process.env.PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS = previous;
+      }
+    }
+  });
+
   it("passes the stream through unchanged when the watchdog is disabled", () => {
     const stream = createAssistantMessageEventStream();
     expect(withStreamIdleTimeout(stream, model, 0)).toBe(stream);

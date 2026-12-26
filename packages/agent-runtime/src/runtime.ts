@@ -993,6 +993,8 @@ export type AgentRuntimeOptions = {
   thinkingLevel: SessionThinkingLevel;
   /** Persisted opt-in for retrying transient provider failures until success. */
   infiniteProviderRetry?: boolean;
+  /** User-configured provider stream idle watchdog timeout in milliseconds (`0` disables it). */
+  streamIdleTimeoutMs?: number;
   backgroundJobContinuationEnabled?: boolean;
   /**
    * Fast mode for main turns, already resolved by the launcher from the
@@ -1939,6 +1941,8 @@ export class DesktopAgentRuntime {
   private providerRateLimitRetryAttempt = 0;
   /** Opt-in mode removes only the retry-count ceiling; abort and backoff stay intact. */
   private infiniteProviderRetry = false;
+  /** User-configured zero-event stream idle watchdog timeout in milliseconds (`0` disables it). */
+  private configuredStreamIdleTimeoutMs?: number;
   private backgroundJobContinuationEnabled = false;
   private fastMode = false;
   private jevApiKey?: string;
@@ -2069,6 +2073,7 @@ export class DesktopAgentRuntime {
     this.provider = opts.provider;
     this.thinkingLevel = clampThinkingLevel(opts.provider, opts.thinkingLevel);
     this.infiniteProviderRetry = opts.infiniteProviderRetry === true;
+    this.configuredStreamIdleTimeoutMs = opts.streamIdleTimeoutMs;
     this.backgroundJobContinuationEnabled = opts.backgroundJobContinuationEnabled === true;
     this.fastMode = opts.fastMode === true;
     this.jevApiKey = opts.jevApiKey;
@@ -2406,7 +2411,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               });
             }).catch(() => undefined);
           }
-          return withStreamIdleTimeout(stream, m, streamIdleTimeoutMs(), () => stallAbort.abort());
+          return withStreamIdleTimeout(stream, m, streamIdleTimeoutMs(this.configuredStreamIdleTimeoutMs), () => stallAbort.abort());
         };
         const retryStream = createProviderRetryStream(
           m,
@@ -2566,6 +2571,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   setInfiniteProviderRetry(enabled: boolean): void {
     if (this.disposed) throw new Error("runtime disposed");
     this.infiniteProviderRetry = enabled;
+  }
+
+  /** Update the stream idle watchdog timeout without rebuilding an idle runtime. */
+  setStreamIdleTimeoutMs(timeoutMs?: number): void {
+    if (this.disposed) throw new Error("runtime disposed");
+    this.configuredStreamIdleTimeoutMs = timeoutMs;
   }
 
   /** Apply the session `/fast` switch to the next turn of a reused runtime. */

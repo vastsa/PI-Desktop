@@ -146,6 +146,7 @@ type RuntimeParams = {
   pluginModelContextEnabled?: boolean;
   thinkingLevel?: SessionThinkingLevel;
   infiniteProviderRetry?: boolean;
+  streamIdleTimeoutMs?: number;
   backgroundJobContinuationEnabled?: boolean;
   backgroundCompletion?: UiMessage;
   /** Session `/fast` switch AND the model's opt-in, resolved by main (ADR 0334). */
@@ -319,6 +320,7 @@ async function runtimeFor(
     reusable.setPluginSkills(pluginSkills);
     reusable.setCompactionSettings(params.compactionSettings);
     reusable.setInfiniteProviderRetry(params.infiniteProviderRetry === true);
+    reusable.setStreamIdleTimeoutMs(params.streamIdleTimeoutMs);
     reusable.setBackgroundJobContinuationEnabled(params.backgroundJobContinuationEnabled === true);
     reusable.setFastMode(params.fastMode === true);
     reusable.setMode(mode, modeDefinition);
@@ -356,6 +358,7 @@ async function runtimeFor(
     commandShell: params.commandShell,
     thinkingLevel,
     infiniteProviderRetry: params.infiniteProviderRetry === true,
+    streamIdleTimeoutMs: params.streamIdleTimeoutMs,
     backgroundJobContinuationEnabled: params.backgroundJobContinuationEnabled === true,
     fastMode: params.fastMode === true,
     jevApiKey: params.jevApiKey,

@@ -21,6 +21,8 @@ import {
   COMPACTION_SUMMARY_MAX_RETRIES,
   COMPACTION_SUMMARY_RETRY_BUDGET_MS,
   STREAM_IDLE_TIMEOUT_MS,
+  normalizeStreamIdleTimeoutSeconds,
+  streamIdleTimeoutSecondsToMs,
   TOOL_QUEUE_WAIT_MS,
   WORKTREE_DELEGATE_RPC_TIMEOUT_MS,
   rpcTimeoutMs,
@@ -314,6 +316,20 @@ describe("Plan protocol contracts", () => {
     expect(rpcTimeoutMs("agent.compact", { sessionId: "s" })).toBe(
       AGENT_COMPACT_RPC_TIMEOUT_MS,
     );
+    // Custom stream idle timeout scales the compaction RPC deadline; 0 disables it.
+    expect(rpcTimeoutMs("agent.compact", { sessionId: "s", streamIdleTimeoutMs: 600_000 })).toBe(
+      (1 + COMPACTION_SUMMARY_MAX_RETRIES) * 600_000 +
+        COMPACTION_SUMMARY_RETRY_BUDGET_MS +
+        COMMAND_RPC_BUFFER_MS,
+    );
+    expect(rpcTimeoutMs("agent.compact", { sessionId: "s", streamIdleTimeoutMs: 0 })).toBeUndefined();
+    expect(normalizeStreamIdleTimeoutSeconds(undefined)).toBe(180);
+    expect(normalizeStreamIdleTimeoutSeconds(0)).toBe(0);
+    expect(normalizeStreamIdleTimeoutSeconds(29)).toBe(180);
+    expect(normalizeStreamIdleTimeoutSeconds(30)).toBe(30);
+    expect(normalizeStreamIdleTimeoutSeconds(600)).toBe(600);
+    expect(streamIdleTimeoutSecondsToMs(600)).toBe(600_000);
+    expect(streamIdleTimeoutSecondsToMs(0)).toBe(0);
     // The deadline is per-method on purpose: widening the global default would
     // hide a genuinely lost reply on every other call.
     expect(rpcTimeoutMs("agent.getStatus", { sessionId: "s" })).toBe(130_000);
