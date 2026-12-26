@@ -8085,9 +8085,10 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     await runtime.dispose();
   });
 
-  it("retries one transient stream failure without duplicating the assistant bubble", async () => {
+  it.each(["terminated", "402: payment required"])("retries %s without duplicating the assistant bubble", async (errorMessage) => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
+    runtime.setProviderRetryRules([{ providerId: provider.id, statusCode: 402 }]);
     const agent = (runtime as any).agent;
     const handleAgentEvent = (runtime as any).handleAgentEvent.bind(runtime);
     const failedMessage = {
@@ -8105,7 +8106,7 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
       stopReason: "error",
-      errorMessage: "terminated",
+      errorMessage,
       timestamp: 2,
     };
     const toolUseMessage = {
@@ -8309,6 +8310,43 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES + 2; attempt += 1) {
       expect(claim(rateLimited, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
     }
+    await runtime.dispose();
+  });
+
+  it("refreshes scoped retry rules on reuse and preserves the configured ceilings", async () => {
+    const runtime = createRuntime({ onEvent: vi.fn() });
+    const rules = [{ providerId: provider.id, statusCode: 401 }];
+    runtime.setInfiniteProviderRetry(true);
+    const claim = runtime["claimProviderRetry"].bind(runtime);
+    const unauthorized = classifyAgentError("401: invalid api key");
+    expect(unauthorized).toMatchObject({ code: "PROVIDER_UNAUTHORIZED", retriable: false });
+
+    runtime.setProviderRetryRules([{ providerId: "other", statusCode: 401 }]);
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    runtime.setProviderRetryRules(rules);
+    runtime.setInfiniteProviderRetry(false);
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
+    }
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    expect(claim(classifyAgentError("502: gateway"), "request")).toBeUndefined();
+    expect(claim(classifyAgentError("429: too many requests"), "request")).toBe(1);
+    expect(runtime["providerErrorWithDiagnostics"](unauthorized, "request").details)
+      .toMatchObject({ retryAttempt: PROVIDER_TRANSIENT_MAX_RETRIES });
+
+    runtime["resetRunRecoveryState"]();
+    runtime.setInfiniteProviderRetry(true);
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES + 2; attempt += 1) {
+      expect(claim(unauthorized, "stream")).toBe(attempt);
+    }
+    const localFailure = {
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    };
+    expect(claim(localFailure, "request")).toBeUndefined();
+    expect(claim({ ...unauthorized, code: "TURN_ABORTED" }, "request")).toBeUndefined();
+    runtime.setProviderRetryRules(undefined);
+    expect(claim(unauthorized, "request")).toBeUndefined();
     await runtime.dispose();
   });
 

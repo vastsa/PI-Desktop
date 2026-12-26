@@ -37,6 +37,8 @@ mod window_snap_rpc;
 mod worktree_rpc;
 
 #[cfg(test)]
+mod provider_retry_tests;
+#[cfg(test)]
 mod session_mode_create_tests;
 
 #[cfg(test)]
@@ -930,6 +932,7 @@ fn prompt_enhancement_template_error(field: &str, value: &Value) -> Option<Strin
 fn normalize_settings_value(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
         crate::retired_settings::normalize(object);
+        crate::provider_retry::normalize(object);
         object.remove("planApprovalPermissionMode");
         if object.get("defaultMode").and_then(Value::as_str) == Some("chat") {
             object.insert("defaultMode".into(), Value::String("plan".into()));
@@ -1093,15 +1096,9 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
     let Some(object) = value.as_object() else {
         return Ok(());
     };
-    if object
-        .get("backgroundJobContinuationEnabled")
-        .is_some_and(|value| !value.is_boolean())
-    {
-        return Err(rpc_err(
-            1002,
-            "backgroundJobContinuationEnabled must be a boolean",
-            "INVALID_PARAMS",
-        ));
+    if !crate::provider_retry::valid(object) {
+        let message = "providerRetryRules is invalid";
+        return Err(rpc_err(1002, message, "INVALID_PARAMS"));
     }
     if let Some(key) = crate::retired_settings::invalid_field(object) {
         return Err(rpc_err(1002, format!("{key} is invalid"), "INVALID_PARAMS"));
@@ -1244,6 +1241,7 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
         }
     }
     for key in [
+        "backgroundJobContinuationEnabled",
         "infiniteProviderRetry",
         "keepAwakeWhileRunning",
         "foregroundCacheWarmingEnabled",

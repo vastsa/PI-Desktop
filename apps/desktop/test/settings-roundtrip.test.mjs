@@ -11,10 +11,18 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
   const previousWindow = globalThis.window;
   globalThis.window = { piDesktop: { platform: "win32" } };
   try {
+    const providerRetryRules = [
+      { providerId: "p", statusCode: 403 },
+      { providerId: "q", keyword: "busy" },
+      { providerId: "r", statusCode: 429, keyword: "slow down" },
+    ];
     for (const stored of [
       {},
+      { providerRetryRules: [] },
+      { providerRetryRules },
       { infiniteProviderRetry: false },
       { infiniteProviderRetry: true },
+      { providerRetryRules, infiniteProviderRetry: true },
       { keepCommandsExpanded: false },
     ]) {
       const original = { defaultMode: "agent", theme: "light", ...stored };
@@ -24,6 +32,7 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
       const outgoing = renderer.validateSettingsWrite(edited);
       const persisted = main.validateSettingsWrite(structuredClone(outgoing));
       assert.equal(persisted.infiniteProviderRetry, stored.infiniteProviderRetry === true);
+      assert.deepEqual(persisted.providerRetryRules, stored.providerRetryRules ?? []);
       // Absent means on; an explicit false survives both boundaries.
       assert.equal(
         persisted.keepCommandsExpanded,
@@ -38,11 +47,24 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
   }
 });
 
+test("invalid rules disable the entire list on reads and fail writes at both boundaries", () => {
+  const valid = { providerId: "p", statusCode: 429 };
+  for (const providerRetryRules of [true, [valid, {}], [{ ...valid, keyword: " " }], Array(33).fill(valid)]) {
+    const settings = { providerRetryRules, defaultCommandShell: "bash" };
+    for (const boundary of [main, renderer]) {
+      assert.deepEqual(boundary.normalizeSettings(settings).providerRetryRules, []);
+      assert.throws(() => boundary.validateSettingsWrite(settings), /providerRetryRules is invalid/);
+    }
+  }
+});
+
 test("invalid retry writes stay rejected at both boundaries", () => {
-  for (const value of [undefined, null, "yes", 0, {}]) {
-    const settings = { infiniteProviderRetry: value };
-    assert.throws(() => renderer.validateSettingsWrite(settings), /infiniteProviderRetry is invalid/);
-    assert.throws(() => main.validateSettingsWrite(settings), /infiniteProviderRetry is invalid/);
+  for (const key of ["providerRetryRules", "infiniteProviderRetry"]) {
+    for (const value of [undefined, null, "yes", 0, {}]) {
+      const settings = { [key]: value };
+      assert.throws(() => renderer.validateSettingsWrite(settings), new RegExp(`${key} is invalid`));
+      assert.throws(() => main.validateSettingsWrite(settings), new RegExp(`${key} is invalid`));
+    }
   }
 });
 

@@ -1631,13 +1631,21 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
      single terminal failed assistant remains durable.
   10. Open Settings → Behavior → Execution, enable infinite provider retry, and repeat
       a network fixture that fails beyond ten attempts before recovering. Stop the
-      turn during backoff and verify no later request starts; disable the setting
+      turn during backoff and verify no later request starts; disable infinite retry
       and verify a fresh persistent outage stops after ten retries.
-  11. Alternate one socket failure and one successful tool-call response for
+  11. Keep infinite retry off. Configure a rule for the fixture provider with
+      HTTP 402 and `insufficient credits`. Return that error once, then succeed.
+      Only the matching provider and message should trigger a second request.
+      Remove the rule and repeat in the same session: expect one request only.
+      Run `node scripts/e2e-provider-retry-rules.mjs` with the built sidecar.
+  12. Restore the rule. A persistent matching 402 should exhaust ten retries.
+      Enable infinite retry, continue beyond ten retries, then stop during
+      backoff and verify no later request starts. Restore defaults.
+  13. Alternate one socket failure and one successful tool-call response for
       eleven actual Read calls, then fail once and return a final answer.
       Verify all twelve independent failures recover in the same user turn,
       each beginning at retry 1, with no repeated tool execution.
-  12. After a recovered tool response, keep the next response failing. Verify
+  14. After a recovered tool response, keep the next response failing. Verify
       it receives ten fresh retries and terminates once with `retryAttempt: 10`.
       Restore the fixture, click Continue, and verify completion in the UI.
 - **Expected**:
