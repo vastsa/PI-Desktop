@@ -1443,11 +1443,32 @@
 }
 
 .model-config-section-head {
+  container: service-header / inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.model-config-section-head > .agent-capability-toolbar {
+  flex: 0 1 210px;
+  margin-inline-start: auto;
+  padding: 0;
+}
+
+.model-config-section-head .agent-capability-search-wrap {
+  width: 100%;
+  max-width: none;
+  border-radius: var(--radius-sm);
+}
+
+@container service-header (max-width: 590px) {
+  .model-config-section-head > .agent-capability-toolbar {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 .model-config-btn-inner {

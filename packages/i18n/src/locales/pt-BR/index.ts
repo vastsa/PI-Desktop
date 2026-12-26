@@ -2275,6 +2275,8 @@ export const ptBR = {
     removeModel: "Excluir modelo",
     reorderModel: "Reordenar modelo {{name}}",
     reorderProvider: "Reordenar provedor {{name}}",
+    searchProviders: "Pesquisar provedores de IA",
+    noMatchingProviders: "Nenhum provedor de IA correspondente",
     providerOrderFailed: "Não foi possível salvar a ordem dos provedores: {{error}}",
     modelAlias: "Alias",
     modelAliasHint: "Um apelido curto para exibir no seletor de modelos.",

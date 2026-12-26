@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  filterServices,
   hostFromBaseUrl,
   monogramLetter,
   serviceRowBadges,
@@ -145,4 +146,21 @@ test("the endpoint host survives an unparseable or missing base URL", () => {
   assert.equal(hostFromBaseUrl("https://api.openai.com/v1"), "api.openai.com");
   assert.equal(hostFromBaseUrl("api.example.com/v1"), "api.example.com");
   assert.equal(hostFromBaseUrl(undefined), "—");
+});
+
+test("service search matches public row details and preserves configured order", () => {
+  const api = provider({ enabled: false });
+  const vendor = account({ name: "Private plan", models: [] });
+  const plugin = provider({ id: "plugin", ownerPluginId: "acme", name: "Relay", baseUrl: undefined });
+  const rows = [plugin, vendor, api];
+  const lookup = (id) => id === vendor.id ? entry() : null;
+  const search = (query) => filterServices(rows, query, lookup, t);
+  assert.equal(search("  "), rows);
+  assert.deepEqual(search("relay"), [plugin]);
+  assert.deepEqual(search("private"), [vendor]);
+  assert.deepEqual(search("Claude"), [vendor]);
+  assert.deepEqual(search("ME@EXAMPLE"), [vendor]);
+  assert.deepEqual(search("openai.com/v1"), [api]);
+  assert.deepEqual(search(" GPT-5-MINI "), [plugin, api]);
+  assert.deepEqual(search("acme"), []);
 });

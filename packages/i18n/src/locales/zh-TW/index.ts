@@ -2297,6 +2297,8 @@ sklm: {
     reorderProvider: "調整 {{name}} 的順序。拖曳或使用上下方向鍵。",
     serviceRowLabel: "{{name}}。按 Enter 編輯；拖曳或使用上下方向鍵調整順序。",
     serviceRowActions: "{{name}} 的操作",
+    searchProviders: "搜尋 AI 服務",
+    noMatchingProviders: "沒有符合的 AI 服務",
     providerOrderFailed: "無法儲存供應商順序：{{error}}",
     modelAlias: "別名",
     modelAliasHint: "在顯示模型名稱的地方生效；請求仍使用模型 ID。",

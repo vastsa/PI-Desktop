@@ -661,6 +661,10 @@ a usage tab.
     row and keeps the global default model in sync when that account is selected
   - Test connection resolves the account's OAuth authorization and reports a
     transient success or failure without probing the provider with an API key
+  - When services exist, Models offers a local, case-insensitive substring
+    search over service names, displayed account labels, base URLs and configured
+    model IDs. A nonblank query preserves order and suspends reordering. No
+    matches show a distinct status; clearing restores the full sortable list.
   - At viewport widths up to 940px, both provider and vendor-account model
     panes stack without shrinking to the remaining dialog height. Each model
     list scrolls within its bounded tray; the dialog body scrolls to reach
