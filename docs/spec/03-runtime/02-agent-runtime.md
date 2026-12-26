@@ -100,9 +100,15 @@ continue admitting work independently.
 
 `steer` validates the current turn identity before changing any state, then
 queues user input through pi-agent-core's native steering queue in `all` mode.
-The current provider request and any started tool batch finish first; all
-accepted input is included at the next model-request boundary within the same
-durable turn. A live provider request is not rewritten or aborted. Main owns
+Accept, echo, start persistence and invalidate pending calls immediately.
+The next model request waits for both safe tool settlement and 2,000 ms of
+silence since the last accepted immediate input in this session and turn.
+The two waits overlap. A promoted prompt opening its own turn starts the same
+window before the first model request. Further accepted corrections reset it;
+ordinary FIFO entries do not. Keep IDs and attachments independent and include
+the batch in acceptance order. Later arrivals after consumption use the next
+window. Stop, terminal failure and disposal must not dispatch a stale batch.
+A live provider request is not rewritten or aborted. Main owns
 attachment validation and transcript persistence as for ordinary prompts.
 
 Skip unstarted calls in the previous decision, including calls awaiting Host
@@ -1114,7 +1120,10 @@ when the history fits, while over-budget or oversized images become safe
 8000 px (D675). A pixel-limit rejection does not consume the aggregate byte
 budget, so an older image that still fits is inlined. Every provider request also replaces any image block past that
 pixel limit, in user prompts and tool results alike, with a text notice naming
-its size, so a session that already holds one recovers. An image whose message names it inline (`inlinePath`) is
+its size, so a session that already holds one recovers. For `anthropic-messages`
+requests with more than 20 remaining user and tool-result images combined,
+the final request uses a 3000 px longest-edge limit instead. This projection
+leaves stored images unchanged. An image whose message names it inline (`inlinePath`) is
 spliced back into the prompt at that position, so a restored turn keeps the
 order the user wrote. Reads are bounded by the admitted file size. Base64 is
 transient and never restored into durable UI messages or transcript records.

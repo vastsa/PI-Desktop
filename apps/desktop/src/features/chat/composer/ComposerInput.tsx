@@ -33,6 +33,7 @@ export type ComposerInputProps = {
   inputBlocked: boolean;
   pasting: boolean;
   enterToSend: boolean;
+  /** A foreground turn is actually active; the Alt+Enter shortcut steers it. */
   runActive: boolean;
   composerAc: CompletionController;
   /**
@@ -44,7 +45,8 @@ export type ComposerInputProps = {
   onCopy: (event: ClipboardEvent<HTMLDivElement>) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onAcceptCompletion: (index: number, browse?: boolean) => void;
-  onSubmit: (steering?: boolean) => void;
+  /** `promoteDraft` marks Alt+Enter so an idle queued draft can promote after normal send checks. */
+  onSubmit: (steering?: boolean, promoteDraft?: boolean) => void;
   onInsertNewline: () => void;
   onInput: (source: string, caret: number, composing: boolean) => void;
   /** Terminal-style recall; returns true when the arrow key was consumed. */
@@ -181,7 +183,7 @@ export function ComposerInput({
             if (event.key === "Enter" && event.altKey && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
               event.preventDefault();
               composerAc.close();
-              onSubmit(runActive);
+              onSubmit(runActive, true);
               return;
             }
             if (composerAc.open && event.key === "Escape") {

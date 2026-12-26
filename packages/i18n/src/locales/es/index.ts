@@ -500,7 +500,7 @@ export const es = {
     "moveQueuedPromptDown": "Bajar",
     "editQueuedPrompt": "Editar",
     "editQueuedPromptBusy": "Vacía el campo antes de editar este mensaje en cola",
-    sendWhileRunning: "Enviar seguimiento · {{shortcut}} para orientar",
+    sendWhileRunning: "Añadir a la cola · {{shortcut}} para enviar este borrador ahora",
     steeringUnavailable: "Este turno ya no acepta indicaciones. Se conservó el borrador.",
     steeringSkillChanged: "Esta Skill cambió después de que empezara el turno. Envíala de nuevo cuando termine el turno.",
     nativeSessionBusy: "Esta sesión nativa de Pi sigue respondiendo. Detenla o espera a que termine antes de enviar.",

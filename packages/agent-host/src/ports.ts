@@ -53,6 +53,8 @@ export type TrustedBackgroundContinuation =
     };
 
 export type TurnStartRequest = {
+  /** A promoted row opening its own turn shares the steering quiet window. */
+  immediateSend?: boolean;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
   sessionId: string;

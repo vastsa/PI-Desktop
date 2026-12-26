@@ -1906,11 +1906,15 @@ by current eligibility.
 
   Project-bound rows in Recent keep their project label ahead of an
   ellipsizing session title, so long titles cannot consume the label's width.
-  In both Recent and Pinned, session actions replace the project name on
-  hover, focus, or while the menu is open without shifting the title. On
-  no-hover devices the actions take precedence. Recent sizing applies only to
-  unpinned project rows in Recent; pinned rows, path-less sessions, and rows
-  inside project groups keep their existing layout and session semantics.
+  In both Recent and Pinned, the trailing scope label (project name or
+  Temporary) shares the trailing `.thread-item-meta` slot with session actions:
+  it sits flush at the right end of the row at rest like project-history dates,
+  is capped at 40% of the row width, hides on hover, focus, or while the menu
+  is open without shifting the title, and returns on window blur when the menu
+  is closed. On no-hover devices the actions take precedence. Recent sizing
+  applies only to unpinned project rows in Recent; pinned rows, path-less
+  sessions, and rows inside project groups keep their existing layout and
+  session semantics.
 
 ---
 
@@ -3782,9 +3786,14 @@ reasoning-level control.
   while background delegates keep running; it does not request `agent/stop`.
   The input joins at the next model-request boundary after the current tool
   batch settles. Refused input or an input with a different effective permission mode retains
-  its durable queue entry until the next turn. When idle it starts immediately.
-  With the composer empty, the steering shortcut promotes the first waiting row
-  the same way, skipping rows that are still saving or already promoted.
+  its durable queue entry until the next turn. With no active turn, a promoted
+  prompt starts its turn immediately. In both paths the model request waits
+  until two seconds after the last immediate input and safe tool settlement.
+  An empty composer never promotes a row. Only the selected row's Send now
+  action can promote it. During a burst, anchor one waiting hint to the latest
+  accepted message, not one per message or per transcript display group. If
+  that message is not mounted yet, keep one unanchored waiting hint at the
+  transcript tail instead of duplicating it, then move it to the row when present.
 - A pending queue row is locked until Host admission returns its durable id: move
   up/down, Send now, edit, and remove are disabled. All five tooltips explain
   that it is saving; Send now also displays the localized Saving label. Direct edit/remove actions leave the pending row and draft
