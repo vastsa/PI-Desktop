@@ -282,20 +282,15 @@ export function ScheduledEditor({
       )}
 
       {sessionMode === "reuse" && (
-        <>
-          <Field label={t("scheduled.targetSession")}>
-            <SettingsMenuSelect
-              label={t("scheduled.targetSession")}
-              value={targetSessionId}
-              disabled={busy}
-              options={targetSessionOptions}
-              onChange={setTargetSessionId}
-            />
-          </Field>
-          <p className="dest-row-meta" role="status">
-            {t(targetSessionId ? "scheduled.targetSessionHint" : "scheduled.sessionModeHint")}
-          </p>
-        </>
+        <Field label={t("scheduled.targetSession")}>
+          <SettingsMenuSelect
+            label={t("scheduled.targetSession")}
+            value={targetSessionId}
+            disabled={busy}
+            options={targetSessionOptions}
+            onChange={setTargetSessionId}
+          />
+        </Field>
       )}
       <div className="scheduled-fields">
         <Field label={t("scheduled.cadence")}>
@@ -351,17 +346,15 @@ export function ScheduledEditor({
           </Field>
         )}
       </div>
-      {(cadence === "daily" || cadence === "weekly") && (
-        <p className="dest-row-meta">{hour}:{minute} · {t("scheduled.exactTimeHint")}</p>
-      )}
-      {cadence === "weekly" && (
-        <p className="dest-row-meta" aria-live="polite">
-          {t(weekdays.length ? "scheduled.weekdaysHint" : "scheduled.selectDay")}
+      {cadence === "weekly" && weekdays.length === 0 ? (
+        <p className="dest-row-meta scheduled-permission-warning" role="alert">
+          {t("scheduled.selectDay")}
         </p>
-      )}
-      {cadence === "hourly" && <p className="dest-row-meta">{t("scheduled.hourlyHint")}</p>}
-      {cadence === "interval" && <p className="dest-row-meta">{t("scheduled.intervalHint")}</p>}
-      <p className="dest-row-meta">{t("scheduled.localTimeHint")}</p>
+      ) : cadence === "daily" || cadence === "weekly" ? (
+        <p className="dest-row-meta">{hour}:{minute} · {t("scheduled.localTimeHint")}</p>
+      ) : cadence === "hourly" || cadence === "interval" ? (
+        <p className="dest-row-meta">{t("scheduled.localTimeHint")}</p>
+      ) : null}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={busy || !valid}>
           {t("scheduled.save")}
