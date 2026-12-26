@@ -35,7 +35,12 @@ import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin
 import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { startSessionExpertsStub, TOOLS } from "./e2e/session-experts-stub.mjs";
-import { hasSettledParent, readSessionExpertKv, waitForTurnRelease } from "./e2e/session-experts-fixtures.mjs";
+import {
+  hasSettledParent,
+  readMessagesWithReply,
+  readSessionExpertKv,
+  waitForTurnRelease,
+} from "./e2e/session-experts-fixtures.mjs";
 
 const root = repositoryRoot();
 const runRoot = mkdtempSync(join(realpathSync(tmpdir()), "pi-experts-e2e-"));
@@ -313,12 +318,6 @@ async function runPromptAndWait(renderer, control, sessionId, content, expectErr
     throw new Error(`agent.prompt failed: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, 45_000, res?.data?.turnId);
-  const messages = await readSettledMessages(renderer, control, sessionId, beforeCount);
-  return { ok: true, res, messages };
-}
-
-// An idle sidecar can precede the final reply reaching the stored transcript.
-async function readSettledMessages(renderer, control, sessionId, beforeCount = 0) {
   await waitForTurnRelease(renderer, sessionId);
   let msgs = [];
   const flushDeadline = Date.now() + 5_000;
@@ -327,7 +326,7 @@ async function readSettledMessages(renderer, control, sessionId, beforeCount = 0
     if (hasSettledParent(msgs.slice(beforeCount))) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  return msgs;
+  return { ok: true, res, messages: msgs };
 }
 
 async function startApp(electronBinary, hostBin) {
@@ -552,7 +551,7 @@ async function main() {
     );
     await control.waitForTurn(rustV2SessionId, 45_000);
 
-    const rustV2Msgs = await readSettledMessages(renderer, control, rustV2SessionId);
+    const rustV2Msgs = await readMessagesWithReply(() => control.messages(rustV2SessionId), "V2-VERIFIED");
     const ptcRequests = stub.requests.filter((r) => r.prompt.includes("SCENARIO:RUST_V2_PTC"));
     const directToolExpanded = ptcRequests.some((r) => r.directTools.includes(TOOLS.rustV2Scan));
     const ffiLeakedToMain = ptcRequests.some((r) => r.directTools.includes(TOOLS.rustV2Ffi));
