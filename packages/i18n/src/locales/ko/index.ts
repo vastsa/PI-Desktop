@@ -2121,7 +2121,9 @@ sklm: {
     commandShellNoEffective: "명령을 실행할 셸이 없습니다.",
     commandShellDefault: "적용됨: {{shell}} (기본값)",
     commandShellFallback: "설정한 셸을 사용할 수 없어 {{shell}}을(를) 사용합니다.",
-    commandShellSaveError: "명령 셸을 저장할 수 없습니다.",
+    commandShellSaveBlocked:
+      "명령 셸은 모든 세션이 유휴 상태일 때만 변경할 수 있습니다. 실행 중인 세션을 중지한 후 다시 시도하세요.",
+    commandShellSaveErrorReason: "명령 셸을 저장할 수 없습니다: {{reason}}",
     editProvider: "편집",
     "copyProvider": "설정 복사",
     "copyProviderTitle": "AI 서비스 복사",

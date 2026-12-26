@@ -2111,7 +2111,9 @@ sklm: {
     "commandShellNoEffective": "Es ist keine Shell zum Ausführen von Befehlen verfügbar.",
     "commandShellDefault": "Gültig: {{shell}} (Standard)",
     "commandShellFallback": "Konfigurierte Shell nicht verfügbar; mit {{shell}}.",
-    "commandShellSaveError": "Die Befehlsshell konnte nicht gespeichert werden.",
+    "commandShellSaveBlocked":
+      "Die Befehls-Shell kann nur geändert werden, wenn alle Sitzungen inaktiv sind. Laufende Sitzungen beenden und erneut versuchen.",
+    "commandShellSaveErrorReason": "Die Befehlsshell konnte nicht gespeichert werden: {{reason}}",
     "editProvider": "Bearbeiten",
     "copyProvider": "Konfiguration kopieren",
     "copyProviderTitle": "KI-Dienst kopieren",

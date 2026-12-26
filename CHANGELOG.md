@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A rejected command shell selection now says why instead of a bare refusal:
+  while any session runs it names the idle-only rule, and any other failure
+  shows the underlying error message (#3200).
+
 - Alt+Enter now sends the current draft ahead of waiting prompts even while
   only background work remains. Empty shortcuts leave the queue alone. Send
   now and corrections share a two-second pause after the last input and show

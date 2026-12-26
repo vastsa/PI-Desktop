@@ -2110,7 +2110,9 @@ sklm: {
     "commandShellNoEffective": "No hay shell disponible para ejecutar comandos.",
     "commandShellDefault": "Efectivo: {{shell}} (predeterminado)",
     "commandShellFallback": "Shell configurado no disponible; usando {{shell}}.",
-    "commandShellSaveError": "No se pudo guardar el shell de comandos.",
+    "commandShellSaveBlocked":
+      "El shell de comandos solo se puede cambiar cuando todas las sesiones están inactivas. Detén las sesiones en ejecución y vuelve a intentarlo.",
+    "commandShellSaveErrorReason": "No se pudo guardar el shell de comandos: {{reason}}",
     "editProvider": "Editar",
     "copyProvider": "Copiar configuración",
     "copyProviderTitle": "Copiar servicio de IA",

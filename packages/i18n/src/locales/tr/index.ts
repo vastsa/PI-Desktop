@@ -2116,7 +2116,9 @@ sklm: {
     commandShellNoEffective: "Komut çalıştırmak için kabuk yok.",
     commandShellDefault: "Etkin: {{shell}} (varsayılan)",
     commandShellFallback: "Yapılandırılan kabuk yok; {{shell}} kullanılıyor.",
-    commandShellSaveError: "Komut kabuğu kaydedilemedi.",
+    commandShellSaveBlocked:
+      "Komut kabuğu yalnızca tüm oturumlar boştayken değiştirilebilir. Çalışan oturumları durdurup yeniden deneyin.",
+    commandShellSaveErrorReason: "Komut kabuğu kaydedilemedi: {{reason}}",
     editProvider: "Düzen",
     "copyProvider": "Yapılandırmayı kopyala",
     "copyProviderTitle": "Yapay zekâ hizmetini kopyala",
