@@ -11,7 +11,11 @@ import type { DelegationRecord } from "./runtime.js";
 type Request = {
   model: string;
   messages: Array<{ role: string; content: unknown }>;
-  tools?: Array<{ function: { name: string } }>;
+  tools?: Array<{ function: {
+    name: string;
+    description: string;
+    parameters: { properties: Record<string, { description?: string }> };
+  } }>;
   reasoning_effort?: string;
 };
 const cleanups: Array<() => Promise<void>> = [];
@@ -175,6 +179,46 @@ const privateRole: SubagentDefinition = {
 };
 
 describe("Task delegation on the real child loop", () => {
+  it("guides the parent to choose the specialist first and reuse its context even for small follow-ups", async () => {
+    const fixture = await modelServer((request, response) => reply(response, request.model, "Done."));
+    const { runtime } = session(fixture.provider("parent"), () => undefined);
+    await runtime.prompt("Review the latest change.");
+    const request = fixture.requests[0];
+    const system = request.messages.filter(message => message.role === "system").map(message => message.content).join("\n");
+    expect(system).toContain("Choose the best-suited specialist first");
+    expect(system).toMatch(/prefer reusing.*even for small follow-ups/i);
+    expect(system).toContain("independent context");
+    const tools = new Map(request.tools?.map(tool => [tool.function.name, tool.function]));
+    const task = tools.get("Task");
+    expect(task?.description).toMatch(/resume.*settled.*TaskSend.*TaskList once/);
+    expect(task?.parameters.properties.resume.description).toContain("delegationId");
+    expect(task?.parameters.properties.task.description).toContain("what changed");
+    expect(tools.get("TaskSend")?.description).toMatch(/running Task.*instead of starting/i);
+    expect(tools.get("TaskList")?.description).toMatch(/once.*resumable.*Do not poll/i);
+  });
+
+  it("continues each specialist's own work and keeps an independent review fresh", async () => {
+    const fixture = await modelServer((request, response) => reply(response, request.model, "Done."));
+    const reviewer: SubagentDefinition = {
+      ...worker, name: "code-reviewer", description: "Review code.", prompt: "Review code.", tools: ["Read"],
+    };
+    const { runtime } = session(fixture.provider("parent"), () => undefined, { subagents: [worker, reviewer] });
+    const delegate = async (agent: string, task: string, resume?: string) => {
+      const result = await tool(runtime, "Task").execute(`call-${fixture.requests.length}`, { agent, task, resume });
+      const id = resultId(result);
+      await waitForTask(runtime, id);
+      return { id, briefs: userText(fixture.requests.at(-1)!) };
+    };
+    const fix = await delegate("fixer", "Fix token refresh.");
+    const review = await delegate("code-reviewer", "Review the fix.");
+    const correction = await delegate("fixer", "Cover the retry case.", fix.id);
+    const recheck = await delegate("code-reviewer", "Check the retry case.", review.id);
+    expect(correction.briefs).toEqual(["Fix token refresh.", "Cover the retry case."]);
+    expect(recheck.briefs).toEqual(["Review the fix.", "Check the retry case."]);
+    const independent = await delegate("code-reviewer", "Review token refresh independently.");
+    expect(independent.briefs).toEqual(["Review token refresh independently."]);
+  });
+
   it("delivers all three failures and gates only a further resume, once for that call", async () => {
     const f = await modelServer((req, res) => reply(res, req.model, "Partial finding", [], "length"));
     const scheduler = new SubagentScheduler<DelegationRecord>();

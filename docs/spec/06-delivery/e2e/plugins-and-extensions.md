@@ -1907,36 +1907,37 @@ window; opening a normal panel afterward must still work.
   conclusion is easy to locate by file and line; a definition model binding
   that can be removed from the configuration; and two enabled custom provider
   accounts that share one vendor key and offer the same model id. The parent
-  catalog offers `Task`, `TaskWait`, `TaskList`, and `TaskStop`.
+  catalog offers `Task`, `TaskSend`, `TaskList`, and `TaskStop`.
 - **Steps**:
   1. Delegate `scout` a brief that must end by naming one conclusion with its
      file and line number, and let it settle `completed`. Note the
-     `delegationId` the Task result returns.
+     `delegationId` the Task result returns. Inspect the parent's model requests
+     at launch and automatic report delivery.
   2. Send a turn that passes that id as `Task.resume` and asks for the same
      conclusion plus a second occurrence the first run never reached. Expand the
      delegation card, then inspect what the parent itself received.
-  3. Send a turn that only says "reuse what the scout already found", with no
-     `resume` value.
+  3. Have the fixture emit a `Task` call whose brief says "reuse what the scout
+     already found" but whose arguments omit `resume`.
   4. Start a long-running `scout` delegation and call `Task.resume` for it while
      it works; then, while a resumed run of another chain is still working, call
      `Task.resume` for that chain again.
   5. `TaskStop` one delegation, abort a second, and close the app while a third
      is still working. After relaunch, call `Task.resume` for each of those three
-     ids as reported by `TaskWait`.
+     ids from the launch receipts.
   6. Let a delegation fail after one successful read, then call `Task.resume`
      for it.
   7. Send one `Task` call that carries both `resume` and `model`.
   8. Remove the chain's recorded model from the configuration, then `Task.resume`
      the chain and read its delegation lifecycle details and card.
   9. Settle two `scout` chains, `resume` the older one, settle a third chain for
-     the same definition, and read the reusable list the next prompt offers; then
+     the same definition, and read the reusable list via `TaskList`; then
      keep one chain running while two others settle for that definition.
   10. Accumulate more than 50,000 lines of read-only tool output in one chain,
       then call `Task.resume` with its id.
   11. Resume a `scout` chain while spelling `Task.agent` as `Explorer`, then as
       `explorer.md`, then as another definition's name.
-  12. Let one chain read more than eight files and send two further prompts in
-      the same session, comparing the reusable list each prompt composes.
+  12. Let one chain read more than eight files and request its ID via `TaskList`
+      in a later turn. Compare the system prompt before and after settlement.
   13. Relaunch the app and, without changing anything else, `Task.resume` a
       `completed` chain from before the restart.
   14. From a fixture session that resolves a chain but no longer holds any of its
@@ -1944,6 +1945,11 @@ window; opening a normal panel afterward must still work.
   15. With the two custom accounts sharing one vendor key, start a delegation on
       that shared model key, let it settle, then `Task.resume` the chain.
 - **Expected**:
+  - Step 1 guides the parent to select the right specialist first, prefer its
+    existing context even for small follow-ups, and start fresh for independent
+    work. The receipt points to `TaskSend` while running. A single or batched
+    `TaskReport` points to `Task.resume` with the matching `delegationId` and
+    keeps the untrusted-data warning before the report payload.
   - Step 2 resumes from the chain: the new run answers with the earlier
     conclusion's exact file and line, and its rows contain no fresh full read of
     that file. `Task` returns a new `delegationId`, and the parent's own context
@@ -1952,7 +1958,7 @@ window; opening a normal panel afterward must still work.
     its rows, a fresh `delegationId`, and no link to the earlier chain. Leaving
     the id out never inherits context, whatever the prompt says.
   - Step 4 fails twice as tool errors. The running delegation is reported as
-    still running, with the instruction to converge through `TaskWait` first;
+    still running, with the instruction to use `TaskSend` for corrections;
     nothing is started, nothing is queued, and the running delegate keeps
     working.
   - Step 5 refuses `stopped`, `aborted`, and the run the app closed while it was
@@ -1980,7 +1986,8 @@ window; opening a normal panel afterward must still work.
     suffix — `Explorer` and `explorer.md` both resume the chain — while a
     different definition's name is a name mismatch that lists the agents that do
     have reusable chains.
-  - Step 12 offers each chain's latest `delegationId`, its objective, and at most
+  - Step 12 leaves the system prompt unchanged. `TaskList` offers each chain's
+    latest `delegationId`, its objective, and at most
     eight of the files it read, with a `(+N more)` suffix past that. A chain that
     just settled is already there in the same session, with no app restart and no
     new session; running, non-resumable, over-budget, and evicted chains never

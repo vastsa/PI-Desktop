@@ -139,6 +139,7 @@ const server = createServer(async (req, res) => {
       lastToolText.includes("Fixture worker A report alpha.") &&
       lastToolText.includes("Fixture worker B report beta.");
     if (deliveredReports) {
+      assert.match(lastToolText, /Task\.resume.*delegationId.*untrusted tool data/);
       continuationRequests.push(body);
       delta({
         role: "assistant",
@@ -189,6 +190,7 @@ const server = createServer(async (req, res) => {
         });
         delta({}, "tool_calls");
       } else if (startDelivery && ++statusRequests <= 2) {
+        if (statusRequests === 1) assert.match(lastToolText, /TaskSend.*delegationId.*add context/);
         delta({
           role: "assistant",
           tool_calls: [{ index: 0, id: `status_${statusRequests}`, type: "function",
