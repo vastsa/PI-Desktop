@@ -5,6 +5,7 @@ export const KEYBOARD_SHORTCUT_IDS = [
   "openProject",
   "openSettings",
   "openSearch",
+  "findInChat",
   "openCommandPalette",
   "openPluginLauncher",
   "toggleSidebar",
@@ -43,6 +44,7 @@ export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcutDefinition[] = [
   { id: "openProject", group: "navigation", defaultBinding: "Mod+O" },
   { id: "openSettings", group: "navigation", defaultBinding: "Mod+Comma" },
   { id: "openSearch", group: "navigation", defaultBinding: "Mod+K" },
+  { id: "findInChat", group: "navigation", defaultBinding: "Mod+F" },
   {
     id: "openCommandPalette",
     group: "navigation",

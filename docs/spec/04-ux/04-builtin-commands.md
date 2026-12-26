@@ -7,6 +7,14 @@ The same entries are available in the composer `/` menu.
 
 Shortcuts: **Cmd/Ctrl + Shift + P** (`openCommandPalette`, D014) and **Cmd/Ctrl + K** (`openSearch`, global search Commands section)
 
+**Cmd/Ctrl + F** (`findInChat`, configurable) focuses a fixed floating field in the
+visible conversation, separate from global search. Find matches literal text
+case-insensitively in loaded top-level user and assistant messages, starting
+at the newest hit. Page controls extend the range. Enter and Shift+Enter cycle
+through matching messages. Escape closes find even after focus moves to the
+transcript or composer. Active dialogs and IME composition take precedence.
+Switching away discards the query.
+
 ## 2. Command ID convention
 
 ```text
