@@ -1,4 +1,14 @@
-export async function checkSessionAutoArchive({ cdp, check, waitFor }) {
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export async function checkSessionAutoArchive({ cdp, check, waitFor, artifactDir }) {
+  const capture = async name => {
+    if (!artifactDir) return;
+    await mkdir(artifactDir, { recursive: true });
+    const image = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+    await writeFile(join(artifactDir, `${name}.png`), Buffer.from(image.data, "base64"));
+  };
+  const archiveToggle = '[data-action="toggle-archive-visibility"]';
   const row = '.thread-item[data-sidebar-session-row="e2e-fold-alpha-4"]';
   const trigger = '.settings-menu-select-trigger[aria-label="Auto-archive after"]';
   const element = selector => `document.querySelector(${JSON.stringify(selector)})`;
@@ -6,6 +16,27 @@ export async function checkSessionAutoArchive({ cdp, check, waitFor }) {
   const click = async selector => {
     await until(`!!${element(selector)}`, selector);
     await cdp.evaluate(`${element(selector)}.click()`);
+  };
+  const clickArchiveToggle = async () => {
+    let point;
+    await waitFor(async () => {
+      point = await cdp.evaluate(`(() => {
+        const button = ${element(archiveToggle)};
+        if (!button) return null;
+        button.scrollIntoView({ block: "nearest" });
+        const box = button.getBoundingClientRect();
+        const x = Math.round(box.left + box.width / 2);
+        const y = Math.round(box.top + box.height / 2);
+        const hit = document.elementFromPoint(x, y);
+        return hit === button || button.contains(hit) ? { x, y } : null;
+      })()`);
+      return point !== null;
+    }, "the archive toggle is reachable by pointer", 12_000);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type, ...point, button: "left", clickCount: 1, buttons: type === "mousePressed" ? 1 : 0,
+      });
+    }
   };
   const enter = async (selector, text) => {
     await until(`!!${element(selector)}`, selector);
@@ -42,23 +73,29 @@ export async function checkSessionAutoArchive({ cdp, check, waitFor }) {
   await click(".settings-dialog-close");
   await until(`!${element(row)} && !!${element('.thread-item[data-sidebar-session-row="e2e-fold-alpha-0"]')}`, "only the old row disappears");
   check(true, "shortening the deadline archives the old conversation immediately");
+  await capture("archived-hidden");
+  await until(`(() => { const button = ${element(archiveToggle)}; if (!button) return false; const rect = button.getBoundingClientRect(); const style = getComputedStyle(button); return rect.width > 0 && rect.height > 0 && style.visibility === "visible" && Number(style.opacity) > 0 && button.getAttribute("aria-pressed") === "false"; })()`, "archive toggle visible without opening sort");
+  check(true, "archived conversations have a visible direct entry");
 
   await press("k", "KeyK", 75, process.platform === "darwin" ? 4 : 2);
   await enter(".search-input", "alpha older");
   await until(`[...document.querySelectorAll('.search-item[title="alpha older"] .search-item-badge')].some(badge => badge.textContent === 'Archived')`, "archived search hit");
   check(true, "a typed search still finds the archived conversation");
   await press("Escape", "Escape", 27);
-  await click('[data-action="session-sort"]');
-  await click('[data-action="toggle-show-archived"]');
+  await clickArchiveToggle();
+  await until(`${element(archiveToggle)}?.getAttribute("aria-pressed") === "true" && !!${element(`${row}.archived`)}`, "direct archive entry reveals the archived row");
+  check(true, "the direct entry reveals archived conversations");
+  await capture("archived-visible");
   await click(`${row}.archived [data-action="session-menu"]`);
   await click('[data-action="toggle-session-archive"]');
-  await click('[data-action="session-sort"]');
-  await click('[data-action="toggle-show-archived"]');
+  await clickArchiveToggle();
+  await until(`!${element(archiveToggle)} || ${element(archiveToggle)}?.getAttribute("aria-pressed") === "false"`, "archive view hidden again");
   await until(`!!${element(`${row}:not(.archived)`)}`, "restored row visible without Show archived");
   const reload = async () => {
     const before = await cdp.evaluate("performance.timeOrigin");
     await cdp.send("Page.reload", {});
     await until(`performance.timeOrigin !== ${before} && !!${element(`${row}:not(.archived)`)}`, "restored row after reload");
+    await cdp.evaluate(`window.__PI_DESKTOP__?.skipStartupOverlays?.()`);
   };
   await reload();
   await openSettings();
