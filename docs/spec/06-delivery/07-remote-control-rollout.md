@@ -29,8 +29,8 @@ around transport breadth:
 - issue #100 asks for task completion and approval notifications on
   Telegram, WeChat, Slack, or a webhook, plus simple commands back, which is
   an outbound integration beside the Host; and
-- no recorded request asks for a browser or phone client of the desktop, so
-  the Gateway and browser milestones are unscheduled.
+- at the time of D375 there was no recorded request for a browser or phone
+  client of the desktop, so the Gateway and browser milestones were left unscheduled.
 
 The scheduled order is R0, R1, R2, R3. Milestones marked unscheduled keep
 their specifications so the contract does not drift, and they are scheduled
@@ -256,6 +256,11 @@ needs are already covered by the remote-host profile (`session/configure`,
 history, workspace reads); a Host-issued session cookie for Gateway-less use
 still needs a specification clause. Exit criteria remain those of E2E-228.
 
+The [LAN WebUI MVP proposal](../01-product/03-lan-webui-mvp.md) records a new,
+direct-to-desktop use case: manage existing projects and sessions from a browser
+on the same LAN. Its acceptance gates do not schedule the general
+browser or Gateway milestone or change the SSH/loopback security profiles.
+
 ### Reserved — gRPC binding (formerly R5)
 
 `RACP-GRPC` is delivered only when a named native service consumer or
@@ -460,6 +465,13 @@ Recorded on the `feat/remote-agent-host` branch, 2026-09-10:
   sidecar as a documented stub. Turn-scoped enforcement in host-core
   (`session.beginTurn` accepting an override) is the remaining piece, so a
   narrower ceiling on a local turn does not yet clamp tool decisions.
+- R1 ceiling enforcement (2026-11-28, ADR turn-permission-ceiling): a turn
+  admitted for a principal bound by the remote ceiling carries
+  `permissionCeiling` to `session.beginTurn`, which records it on the durable
+  turn (schema v35); queued turns carry it in `turn_queue`. host-core applies
+  the stricter of the current session mode and that ceiling to every tool
+  decision of the turn, including its delegates. The sidecar stub is removed,
+  and a Host that does not confirm the ceiling starts no turn.
 - R2 started (2026-09-18, D447 / ADR 0284): `packages/host-runtime` holds the
   Electron-independent runtime layer — the host-core and sidecar stdio
   transports, the restart supervisor, `RuntimeService` (the module's

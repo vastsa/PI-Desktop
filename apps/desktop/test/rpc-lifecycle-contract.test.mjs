@@ -19,6 +19,7 @@ const mainSource = await readMainSource();
 const plansSource = await readMainModule("runtime/plans.ts");
 const shutdownModuleSource = await readMainModule("bootstrap/shutdown.ts");
 const mainIndexSource = await readMainModule("index.ts");
+const rendererSendSource = await readMainModule("renderer-send.ts");
 const runtimeSource = await readFile(
   new URL("../../../packages/agent-runtime/src/runtime.ts", import.meta.url),
   "utf8",
@@ -156,7 +157,7 @@ test("host disposal closes stdin, observes exit, and force-kills only after grac
 
 test("Bash execution remains bounded while permission transport has no deadline", () => {
   assert.match(runtimeSource, /DEFAULT_COMMAND_TIMEOUT_MS/);
-  assert.match(runtimeSource, /defaults to a 60-second timeout/);
+  assert.match(runtimeSource, /defaults to 60 seconds \(auto-extends to 30 minutes if yielded to background\)/);
   // Bash may carry additive options after its timeout. Runtime tests exercise
   // the default and override values at the tools.execute boundary.
   assert.match(runtimeSource, /\btimeoutMs,/);
@@ -180,7 +181,9 @@ test("turn ownership and execution queue wake only after durable turn settlement
   assert.match(plansSource, /const finalizationKey = planSubmissionTurnKey\(id, turnId\)/);
   assert.match(plansSource, /turnFinalizations\.get\(finalizationKey\)/);
   assert.match(plansSource, /turnFinalizations\.set\(finalizationKey, finalization\)/);
-  assert.match(finishSource, /await runtimeState\.host\.call<[\s\S]*?\("session\.endTurn"/);
+  assert.match(finishSource, /const host = runtimeState\.host;\s*const persist = \(\) => host\.call<[\s\S]*?\("session\.endTurn"/);
+  assert.match(finishSource, /const result = await persist\(\)\.catch[\s\S]*?return await persist\(\);/);
+  assert.ok(finishSource.indexOf("await persist()") < finishSource.lastIndexOf("activeTurns.delete"));
   assert.ok(
     finishSource.indexOf('"session.endTurn"') <
       finishSource.lastIndexOf("activeTurns.delete"),
@@ -219,7 +222,8 @@ test("app quit waits for one idempotent teardown before allowing the follow-up q
   assert.match(shutdownModuleSource, /shutdownPromise: Promise<void> \| null/);
   assert.match(shutdownSource, /if \(state\.shutdownComplete\) return/);
   assert.match(shutdownSource, /event\.preventDefault\(\)/);
-  assert.match(shutdownSource, /if \(state\.shutdownPromise \|\| quitConfirmationPending\) return/);
+  assert.match(shutdownSource, /if \(state\.shutdownPromise\) return/);
+  assert.match(shutdownSource, /if \(quitConfirmationPending && !isUpdateRestart\) return/);
   assert.ok(
     shutdownSource.indexOf('logger.app("lifecycle", "info", "app shutdown")') <
       shutdownSource.indexOf("await liveCallService?.endForLifecycle"),
@@ -227,7 +231,7 @@ test("app quit waits for one idempotent teardown before allowing the follow-up q
   );
   assert.ok(
     shutdownSource.indexOf("event.preventDefault()") <
-      shutdownSource.indexOf("if (state.shutdownPromise || quitConfirmationPending) return"),
+      shutdownSource.indexOf("if (state.shutdownPromise) return"),
     "the first quit must be prevented before the idempotence guard returns",
   );
   // Panel windows and docked views are the only pages that call the host and the
@@ -263,11 +267,17 @@ test("app quit waits for one idempotent teardown before allowing the follow-up q
 test("settings writes validate without applying read defaults", async () => {
   const settingsIpc = await readMainModule("ipc/settings-ipc.ts");
   assert.match(settingsIpc, /const validatedSettings = validateSettingsWrite\(settings\)/);
-  // The write contract concerns the payload, not the host acknowledgement type.
-  assert.match(settingsIpc, /host\.call(?:<[^>\n]+>)?\("settings\.set", validatedSettings\)/);
+  // Assert the exact write argument independently of the RPC receiver and acknowledgement type.
+  assert.match(settingsIpc, /\.call(?:<[^>\n]+>)?\("settings\.set", validatedSettings\)/);
   assert.doesNotMatch(settingsIpc, /\("settings\.set", normalizedSettings\)/);
   assert.match(apiSource, /export function validateSettingsWrite/);
-  assert.match(apiSource, /invoke\(IPC\.invoke\.settingsSet, validateSettingsWrite\(settings\)\)/);
+  // The write payload carries the one write-shape default (an explicit reply
+  // scale) and is then validated as-is; read normalization stays out of the
+  // write path.
+  assert.match(
+    apiSource,
+    /invoke\(\s*IPC\.invoke\.settingsSet,\s*validateSettingsWrite\(settingsWritePayload\(settings\)\),?\s*\)/,
+  );
   assert.match(mainSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
   assert.match(mainSource, /COMMAND_SHELL_INVALID/);
   assert.match(apiSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
@@ -286,13 +296,24 @@ test("renderer notification drops silently when the render frame is disposed", (
     sendStart,
   );
   const sendSource = mainIndexSource.slice(sendStart, sendEnd);
-  assert.ok(sendSource.includes("window.webContents.send(channel, payload)"));
-  assert.ok(sendSource.includes("try {"));
-  assert.ok(sendSource.includes("} catch {"));
+  assert.ok(
+    sendSource.includes(
+      "sendToLiveRenderer(mainState.mainWindow, channel, payload)",
+    ),
+  );
+  assert.ok(rendererSendSource.includes("contents.isCrashed?.()"));
+  assert.ok(rendererSendSource.includes("contents.mainFrame"));
+  assert.ok(rendererSendSource.includes("mainFrame.isDestroyed?.()"));
+  assert.ok(rendererSendSource.includes("contents.send(channel, payload)"));
+  assert.ok(rendererSendSource.includes("try {"));
+  assert.ok(rendererSendSource.includes("} catch {"));
   // A disposed frame during teardown is routine; logging it as an error would
   // spam the same line on every sidecar crash while the window is closed.
   assert.ok(
-    !sendSource.includes("console.error") && !sendSource.includes("console.warn"),
+    !sendSource.includes("console.error") &&
+      !sendSource.includes("console.warn") &&
+      !rendererSendSource.includes("console.error") &&
+      !rendererSendSource.includes("console.warn"),
     "disposed-frame sends are dropped silently",
   );
 });

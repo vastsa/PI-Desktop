@@ -1,4 +1,6 @@
 import { SubagentStopButton } from "./SubagentStopButton";
+import { FoldedScriptEffects } from "./ScriptActivityRow";
+import { sameScriptCalls } from "../../../lib/script-activity";
 import { activityGroupStartsOpen } from "../../../lib/activity-group-folding";
 import { activityTimingInputs, cachedVisibleActivityItems } from "../../../lib/transcript-activity-summary";
 import { reuseReferences } from "../../../lib/transcript-summary";
@@ -28,17 +30,14 @@ import type {
   AssistantActivityItem,
 } from "../../../lib/assistant-turns";
 import {
-  messageThinking as thinkingText,
   subagentRunsEqual,
 } from "../../../lib/assistant-turns";
 import {
-  delegationRoster,
-  delegationRosterSummary,
   collectDelegationStatuses,
   collectDelegationTimings,
   delegationTimingBounds,
   isDelegationActivityItem,
-  lifecycleKindOf,
+  subagentOutcome,
   summarizeSubagentActivity,
   type SubagentOutcome,
   type SubagentTiming,
@@ -46,7 +45,6 @@ import {
 import {
   formatToolDuration,
   getToolAction,
-  getToolSummary,
 } from "../../../lib/tool-display";
 import { IconChevronRight, IconCircleAlert, IconSparkles, IconWorkflow } from "../../../components/icons";
 import {
@@ -58,10 +56,8 @@ import { TranscriptSearchContext } from "../../../lib/transcript-search-context"
 import { useAppStore } from "../../../stores/app-store";
 import { resolveShowThinking } from "../../../lib/thinking-visibility";
 import {
-  resolveAutoCollapseSettledGroups,
   resolveAutoCollapseThinking,
 } from "../../../lib/transcript-folding";
-import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mode";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -123,6 +119,8 @@ export function runActivityLabel(
       return t("chat.preparingNextRequest");
     case "waiting-tool-stop":
       return t("chat.waitingForToolStop");
+    case "steering-pending":
+      return activity.toolName ? t("chat.steeringWaitingTool", { tool: activity.toolName }) : t("chat.steeringWaitingReply");
     case "compacting":
       return t("chat.compactingContext");
     case "recovering":
@@ -135,6 +133,15 @@ export function runActivityLabel(
       });
     case "waiting-subagents":
       return waitingSubagentsLabel(activity, t);
+    case "expert-checking":
+      return t("chat.expertChecking", {
+        expert: activity.expertLabel ?? "",
+      });
+    case "expert-revising":
+      return t("chat.expertRevising", {
+        expert: activity.expertLabel ?? "",
+        count: activity.revisionCount,
+      });
   }
 }
 
@@ -163,7 +170,7 @@ export function activityItemsEqual(
     return false;
   }
   if (previous.kind === "tool" && next.kind === "tool") {
-    return subagentRunsEqual(previous.delegate, next.delegate);
+    return sameScriptCalls(previous.nested, next.nested) && subagentRunsEqual(previous.delegate, next.delegate);
   }
   if (previous.kind === "hostedSearch" && next.kind === "hostedSearch") {
     return previous.round === next.round;
@@ -214,12 +221,12 @@ export const ActivityGroup = memo(function ActivityGroup({
 }: ActivityGroupProps) {
   const showThinking = useAppStore((state) => resolveShowThinking(state.settings));
   const hideThinking = !showThinking;
-  const displayMode = useAppStore((state) => resolveTranscriptDisplayMode(state.settings));
-  const collapseSettledGroups = useAppStore((state) => resolveAutoCollapseSettledGroups(state.settings));
   const collapseThinking = useAppStore((state) => resolveAutoCollapseThinking(state.settings));
   const { t } = useTranslation();
   const detailsId = useId();
-  const inlineTopology = useAppStore((state) => resolveSubagentStyle(state.settings) === "transcript");
+  const subagentStyle = useAppStore((state) => resolveSubagentStyle(state.settings));
+  const inlineTopology = subagentStyle === "transcript";
+  const delegateCards = subagentStyle === "rows";
   const rawDelegateItems = useMemo(() => inlineTopology ? items.filter(isDelegationActivityItem) : [], [inlineTopology, items]);
   const delegatesRef = useRef(rawDelegateItems);
   const delegateItems = reuseReferences(delegatesRef.current, rawDelegateItems);
@@ -251,24 +258,20 @@ export const ActivityGroup = memo(function ActivityGroup({
     (item.kind === "tool" && item.message.toolStatus === "running") ||
     (item.kind === "hostedSearch" && item.round.status === "searching"),
   );
-  const live = isActive || topologyLive;
+  // Single cards sit in an ordinary group; it stays open while any of them
+  // still runs, the same way the topology card does.
+  const cardsLive = delegateCards && items.some((item) =>
+    isDelegationActivityItem(item) && subagentOutcome(item.message, delegationStatuses) === "running");
+  const live = isActive || topologyLive || cardsLive;
   const searchTarget = useContext(TranscriptSearchContext);
-  const revealRequest = useMemo(() => searchTarget && items.some((item) => item.message.id === searchTarget.messageId)
+  const revealRequest = useMemo(() => searchTarget && items.some((item) => item.message.id === searchTarget.messageId
+    || (item.kind === "tool" && item.nested?.some(row => row.id === searchTarget.messageId)))
     ? searchTarget.requestId : undefined, [items, searchTarget]);
   const visibleItems = useMemo(() => cachedVisibleActivityItems(items, hideThinking, isActive), [items, hideThinking, isActive]);
   const first = items[0];
   // Groups frame their rows; each tool or search payload keeps its own
   // disclosure, so leaving a group open never reveals tool details.
-  //
-  // Live work stays visible; everything settled follows the reader's
-  // `autoCollapseSettledGroups` preference. A group no longer inherits "open"
-  // from the reasoning it contains - the group and its Thinking rows answer to
-  // their own switch, and the group's header states what it holds, so folding it
-  // hides no detail the reader needs to expand the group to discover.
-  const automaticallyOpen = activityGroupStartsOpen({
-    groupActive: live || runningOperation,
-    collapseSettled: collapseSettledGroups,
-  });
+  const automaticallyOpen = activityGroupStartsOpen({ live, runningOperation });
   const disclosure = useAutomaticDisclosure(
     automaticallyOpen,
     revealRequest,
@@ -306,13 +309,15 @@ export const ActivityGroup = memo(function ActivityGroup({
   const onlyThinking = useMemo(() => items.every((item) => item.kind === "thinking"), [items]);
   const label = hasSubagentTopology
     ? t(
-        live
+        topologyLive
           ? "chat.subagentsWorking"
-          : subagentSummary.issues > 0
-            ? "chat.subagentsFinishedWithIssues"
-            : subagentSummary.warnings > 0
-              ? "chat.subagentsFinishedWithWarnings"
-              : "chat.subagentsFinished",
+          : subagentSummary.finished < subagentSummary.total
+            ? "chat.subagentStatus.unconfirmed"
+            : subagentSummary.issues > 0
+              ? "chat.subagentsFinishedWithIssues"
+              : subagentSummary.warnings > 0
+                ? "chat.subagentsFinishedWithWarnings"
+                : "chat.subagentsFinished",
         // A card is now drawn for a lone delegation too, so the aggregate line
         // has to be able to say "Subagent working" and not only the plural.
         { count: subagentSummary.total },
@@ -346,15 +351,12 @@ export const ActivityGroup = memo(function ActivityGroup({
     isActive={isActive}
     live={live}
     delegateItems={delegateItems}
+    delegateCards={delegateCards}
     delegationStatuses={delegationStatuses}
     delegationTimings={delegationTimings}
     collapseThinking={collapseThinking}
     onUserInteraction={claimDisclosure}
   />;
-
-  // Flat mode has one outer process disclosure and no nested group at all.
-  // The rows themselves still keep their own tool/thinking disclosures.
-  if (displayMode === "flat") return <>{renderedItems}</>;
 
   if (!hasSubagentTopology) {
     return (
@@ -407,6 +409,7 @@ export const ActivityGroup = memo(function ActivityGroup({
             {t("chat.processingSteps", { count: items.length })}
           </span>
         ) : null}
+        {!open && <FoldedScriptEffects items={items} />}
         <span className="tool-activity-caret" aria-hidden>
           <IconChevronRight size={12} />
         </span>
@@ -416,20 +419,23 @@ export const ActivityGroup = memo(function ActivityGroup({
       <div
         ref={disclosure.bodyRef}
         {...disclosure.bodyEvents}
+        id={detailsId}
         className="tool-activity-collapse"
         aria-hidden={!open || cardShut}
         inert={!open || cardShut}
         hidden={cardShut}
       >
-        <div className="tool-activity-collapse-inner">
-          <div className="tool-activity-body" id={detailsId}>
-            <DisclosureCollapseRail
-              label={t("chat.collapseActivityGroup")}
-              onCollapse={collapseDisclosure}
-            />
-            <DisclosureScope disclosure={disclosure}>{renderedItems}</DisclosureScope>
+        {open ? (
+          <div className="tool-activity-collapse-inner">
+            <div className="tool-activity-body">
+              <DisclosureCollapseRail
+                label={t("chat.collapseActivityGroup")}
+                onCollapse={collapseDisclosure}
+              />
+              <DisclosureScope disclosure={disclosure}>{renderedItems}</DisclosureScope>
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </div>
   );
@@ -481,10 +487,11 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
   const retryPlateRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
+    if (activity.phase === "steering-pending") return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [activity.since]);
+  }, [activity.phase, activity.since]);
 
   const elapsed = formatToolDuration(
     Math.max(0, Math.floor((now - activity.since) / 1000)),
@@ -618,9 +625,9 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
         <span />
       </span>
       {labelContent}
-      <span className="working-elapsed" aria-hidden="true">
-        {elapsed}
-      </span>
+      {activity.phase !== "steering-pending" && (
+        <span className="working-elapsed" aria-hidden="true">{elapsed}</span>
+      )}
     </div>
   );
 }

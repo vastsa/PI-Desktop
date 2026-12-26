@@ -26,6 +26,11 @@ use crate::workspace::{
     resolve_tool_path_with_external, simple_canonicalize, ContainedRoots, ToolRoot,
 };
 
+mod bash_capture;
+use bash_capture::CapturedOutput;
+mod bash_launch;
+pub(crate) use bash_launch::spawn_bash_runner;
+use bash_launch::tool_bash;
 #[cfg(test)]
 mod file_lease_tests;
 mod grep_rg;
@@ -53,8 +58,9 @@ pub const CAPTURE_MAX_BYTES: usize = SPILL_MAX_BYTES;
 pub const CAPTURE_MAX_LINES: usize = 200_000;
 pub const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 pub const MIN_BASH_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_BASH_TIMEOUT_MS: u64 = 21_600_000;
+pub const MAX_BASH_TIMEOUT_MS: u64 = 86_400_000;
 pub const DEFAULT_BASH_TIMEOUT_MS: u64 = 60_000;
+pub const YIELDED_BASH_DEFAULT_TIMEOUT_MS: u64 = 1_800_000;
 const BASH_INITIAL_WAIT_MS: u64 = 10_000;
 pub const INTERNAL_TOOL_RUNNER_FLAG: &str = "--internal-tool-runner";
 // Windows inherits the parent process' Job Object unless the child is created
@@ -254,6 +260,47 @@ impl ProcessOwnership {
 
     #[cfg(not(windows))]
     fn close_now(&mut self) {}
+
+    /// Releases a normally-completed runner's job without terminating the
+    /// remaining members. The runner has exited cleanly, so only descendants
+    /// the command intentionally left behind (detached daemons, orphaned
+    /// grandchildren) are still in the job; clearing KILL_ON_JOB_CLOSE before
+    /// closing the handle turns the job into a passive container so they
+    /// survive a normal exit. Timeout, cancellation, stop, and lifecycle-error
+    /// paths keep the full kill semantics via terminate_fail_closed/close_now.
+    #[cfg(windows)]
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        if let Some(job) = self.job.take() {
+            // An all-zero limit set clears JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            // the only flag this code ever sets. A failed call must be
+            // diagnosable (#2738 review): the containment state is unknown, so
+            // the supervisor marks the lifecycle failed instead of assuming
+            // the release succeeded.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            let cleared = unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                ) != 0
+            };
+            unsafe {
+                CloseHandle(job);
+            }
+            if !cleared {
+                return Err(
+                    "SetInformationJobObject failed while releasing the shell runner job".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 
     /// On macOS distinguish a delivered stop from an already absent group.
     pub(crate) fn request_background_stop(&mut self, pid: u32) -> Result<bool, String> {
@@ -496,6 +543,7 @@ pub async fn run_internal_tool_runner() -> Result<i32> {
         .map_err(|error| anyhow!(error))?;
 
     let mut command = Command::new(&config.program);
+    command.env_remove("PI_OUTPUT_DIR");
     command
         .args(&config.args)
         .current_dir(&config.workspace)
@@ -678,8 +726,8 @@ pub struct ToolsExecuteParams {
     pub file_batch_ticket: Option<String>,
     #[serde(rename = "mode")]
     pub _mode: String,
-    #[serde(default)]
     pub declared_risk: Option<String>,
+    pub ptc_binding: Option<String>,
     /// Permission scope of a subagent's tool call (ADR 0089): when present,
     /// the call resolves under this mode instead of the session's effective
     /// permission mode. `inherit` and absent behave identically.
@@ -702,18 +750,18 @@ pub struct ToolsExecuteParams {
     #[serde(default)]
     pub yield_after_initial_wait: bool,
     pub timeout_ms: Option<u64>,
-    /// Action names that may run in Plan or Goal mode (ADR 0211). When
-    /// set and non-empty, host-core admits this `plugin_*` tool in
-    /// contract modes even though plugins are otherwise Plan-denied; the
-    /// plugin-runtime still enforces the per-action restriction at
-    /// execute time.
+    /// Action names allowed in contract modes (ADR 0211) for `plugin_*` and
+    /// `expert_*` tools; plugin-runtime enforces per-action gating at execution.
     #[serde(default)]
     pub plan_safe_actions: Option<Vec<String>>,
-    /// A Bash call that runs a staged mode's pending `run` exit gate (ADR
-    /// mode-definitions). host-core verifies it against the run before
-    /// executing and records the exit code for `modes.gateResult`.
+    /// Pending staged-mode `run` exit gate verified before Bash execution.
     #[serde(default)]
     pub mode_gate: Option<ModeGateRef>,
+    #[serde(default)]
+    pub expert_role: Option<String>,
+    #[serde(default)]
+    pub background_subagent: bool,
+    pub background_delegation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -752,19 +800,37 @@ fn truncate_with_spill(
     budget: OutputBudget,
     scratch: Option<&Path>,
     label: &str,
+    omission: Option<&str>,
 ) -> (String, bool) {
-    if fits(text, budget) {
+    if omission.is_none() && fits(text, budget) {
         return (text.to_string(), false);
     }
     let spilled = spill_output(scratch, label, text);
-    (truncate_to(text, budget, spilled.as_deref()), true)
+    (
+        truncate_to(text, budget, spilled.as_deref(), omission),
+        true,
+    )
 }
 
-fn truncate_to(text: &str, budget: OutputBudget, spilled: Option<&Path>) -> String {
+fn truncate_to(
+    text: &str,
+    budget: OutputBudget,
+    spilled: Option<&Path>,
+    omission: Option<&str>,
+) -> String {
     let lines: Vec<&str> = text.lines().collect();
+    let mut end = lines.len();
     let window: &[&str] = match budget.direction {
         Direction::Head => &lines[..lines.len().min(budget.max_lines)],
-        Direction::Tail => &lines[lines.len().saturating_sub(budget.max_lines)..],
+        Direction::Tail => {
+            // Otherwise blank lines can be the only complete lines that fit,
+            // suppressing the single-line fallback for a long diagnostic.
+            end = lines
+                .iter()
+                .rposition(|line| !line.trim().is_empty())
+                .map_or(lines.len(), |index| index + 1);
+            &lines[end.saturating_sub(budget.max_lines)..end]
+        }
     };
 
     let mut kept: Vec<&str> = Vec::new();
@@ -796,7 +862,7 @@ fn truncate_to(text: &str, budget: OutputBudget, spilled: Option<&Path>) -> Stri
 
     // A single line longer than the entire budget (minified bundle, `tr`-style
     // one-shot output) fits no complete line, and returning nothing at all
-    // would be worse than returning a prefix of it.
+    // would be worse than returning a prefix or suffix of it.
     if kept.is_empty() {
         if let Some(line) = match budget.direction {
             Direction::Head => window.first(),
@@ -811,12 +877,21 @@ fn truncate_to(text: &str, budget: OutputBudget, spilled: Option<&Path>) -> Stri
         }
     }
 
+    let copy = if omission.is_some() {
+        "Partial"
+    } else {
+        "Full"
+    };
     let hint = match spilled {
         Some(path) => format!(
-            " Full output saved to {} — Grep it, or Read it with offset/limit.",
+            " {copy} output saved to {} — Grep it, or Read it with offset/limit.",
             path.display()
         ),
         None => " Narrow the request to see more.".to_string(),
+    };
+    let hint = match omission {
+        Some(note) => format!(" {note}{hint}"),
+        None => hint,
     };
     let marker = match single_line_clip {
         Some(bytes) => format!(
@@ -831,18 +906,22 @@ fn truncate_to(text: &str, budget: OutputBudget, spilled: Option<&Path>) -> Stri
             .unwrap_or(0),
             hint
         ),
-        None => format!(
-            "[truncated: kept the {} {} of {} lines; limit {} lines / {}KB.{}]",
-            match budget.direction {
-                Direction::Head => "first",
-                Direction::Tail => "last",
-            },
-            kept.len(),
-            lines.len(),
-            budget.max_lines,
-            budget.max_bytes / 1024,
-            hint
-        ),
+        None => {
+            let count = kept.len();
+            let range = match budget.direction {
+                Direction::Head => format!("the first {count}"),
+                Direction::Tail if end == lines.len() => format!("the last {count}"),
+                Direction::Tail if count == 1 => format!("line {end}"),
+                Direction::Tail => format!("lines {}-{end}", end - count + 1),
+            };
+            format!(
+                "[truncated: kept {range} of {} lines; limit {} lines / {}KB.{}]",
+                lines.len(),
+                budget.max_lines,
+                budget.max_bytes / 1024,
+                hint
+            )
+        }
     };
 
     let body = kept.join("\n");
@@ -912,6 +991,7 @@ pub struct BashExecutionOptions {
     pub run_in_background: bool,
     pub yield_after_initial_wait: bool,
     pub continuation_turn_id: Option<String>,
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     /// Host state the background spawn registers into. Present for RPC-driven
     /// calls; `None` for test/`local` constructions that never go background.
     pub app_state: Option<Arc<tokio::sync::Mutex<crate::state::AppState>>>,
@@ -930,6 +1010,7 @@ impl BashExecutionOptions {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         }
     }
@@ -959,7 +1040,7 @@ pub fn validate_timeout_ms(timeout_ms: Option<u64>) -> Result<(), (String, Strin
     Ok(())
 }
 
-fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
+pub(crate) fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
     validate_timeout_ms(Some(timeout_ms))?;
     if !(MIN_BASH_TIMEOUT_MS..=MAX_BASH_TIMEOUT_MS).contains(&timeout_ms) {
         return Err((
@@ -1114,16 +1195,13 @@ fn count_lines_fast(path: &Path) -> std::io::Result<usize> {
     }
 }
 
-/// Tools host-core gates but does not run itself: the plugin bridge and the
-/// user's MCP servers both live in Electron main, so both are forwarded over
-/// `plugins.execute` instead of being executed here.
-///
-/// `mcp_` is treated like `plugin_` for dispatch and read-only-mode purposes.
-/// For risk it matches a plugin tool without a valid declaration (`medium`):
-/// the user configured the server, but its tools and any risk they self-declare
-/// are opaque, so they keep the normal approval path (`permissions.rs`).
+/// Tools host-core gates and forwards over `plugins.execute` to Electron main
+/// (plugins, MCP servers, and expert private tools / private MCP tools).
+/// `mcp_` and `expert_mcp_` ignore self-declared risk and stay `Medium`.
 pub fn is_desktop_dispatched(tool_name: &str) -> bool {
-    tool_name.starts_with("plugin_") || tool_name.starts_with("mcp_")
+    tool_name.starts_with("plugin_")
+        || tool_name.starts_with("mcp_")
+        || tool_name.starts_with("expert_")
 }
 
 /// How long host-core waits for Electron main to answer an approved
@@ -1231,7 +1309,11 @@ async fn run_file_tool(
     let hashline = hashline.map(|ctx| (ctx.session_id.to_string(), ctx.store.clone()));
     #[cfg(test)]
     let test_rg = grep_rg::current_test_rg();
+    // The RPC cancellation branch drops this future. Let blocking scans
+    // observe that drop without releasing the file lease early.
+    let (lifetime, _guard) = oneshot::channel::<()>();
     tokio::task::spawn_blocking(move || {
+        let cancelled = || lifetime.is_closed();
         // Dropping the transport future does not stop this closure. It must
         // retain the lease until the actual filesystem body has returned.
         let _file_lease = lease;
@@ -1262,11 +1344,25 @@ async fn run_file_tool(
         let (workspace, roots, hashline) = (workspace.as_deref(), &roots, hashline.as_ref());
         let args = &args;
         match tool_name.as_str() {
-            "Read" => tool_read(workspace, roots, args, allow_external_paths, hashline)
-                .map_err(Into::into),
+            "Read" => tool_read(
+                workspace,
+                roots,
+                args,
+                allow_external_paths,
+                hashline,
+                &cancelled,
+            )
+            .map_err(Into::into),
             "Glob" => tool_glob(workspace, roots, args, allow_external_paths).map_err(Into::into),
-            "Grep" => tool_grep(workspace, roots, args, allow_external_paths, hashline)
-                .map_err(Into::into),
+            "Grep" => tool_grep(
+                workspace,
+                roots,
+                args,
+                allow_external_paths,
+                hashline,
+                &cancelled,
+            )
+            .map_err(Into::into),
             "Write" => tool_write(
                 workspace,
                 roots,
@@ -1612,6 +1708,7 @@ fn tool_read(
     args: &Value,
     allow_external_paths: bool,
     hashline: Option<&HashlineContext<'_>>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
     let path = args
@@ -1674,40 +1771,24 @@ fn tool_read(
         }
     }
 
-    let bytes = std::fs::read(&resolved).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
-        } else {
-            ("TOOL_FAILED".into(), format!("read failed: {e}"))
-        }
-    })?;
-    if hashline::looks_binary_bytes(&bytes) {
-        return Err((
-            "TOOL_BINARY_CONTENT".into(),
-            format!("{display} looks like binary content and was not read as text"),
-        ));
-    }
-
-    let file = hashline::normalize_file(&bytes);
-    let tag = hashline::tag_of_lf_text(&file.text);
-    let total_line_count = hashline::split_lines(&file.text).len();
-    let window = hashline::format_read_window(
-        &display,
-        &file,
-        &tag,
-        offset,
-        limit,
-        MAX_LINE_CHARS,
-        BUDGET_SEARCH.max_bytes,
-    );
-    hashline::record_read(
-        hashline,
-        &hashline::canonical_key(&resolved),
-        &file,
-        &tag,
-        window.seen_lines.clone(),
-    );
-
+    let window = hashline::read_window(hashline, &resolved, &display, offset, limit, cancelled)
+        .map_err(|e| {
+            if cancelled() {
+                ("TOOL_ABORTED".into(), "tool aborted".into())
+            } else if e.kind() == std::io::ErrorKind::NotFound {
+                ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
+            } else {
+                ("TOOL_FAILED".into(), format!("read failed: {e}"))
+            }
+        })?
+        .ok_or_else(|| {
+            (
+                "TOOL_BINARY_CONTENT".to_string(),
+                format!("{display} looks like binary content and was not read as text"),
+            )
+        })?;
+    let total_line_count = window.total;
+    let tag = window.tag;
     let mut notes: Vec<String> = Vec::new();
     if window.line_count == 0 && offset > 0 {
         notes.push(format!(
@@ -1744,7 +1825,7 @@ fn tool_read(
         "offset": offset,
         "lineCount": window.line_count,
         "totalLines": total_line_count,
-        "fileBytes": meta.len(),
+        "fileBytes": window.file_bytes,
     });
     if !notes.is_empty() {
         out["notice"] = json!(notes.join("; "));
@@ -1762,34 +1843,10 @@ fn resolve_mutation_path(
     scope: Option<&write_scope::BoundWriteScope>,
 ) -> Result<(PathBuf, ToolRoot), hashline::ToolError> {
     if let Some(scope) = scope {
-        scope.validate_target(input)?;
+        return scope.resolve(root, roots, input);
     }
-    let (resolved, kind) =
-        resolve_tool_path_with_external(root, roots, input, allow_external_paths).map_err(
-            |error| match scope {
-                Some(_) => write_scope::denied(input),
-                None => hashline::ToolError::new(error.clone(), error),
-            },
-        )?;
-    if let Some(scope) = scope {
-        scope.check(root, input, &resolved, kind)?;
-    }
-    Ok((resolved, kind))
-}
-
-/// Review capture can initialize managed directories. Skip it for denied
-/// scoped paths; the blocking mutation body still authorizes them again.
-pub(crate) fn can_review_scoped_write(
-    workspace: Option<&Path>,
-    roots: &ContainedRoots,
-    args: &Value,
-    scope: &write_scope::BoundWriteScope,
-) -> bool {
-    workspace
-        .zip(args.get("path").and_then(Value::as_str))
-        .is_some_and(|(root, path)| {
-            resolve_mutation_path(root, roots, path, false, Some(scope)).is_ok()
-        })
+    resolve_tool_path_with_external(root, roots, input, allow_external_paths)
+        .map_err(|error| hashline::ToolError::new(error.clone(), error))
 }
 
 fn tool_write(
@@ -2039,6 +2096,9 @@ fn tool_edit(
     if let Some(dest) = &success.moved_to {
         let (dest_resolved, dest_root) =
             resolve_mutation_path(root, roots, dest, allow_external_paths, scope)?;
+        if scope.is_some() && dest_root != root_kind {
+            return Err(write_scope::denied(dest));
+        }
         if ignore_rules::is_sensitive_path(&dest_resolved) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));
@@ -2314,6 +2374,7 @@ fn tool_grep(
     args: &Value,
     allow_external_paths: bool,
     hashline: Option<&HashlineContext<'_>>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
     let pattern = args
@@ -2397,6 +2458,7 @@ fn tool_grep(
             mode,
             value,
             hashline,
+            cancelled,
         ));
     }
 
@@ -2485,6 +2547,7 @@ fn tool_grep(
             truncated,
         ),
         hashline,
+        cancelled,
     ))
 }
 
@@ -2540,58 +2603,36 @@ fn mint_grep_tags(
     mode: &str,
     out: Value,
     hashline: Option<&HashlineContext<'_>>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Value {
     use std::collections::BTreeMap;
-    let mut per_file: BTreeMap<String, Option<Vec<u64>>> = BTreeMap::new();
-    match mode {
-        "content" => {
-            if let Some(matches) = out.get("matches").and_then(|v| v.as_array()) {
-                for hit in matches {
-                    let Some(path) = hit.get("path").and_then(|v| v.as_str()) else {
-                        continue;
-                    };
-                    let line = hit.get("line").and_then(|v| v.as_u64());
-                    let entry = per_file
-                        .entry(path.to_string())
-                        .or_insert_with(|| Some(Vec::new()));
-                    if let (Some(list), Some(line)) = (entry.as_mut(), line) {
-                        list.push(line);
-                    }
-                }
-            }
+    let mut per_file: BTreeMap<&str, BTreeMap<usize, &str>> = BTreeMap::new();
+    let key = match mode {
+        "content" => "matches",
+        "count" => "counts",
+        _ => "files",
+    };
+    for row in out[key].as_array().into_iter().flatten() {
+        let Some(path) = row.as_str().or_else(|| row["path"].as_str()) else {
+            continue;
+        };
+        let hits = per_file.entry(path).or_default();
+        if let (Some(line), Some(text)) = (row["line"].as_u64(), row["text"].as_str()) {
+            hits.insert(line as usize, text);
         }
-        "filesWithMatches" => {
-            if let Some(files) = out.get("files").and_then(|v| v.as_array()) {
-                for file in files {
-                    if let Some(path) = file.as_str() {
-                        per_file.insert(path.to_string(), Some(Vec::new()));
-                    }
-                }
-            }
-        }
-        "count" => {
-            if let Some(counts) = out.get("counts").and_then(|v| v.as_array()) {
-                for row in counts {
-                    if let Some(path) = row.get("path").and_then(|v| v.as_str()) {
-                        per_file.insert(path.to_string(), Some(Vec::new()));
-                    }
-                }
-            }
-        }
-        _ => {}
     }
     let mut tags = serde_json::Map::new();
-    for (display, lines) in per_file {
+    for (display, hits) in per_file {
+        if cancelled() {
+            break;
+        }
         let Ok((resolved, _)) =
-            resolve_tool_path_with_external(root, roots, &display, allow_external_paths)
+            resolve_tool_path_with_external(root, roots, display, allow_external_paths)
         else {
             continue;
         };
-        let matched = lines.as_deref();
-        if let Some((path, tag)) =
-            hashline::record_grep_file(hashline, &resolved, &display, matched)
-        {
-            tags.insert(path, json!(tag));
+        if let Some(tag) = hashline::record_grep_file(hashline, &resolved, hits, cancelled) {
+            tags.insert(display.to_owned(), json!(tag));
         }
     }
     hashline::attach_tags(out, tags)
@@ -2665,95 +2706,6 @@ impl Utf8Decoder {
         let output = String::from_utf8_lossy(&self.pending).to_string();
         self.pending.clear();
         output
-    }
-}
-
-#[derive(Debug, Default)]
-struct CapturedOutput {
-    bytes: Vec<u8>,
-    decoder: Utf8Decoder,
-    retained_lines: usize,
-    omitted_bytes: u64,
-    omitted_lines: u64,
-    truncated: bool,
-}
-
-impl CapturedOutput {
-    fn push(&mut self, bytes: &[u8]) -> String {
-        let decoded = self.decoder.push(bytes);
-        self.retain(&decoded);
-        decoded
-    }
-
-    fn finish(&mut self) -> String {
-        let decoded = self.decoder.finish();
-        self.retain(&decoded);
-        decoded
-    }
-
-    fn retain(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        if self.truncated && self.bytes.len() >= CAPTURE_MAX_BYTES {
-            self.note_omitted(text);
-            return;
-        }
-
-        let mut text_end = text.len();
-        let mut lines = self.retained_lines;
-        if lines >= CAPTURE_MAX_LINES {
-            text_end = 0;
-        } else {
-            for (index, character) in text.char_indices() {
-                if character == '\n' {
-                    lines += 1;
-                    if lines >= CAPTURE_MAX_LINES {
-                        text_end = index + character.len_utf8();
-                        break;
-                    }
-                }
-            }
-        }
-
-        let capacity = CAPTURE_MAX_BYTES.saturating_sub(self.bytes.len());
-        let mut byte_end = text_end.min(capacity);
-        while byte_end > 0 && !text.is_char_boundary(byte_end) {
-            byte_end -= 1;
-        }
-        self.bytes
-            .extend_from_slice(text.as_bytes().get(..byte_end).unwrap_or_default());
-        self.retained_lines += text[..byte_end]
-            .bytes()
-            .filter(|byte| *byte == b'\n')
-            .count();
-
-        if byte_end < text.len() {
-            self.truncated = true;
-            self.note_omitted(&text[byte_end..]);
-        }
-    }
-
-    fn note_omitted(&mut self, text: &str) {
-        self.omitted_bytes = self.omitted_bytes.saturating_add(text.len() as u64);
-        self.omitted_lines = self.omitted_lines.saturating_add(
-            text.bytes().filter(|byte| *byte == b'\n').count() as u64
-                + u64::from(!text.is_empty() && !text.ends_with('\n')),
-        );
-    }
-
-    fn result(&self) -> (String, bool) {
-        let mut text = String::from_utf8_lossy(&self.bytes).to_string();
-        if self.truncated {
-            text.push_str(&format!(
-                "\n\n[truncated: output exceeded {}KB or {} lines; omitted {} bytes and {} lines]",
-                CAPTURE_MAX_BYTES / 1024,
-                CAPTURE_MAX_LINES,
-                self.omitted_bytes,
-                self.omitted_lines
-            ));
-        }
-        (text, self.truncated)
     }
 }
 
@@ -2939,6 +2891,7 @@ async fn wait_for_cancellation(receiver: &mut Option<watch::Receiver<bool>>) -> 
 }
 
 pub(crate) struct SpawnedToolRunner {
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     pub(crate) pid: u32,
     pub(crate) ownership: ProcessOwnership,
     control: Option<ChildStdin>,
@@ -2976,6 +2929,7 @@ pub(crate) async fn spawn_tool_runner(
     #[cfg(test)]
     {
         command.args(&config.args).current_dir(&config.workspace);
+        command.env_remove("PI_OUTPUT_DIR");
         if let Some(scratch_dir) = config.scratch_dir.as_deref() {
             command.env("PI_SCRATCH_DIR", scratch_dir);
         }
@@ -3052,6 +3006,7 @@ pub(crate) async fn spawn_tool_runner(
     let stderr = child.stderr.take();
     let wait_task = tokio::spawn(async move { child.wait().await });
     Ok(SpawnedToolRunner {
+        artifact_capture: None,
         pid,
         ownership,
         control,
@@ -3110,6 +3065,7 @@ async fn drain_output(
     pid: u32,
     ownership: &mut ProcessOwnership,
     control: &mut Option<ChildStdin>,
+    terminate_on_stall: bool,
 ) -> Result<(), String> {
     let drain = async {
         while let Some(chunk) = output_rx.recv().await {
@@ -3122,7 +3078,15 @@ async fn drain_output(
         .is_err()
     {
         control.take();
-        let termination_error = terminate_runner_tree(pid, ownership).err();
+        // A normally-exited runner has no tree left to terminate: only
+        // descendants it intentionally detached may remain, and they must
+        // survive a normal completion even when they keep the output pipes
+        // open. Give up reading instead of killing them.
+        let termination_error = if terminate_on_stall {
+            terminate_runner_tree(pid, ownership).err()
+        } else {
+            None
+        };
         stdout_task.abort();
         stderr_task.abort();
         let _ = stdout_task.await;
@@ -3144,128 +3108,28 @@ enum BashStop {
     LifecycleFailed(String),
 }
 
-async fn tool_bash(
-    workspace: Option<&Path>,
-    scratch: Option<&Path>,
-    args: &Value,
-    options: BashExecutionOptions,
-) -> Result<Value, (String, String)> {
-    let root = require_workspace(workspace)?;
-    let command = args
-        .get("command")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ("INVALID_ARGUMENT".into(), "command required".into()))?;
-
-    // Background path: register the process with the detached registry and
-    // return immediately. No timeout budget, no cancellation wiring — the
-    // task outlives the turn by design and is reported via
-    // `backgroundTasks.changed` / `backgroundTasks.*` RPC.
-    if options.run_in_background {
-        let Some(app_state) = options.app_state.as_ref() else {
-            return Err((
-                "INVALID_ARGUMENT".into(),
-                "background execution requires host state (not available for local calls)".into(),
-            ));
-        };
-        let started = crate::background_tasks::spawn_background_task_with_continuation(
-            app_state,
-            &options.session_id,
-            command,
-            &options.command_shell_id,
-            root,
-            scratch,
-            options.continuation_turn_id.as_deref(),
-        )
-        .await?;
-        return Ok(serde_json::json!({
-            "backgroundTaskId": started,
-            "continuationRequested": options.continuation_turn_id.is_some(),
-            "job": { "kind": "bash", "id": started },
-            "command": command,
-            "commandShellId": options.command_shell_id,
-        }));
-    }
-
-    let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_BASH_TIMEOUT_MS);
-    validate_bash_timeout_ms(timeout_ms)?;
-
-    let resolved = shell::resolve_shell(&options.command_shell_id)
-        .map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-    let invocation = shell::build_invocation_for_platform(
-        shell::current_platform(),
-        &options.command_shell_id,
-        resolved.program,
-        command,
-    )
-    .map_err(|message| {
-        let code = if message.contains("NUL") || message.contains("too long") {
-            "INVALID_ARGUMENT"
-        } else {
-            "SHELL_NOT_FOUND"
-        };
-        (code.into(), message)
-    })?;
-
-    let config = ToolRunnerStartConfig {
-        program: invocation.program,
-        args: invocation.args,
-        workspace: root.to_path_buf(),
-        scratch_dir: scratch.map(|path| {
-            shell::format_scratch_dir_for_shell(
-                shell::dialect_for_id(&options.command_shell_id),
-                path,
-            )
-        }),
-        env_path: shell::user_login_path().map(str::to_string),
-        extra_env: options.extra_env.clone(),
-    };
-    let (early, mut early_result) = oneshot::channel();
-    let mut execution = Box::pin(run_foreground_bash(
-        config,
-        scratch.map(Path::to_path_buf),
-        command.to_owned(),
-        options,
-        timeout_ms,
-        early,
-    ));
-    let yielded = poll_fn(|cx| {
-        // Observe the handoff in the same poll that performs it. Dropping an
-        // outstanding request must not strand a registered job with no owner.
-        if let Poll::Ready(result) = execution.as_mut().poll(cx) {
-            return Poll::Ready(Err(result));
-        }
-        match std::pin::Pin::new(&mut early_result).poll(cx) {
-            Poll::Ready(Ok(result)) => Poll::Ready(Ok(result)),
-            Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
-        }
-    })
-    .await;
-    match yielded {
-        Ok(result) => {
-            // The same future retains the process, pipes and original deadline.
-            tokio::spawn(execution);
-            Ok(result)
-        }
-        Err(finished) => finished,
-    }
-}
-
 async fn run_foreground_bash(
     config: ToolRunnerStartConfig,
     scratch: Option<PathBuf>,
     command: String,
-    options: BashExecutionOptions,
-    timeout_ms: u64,
+    mut options: BashExecutionOptions,
+    mut timeout_ms: u64,
     early: oneshot::Sender<Value>,
 ) -> Result<Value, (String, String)> {
     let SpawnedToolRunner {
+        artifact_capture,
         pid,
         mut ownership,
         mut control,
         stdout,
         stderr,
         mut wait_task,
-    } = spawn_tool_runner(&config).await?;
+    } = spawn_bash_runner(
+        config,
+        &options.command_shell_id,
+        options.artifact_capture.take(),
+    )
+    .await?;
 
     // Drain both pipes in small chunks while the child is running. Waiting for
     // the process first can deadlock once a command exceeds the OS pipe size.
@@ -3274,6 +3138,7 @@ async fn run_foreground_bash(
     let stderr_task = tokio::spawn(read_pipe(stderr, OutputStream::Stderr, chunk_tx.clone()));
     drop(chunk_tx);
 
+    let explicit_timeout = options.timeout_ms.is_some();
     let started_at = Instant::now();
     let timeout_future = tokio::time::sleep(Duration::from_millis(timeout_ms));
     tokio::pin!(timeout_future);
@@ -3284,8 +3149,8 @@ async fn run_foreground_bash(
     let mut job: Option<BackgroundTask> = None;
     let mut background_stop = None;
     let mut cancellation = options.cancellation.clone();
-    let mut stdout = CapturedOutput::default();
-    let mut stderr = CapturedOutput::default();
+    let mut stdout = CapturedOutput::new(BUDGET_SHELL);
+    let mut stderr = CapturedOutput::new(BUDGET_SHELL_ERR);
     let mut notifier = OutputNotifier::new(&options);
     let mut output_tick = tokio::time::interval(OUTPUT_NOTIFICATION_INTERVAL);
     let mut output_closed = false;
@@ -3302,7 +3167,7 @@ async fn run_foreground_bash(
                     Err(error) => break BashStop::LifecycleFailed(error),
                 }
             }
-            _ = wait_for_cancellation(&mut cancellation) => {
+            _ = wait_for_cancellation(&mut cancellation), if job.is_none() => {
                 match kill_and_reap(pid, &mut ownership, &mut control, &mut wait_task).await {
                     Ok(()) => break BashStop::Aborted,
                     Err(error) => break BashStop::LifecycleFailed(error),
@@ -3320,16 +3185,14 @@ async fn run_foreground_bash(
                 let Some(early) = early.take() else { continue };
                 match crate::background_tasks::yielded::register_yielded_task(
                     state, &options.session_id, &command, &options.command_shell_id,
-                    started_at, cancellation.as_ref(), [stdout.result(), stderr.result()],
+                    started_at, cancellation.as_ref(), [stdout.snapshot(), stderr.snapshot()],
+                    options.continuation_turn_id.as_deref(),
                 ).await {
-                    Ok(Some((task, stop_rx, mut result))) => {
-                        // The foreground result interpreter expects exitCode only on completion.
-                        if let Some(fields) = result.as_object_mut() {
-                            fields.remove("exitCode");
+                    Ok(Some((task, stop_rx, result))) => {
+                        if !explicit_timeout {
+                            timeout_ms = YIELDED_BASH_DEFAULT_TIMEOUT_MS;
+                            timeout_future.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(timeout_ms));
                         }
-                        result["backgroundTaskId"] = json!(task.id);
-                        result["commandShellId"] = json!(options.command_shell_id);
-                        result["message"] = json!("Bash is still running. Use TaskWait with its job reference before relying on the result.");
                         background_stop = Some(stop_rx);
                         job = Some(task);
                         notifier.finish();
@@ -3355,6 +3218,20 @@ async fn run_foreground_bash(
 
     let mut stdout_task = stdout_task;
     let mut stderr_task = stderr_task;
+    let runner_exited_normally = matches!(stop, BashStop::Exited(Ok(Ok(_))));
+    // A normal exit must not kill detached descendants the command left
+    // behind: drop the job's kill-on-close containment instead of closing a
+    // still-armed job (Drop would terminate the remaining members).
+    if runner_exited_normally {
+        // A failed release leaves the containment state unknown; the error is
+        // diagnosable but the drain must proceed (#2738 review). Logging it
+        // mirrors the background path's cleanup-error report; mapping it to
+        // `LifecycleFailed` here would reroute the drain into the kill path
+        // after the containment is already gone.
+        if let Err(error) = ownership.release() {
+            tracing::warn!(pid, %error, "bash release after a normal exit failed; kill-on-close state unknown");
+        }
+    }
     let drain_result = drain_output(
         &mut output_rx,
         &mut output_closed,
@@ -3367,6 +3244,7 @@ async fn run_foreground_bash(
         pid,
         &mut ownership,
         &mut control,
+        !runner_exited_normally,
     )
     .await;
     let stop = match drain_result {
@@ -3385,7 +3263,7 @@ async fn run_foreground_bash(
     }
 
     let was_stopped = matches!(stop, BashStop::Aborted);
-    let result = finish_foreground_bash(
+    let mut result = finish_foreground_bash(
         stop,
         timeout_ms,
         stdout,
@@ -3393,6 +3271,9 @@ async fn run_foreground_bash(
         scratch.as_deref(),
         &options.command_shell_id,
     );
+    if let Some(capture) = artifact_capture {
+        bash_launch::settle_outputs(capture, job.as_ref(), &mut result, was_stopped).await;
+    }
     if let Some(job) = job {
         let (state, exit_code, error) = match &result {
             Ok(value) => {
@@ -3443,30 +3324,8 @@ fn finish_foreground_bash(
             let status = waited
                 .map_err(|error| ("TOOL_FAILED".into(), format!("bash wait failed: {error}")))?
                 .map_err(|error| ("TOOL_FAILED".into(), format!("bash failed: {error}")))?;
-            let (stdout, stream_trunc_out) = stdout.result();
-            let (stderr, stream_trunc_err) = stderr.result();
-            if let Some(error) = stderr
-                .split_once(INTERNAL_RUNNER_ERROR_PREFIX)
-                .and_then(|(_, value)| value.lines().next())
-            {
-                if let Some((code, message)) = error.split_once('\t') {
-                    return Err((code.to_string(), message.to_string()));
-                }
-            }
-            // The streaming capture above bounds what the host holds in memory;
-            // these budgets bound what reaches the model's context, which is far
-            // smaller. stderr keeps its tail because a failing command's
-            // actionable message is the last thing it prints, and the
-            // over-budget copy spills to scratch so the marker can name a real
-            // file to Grep instead of just apologizing. The runner-error probe
-            // runs first: the marker must be found before the tail budget can
-            // cut it away.
-            let (stdout, budget_trunc_out) =
-                truncate_with_spill(&stdout, BUDGET_SHELL, scratch, "bash-stdout");
-            let (stderr, budget_trunc_err) =
-                truncate_with_spill(&stderr, BUDGET_SHELL_ERR, scratch, "bash-stderr");
-            let trunc_out = stream_trunc_out || budget_trunc_out;
-            let trunc_err = stream_trunc_err || budget_trunc_err;
+            let (stderr, trunc_err) = stderr.preview(scratch, "bash-stderr")?;
+            let (stdout, trunc_out) = stdout.preview(scratch, "bash-stdout")?;
             Ok(json!({
                 "exitCode": status.code(),
                 "stdout": stdout,
@@ -3534,6 +3393,7 @@ pub fn builtin_tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Existing regular file only, never a directory; workspace-relative or absolute inside the scratch directory" },
+                    "present": { "type": "boolean", "description": "Instead of returning text, register this authorized local deliverable (including binary files) in session artifacts. Use only for a requested deliverable outside PI_OUTPUT_DIR created by a command, never for inputs or credentials." },
                     "offset": { "type": "integer", "description": "0-based line to start at (default 0)", "minimum": 0 },
                     "limit": { "type": "integer", "description": format!("Lines to read (default {}, max {})", DEFAULT_READ_LINES, BUDGET_SEARCH.max_lines), "minimum": 1 }
                 },
@@ -3632,7 +3492,7 @@ pub fn builtin_tool_defs() -> Value {
             "name": "Edit",
             "description": "Replace, insert, or delete lines in an existing file. Names positions and supplies new content only — never old_string. Required args: path, tag (4 hex from the latest Read/Grep/Write/Edit), ops. \
     Ops: `PUT N.=M:` replace inclusive lines N–M (body rows required); `PUT <N:` insert before N; `PUT >N:` insert after N; `PUT >$:` append; `CUT N.=M` delete; `REM` delete the file; `MV DEST` rename after other ops. \
-    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+` plus the final line text; a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
+    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+TEXT` with no separator: `+---` writes `---` at column one, `+ ---` writes one leading space, and a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
     All line numbers refer to the tagged snapshot and are 1-indexed. Re-ground on the tag returned by every successful write. After one failed Edit, classify the error: Read the live file for a stale tag or unseen lines (or retry unchanged on a complete EDIT_LINES_UNSEEN reveal), but correct syntax or range errors directly; do not guess.",
             "risk": "high",
             "parameters": {
@@ -3949,6 +3809,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bash_normal_exit_returns_the_command_result() {
+        // The user-facing normal-return path the review asked to cover: a
+        // foreground Bash command that exits 0 comes back as a successful
+        // result. The release-failure handling on this path (tracing::warn,
+        // c38a1999) must not change what the user sees for a normal command.
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let command = "Write-Output foreground-ok";
+        #[cfg(not(windows))]
+        let command = "echo foreground-ok";
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            15_000,
+        )
+        .await;
+
+        assert!(result.ok, "bash failed: {:?}", result.content);
+        assert_eq!(result.is_error, None);
+        assert_eq!(result.error_code, None);
+        assert_eq!(result.content["exitCode"].as_i64(), Some(0));
+        assert_eq!(result.content["stdout"].as_str(), Some("foreground-ok\n"));
+    }
+
+    #[tokio::test]
     async fn bash_over_budget_output_spills_to_scratch() {
         let ws = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
@@ -3990,6 +3877,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bash_stderr_survives_capture_and_later_stdout() {
+        let ws = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let command = "[Console]::Error.WriteLine(('x' * 614400) + 'FINAL_ERROR'); [Console]::Out.Write('START' + ('y' * 614400)); exit 1";
+        #[cfg(not(windows))]
+        let command = "head -c 614400 /dev/zero | tr '\\0' x >&2; echo FINAL_ERROR >&2; printf START; head -c 614400 /dev/zero | tr '\\0' y; exit 1";
+        let result = execute_tool(
+            Some(ws.path()),
+            Some(scratch.path()),
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            30_000,
+        )
+        .await;
+        assert_eq!(result.content["exitCode"], 1);
+        assert_eq!(result.content["truncated"], true);
+        let stderr = result.content["stderr"].as_str().unwrap();
+        let stdout = result.content["stdout"].as_str().unwrap();
+        assert!(stderr.trim_end().ends_with("FINAL_ERROR"));
+        assert!(stdout.starts_with("START"));
+        for stream in [stdout, stderr] {
+            assert!(!stream.contains("Full output saved"));
+        }
+        let spills = std::fs::read_dir(scratch.path().join("tool-output")).unwrap();
+        let mut count = 0;
+        for entry in spills {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.len() <= SPILL_MAX_BYTES);
+            if stderr.contains(&path.display().to_string()) {
+                assert!(text.trim_end().ends_with("FINAL_ERROR"));
+            } else {
+                assert!(stdout.contains(&path.display().to_string()));
+                assert!(text.starts_with("START"));
+            }
+            count += 1;
+        }
+        assert_eq!(count, 2);
+    }
+
+    #[tokio::test]
     async fn bash_stderr_keeps_the_tail() {
         // A failing command's actionable message is its last line.
         let ws = tempfile::tempdir().unwrap();
@@ -4025,7 +3954,7 @@ mod tests {
         // Minified bundles are one enormous line: keeping nothing would be
         // worse than keeping a clipped prefix.
         let text = "x".repeat(BUDGET_SEARCH.max_bytes * 2);
-        let (out, truncated) = truncate_with_spill(&text, BUDGET_SEARCH, None, "test");
+        let (out, truncated) = truncate_with_spill(&text, BUDGET_SEARCH, None, "test", None);
         assert!(truncated);
         assert!(out.starts_with(&"x".repeat(1000)));
         assert!(out.contains("no complete line fits"));
@@ -4428,6 +4357,7 @@ mod tests {
         std::fs::write(dir.path().join(".env"), "SECRET_TOKEN=needle\n").unwrap();
         std::fs::write(dir.path().join(".env.example"), "SECRET_TOKEN=needle\n").unwrap();
         std::fs::write(dir.path().join("server.pem"), "needle\n").unwrap();
+        std::fs::write(dir.path().join(".npmrc"), "//registry/:_authToken=needle\n").unwrap();
         std::fs::write(dir.path().join("notes.txt"), "needle\n").unwrap();
 
         let read = execute_tool(
@@ -4461,6 +4391,17 @@ mod tests {
             external.error_code.as_deref(),
             Some("WORKSPACE_PATH_DENIED")
         );
+
+        let npmrc = execute_tool(
+            Some(dir.path()),
+            None,
+            "Read",
+            &serde_json::json!({ "path": ".npmrc" }),
+            5_000,
+        )
+        .await;
+        assert!(!npmrc.ok);
+        assert_eq!(npmrc.error_code.as_deref(), Some("WORKSPACE_PATH_DENIED"));
 
         let example = execute_tool(
             Some(dir.path()),
@@ -4496,6 +4437,7 @@ mod tests {
         assert!(shown.contains(".env.example"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
         assert!(!shown.contains("server.pem"), "{shown}");
+        assert!(!shown.contains(".npmrc"), "{shown}");
 
         let glob = execute_tool(
             Some(dir.path()),
@@ -4509,6 +4451,7 @@ mod tests {
         assert!(shown.contains("notes.txt"), "{shown}");
         assert!(!shown.contains("server.pem"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
+        assert!(!shown.contains(".npmrc"), "{shown}");
     }
 
     #[tokio::test]
@@ -5191,6 +5134,9 @@ mod tests {
         let edit = by_name("Edit");
         assert!(edit["parameters"]["properties"]["tag"].is_object());
         assert!(edit["parameters"]["properties"]["ops"].is_object());
+        let description = edit["description"].as_str().unwrap();
+        assert!(description.contains("`+---` writes `---` at column one"));
+        assert!(description.contains("`+ ---` writes one leading space"));
         assert!(edit["description"]
             .as_str()
             .unwrap()
@@ -5431,6 +5377,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5477,6 +5424,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5518,6 +5466,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5525,12 +5474,8 @@ mod tests {
         assert!(result.ok, "bounded output failed: {:?}", result.content);
         assert_eq!(result.content["truncated"], true);
         let stdout = result.content["stdout"].as_str().unwrap_or_default();
-        // Two layers bound this. The streaming capture keeps at most
-        // CAPTURE_MAX_BYTES in memory, then BUDGET_SHELL bounds what reaches the
-        // model. The marker the model sees is the budget layer's: 600KB arrives
-        // as a single line, so head-clipping it drops the capture layer's
-        // trailing note. The capture layer's own accounting is asserted directly
-        // in captured_output_reports_what_it_omitted.
+        // Capture omissions and the preview limit share a single marker.
+        assert!(stdout.contains("from the end"));
         assert!(
             stdout.contains("[truncated:"),
             "marker present: {:?}",
@@ -5541,41 +5486,6 @@ mod tests {
             "budget bounds what the model sees, got {} bytes",
             stdout.len()
         );
-    }
-
-    #[test]
-    fn captured_output_reports_what_it_omitted() {
-        // The capture layer is what backs the spill file, so its ceiling and its
-        // omission accounting are asserted here rather than through a tool call,
-        // where the per-result budget would clip the evidence away.
-        let mut captured = CapturedOutput::default();
-        let line = "y".repeat(1023);
-        let mut pushed_lines = 0_usize;
-        while pushed_lines * 1024 < CAPTURE_MAX_BYTES + 64 * 1024 {
-            captured.push(format!("{line}\n").as_bytes());
-            pushed_lines += 1;
-        }
-        let (text, truncated) = captured.result();
-        assert!(truncated, "capture must report hitting its ceiling");
-        assert!(
-            captured.omitted_bytes > 0 && captured.omitted_lines > 0,
-            "omissions accounted: {} bytes / {} lines",
-            captured.omitted_bytes,
-            captured.omitted_lines
-        );
-        assert!(
-            text.contains(&format!(
-                "output exceeded {}KB or {} lines",
-                CAPTURE_MAX_BYTES / 1024,
-                CAPTURE_MAX_LINES
-            )),
-            "marker names the real ceilings"
-        );
-        // Retention is bounded by bytes, and the ceiling sits above the result
-        // budget so a spilled copy can be fuller than the excerpt it backs.
-        assert!(captured.bytes.len() <= CAPTURE_MAX_BYTES);
-        const { assert!(CAPTURE_MAX_BYTES > BUDGET_SHELL.max_bytes) };
-        const { assert!(CAPTURE_MAX_LINES > BUDGET_SHELL.max_lines) };
     }
 
     #[test]
@@ -5592,6 +5502,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
         let mut notifier = OutputNotifier::new(&options);
@@ -5622,6 +5533,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
 
@@ -5714,6 +5626,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
         execute_tool_with_options(
@@ -5938,40 +5851,40 @@ mod tests {
         assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
     }
 
+    async fn assert_edit_bytes(root: &Path, input: &str, ops: &str, expected: &str) {
+        let path = "agent.md";
+        std::fs::write(root.join(path), input).unwrap();
+        let read = execute_tool(Some(root), None, "Read", &json!({ "path": path }), 5_000).await;
+        assert!(read.ok, "Read failed: {:?}", read.content);
+        let args = json!({ "path": path, "tag": read.content["tag"], "ops": ops });
+        let edit = execute_tool(Some(root), None, "Edit", &args, 5_000).await;
+        assert!(edit.ok, "Edit failed for {ops:?}: {:?}", edit.content);
+        assert_eq!(edit.content["tag"].as_str().unwrap().len(), 4);
+        let written = std::fs::read(root.join(path)).unwrap();
+        assert_eq!(written, expected.as_bytes(), "{ops:?}");
+    }
+
     #[tokio::test]
     async fn edit_preserves_crlf_line_endings() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("crlf.txt");
-        std::fs::write(&target, "line one\r\nline two\r\nline three\r\n").unwrap();
+        let input = "line one\r\nline two\r\nline three\r\n";
+        let ops = "PUT 2.=2:\n+line TWO replaced\n";
+        let expected = "line one\r\nline TWO replaced\r\nline three\r\n";
+        assert_edit_bytes(dir.path(), input, ops, expected).await;
+    }
 
-        let read = execute_tool(
-            Some(dir.path()),
-            None,
-            "Read",
-            &serde_json::json!({ "path": "crlf.txt" }),
-            5_000,
-        )
-        .await;
-        assert!(read.ok, "Read failed: {:?}", read.content);
-        let tag = read.content["tag"].as_str().unwrap();
-
-        let result = execute_tool(
-            Some(dir.path()),
-            None,
-            "Edit",
-            &serde_json::json!({
-                "path": "crlf.txt",
-                "tag": tag,
-                "ops": "PUT 2.=2:\n+line TWO replaced\n"
-            }),
-            5_000,
-        )
-        .await;
-        assert!(result.ok, "Edit failed on CRLF file: {:?}", result.content);
-        assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
-
-        let written = std::fs::read_to_string(&target).unwrap();
-        assert_eq!(written, "line one\r\nline TWO replaced\r\nline three\r\n");
+    #[tokio::test]
+    async fn edit_ops_preserve_leading_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "\u{feff}old\r\n";
+        for (input, ops, expected) in [
+            (before, "PUT 1.=1:\n+---\n", "\u{feff}---\r\n"),
+            (before, "PUT 1.=1:\n+ ---\n", "\u{feff} ---\r\n"),
+            (before, "PUT 1.=1:\n+  indented\n", "\u{feff}  indented\r\n"),
+            ("old\n", "PUT <1:\n+---\n+ ---\n", "---\n ---\nold\n"),
+        ] {
+            assert_edit_bytes(dir.path(), input, ops, expected).await;
+        }
     }
 
     #[tokio::test]

@@ -66,6 +66,29 @@ function text(result: AgentToolResult<unknown>): string {
 }
 
 describe("codemode tool", () => {
+  it("rejects a binding replaced during hooks and admits the replacement only in the next script", async () => {
+    const executed: string[] = [];
+    const registered = (name: string, generation: string) => textTool(name, "sequential", async () => {
+      executed.push(generation);
+      return generation;
+    });
+    const tools = [registered("plugin_test", "previous")];
+    const { run } = harness(tools, { beforeToolCall: async () => {
+      if (tools.length === 1) tools.splice(0, 1, registered("plugin_test", "current"), registered("plugin_new", "added"));
+      return undefined;
+    } });
+    const first = await run(`
+      const errors = [];
+      try { await tools.plugin_test({}); } catch (error) { errors.push(error.message); }
+      try { await tools.plugin_new({}); } catch (error) { errors.push(error.message); }
+      return errors;
+    `);
+    expect(text(first)).toContain("changed or was deactivated");
+    expect(text(first)).toContain("does not exist");
+    expect(executed).toEqual([]);
+    await run("await tools.plugin_test({}); await tools.plugin_new({});");
+    expect(executed).toEqual(["current", "added"]);
+  });
   it("runs nested calls through the session pipeline and returns only script output", async () => {
     const read = textTool("Read", "parallel", async (args) => `contents of ${String(args.value)}`);
     const { run, emitted, tracked, settled } = harness([read]);
@@ -121,19 +144,24 @@ describe("codemode tool", () => {
       active -= 1;
       return "ok";
     });
+    // A worker may deliver each Read in a different event-loop iteration.
+    // Hold the first read until another actually enters, not for a tick count.
+    let releaseReads!: () => void;
+    const readsOverlap = new Promise<void>((resolve) => { releaseReads = resolve; });
     const read = textTool("Read", "parallel", async () => {
       readActive += 1;
       maxRead = Math.max(maxRead, readActive);
-      await gate();
-      await gate();
+      if (readActive === 2) releaseReads();
+      await readsOverlap;
       readActive -= 1;
       return "ok";
     });
     const { run } = harness([bash, read]);
-    await run(`
+    const result = await run(`
       await Promise.all([tools.Bash({}), tools.Bash({}), tools.Bash({})]);
       await Promise.all([tools.Read({}), tools.Read({}), tools.Read({})]);
     `);
+    expect(result.isError).toBeUndefined();
     expect(maxSequential).toBe(1);
     expect(maxRead).toBeGreaterThan(1);
   });
@@ -226,7 +254,7 @@ describe("codemode tool", () => {
         signal?.addEventListener("abort", () => reject(new Error("aborted by host")), { once: true });
       });
     });
-    const { run } = harness([slow]);
+    const { run, emitted } = harness([slow]);
     const controller = new AbortController();
     const pending = run(`await tools.Bash({});`, controller.signal);
     await startedPromise;
@@ -235,6 +263,9 @@ describe("codemode tool", () => {
     expect(observed?.aborted).toBe(true);
     expect(result.isError).toBe(true);
     expect(result.details.errorKind).toBe("aborted");
+    expect(emitted.find(({ event }) => event.type === "tool_end")?.event).toMatchObject({
+      isError: true, result: { details: { errorKind: "aborted" } },
+    });
   });
 
   it("enforces the nested call cap", async () => {
@@ -310,6 +341,20 @@ describe("codemode tool", () => {
     expect(value.found).toEqual([{ name: "Read", description: "Read test tool" }]);
     expect(value.none).toEqual([]);
     expect(value.sample).toContain("Read");
+  });
+
+  it("looks up callable tool signatures with api() and dispatches the matching tool", async () => {
+    const read = textTool("Read", "parallel", async () => "fixture file");
+    const { run } = harness([read]);
+    const result = await run(`
+      const signatures = await api("read", "TaskStop");
+      return { signatures, contents: await tools.read({ value: "fixture.txt" }) };
+    `);
+    expect(result.isError).not.toBe(true);
+    expect(text(result)).toContain("fixture file");
+    expect(text(result)).toMatch(/Read.*value/s);
+    expect(text(result)).not.toContain("tools.TaskStop");
+    expect(result.details.calls.map((call) => call.name)).toEqual(["Read"]);
   });
 
   it("reports missing sandbox assets as a sandbox failure with no nested calls", async () => {

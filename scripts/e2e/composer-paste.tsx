@@ -45,6 +45,9 @@ import { loadComposerInputHistory } from "../../apps/desktop/src/lib/composer-in
 import { promptAttachmentsFromDraft } from "../../apps/desktop/src/stores/helpers/store-helpers";
 
 declare global {
+  var mountPickComposer: (sessionId: string) => Promise<void>;
+  var submitPickComposer: () => Promise<string>;
+  var pickComposerFiles: () => string[];
   var composerPreviewPointer: (input: { type: "mousePressed" | "mouseMoved" | "mouseReleased"; x: number; y: number }) => Promise<void>;
   var composerPreviewPressKey: (key: string) => Promise<void>;
   var composerPreviewCapture: (() => Promise<void>) | undefined;
@@ -96,6 +99,7 @@ function Fixture({ sessionId, t, workspacePath }: { sessionId: string; t: TFunct
     return submitController.submit(steering);
   };
   const attachments = useComposerAttachments({
+    invalidateComposerTransforms: noop,
     inputBlocked: false,
     activeSessionId: sessionId || null,
     draftKey: draft.draftKey,
@@ -160,6 +164,37 @@ function Mp4AttachmentChips({ scratchPath }: { scratchPath: string }) {
     </div>
   );
 }
+
+globalThis.mountPickComposer = async (sessionId) => {
+  const i18n = createInstance();
+  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  sessions.push({ id: sessionId });
+  useAppStore.setState({ activeSessionId: sessionId, workspace: null });
+  flushSync(() => root.render(<I18nextProvider i18n={i18n}>
+    <Fixture sessionId={sessionId} t={i18n.t} workspacePath="" />
+  </I18nextProvider>));
+  flushSync(() => controller.applyEditorDraft("Check this", [], 6));
+  const editor = controller.ref.current!;
+  editor.focus();
+  setEditorCaret(editor, 6);
+  globalThis.pickComposerFiles = () => {
+    const references = controller.snapshotReferences(sessionId);
+    const saved = readComposerDraft(sessionId);
+    for (const file of references) {
+      assert(editor.textContent?.includes(file.name), "missing visible file chip");
+      assert(saved?.fileReferences.some(item => item.path === file.path), "missing persisted draft reference");
+    }
+    return references.map(file => file.path);
+  };
+  globalThis.submitPickComposer = async () => {
+    let submittedText = "";
+    historySendPrompt = async (content) => { submittedText = content; return true; };
+    await rejectSubmission();
+    return submittedText;
+  };
+};
 
 globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnly = false, referenceProject = "", referenceHistoryOnly = false) => {
   const i18n = createInstance();

@@ -1,4 +1,5 @@
-import { ErrorCodes, IPC, type AgentEventEnvelope, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
+import { randomUUID } from "node:crypto";
+import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
 import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown } from "@pi-desktop/host-runtime";
 import type { RuntimeState } from "./context";
 import type {
@@ -6,6 +7,9 @@ import type {
   TurnEndedPayload,
   TurnEndReason,
 } from "./session-coordination";
+import type { ScheduledRunsBySession } from "./scheduled-runner";
+import { boundScheduledRuns, peekScheduledRun, releaseScheduledRun } from "./scheduled-runner";
+import { hasActiveBackgroundSubagents } from "./background-subagent-registry";
 
 /**
  * Identity and per-call switches of one turn finalization. `turnId` is
@@ -17,6 +21,7 @@ export type FinishTurnOptions = {
   turnId: string;
   createNotification?: boolean;
   recoverInflight?: boolean;
+  interruptionError?: AppError;
 };
 
 /**
@@ -45,7 +50,7 @@ export type PlanRuntimeDependencies = {
    * from here, so this module never keeps a second copy of that state.
    */
   coordination: SessionCoordination;
-  scheduledRunsBySession: Map<string, string>;
+  scheduledRunsBySession: ScheduledRunsBySession;
   activeToolCalls: Map<string, any>;
   planSubmissionTurnIds: Set<string>;
   approvedExecutionIdsBySession: Map<string, string>;
@@ -62,6 +67,7 @@ export type PlanRuntimeDependencies = {
    */
   announceTurnEnded: (payload: TurnEndedPayload) => void;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
+  persistInterruptionMessage: (sessionId: string, turnId: string, message: UiMessage) => Promise<void>;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   isQuitting: () => boolean;
@@ -71,6 +77,10 @@ export type PlanRuntimeDependencies = {
    * release their claim here so a failed persistence cannot strand a run.
    */
   onTurnEnded?: (sessionId: string, turnId: string, end: { reason: TurnEndReason; usage?: MessageUsage; errorCode?: string }) => Promise<void>;
+  /** Single-owner hooks keeping Expert turn tracking aligned with every turn start/finalization. */
+  onTurnStarted?: (sessionId: string, turnId: string) => void;
+  onTurnFinalized?: (sessionId: string, turnId: string) => void;
+  hasPendingBackgroundWork?: (sessionId: string, sources?: Set<string>) => Promise<boolean>;
 };
 
 export function createPlanRuntime({
@@ -92,17 +102,22 @@ export function createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent,
+  persistInterruptionMessage,
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting,
   onTurnSettled,
   onTurnEnded,
+  onTurnStarted,
+  onTurnFinalized,
+  hasPendingBackgroundWork,
 }: PlanRuntimeDependencies): {
   finishTurn: FinishTurn;
   finishApprovedExecution: (executionId: string, status: PlanExecutionFinishStatus, errorCode?: string) => Promise<void>;
   dispatchApprovedPlan: (rawExecution: unknown) => Promise<void>;
   drainApprovedPlanExecutions: () => Promise<void>;
   dispatchExecutionForProposal: (proposalId: string) => Promise<void>;
+  reconcileScheduledRun: (sessionId: string) => Promise<void>;
 } {
 // Read the shared turn state once, by the names the finalizer below uses. The
 // instance is owned by the coordination factory; this module only reads it.
@@ -128,14 +143,22 @@ function hostTurnStatus(
 }
 
 /**
- * The error a settled failing turn carries into Agent Host. The terminal event
- * owns the real message; this path only runs when that event never landed, so the
- * code the settlement recorded is the best available description.
+ * The error carried by Agent Host settlement when a runtime terminal event
+ * could not deliver it.
  */
 function hostTurnError(
   reason: TurnEndReason,
   errorCode: string | undefined,
+  interruptionError: AppError | undefined,
 ): { code: string; message: string; retriable: boolean; traceId: string } | undefined {
+  if (interruptionError) {
+    return {
+      code: interruptionError.code,
+      message: interruptionError.message,
+      retriable: interruptionError.retriable ?? false,
+      traceId: interruptionError.traceId ?? "",
+    };
+  }
   if (reason !== "error") return undefined;
   const code = errorCode ?? "TURN_ERROR";
   return { code, message: code, retriable: false, traceId: "" };
@@ -178,6 +201,7 @@ function finishTurn(
   if (!isActiveTurn(id, turnId)) {
     planSubmissionTurnIds.delete(finalizationKey);
     releaseTurnClaims(id, turnId);
+    onTurnFinalized?.(id, turnId);
     return Promise.resolve();
   }
 
@@ -192,19 +216,40 @@ function finishTurn(
   const reason = peekAbortReason(id, turnId) ?? status;
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
-  const runId = scheduledRunsBySession.get(id);
-  if (runId) scheduledRunsBySession.delete(id);
+  // Keyed by this turn, not just the session: a second task may already have
+  // dispatched into the same session, and its run must survive this finish.
+  const runId = peekScheduledRun(scheduledRunsBySession, id, turnId);
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
-  const createNotification =
-    options.createNotification ??
-    (!wasPlanSubmission && shouldCreateTaskNotification(id));
   const recoverInflight = options.recoverInflight === true;
+  // A user Stop locked before the crash owns the outcome: the turn ends as an
+  // ordinary abort, without a crash card or a crash code in Agent Host.
+  const interruptionError = peekAbortReason(id, turnId) === undefined
+    ? options.interruptionError
+    : undefined;
+  const ownsLiveTurn = () => !isQuitting() && isActiveTurn(id, turnId);
 
   const runFinalization = async (): Promise<void> => {
+    let terminal: AgentEventEnvelope | undefined;
     try {
+      const bridge = runtimeState.agentHostBridge;
+      const sources = new Set<string>();
+      const pending = hasPendingBackgroundWork ? await hasPendingBackgroundWork(id, sources).catch((error: unknown) => {
+        logger.app("session", "warn", "Request work check failed", { sessionId: id, data: String(error) });
+        return true;
+      }) : false;
+      const current = ownsLiveTurn() && bridge === runtimeState.agentHostBridge;
+      const announce = bridge?.requests?.canAnnounce(id, turnId) ?? true;
+      if (current) {
+        terminal = bridge?.requests?.settle(id, turnId, pending, hasPendingBackgroundWork, sources);
+      }
+      const canNotify = options.createNotification ?? (!wasPlanSubmission && shouldCreateTaskNotification(id) &&
+        (reason !== "completed" || !!hasPendingBackgroundWork || !hasActiveBackgroundSubagents(runtimeState, id)));
+      const createNotification = canNotify && (reason !== "completed" ||
+        (current && announce && !pending && !bridge?.queue?.list(id).length));
       if (runtimeState.host) {
         try {
-          const result = await runtimeState.host.call<{
+          const host = runtimeState.host;
+          const persist = () => host.call<{
             ok: boolean;
             notification?: AppNotification;
             recovered?: UiMessage;
@@ -218,13 +263,28 @@ function finishTurn(
             // checkpoint instead of waiting for a final row that never comes.
             ...(recoverInflight ? { recoverInflight: true } : {}),
           });
+          const result = await persist().catch(async (error: unknown) => {
+            if (!pending || !ownsLiveTurn() || host !== runtimeState.host) throw error;
+            logger.app("persistence", "warn", "Retrying background source settlement", { sessionId: id, data: String(error) });
+            try {
+              return await persist();
+            } catch (retryError) {
+              bridge?.requests?.retrySettlement(id, turnId, async () => {
+                if (!runtimeState.host) throw new Error("Settlement host unavailable");
+                return runtimeState.host.call("session.endTurn", {
+                  turnId, status: reason, errorCode, createNotification: false, usage: turnUsage, recoverInflight,
+                });
+              });
+              throw retryError;
+            }
+          });
           settledTurnId = turnId;
           if (result.notification) {
             sendToRenderer(IPC.event.notificationChanged, {
               notification: result.notification,
             });
           }
-          if (result.recovered) {
+          if (result.recovered && (!interruptionError || ownsLiveTurn())) {
             // Settle the renderer's streaming row the same way a final
             // message_end would have, so it does not stay "streaming" forever.
             emitAgentEvent({
@@ -242,21 +302,56 @@ function finishTurn(
         }
       }
 
+      if (interruptionError && ownsLiveTurn()) {
+        const ts = Date.now();
+        const identity = { sessionId: id, turnId, ts };
+        const message: UiMessage = {
+          id: randomUUID(),
+          role: "assistant",
+          turnId,
+          content: "",
+          createdAt: new Date(ts).toISOString(),
+          status: "error",
+          isError: true,
+          error: interruptionError,
+        };
+        await persistInterruptionMessage(id, turnId, message).catch((error: unknown) => {
+          logger.app("persistence", "warn", "interruption message enqueue failed", {
+            sessionId: id, data: String(error),
+          });
+        });
+        if (ownsLiveTurn()) {
+          emitAgentEvent({ ...identity, event: { type: "message_end", message } });
+          // Agent Host gets the interrupted outcome when finalization releases.
+          sendToRenderer(IPC.event.agentMessage, {
+            ...identity, requestPending: pending, requestTurnIds: bridge?.requests?.active(id),
+            event: { type: "error", error: interruptionError },
+          } satisfies AgentEventEnvelope);
+        }
+      }
+
       if (runId && runtimeState.host) {
-        await runtimeState.host
-          .call("scheduled.finishRun", { runId, status: reason, errorCode })
-          .catch((e) =>
-            logger.app("persistence", "warn", "finishRun failed", {
-              sessionId: id,
-              data: String(e),
-            }),
-          );
+        const keepRunOpen = reason === "completed" && pending;
+        if (!keepRunOpen) {
+          releaseScheduledRun(scheduledRunsBySession, id, turnId, runId);
+          await runtimeState.host
+            .call("scheduled.finishRun", { runId, status: reason, errorCode })
+            .catch((e) =>
+              logger.app("persistence", "warn", "finishRun failed", {
+                sessionId: id,
+                data: String(e),
+              }),
+            );
+        }
       }
     } finally {
       // Do not release local ownership until the durable endTurn request above
       // has settled. Ownership is checked by identity, so this teardown can
       // never release a newer turn.
-      if (activeTurns.get(id) === turnId) activeTurns.delete(id);
+      const owned = activeTurns.get(id) === turnId;
+      if (owned) activeTurns.delete(id);
+      if (terminal && owned) sendToRenderer(IPC.event.agentMessage, terminal);
+      onTurnFinalized?.(id, turnId);
       planSubmissionTurnIds.delete(finalizationKey);
       // A host tool can finish shortly after the turn is aborted. Keep metadata
       // long enough for a late tool_end to persist a readable historical row,
@@ -317,12 +412,16 @@ function finishTurn(
         id,
         turnId,
         hostTurnStatus(reason),
-        hostTurnError(reason, errorCode),
+        hostTurnError(reason, errorCode, interruptionError),
       );
       runtimeState.agentHostBridge?.agentHost.kick(id);
     }
     // Settlement of the durable turn is the trigger for the collaborators that
     // follow it; a turn with no durable end has nothing to settle.
+    // The final report ACK may already have arrived while this turn was active.
+    if (!isQuitting() && settledTurnId && scheduledRunsBySession.has(id)) {
+      void reconcileScheduledRun(id);
+    }
     if (!isQuitting() && settledTurnId && typeof onTurnSettled === "function") {
       void onTurnSettled(id, settledTurnId).catch((error: unknown) => {
         logger.app("persistence", "warn", "session collaboration settlement failed", {
@@ -460,17 +559,23 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       execution.sessionId,
       sessionResult.session,
       settings,
-      { mode: "agent" },
+      { mode: (sessionResult.session.baseMode ?? sessionResult.session.mode) === "ptc" ? "ptc" : "agent" },
     );
     const turn = await runtimeState.host.call<{ turnId: string }>("session.beginTurn", {
       sessionId: execution.sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
+      executionId: execution.id,
     });
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");
     activeTurns.set(execution.sessionId, turnId);
+    runtimeState.agentHostBridge?.requests?.bind(execution.sessionId, turnId);
+    // Publish before observers hear of the turn: it registers the session's
+    // project, which session-scoped plugin events require.
+    launch.publishSkillSources?.(turnId);
     coordination.recordTurnStart(execution.sessionId, turnId);
+    onTurnStarted?.(execution.sessionId, turnId);
     activeTurnUsages.delete(execution.sessionId);
     approvedExecutionIdsBySession.set(execution.sessionId, execution.id);
     approvedExecutionTurns.set(execution.id, {
@@ -482,7 +587,6 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       "agent.executeApprovedPlan",
       {
         ...launch.sidecarParams,
-        mode: "agent",
         turnId,
         execution,
       },
@@ -555,11 +659,36 @@ async function dispatchExecutionForProposal(proposalId: string): Promise<void> {
     });
   }
 }
+  async function reconcileScheduledRun(sessionId: string): Promise<void> {
+    const host = runtimeState.host;
+    if (!host || activeTurns.has(sessionId)) return;
+    const runs = boundScheduledRuns(scheduledRunsBySession, sessionId);
+    if (!runs.length) return;
+    if (await hasPendingBackgroundWork?.(sessionId).catch((error: unknown) => {
+      logger.app("persistence", "warn", "scheduled background check failed", { sessionId, data: String(error) });
+      return true;
+    })) return;
+    for (const [turnId, runId] of runs) {
+      if (activeTurns.has(sessionId) || runtimeState.host !== host) return;
+      if (peekScheduledRun(scheduledRunsBySession, sessionId, turnId) !== runId) continue;
+      releaseScheduledRun(scheduledRunsBySession, sessionId, turnId, runId);
+      await host
+        .call("scheduled.finishRun", { runId, status: "completed" })
+        .catch((e) =>
+          logger.app("persistence", "warn", "finishRun failed during background drain", {
+            sessionId,
+            data: String(e),
+          }),
+        );
+    }
+  }
+
   return {
     finishTurn,
     finishApprovedExecution,
     dispatchApprovedPlan,
     drainApprovedPlanExecutions,
     dispatchExecutionForProposal,
+    reconcileScheduledRun,
   };
 }

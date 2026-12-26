@@ -82,6 +82,25 @@ async function cli(dataDir: string, input: string) {
   return { code, stdout };
 }
 
+describe.runIf(process.platform !== "win32")("live SSH pairing", () => {
+  it("issues separate tokens without logging them or accepting caller-specified settings", async () => {
+    const logs: unknown[] = [];
+    let issued = 0;
+    const ready = { hostId: "running", host: "127.0.0.1", port: 5555, version: "1.0.0", pairingProtocol: 1 } as const;
+    const server = await startAdminSocket({
+      dataDir: await directory(), getHost: () => new HostFixture(), log: (...args) => logs.push(args),
+      issuePairing: async () => ({ ready, pairing: { token: `secret-${++issued}`, expiresAt: new Date().toISOString() } }),
+    });
+    servers.push(server);
+    const request = (extra = {}) => rawRequest(server.path, JSON.stringify({ op: "pairing.issue", ...extra }));
+    expect(await request({ payload: {} })).toEqual({ ok: false, code: "INVALID_REQUEST" });
+    for (const token of ["secret-1", "secret-2"]) {
+      expect(await request()).toMatchObject({ ok: true, live: { ready, pairing: { token } } });
+    }
+    expect(JSON.stringify(logs)).not.toContain("secret-");
+  });
+});
+
 describe("provider import over the real owner-only admin socket", () => {
   it("CLI imports selected models, stores keys through host RPC and is idempotent across restart", async () => {
     const { dataDir, host, server, logs } = await fixture();
@@ -187,6 +206,19 @@ describe("provider import over the real owner-only admin socket", () => {
       await expect(startAdminSocket({ dataDir, getHost: () => null })).rejects.toMatchObject({ code: "ADMIN_BUSY" });
       expect((await lstat(path)).isSocket()).toBe(true);
     } finally { await new Promise<void>((resolve) => other.close(() => resolve())); }
+  });
+  it.runIf(process.platform === "linux")("recovers a lock whose PID belongs to an unrelated process", async () => {
+    const dataDir = await directory();
+    await prepareAdminDirectory(dataDir);
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+    await once(other, "spawn");
+    try {
+      const lock = join(dataDir, "pi-host/admin.lock");
+      await writeFile(lock, String(other.pid), { mode: 0o600 });
+      servers.push(await startAdminSocket({ dataDir, getHost: () => null }));
+      expect(await readFile(lock, "utf8")).toBe(String(process.pid));
+      expect(process.kill(other.pid!, 0)).toBe(true);
+    } finally { other.kill(); }
   });
   it("recovers a dead owner's stale socket and lock without a second host process", async () => {
     const dataDir = await directory();

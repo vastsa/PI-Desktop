@@ -134,6 +134,8 @@ pub struct ModelBinding {
     /// seed is inherited).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window_percent: Option<u8>,
     /// Provenance of `max_tokens`, independent from the context-window marker.
     /// Absent legacy values keep the historical generic-seed fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]

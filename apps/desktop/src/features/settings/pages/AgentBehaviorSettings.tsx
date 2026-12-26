@@ -9,10 +9,12 @@
  */
 import type { AppSettings, GlobalPermissionMode } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl, SettingsToggle } from "../../../components/ui";
+import { Button, SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
+import { resolveSessionAutoArchiveDays, SESSION_AUTO_ARCHIVE_DAYS } from "../../../lib/session-auto-archive";
 import { ComputerUseSettings } from "../computer-use/ComputerUseSettings";
 import { CommandShellRow, SettingsCard, SettingsRow } from "../primitives";
+import { ProviderRetrySettings } from "./ProviderRetrySettings";
 
 export function AgentBehaviorSettings({
   settings,
@@ -24,18 +26,14 @@ export function AgentBehaviorSettings({
   const { t } = useTranslation();
   return (
     <div className="settings-stack">
-      <SettingsCard
-        title={t("settings.sessionDefaults")}
-        caption={t("settings.sessionDefaultsCaption")}
-      >
-        <SettingsRow title={t("settings.mode")} description={t("settings.modeDesc")}>
+      <SettingsCard title={t("settings.sessionDefaults")}>
+        <SettingsRow title={t("settings.mode")}>
           <SegmentedControl
-            value={settings.defaultMode ?? "agent"}
+            value={settings.defaultMode === "ptc" ? "ptc" : "agent"}
             onChange={(value) => void saveSettings({ defaultMode: value })}
             options={[
               { value: "agent", label: t("settings.modeAgent") },
-              { value: "plan", label: t("settings.modePlan") },
-              { value: "goal", label: t("settings.modeGoal") },
+              { value: "ptc", label: t("settings.modePtc") },
             ]}
             label={t("settings.mode")}
             role="group"
@@ -67,19 +65,46 @@ export function AgentBehaviorSettings({
         <CommandShellRow settings={settings} saveSettings={saveSettings} />
       </SettingsCard>
 
-      <SettingsCard title={t("settings.execution")}>
-        <SettingsRow title={t("settings.backgroundJobContinuation")} description={t("settings.backgroundJobContinuationDesc")}>
-          <SettingsToggle
-            checked={settings.backgroundJobContinuationEnabled === true}
-            label={t("settings.backgroundJobContinuation")}
-            onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== true })}
+      <SettingsCard title={t("settings.sessions")}>
+        <SettingsRow title={t("settings.sessionAutoArchive")} description={t("settings.sessionAutoArchiveDesc")}>
+          <SettingsMenuSelect
+            label={t("settings.sessionAutoArchive")}
+            value={String(resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays) ?? "off")}
+            options={[
+              { id: "off", label: t("settings.sessionAutoArchiveOff") },
+              ...SESSION_AUTO_ARCHIVE_DAYS.map(days => ({ id: String(days), label: t("settings.sessionAutoArchiveDays", { days }) })),
+            ]}
+            onChange={(id) => {
+              const days = resolveSessionAutoArchiveDays(Number(id));
+              if (id === "off" || days) void saveSettings({ sessionAutoArchiveDays: days ?? null });
+            }}
           />
         </SettingsRow>
-        <SettingsRow title={t("settings.codemode")} description={t("settings.codemodeDesc")}>
+      </SettingsCard>
+
+      <SettingsCard title={t("settings.execution")}>
+        {settings.codemodeEnabled === true && (
+          <SettingsRow title={t("settings.legacyAgentScripts")} description={t("settings.legacyAgentScriptsDesc")}>
+            <Button variant="secondary" onClick={() => void saveSettings({ codemodeEnabled: false })}>
+              {t("settings.disableAgentScripts")}
+            </Button>
+          </SettingsRow>
+        )}
+        <SettingsRow
+          title={t("settings.foregroundCacheWarming")}
+          description={t("settings.foregroundCacheWarmingDesc")}
+        >
           <SettingsToggle
-            checked={settings.codemodeEnabled === true}
-            label={t("settings.codemode")}
-            onChange={() => void saveSettings({ codemodeEnabled: settings.codemodeEnabled !== true })}
+            checked={settings.foregroundCacheWarmingEnabled === true}
+            label={t("settings.foregroundCacheWarming")}
+            onChange={() => void saveSettings({ foregroundCacheWarmingEnabled: !settings.foregroundCacheWarmingEnabled })}
+          />
+        </SettingsRow>
+        <SettingsRow title={t("settings.backgroundJobContinuation")} description={t("settings.backgroundJobContinuationDesc")}>
+          <SettingsToggle
+            checked={settings.backgroundJobContinuationEnabled !== false}
+            label={t("settings.backgroundJobContinuation")}
+            onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === false })}
           />
         </SettingsRow>
         <SettingsRow
@@ -92,19 +117,9 @@ export function AgentBehaviorSettings({
             onChange={() => void saveSettings({ infiniteProviderRetry: settings.infiniteProviderRetry !== true })}
           />
         </SettingsRow>
-        <SettingsRow
-          title={t("settings.scheduledTasks")}
-          description={t("settings.scheduledTasksDesc")}
-        >
-          <SettingsToggle
-            checked={settings.scheduledTasksEnabled !== false}
-            label={t("settings.scheduledTasks")}
-            onChange={() => void saveSettings({
-              scheduledTasksEnabled: settings.scheduledTasksEnabled === false,
-            })}
-          />
-        </SettingsRow>
       </SettingsCard>
+
+      <ProviderRetrySettings rules={settings.providerRetryRules ?? []} saveSettings={saveSettings} />
 
       <ComputerUseSettings t={t} settings={settings} saveSettings={saveSettings} />
     </div>

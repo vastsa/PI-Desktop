@@ -13,8 +13,12 @@ import {
 } from "@pi-desktop/shared";
 
 import type { LaunchResolver } from "./launch-resolver.js";
-import { resolveSessionMessageInput } from "./session-message-input.js";
+import { resolveSessionMessageInput, sessionMessageIdForPrompt, type TurnClaim } from "./session-message-input.js";
 import { TurnEventPipeline } from "./turn-events.js";
+import {
+  assertTurnCeilingRecorded,
+  turnCeilingParams,
+} from "./turn-permission-ceiling.js";
 
 /** host-core as the turn lifecycle drives it. `HostProcess` satisfies it. */
 export type RuntimeHostLink = {
@@ -76,6 +80,10 @@ export type RuntimeServiceOptions = {
 
 type FinishTurnOptions = { turnId: string; recoverInflight?: boolean };
 
+// Only the latest row ID is needed for turn admission. Checkpoints and
+// session configuration are outside the host's message content cap.
+const SESSION_METADATA_WINDOW = { messageLimit: 1, contentLimit: 1 } as const;
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Keep the renderer-chosen id when it is a UUID the session does not hold (D288). */
@@ -113,6 +121,7 @@ export class RuntimeService implements RuntimePort {
   private readonly pendingAbortReasons = new Map<string, TurnEndReason>();
   private readonly sessionOperations = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(envelope: AgentEventEnvelope) => void>();
+  private readonly steeringPersistenceListeners = new Set<(sessionId: string, messageId: string, persisted: boolean) => void>();
   private readonly turnEndListeners = new Set<(info: TurnEndedInfo) => void>();
   private readonly events: TurnEventPipeline;
   private readonly detachers: Array<() => void> = [];
@@ -130,6 +139,9 @@ export class RuntimeService implements RuntimePort {
           this.finishTurn(sessionId, status, errorCode, finishOptions),
       },
       emit: (envelope) => this.emit(envelope),
+      steeringPersistence: (sessionId, messageId, persisted) => {
+        for (const listener of this.steeringPersistenceListeners) listener(sessionId, messageId, persisted);
+      },
       log: options.log,
       now: this.now,
       checkpointIntervalMs: options.checkpointIntervalMs,
@@ -228,6 +240,15 @@ export class RuntimeService implements RuntimePort {
     return () => this.listeners.delete(listener);
   }
 
+  hasPendingTranscriptMessage(sessionId: string, messageId: string): boolean {
+    return this.events.hasPendingMessage(sessionId, messageId);
+  }
+
+  onSteeringPersistence(listener: (sessionId: string, messageId: string, persisted: boolean) => void): () => void {
+    this.steeringPersistenceListeners.add(listener);
+    return () => this.steeringPersistenceListeners.delete(listener);
+  }
+
   onTurnEnded(listener: (info: TurnEndedInfo) => void): () => void {
     this.turnEndListeners.add(listener);
     return () => this.turnEndListeners.delete(listener);
@@ -241,9 +262,10 @@ export class RuntimeService implements RuntimePort {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const detach of this.detachers.splice(0)) detach();
-    await this.events.dispose();
     this.listeners.clear();
     this.turnEndListeners.clear();
+    this.steeringPersistenceListeners.clear();
+    await this.events.dispose();
   }
 
   // -------------------------------------------------------------------------
@@ -259,14 +281,15 @@ export class RuntimeService implements RuntimePort {
     if (request.attachments?.length) {
       throw typedError("Prompt attachments are not supported by the headless runtime yet", ErrorCodes.INVALID_ARGUMENT);
     }
+    const dispatchId = sessionMessageIdForPrompt(request);
     try {
-      return await this.withSessionOperation(sessionId, () => this.startTurn(sessionId, request));
+      return await this.withSessionOperation(sessionId, () => this.startTurn(sessionId, request, dispatchId));
     } catch (error) {
-      if (request.sessionMessageId) {
+      if (dispatchId) {
         const host = this.options.getHost();
         await host
           ?.call("session.collaboration.fail", {
-            messageId: request.sessionMessageId,
+            messageId: dispatchId, sessionId,
             error: error instanceof Error ? error.message : String(error),
           })
           .catch((persistenceError: unknown) => {
@@ -281,29 +304,13 @@ export class RuntimeService implements RuntimePort {
     }
   }
 
-  /** True when the effective per-turn mode narrows or otherwise differs from
-   * the session's stored `permissionMode`; used to decide whether to forward a
-   * per-turn override to the sidecar. A widening request has already been
-   * refused by the agent-host bridge before reaching here. */
-  private sessionModeDiffers(
-    session: Record<string, unknown> | null | undefined,
-    effective: string,
-  ): boolean {
-    const stored = session && typeof session.permissionMode === "string" ? session.permissionMode : undefined;
-    return stored !== undefined && stored !== effective;
-  }
-
-  private async startTurn(sessionId: string, request: TurnStartRequest): Promise<{ turnId: string }> {
+  private async startTurn(sessionId: string, request: TurnStartRequest, dispatchId?: string): Promise<{ turnId: string }> {
     const host = this.requireHost();
     const sidecar = this.requireSidecar();
-    const sessionMessage = await resolveSessionMessageInput(host, {
-      sessionId,
-      ...(request.sessionMessageId !== undefined ? { sessionMessageId: request.sessionMessageId } : {}),
-    });
     const settings = await host.call<Record<string, unknown>>("settings.get");
     const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", {
       id: sessionId,
-      messageLimit: 1,
+      ...SESSION_METADATA_WINDOW,
     });
     const session = detail.session;
     if (!session) throw typedError("Session not found", ErrorCodes.NOT_FOUND);
@@ -313,7 +320,9 @@ export class RuntimeService implements RuntimePort {
     const launch = await this.options.launch.resolve(sessionId, session, settings ?? {});
     sidecar.setProjectInstructionRoot(sessionId, launch.projectPath);
 
-    const turnId = await this.beginTurn(sessionId, launch.providerId, launch.modelId, sessionMessage?.origin.messageId);
+    const { turnId, sessionMessage } = await this.claimTurn(
+      sessionId, launch.providerId, launch.modelId, dispatchId, request.permissionCeiling,
+    );
 
     let content = sessionMessage?.content ?? request.content;
     let command: string | undefined;
@@ -357,16 +366,10 @@ export class RuntimeService implements RuntimePort {
         // Rust. The runtime must not replace it with a provider-local UUID.
         turnId,
         content,
+        ...(request.immediateSend ? { immediateSend: true } : {}),
         ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
         attachments: [],
         userMessageId: userMessage.id,
-        // Per-turn permission ceiling override (R1 leftover; spec §7.3). Only
-        // forwarded when the effective mode differs from the session's stored
-        // mode — a widening request has already been refused upstream so any
-        // override that reaches here is narrower than or equal to session.
-        ...(request.effectivePermissionMode && this.sessionModeDiffers(session, request.effectivePermissionMode)
-          ? { permissionMode: request.effectivePermissionMode }
-          : {}),
       });
     } catch (error) {
       await this.finishTurn(sessionId, "error", errorCodeOf(error), { turnId });
@@ -383,23 +386,41 @@ export class RuntimeService implements RuntimePort {
 
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
     const sessionId = request.sessionId.trim();
-    if (!this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
+    if (request.sessionMessageId !== undefined || !this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
+    let steerSent = false;
     try {
       const host = this.requireHost();
       const sidecar = this.requireSidecar();
+      const deliveryId = request.deliveryId;
+      if (deliveryId !== undefined) {
+        const occupied = !UUID_PATTERN.test(deliveryId) ||
+          this.hasPendingTranscriptMessage(sessionId, deliveryId) || (
+          await host.call<{ contains?: boolean }>("session.containsMessage", {
+            id: sessionId, messageId: deliveryId,
+          })
+        ).contains === true;
+        if (occupied) {
+          this.options.log("warn", "steering delivery message id unusable", { sessionId, turnId: request.turnId });
+          return { accepted: false };
+        }
+      }
       await sidecar.call("agent.steeringContext", { sessionId, expectedTurnId: request.turnId });
       const detail = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
         id: sessionId,
-        messageLimit: 1,
+        ...SESSION_METADATA_WINDOW,
       });
       const message: UiMessage = {
-        id: durableUserMessageId(request.sessionMessageId, detail.session?.messages ?? []),
+        // A promoted delivery carries its server-minted steering message id;
+        // the client message id may have been claimed by another write since
+        // admission.
+        id: deliveryId ?? durableUserMessageId(request.userMessageId, detail.session?.messages ?? []),
         role: "user",
         content: request.content,
         status: "complete",
         createdAt: new Date(this.now()).toISOString(),
         steering: true,
       };
+      steerSent = true;
       const result = await sidecar.call<{ accepted?: boolean }>("agent.steer", {
         sessionId,
         expectedTurnId: request.turnId,
@@ -410,7 +431,12 @@ export class RuntimeService implements RuntimePort {
       return { accepted: result?.accepted !== false };
     } catch (error) {
       this.options.log("warn", "steer failed", { sessionId, turnId: request.turnId, error: String(error) });
-      return { accepted: false };
+      const code = errorCodeOf(error);
+      // Context, attachment, and turn-state refusals happen before the steer
+      // RPC can mutate the turn, so the row stays a boundary delivery. Only a
+      // failure of the steer RPC itself has an unknown outcome.
+      if (!steerSent || code === "TURN_NOT_FOUND" || code === "AGENT_BUSY") return { accepted: false };
+      throw error;
     }
   }
 
@@ -461,7 +487,7 @@ export class RuntimeService implements RuntimePort {
     const host = this.requireHost();
     const sidecar = this.requireSidecar();
     const settings = await host.call<Record<string, unknown>>("settings.get");
-    const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", { id: sessionId });
+    const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", { id: sessionId, ...SESSION_METADATA_WINDOW });
     if (!detail.session) throw typedError("Session not found", ErrorCodes.NOT_FOUND);
     const launch = await this.options.launch.resolve(sessionId, detail.session, settings ?? {});
     sidecar.setProjectInstructionRoot(sessionId, launch.projectPath);
@@ -476,6 +502,7 @@ export class RuntimeService implements RuntimePort {
       if (!isRpcTimeoutError(error)) throw error;
       const settled = await host.call<{ session?: Record<string, unknown> | null }>("session.get", {
         id: sessionId,
+        ...SESSION_METADATA_WINDOW,
       });
       const landed = compactionRecordId(settled.session);
       if (landed === startedWith) throw error;
@@ -528,19 +555,43 @@ export class RuntimeService implements RuntimePort {
     }
   }
 
-  /** Open a durable turn row and take ownership of the session for it. */
-  async beginTurn(sessionId: string, providerId: string, modelId: string, sessionMessageId?: string): Promise<string> {
-    const turn = await this.requireHost().call<{ turnId?: string }>("session.beginTurn", {
+  /**
+   * Open a durable turn row and take ownership of the session for it. A
+   * `permissionCeiling` is recorded on the row and bounds every tool decision
+   * of the turn; a Host that does not confirm it gets no turn.
+   */
+  async beginTurn(
+    sessionId: string,
+    providerId: string,
+    modelId: string,
+    sessionMessageId?: string,
+    permissionCeiling?: TurnStartRequest["permissionCeiling"],
+  ): Promise<string> {
+    return (await this.claimTurn(sessionId, providerId, modelId, sessionMessageId, permissionCeiling)).turnId;
+  }
+
+  private async claimTurn(
+    sessionId: string, providerId: string, modelId: string,
+    sessionMessageId?: string, permissionCeiling?: TurnStartRequest["permissionCeiling"],
+  ) {
+    const turn = await this.requireHost().call<TurnClaim>("session.beginTurn", {
       sessionId,
       providerId,
       modelId,
       ...(sessionMessageId ? { sessionMessageId } : {}),
+      ...turnCeilingParams(permissionCeiling),
     });
     const turnId = String(turn?.turnId ?? "").trim();
     if (!turnId) throw new Error("session.beginTurn returned no turn");
     this.activeTurns.set(sessionId, turnId);
     this.events.resetTurnUsage(sessionId);
-    return turnId;
+    try {
+      assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
+      return { turnId, sessionMessage: resolveSessionMessageInput(sessionId, sessionMessageId, turn) };
+    } catch (error) {
+      await this.finishTurn(sessionId, "error", errorCodeOf(error), { turnId });
+      throw error;
+    }
   }
 
   private isActiveTurn(sessionId: string, turnId: string | null | undefined): boolean {

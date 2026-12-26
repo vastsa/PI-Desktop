@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ProjectGroupRecord } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { api } from "../lib/api";
-import { Button, TooltipButton, SegmentedControl, cx } from "../components/ui";
+import { Button, TooltipButton, SegmentedControl } from "../components/ui";
 import {
   IconArchive,
   IconArchiveRestore,
@@ -36,7 +36,7 @@ import {
   groupArchiveRows,
   neighborPath,
   nextArchiveOpenPath,
-  sessionMatchesIndexProject,
+  projectDeletionPaths,
   type ProjectIndexItem,
   type SessionIndexRecord,
   type SortMode,
@@ -67,6 +67,7 @@ export function ProjectsPage() {
   const showToast = useAppStore((s) => s.showToast);
   const [recents, setRecents] = useState<RecentProject[]>(() => loadRecentProjects());
   const [durableProjects, setDurableProjects] = useState<ProjectGroupRecord[]>([]);
+  const [durableRefreshNonce, setDurableRefreshNonce] = useState(0);
   // The host listing is the slow half of the index; until it settles an empty
   // index means "not loaded yet" rather than "no projects".
   const [loadingProjects, setLoadingProjects] = useState(true);
@@ -84,12 +85,12 @@ export function ProjectsPage() {
     roots?: ProjectGroupRecord["roots"];
     legacy?: boolean;
   } | null>(null);
-  // `roots` rides along so the dialog can keep deriving the project's live
-  // running sessions while it is open, instead of a snapshot taken on click.
+  // Keep deriving delete targets from the current project catalog while the dialog is open.
   const [deleteFor, setDeleteFor] = useState<{
     name: string;
     path: string;
-    sessionCount: number;
+    groupId: string;
+    legacy: boolean;
     roots: ProjectGroupRecord["roots"];
   } | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -122,7 +123,7 @@ export function ProjectsPage() {
     return () => {
       canceled = true;
     };
-  }, [sessions]);
+  }, [sessions, durableRefreshNonce]);
 
   const items = useMemo(
     () =>
@@ -170,7 +171,7 @@ export function ProjectsPage() {
 
   const project = filtered.find((item) => item.path === openPath) ?? null;
   const selectedSessions = project
-    ? displayedProjectSessions(sessions, project, query)
+    ? displayedProjectSessions(sessions, project, query, projectDeletionPaths(project, durableProjects))
     : { related: [] as SessionIndexRecord[], displayed: [] as SessionIndexRecord[], sessionSearchMatch: false };
 
   const activate = async (path: string): Promise<boolean> => {
@@ -227,12 +228,13 @@ export function ProjectsPage() {
   };
 
   /** Always require the explicit confirmation dialog before deleting a project. */
-  const requestDeleteProject = (project: ProjectIndexItem, totalSessions: number) => {
+  const requestDeleteProject = (project: ProjectIndexItem) => {
     setMenuFor(null);
     setDeleteFor({
       name: project.name,
       path: project.path,
-      sessionCount: totalSessions,
+      groupId: project.groupId,
+      legacy: project.legacy,
       roots: project.roots,
     });
   };
@@ -273,6 +275,18 @@ export function ProjectsPage() {
   const addProject = () =>
     void openProject().then(() => setRecents(loadRecentProjects()));
 
+  const openProjectFolder = (path: string) => {
+    void api.openProjectFolder(path).catch((error) => {
+      showToast(error instanceof Error ? error.message : String(error), {
+        variant: "error",
+      });
+    });
+  };
+
+  const deletePaths = deleteFor ? projectDeletionPaths(deleteFor, durableProjects) : new Set<string>();
+  const deleteSessions = deleteFor
+    ? sessions.filter((session) => deletePaths.has(normalizeProjectPath(session.projectPath) ?? ""))
+    : [];
   const searching = query.trim().length > 0;
   const displayedSessions = selectedSessions.displayed;
   const visibleCount =
@@ -280,9 +294,6 @@ export function ProjectsPage() {
     INITIAL_VISIBLE_SESSION_COUNT;
   const visibleSessions = displayedSessions.slice(0, visibleCount);
   const hiddenSessionCount = displayedSessions.length - visibleSessions.length;
-  const totalSessions = project
-    ? (sessionCounts.get(project.path) ?? selectedSessions.related.length)
-    : 0;
   const menuOpen = Boolean(project && menuFor === project.path);
   const selectedActive =
     project != null &&
@@ -327,18 +338,6 @@ export function ProjectsPage() {
   return (
     <div className="settings-stack">
       <div className="projects-toolbar">
-        <SegmentedControl
-          value={sort}
-          onChange={(mode) => setSort(mode)}
-          options={[
-            { value: "recent", label: t("project.sortRecent") },
-            { value: "name", label: t("project.sortName") },
-          ]}
-          label={t("project.sortBy")}
-          role="group"
-          className="projects-sort"
-          itemClassName="projects-sort-btn"
-        />
         <div className="projects-search-wrap">
           <IconSearch size={14} aria-hidden="true" />
           <input
@@ -381,6 +380,18 @@ export function ProjectsPage() {
             })}
           </span>
         ) : null}
+        <SegmentedControl
+          value={sort}
+          onChange={(mode) => setSort(mode)}
+          options={[
+            { value: "recent", label: t("project.sortRecent") },
+            { value: "name", label: t("project.sortName") },
+          ]}
+          label={t("project.sortBy")}
+          role="group"
+          className="projects-sort"
+          itemClassName="projects-sort-btn"
+        />
         <div className="projects-toolbar-actions">
           <Button variant="primary" onClick={addProject}>
             <IconPlus size={14} />
@@ -447,6 +458,25 @@ export function ProjectsPage() {
                   locale={locale}
                   onOpenSession={(sessionId) =>
                     void openProjectSession(project.path, sessionId)
+                  }
+                  onOpenFolder={
+                    project.remote ? undefined : () => openProjectFolder(project.path)
+                  }
+                  onEditInstructions={() =>
+                    setInstructionsFor({
+                      name: project.name,
+                      path: project.path,
+                      groupId: project.groupId,
+                      legacy: project.legacy,
+                    })
+                  }
+                  onEditMemory={() =>
+                    setMemoryFor({
+                      name: project.name,
+                      path: project.path,
+                      groupId: project.groupId,
+                      legacy: project.legacy,
+                    })
                   }
                   onNewTask={() => void startTask(project.path)}
                   onRenameSession={setRenameFor}
@@ -588,7 +618,7 @@ export function ProjectsPage() {
                           role="menuitem"
                           className="danger"
                           data-action="delete-project"
-                          onClick={() => requestDeleteProject(project, totalSessions)}
+                          onClick={() => requestDeleteProject(project)}
                         >
                           <IconTrash size={14} />
                           {t("project.delete")}
@@ -652,11 +682,21 @@ export function ProjectsPage() {
             ) {
               renameProject(editProjectFor.path, group.name);
             }
-            setDurableProjects((current) =>
-              current.map((item) =>
-                item.id === group.id || item.id === editProjectFor.groupId ? group : item,
-              ),
+            const savedRootKeys = new Set(
+              group.roots.map((root) => normalizeProjectPath(root.path)),
             );
+            setDurableProjects((current) =>
+              current
+                .map((item) =>
+                  item.id === group.id || item.id === editProjectFor.groupId ? group : item,
+                )
+                .filter(
+                  (item) =>
+                    item.id === group.id ||
+                    !(item.legacy && savedRootKeys.has(normalizeProjectPath(item.primaryPath))),
+                ),
+            );
+            setDurableRefreshNonce((nonce) => nonce + 1);
           }}
           onError={(error) =>
             showToast(error instanceof Error ? error.message : String(error), {
@@ -667,17 +707,30 @@ export function ProjectsPage() {
       ) : null}
       {deleteFor ? (
         <ProjectDeleteDialog
-          project={deleteFor}
-          runningSessionIds={sessions
-            .filter(
-              (session) =>
-                sessionMatchesIndexProject(session, deleteFor) &&
-                runningSessions[session.id] === true,
-            )
+          project={{
+            name: deleteFor.name,
+            path: deleteFor.path,
+            sessionCount: deleteSessions.length,
+            deleteGroup: !deleteFor.legacy && deleteFor.roots.length > 1,
+          }}
+          runningSessionIds={deleteSessions
+            .filter((session) => runningSessions[session.id] === true)
             .map((session) => session.id)}
           onClose={() => setDeleteFor(null)}
           onDeleted={() => {
+            const removedKey = normalizeProjectPath(deleteFor.path);
+            setDurableProjects((current) =>
+              current.filter(
+                (group) =>
+                  group.id !== deleteFor.groupId &&
+                  normalizeProjectPath(group.primaryPath) !== removedKey,
+              ),
+            );
+            setOpenPath((current) =>
+              normalizeProjectPath(current) === removedKey ? null : current,
+            );
             setDeleteFor(null);
+            setDurableRefreshNonce((nonce) => nonce + 1);
             setRecents(loadRecentProjects());
             showToast(t("project.deleted", { name: deleteFor.name }), { variant: "success" });
           }}

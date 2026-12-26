@@ -40,6 +40,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Gauge,
   GripVertical,
   Globe2,
   GitFork,
@@ -57,6 +58,7 @@ import {
   MessageSquare,
   MessageSquarePlus,
   Monitor,
+  Smartphone,
   Moon,
   MoreHorizontal,
   Music,
@@ -98,6 +100,7 @@ import {
   Video,
   Volume2,
   Webhook,
+  Wifi,
   Workflow,
   Wrench,
   X,
@@ -165,6 +168,8 @@ export const IconNewSession = icon(MessageSquarePlus);
 export const IconFolder = icon(Folder);
 export const IconFolderOpen = icon(FolderOpen);
 export const IconNewProject = icon(FolderPlus);
+/** Context-budget meter in the composer model picker. */
+export const IconGauge = icon(Gauge);
 export const IconGripVertical = icon(GripVertical);
 export const IconFileText = icon(FileText);
 export const IconGlobe = icon(Globe2);
@@ -245,6 +250,8 @@ export const IconServer = icon(Server);
 export const IconSun = icon(Sun);
 export const IconMoon = icon(Moon);
 export const IconMonitor = icon(Monitor);
+export const IconSmartphone = icon(Smartphone);
+export const IconWifi = icon(Wifi);
 export const IconPet = icon(PawPrint);
 export const IconSnapshot = icon(RotateCw);
 export const IconGear = icon(Settings);

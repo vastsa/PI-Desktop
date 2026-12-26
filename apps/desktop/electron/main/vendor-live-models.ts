@@ -18,13 +18,13 @@ const MAX_ERROR_EXCERPT_CHARS = 300;
  * keep it at a current Codex CLI release.
  * pi-ai does not call this endpoint and exposes no Codex client version, so
  * this is the version of the official Codex CLI (github.com/openai/codex)
- * that lists the current ChatGPT models: Codex's bundled catalog sets
- * `minimal_client_version` 0.166.0 for `gpt-6.2-sol` and `gpt-6.2-astra`, so
- * 0.159.2 hid them (#2411); 0.169.1 is the release current on 2026-11-17.
+ * that lists the current ChatGPT models. Codex's model catalog sets
+ * `minimal_client_version` 0.177.0 for `gpt-6.3-astra`; the 0.177.1 release
+ * meets that threshold and the earlier 0.166.0 threshold for GPT-6.2 (#2411).
  * Bump it to a newer Codex CLI release when a model the account can use is
  * missing from this list.
  */
-export const CODEX_MODELS_CLIENT_VERSION = "0.169.1";
+export const CODEX_MODELS_CLIENT_VERSION = "0.177.1";
 
 const NON_CONVERSATION_MODEL =
   /(?:^|[-_/])(?:imagine|image|video|tts|stt|speech|embed(?:ding)?|whisper|aurora|flux|realtime|moderation)(?:$|[-_/])/i;

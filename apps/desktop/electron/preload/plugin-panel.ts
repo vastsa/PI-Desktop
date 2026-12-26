@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { adoptInitialViewLocation, pluginViewTransport } from "./plugin-view-standby";
+import { createPluginUserGestureState, PLUGIN_USER_GESTURE_EVENTS } from "../shared/plugin-user-gesture";
+import { COMPOSER_FILE_DRAG_TYPE } from "@pi-desktop/shared/file-line-reference";
 import {
   PLUGIN_PANEL_TITLEBAR_HEIGHT,
   PLUGIN_PANEL_CHROME_META_NAME,
   PLUGIN_PANEL_CHROME_VERSION,
   PLUGIN_PANEL_CHROME_PAINT_THROUGH_VERSION,
   PLUGIN_PANEL_COMPOSER_FILE_LINES_ARGUMENT,
+  PLUGIN_PANEL_COMPOSER_FILE_DRAG_CHANNEL,
   PLUGIN_PANEL_EMBEDDED_ARGUMENT,
   PLUGIN_PANEL_WIDGET_ARGUMENT,
   PLUGIN_PANEL_LAUNCH_EVENT,
@@ -40,21 +44,68 @@ ipcRenderer.on(`pi-plugin-panel-event:${PLUGIN_PANEL_LAUNCH_EVENT}`, (
     payload: incoming.payload,
   };
 });
+const composerFileLines = process.argv.includes(PLUGIN_PANEL_COMPOSER_FILE_LINES_ARGUMENT);
+let composerDragStart: DragEvent | undefined;
+if (composerFileLines) {
+  window.addEventListener("dragstart", (event) => {
+    composerDragStart = event.isTrusted ? event : undefined;
+    // Clear after synchronous handlers even when the page never uses the bridge.
+    queueMicrotask(() => {
+      if (composerDragStart === event && event.eventPhase === Event.NONE) composerDragStart = undefined;
+    });
+  }, true);
+  window.addEventListener("dragend", () => { composerDragStart = undefined; }, true);
+}
+// A bridge call made directly from a trusted input handler is a user action
+// the host may use to bring the main window forward. The window closes once
+// the event's task ends, so timers and answer callbacks stay background work.
+let gestureResetTimer: ReturnType<typeof setTimeout> | null = null;
+const userGesture = createPluginUserGestureState((reset) => {
+  if (gestureResetTimer !== null) clearTimeout(gestureResetTimer);
+  gestureResetTimer = setTimeout(() => {
+    gestureResetTimer = null;
+    reset();
+  }, 0);
+});
+for (const type of PLUGIN_USER_GESTURE_EVENTS) {
+  window.addEventListener(
+    type,
+    (event) => userGesture.observe(event),
+    { capture: true, passive: true },
+  );
+}
+const isGestureActive = () => userGesture.active();
+
 const bridge = {
-  ...(process.argv.includes(PLUGIN_PANEL_COMPOSER_FILE_LINES_ARGUMENT)
-    ? { capabilities: { composerFileLines: true } }
-    : {}),
-  invoke: async (channel: string, payload?: Record<string, unknown>) => {
-    return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
-  },
-  // Compatibility with the sample panel's older shape.
-  send: (channel: string, payload?: Record<string, unknown>) => {
-    return ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {});
-  },
+  ...(composerFileLines ? {
+    capabilities: { composerFileLines: true },
+    startComposerFileDrag: (payload: { workspace: string; path: string }): boolean => {
+      const event = composerDragStart;
+      if (!event?.eventPhase || !event.dataTransfer) return false;
+      composerDragStart = undefined;
+      // The native data store is writable only during this dragstart.
+      const token: unknown = ipcRenderer.sendSync(PLUGIN_PANEL_COMPOSER_FILE_DRAG_CHANNEL, payload);
+      if (typeof token !== "string") return false;
+      event.dataTransfer.setData(COMPOSER_FILE_DRAG_TYPE, token);
+      return true;
+    },
+  } : {}),
+  ...pluginViewTransport,
+  invoke: (channel: string, payload?: Record<string, unknown>) =>
+    pluginViewTransport.invoke(channel, payload, isGestureActive()),
+  send: (channel: string, payload?: Record<string, unknown>) =>
+    pluginViewTransport.send(channel, payload, isGestureActive()),
   on: (event: string, handler: (...args: unknown[]) => void) => {
-    const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => handler(...args);
+    let subscribed = true;
+    const deliver = (...args: unknown[]) => { if (subscribed) handler(...args); };
+    const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => deliver(...args);
     ipcRenderer.on(`pi-plugin-panel-event:${event}`, wrapped);
-    return () => ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
+    const unsubscribe = () => {
+      subscribed = false;
+      ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
+    };
+    adoptInitialViewLocation(event, deliver);
+    return unsubscribe;
   },
   /**
    * The launcher input that summoned this panel, or null.

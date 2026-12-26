@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
  * What the shared container shows once a task is over.
  *
  * host-core keeps a finished task in its registry so its output stays readable
- * and the renderer can show the exit code for the grace window; the entry is
- * not deleted when the row leaves the container. The container must therefore
- * answer to the rows it can render, never to the registry's full session list —
- * otherwise a stopped or self-exited command leaves a permanent
- * "1 background tasks" header with no row to stop, dismiss, or read.
+ * by id; the entry is not deleted when the row leaves the container. The
+ * container must therefore answer to the rows it can render, never to the
+ * registry's full session list — otherwise a stopped or self-exited command
+ * leaves a permanent "1 background tasks" header with no row to stop, dismiss,
+ * or read.
  *
  * Rendered through the real container, store, and locale with the task data
  * layer stubbed, so the assertion is what the user actually sees.
@@ -141,15 +141,22 @@ test("an expanded task shows the complete multiline command above its output", a
     });
     const detail = html.match(/<code class="task-command-detail">([\s\S]*?)<\/code>/);
     assert.equal(detail?.[1], command);
-    const output = html.indexOf('<pre class="task-output">—</pre>');
+    const output = html.indexOf('<pre class="task-output"');
     assert.ok(output > html.indexOf(detail[0]), "the command appears above its empty output");
   });
 });
 
-test("a finished row inside its grace window still counts", async () => {
+test("a finished row the container still shows raises no live count", async () => {
   await withDockRender(({ render }) => {
+    // The hook keeps an ended row only while its output is being read (#2632);
+    // the container renders whatever rows it is given with no rule of its own.
     const finished = task("t-grace", "exited", 0);
-    const html = render({ tasks: [finished], sessionTasks: [finished, task("t-hidden", "stopped")] });
+    const html = render({
+      tasks: [finished],
+      sessionTasks: [finished],
+      expandedId: "t-grace",
+      output: { id: "t-grace", stdout: "", stderr: "", truncated: false },
+    });
     assert.match(html, /1 background tasks/);
     assert.doesNotMatch(html, /running/, "a finished row raises no live count");
     assert.match(html, /pnpm dev t-grace/);
@@ -179,7 +186,7 @@ test("a checklist keeps the container without inventing an empty task panel", as
       sessionTasks: [task("t-stopped", "stopped")],
       todos: [{ content: "ship the dock fix", status: "in_progress", priority: "high" }],
     });
-    assert.match(html, /class="todo-dock-list"/);
+    assert.match(html, /class="todo-timeline-list"/);
     assert.match(html, /ship the dock fix/);
     assert.doesNotMatch(html, /class="task-list"/, "no renderable row means no task panel");
     assert.doesNotMatch(
@@ -204,11 +211,11 @@ for (const activeTab of ["todo", "tasks"]) {
       assert.match(html, /role="tablist"/);
       assert.match(html, /1 running/, "the shared header still reports live work");
       if (activeTab === "todo") {
-        assert.match(html, /class="todo-dock-list"/);
+        assert.match(html, /class="todo-timeline-list"/);
         assert.doesNotMatch(html, /class="task-list"/, "tasks must not leak into Todo");
       } else {
         assert.match(html, /class="task-list"/);
-        assert.doesNotMatch(html, /class="todo-dock-list"/, "todos must not leak into Tasks");
+        assert.doesNotMatch(html, /class="todo-timeline-list"/, "todos must not leak into Tasks");
       }
     });
   });
@@ -240,7 +247,7 @@ test("the working step sweeps only while its session runs, so an idle window sto
 });
 
 
-test("task actions distinguish stopping, dismissing, and cancelling continuation", async () => {
+test("task actions expose only Stop for running tasks and Dismiss for finished tasks (no manual continuation buttons)", async () => {
   await withDockRender(({ render }) => {
     for (const state of ["running", "exited", "failed", "stopped"]) {
       for (const continuation of [undefined, "pending", "cancelled"]) {
@@ -248,11 +255,8 @@ test("task actions distinguish stopping, dismissing, and cancelling continuation
         const html = render({ tasks: [row], sessionTasks: [row] });
         const context = `${state}, continuation=${continuation}`;
         assert.equal(/>Stop<\/button>/.test(html), state === "running", context);
-        assert.equal(/>Dismiss<\/button>/.test(html), state !== "running" && continuation !== "pending", context);
-        assert.equal(/>Cancel continuation<\/button>/.test(html), continuation === "pending", context);
-        if (state !== "running" && continuation === "pending") {
-          assert.match(html, /Waiting to resume/, context);
-        }
+        assert.equal(/>Dismiss<\/button>/.test(html), state !== "running", context);
+        assert.equal(/>Cancel continuation<\/button>/.test(html), false, context);
       }
     }
   });

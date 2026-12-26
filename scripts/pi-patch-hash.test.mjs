@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const patchDependencyCheck = join(here, "check-pi-dependencies.mjs");
 const patchCheck = join(here, "check-pi-patches.mjs");
 
-const TARGET = "1.5.2";
+const TARGET = "1.11.0";
 const PATCHED = [
   {
     name: "@earendil-works/pi-agent-core",
@@ -20,9 +20,9 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-ai",
-    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After"],
+    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator", "relaxRequiredRefLoops"],
     extra: [
-      '+{"openai-completions":{"chat:deepseek-flash":{"baseUrl":"https://api.deepseek.com","compat":{"supportsMidConvoSystemMessages":true}}}}',
+      "diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts",
       "diff --git a/dist/index.d.ts b/dist/index.d.ts",
       "diff --git a/dist/types.d.ts b/dist/types.d.ts",
       "diff --git a/dist/providers/compat-schema.d.ts b/dist/providers/compat-schema.d.ts",
@@ -34,7 +34,7 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "SUMMARIZATION_HANDOFF_RULES"],
     extra: "+export declare function estimateProjectedContextTokens(",
   },
 ];

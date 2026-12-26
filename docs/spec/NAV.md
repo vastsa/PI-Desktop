@@ -11,6 +11,7 @@
 - [00-overview.md](01-product/00-overview.md)
 - [01-product-scope.md](01-product/01-product-scope.md)
 - [02-non-goals.md](01-product/02-non-goals.md)
+- [LAN WebUI MVP](01-product/03-lan-webui-mvp.md)
 
 ## 2. Architecture
 - [README.md](02-architecture/README.md)
@@ -109,6 +110,7 @@
 - [16-trusted-extensions.md](07-plugins/16-trusted-extensions.md)
 - [17-plugin-glossary.md](07-plugins/17-plugin-glossary.md)
 - [18-plugin-launcher.md](07-plugins/18-plugin-launcher.md)
+- [19-session-experts.md](07-plugins/19-session-experts.md)
 
 ## 8. Meta
 - [README.md](08-meta/README.md)

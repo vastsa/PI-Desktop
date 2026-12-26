@@ -1,0 +1,11 @@
+diff --git a/out/httpExecutor.js b/out/httpExecutor.js
+--- a/out/httpExecutor.js
++++ b/out/httpExecutor.js
+@@ -270,6 +270,7 @@ class HttpExecutor {
+         this.addRedirectHandlers(request, requestOptions, options.callback, redirectCount, requestOptions => {
+             this.doDownload(requestOptions, options, redirectCount++);
+         });
++        options.onCancel(() => request.abort());
+         request.end();
+     }
+     createMaxRedirectError() {

@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import ts from "typescript";
+import * as hostRuntime from "@pi-desktop/host-runtime";
 import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 
@@ -45,10 +46,7 @@ function createSessionOperations() {
   };
 }
 
-function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
-  const admissionTail =
-    resolveSessionMessageInput ??
-    (async () => { throw new Error("sentinel: prompt admission tail"); });
+function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
   const handlers = new Map();
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
@@ -58,6 +56,10 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     setProjectInstructionRoot() {},
   };
   const agentIpc = load("../electron/main/ipc/agent-ipc.ts", {
+    "../agent-host-bridge": {
+      TRUSTED_STEERING_DELIVERY: Symbol("test-trusted-steering-delivery"),
+      TRUSTED_AGENT_HOST_MESSAGE_ID: Symbol("test-trusted-agent-host-message-id"),
+    },
     "@pi-desktop/shared": {
       IPC,
       ErrorCodes,
@@ -67,9 +69,16 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
       isGlobalPermissionMode: () => false,
       isRpcTimeoutError: () => false,
     },
+    "./composer-ipc": {},
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
     "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),
+    "../runtime/background-stop": {
+      stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
+    },
+    "../runtime/subagent-handoff": load("../electron/main/runtime/subagent-handoff.ts", {
+      "./background-continuations": {},
+    }),
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
@@ -83,23 +92,22 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     },
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
-    "../runtime/user-message-provenance": { isAutomationRequest: () => false },
-    "@pi-desktop/host-runtime": {
-      executionFromResponse: () => null,
-      resolveSessionMessageInput: admissionTail,
-    },
+    "../runtime/user-message-provenance": { isAutomationRequest: () => false, isInternalPrompt: () => false },
+    "../runtime/scheduled-runner": { bindScheduledRun: () => undefined, soleLegacyRunIdForSession: () => undefined },
+    "@pi-desktop/host-runtime": hostRuntime,
   });
   agentIpc.registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => sidecar,
-    getAgentHostBridge: () => ({ markAborting() {} }),
+    getAgentHostBridge: () => ({ markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
     logger: { app() {} },
     agentExtensions: { cancelPrompts() {} },
     cancelSessionTools() {},
     persistenceOutbox: { dropSession: async () => undefined },
     dataDir: "data-dir",
     activeTurns,
+    subagentContinuations,
     completionNoticeTurns: new Set(),
     recordTurnStart() {},
     isTurnDispatchable: () => true,
@@ -132,18 +140,64 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
 const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
 const prompt = (h, req) => h.handlers.get(IPC.invoke.agentPrompt)(req);
 const abort = (h, req) => h.handlers.get(IPC.invoke.agentAbort)(req);
+const getStatus = (h, sessionId) => h.handlers.get(IPC.invoke.agentGetStatus)(sessionId);
+
+test("agentGetStatus reports running until Main clears activeTurns after turn finalization", async () => {
+  const h = buildHarness({
+    hostCall: async () => ({ ok: true }),
+    sidecarCall: async (method) => {
+      assert.equal(method, "agent.getStatus");
+      return { status: { sessionId: "s1", isRunning: false, pendingToolConfirmations: 0 } };
+    },
+  });
+  h.activeTurns.set("s1", "turn-finalizing");
+  const whileFinalizing = await getStatus(h, "s1");
+  assert.equal(whileFinalizing.status.isRunning, true);
+  assert.equal(whileFinalizing.status.currentTurnId, "turn-finalizing");
+  h.activeTurns.delete("s1");
+  const afterRelease = await getStatus(h, "s1");
+  assert.equal(afterRelease.status.isRunning, false);
+});
+
+test("Stop All reports host cancellation failure rather than acknowledging success", async () => {
+  const harness = buildHarness({ hostCall: async () => { throw new Error("stop failed"); }, sidecarCall: async () => ({ ok: true }) });
+  await assert.rejects(abort(harness, { sessionId: "s1", scope: "all" }), /stop failed/);
+});
+
+test("Stop All revokes reports claimed while the session is stopping, unlike a turn-only abort", async () => {
+  const pending = new Set(["before-stop"]);
+  const h = buildHarness({
+    hostCall: async () => ({ ok: true }),
+    sidecarCall: async (method, { scope }) => {
+      assert.equal(method, "agent.abort");
+      if (scope === "all") pending.add("settled-during-stop");
+      return { ok: true };
+    },
+    subagentContinuations: { cancel(sessionId) {
+      assert.equal(sessionId, "s1");
+      pending.clear();
+    } },
+  });
+  await abort(h, { sessionId: "s1", scope: "turn" });
+  assert.deepEqual([...pending], ["before-stop"]);
+  await abort(h, { sessionId: "s1", scope: "all" });
+  assert.deepEqual([...pending], []);
+});
 
 test("a prompt that queues behind compaction setup is refused by the compacting mark", async () => {
   let releaseSettings;
   let releaseCompact;
   let turnHostCalls = 0;
   const h = buildHarness({
-    hostCall: async (method) => {
+    hostCall: async (method, input) => {
       if (method === "settings.get") {
         await new Promise((resolve) => { releaseSettings = resolve; });
         return {};
       }
-      if (method === "session.get") return { session: { id: "s1", compactionRecordId: "c0" } };
+      if (method === "session.get") {
+        assert.deepEqual(input, { id: "s1", messageLimit: 1, contentLimit: 1 });
+        return { session: { id: "s1", compactionRecordId: "c0" } };
+      }
       turnHostCalls += 1;
       return {};
     },
@@ -180,6 +234,7 @@ test("abort does not wait for the in-flight compaction, and the mark clears when
   const h = buildHarness({
     hostCall: async (method) => {
       if (method === "session.get") return { session: { id: "s1", compactionRecordId: "c0" } };
+      if (method === "session.beginTurn") throw new Error("sentinel: prompt reached beginTurn");
       return {};
     },
     sidecarCall: async (method) => {
@@ -229,6 +284,7 @@ test("a duplicate compact is refused at admission and never clears the first gua
   const h = buildHarness({
     hostCall: async (method) => {
       if (method === "session.get") return { session: { id: "s1", compactionRecordId: "c0" } };
+      if (method === "session.beginTurn") throw new Error("sentinel: prompt reached beginTurn");
       return {};
     },
     sidecarCall: async (method) => {

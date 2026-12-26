@@ -9,7 +9,7 @@ import type { GlobalPermissionMode } from "./permissions.js";
 import type { PluginMarketSource } from "./plugins.js";
 import type { SpeechSettings } from "./speech.js";
 import type { ThinkingLevel } from "./models.js";
-import type { UpdatePreference } from "./platform.js";
+import type { UpdateChannel, UpdatePreference } from "./platform.js";
 import type { LiveVoiceSettings } from "./live-voice.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
@@ -37,21 +37,26 @@ export type JevKeyCheckResult = {
  */
 export type CloseBehavior = "ask" | "tray" | "quit";
 
-export type TranscriptDisplayMode = "flat" | "command-first" | "fully-folded";
+export type TranscriptDisplayMode = "command-first" | "fully-folded";
 
 /**
- * How subagents are presented (issue #2549).
+ * How subagents are presented in the transcript (issue #2549).
  *
- * - `transcript` (default): delegation cards show the topology in the transcript.
- * - `bar`: a session-scoped avatar row appears above the composer while work is
- *   active. The transcript uses ordinary expandable tool rows in place of cards,
- *   including after settlement. Tool history, lifecycle rows and Work panel
- *   records remain available.
+ * - `transcript` (default, "Topology"): each fan-out is a main-agent card
+ *   linked to one node per delegate.
+ * - `rows` ("Single rows"): each delegation is its own card with the
+ *   delegate's avatar, live status, model and description. Selecting it
+ *   opens the delegate's Work panel record.
+ *
+ * The retired `bar` value (an avatar row above the composer) is still read
+ * as `rows`, its closest transcript presentation, without rewriting the
+ * stored value. Tool history, lifecycle rows and Work panel records are the
+ * same in both styles.
  *
  * Presentation only: neither value changes what a delegate does or what the
  * host executes.
  */
-export type SubagentStyle = "transcript" | "bar";
+export type SubagentStyle = "transcript" | "rows";
 
 /**
  * Preferences for the user-supplied boot animation (D679 / ADR 0338).
@@ -80,6 +85,8 @@ export type AppSettings = {
   defaultModelId?: string;
   /** Per-install update behavior; absent uses the package's safe default. */
   updatePreference?: UpdatePreference;
+  /** Release channel the updater follows; absent follows stable. */
+  updateChannel?: UpdateChannel;
   /** Last manually announced release; kept local to avoid repeating notices. */
   lastNotifiedUpdateVersion?: string;
   /** Host speech bindings. Absent means voice actions stay disabled. */
@@ -89,6 +96,8 @@ export type AppSettings = {
   /** Granted native application control (ADR 0342); off and unbound by default. */
   computerUse?: import("../computer-use.js").ComputerUseSettings;
   defaultMode: Mode;
+  /** Extra retry conditions per provider. Absent or empty preserves the default policy. */
+  providerRetryRules?: import("../provider-retry-rules.js").ProviderRetryRule[];
   /**
    * Keep retryable provider/network failures retrying until the request succeeds.
    * Absent and false use the bounded ten-retry policy.
@@ -105,8 +114,7 @@ export type AppSettings = {
   codemodeEnabled?: boolean;
   /** Prevent idle system sleep while this desktop app runs; off when absent. */
   keepAwakeWhileRunning?: boolean;
-  /** Enable scheduled task UI, tools and new runs. Absent means enabled. */
-  scheduledTasksEnabled?: boolean;
+  foregroundCacheWarmingEnabled?: boolean;
   /** Configured command shell for the agent Bash protocol tool. */
   defaultCommandShell?: CommandShellId;
   /** @deprecated Retained for one-time migration into pi.prompt-enhancement. */
@@ -148,10 +156,41 @@ export type AppSettings = {
    */
   fontFamily?: string;
   /**
-   * Global UI type scale (D343). `1` is the product `--text-*` ramp.
+   * Transcript / markdown reply font stack (CSS `font-family` value) applied
+   * to `--font-reply`. Absent and `""` both mean the built-in body stack —
+   * system sans plus an explicit CJK tier — which is independent of
+   * `fontFamily`, so choosing an interface font never changes the transcript.
+   */
+  replyFontFamily?: string;
+  /**
+   * Code/monospace font stack (CSS `font-family` value) applied to
+   * `--font-mono`, independent of `fontFamily`, which styles the interface.
+   * Absent and `""` both mean the bundled JetBrains Mono token stack, so a
+   * stored value from an older build needs no migration.
+   */
+  codeFontFamily?: string;
+  /**
+   * Interface type scale (D343). `1` is the product `--text-*` ramp.
    * Absent means 1. Range 0.8–1.5 in 0.025 steps. Window zoom is independent.
    */
   fontScale?: number;
+  /**
+   * Reply type scale, applied only inside `.prose-chat`, the prompt message
+   * bubbles, and the code inside them. Absent means 1 (the default ramp):
+   * the reply axis is independent of `fontScale`. A document written before
+   * `typographyAxesVersion` that stored only `fontScale` reads with its reply
+   * scale pinned to that value once, so its transcript keeps the size it
+   * already showed.
+   */
+  fontScaleReply?: number;
+  /**
+   * Typography axes this settings document was written with. This build
+   * writes `2` (`TYPOGRAPHY_AXES_VERSION`): the reply scale is an independent
+   * axis. Absent means the document predates that split, so
+   * `normalizeSettings` pins the stored interface scale into `fontScaleReply`
+   * once. Portable config sync carries the marker with the typography fields.
+   */
+  typographyAxesVersion?: number;
   /**
    * Show model reasoning in the transcript. Off keeps the live thinking
    * indicator visible and hides completed reasoning rows and excerpts; absent
@@ -163,7 +202,6 @@ export type AppSettings = {
   /**
    * How the assistant turn's process is grouped in the transcript.
    *
-   * - `flat`: one outer process disclosure, no nested activity groups.
    * - `command-first`: run rows stay standalone; other activity groups.
    * - `fully-folded`: the v0.20.0 layout; run rows join activity groups.
    *
@@ -172,15 +210,6 @@ export type AppSettings = {
    */
   transcriptDisplayMode?: TranscriptDisplayMode;
   /**
-   * Fold a settled activity group by default (issue #2094).
-   *
-   * `false` keeps every settled group open; absent and `true` fold them, so a
-   * completed turn expands to a compact list of what the agent did. There is no
-   * other tier: the old "groups of up to four rows stay open" rule is gone,
-   * because a switch labelled auto-collapse must not still collapse something.
-   */
-  autoCollapseSettledGroups?: boolean;
-  /**
    * Fold reasoning that is no longer being generated (issue #2094).
    *
    * Only meaningful while `showThinking` renders reasoning rows. `false` keeps
@@ -188,6 +217,8 @@ export type AppSettings = {
    * the row the live turn is still streaming.
    */
   autoCollapseThinking?: boolean;
+  /** Open the context card on entry to a local conversation. Missing means on. */
+  sessionContextDefaultOpen?: boolean;
   /**
    * @deprecated Replaced by `transcriptDisplayMode`. Retained for persisted
    * settings and older clients; current rendering no longer reads it.
@@ -214,6 +245,7 @@ export type AppSettings = {
    * session disabled long ago is not stuck without a switch to re-enable it.
    */
   contextCompaction?: ContextCompactionSettings;
+  contextStrategy?: string;
   /** User overrides for the shared application shortcut map. */
   keybindings?: KeybindingOverrides;
   /** Unlocks the devtools console (settings button, F12, macOS View menu). */
@@ -254,14 +286,6 @@ export type AppSettings = {
    */
   chatContentMaxWidth?: number;
   /**
-   * Opt-in smooth streaming display (D152 amendment). When enabled, incoming
-   * stream chunks are released character-by-character through a
-   * requestAnimationFrame loop instead of appearing as whole blocks.
-   * Absent and true enable smooth rendering; false disables it. Automatically
-   * disabled when the system prefers reduced motion.
-   */
-  smoothStreaming?: boolean;
-  /**
    * Render inline interactive visualizations in the transcript (ADR
    * `gen-ui-inline-visualization`). Absent and false keep the feature off: the
    * system prompt carries no visualization directory, the
@@ -273,7 +297,8 @@ export type AppSettings = {
   inlineVisualizations?: boolean;
   /**
    * Subagent presentation; see `SubagentStyle`. An absent or unknown value
-   * reads as `transcript`; reading a missing field never persists the default.
+   * reads as `transcript` and a stored legacy `bar` reads as `rows`; reading
+   * never persists either result.
    */
   subagentStyle?: SubagentStyle;
   /**
@@ -282,22 +307,15 @@ export type AppSettings = {
    * platforms. Absent and false mean the system manages sleep normally.
    */
   preventScreenSleep?: boolean;
-  /**
-   * Sidebar project "running" affordances. The master switch gates both
-   * sub-switches; absent means enabled — the renderer normalizes
-   * `!== false` to on, so a fresh install shows the running badge and rail
-   * until the user turns them off (#1749).
-   */
   sidebarRunningIndicators?: boolean;
   /** Count badge beside a project name. On unless explicitly disabled. */
   sidebarRunningBadge?: boolean;
-  /** Activity rail down the project group. On unless explicitly disabled. */
-  sidebarRunningRail?: boolean;
   /**
    * Last-reply date shown at the right edge of session rows. Absent means
    * disabled, so a fresh install shows a clean sidebar until the user opts in.
    */
   sidebarSessionTime?: boolean;
+  sessionAutoArchiveDays?: 7 | 14 | 30 | null;
   /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released
@@ -306,12 +324,6 @@ export type AppSettings = {
   sidebarModules?: SidebarModulePreferences;
   /** Voice input settings (D-voice-runtime). */
   voice?: VoiceInputSettings;
-  /**
-   * Opt-in radial context menu for the empty transcript background. Absent
-   * keeps the vertical menu; see `RadialMenuPreferences` for the direction
-   * defaults.
-   */
-  radialMenu?: RadialMenuPreferences;
   onboardingDismissed: boolean;
 };
 
@@ -352,34 +364,3 @@ export type SidebarModuleId =
 
 /** `false` hides a module; absent or `true` shows it. */
 export type SidebarModulePreferences = Partial<Record<SidebarModuleId, boolean>>;
-
-/**
- * One action the transcript background radial menu can place on a direction.
- * `none` leaves that direction empty, so a ring can carry fewer than four
- * actions without inventing a fifth one.
- */
-export type RadialMenuAction =
-  | "copy-conversation"
-  | "select-conversation"
-  | "copy-last-answer"
-  | "scroll-top"
-  | "scroll-bottom"
-  | "open-browser"
-  | "open-work-panel"
-  | "open-project-folder"
-  | "none";
-
-export type RadialMenuDirection = "up" | "right" | "down" | "left";
-
-/**
- * Per-direction placement for the transcript background radial menu.
- * Absent fields fall back to the released defaults; `enabled` is opt-in, so an
- * absent object keeps the vertical context menu every existing build ships.
- */
-export type RadialMenuPreferences = {
-  enabled?: boolean;
-  up?: RadialMenuAction;
-  right?: RadialMenuAction;
-  down?: RadialMenuAction;
-  left?: RadialMenuAction;
-};

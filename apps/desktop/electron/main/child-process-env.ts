@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+
 /**
  * The environment a restricted child process is allowed to inherit.
  *
@@ -55,10 +58,26 @@ export function minimalChildEnv(): Record<string, string> {
 }
 
 /** The environment of a plugin's own utility process: minimal, plus its identity. */
-export function pluginChildEnv(pluginId: string): Record<string, string> {
-  return {
+export function pluginChildEnv(
+  pluginId: string,
+  pluginPath?: string,
+  resourcesPath?: string,
+): Record<string, string> {
+  const env: Record<string, string> = {
     ...minimalChildEnv(),
     PI_PLUGIN_ID: pluginId,
     NODE_ENV: process.env.NODE_ENV ?? "production",
   };
+  const sshAgent = process.env.SSH_AUTH_SOCK;
+  if (sshAgent && pluginId === "pi.file-manager" && pluginPath && resourcesPath) {
+    try {
+      // A package using the same plugin ID must not inherit the user's agent.
+      if (realpathSync(pluginPath) === join(realpathSync(resourcesPath), "plugins", pluginId)) {
+        env.SSH_AUTH_SOCK = sshAgent;
+      }
+    } catch {
+      // An unavailable or unresolvable package path receives the minimal environment.
+    }
+  }
+  return env;
 }

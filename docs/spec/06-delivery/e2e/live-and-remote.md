@@ -344,6 +344,11 @@ browser milestones are scheduled.
   `CURSOR_EXPIRED` and a snapshot with a new epoch; a durable gap never causes
   the client to guess or apply out-of-order state; and the SSE path behaves
   identically.
+- **Oversized payload regression**: After `pnpm --filter '@pi-desktop/racp...' build`,
+  run `node --expose-gc scripts/e2e-racp-replay-preview.mjs`. With the client
+  disconnected, the in-memory RACP harness records eight 2 MiB tool results.
+  Check that the retained heap stays below 4 MiB after GC and that a new
+  client replays all eight bounded previews in sequence from the saved cursor.
 - **Specs linked**: `03-runtime/19-remote-agent-control-protocol.md` §§5.3,
   5.4, 7.2, and 8, `02-architecture/05-remote-agent-control.md` §8
 - **Acceptance**: Recovery, Quality
@@ -483,11 +488,16 @@ browser milestones are scheduled.
 - **Steps**: Open Settings → Remote Hosts and click **New project** on the
   intended host. Confirm the shared Create project dialog has Remote selected
   and that host preselected. Browse through a separate folder dialog,
-  cancel/reopen, navigate parent/child and confirm a directory. Enter a custom
+  cancel/reopen and navigate parent/child. At the Host browse root check that
+  Parent is disabled. Enter its parent in both the picker and the project form,
+  then retry with an allowed directory. Enter a custom
   name, create, rename and reopen the project. Start a normal local chat, choose
   a local model and send a request that invokes Read and Bash remotely. Approve
   locally, cancel a command, disconnect/reconnect and retry explicitly.
-- **Expected**: Focus and drafts survive picker cancellation. Late host responses
+- **Expected**: Both out-of-root attempts show a localized access error, not a
+  connection failure or raw diagnostic. Neither creates a project. Retrying
+  within the root succeeds without reconnecting. Focus and drafts survive
+  picker cancellation. Late host responses
   cannot replace the current host selection. Project metadata and sessions are
   local and stable after reload, including name/memory/instructions and ordinary
   sidebar/archive operations. Model requests and provider secrets never appear
@@ -508,6 +518,38 @@ browser milestones are scheduled.
   and the fixture's user approval action are controlled test boundaries.
 - **Status**: Candidate implementation; real SSH release validation remains the
   separately provisioned E2E-231 scenario.
+
+## Remote project Skills (E2E-231 companion)
+
+1. Pair a matching Host, choose a directory for a Desktop-owned project and
+   create a session. Place a single-file and a directory Skill under the remote
+   `.agents/skills`, plus a different local global document with the same ID.
+2. Verify Settings shows the remote directory and read-only rows, and `/`
+   offers each active entry once. Select and send a Skill; also invoke it from
+   an ordinary model turn. Verify metadata alone is advertised, both loads
+   return the remote body, and references point to its remote location.
+3. Switch to another host with the same path and IDs. Delay the first reply;
+   neither the menu nor the active turn may receive the other host's document.
+4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
+   local fallback or lost project activation. Check empty and inaccessible
+   directories separately and verify the upgrade hint against an older Host;
+   its sessions still offer and load local global Skills. An oversized document
+   is skipped while the project's other Skills stay listed.
+5. Repeat with an escaping symlink and a non-owner device; neither may read
+   the target. Replace the selected root with a link to another browsable
+   project with the same Skill ID; both list and read must refuse the redirect.
+   Recheck ordinary local project and global Skills. A failed
+   `Skill` load on a legacy remote session, whose stored project path is the
+   remote directory, lists only the locally activated global Skill IDs and
+   never a same-named local project's documents.
+6. While a turn runs, add a same-ID remote Skill that shadows a global one and
+   steer with it: the steer is refused and the turn keeps loading the global
+   body. Send a second prompt while the catalog read fails: it is refused as
+   busy and the running turn still loads its remote Skill.
+
+`test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
+exercise isolated parts of this path. Real SSH transport and installation
+require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-231: The desktop drives a remote Host over an SSH tunnel
 
@@ -547,9 +589,10 @@ browser milestones are scheduled.
   Opening a listed remote session keeps it inside its host project group,
   because the attach snapshot reports the same `projectId` as the session list;
   that group's disclosure collapses and restores its rows exactly like a local
-  project group. Host groups appear below the local ones under their own
-  `Remote` heading, hide it when the host has no group left, and keep their
-  order when a conversation in another host project is opened.
+  project group, and its header sits on the same title rail as a local one.
+  Host groups appear below the local ones under their own `Remote` heading, hide
+  it when the host has no group left, and keep their order when a conversation
+  in another host project is opened.
   The local session is untouched throughout.
 - **Specs linked**: `02-architecture/05-remote-agent-control.md` §§5.2 and
   6.3, `03-runtime/19-remote-agent-control-protocol.md` §§6.2, 9.4, and
@@ -575,9 +618,19 @@ browser milestones are scheduled.
   `AGENTS.md` with local global instructions, then run Read and permissioned Bash.
   Drop SSH during Write and inspect the remote file before any manual retry.
   Exercise offline project browsing and the Settings connection status labels.
-  Repoint the fixture release so the paired Host no longer matches the desktop,
-  then select a remote folder and verify the Host is realigned over the same
-  verified install, re-paired in place and connected without removing it.
+  Exercise these cases in the isolated account:
+  1. Keep Desktop A connected. Record the Host PID, port and identity. Pair
+     Desktop B using the same SSH account and a different compatible release.
+     Retry a consumed token and read the session again from Desktop A.
+  2. Repeat with a running legacy Host that lacks `pairing.issue`. Check the
+     failure on Desktop B and verify that Desktop A still has its session.
+  3. Stop the old Host. Reconnect a paired Desktop with an outdated installation,
+     then repeat without a release receipt. Check that the old entry point never
+     starts before realignment. Repeat with a stale PID pointing to an unrelated
+     process and verify that the process survives.
+  4. With the Host stopped, test a database newer than the target release,
+     then an unreadable database. Check the UI message, `current` and database
+     contents after each refusal. Restore a compatible fixture and reconnect.
 - **Expected**: Bundled Node starts the Host without a system Node or remote
   release access. Reuse validates the external release receipt and installed
   manifest; failed staging leaves the previous `current` intact. Daily readiness
@@ -586,12 +639,17 @@ browser milestones are scheduled.
   automatic retry. Local model requests, API keys, sessions and permissions stay
   local; workspace tools/files and root-only repository instructions come from
   the remote canonical root. A lost mutation reply reports
-  `REMOTE_MUTATION_OUTCOME_UNKNOWN` and is not replayed or executed locally. A
-  Host that falls behind the desktop release is realigned over the same verified
-  install and re-paired in place — once per release per host, and again on an
-  explicit user reconnect — while a Host that still cannot serve this desktop
-  keeps the upgrade message instead of looping or dropping the pairing.
-- **Automation**: `remote-host-realign.test.mjs`,
+  `REMOTE_MUTATION_OUTCOME_UNKNOWN` and is not replayed or executed locally.
+  - Live pairing issues independent device credentials and rejects token replay.
+    The PID, port and Host identity stay unchanged. Desktop A can still read its
+    session even when Desktop B receives `host-in-use` from a legacy Host.
+  - An idle outdated installation goes through verified deployment and read-only
+    schema checks before replacement. Reconnection preserves the saved Host ID.
+    Automatic attempts respect the cooldown. Explicit reconnect can retry.
+  - `database-too-new` and `database-check-failed` leave `current` and the
+    database intact. The UI recommends updating Desktop or checking database
+    access respectively. Reconnecting with compatible data succeeds.
+- **Automation**: `remote-host-realign.test.mjs`, `remote-host-live-pairing.test.mjs`,
   `remote-host-supervisor.test.mjs`, SSH bootstrap shell,
   packaging, artifact transfer, concurrent readiness/auth lifecycle and UI
   contract suites; `PI_HOST_CORE_BINARY=<candidate binary> node
@@ -625,7 +683,10 @@ browser milestones are scheduled.
   reconnect. 7) Bootstrap the key-only machine with a password supplied.
   8) Inspect the desktop's process arguments and `remote-hosts.json` while a
   password-authenticated host is connected. 9) Attempt to submit a password
-  containing a newline through the IPC channel directly.
+  containing a newline through the IPC channel directly. 10) On a Windows
+  client with forced askpass support, repeat the password steps and check that
+  the native helper does not open a database or write a password file. Try a
+  wrong pipe capability, a confirmation prompt and a request after disposal.
 - **Expected**: Key mode lets the user choose a local identity file; its path
   is read-only in the form and is passed to the existing `ssh -i` flow. The app
   never reads or uploads the key contents. Cancel preserves the prior choice, the
@@ -644,7 +705,8 @@ browser milestones are scheduled.
   `ssh` argument contains the password, no askpass file or directory remains
   after the connect completes, and the on-disk record stores the password only
   as keychain ciphertext — never in cleartext. A password containing a newline
-  is refused with `INVALID_ARGUMENT` before any remote command runs.
+  is refused with `INVALID_ARGUMENT` before any remote command runs. An invalid
+  capability, confirmation or expired pipe returns no password.
 - **Specs linked**: `05-security/02-remote-control-security.md` §§3.4 and 13
   (gate 21), `02-architecture/05-remote-agent-control.md` §5.2,
   `06-delivery/07-remote-control-rollout.md` §2
@@ -654,6 +716,8 @@ browser milestones are scheduled.
   required. The chooser control is covered by
   `apps/desktop/test/settings-remote-hosts.test.mjs`; the SSH credential seam is
   covered offline by `apps/desktop/test/remote-host-ssh-password.test.mjs`.
+  `apps/desktop/test/remote-host-windows-askpass.test.mjs` exercises the pipe
+  and, on Windows CI, the native helper with OpenSSH `ssh-keygen` offline.
 
 ## E2E-REMOTE-HOST-settings-compact-inventory
 
@@ -746,3 +810,294 @@ ancestor opens after a project switch, and restored local
 editing/Browser/editor detection. No model, user profile or external SSH server
 participates. Real SSH transport and native Windows/Linux behavior require
 their separate platform acceptance.
+
+## LAN WebUI MVP acceptance
+
+These scenarios qualify the [LAN companion](../../01-product/03-lan-webui-mvp.md),
+not the SSH remote Host, a standalone server, or a public Gateway. For all nine:
+**Milestone:** M6+ (WebUI MVP). **Status:** Partially automated — pairing
+guards, HTTP commands and organization merge run in
+`apps/desktop/test/lan-webui-*.test.mjs` against a real listener and fake Desktop.
+`pnpm test:e2e:lan-webui` drives the shipped page in Electron Chromium at phone
+size, including on the Electron-equipped CI runner. Real-device steps remain
+Draft. Use an isolated Desktop profile, disposable devices and deterministic
+fixtures; do not use a user's running instance.
+
+### E2E-269: Enable, pair and shut down
+
+- **Preconditions:** Fresh Desktop profile with projects A and B; a real phone
+  on the selected private LAN. Repeat on iOS Safari and Android Chrome.
+- **Steps:** Start on a private interface. Open **Add device**, copy the address
+  and code, then try pasting six digits with spaces or full-width digits. Scan
+  a fresh QR with the phone camera and submit the prefilled code. Open a project
+  and a temporary conversation; add project C on Desktop. Repeat with cookies
+  blocked, wrong and expired codes, and rapid duplicate submit. Quit Desktop
+  and launch it again; reopen the same address in the paired browser. Repeat
+  with the saved port in use. Turn off the service in Settings and relaunch.
+- **Expected:** No listener by default and no project data before pairing.
+  A scan opens the bound origin and clears its fragment without submitting;
+  a valid code connects on one submit. The desktop lists the device without
+  extra approval. A, B, C and temporary conversations are available. Invalid,
+  expired or redeemed codes fail, and blocked cookies show a specific error.
+  Desktop restores the exact binding and unexpired pairings, not unused codes.
+  A blocked bind does not fall back and can be retried or disabled. Explicit
+  disable invalidates credentials, releases the port and stays off on relaunch.
+- **Acceptance:** A, E; W01, W06.
+
+### E2E-270: Organize projects and sessions without stealing navigation
+
+- **Preconditions:** Desktop is editing an unsent draft in A. The phone is
+  paired. B is a closed multi-root group with existing sessions, one separately
+  archived. Seed a duplicate display name.
+- **Steps:** Search for B and tap its row. Open a session's action menu, close it,
+  then tap that session to read its history. Pin and rename B and rename, pin,
+  archive and restore an idle session. Archive and restore B through the
+  Archived view. With B archived, send and queue from a B conversation in a
+  second tab that loaded before the archive; restore B and send again. Archive
+  B while a send to one of its sessions is still being admitted, and while
+  work is queued. Make a competing Desktop rename and submit the stale edit.
+- **Expected:** One row per group, stable IDs, correct filtered/recent/pinned
+  lists; both clients show committed changes without reloading. Archive is not
+  deletion and does not cascade; restoring B preserves the separately archived
+  session. A stale writer sees the latest value instead of overwriting it.
+  A closed action menu does not cover the page or intercept taps; test row and
+  menu actions with browser hit testing, not direct calls to the controls.
+  Desktop stays in A with draft, focus and scroll intact. Repeating the archive
+  against a busy target fails without stopping work. While B is archived its
+  history stays readable, the conversation names B as the record to restore
+  and shows no composer after refresh, and the stale send or queue starts no
+  turn and keeps its text. After restoring B a send in an unarchived session
+  runs, while the separately archived session stays read-only. An archive that
+  races an admitted send reports busy; one decided first refuses the send.
+- **Acceptance:** C, D; W02, W03, W05.
+
+### E2E-271: Create and continue the same session on phone and desktop
+
+- **Preconditions:** Desktop is viewing A. The phone is paired. A usable
+  fixture provider has two saved chat models. B has a chat with paged history.
+- **Steps:** Double-tap New session in B, send text, stream a reply, then continue
+  the same session on Desktop. Queue a second message while busy and cancel it;
+  interrupt the named active turn. Reopen the older B chat and load older pages.
+  Delay a history response, switch chats, then release it. Load an older page
+  in the current chat while a live update refreshes it.
+  Create a temporary conversation from its own entry, and one in B by switching
+  the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
+  no configured model and with a pre-existing eligible empty conversation in B.
+  On the new-conversation page for B, type a draft, choose a model (which
+  creates the chat and carries the draft), search for and select the other
+  configured model on the phone, and send. Fail the first start of a draft
+  with a file, then retry. Retry during a running or queued turn and
+  after a competing Desktop model change.
+  Open a PTC session on the phone. Repeat a model choice and a pending
+  approval from a stale browser after Desktop changes the mode to PTC.
+  From idle, send two different prompts simultaneously from Desktop and the
+  phone, first without queuing and then with explicit queue admission.
+- **Expected:** The initial double-tap/send yields one session and one user
+  message. Work runs in B, not A; the other client continues the same ID/history.
+  When the phone's turn ends, Desktop's open B shows the phone prompt; a turn
+  started on Desktop ends without reloading Desktop's open conversation.
+  Concurrent sends never start two active turns in a session. A losing send is
+  queued only by request; otherwise its client sees busy and keeps the draft.
+  Canceled work never runs and stop preserves partial output. Paging older
+  items keeps position, without wrong-project empty reuse or duplicate creates.
+  A late page from the previous chat leaves the current transcript and cursor
+  intact. A refresh within the current chat still allows its page to load.
+  A temporary session has no project and never inherits A or B.
+  Missing model blocks send, preserves text and points to Desktop setup.
+  The selected model is used for the next turn and is visible on Desktop
+  without changing its active conversation or default model. Draft text
+  survives the switch. Running work and a newer model choice are not overwritten.
+  PTC history stays readable with a Desktop-only notice and no composer or
+  model picker. Send, model change and stale approval are rejected; the mode
+  remains PTC. See `lan-webui-tool-approvals.test.mjs` and the phone journey.
+  A sent message shows immediately and is replaced, not duplicated, by the
+  Host record; a failed send returns its text to the draft. Recent rows name
+  their project, and running sessions stay listed. No conversation exists until
+  the new-conversation page needs one; a failed start keeps the draft and its
+  file, and its retry creates exactly one conversation that sends both.
+  Open the session context card from the conversation bar: it shows the branch,
+  the changed-file preview with **All N** expanding in place and the todo
+  checklist, fetched only when opened. Escape and an outside press close it and
+  return focus to the toggle. An unreadable source keeps the rest of the card
+  with **Try again**. The phone drop-down spans the page gutters, while a
+  tablet and a desktop window anchor a compact card to the bar's right edge,
+  without horizontal scroll or sub-44px targets.
+- **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
+  covers the new-conversation page (model choice, first send, project switch,
+  failed start and retry) and the phone session context card (fetch only while
+  open, preview, expand-all, folding, Escape and outside dismissal with focus
+  return, a partial failure with retry and ignoring a late reply) with a
+  fixture Desktop; the Desktop side, streaming, other viewport widths and
+  concurrent sends stay manual.
+- **Acceptance:** B, C, D; W03, W04, W05.
+
+### E2E-272: Resolve eligible tool requests on a trusted device
+
+- **Preconditions:** Desktop and two paired browsers can view an ordinary local
+  Agent session. Use a deterministic fixture that prompts for Bash or Write;
+  keep a Plan/Goal session for the Desktop-only case.
+- **Steps:** Pair the first browser, send a prompt under Ask, allow one request
+  and deny the next with a follow-up draft present. Race a Desktop answer,
+  retry the same request, reuse the key with a different decision, try from a
+  second browser, and disable the device's approvals during a decision. Check
+  the saved preference with a Desktop restart. Start a Desktop turn and view a
+  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  and Inherit with Auto as the Desktop default. Check queued delivery after a
+  mode change, delegated work, and a decision after its originating turn ends.
+  Where ordinary browser input is supported, answer a typed choice question
+  and race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** Pairing enables one-time decisions for supported requests in
+  the device's own live turns. The card shows the operation label. Allow runs
+  the fixture once, and Deny prevents it from running. The first valid
+  decision wins. Drafts and Desktop navigation stay intact. Revoked,
+  cross-device, mismatched, and settled requests cannot run. Plan/Goal,
+  Desktop-originated requests, and requests from a device with approvals off
+  stay on Desktop. The browser has no operation for remembered grants or
+  changing the permission mode. Accept Edits allows in-workspace writes and
+  prompts for Bash. Explicit or inherited Auto lets both run. Queued work
+  follows the live Desktop policy within its recorded ceiling. A Host that
+  cannot record the ceiling refuses the send and keeps the draft.
+- **Automation:** The phone-sized browser E2E pairs and decides requests through
+  the HTTP listener. LAN integration tests cover scope, opt-out, and the
+  queued send through the Desktop bridge. Host-core's turn permission RPC
+  tests cover the live mode matrix and continuation guard.
+- **Specs:** [LAN WebUI §4 and §6](../../01-product/03-lan-webui-mvp.md#4-conversation-w04).
+- **Acceptance:** C, E; W04, W06.
+
+### E2E-273: Resume across lost responses, Wi-Fi loss and changed epochs
+
+- **Preconditions:** Two clients on a running Desktop; fixture can retain or
+  expire cursors, drop a response after admission and pause a streaming turn.
+- **Steps:** Lose a create/send response, background the phone, switch Wi-Fi
+  off/on, refresh and reattach. Exercise same-key retry, a duplicate event,
+  a stale cursor/new epoch and slow-client overflow. Switch sessions while an
+  old history page is outstanding. Separately restart Desktop and reconnect
+  the same paired browser without re-enabling or submitting another code.
+- **Expected:** One original admission per intent, no automatic draft or tool
+  replay. A transient disconnect does not stop the turn. Cursor replay or a
+  replacement snapshot restores committed and partial content, queue and
+  pending input without gaps or duplicates. Late results do not repaint another
+  session. After process restart the phone shows actual host recovery state,
+  not a fabricated completion, continuing stream or automatic new turn.
+- **Acceptance:** C, F; W05.
+
+### E2E-274: Enforce the network boundary and device revocation
+
+- **Preconditions:** Two paired devices, local projects, temporary conversations
+  and an SSH-backed project. Use a controlled clock and a second interface.
+- **Steps:** Exercise catalog, histories, commands and SSE. Check wrong
+  Origin/Host, missing CSRF, the device cap and rejected admin/owner operations.
+  Request the landing page as HTML under a different Host with forwarding
+  headers claiming the bound address. Then use a proxy that sends the bound
+  Host but preserves the browser Origin and submit a valid code. Retry directly
+  at the address shown in Settings.
+  Check that an unpaired device cannot list models, and that a paired device
+  cannot select an unconfigured model or alter mode or permissions via the
+  model endpoint. Check that the picker exposes no credentials or endpoints.
+  Remove one device while a temporary history request and stream are in flight;
+  sign out on the other, restart Desktop and try the old cookies. Re-pair and
+  advance the clock to the pairing expiry; change the desktop address. Inspect
+  the fixture profile, logs and caches.
+- **Expected:** The SSH-backed project remains hidden. Paired devices have the
+  same local WebUI operations, but no generic owner/SSH exemption or raw RPC.
+  The wrong Host gets a non-cacheable 403 page with direct LAN/private VPN
+  guidance and no reflected input, listener address, code or app scripts.
+  A foreign Origin at pairing returns JSON `FORBIDDEN_ORIGIN` (403), shows
+  actionable guidance in the page and leaves the code usable for direct pairing.
+  Removal closes streams and refuses later requests, in-flight results and
+  cached mutation results for that device. Other devices remain connected. The
+  release also requires canceling revoked devices' not-started queued work.
+  Revoked or expired cookies cannot reconnect across a restart. The profile has
+  verifiers, not bearer cookies or codes, and there are no credentials in logs
+  or authenticated response caches. An unavailable saved address is not
+  replaced automatically.
+- **Acceptance:** D, E; W01, W02, W06.
+
+**E2E-274 public access variant** (isolated Desktop settings, real loopback
+HTTP listener and local HTTPS reverse proxy with a fixture certificate):
+
+1. Keep LAN off. Check that public access starts off, rejects a short or
+   mismatched password, then displays only the selected loopback upstream.
+   Let an action leave an error, then open the password dialog: it shows no
+   stale error until this attempt produces its own.
+2. Open the HTTPS site with no preconfigured external address. Submit a wrong
+   password, then the correct one, list projects and sign out. Confirm no
+   pairing code or script-readable cookie. Repeat on another domain, IP and
+   port: each works with a new login, never with another authority's cookie.
+3. Check missing/wrong scheme, foreign Origin, CSRF, and per-client login
+   throttling: five wrong passwords from one forwarded client address answer
+   429 `LOGIN_LIMIT` for that address only, while another `X-Forwarded-For`
+   address still signs in; without the header every client shares the
+   loopback bucket. Confirm the count recovers after the window slides and
+   that a correct login clears it. Verify public tool approvals default off.
+   Rotate the password with a stream open: it closes and old credentials and
+   cookies fail.
+4. Run both listeners, restart with the public port occupied, then retry.
+   Verify LAN pairings still work, public sessions do not survive restart,
+   and disabling public access forgets its verifier without disabling LAN.
+
+### E2E-275: Preserve an existing desktop profile and disable cleanly
+
+- **Preconditions:** Upgrade fixture from before the feature with group/legacy
+  project identities, renamed/pinned/archived projects and sessions, partial or
+  missing optional preferences, and transcripts. Keep a pre-upgrade inventory.
+- **Steps:** Upgrade without enabling sharing; check Desktop. Enable, pair,
+  compare the authorized inventory, change organization on each surface, restart,
+  and exercise interrupted/repeated metadata import. Disable and use Desktop alone.
+- **Expected:** IDs, membership, labels, pins, archives, transcript contents
+  and recoverable legacy aliases survive; no duplicate group or empty-profile
+  reset. Old sidebar writes do not overwrite newer organization. Private
+  navigation stays private. Changes made on either client remain on Desktop
+  after disable; no extra writer or listener remains.
+- **Acceptance:** C, D, F; W02, W03, W08.
+
+### E2E-276: Phone, keyboard and large-catalog usability
+
+- **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
+  English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
+  100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
+- **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
+  320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
+  Chinese IME, keyboard-only navigation and a screen reader. Search for a late
+  page, load older history, and measure catalog readiness and peer edits over
+  30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
+  a project and a conversation, organize a row with a secondary click, start a
+  new conversation, open the session context card, fold and expand its groups,
+  dismiss it and disconnect. Record device/browser/OS and Desktop
+  candidate/base revisions.
+- **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
+  obstructed composer, horizontal page scrolling or accidental IME send. Back
+  restores the prior list position. Screen readers announce important states
+  rather than every token. At p95 the initial usable catalog and committed
+  peer changes each take ≤2 seconds; initial history fetch contains at most
+  100 items. The rail marks the open page, lists a new conversation, never
+  covers the page, and is absent on phones, narrower windows and pairing.
+  The session context card stays inside the viewport with ≥44 CSS px controls
+  and no horizontal scroll, and never shows a native path.
+- **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
+  covers the phone journey at 390 CSS px (drawer, Search, lists, new
+  conversation, session context card), the context card at tablet (820) and
+  desktop (1280) widths, and the rail journey at 1280 CSS px with a fixture
+  Desktop; real devices, screen readers and timing stay manual.
+- **Acceptance:** C, D; W07.
+
+### E2E-277: Send files and images from the LAN browser
+
+- **Preconditions:** A paired browser can open a writable local Agent project
+  conversation and a temporary conversation. Use a deterministic fixture
+  provider, a text file, a supported image, and an oversized file.
+- **Steps:** Select two files and remove one, switch conversations and return,
+  then send. Repeat with no text and queue an attachment during a reply.
+  Cut the connection during send, reconnect and explicitly retry the same
+  draft. Try a forged image MIME, oversized selection, archived or Plan
+  session, and device revocation during upload admission. Reopen accepted
+  work in the browser and on Desktop.
+- **Expected:** Only the selected files are transferred on Send or Queue, in
+  order, to one turn in the intended session. A compatible model can inspect
+  a supported image and ordinary files use normal file-tool access. On
+  failure the draft survives; a proven replay does not repeat admission.
+  Invalid uploads do not start a turn or write to a project. A forged MIME
+  does not inline arbitrary bytes. Web history and the queue show metadata
+  only; Desktop uses its ordinary attachment display and permission policy.
+- **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
+- **Acceptance:** B, C, E; W04, W05, W06, W07.

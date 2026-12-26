@@ -44,6 +44,13 @@ export function registerWorktreeIpc({
     return current;
   };
 
+  registrar.handle(IPC.invoke.sessionGitContext, async (input: unknown) => {
+    const sessionId = requiredText(input, "sessionId");
+    if (sessionId.length > 256) throw Object.assign(new Error("Invalid session ID"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    if (sessionId.startsWith("remote:") || sessionId.startsWith("native-pi:")) return null;
+    return host().call("worktree.sessionContext", { sessionId });
+  });
+
   registrar.handle(IPC.invoke.worktreeProbe, async (input: unknown) =>
     host().call("worktree.probe", { projectPath: requiredText(input, "projectPath") }),
   );

@@ -3,6 +3,92 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Visual shell scenarios (US-UI), sidebar, settings, task dock, and work panel.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
+
+- Enter an empty local conversation: no entry or popup, even with Git metadata.
+  Enter one with historical groups: entry only. Add a new file snapshot or an
+  explicitly refreshed plugin item: reveal once without stealing focus (idle
+  post-submit focus in an empty composer does not suppress reveal). Repeat while
+  editing a non-empty composer draft, when a modal is open, when the Work panel
+  already shows Review, when the Work panel narrows the main pane below 860px,
+  or after manual collapse: indicate new content without showing the overlay or
+  replaying it later. Measure the nav gap (including shifting clear of an active
+  `UpdateBanner`) and unchanged transcript/composer geometry at both widths.
+- Toggle groups independently; More / All must not double as disclosure. The
+  branch is a text label. No native commit history appears with extensions
+  disabled. With a compatible File Manager in a supported local primary
+  repository, verify its contribution lists recent commits; **All** opens
+  Source Control → History without a host dialog, and a row opens that commit
+  in File Manager with an explicit open-request receipt. Verify `pi.file-manager`
+  `history` is suppressed for isolated worktrees and mid-flight cross-project
+  transitions (including case-distinct paths on case-sensitive Linux).
+- Verify leading-edge pointer drag and keyboard resizing clamps width to
+  260–520px, persists globally across sessions, and resets to automatic sizing
+  on double-click. Verify bare clicks on the resize handle do not persist width.
+- Verify symmetric GPU-composited entrance and exit transitions (instant under
+  `prefers-reduced-motion`). Verify bounded per-session SWR display caching
+  keeps plugin action grants disabled (`grantsCurrent: false`) until a fresh
+  host read confirms them.
+- Seed more than 64 changed files. The preview reports the full count and its
+  action opens the session's right-side Review tab without a modal. The card
+  remains open on wide panes and auto-folds when opening a Work panel view
+  narrows the main pane below 860px; transient Work panel maximize/restore
+  preserves an explicitly opened card. Opening the Work panel from the toolbar,
+  menu, or shortcut applies the same narrow-pane fold; switching sessions or
+  leaving chat while maximized never restores the old session's card. A file
+  opens its latest recorded snapshots.
+- Seed seven subagents with running, failed and completed outcomes. Verify
+  distinct avatars and a running ring that stops animating with reduced motion.
+  Each row shows its model and recorded elapsed time, total tokens and output
+  speed where available. Only five and a half rows fit before inline scrolling;
+  the group has no All button. A row opens that delegate's recorded transcript.
+- Seed 23 collaboration sessions with a running session outside the preview.
+  Verify all 23 are in one group, the running session moves to the top, no All
+  button is present, and scrolling the 5.5-row list reaches a clickable last row.
+- A plugin group with `onAction` runs it directly via **All**; otherwise overflow
+  opens the host list with source, count, rows and available details and status.
+  A failing source/action leaves its peers usable. Closing a modal returns to
+  its original control. Opening Review or a delegate does not dismiss the card.
+- Test the card's Collapse chevron, toolbar toggle, and configurable
+  `toggleSessionContext` shortcut (default `Mod+Alt+B`). Escape, outside pointer
+  and outside focus must not close it. Switch during reads/actions, change
+  scope, leave chat or select a remote/imported session: no stale data.
+- In Recent and Projects, assert nine other roots plus one creator and all of
+  its workers, including families larger than eight when in the discovery window.
+  Verify the expanded worker list scrolls after 6.5 rows and reveals a selected
+  worker below the fold. Start and settle multiple workers: the creator shows
+  running while any remain active, in both folded and expanded states. Check
+  load more, pin, orphan and disabled plugin.
+- Before opening any work panel, check eligible bundled Files and Browser chrome
+  prewarm without attachment, a session, location or access to workspace data.
+  Open two files and revisit one; preserve editor drafts and view identity.
+  Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
+- Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
+- Prewarm path: `apps/desktop/test/builtin-view-warmup.test.mjs` (eligibility)
+  and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
+  two opens, retained draft, unload cleanup, cold load).
+- Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
+- Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
+Status: Automated (unit / component / Electron E2E):
+`apps/desktop/test/session-context-default.test.mjs`,
+`apps/desktop/test/session-context-improvements.test.mjs`,
+`apps/desktop/test/session-context-rows.test.mjs`,
+`apps/desktop/test/session-context-user-path.test.mjs`,
+`apps/desktop/test/plugin-context-cards.test.mjs`,
+`apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`,
+`crates/host-core/src/rpc/review_rpc_tests.rs`.
+
+## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
+
+- Leave Review selected and the dock collapsed in B. Open File Manager from the
+  launcher in same-project A. Return to B: the dock stays collapsed; expanding it
+  shows both tabs with Review still selected. No second launcher pick is needed.
+- Close the entry locally and switch twice: it stays closed there, not elsewhere.
+  Close the final entry in A. A fresh same-project C still gets the tab with a
+  collapsed dock; a session in another project does not.
+- Automated path: `node scripts/e2e-project-file-manager-tab.mjs`.
+
 ## E2E-SIDEBAR-upgrade-layout-recovery
 
 - In an isolated profile, retain two synthetic Projects and organize metadata.
@@ -22,13 +108,19 @@
 - **Preconditions:** Isolated Electron renderer with synthetic todos and a running
   task; production TaskDock, hook and store, with only host IPC stubbed.
 - **Steps:** Expand the dock, select Todo, select Background tasks, open its log,
-  switch to Todo and back. Repeat with completed todos.
+  switch to Todo and back. Repeat with completed todos. Then choose Todo, remove
+  every todo so the panel falls back to Background tasks without changing the
+  choice, open the log, and let the running task finish.
 - **Expected:** Only the selected panel appears. Todo contains no task rows,
   Stop control or log; Background tasks contains no checklist. The shared live
   count remains visible, switching never sends Stop, and the open log survives.
+  A read opened on the panel a remembered Todo fell back to stays a visible
+  read: the log stays on screen through the task ending instead of being
+  dropped mid-read.
 - **Entry:** `node scripts/e2e-task-dock-tabs.mjs`.
 - **Specs:** `03-runtime/03-tools-and-permissions.md`, shared task container.
-- **Acceptance:** Both switch directions preserve task state and log selection.
+- **Acceptance:** Both switch directions preserve task state and log selection,
+  and a fallback-panel read survives the task ending.
 - **Milestone:** Maintenance. **Status:** Automated renderer interaction test.
 
 ## E2E-SETTINGS-ai-tab-pickers-use-in-app-menus
@@ -136,7 +228,8 @@
   inactive tab and choose Close Other Tabs; verify the pointed-to tab remains
   and becomes active, and that the action is disabled with one tab. Reopen
   multiple artifacts, then right-click and choose Close All Tabs; confirm the
-  panel remains open on the New launcher. Reopen resources before checking
+  panel collapses and reopening it shows the New launcher. Reopen resources
+  before checking
   hover/focus `×`, middle-click, drag reorder, insertion indicators, and edge
   auto-scroll. Open a tab menu with Shift+F10, navigate its items with arrows,
   and press Escape to leave the tabs unchanged. With only one or two tabs, drag
@@ -145,13 +238,14 @@
   4) Click `+` twice and verify each creates and activates a separate New
   launcher tab. Confirm its body lists Review and each in-scope plugin view
   exactly once. With 40 plugin views and long localized names, shrink the
-  window and narrow the panel: the New title stays pinned, the row list alone
-  scrolls, and 40px rows stay reachable by wheel, scrollbar, and Tab focus
+  window and narrow the panel: the panel header stays pinned, the card list
+  alone scrolls, and 46px cards stay reachable by wheel, scrollbar, and Tab focus
   (#2026). A quiet scrollbar thumb is visible before hover, its reserved
   gutter prevents label shifts, and there is no horizontal overflow or scroll
   chaining into the shell. Repeat with no explicit tab, a `+`-created New tab,
   few/no plugins, and light/dark themes in English and Chinese. Activate the
-  last tool, close its view, and confirm the complete launcher returns.
+  last tool, close its view, confirm the panel collapses, reopen it, and
+  confirm the complete launcher returns.
   Open Browser and confirm its native surface opens at unchanged
   bounds. Open its context menu and verify the native popup appears above Browser
   chrome while the page remains visible. With Browser active, right-click another
@@ -159,7 +253,8 @@
   the menu must remain anchored to the pointer. Escape closes it without hiding
   the page or changing bounds. Close the window while a native menu is open and
   confirm the pending request settles. 5) Close active middle/edge tabs, verify neighbor selection,
-  then close the final tab and confirm New remains. 6) Collapse/reopen the panel
+  then close the final tab and confirm the panel collapses; reopen it and
+  confirm New remains. 6) Collapse/reopen the panel
   and trigger an artifact. In session A, leave Browser open; switch to B and
   create another tab set, then switch repeatedly between sessions and select a
   project without an active conversation. Generate a background artifact. 7)
@@ -204,7 +299,7 @@
   right neighbor then left. A localized, keyboard-navigable tab context menu
   offers Close Tab, Close Other Tabs, and Close All Tabs. Close Other Tabs
   retains and activates its target and is disabled for one tab; Close All Tabs
-  closes Browser resources and leaves the panel open on New. For an active
+  closes Browser resources and collapses the panel, and reopening it shows New. For an active
   Browser/plugin view, the tab context menu is a Main-owned native popup above
   Browser chrome; the page stays visible and its bounds do not change. When
   Browser is active, right-clicking another tab also selects this native path.
@@ -254,7 +349,7 @@
   `work-panel.test.mjs`, `plugin-work-panel-views.test.mjs`,
   `plugin-view-navigation.test.mjs`, `work-panel-tab-menu.test.mjs`);
   isolated Electron tab-menu, Browser native-menu page visibility, and close
-  geometry in `scripts/e2e-work-panel-tab-close.mjs`; launcher overflow,
+  geometry in `scripts/e2e-work-panel-tab-close.mjs`; centered cards, launcher overflow,
   native focus reveal, hit targets, and open/close user paths in
   `node scripts/e2e-work-panel-launcher-overflow.mjs`; full UI scenario Draft
 
@@ -301,6 +396,30 @@
 - **Milestone**: M5
 - **Status**: Unit-covered (`user-select.test.mjs`, `thinking-ui.test.mjs`,
   `markdown-prose-style.test.mjs`); full visual scenario Draft
+
+## E2E-060d: Assistant markdown follows logical alignment and list gutters
+
+- **Preconditions**: A completed assistant answer that includes an Arabic-only
+  paragraph, an Arabic unordered list, and an ordinary LTR ordered list;
+  Chromium available for `scripts/e2e-bidi.mjs`.
+- **Steps**: 1) Render the answer in the chat transcript. 2) Inspect computed
+  `direction` and `text-align` on the Arabic paragraph, list items, and a
+  heading. 3) Measure glyph placement under an inherited `text-align: left`
+  ancestor. 4) Measure list gutter geometry for the RTL unordered list and
+  the LTR ordered list (use distinct list markers so CommonMark does not
+  merge them).
+- **Expected**: The Arabic paragraph, items, and heading compute
+  `direction: rtl` and `text-align: start` (used value `right`). Glyphs sit
+  on the right under a left-aligned ancestor. The RTL list gutter is on the
+  right; the LTR list gutter is on the left.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.3
+- **Acceptance**: C (chat stream), Quality
+- **Milestone**: M5
+- **Status**: Unit-covered (`markdown-bidi-alignment.test.mjs`,
+  `text-direction.test.mjs`); Chromium probe `scripts/e2e-bidi.mjs` covers
+  inherited-alignment glyph placement and RTL/LTR list gutters. The probe
+  applies `text-align: left` on its own ancestor and does not itself confirm
+  the reported Windows chat path in #2635.
 
 ## E2E-061: User message plaintext layout survives wrapping and reload
 
@@ -352,28 +471,25 @@
   outcome is acknowledged. 5) Abort a fourth turn. 6) Repeat each terminal
   RPC. 7) Confirm neither the main titlebar nor the sidebar has a bell
   (issue #2431); the remaining steps verify durable inbox state through the
-  host fixture rather than a visible inbox. 8) Mark one
-  row read and confirm its session has no terminal sidebar mark, then
-  close/reopen the popover and restart the app. 9) Select the other session
+  host fixture. 8) Mark one row read through the fixture, refresh the session
+  list, and restart the app. 9) Select the other session
   from its terminal-marked sidebar row. 10) Generate a host fixture with 205
-  eligible terminal turns. 11) Use Mark all read, then Clear. 12) While a
+  eligible terminal turns. 11) Call `notification.markAllRead`, then
+  `notification.clear` through the fixture. 12) While a
   native task banner and a renderer refresh are still in flight, deliver a
   delayed `notification.changed` payload for a cleared/read durable id and a
-  duplicate payload for an id that is already present. 13) On Windows, create
-  one unread successful outcome while the bell has no failure rows. Open the
-  empty bell popover, use Mark all read, then create another success and use
-  Clear. 14) Create enough unread outcomes for a two-digit count and inspect
-  the taskbar overlay before and after marking all outcomes read.
+  duplicate payload for an id that is already present. 13) Create enough unread
+  completions and failures for a two-digit count. Inspect the application icon
+  in the Dock or taskbar, then restart the app with the unread records intact
+  and inspect the icon again.
 - **Expected**: A's visible-current completion creates no row or terminal
   sidebar mark. Restoring/focusing the app with A already visible clears A's
-  matching durable outcome and taskbar count without clearing B. Exactly two
+  matching durable outcome while B stays unread. Exactly two
   rows exist, newest first: the unfocused A completion and background B failure,
   with localized labels, snapshotted session titles, and B's stable code.
   Abort/repeated terminal calls create no row. No bell is rendered.
-  Badge and Unread show the exact unread count without opening implicitly
-  reading rows. Read state and both
-  records survive restart. Row selection marks it read and activates its bound
-  project/session. The fixture retains exactly the newest 200 rows. Mark all
+  The host query reports the exact unread count. Read state and both records
+  survive restart. The fixture retains exactly the newest 200 rows. Mark all
   preserves rows with zero unread. Selecting the other session clears its
   terminal sidebar mark and marks its task notification read; neither mark
   returns after refresh or restart. Clear empties only the inbox and leaves
@@ -382,14 +498,9 @@
   banner or row, and a delayed pre-clear event cannot resurrect the cleared
   item; a genuinely new post-clear turn still produces exactly one row and
   banner. Each newly accepted task notification plays one soft in-app chime;
-  duplicate, delayed, and historical rows do not replay it. On Windows, the
-  taskbar overlay is a smooth black circular badge with a centered white system-font numeral. Its visual weight matches common
-  Windows taskbar badges for both single- and two-digit counts. A success-only
-  outcome increments the taskbar badge without adding a bell row or bell
-  count; both toolbar actions remain enabled when relevant and clear the
-  taskbar badge. The badge also clears when no unread outcomes remain. The
-  underlying taskbar button keeps the
-  PI-Desktop `P` icon and PI-Desktop name while the overlay is present.
+  duplicate, delayed, and historical rows do not replay it. Unread results
+  appear on their session rows. The application icon has no unread badge after
+  tasks finish or after restart.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `03-runtime/01-ipc-protocol.md`,
   `04-ux/07-ui-design-system.md`, `04-ux/08-component-spec.md`,
@@ -887,7 +998,8 @@
      hero. Hover the mascot and verify that its cadence does not change.
   3. Switch the theme to dark (Settings → Appearance → Interface, or system appearance change).
   4. Re-inspect the same surfaces without reloading.
-  5. Switch back to light and re-inspect.
+  5. Switch back to light and re-inspect. In both themes, switch away from
+     the window, then focus it again with and without reduced motion.
 - **Expected**:
   - Light and dark mode render `src/assets/brand/logo-light.png` /
     `src/assets/brand/logo-dark.png`
@@ -896,7 +1008,8 @@
     active theme (`home-mascot-light.gif` / `home-mascot-dark.gif`) with a
     short idle hold and a looping wave. Switching theme swaps the pair live
     without a window reload. Pointer hover does not change the cadence;
-    under reduced motion the matching still first frame remains visible.
+    window blur, document hiding and reduced motion each select the matching
+    still first frame. See `apps/desktop/test/home-mascot-user-path.test.mjs`.
   - Sizes stay stable across theme changes (sidebar 20px, hero 100px, splash
     64px), and the marks stay decorative with no click, keyboard, or focus
     behavior.
@@ -961,6 +1074,10 @@
     existing shadows/focus rings. Prose ink mixes follow `--ds-text-primary`,
     and the `one-dark-pro` / `one-light` Shiki plate and its ink stay with the
     Shiki theme by design. This batch does not change plugin APIs.
+  - On built-in themes (no `data-plugin-theme`), `.thread-scroll` has no
+    full-viewport `mask-image` and `.composer-dock-docked::before` paints the
+    bottom fade scrim; when `data-plugin-theme` is active, the scrim hides and
+    `.thread-scroll` restores its two-stop `--composer-dock-height` mask.
 - **Specs linked**: `04-ux/07-ui-design-system.md`, `04-ux/08-component-spec.md`
 - **Acceptance**: D148
 - **Milestone**: M5
@@ -1227,8 +1344,9 @@
 ## US-UI-04 Composer without workspace context
 - With a git workspace open, composer does not show project, Local, or branch
   labels above the prompt surface.
-- Operating-mode selector switches between Agent, Plan, and Goal; both contract
-  modes keep the permission-mode chip and explain their Bash tradeoff.
+- Switch between Agent, PTC, Plan and Goal. Agent, PTC and Plan offer the
+  permission menu; Plan explains the Bash tradeoff. Goal shows a disabled
+  Auto label and uses the run's stage and session policy.
 
 ## US-UI-05 Locale chrome
 - On a zh-CN system locale, sidebar labels render in Chinese (项目 / 临时会话),
@@ -1236,8 +1354,8 @@
   plus the version chip.
 - Empty-thread hero and supporting line are localized Chinese copy; project
   name remains a dotted-underline action when a workspace is open.
-- Composer omits the 本地 workspace label and shows Agent/Plan/Goal plus the
-  active model ID; both locales expose the Plan and Goal approval copy.
+- Composer omits the 本地 workspace label and shows Agent/PTC/Plan/Goal plus the
+  active model ID; both locales expose Plan and legacy Goal approval copy.
 
 ## US-UI-06 Session title plugin
 - Create a new task and send a first prompt such as "同步代码".
@@ -1261,10 +1379,14 @@
   plugin is authorized.
 
 ## US-UI-11 Empty draft reuse
-- Click New task twice.
-- Expect only one empty "New task" draft in the current project or Temporary
-  group and the home hero remains visible. Empty drafts in another scope are
-  not reused.
+- With an empty task B selected, let another session A in the same group
+  receive a background update so A's updated time is newer.
+- Expect B to stay the first row under Recent while it is empty and composing;
+  A and the other empty rows keep their ordinary updated-time order.
+- Click New task (or the project row's `+` for B's project). Expect the same
+  empty B to be reused rather than a second draft; after B's first message is
+  sent, New task creates a new durable empty slot. Empty drafts in another
+  scope are not reused.
 
 ## US-UI-12 Composer without workspace rail
 - On empty home, project home, and in a thread, expect no project / Local /
@@ -1310,8 +1432,8 @@
 - On empty chat home, the 100px `HomeMascotLogo` GIF renders above the title
   as an eight-frame waving mascot with a short idle hold. Light and dark
   themes each use a dedicated GIF and still PNG.
-- Pointer hover does not change the cadence or geometry; reduced motion shows
-  the matching still first frame. The mascot remains decorative.
+- Pointer hover keeps the cadence and geometry. Inactive windows and reduced
+  motion show the matching still first frame. The mascot remains decorative.
 - Title is 28px / weight 400; active project name uses dotted underline (1px, offset 4px).
 - Composer does not render attachment or appshot controls before their payload
   reaches pi end to end.
@@ -1320,7 +1442,7 @@
 - On chat home and a docked thread, inspect every composer control.
 - Expect no file, photo, or appshot controls while those payloads are
   unsupported by the pi runtime. Exact reasoning-capable models expose the
-  current Thinking level immediately to the right of Agent / Plan / Goal; unsupported
+  current Thinking level immediately to the right of Agent / PTC / Plan / Goal; unsupported
   models show no trigger. Unknown compatible models can explicitly enable
   thinking from the model menu, and changes update the durable session.
 - Expect no project, Local, or branch context labels in the composer.
@@ -1428,13 +1550,57 @@
   next launch still shows no guide.
 - The chat home shows no first-run checklist.
 
-## US-UI-24b Release announcement and modal priority
-- With `RELEASE_ANNOUNCEMENT` null (default) nothing extra appears.
-- With an announcement enabled (fixture build): first launch shows the guide,
-  then the announcement (Markdown text + bundled image), then nothing.
-  Relaunch: the announcement does not reappear for the same release.
-- Press `Mod+,` while the guide or announcement is open: Settings does not
-  cover it and opens once both are closed.
+## US-UI-24b Release update cards and modal cooperation
+
+On 0.25.2 beta, open Settings → About and check that 0.25.2 is upcoming.
+Open its single 11-card stack, step back and forward, close at 11/11 and
+reopen at 1/11. Verify no stable seen id was saved. Repeat in English and
+Simplified Chinese with reduced motion. On stable, expect no upcoming badge
+and one automatic display even if the beta preview was opened.
+- In normal motion, verify Plan selection, expert submenu avatars and versions,
+  the selected draft chip and its hover card, the PTC explanation, queued model,
+  open compression choices, picked HTML attachment and scheduled chat. Check
+  that each holds the result, with no menu outside the stage or focus change.
+  Usage shows speed, cache rate and estimated cost together; changes, artifacts
+  and mobile comparisons are also static. Revisit a card to restart it. In
+  reduced motion, expect only the final states. No draft or settings change.
+- With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
+  English and Simplified Chinese. Check the usage total (6,420), 14 days,
+  Codex style, joined status and example Chrome profile. Examples are inert:
+  no profile lookup, import, deletion or preference write. Verify the actions
+  target PR #2949, Behavior, Chat, About and System, in order. Close the last
+  card, relaunch and verify both versions can still be replayed from About.
+- With `RELEASE_UPDATE_CARDS` empty (default) nothing extra appears, and
+  Settings → About shows no release-notes group.
+- With a release that ships cards (fixture build): first launch shows the
+  startup guide first; the cards appear after the guide is closed. The card
+  group is a dialog: a scrim blocks the shell (window controls stay usable) and
+  Tab stays inside. *Up* is disabled on the first card, *Down* walks forward and
+  only becomes *Close* on the last card, and `Escape` does nothing before then.
+- Stepping to the next card swaps the content in place: the frame, rail and
+  scrim do not move, no second card peeks out, and nothing flashes.
+- Press `Mod+,` while a card is up: Settings opens, the cards step aside, and
+  closing Settings brings back the same card. A card's *Open settings* link
+  does the same and lands on its tab or the anchored row if specified.
+- A card that links to a page or a plugin page navigates and retires the
+  stack; a credit or action link to GitHub opens the system browser.
+- Relaunch: the cards do not reappear for the same release.
+- Press `Mod+,` while the startup guide is open: Settings waits until it ends.
+- The shell stays interactive throughout: the cards never block input, never
+  loop on their own, and an unknown release id leaves the app untouched.
+
+## US-UI-24c Release-notes group in Settings → About
+- Open Settings → About: above the update-method row there is a group listing
+  each release that ships cards — version number, card count, *Open* — newest
+  first, and at most five rows. A release without cards has no row.
+- The newest entry of the shipped build is marked *Upcoming* when the registry
+  says so. Neither beta.5 nor beta.3 is marked upcoming.
+- Click *Open* on a row: Settings closes and that version's cards appear at
+  their first card. Walking to the last card and closing returns to the app;
+  the seeded release is not shown automatically again on the next launch.
+- Open a second row afterwards: it opens its own cards, so versions coexist.
+- Pressing *Open* twice in a row does not open two stacks and does not freeze
+  the app: the request is one id and it clears itself.
 
 ## US-UI-27 Dark destination pages
 - Force dark theme and open Plugins and Settings → Project archive.
@@ -1545,10 +1711,11 @@
   with the rail's glyph at page scale plus — where the destination declares one
   — a single subtitle line.
 - Appearance content: page header and an **Interface** card with working
-  system/light/dark controls, then Sidebar, Radial context menu and Startup.
+  system/light/dark controls, then Sidebar, Sidebar modules and Startup.
   Behavior holds Session defaults (default mode, permission mode, Command
-  shell), Execution and Computer use; Context management has no settings card.
-  Conversation holds Display and Input & links. System holds Network, Storage,
+  shell), Sessions, Execution and Computer use. Conversation holds Display,
+  Context management (one global Compression strategy selector) and Input & links.
+  System holds Network, Storage,
   Power and, on Windows/Linux, Close behavior. Shortcuts holds
   the Keyboard shortcuts card.
   File-open target, language
@@ -1793,15 +1960,19 @@
   supported sidebar width, then compare the Pinned, Temporary, and project
   history rows.
 - **Expected**: The long Recent session title ellipsizes before it needlessly
-  consumes the project label's width; the full project name remains available
-  on hover. The session row remains selectable and its existing actions open.
-  Temporary rows have no Recent project-label sizing, and Pinned and
-  project-history row presentation and semantics are unchanged.
+  consumes the project label's width. In Recent and Pinned, both project names
+  and Temporary labels sit flush at the right edge in the trailing meta slot at
+  rest (matching project-history dates), stay capped at 40% of the row width,
+  hide on hover, focus, or while the menu is open to reveal actions in the same
+  slot without shifting the title, and return at rest or on window blur when
+  the menu is closed. Selection still works. Project-history dates behave as
+  before.
 - **Specs linked**: `04-ux/08-component-spec.md` §6.6.
 - **Acceptance**: Quality (sidebar layout and navigation).
 - **Milestone**: M5.
 - **Status**: Documented; SSR regression coverage in
-  `sidebar-pinned-rendering.test.mjs`.
+  `sidebar-pinned-rendering.test.mjs` and headless-Electron layout coverage in
+  `sidebar-project-label.test.mjs`.
 
 ## US-UI-59 Session-rooted background tools
 - Start a visible turn in project A, switch to project B while it runs, and
@@ -1878,24 +2049,12 @@
 - Short windows scroll the content region rather than stacking the composer over
   the checklist; when the checklist is absent, no empty spacer remains.
 
-## US-UI-65 Durable notification inbox (D117/D130)
-- Verify a focused-current completion leaves the inbox unchanged, then
-  populate it through background/unfocused completed and failed task rows,
-  including one long session title. Inspect the expanded sidebar footer and
-  popover in light/dark themes at default and narrow supported widths.
-- Expect no titlebar bell, a stable 32px footer bell in the former Help position,
-  a non-overlapping `1`–`99` / `99+` badge,
-  dense 360px-or-narrower list, localized kind/session/time/error content, and
-  distinct text/icon/unread-dot semantics without nested cards or clipped text.
-- Switch All/Unread; use Tab, arrow keys, Home/End, Enter/Space, Escape, and
-  outside click. Focus order remains predictable, row activation opens the
-  correct session, and Escape restores focus to the bell.
-- Mark all read and Clear expose icon tooltips/accessible names, disabled and
-  empty states remain understandable, and reduced-motion mode changes the
-  popover instantly without suppressing focus or unread state.
-- While a task banner is pending, mark its row read and then clear the inbox;
-  inject a delayed duplicate event afterwards. The old row, sidebar mark, and
-  native banner stay dismissed, while a new post-clear task appears once.
+## US-UI-65 Session outcome indicators (D117)
+- Complete a turn in the focused session, then create a background completion
+  and failure. Confirm that only the background sessions have unread outcome
+  indicators and that the Dock or taskbar displays the standard app icon.
+- Restart and reopen one of the marked sessions from the sidebar. Its unread
+  indicator clears and the other session stays marked.
 
 ## US-UI-66 Application update notice layout
 - In a conversation with the docked composer visible, exercise manual
@@ -1941,6 +2100,12 @@
   idle native macOS window must show no continuous frames from these markers.
   Start a new turn and reopen the hover card: the bounded animation can play again.
   GPU measurements must distinguish app frame submissions from whole-system load.
+- Repeat that scenario with a background subagent: end the main turn while the
+  delegate keeps running and expect the same orange dot, title, and accessible
+  name on the parent row only. A pending permission still outranks it, running
+  background Bash alone paints no dot, and host running state stays unchanged.
+  When the sidecar restarts, the stale dot clears and its late replies cannot
+  restore it while running Bash counts stay.
 - Repeat with the three idle-reachable indicators, one per idle window: leave a
   session parked on a tool approval request, turn plan mode on, and raise a
   backend warning banner. After 3.2 seconds none of the permission dot, the
@@ -1987,7 +2152,7 @@
 ## US-UI-71 Composer runtime chip descenders (D150)
 - Open empty home and a docked thread with a model ID that contains descenders
   (for example `gpt`, `gemini`, or any id with `g`/`y`/`p`/`q`/`j`).
-- Inspect Agent/Plan/Goal, Thinking (when present), permission mode, and the
+- Inspect Agent/PTC/Plan/Goal, Thinking (when present), permission mode, and the
   model chip in light and dark.
 - Expect every chip label to show full glyph ink — bottoms of `g`/`y`/`p` are not
   clipped by the 28px capsule — while long model IDs still ellipsize horizontally.
@@ -2019,8 +2184,10 @@
 
 ## US-UI-73 Composer mode selector has stable width
 - Open the empty home and a docked thread in both English and zh-CN.
-- Open the Composer mode chip and switch between Agent/Plan/Goal several times.
-- Expect the chip to list the three modes as checked menu items, to name only
+- At 80%, 85%, 100%, 115%, 125% and 150% interface size, confirm the Agent
+  label and caret fit, including zh-CN at the two smallest sizes.
+- Open the Composer mode chip and switch between Agent/PTC/Plan/Goal several times.
+- Expect the chip to list the four builtins as checked menu items, to name only
   the committed mode, and to keep one fixed width sized for the longest built-in
   label (English "Agent" / zh-CN "智能体") plus its caret; the adjacent Thinking
   and permission controls, send button, and composer shell do not move or
@@ -2212,16 +2379,18 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-193: Appearance card sets a global type scale
+## E2E-193: Appearance card sets the interface type scale
 
 - **Preconditions**: App running with a clean `~/.pi-desktop` profile and an
   open conversation that shows transcript text, the composer, and the sidebar.
 - **Steps**:
-  1) Open Settings → Appearance and confirm the Interface card shows a Font
-     size row below Font, with Grande selected and the slider at 100%.
-  2) Choose Venti. Confirm chat transcript, composer, settings labels,
-     sidebar session titles, and Lucide chrome icons all enlarge without a
-     reload, keeping their relative steps, and that the control shows 115%.
+  1) Open Settings → Appearance and confirm the Interface card shows an
+     Interface text size row below the font pickers, with Grande selected and
+     the slider at 100%.
+  2) Choose Venti. Confirm the composer, settings labels, sidebar session
+     titles, and Lucide chrome icons all enlarge without a reload, keeping
+     their relative steps, that the control shows 115%, and that the reply
+     body and the code inside it keep the size the reply axis owns.
   3) Drag the slider to 125%. Confirm Trenta becomes selected and
      every `--text-*` surface and icon grows further. Confirm the UI never
      shows a px field.
@@ -2238,8 +2407,10 @@
   Venti / Trenta
   plus a percentage slider 80%–150% in 2.5% steps. Selection persists as
   `AppSettings.fontScale` (absent means 1) and sets `--font-scale`, multiplying
-  every `--text-*` token and shared Lucide icon. Window Zoom In/Out/Reset remains
-  independent.
+  every interface `--text-*` token and shared Lucide icon. The reply surface
+  carries its own copy of the ramp, so the transcript is governed by the reply
+  axis alone (E2E-SETTINGS-three-typography-axes). Window Zoom In/Out/Reset
+  remains independent.
   Docked plugin work-panel views (the bundled Browser and Files pages) repeat
   that multiplier — times the window zoom — as their own page zoom instead of
   importing the app tokens, so they stay in proportion at every setting, and a
@@ -2253,8 +2424,61 @@
 - **Status**: Unit-covered (`packages/shared/src/font-size.test.ts`,
   `apps/desktop/test/settings-font-size.test.mjs`,
   `apps/desktop/test/plugin-view-scale.test.mjs`,
-  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); full UI journey Draft
-  (run only in a capable environment when this surface changes)
+  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); the separation from
+  the reply and code axes is measured in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs`; the remaining steps (plugin pages,
+  window zoom) stay Draft (run only in a capable environment when this surface
+  changes)
+
+## E2E-SETTINGS-three-typography-axes: interface, reply, and code fonts are
+independent
+
+- **Preconditions**: Built Desktop (`pnpm build:js`) and a Host binary; an
+  isolated profile whose Appearance settings are at their defaults (system
+  stacks, 100%).
+- **Steps**:
+  1) Open a conversation whose AI reply contains a paragraph and a fenced code
+     block, then open Settings → Appearance.
+  2) Choose Trenta in Interface text size. Confirm interface labels grow to
+     125% while the reply paragraph, the code block inside it, and the prompt
+     bubble keep the 100% they started at — the reply scale has never been
+     set on this profile.
+  3) Choose Venti in Reply text size. Confirm the reply paragraph, the code
+     block inside it, and the prompt bubble grow to 115%, while interface
+     labels keep 125%.
+  4) Choose Grande in Reply text size. Confirm the reply surface returns to
+     100% while the interface keeps 125%.
+  5) Pick an installed family in Font, another in Reply font, and a third in
+     Code font. Confirm the interface labels use the first, the reply
+     paragraph and the prompt bubble the second, and the fenced code the
+     third, each pick leaving the other two surfaces unchanged.
+  6) Quit and relaunch on the same profile: Interface text size is still
+     Trenta, and the reply paragraph, the code block inside it, and the prompt
+     bubble still render at 100% — the stored interface scale does not drag the
+     reply with it on the next launch.
+  7) On a second profile whose Host data was seeded with only the pre-split
+     `fontScale` (125%) and no `typographyAxesVersion`, open the conversation:
+     the reply surface renders at 125% (the legacy pin). Choose Venti in
+     Interface text size: interface labels shrink to 115% while the reply keeps
+     its 125% pin; choose Grande in Reply text size: the reply returns to 100%.
+- **Expected**: Three independent axes. `AppSettings.fontFamily`,
+  `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
+  and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
+  the reply ramp, which the reply scope re-declares in `styles/tokens.css`
+  because a custom property substitutes its `var()` references on the element
+  that declares it. Code inside a reply follows the reply size, an absent
+  `fontScaleReply` means 1 so the interface scale never moves the transcript;
+  every write from this build records `typographyAxesVersion` (2) and an
+  explicit reply scale, so only a document without that marker is legacy and
+  reads with its reply scale pinned to its stored interface scale once. No
+  reload, no protocol or schema change.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
+  ADR 0180, D343
+- **Acceptance**: A (core shell), B (settings), H (localization)
+- **Milestone**: M5+
+- **Status**: E2E-covered in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs` (`test:e2e:typography-axes`); the
+  source contracts live in `apps/desktop/test/settings-font-size.test.mjs`.
 
 ## E2E-128: Revealed work panel with no resource offers available views
 
@@ -2262,9 +2486,9 @@
   that has produced no file, URL, or review artifact, so the session's work
   panel context holds no tabs.
 - **Steps**:
-  1) Press `Cmd/Ctrl + J` and confirm the panel appears with an empty body that
-     shows the title "New" and Review plus Browser/in-scope plugin-view rows —
-     not a blank area below the title bar.
+  1) Press `Cmd/Ctrl + J` and confirm the panel body centers a vertical stack
+     of Review and in-scope plugin cards horizontally and vertically, without
+     a New heading. Check the leading monochrome icons and trailing chevrons.
   2) Tab into the available rows and confirm each takes a visible focus ring
      and that hovering a row shows only a background fill.
   3) Activate Browser or a plugin view and confirm its singleton tab is created
@@ -2272,17 +2496,20 @@
   4) Click `+` to create a New launcher tab, activate the same view from its
      body, and confirm it selects the existing tab rather than creating a
      second one.
-  5) Close the view tab and confirm the panel remains open on the New launcher
-     when it was the last tab; press `Cmd/Ctrl + J` again and confirm it hides.
-  6) Repeat step 1 in Chinese and in both light and dark themes, and at the
-     244px panel minimum, confirming the copy wraps rather than clipping.
+  5) Close the view tab and confirm the panel collapses when it was the last
+     tab; press `Cmd/Ctrl + J` and confirm it reveals the New launcher.
+  6) Repeat step 1 in Chinese and in both light and dark themes. Resize from
+     244px to 360px and wider: the cards stay 224px wide with an 8px gap.
+     Below the regular minimum, check that cards retain 10px side insets and
+     long labels ellipsize. Below 210px, the chevron is hidden.
 - **Expected**: `Cmd/Ctrl + J` reveals the panel without creating a tab, and the
   New launcher lists the same Review/plugin-view entries as its `+`-created
   page; a row creates or selects that singleton view. Each `+` click creates a
-  separate closable New tab. Closing the final tab leaves the panel open on New.
+  separate closable New tab. Closing the final tab collapses the panel; an
+  explicit reopen shows the New launcher.
   The no-tab empty body is not exposed as a `tabpanel`; explicit New tabs are
   labelled tabpanels. Their rows are buttons in a `role="group"` labelled
-  Tools. Panel empty states share the app's empty-state
+  Tools & panels. Individual tool empty states share the app's empty-state
   proportions with no action button in the "open a project" states.
 - **Specs linked**: `04-ux/08-component-spec.md` §5.2, §5.2.1, §5.3, §5.4, §5.5,
   `04-ux/07-ui-design-system.md`, ADR 0108
@@ -2714,13 +2941,13 @@ and translucent windows: a 1440 DIP display's half-width minimum must allow a
 window below 800 DIP. Zoom/Restore must return the window to its original
 position and size, and AppKit must be able to resize its edges.
 `node scripts/e2e-window-controls.mjs`
-then covers the built shell: maximized caption regions must compute to no-drag,
-and a double-click must restore through the real preload/IPC and unlock the
-normal caption. Native fullscreen enter/exit must also leave renderer maximize
-state synchronized after the AppKit transition settles, including when the
-native event precedes the final maximize flag. `maximized-window-chrome.test.mjs`
-and `window-state-sync.test.mjs` cover late-query/event races, fullscreen
-resync, repeated clicks, no-drag controls and cleanup.
+checks the built shell's caption and button drag regions while zoomed. Starting
+from zoomed, non-fullscreen state, drag empty titlebar space down on the same
+display. Repeat across two displays and verify the window stays where it is
+dropped. With system titlebar double-click set to zoom, double-click to zoom
+and restore. Titlebar buttons remain clickable. Native fullscreen enter/exit
+must still report the settled maximize state when the native event precedes
+the final flag (`window-state-sync.test.mjs`).
 Windows covers maximize/restore with the same production guard; Linux keeps
 its compositor-owned geometry. Unit tests cover cancellable edge events and
 listener cleanup (`window-native-behavior.test.mjs`).
@@ -2881,9 +3108,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
   changes commit immediately and expose localized width semantics. The saved
   width survives relaunch and is restored after sidebar collapse; collapse does
   not convert the preferred width into the icon-rail width. MainChat never
-  falls below 450px, and the composer toolbar keeps its left and right groups
-  on one row without squeezed buttons. Mode/permission labels remain
-  single-line and ellipsized; no toolbar text is vertically split or overlapped.
+  falls below 450px. Core composer controls stay on one row. At 402, 450,
+  451, 500, 560, 561 and 641px stack widths, check EN and zh-CN with enlarged
+  text, voice, a long model name, Fast, a transform and a plan revision.
+  Labels remain single-line; the Fast mark fits inside the model button.
+  Additional plugin controls can reflow. Hit-test every action and check
+  that no two buttons intersect. Folder-drop actions remain whole buttons.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/07-ui-design-system.md`,
   `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`,
   ADR 0141, ADR 0238, ADR 0290, D280, D408, D459
@@ -3505,13 +3735,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
   plus the 1px scroller gap read as an 8px tail to the group below it; the last
   group in the list has no neighbour, so it is checked against its own inset and
   clip instead. A folded group's tail leaves with its rows, its section is its
-  header plus the 1px scroller gap, and its rows stay mounted past the clipped
-  edge while the group is `aria-hidden` and `inert`. A reversal mid-flight turns
+  header plus the 1px scroller gap. It is `aria-hidden` and `inert` during the
+  fold and contains no session rows once settled. A reversal mid-flight turns
   on the frame it reached and settles back on the open height without
   overshooting, and the empty group folds its empty state the same way. Under
   reduced motion both endpoints are kept and the travel is dropped. The pinned
   list holds eight rows inside `min(233px, 30vh)` and scrolls to its remaining
-  rows, and the standalone list keeps its flex column and 146px budget. The group
+  rows, and the standalone list keeps its flex column and 291px budget. The group
   indent, ordering, and workspace state are unchanged. The five seeded project
   sessions remain in one flat list with no time headings and each has its own
   date label.
@@ -3520,8 +3750,8 @@ PowerShell-launched fixture; activation must not restore the native outline.
   (2026-09-16, sidebar list rhythm and project-group fold)
 - **Acceptance**: Quality
 - **Milestone**: Post-M6 desktop shell maintenance
-- **Status**: Automated (`scripts/e2e-three-column-layout.mjs` via
-  `pnpm test:e2e:layout` — host-seeded groups and pins, a hit-tested CDP pointer
+- **Status**: Automated (`scripts/e2e/sidebar-fold.mjs` via
+  `pnpm test:e2e:sidebar-sessions` or `pnpm test:e2e:layout` — host-seeded groups and pins, a hit-tested CDP pointer
   click, per-frame height and opacity sampling across the real fold, the
   transition's own reported duration, mid-flight reversal, and reduced-motion
   emulation). Unit coverage in
@@ -3574,16 +3804,42 @@ PowerShell-launched fixture; activation must not restore the native outline.
   `sidebar-navigation.test.mjs`, `sidebar-pinned-rendering.test.mjs`, and
   `sidebar-project-sessions.test.mjs`.
 
+## E2E-SESSION-auto-archive
+
+- **Preconditions**: A project contains a 20-day-old conversation and recent
+  sessions. Use a fresh profile and leave Show archived off.
+- **Steps**: Search Settings for Auto-archive after. In Behavior → Sessions,
+  switch from Off to 30 days, then 7 days. Close Settings and search for the
+  older title. Enable Show archived, restore the session via its menu, hide
+  archived sessions and reload. Set Off and reload again.
+- **Expected**: Only the shorter deadline hides the older row. Typed search
+  still finds it as archived. Restoration survives the next startup scan;
+  Off persists. At exactly the cutoff, or while work or interaction is pending,
+  scanning leaves a conversation alone. New activity ends a restore exemption.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/08-component-spec.md`
+- **Acceptance**: C, D, Quality
+- **Status**: Automated via `pnpm test:e2e:sidebar-sessions`; clock, eligibility,
+  persistence and snapshot boundaries in `apps/desktop/test/session-auto-archive.test.mjs`.
+
+## E2E-Recent-sessions-fold
+
+- **Steps:** Start with project and temporary sessions and a legacy setting
+  that disallowed folding. Collapse Recent, reopen it, then reload.
+- **Expected:** Recent starts expanded with a disclosure. Collapsing removes
+  only its body. Reopening restores its page and rows, the projects below are
+  unaffected, and the fold state is not saved.
+
 ## E2E-LAYOUT-sidebar-height
 
 - **Preconditions**: Pinned sessions, Recent sessions, and Projects are visible.
-  Seed one pinned conversation, at least seventeen unpinned conversations, and
-  an expanded project containing a conversation.
-- **Steps**: Click Load more in Recent sessions. Zoom in until the effective
+  Seed one pinned conversation and 199 unpinned conversations in one project.
+- **Steps**: Load more in Recent sessions and the project. Zoom in until the effective
   viewport height is roughly 490 CSS px. Click a conversation in the project.
   Zoom in further until the sidebar's minimum sizes overflow the viewport.
   Scroll to the Projects list and the Settings footer, then reset zoom.
-- **Expected**: Recent and Pinned sessions can scroll within their lists.
+- **Expected**: Recent grows from 10 to 20, the project from 10 to 199.
+  Selecting a session does not render every row again. Recent and Pinned
+  sessions can scroll within their lists.
   The project conversation opens at 490 CSS px. At extreme zoom the sidebar
   body scrolls and both Projects and Settings stay reachable. Resetting zoom
   restores space without resetting the loaded Recent sessions.
@@ -3700,14 +3956,17 @@ PowerShell-launched fixture; activation must not restore the native outline.
      Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System,
      Cloud sync, Remote Hosts, Info, in four titled clusters.
   2. Visit Appearance: Interface (theme, language, font, font size, and on
-     macOS translucency), Sidebar with its two indented sub-switches, Radial
-     context menu, Startup. No network, storage, power or close-behavior card.
-  3. Visit Conversation: Display (show thinking + sub-row, transcript display +
-     sub-row, context usage, smooth streaming, inline visualizations) under one
+     macOS translucency), Sidebar with its nested count badge, Sidebar modules
+     and Startup. No network, storage, power or close-behavior card.
+  3. Visit Conversation: Display (show thinking + sub-row, two transcript layouts,
+     context usage, inline visualizations) under one
      visible caption saying presentation only, then Input & links (enter to
      send, paste threshold, link open destination).
   4. Visit Behavior: Session defaults (default mode, permission mode, command
-     shell), Execution (infinite retry, scheduled tasks), Computer use last.
+     shell), Sessions (Auto-archive after), Execution (infinite retry), Retry
+     policy (collapsed advanced rules), Computer use last. With infinite retry
+     off, add a provider rule, edit it, reopen settings to check persistence,
+     and delete it. The infinite retry switch must stay off.
   5. Visit System: Network, Storage, Power, and on Windows/Linux Close
      behavior.
   6. Search the rail for `theme`, `主题`, `proxy`, `scheduled`, `paste`, and

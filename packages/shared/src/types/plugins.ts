@@ -113,13 +113,20 @@ export type PluginPermissionReview = {
    */
   addedPermissions: string[];
 };
+/** Where the host offers a plugin view (`contributes.views[].placement`). */
+export type PluginViewPlacement = "workPanel" | "sidebar";
+
+/** How many live instances of a plugin view exist (`contributes.views[].scope`). */
+export type PluginViewScope = "global" | "project" | "session";
+
 /**
- * One plugin-contributed work panel view, resolved for the current window.
+ * One plugin-contributed view, resolved for the current window.
  *
  * The renderer never reads a manifest: the main process resolves the localized
  * title against the active locale, filters by permission, activation scope, and
  * entry existence, and hands over only what the panel menu has to draw. `icon`
- * is a token from the SDK's closed list, not plugin markup.
+ * is a token from the SDK's closed list, not plugin markup. Split the list with
+ * `workPanelViews` / `sidebarViews` rather than filtering `placement` inline.
  */
 export type PluginViewMeta = {
   pluginId: string;
@@ -134,6 +141,30 @@ export type PluginViewMeta = {
   icon?: string;
   order: number;
   acceptsTranscriptSelection?: boolean;
+  /** `"sidebar"` views are full pages opened from the sidebar, not work panel tabs. */
+  placement: PluginViewPlacement;
+  /** One live instance for the app, per project, or per conversation. */
+  scope: PluginViewScope;
+};
+
+/** A validated data-only group for the current local session and read generation. */
+export type ContextCardGroup = {
+  pluginId: string;
+  id: string;
+  title: string;
+  previewCount: number;
+  layout?: "inlineList";
+  maxVisibleRows?: number;
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue";
+  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string; additions?: number; deletions?: number; value?: string }[];
+  onAction?: string;
+  generation: string;
+};
+
+/** The host, not the caller, selects the exact action from its last successful read. */
+export type ContextCardActionRequest = Pick<ContextCardGroup, "pluginId" | "id" | "generation"> & {
+  sessionId: string;
+  itemId?: string;
 };
 
 /** A user-invoked text action available beside the Composer controls. */
@@ -222,6 +253,8 @@ export type PluginCapability =
   | "bus"
   /** `contributes.agentExtensions`: ExtensionAPI modules in the agent process. */
   | "agentExtension"
+  /** `contributes.experts`: Session Experts with private tools/MCP/skills and turn checks. */
+  | "experts"
   /** `manifest.renderer`: the plugin ships a renderer slot entry (`docs/plugin-plan/ui/`). */
   | "rendererUi"
   /** A plugin contributes explicit Composer text actions. */
@@ -234,6 +267,7 @@ export type PluginCapability =
  * it from the next plugin list.
  */
 export type PluginRendererDescriptor = {
+  activateOn?: { slot: "toolCard" | "blockRenderer" | "composerTrigger"; key: string }[];
   /** Renderer module path relative to the plugin root. */
   entry: string;
   /**
@@ -320,7 +354,19 @@ export type PluginServiceStatus = {
   updatedAt: number;
 };
 
+export type HostUiSlot = {
+  id: string;
+  slot: "userAction" | "assistantAction" | "composerControl";
+  position: "left" | "right";
+  title: string | PluginLocalizedString;
+  order?: number;
+  command?: string;
+  items?: { title: string | PluginLocalizedString; command: string }[];
+  tone?: "neutral" | "success" | "warning" | "error";
+};
+
 export type PluginSummary = {
+  uiSlots?: HostUiSlot[];
   id: string;
   name: string;
   version: string;
@@ -365,9 +411,12 @@ export type PluginSummary = {
   settings?: PluginSettingDefinition[];
   /** Present while the plugin is loaded and its transform permission is granted. */
   composerTransforms?: PluginComposerTransformMeta[];
+  /** A live manifest opt-in. Only affects host-rendered rows in the plugin's activation scope. */
+  sessionCollaborationSidebar?: true;
   /** Live state of the plugin's `contributes.agentExtensions` modules, from
    * the most recent session that loaded them (spec 07-plugins/16 §11). */
   agentExtension?: PluginAgentExtensionStatus;
+  contextStrategies?: import("../trusted-extensions.js").ContextStrategyDescriptor[];
 };
 
 /** What the agent process reported for one plugin's ExtensionAPI modules. */

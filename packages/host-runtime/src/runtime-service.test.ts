@@ -15,6 +15,9 @@ class FakeHost implements RuntimeHostLink {
   private turnCounter = 0;
   messages = new Map<string, UiMessage[]>();
   failAppend = false;
+  /** Answer `session.beginTurn` like a Host that predates the turn ceiling. */
+  ignoreCeiling = false;
+  delivery?: { content: string; origin: NonNullable<UiMessage["sessionMessage"]> };
   session: Record<string, unknown> = { id: "s1", mode: "agent", permissionMode: "ask", providerId: "p1", modelId: "m1" };
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -25,9 +28,17 @@ class FakeHost implements RuntimeHostLink {
         return {} as T;
       case "session.get":
         return { session: { ...this.session, id: params.id, messages: this.messages.get(String(params.id)) ?? [] } } as T;
+      case "session.containsMessage": {
+        const list = this.messages.get(String(params.id)) ?? [];
+        return { contains: list.some((message) => message.id === params.messageId) } as T;
+      }
       case "session.beginTurn":
         this.turnCounter += 1;
-        return { turnId: `turn-${this.turnCounter}` } as T;
+        return {
+          turnId: `turn-${this.turnCounter}`,
+          ...(params.sessionMessageId && this.delivery ? { sessionMessage: this.delivery } : {}),
+          ...(params.permissionCeiling && !this.ignoreCeiling ? { permissionCeiling: params.permissionCeiling } : {}),
+        } as T;
       case "session.appendMessage": {
         if (this.failAppend) throw Object.assign(new Error("disk full"), { errorCode: "INTERNAL" });
         const list = this.messages.get(String(params.sessionId)) ?? [];
@@ -68,6 +79,7 @@ class FakeSidecar implements RuntimeSidecarLink {
   exit: ((info: { intentional: boolean; code: number | null; signal: NodeJS.Signals | null }) => void) | null = null;
   roots = new Map<string, string | undefined>();
   rejectPrompt = false;
+  steerError: Error | null = null;
   running = false;
   /** Error `agent.compact` answers with; `null` accepts the compaction. */
   compactError: Error | null = null;
@@ -86,6 +98,7 @@ class FakeSidecar implements RuntimeSidecarLink {
       case "agent.steeringContext":
         return { supportsVision: false } as T;
       case "agent.steer":
+        if (this.steerError) throw this.steerError;
         return { accepted: true, turnId: params.expectedTurnId } as T;
       case "agent.compact":
         this.beforeCompact?.();
@@ -172,7 +185,10 @@ describe("RuntimeService manual compaction against a lost reply (#795)", () => {
       host.session = { ...host.session, compaction: record("c-new") };
     };
     await expect(service.compact("s1")).resolves.toEqual({ accepted: true });
-    expect(host.calls.filter((call) => call.method === "session.get")).toHaveLength(2);
+    expect(host.calls.filter((call) => call.method === "session.get").map((call) => call.params)).toEqual([
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+    ]);
     expect(logs).toContainEqual({
       level: "warn",
       message: "manual compaction outlived its transport deadline; the checkpoint landed",
@@ -184,7 +200,10 @@ describe("RuntimeService manual compaction against a lost reply (#795)", () => {
     host.session = { ...host.session, compaction: record("c-old") };
     sidecar.compactError = timeout();
     await expect(service.compact("s1")).rejects.toThrow("sidecar RPC timeout: agent.compact");
-    expect(host.calls.filter((call) => call.method === "session.get")).toHaveLength(2);
+    expect(host.calls.filter((call) => call.method === "session.get").map((call) => call.params)).toEqual([
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+    ]);
   });
 
   it("does not reconcile a sidecar verdict with a checkpoint from another attempt", async () => {
@@ -228,6 +247,48 @@ function holdNextCall(link: FakeHost | FakeSidecar, method: string) {
   };
   return { reached, release };
 }
+
+describe("RuntimeService per-turn permission ceiling", () => {
+  const phone = { subject: "lan:phone", roles: ["controller" as const], pairedDevice: false };
+
+  it("records the ceiling on the durable Host turn instead of the runtime prompt", async () => {
+    const { host, sidecar, service } = build();
+    host.session = { ...host.session, permissionMode: "auto" };
+    await service.prompt({ sessionId: "s1", content: "from phone", effectivePermissionMode: "ask", permissionCeiling: "ask", principal: phone });
+    expect(host.calls.find((call) => call.method === "session.beginTurn")?.params.permissionCeiling).toBe("ask");
+    expect(sidecar.calls.find((call) => call.method === "agent.prompt")?.params).not.toHaveProperty("permissionMode");
+    await service.prompt({ sessionId: "s2", content: "from desktop", effectivePermissionMode: "auto", principal: owner });
+    expect(host.calls.filter((call) => call.method === "session.beginTurn")[1]?.params).not.toHaveProperty("permissionCeiling");
+    await service.dispose();
+  });
+
+  it("passes the quiet window marker only for promoted prompts", async () => {
+    const { sidecar, service } = build();
+    try {
+      const request = { content: "draft", effectivePermissionMode: "ask" as const, principal: owner };
+      await service.prompt({ ...request, sessionId: "s1", immediateSend: true });
+      await service.prompt({ ...request, sessionId: "s2" });
+      expect(sidecar.calls.filter(call => call.method === "agent.prompt").map(call => call.params.immediateSend))
+        .toEqual([true, undefined]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("starts nothing when the Host does not confirm the ceiling", async () => {
+    const { host, sidecar, service, ended } = build();
+    host.ignoreCeiling = true;
+    await expect(service.prompt({ sessionId: "s1", content: "from phone", effectivePermissionMode: "ask", permissionCeiling: "ask", principal: phone }))
+      .rejects.toMatchObject({ errorCode: "PERMISSION_CEILING_UNAVAILABLE" });
+    expect(sidecar.calls.some((call) => call.method === "agent.prompt")).toBe(false);
+    expect(host.calls.some((call) => call.method === "session.appendMessage")).toBe(false);
+    expect(host.calls.find((call) => call.method === "session.endTurn")?.params)
+      .toMatchObject({ turnId: "turn-1", status: "error", errorCode: "PERMISSION_CEILING_UNAVAILABLE" });
+    expect(ended).toEqual([expect.objectContaining({ turnId: "turn-1" })]);
+    expect(service.isBusy("s1")).toBe(false);
+    await service.dispose();
+  });
+});
 
 describe("RuntimeService startup cancellation", () => {
   for (const targeted of [false, true]) {
@@ -368,6 +429,31 @@ describe("RuntimeService prompt lifecycle", () => {
     expect(host.messages.get("s1")?.[0]?.id).toBe(userRow.id);
   });
 
+  it("persists and sends the frozen Host delivery, even if the queued preview is stale", async () => {
+    const { host, service, sidecar } = build();
+    const sources = ["Layout", "Keyboard"].map((sourceTitle, i) => ({
+      sourceTitle, sourceSessionId: `worker-${i}`, messageId: `receipt-${i}`, replyToMessageId: `task-${i}`,
+    }));
+    const origin = { ...sources[0]!, targetSessionId: "s1", kind: "completion" as const, completionSources: sources };
+    host.delivery = { content: "Layout · completed\nChecked.\n\nKeyboard · failed\nFocus missing.", origin };
+    await service.prompt({ sessionId: "s1", sessionMessageId: "dispatch", content: "stale preview", effectivePermissionMode: "ask", principal: owner });
+    expect(host.calls.find(c => c.method === "session.beginTurn")?.params.sessionMessageId).toBe("dispatch");
+    expect(host.messages.get("s1")).toEqual([expect.objectContaining({ content: host.delivery.content, sessionMessage: origin })]);
+    expect(sidecar.calls.find(c => c.method === "agent.prompt")?.params).toMatchObject({ content: host.delivery.content, sessionMessage: origin });
+    await service.dispose();
+  });
+
+  it("closes a turn missing its claimed input without persisting or running the preview", async () => {
+    const { host, service, sidecar } = build();
+    await expect(service.prompt({ sessionId: "s1", sessionMessageId: "dispatch", content: "not authoritative", effectivePermissionMode: "ask", principal: owner }))
+      .rejects.toMatchObject({ errorCode: "CONFLICT" });
+    expect(host.calls.find(c => c.method === "session.endTurn")?.params).toMatchObject({ turnId: "turn-1", status: "error" });
+    expect(host.messages.has("s1")).toBe(false);
+    expect(sidecar.calls.some(c => c.method === "agent.prompt")).toBe(false);
+    expect(service.isBusy("s1")).toBe(false);
+    await service.dispose();
+  });
+
   it("keeps a client-chosen UUID as the durable user row id", async () => {
     const { host, service } = build();
     const id = "6f1c1e2a-3b4d-4c5e-8f6a-7b8c9d0e1f2a";
@@ -496,12 +582,102 @@ describe("RuntimeService prompt lifecycle", () => {
     expect(service.isBusy("s1")).toBe(false);
   });
 
-  it("steers only the live turn and refuses once it ended", async () => {
+  it("steers through the server-minted delivery id and refuses conflicts or an ended turn", async () => {
+    const { host, sidecar, service } = build();
+    await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
+    const userMessageId = "550e8400-e29b-41d4-a716-446655440002";
+    const deliveryId = "550e8400-e29b-41d4-a716-446655440010";
+    // Another write already claimed the client message id after queue admission.
+    host.messages.set("s1", [{ id: userMessageId, role: "user", content: "existing", createdAt: "2026-09-10T00:00:00.000Z", status: "complete" }]);
+    expect(await service.steer({ sessionId: "s1", turnId: "turn-1", deliveryId, userMessageId, content: "also", principal: owner })).toEqual({ accepted: true });
+    expect(sidecar.calls.at(-1)?.params).toMatchObject({
+      expectedTurnId: "turn-1",
+      content: "also",
+      message: { id: deliveryId },
+    });
+    const secondDeliveryId = "550e8400-e29b-41d4-a716-446655440011";
+    expect(await service.steer({
+      sessionId: "s1", turnId: "turn-1", deliveryId: secondDeliveryId,
+      userMessageId: "legacy-message-1", content: "legacy", principal: owner,
+    })).toEqual({ accepted: true });
+    expect(sidecar.calls.at(-1)?.params).toMatchObject({
+      expectedTurnId: "turn-1",
+      content: "legacy",
+      message: { id: secondDeliveryId },
+    });
+
+    const before = sidecar.calls.length;
+    expect(await service.steer({
+      sessionId: "s1", turnId: "turn-1", deliveryId: "queued-turn-1", content: "non-uuid", principal: owner,
+    })).toEqual({ accepted: false });
+    expect(await service.steer({
+      sessionId: "s1", turnId: "turn-1", deliveryId: userMessageId, content: "occupied", principal: owner,
+    })).toEqual({ accepted: false });
+    expect(sidecar.calls.length).toBe(before);
+    expect(await service.steer({ sessionId: "s1", turnId: "turn-9", content: "no", principal: owner })).toEqual({ accepted: false });
+    expect(host.calls.filter((call) => call.method === "session.get").map((call) => call.params)).toEqual([
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+    ]);
+  });
+
+  it("propagates a steering transport failure so the Host keeps the attempt marked", async () => {
     const { sidecar, service } = build();
     await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
-    expect(await service.steer({ sessionId: "s1", turnId: "turn-1", content: "also", principal: owner })).toEqual({ accepted: true });
-    expect(sidecar.calls.at(-1)?.params).toMatchObject({ expectedTurnId: "turn-1", content: "also" });
-    expect(await service.steer({ sessionId: "s1", turnId: "turn-9", content: "no", principal: owner })).toEqual({ accepted: false });
+    sidecar.steerError = new Error("steer response timeout");
+    await expect(service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "also", principal: owner,
+    })).rejects.toThrow("steer response timeout");
+  });
+
+  it("reports steering refusals raised before the steer RPC as not accepted", async () => {
+    const { sidecar, service } = build();
+    await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
+    sidecar.beforeCall = async (method) => {
+      if (method === "agent.steeringContext") throw new Error("steering context unavailable");
+    };
+    await expect(service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "also", principal: owner,
+    })).resolves.toEqual({ accepted: false });
+
+    sidecar.beforeCall = undefined;
+    sidecar.steerError = Object.assign(new Error("The target turn has ended"), {
+      data: { errorCode: "TURN_NOT_FOUND" },
+    });
+    await expect(service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "also", principal: owner,
+    })).resolves.toEqual({ accepted: false });
+
+    sidecar.steerError = Object.assign(new Error("The runtime is busy"), { errorCode: "AGENT_BUSY" });
+    await expect(service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "also", principal: owner,
+    })).resolves.toEqual({ accepted: false });
+  });
+
+  it("refuses a steering delivery id that is still waiting for transcript persistence", async () => {
+    const { host, sidecar, service } = build();
+    await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
+    const deliveryId = "550e8400-e29b-41d4-a716-446655440012";
+    const held = holdNextCall(host, "session.appendMessage");
+    sidecar.notify?.("agent.event", {
+      sessionId: "s1", turnId: "turn-1", ts: 2,
+      event: {
+        type: "message_end",
+        message: {
+          id: deliveryId, role: "user", content: "also", createdAt: "2026-09-18T00:00:01.000Z",
+          status: "complete", steering: true,
+        },
+      },
+    });
+    await held.reached;
+    expect(service.hasPendingTranscriptMessage("s1", deliveryId)).toBe(true);
+    expect(await service.steer({
+      sessionId: "s1", turnId: "turn-1", deliveryId, content: "also", principal: owner,
+    })).toEqual({ accepted: false });
+    expect(sidecar.calls.some((call) => call.method === "agent.steer")).toBe(false);
+    held.release();
+    await settle();
   });
 
   it("refuses native Pi sessions and attachments the headless runtime cannot serve", async () => {

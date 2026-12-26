@@ -432,6 +432,22 @@ describe("SubagentRun Responses reports", () => {
 });
 
 describe("SubagentRun reporting", () => {
+  it("never promotes an unterminated stream to a completed report", async () => {
+    const { run } = createRun();
+    run.handleEvent({ type: "message_start", message: assistantMessage({ content: [{ type: "text", text: "Half done" }] }) });
+    run.agent = { prompt: vi.fn(), waitForIdle: vi.fn(), abort: vi.fn() };
+    expect(await (run as unknown as SubagentRun).run()).toMatchObject({
+      status: "failed", report: "Half done", reportKind: "partial", error: { code: expect.any(String) },
+    });
+  });
+
+  it("separates diagnostics from real output and never forwards upstream errors", () => {
+    const { run } = createRun();
+    const result = run.result("failed", "", { code: "PROVIDER_RATE_LIMITED", message: "response secret-fixture" });
+    expect(JSON.stringify(result)).not.toContain("secret-fixture");
+    expect(result).toMatchObject({ reportKind: "diagnostic", error: { code: "PROVIDER_RATE_LIMITED" } });
+  });
+
   it("keeps the last non-empty assistant text as the report", () => {
     const { run } = createRun();
 
@@ -475,21 +491,18 @@ describe("SubagentRun reporting", () => {
     });
   });
 
-  it("explains an aborted or failed run in the parent's text", () => {
+  it("keeps abort diagnostics and safe failure reasons separate from actual output", () => {
     const { run } = createRun();
     run.turns = 3;
 
-    expect(run.result("aborted", "").report).toContain("was aborted after 3 turn");
-    expect(
-      run.result("failed", "Half of the files checked.", {
-        code: "NETWORK_ERROR",
-        message: "no route",
-      }).report,
-    ).toContain("Half of the files checked.");
-    expect(
-      run.result("failed", "", { code: "NETWORK_ERROR", message: "no route" })
-        .report,
-    ).toContain("no route");
+    expect(run.result("aborted", "")).toMatchObject({ reportKind: "diagnostic", report: expect.stringContaining("aborted"), turns: 3 });
+    const error = { code: "NETWORK_ERROR", message: "no route" };
+    expect(run.result("failed", "Half of the files checked.", error)).toMatchObject({
+      reportKind: "partial", report: "Half of the files checked.",
+    });
+    const diagnostic = run.result("failed", "", error);
+    expect(diagnostic).toMatchObject({ reportKind: "diagnostic", error: { code: "NETWORK_ERROR", message: expect.stringContaining("network") } });
+    expect(JSON.stringify(diagnostic)).not.toContain("no route");
   });
 
   it("reports no-report as a failure rather than an empty success", async () => {
@@ -526,11 +539,8 @@ describe("SubagentRun reporting", () => {
     expect(result.status).toBe("failed");
     expect(result.error?.code).toBe("SUBAGENT_OUTPUT_TRUNCATED");
     expect(result.outputTruncated).toBe(true);
-    expect(result.report).toContain("The explorer subagent failed");
-    expect(result.report).toContain(
-      "The subagent response exceeded the model's output token limit and was truncated",
-    );
-    expect(result.report).toContain("Analysis report cut off mid-sentence...");
+    expect(result.reportKind).toBe("partial");
+    expect(result.report).toBe("Analysis report cut off mid-sentence...");
   });
 
   it("includes resume hint and size stats in truncated output when delegationId is provided", async () => {
@@ -552,8 +562,8 @@ describe("SubagentRun reporting", () => {
 
     expect(result.status).toBe("failed");
     expect(result.error?.code).toBe("SUBAGENT_OUTPUT_TRUNCATED");
-    expect(result.error?.message).toContain('Resume this delegation with Task(resume: "del-resume-123").');
-    expect(result.error?.message).toContain("characters produced before truncation");
+    expect(result.error?.message).toContain("output token limit");
+    expect(result.report).toBe("Partial text here...");
     expect(result.error?.resumeId).toBe("del-resume-123");
     expect(result.error?.charactersProduced).toBe("Partial text here...".length);
   });
@@ -719,7 +729,8 @@ describe("SubagentRun provider rate-limit recovery", () => {
     vi.spyOn(run, "claimProviderRetry").mockReturnValue(undefined);
     const result = await run.run();
     expect(continueRun).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ status: "failed", error: { code: "INTERNAL" } });
+    expect(result).toMatchObject({ status: "failed", error: { code: "SUBAGENT_UNKNOWN_FAILURE" } });
+    expect(JSON.stringify(result)).not.toContain("local preparation failed");
     expect(run.provider.id).toBe("local");
   });
 
@@ -1016,6 +1027,28 @@ describe("SubagentRun watchdogs", () => {
     }
   });
 
+  it("retries matching provider errors with one ten-retry budget", () => {
+    const providerRetryRules = [{ providerId: provider.id, keyword: "invalid" }];
+    const { run } = createRun({ providerRetryRules });
+    const claim = (error: unknown) => run.claimProviderRetry(error, "stream");
+    const unauthorized = classifyAgentError("401: invalid api key");
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized)).toBe(attempt);
+    }
+    expect(claim(unauthorized)).toBeUndefined();
+
+    const { run: infinite } = createRun({ providerRetryRules, infiniteProviderRetry: true });
+    const infiniteClaim = (error: unknown) => infinite.claimProviderRetry(error, "request");
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES + 2; attempt += 1) {
+      expect(infiniteClaim(unauthorized)).toBe(attempt);
+    }
+    expect(infiniteClaim({
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    })).toBeUndefined();
+    expect(infiniteClaim({ ...unauthorized, code: "TURN_ABORTED" })).toBeUndefined();
+  });
+
   it("never terminates the delegate on a turn count", async () => {
     const { run } = createRun();
     // 80 was the highest value the removed clamp ever allowed.
@@ -1054,7 +1087,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const tools = [{
       name: "Read",
       label: "Read",
-      description: "t".repeat(2_200),
+      description: "t".repeat(4_000),
       parameters: Type.Object({}),
       execute: async () => ({
         content: [{ type: "text" as const, text: "unused" }],
@@ -1063,7 +1096,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     }];
     const { run } = createRun({
       provider: smallProvider,
-      systemPrompt: "s".repeat(6_200),
+      systemPrompt: "s".repeat(12_000),
       tools,
     });
     const prompt = vi.spyOn(run.agent, "prompt").mockResolvedValue(undefined);
@@ -1100,7 +1133,8 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     expect(result.error?.code).toBe("SUBAGENT_CONTEXT_OVERFLOW");
     expect(result.error?.message).toContain("larger context window");
     expect(result.error?.message).not.toContain("prompt is too long");
-    expect(result.report).toContain("Narrow the task");
+    expect(result.error?.message).toContain("Narrow the task");
+    expect(result.reportKind).toBe("diagnostic");
   });
 
   it.each([
@@ -1134,7 +1168,8 @@ describe("SubagentRun context budget (ADR 0299)", () => {
 
     expect(result.status).toBe("failed");
     expect(result.error?.code).toBe("SUBAGENT_CONTEXT_OVERFLOW");
-    expect(result.report).toContain("Narrow the task");
+    expect(result.error?.message).toContain("Narrow the task");
+    expect(result.reportKind).toBe("diagnostic");
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(continueRun).not.toHaveBeenCalled();
   });
@@ -1179,7 +1214,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const { run } = createRun({
       fallbackModels: [{ key: "small/small-model", provider: small }],
     });
-    const brief = { role: "user", content: "y".repeat(12_000), timestamp: 1 };
+    const brief = { role: "user", content: "y".repeat(16_000), timestamp: 1 };
     const failure = {
       ...assistantMessage({ content: [], stopReason: "error" }),
       errorMessage: "prompt is too long",
@@ -1212,7 +1247,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const { run, events } = createRun({
       fallbackModels: [{ key: "big/big-model", provider: big }],
     });
-    const brief = { role: "user", content: "y".repeat(12_000), timestamp: 1 };
+    const brief = { role: "user", content: "y".repeat(16_000), timestamp: 1 };
     const failure = {
       ...assistantMessage({ content: [], stopReason: "error" }),
       errorMessage: "prompt is too long",
@@ -1331,9 +1366,12 @@ describe("SubagentRun retries before fallback", () => {
     expect(continued).toHaveBeenCalledOnce();
   });
 
-  it.each([429, 503])("exhausts the shared retry budget before switching after HTTP %s", async (status) => {
+  it.each([402, 429, 503])("exhausts the shared retry budget before switching after HTTP %s", async (status) => {
     const fallback = { ...provider, id: "backup", modelId: "backup-model" };
-    const { run } = createRun({ fallbackModels: [{ key: "backup/backup-model", provider: fallback }] });
+    const { run } = createRun({
+      providerRetryRules: [{ providerId: provider.id, statusCode: 402 }],
+      fallbackModels: [{ key: "backup/backup-model", provider: fallback }],
+    });
     const state = run.agent.state;
     const attempts: string[] = [];
     const attempt = async () => {
@@ -1371,5 +1409,23 @@ describe("SubagentRun retries before fallback", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps the Task thinking override when switching to a fallback model", () => {
+    const primary: RuntimeProviderConfig = { ...provider, supportsReasoning: true, supportedThinkingLevels: ["off", "low", "high"] };
+    const backup: RuntimeProviderConfig = { ...provider, id: "backup", modelId: "backup-model", supportsReasoning: true, supportedThinkingLevels: ["off", "low"] };
+    const { run } = createRun({
+      provider: primary,
+      thinkingLevel: "high",
+      thinkingOverride: "low",
+      fallbackModels: [{ key: "backup/backup-model", provider: backup, thinkingLevel: "high" }],
+    });
+    run.streamError = { code: "MODEL_UNAVAILABLE", message: "primary is down" };
+    run.agent.state.messages = [assistantMessage({ content: [], stopReason: "error" })];
+
+    expect(run.useNextModel()).toBe(true);
+    expect(run.provider.id).toBe("backup");
+    expect(run.thinkingLevel).toBe("low");
+    expect(run.agent.state.thinkingLevel).toBe("low");
   });
 });

@@ -182,10 +182,40 @@ Slot names, props and the caps are in `packages/plugin-sdk/src/renderer.ts`
 (`PLUGIN_RENDERER_SLOTS`, `PLUGIN_RENDERER_ACTIONS`, `PLUGIN_SLOT_POSITIONS`),
 and a worked example is `examples/plugins/ui-slots-lab`.
 
+### 3.3 Host controls and optional renderer demand
+
+`contributes.uiSlots` is an optional array of up to 32 data-only controls.
+Each requires a unique `id` matching `[A-Za-z][A-Za-z0-9_-]{0,63}`, a `slot`
+(`userAction`, `assistantAction` or `composerControl`), `position` (`left` or
+`right`) and `title`. Optional `order` is an integer from -1000 to 1000. A
+title is nonblank text or exactly `{ en, "zh-CN" }`; each string is at most
+128 UTF-8 bytes without ASCII control characters. Choose at most one:
+
+- `command`: a button invoking a command in this plugin's `contributes.commands`.
+- `items`: a menu of 1–12 `{ title, command }` pairs with the same constraints.
+- `tone`: a badge (`neutral`, `success`, `warning` or `error`).
+
+With none of these fields the host displays text. Unknown fields, raw HTML
+fields and `builtin.` or `extension:` command targets are not supported. The plugin must
+register its own commands at runtime. No renderer module or permission is
+required for these controls.
+
+`contributes.rendererActivation` requires an authorized `renderer` and lists
+1–32 distinct `{ slot, key }` pairs. A key is nonblank text up to 128 UTF-8
+bytes without ASCII control characters. A `toolCard` key names a declared bare
+agent tool, a `blockRenderer` key is a lowercase `<pluginId>:<lang>` (suffix
+`[a-z0-9_-]+`), and a `composerTrigger` key is `@`, `#` or `/`. Any matching
+outlet can start the module. This is not a reservation: the first registered
+owner of an exclusive key still wins. Without the array, loading stays eager.
+`examples/plugins/code-review` pairs a host-rendered help command with `/`
+activation. The trigger key is the symbol; the provider filters `review`.
+
 ## 4. contributes
 
 ```ts
 type PluginContributes = {
+ uiSlots?: PluginUiSlot[];
+ rendererActivation?: PluginRendererActivation[];
  commands?: PluginCommandContrib[];
  agentTools?: PluginAgentToolContrib[];
  skills?: Array<string | PluginSkillContrib>; // relative paths, or metadata overrides
@@ -197,11 +227,15 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
  windowAppearance?: PluginWindowAppearanceContrib; // native window background and Windows corner request; needs `ui.window.appearance`
  composerTransforms?: PluginComposerTransformContrib[]; // explicit Composer text actions; needs `composer.transform`
  modelContext?: true; // process-only onModelContext hook; needs `agent.modelContext`
+ sessionContext?: true;
  mcpServers?: PluginMcpServerContrib[];
   services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
   views?: PluginViewContrib[];
+  contextCards?: PluginContextCardContrib[]; // up to 8 groups; nonempty requires ui.contextCards
+  experts?: PluginExpertContrib[]; // up to 16 multi-version Session Experts; requires `agent.expert` (spec 19)
   sessionSources?: PluginSessionSourceContrib[];
+  sessionCollaborationSidebar?: true; // host-rendered worker hierarchy while loaded and active in the row's project; no plugin callbacks or data access
   globalShortcuts?: PluginGlobalShortcutContrib[]; // needs `keyboard.globalShortcut`
   launcherTriggers?: PluginLauncherTriggerContrib[]; // claims launcher input; needs `ui.panel` (spec 18)
 };
@@ -241,6 +275,18 @@ type PluginSettingContrib = {
  secret?: boolean;
 };
 
+// Exact fields: this is host-rendered data, not a page or command contribution.
+type PluginContextCardContrib = {
+  id: string; // [A-Za-z][A-Za-z0-9_-]{0,63}, unique within the plugin
+  title: string | { en: string; "zh-CN": string }; // nonblank, single line, ≤256 UTF-8 bytes per label
+  previewCount?: number; // integer 1..10; default 3; does not limit the returned rows
+  layout?: "inlineList"; // omit for the existing preview and full-list behavior
+  maxVisibleRows?: number; // inlineList only; 3..8 in half-row steps; default 5.5
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue"; // inlineList only
+  onAction?: string; // same grammar as id; sent only to the declaring plugin
+  order?: number; // integer -10000..10000, ascending; default 0
+};
+
 type PluginViewContrib = {
  id: string; // ^[a-zA-Z][a-zA-Z0-9_-]{0,63}$, unique within the plugin
  title: string | { en: string; "zh-CN": string };
@@ -248,6 +294,8 @@ type PluginViewContrib = {
  entry: string; // relative path to the view's HTML entry
   order?: number; // ascending sort key in the plugin-views menu group, default 0
   acceptsTranscriptSelection?: boolean; // add a selected-text action to the transcript menu
+  placement?: "workPanel" | "sidebar"; // where the view lives, default "workPanel"
+  scope?: "global" | "project" | "session"; // one page per app / project / conversation, default "global"
 };
 
 type PluginSessionSourceContrib = {
@@ -269,6 +317,21 @@ type PluginLauncherTriggerContrib = {
  flags?: string; // no repeats, only `i` / `s` / `m` / `u`
  title?: string | { en: string; "zh-CN": string }; // non-empty, at most 120 characters
 };
+
+/** Multi-version Session Expert declaration (full schema in spec 19). */
+type PluginExpertContrib = {
+  id: string; // ^[a-z][a-z0-9._-]{0,63}$, unique within the plugin
+  label: string; // non-empty display label
+  description?: string;
+  avatar?: string; // plugin-relative image (.png/.jpg/.jpeg/.webp/.gif/.svg, <= 256 KiB)
+  latest: string; // must be an own key of `versions`
+  versions: Record<string, PluginExpertVersionContrib>; // 1..16 version specs
+};
+
+`contributes.experts` declares session-scoped multi-version Session Experts
+requiring `"agent.expert"`; see [19-session-experts.md](19-session-experts.md)
+for the complete version, private tool/MCP, role grant, avatar, and check
+contract.
 
 `launcherTriggers` claims input in the plugin launcher window (`Alt+Space` /
 `⌥+Space`; [18-plugin-launcher.md](18-plugin-launcher.md)). A pattern is matched
@@ -388,6 +451,8 @@ type PluginProviderModelContrib = {
  thinkingLevels?: string[];
  /** New sessions use this level when it is present in `thinkingLevels`. */
  defaultThinkingLevel?: string;
+ /** Chat Completions reasoning_effort support; omit to use host compatibility defaults. */
+ supportsReasoningEffort?: boolean;
  /** Preserve unsigned reasoning blocks when the Anthropic endpoint accepts them. */
  allowEmptyThinkingSignature?: boolean;
 };
@@ -404,6 +469,11 @@ dropped and normal binding normalization selects the first available level.
 Manifest validation rejects a non-array `thinkingLevels`, any non-string entry, or
 an explicitly non-string `defaultThinkingLevel`; unknown string names are
 accepted and dropped during normalization.
+
+`supportsReasoningEffort` is an optional boolean copied into the model binding.
+It overrides the host's Chat Completions compatibility default for whether to
+send `reasoning_effort`; omission preserves that default. Non-boolean values
+are rejected. `thinkingLevels` alone does not declare wire-protocol support.
 
 ## 5. permissions enum
 
@@ -444,6 +514,8 @@ type PluginPermission =
  | "ui.microphone"
  | "project.create"
  | "session.read"
+ | "session.artifacts.read"
+ | "session.artifacts.preview"
  | "session.observe"
  | "session.import"
  | "session.read.own"
@@ -630,7 +702,9 @@ grant the permission only to code you trust. See
 `onCommand:demo.hello.say`. The current runtime eagerly loads enabled plugins
 at restore/enable/development-load time; it does not implement an activation-event
 scheduler. Do not rely on this field to defer initialization or constrain scope.
-Use the host's activation-scope control for project eligibility.
+Use the host's activation-scope control for project eligibility. Only the
+window module can opt into `contributes.rendererActivation` (§3.3); this does
+not delay the main entry or change what `activationEvents` means.
 
 `engines.piDesktop` is author compatibility metadata; the marketplace catalog
 also carries host-version constraints. A local directory passing `check` does
@@ -684,7 +758,7 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
    is missing: `themes` → `ui.theme`, `views` → `ui.view`, `providers` →
    `provider.register`, OAuth providers → `provider.oauth`, `composerTransforms` →
    `composer.transform`, `agentExtensions` → `agent.extension`,
-   `modelContext: true` → `agent.modelContext`,
+   `modelContext: true` or `sessionContext: true` → `agent.modelContext`,
    `windowAppearance` → `ui.window.appearance`, stdio servers →
    `mcp.server.local`, remote servers → `mcp.server.remote`, `services` →
    `background.service`, `bus.publish` → `bus.publish`, `bus.subscribe` →
@@ -715,7 +789,12 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
 16. `views[].title` is required and, when localized, must carry both `en` and
     `zh-CN`. `views[].icon` is **not** validated against the token list: an
     unknown token degrades to a letter tile, so refusing one would break a
-    plugin over a cosmetic detail. The packaging check warns about it instead
+    plugin over a cosmetic detail. The packaging check warns about it instead.
+    `views[].placement`, when present, must be `workPanel` or `sidebar`, and
+    `views[].scope` must be `global`, `project`, or `session`; any other value
+    rejects the manifest. A `sidebar` view cannot set
+    `acceptsTranscriptSelection: true`, since the transcript is not on screen
+    beside it
 
 18. `contributes.globalShortcuts` allows at most 8 entries and needs
    `keyboard.globalShortcut`. Each `id` matches

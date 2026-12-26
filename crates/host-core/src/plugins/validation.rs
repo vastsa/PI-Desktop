@@ -1,12 +1,17 @@
 use super::*;
 mod composer_transforms;
+mod context_cards;
+mod context_strategies;
 mod contribution_ids;
+mod experts;
 mod global_shortcuts;
 mod launcher_triggers;
 mod model_context;
 mod provider_catalog;
+mod ui_slots;
 
-use contribution_ids::is_contrib_id;
+pub(super) use super::safe_join;
+pub(super) use contribution_ids::is_contrib_id;
 
 pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> Result<()> {
     let Some(contributes) = manifest.contributes.as_ref() else {
@@ -124,9 +129,17 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
+    if map
+        .get("sessionCollaborationSidebar")
+        .is_some_and(|v| v.as_bool() != Some(true))
+    {
+        bail!("PLUGIN_INVALID: contributes.sessionCollaborationSidebar must be true when present");
+    }
     global_shortcuts::validate(map, manifest)?;
     launcher_triggers::validate(map, manifest)?;
     composer_transforms::validate(map, manifest)?;
+    ui_slots::validate(map, manifest)?;
+    context_cards::validate(map, manifest)?;
     model_context::validate(map, manifest)?;
     if let Some(skills) = map.get("skills") {
         let entries = array_of(skills, "contributes.skills")?;
@@ -145,6 +158,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
+    context_strategies::validate(map)?;
     if let Some(extensions) = map.get("agentExtensions") {
         let entries = array_of(extensions, "contributes.agentExtensions")?;
         if entries.len() > 8 {
@@ -271,6 +285,13 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
                     if !default_level.is_string() {
                         bail!(
                             "PLUGIN_INVALID: provider {id} model {model_id} defaultThinkingLevel must be a string"
+                        );
+                    }
+                }
+                if let Some(support) = model.get("supportsReasoningEffort") {
+                    if !support.is_boolean() {
+                        bail!(
+                            "PLUGIN_INVALID: provider {id} model {model_id} supportsReasoningEffort must be a boolean"
                         );
                     }
                 }
@@ -456,6 +477,27 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             if accepts_selection.is_some_and(|value| !value.is_boolean()) {
                 bail!("PLUGIN_INVALID: view {id} acceptsTranscriptSelection must be a boolean");
             }
+            let placement = obj.get("placement");
+            if placement
+                .is_some_and(|value| !matches!(value.as_str(), Some("workPanel") | Some("sidebar")))
+            {
+                bail!("PLUGIN_INVALID: view {id} placement must be workPanel or sidebar");
+            }
+            if placement.and_then(Value::as_str) == Some("sidebar")
+                && accepts_selection.and_then(Value::as_bool) == Some(true)
+            {
+                bail!(
+                    "PLUGIN_INVALID: view {id} cannot accept transcript selection in the sidebar"
+                );
+            }
+            if obj.get("scope").is_some_and(|value| {
+                !matches!(
+                    value.as_str(),
+                    Some("global") | Some("project") | Some("session")
+                )
+            }) {
+                bail!("PLUGIN_INVALID: view {id} scope must be global, project or session");
+            }
             let entry_path = obj
                 .get("entry")
                 .and_then(Value::as_str)
@@ -593,7 +635,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             }
         }
     }
-
+    experts::validate(root, manifest, map)?;
     Ok(())
 }
 
@@ -835,7 +877,7 @@ fn is_bus_topic(value: &str, allow_wildcards: bool) -> bool {
     })
 }
 
-fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
+pub(super) fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
     let lower = url.trim().to_ascii_lowercase();
     let rest = if let Some(rest) = lower.strip_prefix("https://") {
         rest

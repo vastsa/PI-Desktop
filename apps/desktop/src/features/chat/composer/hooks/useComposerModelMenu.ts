@@ -4,6 +4,7 @@ import type {
   SessionThinkingLevel,
 } from "@pi-desktop/shared";
 import {
+  isChatProviderReady,
   imageGenerationBindings,
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
@@ -53,7 +54,7 @@ type UseComposerModelMenuOptions = {
   controlsBlocked: boolean;
   configureActiveSession: (configuration: {
     mode: Mode; providerId?: string; modelId?: string; thinkingLevel: SessionThinkingLevel;
-  }) => Promise<void>;
+  }, targetSessionId?: string | null) => Promise<void>;
 };
 
 export function useComposerModelMenu({
@@ -86,8 +87,10 @@ export function useComposerModelMenu({
   const [modelHighlight, setModelHighlight] = useState(-1);
   const modelSearchRef = useRef<HTMLInputElement>(null);
   const modelListRef = useRef<HTMLDivElement>(null);
+  const loadedEndpoints = useRef(new Map<string, string | undefined>());
   const thinkingConfigRef = useRef({
     mode,
+    activeSessionId,
     providerId: provider?.id,
     modelId,
     configureActiveSession,
@@ -95,6 +98,7 @@ export function useComposerModelMenu({
   });
   thinkingConfigRef.current = {
     mode,
+    activeSessionId,
     providerId: provider?.id,
     modelId,
     configureActiveSession,
@@ -112,7 +116,7 @@ export function useComposerModelMenu({
           providerId: current.providerId,
           modelId: current.modelId,
           thinkingLevel: level,
-        });
+        }, current.activeSessionId);
       },
       onError: (error) => {
         const current = thinkingConfigRef.current;
@@ -135,11 +139,7 @@ export function useComposerModelMenu({
   const modelGroups = useMemo(
     () =>
       providers
-        .filter(
-          (candidate) =>
-            candidate.enabled &&
-            (candidate.hasSecret || candidate.authKind === "none"),
-        )
+        .filter(isChatProviderReady)
         .map((candidate) => {
           const models = composerModelsForProvider(
             candidate,
@@ -256,14 +256,20 @@ export function useComposerModelMenu({
   useEffect(() => {
     if (!open) return;
     for (const candidate of providers) {
-      if (candidate.enabled && (candidate.hasSecret || candidate.authKind === "none")) {
+      if (isChatProviderReady(candidate)) {
+        const endpoints = loadedEndpoints.current;
+        if (endpoints.has(candidate.id) && endpoints.get(candidate.id) === candidate.baseUrl) continue;
+        endpoints.set(candidate.id, candidate.baseUrl);
         void loadProviderModels(candidate.id);
+      } else {
+        loadedEndpoints.current.delete(candidate.id);
       }
     }
   }, [loadProviderModels, open, providers]);
 
   useEffect(() => {
     if (open) return;
+    loadedEndpoints.current.clear();
     setSection(null);
     setSectionStep(0);
     setQuery("");
@@ -287,6 +293,7 @@ export function useComposerModelMenu({
   }, [modelHighlight, open]);
 
   const selectModel = async (candidate: ProviderPublic, nextModelId: string) => {
+    const clickedSessionId = activeSessionId;
     thinkingQueueRef.current?.invalidate();
     await thinkingQueueRef.current?.idle();
     // A pure image-generation endpoint cannot be selected for chat; a
@@ -332,7 +339,7 @@ export function useComposerModelMenu({
         providerId: candidate.id,
         modelId: nextModelId,
         thinkingLevel: nextThinkingLevel,
-      });
+      }, clickedSessionId);
       setQuery("");
       setModelHighlight(-1);
     } catch (error) {

@@ -2,21 +2,21 @@ import {
   memo,
   useMemo,
   useRef,
+  useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type {
-  AgentActivity,
-  ContextCompactionMark,
-} from "@pi-desktop/shared";
-import { formatCompactTokenCount } from "@pi-desktop/shared";
+import type { AgentActivity } from "@pi-desktop/shared";
+import { compactionMarksEqual } from "../../../lib/transcript-compaction";
+import { CompactionRow } from "./CompactionRow";
 import {
   type AssistantTurnEntry,
   type TranscriptEntry,
 } from "../../../lib/assistant-turns";
 import { sessionAllows } from "../../../lib/remote-session-safety";
-import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
+import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useExpertsStore } from "../../experts/experts-store";
 import { IconBranch, IconReview } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -24,7 +24,7 @@ import {
   MessageMeta,
   MessageTimestamp,
 } from "./shared";
-import { activityItemsEqual } from "./ActivityGroup";
+import { activityItemsEqual, RunActivityIndicator } from "./ActivityGroup";
 import { MessageRow } from "./MessageRow";
 import { assistantTurnMenuItems } from "./menu-items";
 import {
@@ -33,6 +33,7 @@ import {
 } from "./TranscriptMenu";
 import {
   getAssistantTurnSummary,
+  getRequestSummary,
   getAssistantTurnContent,
   reuseReferences,
 } from "../../../lib/transcript-summary";
@@ -41,6 +42,7 @@ import { ActionSlotSide } from "./ActionBarSlots";
 import { EntryExtraStack } from "./EntryExtraStack";
 import { TurnChangesCard } from "./TurnChangesCard";
 import { slotMessage } from "../../../plugins/renderer-slots/slot-message";
+import { ResendConfirmDialog } from "./ResendConfirmDialog";
 
 type AssistantTurnProps = {
   entry: AssistantTurnEntry;
@@ -48,6 +50,15 @@ type AssistantTurnProps = {
   delegationsLive?: boolean;
   runtimeActivity?: AgentActivity;
 };
+
+function modelMessagesEqual(
+  previous: AssistantTurnEntry["modelMessages"],
+  next: AssistantTurnEntry["modelMessages"],
+): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || previous.length !== next.length) return false;
+  return previous.every((message, index) => message === next[index]);
+}
 
 function assistantTurnPropsEqual(
   previous: AssistantTurnProps,
@@ -57,8 +68,12 @@ function assistantTurnPropsEqual(
   if (previous.entry === next.entry) return true;
   if (
     previous.entry.id !== next.entry.id ||
+    previous.entry.continues !== next.entry.continues ||
+    previous.entry.earlierSegments !== next.entry.earlierSegments ||
+    previous.entry.reports !== next.entry.reports ||
     previous.entry.anchorId !== next.entry.anchorId ||
-    previous.entry.parts.length !== next.entry.parts.length
+    previous.entry.parts.length !== next.entry.parts.length ||
+    !modelMessagesEqual(previous.entry.modelMessages, next.entry.modelMessages)
   ) {
     return false;
   }
@@ -81,20 +96,6 @@ function assistantTurnPropsEqual(
     }
     return false;
   });
-}
-
-export function compactionMarksEqual(
-  previous: ContextCompactionMark,
-  next: ContextCompactionMark,
-): boolean {
-  return (
-    previous.id === next.id &&
-    previous.throughMessageId === next.throughMessageId &&
-    previous.generation === next.generation &&
-    previous.summaryTokens === next.summaryTokens &&
-    previous.summarized === next.summarized &&
-    previous.fallback === next.fallback
-  );
 }
 
 /** Compare the data that can change a transcript row's rendered output. */
@@ -145,7 +146,12 @@ export function TranscriptEntryView({
   if (entry.kind === "compaction") {
     return <CompactionRow mark={entry.mark} />;
   }
-  return <MessageRow message={entry.message} isRunning={isRunning} />;
+  return (
+    <>
+      <MessageRow message={entry.message} isRunning={isRunning} />
+      {runtimeActivity?.phase === "steering-pending" && <RunActivityIndicator activity={runtimeActivity} />}
+    </>
+  );
 }
 
 function transcriptEntryKey(entry: TranscriptEntry): string {
@@ -160,6 +166,8 @@ type TranscriptHistoryProps = {
   liveDelegations?: ReadonlyMap<string, true>;
   /** The running session's live turn, when it renders inside the history list (#1949). */
   liveTurnId?: string;
+  activeEntries?: ReadonlySet<string>;
+  pendingSteering?: Extract<AgentActivity, { phase: "steering-pending" }>;
 };
 
 /**
@@ -175,6 +183,8 @@ export const TranscriptHistory = memo(function TranscriptHistory({
   isRunning,
   liveDelegations,
   liveTurnId,
+  activeEntries,
+  pendingSteering,
 }: TranscriptHistoryProps) {
   return (
     <>
@@ -183,8 +193,9 @@ export const TranscriptHistory = memo(function TranscriptHistory({
           key={transcriptEntryKey(entry)}
           entry={entry}
           isRunning={isRunning}
-          isActive={entry.kind === "assistant-turn" && entry.id === liveTurnId}
+          isActive={entry.kind === "assistant-turn" && (activeEntries?.has(entry.id) ?? entry.id === liveTurnId)}
           delegationsLive={entry.kind === "assistant-turn" && liveDelegations?.has(entry.id)}
+          runtimeActivity={entry.kind === "message" && entry.message.id === pendingSteering?.messageId ? pendingSteering : undefined}
         />
       ))}
     </>
@@ -192,8 +203,10 @@ export const TranscriptHistory = memo(function TranscriptHistory({
 }, (previous, next) => {
   if (
     previous.isRunning !== next.isRunning ||
+    previous.pendingSteering !== next.pendingSteering ||
     previous.liveDelegations !== next.liveDelegations ||
     previous.liveTurnId !== next.liveTurnId ||
+    previous.activeEntries !== next.activeEntries ||
     previous.entries.length !== next.entries.length
   ) {
     return false;
@@ -241,24 +254,31 @@ export const AssistantTurn = memo(function AssistantTurn({
   const { copyText, selectText } = useChatTextActions();
   const retryAssistantMessage = useAppStore((s) => s.retryAssistantMessage);
   const forkAssistantMessage = useAppStore((s) => s.forkAssistantMessage);
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
   const paneSessionId = useSlotSessionId();
+  const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const summary = getAssistantTurnSummary(entry);
-  const { actionMessage, metaMessage, latestUsageMessage, usage, responseDurationMs, responseOutputTokens } = summary;
+  const { actionMessage } = summary;
+  const request = getRequestSummary(entry);
+  const { metaMessage, latestUsageMessage, usage, responseDurationMs, responseOutputTokens } = request;
   const modelSource = metaMessage?.modelId ? metaMessage : latestUsageMessage;
   const modelId = modelSource?.modelId;
   const responseModelId = modelSource?.responseModelId;
-  const complete = !isActive && !summary.hasError && summary.hasContent && Boolean(actionMessage);
+  const complete = !entry.continues && !isActive && !summary.hasError && summary.hasContent && Boolean(actionMessage);
   // A live reply is joined only on menu/copy demand. Finished reply plugins
   // still receive exactly the text that the completed turn's Copy action uses.
   const content = useMemo(
     () => complete ? getAssistantTurnContent(entry) : "",
     [complete, entry],
   );
-  const slotReply = useMemo(() => complete && actionMessage
+  const hasActions = useHasMessageEntries("assistantAction");
+  const hasExtras = useHasMessageEntries("entryExtra");
+  const hasAttachments = Boolean(actionMessage?.attachments?.length);
+  const slotReply = useMemo(() => complete && actionMessage && (hasActions || hasExtras)
     ? slotMessage("assistant", { ...actionMessage, content }) : undefined,
-  [complete, actionMessage, content]);
+  [complete, actionMessage, content, hasActions, hasExtras]);
   const streaming = isActive && summary.streaming;
   /*
     The turn owns the menu for its whole subtree, the answer rows it renders
@@ -279,8 +299,8 @@ export const AssistantTurn = memo(function AssistantTurn({
           ].at(-1) ?? null,
         complete: complete && Boolean(actionMessage) && canEditMessages,
         actions: { copyText, selectText },
-        onRegenerate: () => {
-          if (actionMessage) void retryAssistantMessage(actionMessage.id);
+        onRegenerate: unavailable ? undefined : () => {
+          if (actionMessage) setConfirmingRegenerate(true);
         },
         onBranch: () => {
           if (actionMessage) void forkAssistantMessage(actionMessage.id);
@@ -289,10 +309,16 @@ export const AssistantTurn = memo(function AssistantTurn({
     });
   };
 
-  const toolsRef = useRef(summary.tools);
-  const tools = reuseReferences(toolsRef.current, summary.tools);
+  const toolsRef = useRef(request.tools);
+  const tools = reuseReferences(toolsRef.current, request.tools);
   toolsRef.current = tools;
+  const confirmRegenerate = () => {
+    setConfirmingRegenerate(false);
+    if (actionMessage) void retryAssistantMessage(actionMessage.id);
+  };
+  if (entry.parts.length === 0 && (entry.continues || isActive || !metaMessage)) return null;
   return (
+    <>
     <div
       className={`message-row assistant assistant-turn${streaming ? " streaming" : ""}`}
       data-minimap-id={entry.anchorId}
@@ -310,21 +336,22 @@ export const AssistantTurn = memo(function AssistantTurn({
         />
         {/* Mounted with the reply slots, so a streaming turn never grows it;
             plugin entry extras stay beneath it. */}
-        {slotReply ? <TurnChangesCard tools={tools} /> : null}
-        {!isActive && metaMessage ? (
+        {complete && actionMessage ? <TurnChangesCard tools={tools} /> : null}
+        {!entry.continues && !isActive && metaMessage ? (
           <MessageMeta
             modelId={modelId}
             responseModelId={responseModelId}
             usage={usage}
+            legacyUsage={request.legacyUsage}
             responseDurationMs={responseDurationMs}
             responseOutputTokens={responseOutputTokens}
-            responseOutputEstimated={summary.responseOutputEstimated}
+            responseOutputEstimated={request.responseOutputEstimated}
           />
         ) : null}
         {complete && actionMessage ? (
           <div className="message-actions">
             <MessageTimestamp createdAt={actionMessage.createdAt} />
-            <ActionSlotSide slot="assistantAction" side="left" message={slotReply} />
+            {hasActions && <ActionSlotSide slot="assistantAction" side="left" message={slotReply} hasAttachments={hasAttachments} />}
             <CopyButton text={content} label={t("chat.copy")} />
             {canEditMessages ? <TooltipButton
               className="copy-btn icon"
@@ -334,44 +361,25 @@ export const AssistantTurn = memo(function AssistantTurn({
             >
               <IconBranch size={13} />
             </TooltipButton> : null}
-            {canEditMessages ? <TooltipButton
+            {canEditMessages && !unavailable ? <TooltipButton
               className="copy-btn icon"
               tooltip={t("chat.retry")}
               ariaLabel={t("chat.retry")}
-              onClick={() => void retryAssistantMessage(actionMessage.id)}
+              onClick={() => setConfirmingRegenerate(true)}
             >
               <IconReview size={13} />
             </TooltipButton> : null}
-            <ActionSlotSide slot="assistantAction" side="right" message={slotReply} />
+            {hasActions && <ActionSlotSide slot="assistantAction" side="right" message={slotReply} hasAttachments={hasAttachments} />}
           </div>
         ) : null}
-        {slotReply ? <EntryExtraStack message={slotReply} /> : null}
+        {hasExtras && slotReply ? <EntryExtraStack message={slotReply} hasAttachments={hasAttachments} /> : null}
       </div>
     </div>
+    <ResendConfirmDialog
+      open={confirmingRegenerate}
+      onConfirm={confirmRegenerate}
+      onCancel={() => setConfirmingRegenerate(false)}
+    />
+    </>
   );
 }, assistantTurnPropsEqual);
-
-/**
- * The transcript trace of one compaction, matching Codex's `ContextCompaction`
- * turn item: a divider that says the earlier turns above it are now a summary.
- * It carries no actions — nothing about a persisted checkpoint is undoable.
- */
-export function CompactionRow({ mark }: { mark: ContextCompactionMark & { summary?: string } }) {
-  const { t } = useTranslation();
-  return (
-    <div className="transcript-compaction-row" role="separator">
-      <span className="transcript-compaction-label">
-        {t("chat.compactionRow", { times: mark.generation })}
-      </span>
-      <span className="transcript-compaction-detail" title={mark.summarized && !mark.fallback && mark.summary?.trim() ? mark.summary : undefined}>
-        {mark.fallback
-          ? t("chat.compactionRowSummaryFailed")
-          : mark.summarized
-            ? t("chat.compactionRowSummary", {
-                tokens: formatCompactTokenCount(mark.summaryTokens),
-              })
-            : t("chat.compactionRowNoSummary")}
-      </span>
-    </div>
-  );
-}

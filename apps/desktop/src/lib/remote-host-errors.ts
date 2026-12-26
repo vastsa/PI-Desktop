@@ -10,6 +10,11 @@ export function remoteHostErrorKey(error: unknown): string {
     case "HOST_VERSION_MISMATCH": return "remote:upgradeRequired";
     case "HOST_BOOTSTRAP_FAILED": {
       const details = error && typeof error === "object" && "details" in error ? error.details : undefined;
+      if (details && typeof details === "object" && "step" in details) {
+        if (details.step === "host-in-use") return "remote:hostInUse";
+        if (details.step === "database-too-new") return "remote:databaseTooNew";
+        if (details.step === "database-check-failed") return "remote:databaseCheckFailed";
+      }
       if (details && typeof details === "object" && "target" in details &&
         (details.target === "darwin-x64" || details.target === "darwin-arm64")) {
         return "remote:hostPlatformUnsupported";

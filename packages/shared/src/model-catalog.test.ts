@@ -14,6 +14,23 @@ import {
   normalizeApiStyle,
 } from "./model-catalog.js";
 import type { ModelInfo } from "./types.js";
+import { applyContextWindowPercent } from "./context-window.js";
+
+describe("model context cap", () => {
+  it.each([[1_000_000, 13, 130_000], [1_048_576, 13, 136_315], [400_000, 32, 128_000],
+    [200_000, 64, 128_000], [128_001, 100, 128_001], [128_000, 100, 128_000], [64_000, 100, 64_000]])(
+    "resolves the smallest safe integer step at %i", (ceiling, minimum, effectiveWindow) => {
+      expect(applyContextWindowPercent(ceiling, 1)).toEqual({ minPercent: minimum, percent: minimum,
+        adjustable: ceiling > 128_000, capped: minimum < 100, effectiveWindow });
+      for (const value of [undefined, null, NaN, Infinity, 100, 101]) {
+        expect(applyContextWindowPercent(ceiling, value).effectiveWindow).toBe(ceiling);
+      }
+    });
+  it("re-evaluates a remembered ratio when the ceiling changes", () => {
+    expect([1_000_000, 400_000, 64_000, 1_000_000].map(ceiling =>
+      applyContextWindowPercent(ceiling, 20).effectiveWindow)).toEqual([200_000, 128_000, 64_000, 200_000]);
+  });
+});
 
 function visionModel(): ModelInfo {
   return {

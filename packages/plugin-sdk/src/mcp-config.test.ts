@@ -120,4 +120,44 @@ describe("resolveMcpRefs", () => {
   it("returns an empty map for no declarations", () => {
     expect(resolveMcpRefs(undefined, {})).toEqual({ ok: true, values: {} });
   });
+
+  it("ignores prototype properties and rejects NUL/CRLF/protected env keys", () => {
+    expect(resolveMcpRefs({ A: { setting: "constructor" } }, {})).toEqual({
+      ok: false,
+      error: 'setting "constructor" is not configured',
+    });
+    expect(resolveMcpRefs({ A: { setting: "toString" } }, {})).toEqual({
+      ok: false,
+      error: 'setting "toString" is not configured',
+    });
+    expect(resolveMcpRefs({ A: { setting: "val" } }, { val: "ok\0bad" }, "env").ok).toBe(false);
+    expect(resolveMcpRefs({ "X-Tok": { setting: "val" } }, { val: "a\r\nb" }, "headers").ok).toBe(false);
+    expect(resolveMcpRefs({ LD_PRELOAD: "x" }, {}, "env").ok).toBe(false);
+    expect(resolveMcpRefs({ node_options: "--require x" }, {}, "env").ok).toBe(false);
+  });
+});
+
+describe("validateMcpServer hardening", () => {
+  it("rejects NUL/CRLF in stdio command, args, env, and http headers", () => {
+    expect(error({ id: "a", transport: "stdio", command: "node\r\n-e 1" })).toMatch(/NUL, CR, or LF/);
+    expect(error({ id: "a", transport: "stdio", command: "node", args: ["a\0b"] })).toMatch(/NUL, CR, or LF/);
+    expect(error({ id: "a", transport: "stdio", command: "node", args: ["a\nb"] })).toMatch(/NUL, CR, or LF/);
+    expect(error({ id: "a", transport: "stdio", command: "node", env: { FOO: "a\0b" } })).toMatch(/NUL/);
+    expect(error({ id: "a", transport: "http", url: "https://example.com", headers: { "X-A": "a\rb" } })).toMatch(/CR\/LF/);
+    expect(error({ id: "a", transport: "http", url: "https://example.com", headers: { "X-A": "a\0b" } })).toMatch(/NUL/);
+  });
+
+  it("rejects protected env keys and prototype keys", () => {
+    for (const key of ["LD_PRELOAD", "ld_library_path", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "PATH", "COMSPEC", "SYSTEMROOT", "PI_PLUGIN_ID"]) {
+      expect(error({ id: "a", transport: "stdio", command: "node", env: { [key]: "bad" } })).toMatch(/protected/);
+    }
+    for (const key of ["__proto__", "constructor", "prototype", "toString", "valueOf"]) {
+      expect(error({ id: "a", transport: "http", url: "https://example.com", headers: { [key]: "bad" } })).toMatch(/not allowed/);
+    }
+  });
+
+  it("rejects raw @ in URL authority", () => {
+    expect(error({ id: "a", transport: "http", url: "http://@127.0.0.1/mcp" })).toMatch(/@/);
+    expect(error({ id: "a", transport: "http", url: "https://user:pass@example.com/mcp" })).toMatch(/@/);
+  });
 });

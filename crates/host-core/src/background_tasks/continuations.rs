@@ -17,10 +17,16 @@ pub enum ContinuationState {
 #[derive(Debug)]
 pub struct Continuation {
     pub source_turn_id: String,
+    pub request_id: Option<String>,
     pub state: ContinuationState,
+    /// Explicit daemons report back only on abnormal termination (Failed).
+    /// Yielded finite commands report every terminal state (Exited/Failed/Stopped).
+    pub on_abnormal_exit_only: bool,
 }
 
 pub fn enabled(st: &AppState) -> Result<bool, String> {
+    // Automatic background completion delivery is enabled by default for local
+    // Agent sessions; an explicit `false` opt-out is still respected if set.
     Ok(st
         .db
         .get_setting("app")
@@ -29,7 +35,53 @@ pub fn enabled(st: &AppState) -> Result<bool, String> {
             v.get("backgroundJobContinuationEnabled")
                 .and_then(serde_json::Value::as_bool)
         })
-        == Some(true))
+        != Some(false))
+}
+
+pub(super) fn register(st: &mut AppState, task: &BackgroundTask, source: Option<&str>) {
+    let Some(turn_id) = source.filter(|turn| can_auto_register(st, &task.session_id, turn)) else {
+        return;
+    };
+    let request_id = st
+        .continuation_roots
+        .get(&(task.session_id.clone(), turn_id.to_owned()))
+        .cloned();
+    st.background_tasks.continuations.insert(
+        task.id.clone(),
+        Continuation {
+            source_turn_id: turn_id.to_owned(),
+            request_id,
+            state: ContinuationState::Pending,
+            on_abnormal_exit_only: task.kind == BackgroundTaskKind::Daemon,
+        },
+    );
+}
+
+fn can_auto_register(st: &AppState, session_id: &str, turn_id: &str) -> bool {
+    if !enabled(st).unwrap_or(false) || !agent_session(st, session_id).unwrap_or(false) {
+        return false;
+    }
+    if turn_status(st, session_id, turn_id)
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some("running")
+    {
+        return false;
+    }
+    if crate::turn_permissions::for_call(st.db.conn(), session_id, Some(turn_id))
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return false;
+    }
+    st.background_tasks
+        .continuations
+        .values()
+        .filter(|entry| entry.state == ContinuationState::Pending)
+        .count()
+        < 64
 }
 
 pub fn turn_status(
@@ -71,8 +123,7 @@ pub fn authorize_registration(
     if !enabled(st).map_err(internal)? || !agent_session(st, session_id).map_err(internal)? {
         return Err((
             "PERMISSION_DENIED".into(),
-            "Background completion continuation is disabled in settings; use TaskWait instead"
-                .into(),
+            "Background completion continuation is unavailable for this session".into(),
         ));
     }
     if turn_status(st, session_id, turn_id)
@@ -83,6 +134,17 @@ pub fn authorize_registration(
         return Err((
             "TOOL_ABORTED".into(),
             "The originating turn is no longer running".into(),
+        ));
+    }
+    // The continuation starts a later Desktop turn under the session mode, so
+    // a turn held to a remote permission ceiling cannot arrange one.
+    if crate::turn_permissions::for_call(st.db.conn(), session_id, Some(turn_id))
+        .map_err(|e| internal(e.to_string()))?
+        .is_some()
+    {
+        return Err((
+            "PERMISSION_DENIED".into(),
+            "Automatic continuation is unavailable under a remote permission ceiling".into(),
         ));
     }
     if st
@@ -102,6 +164,19 @@ pub fn authorize_registration(
 }
 
 impl BackgroundTaskRegistry {
+    pub(crate) fn delivery(&self, id: &str) -> &'static str {
+        match self.continuations.get(id) {
+            Some(entry) if entry.state == ContinuationState::Pending => {
+                if entry.on_abnormal_exit_only {
+                    "on_failure"
+                } else {
+                    "on_settle"
+                }
+            }
+            _ => "none",
+        }
+    }
+
     pub fn cancel_continuations(
         &mut self,
         session_id: Option<&str>,

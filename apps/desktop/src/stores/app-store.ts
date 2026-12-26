@@ -15,6 +15,7 @@ import {
   RETAINED_SESSION_PANE_LIMIT,
   clearSessionPanes,
 } from "../lib/session-panes";
+import { forgetMaximizedOpens } from "../features/chat/context/context-visibility";
 import {
   latestSessionOutcomes,
 } from "../lib/sidebar-session-status";
@@ -44,7 +45,6 @@ import {
 } from "./slices/work-panel-slice";
 import {
   createInitialState,
-  initialSidebarPreferences,
 } from "./slices/initial-state";
 import { createSessionSlice } from "./slices/session-slice";
 import { createQueueSlice } from "./slices/queue-slice";
@@ -66,7 +66,6 @@ import {
   type InteractionRuntime,
 } from "./runtime/interaction-runtime";
 import {
-  isDefaultSessionTitle,
   untitledTaskTitle,
 } from "../lib/session-title-utils";
 import { createInteractivePromptNotifier } from "./runtime/notification-runtime";
@@ -132,7 +131,6 @@ const notifyInteractivePrompt = createInteractivePromptNotifier(
 const sessionCoordination: SessionCoordination = createSessionCoordination({
   ...runtimeStoreAccess,
   runtime: sessionRuntime,
-  decorateSessions,
   withoutRecordKey,
   untitledTaskTitle,
 });
@@ -166,7 +164,6 @@ export const useAppStore = create<AppState>((set, get) => {
     get,
     set,
     runtime: sessionRuntime,
-    decorateSessions,
     withoutRecordKey,
     sessionModeForPlanningState,
     openPlanArtifact,
@@ -215,7 +212,6 @@ export const useAppStore = create<AppState>((set, get) => {
     set,
     catalogRuntime,
     sessionRuntime,
-    decorateSessions,
     withoutRecordKey,
   }),
 
@@ -378,6 +374,7 @@ export const useAppStore = create<AppState>((set, get) => {
         healthOk: health.ok,
         settings,
         sessions: hydratedSessions,
+        requestTurnIds: { ...sessions.requestTurnIds, ...state.requestTurnIds },
         runningSessions: {
           ...Object.fromEntries((sessions.runningSessionIds ?? []).map((id) => [id, true])),
           // Live start/end events received during bootstrap outrank its snapshot.
@@ -398,6 +395,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadNotificationCount: notifications.unreadCount,
         sessionOutcomes: latestSessionOutcomes(notifications.notifications),
       }));
+      if (settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ force: true });
 
       // The artifact's surface depends on which plugin views are launchable, and
       // the launcher list is only read after `ready`. Resolve it before the
@@ -465,8 +463,6 @@ export const useAppStore = create<AppState>((set, get) => {
     isSessionSelectionPending: (sessionId) =>
       sessionRuntime.isSessionSelectionPending(sessionId),
   }),
-
-
   clearComposerPrefill: () => set({ composerPrefill: null }),
   };
 });
@@ -475,6 +471,15 @@ export const useAppStore = create<AppState>((set, get) => {
 useAppStore.subscribe((state, previous) => {
   transcriptReading.reconcile(state, previous);
   sessionRuntime.syncTranscriptProjection(state, previous);
+});
+
+// A maximize-restore card record belongs to the visit that opened it. Leaving the
+// session or chat discards it, so returning later never restores the old owner's
+// surface with focus.
+useAppStore.subscribe((state, previous) => {
+  if (state.activeSessionId !== previous.activeSessionId || state.page !== previous.page) {
+    forgetMaximizedOpens();
+  }
 });
 
 export async function materializeDraftSession(

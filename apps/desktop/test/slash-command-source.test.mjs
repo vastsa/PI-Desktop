@@ -8,8 +8,11 @@
  * acted on it as an instruction. These tests lock the three outcomes apart.
  */
 import assert from "node:assert/strict";
+import i18n from "i18next";
+import { en } from "@pi-desktop/i18n";
 import { register } from "node:module";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -25,7 +28,12 @@ const { parseSlashSubmission, resolveSlashDispatch } = await load(
   "../src/features/chat/composer/slash-dispatch.ts",
 );
 const { api } = await load("../src/lib/api.ts");
+const { runPaletteCommand } = await load("../src/lib/commands.ts");
 const { useAppStore } = await load("../src/stores/app-store.ts");
+const { useComposerSubmit } = await load("../src/features/chat/composer/hooks/useComposerSubmit.ts");
+const { subscribeComposerTaskChipRequest } = await load(
+  "../src/features/chat/composer/task-chip-intent.ts",
+);
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -44,6 +52,188 @@ async function withCommandSource(replacement, body) {
 function useWorkspace(path) {
   useAppStore.setState({ workspace: { path } });
 }
+
+test("the slash menu cannot reuse a migrated ptc session's private skill in builtin PTC", async context => {
+  const initial = useAppStore.getState();
+  context.after(() => useAppStore.setState(initial));
+  useWorkspace("/ptc-scope");
+  const sessions = ["saved", "builtin"].map(id => ({ id, mode: "ptc" }));
+  const name = "skill:mode:ptc/visible";
+  await withCommandSource(async query => ({ commands: query.sessionId === "saved"
+    ? [{ name, kind: "skill", skillId: "mode:ptc/visible" }] : [] }), async () => {
+    useAppStore.setState({ sessions, activeSessionId: "saved" });
+    assert.equal((await resolveComposerCommand(name)).status, "resolved");
+    useAppStore.setState({ activeSessionId: "builtin" });
+    assert.equal((await resolveComposerCommand(name)).status, "unknown");
+  });
+});
+
+test("base mode aliases are no longer builtin commands and /plan + /goal dispatch as tasks", async context => {
+  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  const initial = useAppStore.getState();
+  context.after(() => useAppStore.setState(initial));
+  const session = { id: "task-cmd-session", mode: "agent", thinkingLevel: "off" };
+  useWorkspace("/composer-tasks");
+  useAppStore.setState({ activeSessionId: session.id, sessions: [session], runningSessions: {}, isRunning: false });
+  const effects = [];
+  const submit = value => useComposerSubmit({
+    value, draftKey: session.id, activeSessionId: session.id, modelReady: true,
+    sendBlocked: false, invalidateComposerTransforms() {}, activeFileReferences: [],
+    t: key => key,
+    onActivateTaskChip: (kind) => effects.push(["chip", kind]),
+    showToast: message => effects.push(["toast", message]),
+    sendPrompt: async (body, snapshot) => {
+      effects.push(["send", body, snapshot.fileReferences.map((r) => `${r.kind}:${r.path}`)]);
+      return true;
+    },
+    draft: {
+      ref: { current: null }, draftRevision: () => 1,
+      draftSnapshot: text => ({ text, fileReferences: [] }),
+      clearDraftForKey: () => effects.push(["clear"]),
+    },
+  }).submit();
+  await withCommandSource(async () => ({
+    commands: [
+      { name: "plan", kind: "builtin", title: "Plan", id: "builtin.task.plan" },
+      { name: "goal", kind: "builtin", title: "Goal", id: "builtin.task.goal" },
+    ],
+  }), async () => {
+    assert.equal((await resolveComposerCommand("agent-mode")).status, "unknown");
+    assert.equal((await resolveComposerCommand("ptc-mode")).status, "unknown");
+    assert.equal((await resolveComposerCommand("plan-mode")).status, "unknown");
+    assert.equal((await resolveComposerCommand("goal-mode")).status, "unknown");
+    assert.equal((await resolveComposerCommand("plan")).status, "resolved");
+    assert.equal((await resolveComposerCommand("goal")).status, "resolved");
+
+    await submit("/plan");
+    await submit("/goal ship release");
+    assert.deepEqual(effects, [
+      ["chip", "plan"],
+      ["send", "ship release", ["task:goal"]],
+      ["clear"],
+    ]);
+  });
+});
+
+test("the palette rejects task commands while running and pins the leading chip without changing base mode", async context => {
+  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  const initial = useAppStore.getState();
+  context.after(() => useAppStore.setState(initial));
+  const sessionId = "palette-task-running";
+  const session = { id: sessionId, mode: "agent", thinkingLevel: "off" };
+  useAppStore.setState({
+    activeSessionId: sessionId,
+    sessions: [session],
+    isRunning: true,
+    runningSessions: { [sessionId]: true },
+    pendingPlans: {},
+  });
+  const writes = [];
+  context.mock.method(api, "listSessions", async () => ({ sessions: [session] }));
+  context.mock.method(api, "listProviders", async () => ({ providers: [] }));
+  context.mock.method(api, "getSettings", async () => ({}));
+  context.mock.method(api, "getOnboarding", async () => ({}));
+  context.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+  context.mock.method(api, "configureSession", async (id, config) => {
+    writes.push([id, config.mode]);
+    return { session: { ...session, ...config } };
+  });
+
+  // A running session cannot start or stage another exclusive task.
+  await assert.rejects(runPaletteCommand("builtin.task.plan"), {
+    message: en.experts.taskSlotBusyHint,
+  });
+  await assert.rejects(runPaletteCommand("builtin.task.goal"), {
+    message: en.experts.taskSlotBusyHint,
+  });
+
+  // Once idle, the palette pins the leading task chip instead of mutating
+  // the session's orthogonal Base Mode.
+  useAppStore.setState({ isRunning: false, runningSessions: {} });
+  subscribeComposerTaskChipRequest(() => undefined)();
+  const requests = [];
+  const unsubscribe = subscribeComposerTaskChipRequest((kind) => requests.push(kind));
+  try {
+    await runPaletteCommand("builtin.task.plan");
+    await runPaletteCommand("builtin.task.goal");
+  } finally {
+    unsubscribe();
+  }
+  assert.deepEqual(requests, ["plan", "goal"]);
+  assert.deepEqual(writes, []);
+  assert.equal(useAppStore.getState().sessions[0].mode, "agent");
+
+  // A Plan Task Slot still blocks Goal.
+  useAppStore.setState({
+    sessions: [{ ...session, task: { kind: "plan", phase: "writing" } }],
+  });
+  await assert.rejects(runPaletteCommand("builtin.task.goal"), {
+    errorCode: "TASK_SLOT_OCCUPIED",
+  });
+});
+
+test("standalone /compact clears its submitted draft before the compaction RPC settles", async (t) => {
+  const sessionId = "compact-source";
+  const initial = useAppStore.getState();
+  const originalCompact = api.compact;
+  const started = Promise.withResolvers();
+  const completion = Promise.withResolvers();
+  t.after(() => {
+    api.compact = originalCompact;
+    useAppStore.setState(initial);
+  });
+  useWorkspace("/composer-compact");
+  useAppStore.setState({ activeSessionId: sessionId, isRunning: false });
+  api.compact = (request) => {
+    started.resolve(request);
+    return completion.promise;
+  };
+
+  let text = "/compact ";
+  const { submit } = useComposerSubmit({
+    value: text,
+    draftKey: sessionId,
+    activeSessionId: sessionId,
+    modelReady: true,
+    sendBlocked: false,
+    invalidateComposerTransforms() {},
+    pasting: false,
+    activeFileReferences: [],
+    showToast: assert.fail,
+    sendPrompt: () => assert.fail("compaction must dispatch locally"),
+    draft: {
+      ref: { current: null },
+      draftRevision: () => 1,
+      draftSnapshot: (value) => ({ text: value.trim(), fileReferences: [] }),
+      clearDraftForKey: (key, revision, snapshot) => {
+        assert.equal(key, sessionId);
+        assert.equal(revision, 1);
+        assert.equal(snapshot.text, "/compact");
+        text = "";
+      },
+    },
+  });
+
+  await withCommandSource(
+    async () => ({
+      commands: [{ name: "compact", kind: "builtin", title: "Compact", id: "builtin.agent.compact" }],
+    }),
+    async () => {
+      const pending = submit();
+      try {
+        const request = await Promise.race([started.promise, pending.then(() => undefined)]);
+        assert.deepEqual(request, { sessionId });
+        assert.equal(useAppStore.getState().isRunning, true);
+        assert.equal(text, "");
+        text = "Next prompt";
+      } finally {
+        completion.resolve();
+        await pending;
+      }
+      assert.equal(text, "Next prompt");
+    },
+  );
+});
 
 test("an unreadable command source refuses the submission instead of sending it", async () => {
   useWorkspace("/pi-795-source-unavailable");

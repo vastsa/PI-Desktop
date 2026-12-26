@@ -8,8 +8,10 @@ import {
   contextCompactionMark,
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
+  normalizeBaseMode,
   normalizeMode,
 } from "@pi-desktop/shared";
+import { useExpertsStore } from "../../features/experts/experts-store";
 import { api } from "../../lib/api";
 import { sameComposerModelId } from "../../lib/composer-models";
 import { scheduleHomeDraftAdopt } from "../../lib/composer-draft-cache";
@@ -32,6 +34,7 @@ import type { AppState, DraftSessionConfiguration } from "../app-state";
 import type { SessionRuntime } from "./session-runtime";
 import type { StoreAccess } from "../slices/types";
 import { switchWorkPanelSession } from "../slices/work-panel-slice";
+import { decorateSessions } from "../helpers/store-helpers";
 
 export type PersistSessionOptions = {
   intent?: number;
@@ -65,10 +68,6 @@ export type SessionCoordination = {
 
 export type SessionCoordinationDependencies = StoreAccess & {
   runtime: SessionRuntime;
-  decorateSessions: (
-    sessions: SessionSummary[],
-    meta: AppState["sessionMeta"],
-  ) => SessionSummary[];
   withoutRecordKey: <T>(record: Record<string, T>, key: string) => Record<string, T>;
   untitledTaskTitle: () => string;
 };
@@ -77,7 +76,6 @@ export function createSessionCoordination({
   get,
   set,
   runtime,
-  decorateSessions,
   withoutRecordKey,
   untitledTaskTitle,
 }: SessionCoordinationDependencies): SessionCoordination {
@@ -172,14 +170,20 @@ export function createSessionCoordination({
   ): void {
     const { messages: _forkedMessages, ...summary } = session;
     const messages = forkedSessionMessages(session);
-    const historyWindow = { ...FORKED_SESSION_WINDOW };
+    const historyWindow = Number.isSafeInteger(session.messageStart)
+      ? {
+          messageStart: session.messageStart!,
+          hasMoreBefore: session.hasMoreBefore === true,
+          contentLimited: true,
+        }
+      : { ...FORKED_SESSION_WINDOW };
     runtime.cacheSessionTranscript(summary.id, messages, historyWindow);
     set((current) => {
       const commit = commitForkedSessionState(current, summary, {
         activate: options.activate,
       });
       const shared: Partial<AppState> = {
-        sessions: decorateSessions(commit.sessions, current.sessionMeta),
+        sessions: decorateSessions(commit.sessions, current.sessionMeta, current.sessions),
         sessionHistory: {
           ...current.sessionHistory,
           [summary.id]: historyWindow,
@@ -192,7 +196,7 @@ export function createSessionCoordination({
       };
       if (!commit.activated) return shared;
       return {
-        ...switchWorkPanelSession(current, summary.id),
+        ...switchWorkPanelSession(current, summary.id, summary),
         ...shared,
         ...retainSessionPane(current, summary.id, messages),
         activeSessionId: summary.id,
@@ -205,6 +209,10 @@ export function createSessionCoordination({
       };
     });
     rememberSessionCompactions(summary.id, session);
+    if (options.activate) {
+      useExpertsStore.getState().leaveDraft();
+      void useExpertsStore.getState().refreshSessionExpert(summary.id, summary.expert);
+    }
     void get().restorePendingPlan(summary.id);
     void get().restorePendingInteractive(summary.id);
   }
@@ -244,7 +252,7 @@ export function createSessionCoordination({
         activate: options.activate,
       });
       const shared: Partial<AppState> = {
-        sessions: decorateSessions(commit.sessions, current.sessionMeta),
+        sessions: decorateSessions(commit.sessions, current.sessionMeta, current.sessions),
         sessionHistory: {
           ...current.sessionHistory,
           [summary.id]: EMPTY_SESSION_WINDOW,
@@ -256,7 +264,7 @@ export function createSessionCoordination({
       };
       if (!commit.activated) return shared;
       return {
-        ...switchWorkPanelSession(current, summary.id),
+        ...switchWorkPanelSession(current, summary.id, summary),
         ...shared,
         ...retainSessionPane(current, summary.id, messages),
         activeSessionId: summary.id,
@@ -277,10 +285,17 @@ export function createSessionCoordination({
     const active = options.intent ?? runtime.beginNavigationIntent();
     const state = get();
     const settings = state.settings;
+    const expertDraft = useExpertsStore.getState().draft;
     const projectPath =
       options && "projectPath" in options
         ? options.projectPath
-        : state.workspace?.path ?? null;
+        : expertDraft.active
+          ? expertDraft.scope.kind === "project"
+            ? expertDraft.scope.projectPath
+            : null
+          : state.workspace?.path ?? null;
+    const effectiveIsolated = options.isolated ?? (expertDraft.active ? expertDraft.isolated : false);
+    const selectedExpert = expertDraft.selectedExpert;
     const draftConfig =
       options && "draftConfiguration" in options
         ? options.draftConfiguration
@@ -318,14 +333,15 @@ export function createSessionCoordination({
     try {
       created = await api.createSession({
         title: untitledTaskTitle(),
-        mode: draftConfig?.mode ?? normalizeMode(settings?.defaultMode),
+        mode: draftConfig?.mode ?? (expertDraft.active || expertDraft.selectedExpert ? expertDraft.baseMode : normalizeBaseMode(settings?.defaultMode)),
         thinkingLevel: draftConfig?.thinkingLevel ?? defaultThinkingLevel,
         permissionMode: draftConfig?.permissionMode,
         ...(draftConfig?.fastMode ? { fastMode: true } : {}),
         providerId: inherited.providerId,
         modelId: inherited.modelId,
         projectPath: projectPath ?? undefined,
-        ...(options.isolated ? { isolated: true } : {}),
+        ...(effectiveIsolated ? { isolated: true } : {}),
+        ...(selectedExpert ? { expert: selectedExpert } : {}),
       });
     } catch (error) {
       if (previousSessionId && runtime.navigationIntentIsCurrent(active)) {
@@ -341,6 +357,8 @@ export function createSessionCoordination({
       return null;
     }
     commitCreatedEmptySession(created.session, { activate: true });
+    useExpertsStore.getState().clearDraftAfterSend(normalizeBaseMode(settings?.defaultMode));
+    void useExpertsStore.getState().refreshSessionExpert(sessionId, created.session.expert);
     return sessionId;
   }
 

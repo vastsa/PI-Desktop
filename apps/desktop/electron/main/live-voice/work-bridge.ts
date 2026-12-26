@@ -15,17 +15,13 @@ import {
   sessionWorkspaceIdentity,
   type LiveWorkOperationUpdate,
   type LiveWorkPort,
-  type LiveWorkCandidate,
   type LiveWorkContextMessage,
   type LocalReceiptDelivery,
   type ProviderReceipt,
   type LiveWorkPendingQuestion,
-  type WorkSnapshot,
 } from "@pi-desktop/host-runtime";
 import { buildSpokenAnswers, toPendingQuestion } from "./spoken-answer";
 import {
-  ErrorCodes,
-  IPC,
   OAUTH_AUTH_KIND,
   type RacpItemSummary,
   type LiveWorkBinding,
@@ -123,7 +119,7 @@ export function createLiveWorkBridge(input: {
     sessionId: string,
     session: Record<string, unknown>,
     settings: unknown,
-    overrides: { providerId?: string; modelId?: string; thinkingLevel?: ThinkingLevel },
+    overrides: { providerId?: string; modelId?: string; thinkingLevel?: ThinkingLevel; registerSession?: false },
   ) => Promise<LaunchResult>;
   completeIntent?: typeof completeOneShot;
   onOperation: (callId: string, update: LiveWorkOperationUpdate) => void;
@@ -517,6 +513,8 @@ export function createLiveWorkBridge(input: {
           ...(typeof session.providerId === "string" ? { providerId: session.providerId } : {}),
           ...(typeof session.modelId === "string" ? { modelId: session.modelId } : {}),
           thinkingLevel: "off",
+          // The work session may be running a turn: never re-register its project.
+          registerSession: false,
         },
       ), signal, 2_000);
       signal.throwIfAborted();

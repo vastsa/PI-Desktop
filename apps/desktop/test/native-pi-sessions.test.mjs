@@ -17,7 +17,7 @@ test("native model readiness uses capability instead of Desktop secrets", () => 
 test("native abort bypasses smart-stop rewrite and refreshes source detail", () => {
   const abort = transcript.slice(transcript.indexOf("abort: async"));
   const native = abort.slice(abort.indexOf('source === "pi-native"'), abort.indexOf("const submittedDraft"));
-  assert.match(native, /api\.abort\(sessionId\)/);
+  assert.match(native, /api\.abort\(sessionId, \{ scope: abortScope \}\)/);
   assert.match(native, /api\.getSession/);
   assert.match(native, /return;/);
   assert.doesNotMatch(native, /replaceSessionMessages|resolveComposerSmartStop/);
@@ -77,7 +77,7 @@ function stateHarness(state) {
 test("durable user acknowledgement reconciles active, cached and background rows across reselects", () => {
   for (const activeSessionId of ["native-pi:fixture", "desktop-session"]) {
     const id = "native-pi:fixture";
-    const state = { activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
+    const state = { agentStatuses: {}, activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
     const runtime = {
       liveSessionTranscripts: new Set(), sessionTranscriptCache: new Map([[id, [...state.messages]]]),
       cacheSessionTranscript: (key, rows) => runtime.sessionTranscriptCache.set(key, rows),
@@ -246,6 +246,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
     "../services/session-collaboration": { readSessionCollaboration() {} },
     "../services/session-search": { localNativeProjectPaths, searchSessionsAcrossSources },
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
+    "../experts/expert-launch": { validateSessionBaseModeSwitch: async () => undefined },
   });
   registerSessionIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
@@ -348,6 +349,49 @@ test("session list forwards local project paths to native discovery (#1732)", as
     input: { projectPaths: ["/work/demo"] },
   }]);
   assert.deepEqual(hostCalls.map((call) => call.method), ["projects.list", "session.list"]);
+});
+
+test("session list reports running native sessions so a reloaded renderer offers Stop (#2575)", async () => {
+  const { list } = forkHarness({
+    activeTurns: new Map([["desktop-1", "turn-1"]]),
+    host: () => ({
+      call: async (method) => {
+        if (method === "projects.list") return { projects: [{ path: "/work/demo" }] };
+        if (method === "session.list") {
+          return { sessions: [{ id: "desktop-1", updatedAt: "2026-09-14T00:00:01.000Z" }] };
+        }
+        return {};
+      },
+    }),
+    sidecar: () => ({
+      call: async () => ({
+        sessions: [
+          {
+            id: "native-pi:busy",
+            updatedAt: "2026-09-14T00:00:03.000Z",
+            source: "pi-native",
+            readOnlyReason: "busy",
+            capabilities: { canPrompt: false, canStop: true, canRefresh: true },
+          },
+          {
+            id: "native-pi:idle",
+            updatedAt: "2026-09-14T00:00:02.000Z",
+            source: "pi-native",
+            capabilities: { canPrompt: true, canStop: false, canRefresh: true },
+          },
+          {
+            id: "native-pi:locked",
+            updatedAt: "2026-09-14T00:00:01.500Z",
+            source: "pi-native",
+            readOnlyReason: "busy",
+            capabilities: { canPrompt: false, canStop: false, canRefresh: true },
+          },
+        ],
+      }),
+    }),
+  });
+  const result = await list();
+  assert.deepEqual(result.runningSessionIds, ["desktop-1", "native-pi:busy"]);
 });
 
 test("a failed projects.list keeps Desktop sessions and logs the skip (#1732)", async () => {
@@ -499,6 +543,7 @@ test("native terminal events re-key exactly the provisional row they name", asyn
   const state = {
     activeSessionId: id,
     messages: [provisional, otherStream],
+    agentStatuses: {},
     retainedTranscripts: { [id]: [provisional, otherStream] },
     runningSessions: { [id]: true },
     isRunning: true,

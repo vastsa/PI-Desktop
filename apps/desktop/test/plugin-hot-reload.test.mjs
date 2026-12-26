@@ -13,6 +13,10 @@ const desktopRoot = join(here, "..");
 
 const watcherSrc = readFileSync(join(desktopRoot, "electron/main/plugin-watcher.ts"), "utf8");
 const runtimeSrc = readFileSync(join(desktopRoot, "electron/main/plugin-runtime.ts"), "utf8");
+const devApprovalSrc = readFileSync(
+  join(desktopRoot, "electron/main/plugin-dev-approval.ts"),
+  "utf8",
+);
 const mainSrc = readMainSourceSync();
 const pluginIpcSrc = readMainModuleSync("ipc/plugin-ipc.ts");
 const sidecarSrc = readMainModuleSync("runtime/sidecar.ts");
@@ -58,12 +62,21 @@ test("watching degrades instead of failing where recursion is unavailable", () =
 
 test("hot reload can never widen the permissions the user approved", () => {
   const reload = slice(runtimeSrc, "async reloadDevPlugin(", "\n  async invokePanelBridge");
+  const approval = slice(
+    runtimeSrc,
+    "private assertDevApprovalWithinCeiling(",
+    "\n  async reloadDevPlugin",
+  );
   assert.match(reload, /readDeclaredAccess\(dev\.path\)/);
-  assert.match(reload, /new Set\(dev\.permissions\)/);
-  assert.match(reload, /PERMISSION_DENIED: manifest now requests/);
+  assert.match(
+    reload,
+    /assertDevApprovalWithinCeiling\(pluginId, declared, declaredAccess\.fs\)/,
+  );
+  assert.match(approval, /new Set\(dev\.permissions\)/);
+  assert.match(approval, /PERMISSION_DENIED: manifest now requests/);
   // The refusal comes before anything is loaded.
   assert.ok(
-    reload.indexOf("PERMISSION_DENIED") < reload.indexOf("this.loadFromPath"),
+    reload.indexOf("assertDevApprovalWithinCeiling") < reload.indexOf("this.loadFromPath"),
     "the permission check must precede the load",
   );
   // Grants track the manifest downwards, so a removed permission goes away.
@@ -72,15 +85,15 @@ test("hot reload can never widen the permissions the user approved", () => {
   assert.match(reload, /permissions: dev\.permissions/);
   // The ceiling covers file scope too, not just permission names: a reload that
   // adds a glob is asking for more than the user approved.
-  assert.match(reload, /widenedFsScope\(dev\.fs, declaredAccess\.fs\)/);
+  assert.match(approval, /widenedFsScope\(dev\.fs, fs\)/);
   // An unreadable manifest grants nothing.
-  const declared = slice(runtimeSrc, "function readDeclaredAccess(", "\nexport function widenedFsScope");
+  const declared = slice(devApprovalSrc, "function readDeclaredAccess(", "\nexport function widenedFsScope");
   assert.match(declared, /PLUGIN_INVALID: manifest\.json missing/);
 });
 
 test("a broken plugin stays watched so the next save can fix it", () => {
-  const unload = slice(runtimeSrc, "async unload(pluginId: string)", "\n  /**");
-  assert.match(unload, /if \(!this\.reloading\.has\(pluginId\)\)/);
+  const unload = slice(runtimeSrc, "async unload(", "\n  /**");
+  assert.match(unload, /!this\.reloading\.has\(pluginId\) && !options\.preserveDevState/);
   assert.match(unload, /this\.watcher\.remove\(pluginId\)/);
   assert.match(unload, /this\.devPlugins\.delete\(pluginId\)/);
   // reloadDevPlugin works from its own record, not from the loaded map, which a

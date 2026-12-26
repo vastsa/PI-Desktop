@@ -1,96 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import type { ComputerCursorEvent, ComputerRect } from "@pi-desktop/shared";
+import { createRoot } from "react-dom/client";
+import type { ComputerCursorEvent } from "@pi-desktop/shared";
 import { computerUseApi } from "./computer-use-api";
 import "../../styles/computer-cursor.css";
 
-/**
- * The agent's drawn cursor (ADR 0342 §10).
- *
- * This surface renders in its own click-through window, so it can never take a
- * press away from the user. It owns no part of any action: it is told where an
- * action is about to land and shows it, which is the only way an accessibility
- * press — which moves no real pointer — becomes visible at all.
- *
- * Coordinates arrive in screen space; the window is positioned around the
- * target, so they are converted with the window's own screen origin.
- */
+type DrawEvent = Extract<ComputerCursorEvent, { x: number }>;
 
-type Trail = { id: number; x: number; y: number; kind: "press" | "type" };
+function feedbackFor(event: DrawEvent) {
+  if (event.kind === "move") return event.action === "long_press" ? "holding" : undefined;
+  if (event.kind === "type") return "type";
+  return event.action;
+}
 
-export function ComputerCursor() {
-  const [origin, setOrigin] = useState<ComputerRect | null>(null);
-  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
-  const [label, setLabel] = useState<string | null>(null);
-  const [trail, setTrail] = useState<Trail[]>([]);
-  const nextId = useRef(1);
-
-  useEffect(
-    () =>
-      computerUseApi.onCursor((event: ComputerCursorEvent) => {
-        if (event.kind === "show") {
-          setOrigin(event.bounds);
-          setPoint(null);
-          setLabel(null);
-          setTrail([]);
-          return;
-        }
-        if (event.kind === "hide") {
-          setPoint(null);
-          setLabel(null);
-          setTrail([]);
-          return;
-        }
-        setPoint({ x: event.x, y: event.y });
-        if (event.kind === "move") {
-          setLabel(event.label ?? null);
-          return;
-        }
-        const id = nextId.current++;
-        setTrail((current) => [
-          ...current.slice(-3),
-          { id, x: event.x, y: event.y, kind: event.kind === "type" ? "type" : "press" },
-        ]);
-        // The ripple is a hint that something happened, not state to keep.
-        window.setTimeout(() => {
-          setTrail((current) => current.filter((item) => item.id !== id));
-        }, 600);
-      }),
-    [],
-  );
-
-  if (!point) return null;
-  // `window.screenX/Y` is the overlay window's own origin, which is how a
-  // screen coordinate becomes a position inside this surface.
-  const left = point.x - window.screenX;
-  const top = point.y - window.screenY;
-  const inside =
-    left >= 0 && top >= 0 && left <= window.innerWidth && top <= window.innerHeight;
-  if (!inside) return null;
-
+function ComputerCursor({ event }: { event: DrawEvent }) {
+  const left = event.x - (event.overlayOrigin?.x ?? window.screenX);
+  const top = event.y - (event.overlayOrigin?.y ?? window.screenY);
+  const feedback = feedbackFor(event);
   return (
-    <div className="computer-cursor-surface" aria-hidden="true" data-grant={origin ? "active" : "idle"}>
-      {trail.map((item) => (
-        <span
-          key={item.id}
-          className={`computer-cursor-ripple computer-cursor-ripple-${item.kind}`}
-          style={{ left: item.x - window.screenX, top: item.y - window.screenY }}
-        />
-      ))}
-      <span className="computer-cursor-pointer" style={{ left, top }}>
-        <svg viewBox="0 0 24 24" width="22" height="22" role="presentation">
-          <path
-            d="M5 2.5 19 12l-6.2 1.2L16 21l-2.6 1-3.2-7.6L5 18.6Z"
-            fill="currentColor"
-            stroke="rgba(0,0,0,0.55)"
-            strokeWidth="1.2"
-          />
-        </svg>
-      </span>
-      {label && (
-        <span className="computer-cursor-label" style={{ left, top }}>
-          {label}
-        </span>
+    <svg className="computer-cursor" viewBox="-26 -26 60 60" width="60" height="60" style={{ left, top }}>
+      {feedback && (
+        <g className="computer-cursor-feedback" data-action={feedback}>
+          <circle r="14" />
+          {feedback === "right_click" && <path d="M0 -14 A14 14 0 0 1 0 14 Z" />}
+          {feedback === "double_click" && <circle r="9" />}
+          {feedback === "holding" && <circle className="computer-cursor-hold" r="14" pathLength="1" />}
+        </g>
       )}
-    </div>
+      <path
+        className="computer-cursor-pointer"
+        d="M0 0 V21.5 L5.5 16 L9.5 25.5 L14 23.5 L10 14.5 H18 Z"
+        fill="#111113"
+        stroke="white"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
+}
+
+const container = document.getElementById("root");
+if (container) {
+  const root = createRoot(container);
+  let sequence = 0;
+  const unsubscribe = computerUseApi.onCursor((event) => {
+    root.render("x" in event ? <ComputerCursor key={++sequence} event={event} /> : null);
+  });
+  window.addEventListener("pagehide", unsubscribe, { once: true });
 }

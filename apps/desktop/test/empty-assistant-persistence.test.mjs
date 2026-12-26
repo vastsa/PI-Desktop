@@ -27,6 +27,7 @@ function fixture() {
   });
   coordination.recordTurnStart(SESSION, TURN);
   const enqueued = [];
+  const enqueue = async (entry) => { enqueued.push(entry); };
   const steeringReplies = new Set();
   const completionNoticeTurns = new Set();
   const persistence = createEventPersistence({
@@ -49,9 +50,8 @@ function fixture() {
     },
     persistenceOutbox: {
       size: () => 0,
-      enqueue: async (entry) => {
-        enqueued.push(entry);
-      },
+      enqueue,
+      enqueueAndConfirm: enqueue,
       flush: async () => undefined,
     },
     addActiveTurnUsage() {},
@@ -113,6 +113,12 @@ test("an empty aborted assistant message without an error is not persisted", () 
   const f = fixture();
   f.persistAssistant({ id: "m2", content: "", thinking: "", status: "aborted" });
   assert.equal(f.enqueued.length, 0);
+});
+
+test("an interrupted empty reply retains timing even without provider usage", () => {
+  const state = fixture();
+  state.persistAssistant({ id: "timing", content: "", status: "aborted", responseDurationMs: 725 });
+  assert.equal(state.enqueued[0].message.responseDurationMs, 725);
 });
 
 test("an empty assistant message that still carries a tool row is persisted", () => {

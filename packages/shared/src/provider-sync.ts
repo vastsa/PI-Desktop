@@ -23,7 +23,7 @@ const API_STYLES = new Set(["auto", "chat_completions", "responses", "anthropic_
 const EXCLUDED_VENDORS = new Set(["claude-cli", "codex", "openai-codex", "github-copilot", "google-antigravity", "google-gemini-cli", "ollama", "lmstudio", "lm-studio", "local"]);
 const RESERVED_HEADERS = new Set(["authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie", "set-cookie", "host", "content-type", "content-length", "connection", "transfer-encoding", "te", "trailer", "upgrade", "keep-alive", "chatgpt-account-id", "x-opencode-session"]);
 const INPUT_FIELDS = ["name", "vendorKey", "type", "protocol", "baseUrl", "authKind", "models", "defaultModelId", "secretValue", "apiStyle", "headers", "supportsReasoning", "supportedThinkingLevels", "contextWindow", "maxOutputTokens", "temperature"];
-const MODEL_FIELDS = ["id", "alias", "contextWindow", "contextWindowSource", "maxTokens", "maxTokensSource", "thinkingLevels", "defaultThinkingLevel", "thinkingProtocol", "supportsReasoningEffort", "supportsImages", "supportsDocuments", "availableForSubagents", "nativeWebSearch", "fastModeAllowed", "allowEmptyThinkingSignature"];
+const MODEL_FIELDS = ["id", "alias", "contextWindow", "contextWindowSource", "contextWindowPercent", "maxTokens", "maxTokensSource", "thinkingLevels", "defaultThinkingLevel", "thinkingProtocol", "supportsReasoningEffort", "supportsImages", "supportsDocuments", "availableForSubagents", "nativeWebSearch", "fastModeAllowed", "allowEmptyThinkingSignature"];
 
 function invalid(): never {
   // Never include input values, unknown field names, parser diagnostics or causes.
@@ -73,6 +73,8 @@ export function isSyncableProvider(provider: ProviderPublic): boolean {
 
 function validateModel(value: unknown): ModelBinding {
   fields(value, MODEL_FIELDS);
+  const percent = value.contextWindowPercent;
+  if (percent != null && (typeof percent !== "number" || !Number.isInteger(percent) || percent < 1 || percent > 100)) invalid();
   if (!text(value.id) || !nonnegative(value.contextWindow) || !Number.isSafeInteger(value.contextWindow)
     || !nonnegative(value.maxTokens) || !Number.isSafeInteger(value.maxTokens) || !levels(value.thinkingLevels)) invalid();
   if (value.alias !== undefined && !text(value.alias, 60)) invalid();

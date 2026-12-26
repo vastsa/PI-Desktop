@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fork } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,8 +13,10 @@ const hostProcessEntry = join(desktopRoot, "electron/main/plugin-host-process.mj
 
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const { PluginRuntime } = await import("../electron/main/plugin-runtime.ts");
-const { listReadyPluginModels, pluginCompleteContext, parsePluginModelKey } =
+const { createPluginCompletion, readPluginSessionContext, listReadyPluginModels, pluginCompleteContext, parsePluginModelKey } =
   await import("../electron/main/plugin-agent-complete.ts");
+const { ModelsDevCatalog, catalogModelConfigFor } = await import("../electron/main/models-dev-catalog.ts");
+const { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding } = await import("@pi-desktop/agent-runtime");
 
 function forkPluginProcess({ entry }) {
   const child = fork(entry, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
@@ -342,10 +343,197 @@ test("agent.complete keeps the classified provider code for the plugin", async (
   assert.match(output.message, /429/);
 });
 
-test("the plugin completion declares INVALID_ARGUMENT for empty model output", async () => {
-  const source = await readFile(
-    new URL("../electron/main/services/plugin-services.ts", import.meta.url),
-    "utf8",
-  );
-  assert.match(source, /emptyErrorCode: "INVALID_ARGUMENT"/);
+test("the public plugin completion only reads transcript context when requested", async (t) => {
+  const launchMetadata = { id: "large-session", providerId: "prov", modelId: "model", projectPath: "/fixture", fastMode: true, remoteWorkspace: { hostKey: "fixture", path: "/fixture" } };
+  const calls = [];
+  const prompts = [];
+  let rewritten = false;
+  let rejectRewrittenSnapshot = false;
+  const row = (id, content) => ({ id, role: "user", content, status: "complete", createdAt: "2026-11-26T00:00:00Z" });
+  const host = { async call(method, params) {
+    calls.push([method, params]);
+    if (method === "settings.get") return {};
+    if (method === "session.getMetadata") return { session: launchMetadata };
+    if (method === "session.get" && params?.messageLimit > 0) {
+      if (rejectRewrittenSnapshot) {
+        const start = params.messageBefore === undefined ? 32 : 0;
+        const revision = rewritten ? "rewritten" : "original";
+        assert.equal(params.messageRevision, start === 32 ? null : "original");
+        rewritten = true;
+        return { session: { messages: Array.from({ length: 32 }, (_, i) => row(`m-${start + i}`, revision)),
+          messageRevision: revision, messageStart: start, messageEnd: start + 32, hasMoreBefore: start === 32 } };
+      }
+      if (params.messageBefore === 3) {
+        assert.equal(params.messageRevision, "original");
+        return { session: { messages: [row("old", "compacted text"), row("boundary", "checkpoint boundary"), row("updated", "superseded text")], messageRevision: "original", messageStart: 0, messageEnd: 3, hasMoreBefore: false } };
+      }
+      assert.equal(params.messageRevision, null);
+      return { session: { messages: [row("updated", "latest version"), row("recent", "earlier session text")], messageRevision: "original", messageStart: 3, messageEnd: 5, hasMoreBefore: true,
+        compaction: { throughMessageId: "boundary", summary: "durable summary", tokensBefore: 100 } } };
+    }
+    throw Object.assign(new Error("unexpected full history request"), { errorCode: "LIMIT_EXCEEDED" });
+  } };
+  const complete = createPluginCompletion({
+    getHost: () => host,
+    async resolveAgentRuntimeLaunch(sessionId, metadata, _settings, overrides) {
+      assert.equal(sessionId, launchMetadata.id);
+      assert.deepEqual(metadata.remoteWorkspace, launchMetadata.remoteWorkspace);
+      assert.equal(metadata.projectPath, launchMetadata.projectPath);
+      assert.equal(metadata.fastMode, true);
+      assert.equal(overrides.modelId, "model");
+      return { providerId: "prov", modelId: "model", sidecarParams: { provider: { authKind: "none" }, thinkingLevel: "off" } };
+    },
+    vendorOAuth: {},
+  }, async (_provider, context, _thinkingLevel, options) => {
+    assert.equal(options.sessionId, launchMetadata.id);
+    assert.equal(options.emptyErrorCode, "INVALID_ARGUMENT");
+    prompts.push(context.messages.map(row => row.content));
+    return { text: "fixture answer" };
+  });
+  const runtime = new PluginRuntime({ hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess, complete,
+    getSessionContext: (sessionId, stripToolName) => readPluginSessionContext(host, sessionId, stripToolName),
+  });
+  const permissions = ["agent.tool.register", "agent.complete", "session.read"];
+  const dir = writePlugin({ permissions, main: `
+    module.exports = { async onLoad() {
+      await pi.agent.registerTool({ name: "complete", description: "complete", schema: { type: "object", properties: {} },
+        execute: async () => {
+          const run = includeSessionContext => pi.agent.complete({ modelKey: "prov/model", includeSessionContext, messages: [{ role: "user", content: "new prompt" }] });
+          return { answers: [(await run(false)).text, (await run(true)).text], context: await pi.session.getLlmContext() };
+        },
+      });
+    } };
+  ` });
+  t.after(async () => {
+    await runtime.disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await runtime.loadFromPath(dir, permissions);
+  const tool = runtime.getTools().find((entry) => entry.name === "complete");
+  const result = await tool.execute({}, { sessionId: launchMetadata.id });
+  assert.deepEqual(result.answers, ["fixture answer", "fixture answer"]);
+  assert.equal(result.context.modelKey, "prov/model");
+  assert.deepEqual(result.context.messages.map(row => row.content), ["Conversation summary (100 tokens before checkpoint):\ndurable summary", "latest version", "earlier session text"]);
+  assert.deepEqual(calls.map(([method]) => method), ["settings.get", "session.getMetadata", "settings.get", "session.getMetadata", "session.get", "session.get", "session.getMetadata", "session.get", "session.get"]);
+  assert.deepEqual(prompts[0], ["new prompt"]);
+  assert.match(prompts[1][0], /earlier session text/);
+  assert.match(prompts[1][0], /durable summary/);
+  assert.match(prompts[1][0], /latest version/);
+  assert.doesNotMatch(prompts[1][0], /superseded text|compacted text/);
+  assert.equal(prompts[1][1], "new prompt");
+  rejectRewrittenSnapshot = true;
+  await assert.rejects(complete({ modelKey: "prov/model", sessionId: launchMetadata.id, includeSessionContext: true }), /changed transcript window/);
+  assert.equal(prompts.length, 2);
+});
+
+test("plugin completion with omitted thinkingLevel avoids THINKING_LEVEL_MINIMAL on Gemini Pro", async () => {
+  const catalog = new ModelsDevCatalog({
+    catalogPath: join(desktopRoot, "resources/models.dev/api.json"),
+  });
+  assert.equal(await catalog.ensureLoaded(), true);
+
+  const bindingsByModel = {
+    "gemini-3.1-pro-preview": {
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      // Legacy binding shape that still lists "off" alongside effort levels.
+      thinkingLevels: ["off", "low", "medium", "high"],
+    },
+    "gemini-3-pro-preview": {
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      // google has no bundled models.dev entry for this id (only third-party relays);
+      // the explicit binding enables reasoning without a catalog thinkingLevelMap.
+      thinkingLevels: ["off", "low", "medium", "high"],
+    },
+    "gemini-3-pro-custom": {
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      thinkingLevels: [],
+    },
+    "gemini-3-flash-preview": {
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      thinkingLevels: ["minimal", "low", "medium", "high"],
+    },
+  };
+
+  const capturedBodies = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    capturedBodies.push(JSON.parse(String(init?.body)));
+    const chunk = (body) => `data: ${JSON.stringify(body)}\n\n`;
+    return new Response(
+      chunk({ candidates: [{ content: { role: "model", parts: [{ text: "Short Title" }] }, index: 0 }] }) +
+        chunk({
+          candidates: [{ content: { role: "model", parts: [] }, finishReason: "STOP", index: 0 }],
+          usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
+        }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  };
+
+  try {
+    const complete = createPluginCompletion({
+      getHost: () => ({
+        async call(method) {
+          if (method === "settings.get") return {};
+          if (method === "session.getMetadata") return { session: null };
+          throw new Error(`unexpected host call: ${method}`);
+        },
+      }),
+      async resolveAgentRuntimeLaunch(_sessionId, _session, _settings, overrides) {
+        const modelId = overrides.modelId;
+        const catalogConfig = catalogModelConfigFor(catalog, {
+          providerId: "google",
+          vendorKey: modelId === "gemini-3-pro-custom" ? "custom" : "google",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+          apiStyle: "google_generative_ai",
+          modelId,
+        });
+        const modelConfig = modelConfigWithBinding(catalogConfig, bindingsByModel[modelId]);
+        const caps = capabilitiesFromModelConfig(modelConfig);
+        return {
+          providerId: "google",
+          modelId,
+          sidecarParams: {
+            provider: {
+              id: "google",
+              name: "Google Gemini",
+              vendorKey: "google",
+              apiStyle: "google_generative_ai",
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+              modelId,
+              apiKey: "AIza-test",
+              authKind: "api_key",
+              ...caps,
+              modelConfig,
+            },
+            thinkingLevel: clampThinkingLevel(caps, overrides.thinkingLevel ?? "off"),
+          },
+        };
+      },
+      vendorOAuth: {},
+    });
+
+    for (const [modelId, expectedLevel] of [
+      ["gemini-3.1-pro-preview", "LOW"],
+      ["gemini-3-pro-preview", "LOW"],
+      ["gemini-3-pro-custom", "LOW"],
+      ["gemini-3-flash-preview", "MINIMAL"],
+    ]) {
+      const before = capturedBodies.length;
+      const result = await complete({
+        modelKey: `google/${modelId}`,
+        messages: [{ role: "user", content: "Summarize this conversation." }],
+      });
+      assert.equal(result.text, "Short Title");
+      assert.equal(capturedBodies.length, before + 1);
+      const thinking = capturedBodies.at(-1)?.generationConfig?.thinkingConfig;
+      assert.equal(thinking?.thinkingLevel, expectedLevel, modelId);
+      assert.equal(thinking?.thinkingBudget, undefined, modelId);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

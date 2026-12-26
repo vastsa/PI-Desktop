@@ -14,6 +14,13 @@ const VERSION = "0.15.1-beta.5";
 const ready = { hostId: "durable-host", host: "127.0.0.1", port: 45678, version: VERSION };
 const line = value => `PI_HOST_READY ${JSON.stringify(value)}\n`;
 
+test("live pairing permits another release but never another identity", () => {
+  const current = line({ ...ready, pairingProtocol: 1 });
+  assert.equal(parseRemoteHostReady(current, { version: "0.99.0", expectedHostId: ready.hostId }).port, ready.port);
+  assert.throws(() => parseRemoteHostReady(current, { version: "0.99.0", expectedHostId: "someone-else" }), { errorCode: "HOST_AUTH_FAILED" });
+  assert.throws(() => parseRemoteHostReady(line({ ...ready, pairingProtocol: 2 }), { version: "0.99.0" }), { errorCode: "HOST_VERSION_MISMATCH" });
+});
+
 test("readiness validates loopback, integral port, identity and version without leaking output", () => {
   assert.deepEqual(parseRemoteHostReady(line(ready), { version: `v${VERSION}`, expectedHostId: ready.hostId }), ready);
   for (const invalid of [{ host: "0.0.0.0" }, { port: 0 }, { port: 65536 }, { port: 1.5 }, { port: "42" }, { hostId: " " }, { version: "" }]) {
@@ -63,14 +70,14 @@ server.listen(0, '127.0.0.1', () => console.log('PI_HOST_READY ' + JSON.stringif
     if (pid > 0 && pid !== 99999999 && pid !== process.pid) { try { process.kill(pid); } catch {} }
     await rm(home, { recursive: true, force: true });
   });
-  const run = () => new Promise((resolve, reject) => {
+  const run = (expected) => new Promise((resolve, reject) => {
     const child = spawn("sh", ["-s"], { env: { ...process.env, HOME: home } });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });
     child.on("error", reject);
     child.on("close", code => resolve({ code, stdout, stderr }));
-    child.stdin.end(buildRemoteHostSupervisorScript(5));
+    child.stdin.end(buildRemoteHostSupervisorScript(5, expected));
   });
   return { home, base, work, credentials, run };
 }
@@ -79,7 +86,9 @@ test("stopped installed Host starts at a fresh port, then running reuse preserve
   const f = await fixture(t);
   await writeFile(join(f.work, "pi-host.pid"), "99999999\n");
   await writeFile(join(f.work, "pi-host.log"), line(ready) + "PI_HOST_PAIRING_TOKEN historic-secret\n");
-  const first = await f.run();
+  await writeFile(join(f.base, ".release.sha256"), `${VERSION} archive manifest\n`);
+  await writeFile(join(f.base, "identity.json"), JSON.stringify({ hostId: ready.hostId }));
+  const first = await f.run({ version: VERSION, expectedHostId: ready.hostId });
   assert.equal(first.code, 0, first.stderr);
   const live = parseRemoteHostReady(first.stdout, { version: VERSION });
   assert.notEqual(live.port, ready.port);
@@ -105,9 +114,12 @@ test("unrelated live PID is neither killed nor mistaken for an installed Host", 
   const f = await fixture(t);
   await writeFile(join(f.work, "pi-host.pid"), String(process.pid));
   await writeFile(join(f.work, "pi-host.log"), line(ready));
-  const result = await f.run();
-  assert.equal(result.code, 1);
-  assert.match(result.stderr, /host-pid-mismatch/);
+  await writeFile(join(f.base, "admin.lock"), String(process.pid));
+  const result = await f.run({ version: "0.99.0" });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "PI_HOST_IDLE_REALIGN");
+  assert.equal(await readFile(join(f.work, "pi-host.pid"), "utf8"), String(process.pid));
+  assert.equal(process.kill(process.pid, 0), true);
   assert.equal(await readFile(join(f.work, "pi-host.log"), "utf8"), line(ready));
 });
 

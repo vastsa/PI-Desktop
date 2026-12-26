@@ -1,19 +1,15 @@
 /**
  * Conversation destination (D684): how a transcript is presented and how the
- * composer takes input.
- *
- * These rows used to sit in the AI destination's Defaults card, between the
- * permission mode and the command shell. Nothing here changes what the model
- * does — the Display card says so once, so no row has to repeat it.
+ * composer takes input, plus global context management.
  */
 import { isSubagentStyle, resolveSubagentStyle, type AppSettings } from "@pi-desktop/shared";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
+import { ContextStrategySettings } from "./ContextStrategySettings";
 import { useTranslation } from "react-i18next";
-import { SettingsToggle } from "../../../components/ui";
+import { SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { ShowThinkingRow } from "../../../components/settings/ShowThinkingRow";
 import { TranscriptDisplayModeRow } from "../../../components/settings/TranscriptDisplayModeRow";
 import {
-  AutoCollapseSettledGroupsRow,
   AutoCollapseThinkingRow,
 } from "../../../components/settings/TranscriptFoldingRows";
 import {
@@ -34,22 +30,11 @@ export function ConversationSettings({
   const { t } = useTranslation();
   return (
     <div className="settings-stack">
-      <SettingsCard title={t("settings.chatDisplay")} caption={t("settings.chatDisplayCaption")}>
+      <SettingsCard title={t("settings.chatDisplay")}>
         <ShowThinkingRow settings={settings} saveSettings={saveSettings} />
         <AutoCollapseThinkingRow settings={settings} saveSettings={saveSettings} />
         <TranscriptDisplayModeRow settings={settings} saveSettings={saveSettings} />
-        <AutoCollapseSettledGroupsRow settings={settings} saveSettings={saveSettings} />
         <ContextUsageDisplayRow settings={settings} saveSettings={saveSettings} />
-        <SettingsRow
-          title={t("settings.smoothStreaming")}
-          description={t("settings.smoothStreamingDesc")}
-        >
-          <SettingsToggle
-            checked={settings.smoothStreaming !== false}
-            label={t("settings.smoothStreaming")}
-            onChange={() => void saveSettings({ smoothStreaming: !(settings.smoothStreaming !== false) })}
-          />
-        </SettingsRow>
         <SettingsRow
           title={t("settings.inlineVisualizations")}
           description={t("settings.inlineVisualizationsDesc")}
@@ -68,22 +53,25 @@ export function ConversationSettings({
           <SettingsMenuSelect label={t("settings.subagentStyle")} value={resolveSubagentStyle(settings)}
             options={[
               { id: "transcript", label: t("settings.subagentStyleTranscript") },
-              { id: "bar", label: t("settings.subagentStyleBar") },
+              { id: "rows", label: t("settings.subagentStyleRows") },
             ]}
             onChange={value => { if (isSubagentStyle(value)) void saveSettings({ subagentStyle: value }); }}
           />
         </SettingsRow>
       </SettingsCard>
 
+      <ContextStrategySettings settings={settings} saveSettings={saveSettings} />
       <SettingsCard title={t("settings.chatInput")}>
-        <SettingsRow
-          title={t("settings.enterToSend")}
-          description={t("settings.enterToSendDesc")}
-        >
-          <SettingsToggle
-            checked={settings.enterToSend}
+        <SettingsRow title={t("settings.enterToSend")}>
+          <SegmentedControl
+            value={settings.enterToSend ? "enter" : "mod-enter"}
+            onChange={(value) => void saveSettings({ enterToSend: value === "enter" })}
+            options={[
+              { value: "enter", label: "Enter" },
+              { value: "mod-enter", label: "⌘/Ctrl+Enter" },
+            ]}
             label={t("settings.enterToSend")}
-            onChange={() => void saveSettings({ enterToSend: !settings.enterToSend })}
+            role="group"
           />
         </SettingsRow>
         <LargePasteThresholdRow settings={settings} saveSettings={saveSettings} />

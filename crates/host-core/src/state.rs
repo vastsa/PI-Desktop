@@ -15,6 +15,8 @@ use crate::user_skills::UserSkillRegistry;
 use crate::user_subagents::UserSubagentRegistry;
 use crate::workspace::WorkspaceState;
 
+mod model_execution_turns;
+
 pub const PROTOCOL_VERSION: u32 = 11;
 pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 const BASH_ABORT_TOMBSTONE_TTL: Duration = Duration::from_secs(60);
@@ -26,6 +28,14 @@ const PLUGIN_IMPORT_RATE_LIMIT: usize = 10;
 const PLUGIN_BATCH_IMPORT_RATE_LIMIT: usize = 5;
 const PLUGIN_DELETE_RATE_LIMIT: usize = 20;
 const PLUGIN_MESSAGE_WRITE_RATE_LIMIT: usize = 60;
+
+pub(crate) struct SessionContextWrite {
+    pub turn: String,
+    pub revision: String,
+    pub lease: String,
+    pub anchor: u32,
+    pub permit: String,
+}
 
 pub struct AppState {
     pub data_dir: std::path::PathBuf,
@@ -77,6 +87,7 @@ pub struct AppState {
     /// workspace calls.
     pub(crate) active_tool_cancellations:
         HashMap<(String, String, String), tokio::sync::watch::Sender<bool>>,
+    pub(crate) tool_admissions: crate::rpc::tool_control::Admissions,
     /// request_id -> (session_id, tool_call_id) for permission requests that
     /// are currently awaited by an RPC task. PermissionManager intentionally
     /// keeps its pending map private, so AppState tracks the ownership needed
@@ -97,6 +108,7 @@ pub struct AppState {
     /// never persisted: a restart must not hand a new process authority over
     /// the user's screen.
     pub computer_grant: Option<crate::computer::Grant>,
+    pub computer_press: crate::computer::long_press::PressSlot,
     /// When the user last stopped computer use. The grant is automatic
     /// (ADR 0344), so Stop has to block the agent's next mint for a cooldown —
     /// otherwise the same turn re-grants itself and Stop means nothing.
@@ -104,9 +116,21 @@ pub struct AppState {
     /// Exit codes of staged-mode `run` gate commands, keyed by
     /// (session_id, tool_call_id), until `modes.gateResult` consumes them.
     pub mode_gate_executions: crate::mode_runs::GateExecutions,
+    /// Approved executions actually admitted to a turn by this Host process.
+    pub(crate) model_execution_turns: model_execution_turns::ModelExecutionTurns,
+    pub(crate) continuation_roots: HashMap<(String, String), String>,
+    pub(crate) session_context_writes: HashMap<(String, String), SessionContextWrite>,
 }
 
 impl AppState {
+    pub(crate) fn release_session_admissions(&mut self, id: &str) {
+        self.model_execution_turns.release_session(id);
+        self.continuation_roots
+            .retain(|(session, _), _| session != id);
+        self.session_context_writes
+            .retain(|(session, _), _| session != id);
+    }
+
     pub fn open(data_dir: &std::path::Path) -> Result<Self> {
         let db = Database::open_in_dir(data_dir)?;
         crate::scheduled::automation::recover(&db)?;
@@ -137,6 +161,16 @@ impl AppState {
             Ok(0) => {}
             Ok(count) => tracing::info!(count, "paused mode runs with stale claims"),
             Err(error) => tracing::error!(%error, "mode run recovery failed"),
+        }
+        match crate::session_experts::interrupt_pending_on_startup(&db) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "interrupted pending expert confirmations on boot"),
+            Err(error) => tracing::error!(%error, "expert confirmation recovery failed"),
+        }
+        match crate::task_slot::pause_running_goals_on_startup(&db) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "paused running goal tasks on boot"),
+            Err(error) => tracing::error!(%error, "running goal startup recovery failed"),
         }
         let secrets = SecretStore::open(data_dir)?;
         // The marketplace channel is read before the manager builds its first
@@ -188,13 +222,18 @@ impl AppState {
             tool_budget: ToolBudget::new(),
             active_bash_cancellations: HashMap::new(),
             active_tool_cancellations: HashMap::new(),
+            tool_admissions: Default::default(),
             pending_permissions: HashMap::new(),
             pending_bash_aborts: HashMap::new(),
             pending_tool_aborts: HashMap::new(),
-            hashline: crate::tools::HashlineStore::new(),
+            hashline: crate::tools::HashlineStore::with_data_dir(data_dir),
             computer_grant: None,
+            computer_press: Default::default(),
             computer_stopped_at: None,
             mode_gate_executions: crate::mode_runs::GateExecutions::default(),
+            model_execution_turns: model_execution_turns::ModelExecutionTurns::default(),
+            continuation_roots: HashMap::new(),
+            session_context_writes: HashMap::new(),
         })
     }
 

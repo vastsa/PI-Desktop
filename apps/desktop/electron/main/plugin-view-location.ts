@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { applyPluginViewContext, type PluginViewContext } from "./plugin-view-scope";
 
 /**
  * How a plugin-contributed work panel view is told what to show (ADR 0104).
@@ -19,13 +20,14 @@ import { pathToFileURL } from "node:url";
 
 /** Query parameter carrying the initial location into a view's entry URL. */
 export const PLUGIN_VIEW_LOCATION_PARAM = "piViewOpen";
+export const PLUGIN_VIEW_REQUEST_PARAM = "piViewOpenRequestId";
 
 /** Event carrying a later location into an already loaded view. */
 export const PLUGIN_VIEW_LOCATION_EVENT = "view:open";
 
 /** What a request for a location means for the view that receives it. */
 export type PluginViewLocationDelivery =
-  /** Nothing to do: no location, or the view already shows this one. */
+  /** No location, a duplicate identity, or an unchanged legacy location. */
   | { kind: "none" }
   /** The document has not run yet, so restart it against the new URL. */
   | { kind: "reload"; location: string }
@@ -45,13 +47,20 @@ export function normalizeLocation(location: string | undefined): string | null {
  * `#`, `?` or `&` survives the round trip instead of truncating at the first
  * reserved character. A relative `./assets/...` reference still resolves
  * against the path, so the query does not disturb the plugin's own assets.
+ * A scoped view also learns which project or conversation its page serves.
  */
 export function viewEntryUrl(
   htmlPath: string,
   location: string | null,
+  context?: PluginViewContext,
+  requestId?: string,
 ): string {
   const url = pathToFileURL(htmlPath);
-  if (location) url.searchParams.set(PLUGIN_VIEW_LOCATION_PARAM, location);
+  applyPluginViewContext(url, context);
+  if (location) {
+    url.searchParams.set(PLUGIN_VIEW_LOCATION_PARAM, location);
+    if (requestId) url.searchParams.set(PLUGIN_VIEW_REQUEST_PARAM, requestId);
+  }
   return url.toString();
 }
 
@@ -66,8 +75,11 @@ export function planLocationDelivery(
   previous: string | null,
   next: string | null,
   loaded: boolean,
+  identity?: { previousRequestId?: string; requestId?: string },
 ): PluginViewLocationDelivery {
-  if (!next || next === previous) return { kind: "none" };
+  if (!next || (identity?.requestId
+    ? identity.requestId === identity.previousRequestId
+    : next === previous)) return { kind: "none" };
   if (!loaded) return { kind: "reload", location: next };
   return { kind: "event", location: next };
 }

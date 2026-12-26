@@ -9,8 +9,9 @@ import type {
   AppSettings,
   AppVersionInfo,
   AskToolResolution,
-  ContextCompactionMark,
   Mode,
+  LiveContextWindowEntry,
+  LiveContextWindowMetadata,
   ModelInfo,
   OnboardingState,
   PermissionMode,
@@ -33,6 +34,7 @@ import type {
 import type { SettingsTabId } from "../lib/settings-search";
 import type { TranscriptSearchTarget, TranscriptView } from "../lib/transcript-reading";
 import type { TranscriptReadingPosition } from "../lib/transcript-reading-position";
+import type { TranscriptCompactionMark } from "../lib/transcript-compaction";
 import type {
   ProjectMeta,
   ProjectSort,
@@ -97,6 +99,12 @@ export type SessionHistoryWindow = {
 export type NavigationOptions = {
   /** Reuse an owning navigation's generation across nested async operations. */
   navigationIntent?: number;
+  /**
+   * Whether a project switch carries the active unsent New Task slot into the
+   * opened scope (the default). Session selection and forking pass `false`:
+   * they replace the active conversation instead of moving it.
+   */
+  carryUnsentDraft?: boolean;
 };
 
 export type RefreshSessionsOptions = {
@@ -157,6 +165,7 @@ export type AppState = {
   isRunning: boolean;
   /** Run state per session id — sessions run independent agents. */
   runningSessions: Record<string, boolean>;
+  requestTurnIds: Record<string, string[] | undefined>;
   /** Runtime-owned phase for explaining quiet intervals in active turns. */
   agentStatuses: Record<string, AgentStatus>;
   /** Latest in-memory result for each session, used by the active transcript. */
@@ -164,12 +173,20 @@ export type AppState = {
   /** Latest terminal outcome per session for compact sidebar feedback. */
   sessionOutcomes: Record<string, SidebarSessionOutcome>;
   /** Every checkpoint a session has installed, oldest first. */
-  sessionCompactions: Record<string, (ContextCompactionMark & { summary?: string })[]>;
+  sessionCompactions: Record<string, TranscriptCompactionMark[]>;
   providers: ProviderPublic[];
   recentModels: RecentModel[];
   rememberModel: (model: { providerId?: string; modelId?: string }) => void;
   /** Discovered model lists per provider id (composer model menu). */
   providerModels: Record<string, ModelInfo[]>;
+  liveContextWindows: Record<string, LiveContextWindowEntry>;
+  setLiveContextWindow: (
+    providerId: string,
+    modelId: string,
+    contextWindow: number,
+    metadata?: LiveContextWindowMetadata | string,
+    probeStartedAt?: number,
+  ) => void;
   workspace?: ProjectWorkspace | null;
   onboarding?: OnboardingState;
   plugins: PluginSummary[];
@@ -197,7 +214,12 @@ export type AppState = {
   toasts: ToastItem[];
   notifications: AppNotification[];
   unreadNotificationCount: number;
-  page: "chat" | "scheduled" | "plugins";
+  page: "chat" | "scheduled" | "plugins" | "pluginView";
+  /**
+   * `<pluginId>/<viewId>` of the sidebar plugin view the `pluginView` route
+   * shows; null on every other route.
+   */
+  pluginViewRef: string | null;
   /**
    * Settings is a modal dialog over the current page, not a route. The dialog
    * may still wait behind higher-priority startup overlays (guide, notice).
@@ -209,7 +231,7 @@ export type AppState = {
   settingsAnchor: string | null;
   /** Bumped by every setSettingsTab so a same-tab navigation is observable. */
   settingsTabNonce: number;
-  navStack: Array<{ page: AppState["page"]; sessionId?: string }>;
+  navStack: Array<{ page: AppState["page"]; sessionId?: string; pluginViewRef?: string }>;
   navIndex: number;
   error?: string | null;
   errorCode?: string | null;
@@ -242,19 +264,23 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }) => Promise<void>;
+  }, targetSessionId?: string | null) => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,
     draft?: ComposerDraftSnapshot,
     targetSessionId?: string,
     onAccepted?: (sessionId: string) => void,
+    /** Alt+Enter on an idle draft promotes ahead of waiting rows after normal checks. */
+    immediateSend?: boolean,
   ) => Promise<boolean>;
+  sendPlanRevision: (proposal: PlanProposal, content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: (content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   enqueuePrompt: (
     content: string,
     draft?: ComposerDraftSnapshot,
     sessionId?: string,
+    immediateSend?: boolean,
   ) => Promise<boolean>;
   removeQueuedPrompt: (promptId: string) => void;
   /** Move one waiting row past its neighbour; promoted rows stay locked. */
@@ -280,13 +306,12 @@ export type AppState = {
   retryLastPrompt: () => Promise<void>;
   clearError: () => void;
   dismissAssistantErrorMessage: (messageId: string) => void;
-  activateMessageRevision: (rootUserId: string, revisionIndex: number) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   rollbackWorkspaceChange: (
     messageId: string,
     snapshotId: string,
   ) => Promise<ReviewRollbackResult | null>;
-  abort: () => Promise<void>;
+  abort: (scope?: "turn" | "all") => Promise<void>;
   openProject: (options?: { remoteHostKey?: string }) => Promise<void>;
   closeProjectDialog: () => void;
   createProjectFromRemote: (input: {
@@ -323,11 +348,15 @@ export type AppState = {
    * (such as a path that belongs to a multi-folder project group) propagate to
    * the caller.
    */
-  deleteProject: (path: string) => Promise<void>;
+  deleteProject: (
+    path: string,
+    options?: { deleteGroup?: boolean },
+  ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;
   archiveSession: (id: string) => void;
   restoreSession: (id: string) => void;
+  scanSessionAutoArchive: (options?: { force?: boolean; runningSessionIds?: readonly string[] }) => void;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Move an idle session into an already-known project, preserving history. */
   /** `projectPath: null` moves the session into the temporary group. */
@@ -354,6 +383,8 @@ export type AppState = {
   }) => SessionSummary[];
   getSortedProjects: () => ProjectWorkspace[];
   refreshProviders: () => Promise<void>;
+  setModelContextPercent: (providerId: string, modelId: string, percent: number) => Promise<boolean>;
+  pendingModelContextSave: (sessionId: string) => Promise<boolean> | undefined;
   /** Load a provider's model list into the cache (no-op when cached). */
   loadProviderModels: (providerId: string) => Promise<void>;
   refreshPlugins: () => Promise<void>;
@@ -377,6 +408,13 @@ export type AppState = {
   handleAgentEvent: (envelope: AgentEventEnvelope) => void;
   handlePlansChanged: (event: PlanningStateEvent) => void;
   setPage: (page: AppState["page"], opts?: { record?: boolean }) => void;
+  /** Show a sidebar plugin view as the center page, recorded in history. */
+  openPluginPage: (ref: string) => void;
+  /**
+   * Forget plugin pages whose view is no longer offered; leaves a stale page
+   * that is on screen for the conversation.
+   */
+  dropStalePluginPages: (liveRefs: ReadonlySet<string>) => void;
   /** Open the Settings dialog on its current (or the given) destination. */
   openSettings: (tab?: AppState["settingsTab"]) => void;
   closeSettings: () => void;
@@ -410,6 +448,9 @@ export type AppState = {
   activeWorkPanelTabId: string | null;
   /** Runtime-only work panel state owned by each conversation. */
   workPanelContexts: Record<string, WorkPanelContext>;
+  /** Runtime-only opt-in, and the last project whose entry each session received. */
+  fileManagerProjects: ReadonlySet<string>;
+  fileManagerTabReceipts: Record<string, string>;
   /** The user's preferred panel width; persisted, never below the regular minimum. */
   workPanelWidth: number;
   /**
@@ -425,12 +466,19 @@ export type AppState = {
     line?: number;
     column?: number;
   } | null;
+  /** Chat- or plan-initiated "preview this remote file" request consumed by the remote workspace view. */
+  remoteFileRequest: {
+    sessionId: string;
+    path: string;
+    seq: number;
+  } | null;
   /** Open (or activate) the transcript tab of one delegated subagent. */
   openSubagentTab: (delegationId: string, agentName?: string) => void;
   /** Abort one session's running turn, visible or not. */
   abortSession: (sessionId: string) => Promise<void>;
   openWorkPanel: () => void;
   toggleWorkPanel: () => void;
+  acknowledgePluginViewOpen: (sessionId: string, tabId: string, requestId: string) => void;
   openWorkPanelTab: (tab: WorkPanelTab) => void;
   /** Create and activate a new blank tool launcher page. */
   openNewWorkPanelTab: () => void;

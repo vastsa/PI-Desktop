@@ -144,6 +144,31 @@ describe("validateAnswerAction", () => {
     expect(result).toMatchObject({ ok: false });
   });
 
+  it("allows a fixed long press only on a current, enabled element offering it", () => {
+    const button = node({ actions: ["long_press"] });
+    const action = { kind: "long_press", uid: button.uid } as const;
+    const parse = (body: object) => parseLoopAnswer(JSON.stringify({ kind: "action", action: body }));
+    expect(parse(action)).toMatchObject({ ok: true, answer: { action } });
+    expect(validateAnswerAction(action, inspection([button])).ok).toBe(true);
+    expect(validateAnswerAction(action, inspection()).ok).toBe(false);
+    expect(validateAnswerAction(action, inspection([{ ...button, enabled: false }])).ok).toBe(false);
+    expect(validateAnswerAction(action, inspection([{ ...button, bounds: undefined }])).ok).toBe(false);
+    const point = { x: 10, y: 10 };
+    expect(validateAnswerAction({ kind: "long_press", point }, inspection([button])).ok).toBe(false);
+    for (const extras of [{ point }, { durationMs: 1 }, { keys: ["ctrl+a"] }, { text: "x" }, { button: "right" }]) {
+      expect(parse({ ...action, ...extras }).ok).toBe(false);
+    }
+    expect(parse({ kind: "long_press", point }).ok).toBe(false);
+  });
+
+  it("accepts the pointer actions a node advertises", () => {
+    // Windows has no UIA pattern for a secondary or double click, so its
+    // backend advertises them next to Click for a node with bounds (#2727).
+    const button = node({ actions: ["click", "right_click", "double_click"] });
+    expect(validateAnswerAction({ kind: "right_click", uid: button.uid }, inspection([button])).ok).toBe(true);
+    expect(validateAnswerAction({ kind: "double_click", uid: button.uid }, inspection([button])).ok).toBe(true);
+  });
+
   it("refuses typing into an element that holds no value", () => {
     const result = validateAnswerAction({ kind: "set_value", uid: "0.1#ab", text: "hi" }, inspection());
     expect(result).toMatchObject({ ok: false });

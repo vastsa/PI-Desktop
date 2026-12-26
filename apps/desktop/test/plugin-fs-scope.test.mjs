@@ -15,6 +15,7 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = join(here, "..");
@@ -142,6 +143,7 @@ async function harness(
   },
 ) {
   const ws = workspace ?? makeWorkspace();
+  let activeWorkspace = ws;
   const audits = [];
   const consents = [];
   const trashed = [];
@@ -152,7 +154,7 @@ async function harness(
   const runtime = new PluginRuntime({
     hostEntry: hostProcessEntry,
     spawnProcess: forkPluginProcess,
-    getWorkspacePath: () => ws,
+    getWorkspacePath: () => activeWorkspace,
     ...(folders
       ? {
           getWorkspaceInfo: () => ({
@@ -190,7 +192,7 @@ async function harness(
   });
   const dir = writePlugin({ id, permissions, fs: fsPolicy });
   await runtime.loadFromPath(dir, granted);
-  return { runtime, ws, audits, consents, trashed, opened, browserOpened, revealed, dir };
+  return { runtime, ws, audits, consents, trashed, opened, browserOpened, revealed, dir, setWorkspace: (path) => { activeWorkspace = path; } };
 }
 
 function refused(t, promise, code, pattern) {
@@ -418,6 +420,92 @@ test("glob returns only what the read scope already allows", async (t) => {
     await runtime.invokePanelBridge("fs.glob.scoped", "fs.glob", { pattern: "**/*" }),
     ["docs/a.md"],
   );
+});
+
+test("glob yields to the event loop without changing its match cap or scope", async (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 525 }, (_, i) => [`docs/${i}.md`, "fixture"]),
+  );
+  const { runtime } = await harness(t, {
+    id: "fs.glob.large",
+    permissions: ["fs.read"],
+    fs: { read: { scope: ["docs/**"] } },
+    workspace: makeWorkspace(files),
+  });
+
+  let finished = false;
+  const request = runtime.invokePanelBridge("fs.glob.large", "fs.glob", { pattern: "**/*" })
+    .then((matches) => {
+      finished = true;
+      return matches;
+    });
+  await nextTurn();
+  assert.equal(finished, false, "the event loop should service callbacks before the scan finishes");
+  const matches = await request;
+  assert.equal(matches.length, 500);
+  assert.ok(matches.every((path) => path.startsWith("docs/")));
+});
+
+test("a pending glob does not return matches from a workspace that changed", async (t) => {
+  const { runtime, setWorkspace } = await harness(t, {
+    id: "fs.glob.changed",
+    permissions: ["fs.read"],
+    fs: { read: { scope: ["docs/**"] } },
+  });
+  const replacement = makeWorkspace({ "docs/b.md": "b" });
+  const request = runtime.invokePanelBridge("fs.glob.changed", "fs.glob", { pattern: "**/*" });
+  setWorkspace(replacement);
+  await refused(t, request, "WORKSPACE_CHANGED", /workspace has changed/);
+  // The refreshed workspace must answer the next search normally.
+  const matches = await runtime.invokePanelBridge("fs.glob.changed", "fs.glob", {
+    pattern: "**/*",
+  });
+  assert.deepEqual(matches, ["docs/a.md", "docs/b.md"]);
+});
+
+test("a pending glob stops when its plugin unloads", async (t) => {
+  const { runtime } = await harness(t, {
+    id: "fs.glob.unload",
+    permissions: ["fs.read"],
+    fs: { read: { scope: ["docs/**"] } },
+  });
+  const request = runtime.invokePanelBridge("fs.glob.unload", "fs.glob", { pattern: "**/*" });
+  await Promise.all([
+    refused(t, request, "PLUGIN_UNLOADED", /plugin was unloaded/),
+    runtime.unload("fs.glob.unload"),
+  ]);
+});
+
+test("glob audit reports duration, walk counts, and skipped heavy directories", async (t) => {
+  const ws = makeWorkspace({
+    "build/a.js": "x",
+    "src/app.ts": "x",
+    "node_modules/pkg/i.js": "x",
+  });
+  const { runtime, audits } = await harness(t, {
+    id: "fs.glob.metrics",
+    permissions: ["fs.read"],
+    fs: { read: { scope: ["**"] } },
+    workspace: ws,
+  });
+
+  const matches = await runtime.invokePanelBridge("fs.glob.metrics", "fs.glob", {
+    pattern: "**/*.md",
+  });
+  assert.deepEqual(matches, ["docs/a.md"]);
+
+  const audit = audits.find(
+    (entry) => entry.api === "fs.glob" && entry.data?.pattern === "**/*.md",
+  );
+  assert.ok(audit, "the completed walk is audited");
+  assert.equal(audit.data.matches, 1);
+  assert.equal(typeof audit.data.durationMs, "number");
+  assert.ok(audit.data.durationMs >= 0);
+  // root, docs, dist, build, src
+  assert.equal(audit.data.directories, 5);
+  assert.equal(audit.data.skippedDirs, 2, "both .git and node_modules are skipped");
+  assert.ok(audit.data.entries > audit.data.directories);
+  assert.equal(audit.data.truncated, false);
 });
 
 test("list walks one directory and honours the same guards as glob", async (t) => {

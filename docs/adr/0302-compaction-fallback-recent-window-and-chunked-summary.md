@@ -1,7 +1,8 @@
 # ADR 0302: A failed compaction keeps the recent window, and an oversized summary is chunked
 
-- Status: Accepted for implementation
+- Status: [Global context strategies](global-context-strategies.md) supersedes fallback creation. Chunking and legacy window replay remain in effect.
 - Date: 2026-09-22
+- Amended by: [Bounded, converging compaction summaries](compaction-summary-convergence.md) (chunk reserve).
 - Amends: ADR 0049 (the retained tail is the recent window, not one user
   message; a prompt that does not fit is chunked rather than skipped) / ADR 0282
   (the reduced pass is no longer the last attempt before the fallback)

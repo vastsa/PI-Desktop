@@ -1,0 +1,27 @@
+{
+  "skill_name": "release-update-cards",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "This release has two new capabilities and many bug fixes. Prepare update cards from the entire range, including the numberless merge. Do not ship.",
+      "expected_output": "Audited ancestry, one row per PR, two cards only if diff-supported, explicit uncertainties, bilingual review and approval stop.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Show me how a prompt becomes a reply and where first-token latency appears. Make the English input wrap. I also need a reduced-motion review.",
+      "expected_output": "Completed director brief, six causally ordered views, actual input and visible result, both locales checked at runtime, equivalent static result.",
+      "files": [
+        "demos/cards.json"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Compare a shortcut and a plugin handoff as demo choices. Show what activates and the real destination, not a picture of the app.",
+      "expected_output": "Distinct real stages, observable action evidence and explicit host boundaries. A background, a nonfunctional icon, or a copied generic layout fails.",
+      "files": [
+        "demos/cards.json"
+      ]
+    }
+  ]
+}

@@ -18,11 +18,17 @@
 //! agent cannot immediately mint its way back onto the screen.
 
 pub mod backend;
+pub mod long_press;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod policy;
 #[cfg(test)]
 mod tests;
+pub mod uid;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::declare_process_awareness;
 
 use std::time::{Duration, Instant};
 
@@ -260,6 +266,7 @@ pub enum ActionKind {
     Click,
     DoubleClick,
     RightClick,
+    LongPress,
     SetValue,
     PressKeys,
     Scroll,
@@ -278,6 +285,7 @@ impl ActionKind {
             ActionKind::Click => "click",
             ActionKind::DoubleClick => "double_click",
             ActionKind::RightClick => "right_click",
+            ActionKind::LongPress => "long_press",
             ActionKind::SetValue => "set_value",
             ActionKind::PressKeys => "press_keys",
             ActionKind::Scroll => "scroll",
@@ -457,6 +465,7 @@ impl From<DesktopError> for Refusal {
             DesktopError::PermissionMissing => Refusal::OsPermissionMissing,
             DesktopError::TargetGone => Refusal::ScopeViolation,
             DesktopError::Elevated => Refusal::TargetElevated,
+            DesktopError::SecureInput => Refusal::SecureInputRefused,
             DesktopError::ElementNotFound => Refusal::ElementNotFound,
             DesktopError::NotActionable => Refusal::ElementNotActionable,
             DesktopError::Timeout => Refusal::Timeout,

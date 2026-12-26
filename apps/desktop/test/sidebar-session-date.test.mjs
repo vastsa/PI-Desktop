@@ -7,6 +7,7 @@ const sidebarSource = await readFile(
   new URL("../src/components/Sidebar.tsx", import.meta.url),
   "utf8",
 );
+const rowSource = await readFile(new URL("../src/components/SidebarSessionRow.tsx", import.meta.url), "utf8");
 const sidebarStyles = await Promise.all([
   readFile(new URL("../src/styles/sidebar-threads.css", import.meta.url), "utf8"),
   readFile(new URL("../src/styles/sessions.css", import.meta.url), "utf8"),
@@ -38,8 +39,9 @@ test("invalid timestamps do not render a misleading date", () => {
 
 test("project session rows show the date until hover or focus reveals actions", () => {
   assert.match(sidebarSource, /sidebarSessionTime === true/);
-  assert.match(sidebarSource, /className=\{cx\([\s\S]*?"thread-item-meta"[\s\S]*?sessionMenu === session\.id/);
-  assert.match(sidebarSource, /className="thread-item-last-reply"/);
+  assert.match(sidebarSource, /menuOpen=\{sessionMenu === id\}/);
+  assert.match(rowSource, /className=\{cx\("thread-item-meta", menuOpen && "is-menu-open"/);
+  assert.match(rowSource, /className="thread-item-last-reply"/);
   assert.match(
     sidebarStyles,
     /\.thread-item:hover \.thread-item-last-reply,[\s\S]*?\.thread-item:focus-within \.thread-item-last-reply\s*\{\s*opacity:\s*0;\s*visibility:\s*hidden;/,

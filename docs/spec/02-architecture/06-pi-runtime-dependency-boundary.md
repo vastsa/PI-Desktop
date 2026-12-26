@@ -9,25 +9,54 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.5.2`; Desktop's `pi-ai` and `pi-mcp`
+`pi-coding-agent` together at exactly `1.11.0`; Desktop's `pi-ai` and `pi-mcp`
 development dependencies use the same release. Target-release package patches
 remain narrow compatibility deltas and are listed with their audited behavior
-in `docs/project/pi-150-adoption.md` and updated for 1.5.2 in
-`docs/project/pi-152-adoption.md`.
+in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
+`docs/project/pi-152-adoption.md` and for 1.8.0 in
+`docs/project/pi-180-adoption.md`. See `docs/project/pi-1110-adoption.md`
+for the current patches and upstream feature coverage.
 
 - `@earendil-works/pi-agent-core` supplies the agent loop and its stable agent,
   event, and tool types. Agent Runtime owns desktop-specific compaction,
   prompt-template expansion, and session-context projection.
 - `@earendil-works/pi-ai` supplies provider transports, auth, message types,
   request retries, and token estimation. Hosted-search request and estimation
-  behavior, and forwarding `serviceTier` through `streamSimple` for Fast mode
-  (ADR 0334), remain covered by PI-Desktop's pi-ai patch and contract tests.
+  behavior, forwarding `serviceTier` through `streamSimple` for Fast mode
+  (ADR 0334), Gemini 3+ `thoughtSignature` fallback
+  (`skip_thought_signature_validator`) for unsigned `functionCall` parts, and
+  Google tool JSON Schema required-only `$ref` loop relaxation
+  (`relaxRequiredRefLoops` in `google-shared.js`, shared with
+  `google-interactions.js`, using two-phase iterative structural and
+  full-graph relaxation) remain covered by PI-Desktop's pi-ai patch and
+  contract tests. Non-cyclic schemas, already-safe recursive schemas (optional
+  property, nullable property or array-item/tuple value, or zero-length-capable
+  array `items`), caller input objects, and non-Google providers remain
+  unchanged.
 - Agent Runtime and subagents pass an explicit client identity: pi-ai keeps its
   detailed versioned `User-Agent`, while `attribution: null` suppresses
   pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and
-  OpenCode requests.
-- `@earendil-works/pi-codemode` (same release) supplies only the QuickJS-WASI
-  sandbox behind the opt-in `codemode` tool. Agent Runtime's own adapter
+  OpenCode requests, and `client: ""` suppresses the client token Pi 1.11 adds
+  for pi.dev requests (pi-agent-core's default `pi-agent-core`). Every provider
+  receives `pi/<version> (<platform>; <runtime>; <arch>)` alone. The Desktop
+  pi-ai patch keeps Anthropic OAuth token requests on the same shape.
+- Google wire models (`google-generative-ai`, `google-vertex`) derive
+  `compat.thinkingConfig`, `requiresToolCallId`, and `supportsStrictMode` from
+  their models.dev reasoning options, as Pi's own catalog does: effort options
+  select thinking levels with tool-call ids and strict tools, token-budget
+  options keep the budget, and rolling `gemini-(pro|flash|flash-lite)-latest`
+  aliases select thinking levels when reasoning options are absent. Explicit
+  compat wins; other models without published options keep pi-ai's model-id
+  fallback. On Google wire APIs, `googleThinkingLevelMap` also pins omitted
+  base thinking levels (`off`, `minimal`, `low`, `medium`, `high`) to `null`
+  for discrete effort ladders without `budget_tokens`, pins `off: null` on
+  level-based Gemini IDs or `compat.thinkingConfig === "level"`, pins
+  `minimal: null` on Gemini 3+ Pro and `gemini-pro-latest` IDs, and narrows
+  omitted base levels from `supportedThinkingLevels` when another usable level
+  remains. Explicit map entries, `budget_tokens` models, Gemini Flash
+  `minimal`, and non-Google wire APIs remain untouched.
+- `@earendil-works/pi-codemode` (same release) supplies the QuickJS-WASI
+  sandbox and `api()` declaration rendering for the opt-in `codemode` tool. Agent Runtime's own adapter
   dispatches every nested call through the session's tool pipeline; the
   coding-agent codemode extension and `AgentSession` are not used (ADR
   codemode-sandbox-boundary).
@@ -41,11 +70,12 @@ in `docs/project/pi-150-adoption.md` and updated for 1.5.2 in
   shim from `extensions/loader.ts`. The normal Desktop agent runtime,
   host-core checkpoint-compaction path, and durable session store do not use
   the package's AgentSession.
-- Native Pi sessions use pi-coding-agent's SDK-managed identity, whose
-  attribution follows that SDK's install-telemetry setting. The Desktop-owned
-  main and delegated Agent paths use the explicit identity above.
+- Native Pi sessions use pi-coding-agent's SDK-managed identity. Since Pi 1.7
+  that SDK always sends Pi's attribution; it no longer reads an
+  install-telemetry setting. The Desktop-owned main and delegated Agent paths
+  use the explicit identity above.
 
-The extension shim is a versioned compatibility subset, not the full 1.5.2
+The extension shim is a versioned compatibility subset of the current
 coding-agent API. Its legacy `VERSION` marker remains sourced from
 `TRUSTED_EXTENSION_KERNEL_VERSION` and intentionally identifies the modeled
 0.87.1 extension surface.
@@ -53,6 +83,61 @@ coding-agent API. Its legacy `VERSION` marker remains sourced from
 Do not reintroduce imports from removed `pi-agent-core` harness, session,
 compaction, or prompt-template APIs. Keep desktop behavior in the agent-runtime
 boundary and use public `pi-ai` APIs for provider-facing operations.
+
+### Experimental foreground prompt-cache warming
+
+Settings → Agent Behavior exposes a default-off experimental switch. Electron
+authorizes one selected ordinary local Desktop conversation for warming after
+a turn settles. Focus loss, navigation, a new turn, a provider, session, or
+plugin configuration change, and runtime disposal cancel idle warming. Returning to a conversation can resume an eligible
+request within the original window. A request sent before the conversation
+is selected can qualify if the user selects it before the turn ends.
+Before resuming, the sidecar rebuilds the
+original input locally and checks the route, system instructions, and ordered
+messages and tool declarations. The check excludes the appended answer and
+rechecks the instruction chain in the system prompt before sending. It does not invoke a provider
+or run plugin hooks. If the prefix changed or depends on a
+plugin hook the local check cannot evaluate, a new normal request is required.
+Plugin settings, transcript edits, and session deletion through the SDK
+invalidate paused candidates. Successful project-memory, group-instruction,
+and MCP configuration writes also discard prior candidates.
+While the parent is waiting for subagents through TaskWait or automatic
+delegation completion, warming follows its latest normal model request and
+can reuse a request whose response ended with a tool call. The schedule
+continues when another conversation or page is selected. It requires a
+focused, visible app window and stops on wait exit, app focus loss, screen
+lock, suspend, renderer loss, or invalidation. The sidecar verifies the original prefix
+locally before refresh. One schedule covers all subagents in that wait.
+Native Pi sessions retain their SDK lifecycle.
+
+GitHub Copilot routes are excluded from refreshes because replaying a
+user-initiated request can consume premium request quota. Apply Pi's
+active-turn savings estimate while waiting for subagents and its idle
+estimate after the turn settles. Successful changes to modes, skills,
+subagents, and settings that alter the request discard previous candidates.
+This includes the inline visualizations switch, which changes whether the
+visualization skill and output directory are advertised in the prompt.
+
+Use the effective request's known TTL and skip a cache that covers the
+30-minute window. For official OpenAI Responses models supporting prompt-cache
+options, use the documented 30-minute minimum when the SDK catalog provides
+no TTL. An empty account endpoint can inherit the published TTL only if
+the resolved route matches the published API, model, and endpoint. An unknown TTL, including for custom endpoints, uses a
+4-minute-30-second interval after a successful request reports cache reads or
+writes. The 30-minute window starts with the last real request, so the fallback
+can issue at most six refreshes. Stale timers are skipped. A failed refresh,
+unreported cache use, or a response mostly billed as uncached input or cache
+write stops warming until another real request.
+
+The sidecar reuses the provider binding and the public Pi cache-warming options
+with continuation and retries disabled. Refresh output stays outside the
+conversation and provider usage follows the existing turn accounting path.
+Trusted extensions can remain loaded during warming. A refresh retains the
+original request headers and skips extension request and response hooks. A
+request whose body was replaced by an extension is excluded, as are requests
+with hosted search, per-turn plugin context, or adapters without a bounded
+output option. No transcript, session-data migration, or new
+provider-configuration setting is required.
 
 ## 3. `pi-durable` assessment
 

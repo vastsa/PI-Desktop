@@ -21,6 +21,7 @@ export type LocalToolHandler = (input: {
   sessionId: string;
   toolCallId: string;
   args: unknown;
+  expertRole?: string;
   signal: AbortSignal;
 }) => Promise<LocalToolResult>;
 
@@ -52,6 +53,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "tools.execute",
   "backgroundJobs.capabilities",
   "backgroundJobs.list",
+  "backgroundJobs.output",
   "backgroundJobs.wait",
   "backgroundJobs.stop",
   "tools.fileBatchCapabilities",
@@ -60,8 +62,14 @@ const HOST_PROXY_ALLOWED = new Set([
   "tools.fileBatchAbandon",
   "tools.fileBatchClose",
   "tools.abort",
+  "tools.skipPending",
   "tools.list",
   "session.get",
+  "session.restoreContext",
+  "contextStrategy.read",
+  "contextStrategy.validate",
+  "contextStrategy.write",
+  "contextStrategy.history",
   "session.appendMessage",
   "session.appendCompaction",
   "session.replaceMessages",
@@ -73,12 +81,20 @@ const HOST_PROXY_ALLOWED = new Set([
   // Host validates the live session/run/turn claim; user controls stay private.
   "modes.completeStage",
   "modes.gateResult",
+  // The model's own "come back later" signal for a Goal run; the Host owns the
+  // goal, its deadline and the run pause (issue #1995).
+  "goals.checkpoint",
   "project.instructions.resolve",
   "provider.resolveAuth",
   "provider.resolveSubagentModel",
   "delegation.validateRole",
   "app.health",
   "plugins.modelContext.read",
+  // Session Expert pre-completion checks, business confirmations, and private tools.
+  "experts.beforeTurnFinish",
+  "experts.confirmations.request",
+  "experts.confirmations.cancel",
+  "experts.privateTool.execute",
   // Trusted extensions (D387): answered by the embedding host, plus the
   // session methods the ExtensionAPI reaches (spec 16 §10.1).
   "extensions.commands.publish",
@@ -91,6 +107,14 @@ const HOST_PROXY_ALLOWED = new Set([
   "session.queuePush",
   "session.queuePrioritize",
 ]);
+
+/** Host-side answers for Session Expert reverse-RPC methods from the sidecar. */
+export type ExpertSidecarBridge = {
+  beforeTurnFinish: (params: Record<string, unknown>) => Promise<unknown>;
+  requestConfirmation: (params: Record<string, unknown>) => Promise<unknown>;
+  cancelConfirmation?: (params: { sessionId: string; confirmationId?: string }) => Promise<unknown>;
+  executePrivateTool: (params: Record<string, unknown>) => Promise<unknown>;
+};
 
 /** Host-side answers for the `extensions.*` proxy methods. */
 export type TrustedExtensionSidecarBridge = {
@@ -168,14 +192,20 @@ export class AgentSidecar {
   private vendorAuthResolver: VendorAuthResolver | null = null;
   private trustedExtensionBridge: TrustedExtensionSidecarBridge | null = null;
   private pluginModelContextReader?: (params: Record<string, unknown>) => Promise<unknown>;
+  private expertBridge?: ExpertSidecarBridge;
 
   setPluginModelContextReader(reader: (params: Record<string, unknown>) => Promise<unknown>): void {
     this.pluginModelContextReader = reader;
+  }
+
+  setExpertBridge(bridge: ExpertSidecarBridge | undefined): void {
+    this.expertBridge = bridge;
   }
   // Vendor-account rows this session was launched with. The sidecar can only
   // ask for auth it is already using, and a session that never bound an OAuth
   // row can ask for nothing at all.
   private vendorAuthBindings = new Map<string, Set<string>>();
+  private modelBindingTargets = new Map<string, { turnId: string; version: number; settled?: true }>();
 
   constructor(options: AgentSidecarOptions) {
     const { launch, onStderr } = options;
@@ -372,6 +402,7 @@ export class AgentSidecar {
     bindings: ReadonlyArray<{ providerId: string }>,
   ): void {
     const id = sessionId.trim();
+    this.modelBindingTargets.delete(id);
     if (!id) return;
     const providerIds = new Set<string>();
     for (const binding of bindings) {
@@ -382,8 +413,37 @@ export class AgentSidecar {
     else this.vendorAuthBindings.delete(id);
   }
 
+  addVendorAuthBinding(sessionId: string, providerId: string, target?: { turnId: string; version: number }): boolean {
+    const bindings = this.vendorAuthBindings.get(sessionId) ?? new Set<string>();
+    if (target) this.modelBindingTargets.set(sessionId, target);
+    const added = !bindings.has(providerId);
+    bindings.add(providerId);
+    this.vendorAuthBindings.set(sessionId, bindings);
+    return added;
+  }
+
+  stageVendorAuthBinding(sessionId: string, providerId: string, target: { turnId: string; version: number }): () => void {
+    // A rejected selection must not fence ordinary releases for its predecessor.
+    const previous = this.modelBindingTargets.get(sessionId);
+    const staged = { ...target };
+    const added = this.addVendorAuthBinding(sessionId, providerId, staged);
+    return () => {
+      const current = this.modelBindingTargets.get(sessionId);
+      if (current !== staged || current.settled) return;
+      if (previous) this.modelBindingTargets.set(sessionId, previous);
+      else this.modelBindingTargets.delete(sessionId);
+      if (added) this.removeVendorAuthBinding(sessionId, providerId);
+    };
+  }
+
+  removeVendorAuthBinding(sessionId: string, providerId: string): void {
+    this.vendorAuthBindings.get(sessionId)?.delete(providerId);
+  }
+
   clearVendorAuthBindings(sessionId: string): void {
-    this.vendorAuthBindings.delete(sessionId.trim());
+    const id = sessionId.trim();
+    this.modelBindingTargets.delete(id);
+    this.vendorAuthBindings.delete(id);
   }
 
   setHost(host: SidecarHostLink) {
@@ -491,6 +551,22 @@ export class AgentSidecar {
       return;
     }
 
+    // Runtime can release granted bindings, never grant new providers itself.
+    if (msg.method === "agent.modelBindings" && typeof msg.params?.sessionId === "string" &&
+        Array.isArray(msg.params?.providerIds) && msg.params.providerIds.every((id: unknown) => typeof id === "string")) {
+      const target = this.modelBindingTargets.get(msg.params.sessionId);
+      const settled = msg.params.settled === true;
+      if (!target || target.turnId !== msg.params.turnId || (target.settled && !settled) || (!settled && target.version !== msg.params.version)) return;
+      if (settled) {
+        if (msg.params.childrenPending === true) target.settled = true;
+        else this.modelBindingTargets.delete(msg.params.sessionId);
+      }
+      const retained = new Set<string>(msg.params.providerIds);
+      const bound = this.vendorAuthBindings.get(msg.params.sessionId);
+      if (bound) for (const id of bound) if (!retained.has(id)) bound.delete(id);
+      return;
+    }
+
     // Reverse RPC from sidecar → host proxy
     if (msg.method === "host.proxy" && msg.id !== undefined) {
       try {
@@ -558,7 +634,17 @@ export class AgentSidecar {
           return;
         }
         if (method === "plugins.modelContext.read") {
-          const result = await this.pluginModelContextReader?.(params) ?? [];
+          const result = await this.pluginModelContextReader?.(params) ?? { contributions: [], hasProviders: true };
+          this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
+          return;
+        }
+        if (method === "experts.beforeTurnFinish" || method === "experts.confirmations.request" || method === "experts.confirmations.cancel" || method === "experts.privateTool.execute") {
+          if (!this.expertBridge) throw Object.assign(new Error("expert bridge unavailable"), { code: -32000, data: { errorCode: "EXPERT_UNAVAILABLE" } });
+          const result = method === "experts.beforeTurnFinish" ? await this.expertBridge.beforeTurnFinish(params)
+            : method === "experts.confirmations.request" ? await this.expertBridge.requestConfirmation(params)
+            : method === "experts.confirmations.cancel"
+              ? await this.expertBridge.cancelConfirmation?.({ sessionId: String(params.sessionId ?? ""), ...(typeof params.confirmationId === "string" && params.confirmationId.trim() ? { confirmationId: params.confirmationId.trim() } : {}) }) ?? { ok: true }
+              : await this.expertBridge.executePrivateTool(params);
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
           return;
         }
@@ -601,6 +687,7 @@ export class AgentSidecar {
                   sessionId: String(params.sessionId ?? ""),
                   toolCallId: String(params.toolCallId ?? ""),
                   args: params.args,
+                  ...(typeof params.expertRole === "string" ? { expertRole: params.expertRole } : {}),
                 }, params);
           this.writeToChild(
             JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",
@@ -649,10 +736,10 @@ export class AgentSidecar {
     return () => this.handlers.delete(handler);
   }
 
-  async call<T = unknown>(method: string, params: unknown = {}): Promise<T> {
+  async call<T = unknown>(method: string, params: unknown = {}, timeoutOverride?: number): Promise<T> {
     if (this.closed) throw new Error("agent sidecar is unavailable");
     const id = randomUUID();
-    const timeoutMs = rpcTimeoutMs(method, params);
+    const timeoutMs = timeoutOverride ?? rpcTimeoutMs(method, params);
     const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
@@ -686,6 +773,7 @@ export class AgentSidecar {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.projectInstructionRoots.clear();
+    this.modelBindingTargets.clear();
     this.vendorAuthBindings.clear();
     this.closeTransport(new Error("agent sidecar disposed"));
     this.exitHandlers.clear();

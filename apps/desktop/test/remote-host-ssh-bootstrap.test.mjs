@@ -111,7 +111,8 @@ test("bootstrap probes, installs, forwards, and pairs in order", async () => {
   // The artifact is chosen for the remote platform, never the desktop's.
   assert.deepEqual(built, [{ host: "remote.example", port: 2222, user: "deploy" }]);
   assert.equal(built.length, 1);
-  assert.deepEqual(transport.calls.exec, ["uname -s && uname -m"]);
+  assert.equal(transport.calls.exec.length, 1);
+  assert.match(transport.calls.exec[0], /^uname -s && uname -m .*PI_LIVE_OWNER/);
   // The desktop holds the trust anchor: the digest from the published file.
   assert.equal(fetched[0], `${ARTIFACT_URL}.sha256`);
 
@@ -348,4 +349,20 @@ test("SSH identity metadata remains optional for legacy records and rejects malf
   assert.equal(sshMetadataOf(record(ssh)).hostId, undefined);
   assert.equal(sshMetadataOf(record({ ...ssh, hostId: "enrolled" })).hostId, "enrolled");
   for (const hostId of ["", "x\n", 42, "x".repeat(257)]) assert.equal(sshMetadataOf(record({ ...ssh, hostId })), null);
+});
+
+test("a second desktop pairs with the live owner without fetching a release", async () => {
+  const stdout = "PI_HOST_BOOTSTRAP live\n" + scriptStdout({ version: "0.99.0", token: "ppt1.fresh" })
+    .replace('"hostId":', '"pairingProtocol":1,"hostId":');
+  const transport = fakeTransport({ uname: "Linux\nx86_64\nPI_LIVE_OWNER\n", stdout });
+  const { bootstrap, fetched, pairings } = harness({ transport });
+  const outcome = await bootstrap.bootstrap(request(), { expectedHostId: "host_x" });
+  assert.deepEqual(fetched, []);
+  assert.equal(outcome.ssh.version, "0.99.0");
+  assert.equal(pairings[0].pairingToken, "ppt1.fresh");
+  assert.equal(transport.calls.forwards.length, 1);
+  const failure = await catchError(() => bootstrap.bootstrap(request(), { expectedHostId: "other" }));
+  assert.equal(failure.errorCode, "HOST_AUTH_FAILED");
+  assert.equal(pairings.length, 1);
+  assert.equal(transport.calls.forwards.length, 1);
 });

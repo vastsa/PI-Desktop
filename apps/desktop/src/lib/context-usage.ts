@@ -1,19 +1,37 @@
 import {
+  applyContextWindowPercent,
+  builtinAutoCompactionThresholdFor,
+  resolveEffectiveInputLimit,
   contextOccupancyTokens,
   effectiveContextWindow,
   modelWireIdsEqual,
+  summarizeModelCalls,
   type ContextUsageDisplay,
   type MessageUsage,
-  type ModelBinding,
+  type LiveContextWindowEntry,
   type ModelInfo,
   type ProviderPublic,
   type ToolTokenUsage,
   type UiMessage,
 } from "@pi-desktop/shared";
+import { liveContextWindowForProvider } from "./live-context.ts";
 
 export { contextOccupancyTokens };
 
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
+
+/**
+ * Compact context-budget label for the composer's trailing scrub: K values
+ * stay whole (no decimal), M values keep exactly two decimals.
+ */
+export function formatContextBudget(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0K";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  const thousands = Math.round(tokens / 1_000);
+  return thousands >= 1_000
+    ? `${(tokens / 1_000_000).toFixed(2)}M`
+    : `${thousands}K`;
+}
 
 function positiveTokenCount(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -45,9 +63,6 @@ export type TurnUsageBreakdown = {
  * buckets. Reasoning tokens are already part of `outputTokens`, so they are
  * never added again. Subagent spend stays out: only the parent messages'
  * usage is aggregated here, consistent with ADR 0171.
- *
- * This is a turn aggregate, unlike the composer context inspector, which
- * describes only the newest model request (D355 / ADR 0193).
  */
 export function turnUsageBreakdown(usage?: MessageUsage): TurnUsageBreakdown {
   const inputTokens = positiveTokenCount(usage?.inputTokens);
@@ -64,13 +79,6 @@ export function turnUsageBreakdown(usage?: MessageUsage): TurnUsageBreakdown {
   };
 }
 
-export function latestMessageUsage(messages: UiMessage[]): MessageUsage | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].usage) return messages[index].usage;
-  }
-  return undefined;
-}
-
 function modelContextWindow(model: ModelInfo | undefined): number | undefined {
   const value = positiveTokenCount(model?.contextWindow);
   return value > 0 ? value : undefined;
@@ -81,35 +89,36 @@ function providerContextWindow(provider: ProviderPublic | undefined): number | u
   return value > 0 ? value : undefined;
 }
 
-/**
- * The saved binding for a model, reduced to the fields the window resolver
- * needs. The provenance travels with the value, so a catalog snapshot follows
- * models.dev while a hand-edited number stays the user's.
- */
-function bindingContextWindow(
+export function modelContextCapacity(
   provider: ProviderPublic | undefined,
   modelId: string | undefined,
-): Pick<ModelBinding, "contextWindow" | "contextWindowSource"> | undefined {
-  if (!provider || !modelId) return undefined;
-  const binding = provider.models?.find((candidate) =>
-    candidate.id.trim().toLowerCase() === modelId.trim().toLowerCase(),
-  );
-  if (!binding) return undefined;
-  const value = positiveTokenCount(binding.contextWindow);
-  return value > 0
-    ? {
-        contextWindow: value,
-        contextWindowSource: binding.contextWindowSource,
-      }
-    : undefined;
+  metadata?: ModelInfo,
+  live?: Record<string, LiveContextWindowEntry>,
+) {
+  const binding = modelId ? provider?.models?.find(model => modelWireIdsEqual(model.id, modelId)) : undefined;
+  const reported = provider && modelId && binding?.contextWindowSource !== "user"
+    ? liveContextWindowForProvider(live, provider.id, modelId, provider) : undefined;
+  const configured = effectiveContextWindow(modelContextWindow(metadata), binding?.contextWindow, binding?.contextWindowSource);
+  const fallback = !modelId || !provider?.models?.length ? providerContextWindow(provider) : undefined;
+  const ceiling = reported ?? configured ?? fallback;
+  if (!ceiling) return undefined;
+  const cap = applyContextWindowPercent(ceiling, binding?.contextWindowPercent);
+  const inputLimit = resolveEffectiveInputLimit({ limit: metadata?.limit }, cap.effectiveWindow);
+  return { ...cap, ceiling, inputLimit };
 }
 
-export function resolveKnownContextWindow(
+export function autoCompactLine(inputLimit: number, strategy?: string, enabled = true) {
+  return enabled && (!strategy || strategy === "pi-desktop" || strategy === "codex")
+    ? builtinAutoCompactionThresholdFor(inputLimit, strategy) : undefined;
+}
+
+export function resolveContextCapacity(
   providerId: string | undefined,
   modelId: string | undefined,
   providerModels: Record<string, ModelInfo[]>,
   providers: ProviderPublic[],
-): number | undefined {
+  live?: Record<string, LiveContextWindowEntry>,
+) {
   const provider = providers.find((candidate) => candidate.id === providerId);
   const catalogModel = modelId
     ? providerId
@@ -118,20 +127,11 @@ export function resolveKnownContextWindow(
           .flat()
           .find((model) => modelWireIdsEqual(model.modelId, modelId))
     : undefined;
-  const catalogWindow = modelContextWindow(catalogModel);
-  const configured = bindingContextWindow(provider, modelId);
-  const configuredWindow = effectiveContextWindow(
-    catalogWindow,
-    configured?.contextWindow,
-    configured?.contextWindowSource,
-  );
-  if (configuredWindow) return configuredWindow;
+  return modelContextCapacity(provider, modelId, catalogModel, live);
+}
 
-  // An enriched provider window may describe a different configured model.
-  const providerWindow = !modelId || !provider?.models?.length
-    ? providerContextWindow(provider)
-    : undefined;
-  return providerWindow;
+export function resolveKnownContextWindow(...args: Parameters<typeof resolveContextCapacity>) {
+  return resolveContextCapacity(...args)?.effectiveWindow;
 }
 
 export function resolveContextWindow(
@@ -198,6 +198,25 @@ export function composerContextUsage(inspector: {
  */
 export function resolveContextUsageDisplay(value: unknown): ContextUsageDisplay {
   return value === "used" ? "used" : "remaining";
+}
+
+export type ContextUsageLevel = "comfortable" | "caution" | "warning" | "critical";
+
+/**
+ * Capacity ring severity derived strictly from actual remaining context
+ * percentage, independent of whether the UI displays used or remaining tokens
+ * (issue #3114):
+ * - `> 30%`: `comfortable` (normal)
+ * - `> 15%` and `<= 30%`: `caution` (yellow)
+ * - `> 10%` and `<= 15%`: `warning` (orange)
+ * - `<= 10%`: `critical` (red)
+ */
+export function contextUsageLevel(remainingPercent: number): ContextUsageLevel {
+  if (!Number.isFinite(remainingPercent)) return "comfortable";
+  if (remainingPercent <= 10) return "critical";
+  if (remainingPercent <= 15) return "warning";
+  if (remainingPercent <= 30) return "caution";
+  return "comfortable";
 }
 
 export type ContextUsageView = {
@@ -330,7 +349,10 @@ export function aggregateToolTokenUsage(
 export function calculateTokenRate(
   outputTokens: number,
   responseDurationMs: number | undefined,
+  usage?: MessageUsage,
 ): number | undefined {
+  const calls = usage && summarizeModelCalls(usage);
+  if (calls?.complete && calls.average !== undefined) return Math.round(calls.average * 10) / 10;
   if (
     !Number.isFinite(outputTokens) ||
     outputTokens <= 0 ||
@@ -375,14 +397,10 @@ export function settleStoppedAssistantMetrics(
   };
 }
 
-/**
- * Calculate the provider-reported prompt cache hit rate.
- * `inputTokens` is the uncached prompt portion and `cacheReadTokens` is the
- * portion served from cache, so cache writes do not affect this denominator.
- */
 export function calculateCacheRate(
   inputTokens: number,
   cacheReadTokens: number | undefined,
+  cacheWriteTokens = 0,
 ): number | undefined {
   if (
     !Number.isFinite(inputTokens) ||
@@ -394,7 +412,7 @@ export function calculateCacheRate(
     return undefined;
   }
 
-  const promptTokens = inputTokens + cacheReadTokens;
+  const promptTokens = inputTokens + cacheReadTokens + positiveTokenCount(cacheWriteTokens);
   if (promptTokens <= 0) return undefined;
-  return Math.round((cacheReadTokens / promptTokens) * 100);
+  return Math.round((cacheReadTokens / promptTokens) * 1000) / 10;
 }

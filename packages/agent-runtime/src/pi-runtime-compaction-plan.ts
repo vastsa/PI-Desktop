@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { estimateContextTokens, estimateTokens } from "./pi-runtime-estimates.js";
+import { previousSummaryBody } from "./compaction-summary-text.js";
 import {
   createBranchSummaryMessage,
   createCompactionSummaryMessage,
@@ -116,9 +117,10 @@ function createFileOperations(): FileOperations {
 /**
  * Spellings of `path` kept on a stored `Read` / `Write` / `Edit` call.
  *
- * `path` plus `PATH_ARG_ALIASES` from runtime.ts, in that map's order (D273 /
- * issue #454). This module cannot import the map: runtime.ts already imports
- * the planner. `normalizeToolParams` folds an alias only when the call
+ * `path` plus `PATH_ARG_ALIASES` from tool-param-aliases.ts, in that map's
+ * order (D273 / issue #454). Transcripts recorded before #2552 may carry
+ * differing spellings that ran with `path`; current calls with differing
+ * spellings fail before execution. `normalizeToolParams` folds an alias only when the call
  * executes, and the runtime defines no `prepareArguments`, so the assistant
  * message still carries the spelling the model sent.
  */
@@ -234,11 +236,17 @@ export function collectMessageFileOperations(
   }
 }
 
+/**
+ * The checkpoint's file lists: everything `messages` touched, plus the lists
+ * the previous checkpoint carried. `recent` receives only what `messages`
+ * touched, so a bounded appendix can list the current range first.
+ */
 function collectFileOperations(
   messages: AgentMessage[],
   entries: Entry[],
   previousCompactionIndex: number,
   executedCallIds: ReadonlySet<string> = executedToolCallIds(messages),
+  recent: FileOperations = createFileOperations(),
 ): FileOperations {
   const fileOps = createFileOperations();
   if (previousCompactionIndex >= 0) {
@@ -254,7 +262,10 @@ function collectFileOperations(
       }
     }
   }
-  for (const message of messages) collectMessageFileOperations(message, fileOps, executedCallIds);
+  for (const message of messages) {
+    collectMessageFileOperations(message, fileOps, executedCallIds);
+    collectMessageFileOperations(message, recent, executedCallIds);
+  }
   return fileOps;
 }
 
@@ -279,7 +290,7 @@ export function prepareCompaction(
       ? pathEntries[previousCompactionIndex]
       : undefined;
     const previousSummary = previousCompaction?.type === "compaction"
-      ? previousCompaction.summary
+      ? previousSummaryBody(previousCompaction.summary, previousCompaction.details)
       : undefined;
     const virtualRetainedEntries: Entry[] = previousCompaction?.type === "compaction"
       ? previousCompaction.retainedTail.map((message, index) => ({
@@ -322,15 +333,18 @@ export function prepareCompaction(
     // `messagesToSummarize` boundary. A per-slice set would drop those
     // successes.
     const executedCallIds = executedToolCallIdsInEntries(compactableEntries);
+    const recentFileOps = createFileOperations();
     const fileOps = collectFileOperations(
       messagesToSummarize,
       pathEntries,
       previousCompactionIndex,
       executedCallIds,
+      recentFileOps,
     );
     if (cutPoint.isSplitTurn) {
       for (const message of turnPrefixMessages) {
         collectMessageFileOperations(message, fileOps, executedCallIds);
+        collectMessageFileOperations(message, recentFileOps, executedCallIds);
       }
     }
     const contextMessages = buildContextEntries(pathEntries).flatMap((entry) =>
@@ -346,6 +360,7 @@ export function prepareCompaction(
         tokensBefore: estimateContextTokens(contextMessages).tokens,
         ...(previousSummary !== undefined ? { previousSummary } : {}),
         fileOps,
+        recentFileOps,
         settings,
       },
     };

@@ -13,7 +13,7 @@ import {
   type ProjectRecord,
 } from "@pi-desktop/shared";
 import { Button, Field, HelpIcon, Input, SettingsToggle, TooltipButton, cx, portalOverlay } from "../ui";
-import { IconPlay, IconServer, IconTerminal, IconX } from "../icons";
+import { IconChevronRight, IconPlay, IconServer, IconTerminal, IconX } from "../icons";
 import { ScopeControl } from "./ScopeControl";
 import { KeyValueRows, pairsToRecord, recordToPairs, type KeyValuePair } from "./KeyValueRows";
 import {
@@ -271,6 +271,14 @@ export function McpEditorSheet({
 }) {
   const { t } = useTranslation();
   const [idTouched, setIdTouched] = useState(!!editing);
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    Boolean(
+      draft.description.trim() ||
+      draft.timeoutSeconds.trim() ||
+      draft.env.length > 0 ||
+      draft.headers.length > 0,
+    ),
+  );
   const launcher = mcpStdioLauncherChoice(draft.command);
   const errorKey = mcpDraftError(draft);
   // A form the user has not started saying "an identifier is required" scolds
@@ -339,11 +347,11 @@ export function McpEditorSheet({
             <h3 id="mcp-sheet-title" className="ext-sheet-title">
               {editing ? t("extensions.mcp.editTitle") : t("extensions.mcp.addTitle")}
             </h3>
-            <p className="ext-sheet-sub">
-              {managementLevel === "project" && managementProjectName
-                ? t("settings.mcpProjectSubtitle", { project: managementProjectName })
-                : t("extensions.mcp.sheetSubtitle")}
-            </p>
+            {managementLevel === "project" && managementProjectName ? (
+              <p className="ext-sheet-sub">
+                {t("settings.mcpProjectSubtitle", { project: managementProjectName })}
+              </p>
+            ) : null}
           </div>
           <TooltipButton
             type="button"
@@ -388,7 +396,7 @@ export function McpEditorSheet({
                 onChange={(event) => setLabel(event.target.value)}
               />
             </Field>
-            <Field label={t("extensions.mcp.id")} hint={t("extensions.mcp.idHint")}>
+            <Field label={t("extensions.mcp.id")}>
               <Input
                 value={draft.id}
                 disabled={!!editing}
@@ -444,7 +452,7 @@ export function McpEditorSheet({
                 </div>
               </div>
               {launcher === "custom" ? (
-                <Field label={t("extensions.mcp.commandPath")} hint={t("extensions.mcp.commandHint")}>
+                <Field label={t("extensions.mcp.commandPath")}>
                   <Input
                     value={draft.command}
                     placeholder={t("extensions.mcp.commandPlaceholder")}
@@ -452,30 +460,17 @@ export function McpEditorSheet({
                   />
                 </Field>
               ) : null}
-              <Field label={t("extensions.mcp.args")} hint={t("extensions.mcp.argsHint")}>
+              <Field label={t("extensions.mcp.args")}>
                 <Input
                   value={draft.args}
                   placeholder={launcher === "uvx" ? "mcp-server-git" : "-y @upstash/context7-mcp"}
                   onChange={(event) => set("args", event.target.value)}
                 />
               </Field>
-              <div className="ext-field-group">
-                <div className="ext-field-label">
-                  {t("extensions.mcp.env")}
-                  <HelpIcon label={t("extensions.mcp.envHint")} />
-                </div>
-                <KeyValueRows
-                  pairs={draft.env}
-                  onChange={(next) => set("env", next)}
-                  keyPlaceholder="API_KEY"
-                  valuePlaceholder={t("extensions.mcp.valuePlaceholder")}
-                  addLabel={t("extensions.mcp.addEnv")}
-                />
-              </div>
             </>
           ) : (
             <>
-              <Field label={t("extensions.mcp.url")} hint={t("extensions.mcp.urlHint")}>
+              <Field label={t("extensions.mcp.url")}>
                 <Input
                   value={draft.url}
                   placeholder="https://mcp.example.com/sse"
@@ -487,40 +482,71 @@ export function McpEditorSheet({
                   {t("extensions.mcp.insecureHttpWarning")}
                 </p>
               ) : null}
-              <div className="ext-field-group">
-                <div className="ext-field-label">
-                  {t("extensions.mcp.headers")}
-                  <HelpIcon label={t("extensions.mcp.headersHint")} />
-                </div>
-                <KeyValueRows
-                  pairs={draft.headers}
-                  onChange={(next) => set("headers", next)}
-                  keyPlaceholder="Authorization"
-                  valuePlaceholder={t("extensions.mcp.valuePlaceholder")}
-                  addLabel={t("extensions.mcp.addHeader")}
-                />
-              </div>
             </>
           )}
 
-          <Field label={t("extensions.mcp.description")}>
-            <Input
-              value={draft.description}
-              placeholder={t("extensions.mcp.descriptionPlaceholder")}
-              onChange={(event) => set("description", event.target.value)}
-            />
-          </Field>
+          <div className="ext-sheet-advanced">
+            <button
+              type="button"
+              className="ext-sheet-advanced-toggle"
+              aria-expanded={advancedOpen}
+              aria-controls="mcp-sheet-advanced"
+              onClick={() => setAdvancedOpen((current) => !current)}
+            >
+              <IconChevronRight size={12} aria-hidden />
+              {t("settings.advanced")}
+            </button>
+            <div id="mcp-sheet-advanced" className="ext-sheet-advanced-body" hidden={!advancedOpen}>
+              {draft.transport === "stdio" ? (
+                <div className="ext-field-group">
+                  <div className="ext-field-label">
+                    {t("extensions.mcp.env")}
+                    <HelpIcon label={t("extensions.mcp.envHint")} />
+                  </div>
+                  <KeyValueRows
+                    pairs={draft.env}
+                    onChange={(next) => set("env", next)}
+                    keyPlaceholder="API_KEY"
+                    valuePlaceholder={t("extensions.mcp.valuePlaceholder")}
+                    addLabel={t("extensions.mcp.addEnv")}
+                  />
+                </div>
+              ) : (
+                <div className="ext-field-group">
+                  <div className="ext-field-label">
+                    {t("extensions.mcp.headers")}
+                    <HelpIcon label={t("extensions.mcp.headersHint")} />
+                  </div>
+                  <KeyValueRows
+                    pairs={draft.headers}
+                    onChange={(next) => set("headers", next)}
+                    keyPlaceholder="Authorization"
+                    valuePlaceholder={t("extensions.mcp.valuePlaceholder")}
+                    addLabel={t("extensions.mcp.addHeader")}
+                  />
+                </div>
+              )}
 
-          <Field label={t("extensions.mcp.timeout")} hint={t("extensions.mcp.timeoutHint")}>
-            <Input
-              type="number"
-              min={1}
-              max={600}
-              value={draft.timeoutSeconds}
-              placeholder={t("extensions.mcp.timeoutPlaceholder")}
-              onChange={(event) => set("timeoutSeconds", event.target.value)}
-            />
-          </Field>
+              <Field label={t("extensions.mcp.description")}>
+                <Input
+                  value={draft.description}
+                  placeholder={t("extensions.mcp.descriptionPlaceholder")}
+                  onChange={(event) => set("description", event.target.value)}
+                />
+              </Field>
+
+              <Field label={t("extensions.mcp.timeout")}>
+                <Input
+                  type="number"
+                  min={1}
+                  max={600}
+                  value={draft.timeoutSeconds}
+                  placeholder={t("extensions.mcp.timeoutPlaceholder")}
+                  onChange={(event) => set("timeoutSeconds", event.target.value)}
+                />
+              </Field>
+            </div>
+          </div>
 
           <div className="ext-field-group">
             <div className="ext-field-label">
@@ -575,9 +601,7 @@ export function McpEditorSheet({
               <IconPlay size={13} />
               {testing ? t("extensions.mcp.testing") : t("extensions.mcp.test")}
             </Button>
-          ) : (
-            <span className="ext-sheet-note">{t("extensions.mcp.testAfterSave")}</span>
-          )}
+          ) : null}
           <div className="ext-sheet-actions-end">
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t("common.cancel")}

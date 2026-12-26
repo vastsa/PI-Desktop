@@ -9,12 +9,15 @@ import type {
   SessionSummary,
 } from "@pi-desktop/agent-host";
 import { RacpError } from "@pi-desktop/agent-host";
+import { ErrorCodes, normalizeBuiltinMode } from "@pi-desktop/shared";
 import type {
   RacpItemSummary,
   RacpPermissionMode,
   UiMessage,
   VoiceOrigin,
 } from "@pi-desktop/shared";
+
+import { isPermissionCeiling } from "./turn-permission-ceiling.js";
 
 /** Rust host-core over stdio JSON-RPC, as the ports below need it. */
 export type HostRpc = {
@@ -62,8 +65,7 @@ export function requireHostRpc(getHost: () => HostRpc | null): HostRpc {
 }
 
 export function toSessionSummary(record: HostSessionRecord): SessionSummary {
-  const mode =
-    record.mode === "plan" || record.mode === "goal" ? record.mode : "agent";
+  const mode = normalizeBuiltinMode(record.mode);
   const permissionMode: RacpPermissionMode =
     record.permissionMode === "accept-edits" || record.permissionMode === "auto"
       ? record.permissionMode
@@ -152,50 +154,55 @@ export async function withSessionProjectIds(
 
 type ProjectRow = { id: number; path: string; name?: string };
 
-/** Session metadata and transcript pages straight from host `session.get`. */
-export function createHostSessionPort(
-  getHost: () => HostRpc | null,
-): SessionPort {
-  // `messageLimit` bounds the transcript read; metadata lookups need no messages.
-  async function fetchSession(
-    sessionId: string,
-    messageLimit?: number,
-  ): Promise<HostSessionRecord | null> {
-    const host = getHost();
-    if (!host) return null;
-    const result = await host.call<{ session?: HostSessionRecord | null }>(
-      "session.get",
-      {
-        id: sessionId,
-        ...(messageLimit === undefined ? {} : { messageLimit }),
-      },
-    );
-    return result.session ?? null;
-  }
+/** Limit only the message projection; launch settings and checkpoint data are unchanged. */
+const SESSION_METADATA_WINDOW = { messageLimit: 1, contentLimit: 1 } as const;
+
+type HostHistoryPage = { messages: UiMessage[]; hasMoreBefore: boolean };
+
+/** Session metadata and logical history pages from host-core. */
+export function createHostSessionPort(getHost: () => HostRpc | null): SessionPort {
   return {
     async get(sessionId) {
-      const record = await fetchSession(sessionId, 1);
+      const host = getHost();
+      if (!host) return null;
+      const { session: record } = await host.call<{ session?: HostSessionRecord | null }>(
+        "session.get",
+        { id: sessionId, ...SESSION_METADATA_WINDOW },
+      );
       if (!record) return null;
       // Attach consumers replace their cached summary with this one, so the
-      // project id must survive the same decoration as `session/list` (the
-      // renderer groups rows by it; a bare record drops the row from its
-      // project group).
-      const host = getHost();
-      if (!host) return toSessionSummary(record);
+      // project id must survive the same decoration as `session/list`.
       return (await withSessionProjectIds(host, [record]))[0] ?? null;
     },
+    async containsMessage(sessionId, messageId) {
+      const host = requireHostRpc(getHost);
+      const result = await host.call<{ contains: boolean }>("session.containsMessage", {
+        id: sessionId,
+        messageId,
+      });
+      return result.contains;
+    },
     async history(sessionId, { limit, beforeItemId }) {
-      const record = await fetchSession(sessionId);
-      const messages = record?.messages ?? [];
-      const end = beforeItemId
-        ? messages.findIndex((message) => message.id === beforeItemId)
-        : messages.length;
-      const cut = end === -1 ? messages.length : end;
-      const start = Math.max(0, cut - limit);
-      return {
-        items: messages.slice(start, cut).map(toRacpItem),
-        hasMore: start > 0,
-      };
+      const host = getHost();
+      if (!host) return { items: [], hasMore: false };
+
+      let messageLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1_000, Math.floor(limit))) : 1;
+      for (;;) {
+        try {
+          const page = await host.call<HostHistoryPage>("session.historyPage", {
+            id: sessionId,
+            messageLimit,
+            ...(beforeItemId !== undefined ? { beforeItemId } : {}),
+          });
+          return { items: page.messages.map(toRacpItem), hasMore: page.hasMoreBefore };
+        } catch (error) {
+          const failure = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
+          if ((failure?.data?.errorCode ?? failure?.errorCode) !== ErrorCodes.LIMIT_EXCEEDED || messageLimit === 1) {
+            throw error;
+          }
+          messageLimit = Math.max(1, Math.floor(messageLimit / 2));
+        }
+      }
     },
   };
 }
@@ -213,8 +220,11 @@ export type HostQueueEntry = {
   voiceOrigin?: VoiceOrigin;
   attachments?: unknown;
   permissionMode: string;
+  permissionCeiling?: string;
   position: number;
   priority?: number;
+  steerAttempted?: boolean;
+  steeringMessageId?: string;
   createdAt: string;
 };
 
@@ -238,9 +248,14 @@ export function fromHostQueueEntry(entry: HostQueueEntry): QueuedTurnRecord {
       ? { attachments: entry.attachments as QueuedTurnRecord["attachments"] }
       : {}),
     effectivePermissionMode: permissionMode,
+    ...(entry.permissionCeiling !== undefined
+      ? { permissionCeiling: isPermissionCeiling(entry.permissionCeiling) ? entry.permissionCeiling : "ask" }
+      : {}),
     ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
     inputHash: entry.inputHash,
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
+    ...(typeof entry.steerAttempted === "boolean" ? { steerAttempted: entry.steerAttempted } : {}),
+    ...(entry.steeringMessageId ? { steeringMessageId: entry.steeringMessageId } : {}),
     createdAt: Date.parse(entry.createdAt) || 0,
   };
 }
@@ -250,17 +265,16 @@ export function createHostQueueStore(
   getHost: () => HostRpc | null,
 ): QueueStore {
   return {
-    async listAll() {
-      const host = getHost();
-      if (!host) return [];
-      const result = await host.call<{ entries?: HostQueueEntry[] }>(
-        "session.queueList",
-        {},
+    claimRemovesDelivery: true,
+    async listAll(sessionId) {
+      const host = requireHostRpc(getHost);
+      const result = await host.call<{ entries: HostQueueEntry[] }>(
+        "session.queueList", sessionId ? { sessionId } : {},
       );
       return (result.entries ?? []).map(fromHostQueueEntry);
     },
     async push(record) {
-      await requireHostRpc(getHost).call("session.queuePush", {
+      const { entry } = await requireHostRpc(getHost).call<{ entry: HostQueueEntry }>("session.queuePush", {
         id: record.id,
         sessionId: record.sessionId,
         principal: record.principalSubject,
@@ -279,7 +293,9 @@ export function createHostQueueStore(
         ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
         ...(record.attachments ? { attachments: record.attachments } : {}),
         permissionMode: record.effectivePermissionMode,
+        ...(record.permissionCeiling ? { permissionCeiling: record.permissionCeiling } : {}),
       });
+      if (record.sessionMessageId) return fromHostQueueEntry(entry);
     },
     async remove(id) {
       const result = await requireHostRpc(getHost).call<{ removed?: boolean }>(
@@ -289,7 +305,11 @@ export function createHostQueueStore(
       return result.removed === true;
     },
     async prioritize(id) {
-      await requireHostRpc(getHost).call("session.queuePrioritize", { id });
+      const { entry } = await requireHostRpc(getHost).call<{ entry?: HostQueueEntry }>(
+        "session.queuePrioritize",
+        { id },
+      );
+      return entry?.steeringMessageId ? { steeringMessageId: entry.steeringMessageId } : undefined;
     },
     async reorder(id, direction) {
       const result = await requireHostRpc(getHost).call<{ moved?: boolean }>(
@@ -300,6 +320,9 @@ export function createHostQueueStore(
         },
       );
       return result.moved === true;
+    },
+    async markSteering(id, attempted) {
+      await requireHostRpc(getHost).call("session.queueSteerAttempt", { id, attempted });
     },
   };
 }

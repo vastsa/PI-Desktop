@@ -3,6 +3,7 @@ mod agent_capabilities;
 mod artifacts;
 mod audit;
 mod background_tasks;
+mod browser_keychain;
 mod computer;
 mod config_sync;
 mod data_relocation;
@@ -20,21 +21,30 @@ mod plans;
 mod plugin_sessions;
 mod plugin_usage;
 mod plugins;
+mod provider_retry;
 mod providers;
+mod retired_settings;
 mod review;
 mod rpc;
 mod scheduled;
 mod scratch;
 mod secrets;
+mod session_artifacts;
 mod session_collaboration;
+mod session_experts;
+mod session_goals;
 mod session_search;
 mod session_worktrees;
 mod sessions;
+#[cfg(any(windows, test))]
+mod ssh_askpass;
 mod state;
+mod task_slot;
 mod todos;
 mod tool_budget;
 mod tools;
 mod transcripts;
+mod turn_permissions;
 mod turn_queue;
 mod user_skills;
 mod user_subagents;
@@ -54,6 +64,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if std::env::var_os("PI_DESKTOP_SSH_ASKPASS_PIPE").is_some() {
+        return ssh_askpass::run().await;
+    }
     if data_relocation::run_cli()? {
         return Ok(());
     }
@@ -67,6 +81,12 @@ async fn main() -> anyhow::Result<()> {
         };
         std::process::exit(exit_code);
     }
+
+    // Before any window is measured: computer use reports and clicks in
+    // physical desktop pixels, which only holds when the process is per-monitor
+    // DPI aware. Declaring it here is the single earliest safe point.
+    #[cfg(target_os = "windows")]
+    computer::declare_process_awareness();
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -107,6 +127,8 @@ async fn main() -> anyhow::Result<()> {
             // (D671): live transcripts still reference their cards.
             visualizations::sweep(&data_dir, &live);
             review::sweep(&data_dir, &live);
+            session_artifacts::sweep(&st.db, &live);
+            tools::hashline::sweep(&data_dir, &live);
         }
     }
     // Drop half-created worktrees, mark vanished ones, repair links after a

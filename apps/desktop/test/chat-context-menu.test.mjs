@@ -38,6 +38,30 @@ test("copy conversation keeps speaking turns and skips tool rows", () => {
   assert.equal(text, "You:\nFix the crash\n\nAssistant:\nPatched `main.ts`.");
 });
 
+// #1887: the full transcript should respect the same answer boundaries as Copy.
+test("copy conversation omits marked progress and preserves user text and answer markdown", () => {
+  const progress = "Checking files.";
+  const answer = "Done.\n\n```js\nrun();\n```";
+  const block = {
+    type: "text", length: progress.length,
+    signature: JSON.stringify({ v: 1, id: "msg_progress", phase: "commentary" }),
+  };
+  const providerReplay = { version: 1, blocks: [block] };
+  const labels = { user: "You", assistant: "Assistant" };
+  const text = conversationPlainText([
+    { role: "user", content: progress },
+    { role: "assistant", content: progress, providerReplay },
+    {
+      role: "assistant", content: progress + answer, thinking: "Private reasoning",
+      providerReplay: { version: 1, blocks: [block, { type: "text", length: answer.length }] },
+    },
+  ], labels);
+  assert.equal(text, `You:\n${progress}\n\nAssistant:\n${answer}`);
+  // A truncated or mismatched replay cannot identify safe ranges to remove.
+  assert.equal(conversationPlainText([{ role: "assistant", content: answer, providerReplay }], labels),
+    `Assistant:\n${answer}`);
+});
+
 test("an empty conversation copies nothing so the action can stay disabled", () => {
   assert.equal(
     conversationPlainText(

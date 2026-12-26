@@ -372,17 +372,16 @@ test("work panel starts closed with no tabs and persists width only", () => {
   assert.doesNotMatch(persistenceBlock, /workPanelContexts|tabs|open/);
 });
 
-test("closing the final tab keeps the panel open for the New launcher", () => {
+test("closing the final tab collapses the panel while the New launcher stays available on reopen", () => {
+  const start = storeSource.indexOf("closeWorkPanelTab: (tabId) =>");
   const closeBlock = storeSource.slice(
-    storeSource.indexOf("closeWorkPanelTab: (tabId) =>"),
-    storeSource.indexOf(
-      "openWorkPanelTabForSession:",
-      storeSource.indexOf("closeWorkPanelTab: (tabId) =>"),
-    ),
+    start,
+    storeSource.indexOf("closeOtherWorkPanelTabs:", start),
   );
   assert.doesNotMatch(closeBlock, /closePanel/);
-  assert.match(closeBlock, /nextContext[\s\S]*open:\s*state\.workPanelOpen/);
-  assert.match(closeBlock, /workPanelOpen:\s*state\.workPanelOpen/);
+  assert.match(closeBlock, /const nextOpen = nextOpenAfterClose\(/);
+  assert.match(closeBlock, /open:\s*nextOpen/);
+  assert.match(closeBlock, /workPanelOpen:\s*nextOpen/);
   assert.match(panelSource, /panel\.new\.title/);
   assert.match(panelSource, /work-panel-launcher/);
 });
@@ -620,6 +619,7 @@ test("the panel and a new tab share the same launcher rows", async () => {
   assert.match(panelSource, /panel\.toolsAndPanels/);
   assert.match(panelSource, /className="work-panel-launcher"/);
   assert.match(panelSource, /className="work-panel-launcher-row"/);
+  assert.doesNotMatch(panelSource, /work-panel-launcher-title/);
   assert.match(panelSource, /tools\.map\(\(item\) =>/);
   assert.doesNotMatch(panelSource, /panel\.empty\.title|panel\.empty\.body/);
   assert.doesNotMatch(panelSource, /work-panel-empty-tools|openPluginView\(view\)/);
@@ -646,15 +646,9 @@ test("the launcher tool list scrolls when it outgrows the panel body", () => {
   assert.match(list, /flex: 1/);
   assert.match(list, /overflow-x: hidden/);
   assert.match(list, /overscroll-behavior-y: contain/);
-  assert.match(list, /scrollbar-gutter: stable/);
-  // Rows are flex items of that list: without flex-shrink: 0 a constrained
-  // list first compresses them below their 40px height instead of scrolling.
+  assert.match(list, /scrollbar-gutter: stable both-edges/);
   const row = globalStyles.match(/\.work-panel-launcher-row \{[^}]*\}/)?.[0] ?? "";
   assert.match(row, /flex-shrink: 0/);
-  // The title stays pinned; only the rows scroll.
-  const title = globalStyles.match(/\.work-panel-launcher-title \{[^}]*\}/)?.[0] ?? "";
-  assert.match(title, /flex: 0 0 auto/);
-  assert.doesNotMatch(title, /overflow-y/);
   // Overflow remains discoverable without hover; use the shared theme ink.
   const thumb = globalStyles.match(/\.work-panel-launcher-list::-webkit-scrollbar-thumb \{[^}]*\}/)?.[0] ?? "";
   assert.match(thumb, /var\(--ds-text-primary\) 16%, transparent/);
@@ -674,8 +668,10 @@ test("work panel empty states match the app's other empty-state proportions", ()
   assert.match(body, /max-width: 34ch/);
   // Launcher rows stay compact and keyboard-visible.
   const tool = globalStyles.match(/\.work-panel-launcher-row \{[^}]*\}/)?.[0] ?? "";
-  assert.match(tool, /height: 40px/);
-  assert.match(tool, /border-radius: var\(--radius-sm\)/);
+  assert.match(tool, /height: 46px/);
+  assert.match(tool, /border-radius: var\(--radius-md\)/);
+  assert.match(tool, /background: var\(--ds-work-panel-card\)/);
+  assert.match(tool, /box-shadow: var\(--ds-work-panel-card-shadow\)/);
   assert.doesNotMatch(tool, /border: 1px/);
   assert.match(globalStyles, /\.work-panel-launcher-row:hover \{\s*background: var\(--ds-bg-hover\);/);
   assert.match(

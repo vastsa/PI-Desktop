@@ -45,6 +45,16 @@ function isJsonObject(value: JsonValue): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function orderArgumentValue(value: JsonValue): JsonValue {
+  if (isJsonObject(value)) return orderToolArguments(value);
+  return Array.isArray(value) ? value.map(orderArgumentValue) : value;
+}
+
+/** Give replayed tool calls the same wire bytes before and after Host storage. */
+export function orderToolArguments(args: JsonObject): JsonObject {
+  return Object.fromEntries(Object.keys(args).sort().map(key => [key, orderArgumentValue(args[key]!)]));
+}
+
 export function toJsonObject(value: unknown): Record<string, JsonValue> {
   const normalized = toJsonValue(value);
   return normalized !== undefined && isJsonObject(normalized)
@@ -67,7 +77,8 @@ export function usageFromPi(
   const outputTokens = tokens(usage.output);
   const cacheReadTokens = tokens(usage.cacheRead);
   const cacheWriteTokens = tokens(usage.cacheWrite);
-  const reasoningTokens = typeof usage.reasoning === "number" ? tokens(usage.reasoning) : undefined;
+  const reasoningTokens = typeof usage.reasoning === "number" && Number.isFinite(usage.reasoning) && usage.reasoning >= 0
+    ? tokens(usage.reasoning) : undefined;
   const totalTokens = tokens(usage.totalTokens) || inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
   const validCost = usage.cost && (["input", "output", "cacheRead", "cacheWrite", "total"] as const).every((key) => Number.isFinite(usage.cost[key]) && usage.cost[key] >= 0);
   // Pi adapters normally calculate cost from model rates. Unmarked all-zero

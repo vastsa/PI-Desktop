@@ -13,6 +13,22 @@ Therefore:
 
 ## 2. Selection UX
 
+The Composer's per-provider/model context control is separate from model
+selection. Dragging, scrolling or pressing Left/Right adjusts whole percentage
+points; Shift+Left/Right steps by five, Home selects the minimum, End or
+double-click restores 100%. Do not expose edits for read-only sessions or
+plugin-owned providers. Adjusting another row never selects that model.
+
+Resolve the ceiling first using the normal user, live-engine, catalog and
+provider safety rules. For ceilings above 128,000 tokens, clamp the saved
+percentage to `[ceil(128000 * 100 / ceiling), 100]` and round the scaled
+window to the nearest token. Smaller windows remain unchanged. Recompute
+after a ceiling change, never scale an already reduced window. Independent
+input limits still apply. Use the result for the ring and runtime budget,
+including the selected strategy's existing compaction thresholds. A running
+turn finishes the current request before applying a queued change. Coalesce
+pending writes per binding; restore the last saved value on write failure.
+
 Model configuration is **discovery-first**: the AI service is the authority on
 which models it serves, so the service's own endpoint is asked first and the
 models.dev catalog is used only to enrich what came back. The bundled catalog is never
@@ -245,7 +261,61 @@ Each session stores:
 - `modelId`
 - `thinkingLevel` (`off|minimal|low|medium|high|xhigh|max|omit`)
 
-Changing model or thinking level mid-session affects subsequent turns only.
+For Desktop-owned runtimes, changing model or thinking level saves the session
+preference immediately and stages the latest accepted selection for the next
+normal model request, including after an already-running tool. One logical
+request and all its transport/recovery retries keep their complete original
+binding. Switching never interrupts a stream, replays a tool, restarts a turn,
+or creates an extra request if the task finishes first. Existing child agents
+keep their own bindings. Native Pi, remote Host-owned and headless runtimes keep
+their existing configuration capabilities.
+
+The narrow `session.configureModel` path shares Desktop's per-session serializer
+with prompt and approved-execution startup. Host-core persists only model fields;
+pending approval, queued execution and claimed-before-start execution remain
+blocked. A running approved execution requires matching durable turn and
+execution identities; mode and permission ceilings remain unchanged. If the
+original turn settles during model resolution, the selection can save as an
+idle preference after the Host rechecks eligibility. A replacement active turn
+rejects the save. An idle save invalidates pending cache warming.
+
+Composer uses `configureModel` only while the session is running or a session
+configuration write is still settling; an idle pick keeps the generic
+`session.configure` route, which does not resolve credentials. A running pick is
+shown optimistically so a following thinking-level edit builds on it. A
+pre-save failure restores the previous model unless a newer pick replaced it,
+and an earlier save's reply never hides a newer queued pick.
+
+Persistence and delivery are distinct. Transient `modelSwitch` status contains
+turn/version/target and `queued|applied|failed|unknown`. Applied means the main
+request reached the target adapter; summaries and warming do not apply a switch.
+ACKs and status reconciliation must match current connection, session, turn,
+version and selection. Lost ACKs are queried without replay. Pre-save failure
+preserves the previous preference; post-save delivery failure preserves the new
+preference and reports its current-turn delivery error. Finalization clears only
+matching transient state; the next launch reads the durable preference.
+Ordinary activity updates preserve the same turn's delivery status. A local
+preparation failure before dispatch changes only the matching queued selection
+(to `failed` with an error code). Stop, stale results and transport retries
+cannot fail a newer choice or demote an applied one.
+
+Before Pi delivers steering, preparation previews the upcoming binding and can
+compact for its context budget. The summary keeps that binding for auth, usage
+and checkpoint attribution until persistence settles. A newer accepted selection
+can still bind the main request. The final boundary synchronously selects the
+main binding, projects checkpoint-generated reasoning for that model, finalizes
+declarations after delivered steering, and checks the selected model's hard
+budget with the request-only reminder. Late plugin contributions are checked
+again on each attempt before the adapter opens. Oversized context fails locally.
+If compaction fails during preparation, the turn ends locally with
+`CONTEXT_COMPACTION_FAILED` before Pi polls for steering. No next model request
+is sent, even when the context is below the hard limit. Stop during preparation
+aborts the request. Extension header edits stay with the provider binding that
+produced them. A definite RPC rejection rolls back only its own provisional
+grant and restores the previous release target. A lost acknowledgement or a
+local failure after acceptance does not prove rejection. Settlement releases unused staged OAuth
+grants while preserving the current binding and any live request, summary, or
+child grants.
 The stored thinking preference survives restart. An explicit switch to a
 different provider/model in Composer resets `thinkingLevel` to the target
 binding's `defaultThinkingLevel`, clamped to its enabled levels; if unset, it
@@ -317,6 +387,12 @@ the owner's record for the translated ID, never from the declarers. If owner
 aliases disagree on capabilities or limits, no owner record is borrowed. When
 the owner publishes no matching record, the existing shared catalog matching
 rules still apply.
+For an unanchored relay that still lists `claude-sonnet-4-5` or
+`claude-sonnet-4-5-20250929`, or when a user enters either exact ID on that
+relay, missing metadata falls back to the last reviewed models.dev owner
+record. The fallback applies after current catalog matching (never over an
+owner conflict), supplies no prices or transport, and adds no ID to any
+provider's model list. It remains available after an explicit catalog refresh.
 
 `source: "cache"` reads Host caches and configured bindings without network.
 `source: "refresh"` probes the selected endpoint/account and decorates returned
@@ -355,6 +431,7 @@ type ModelCatalogItem = {
     | "long_context"
   >
   contextWindow?: number
+  contextWindowPercent?: number | null
   maxOutputTokens?: number
   deprecated?: boolean
   notes?: string
@@ -623,7 +700,7 @@ same model to the check mark, the toggle and the duplicate guard.
 - [ ] restart hydrates the prior catalog before live refresh, and offline
       refresh keeps the cached picker populated
 - [ ] capability badges visible
-- [ ] session model change applies to next turn only
+- [ ] Desktop model changes apply at the next normal request, preserving current-request retries and tools
 - [ ] a newly created session stores the then-current default provider/model, and later default-model changes do not rewrite that session
 - [ ] a catalog-matched reasoning model defaults a new session to that
       binding's stored thinking level (clamped onto the enabled set;

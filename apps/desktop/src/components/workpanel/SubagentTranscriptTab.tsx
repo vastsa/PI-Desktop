@@ -1,6 +1,8 @@
 import { Fragment, useLayoutEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import type { SubagentLiveSummary } from "@pi-desktop/shared";
 import { AssistantTurnBody } from "../../features/chat/transcript/AssistantTurnBody";
+import { CollapsibleUserText } from "../../features/chat/transcript/CollapsibleUserText";
 import { SubagentStopButton } from "../../features/chat/transcript/SubagentStopButton";
 import { TranscriptDisclosureProvider } from "../../features/chat/transcript/disclosure";
 import { delegateModelId, delegateThinkingLevel } from "../../features/chat/transcript/model";
@@ -9,11 +11,17 @@ import { useTranscriptSearchFocus } from "../../hooks/use-transcript-search-focu
 import { useTranscriptView } from "../../hooks/use-transcript-view";
 import { DisclosureAnchorContext } from "../../lib/disclosure-anchor-context";
 import { delegationIdForMessage } from "../../lib/subagent-panel";
-import { collectDelegationStatuses, delegationIsCreating, subagentOutcome } from "../../lib/subagent-topology";
+import { liveSubagentOutcome } from "../../lib/subagent-live";
+import {
+  collectDelegationResults, collectDelegationStatuses, delegationIsCreating, subagentOutcome,
+  type DelegationResult, type SubagentOutcome,
+} from "../../lib/subagent-topology";
+import { getAssistantTurnSummary } from "../../lib/transcript-summary";
 import { buildSubagentTranscript } from "../../lib/subagent-transcript";
 import { TranscriptSearchContext } from "../../lib/transcript-search-context";
 import { SlotSessionProvider } from "../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../stores/app-store";
+import { useLiveSubagentIndex } from "../../features/chat/subagents/live-subagents-store";
 import { IconArrowDown } from "../icons";
 import { TooltipButton } from "../ui";
 
@@ -33,17 +41,25 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
   const { t } = useTranslation();
   const { messages, focus } = useTranscriptView(sessionId);
   const parentRunning = useAppStore((state) => state.runningSessions[sessionId] ?? false);
+  const liveSubagents = useLiveSubagentIndex(sessionId);
   const transcriptResult = useMemo(
     () => buildSubagentTranscript(messages, delegationId),
     [messages, delegationId],
   );
-  const statuses = useMemo(() => collectDelegationStatuses(
-    messages.filter((message) => message.role === "tool").map((message) => ({ kind: "tool", message })),
-    { turnLive: parentRunning },
-  ), [messages, parentRunning]);
   const latest = transcriptResult?.turns.at(-1)?.call;
-  const running = Boolean(latest && parentRunning && subagentOutcome(latest, statuses) === "running");
-  const stopId = latest && running && !delegationIsCreating(latest) ? delegationIdForMessage(latest) : undefined;
+  const latestDelegationId = latest ? delegationIdForMessage(latest) : delegationId;
+  const liveMatch = liveSubagents.get(latestDelegationId);
+  const tools = useMemo(() => messages
+    .filter((message) => message.role === "tool" && !message.parentToolCallId)
+    .map((message) => ({ kind: "tool" as const, message })), [messages]);
+  const results = useMemo(() => collectDelegationResults(tools), [tools]);
+  const statuses = useMemo(() => collectDelegationStatuses(tools, {
+    turnLive: parentRunning, liveSubagents,
+  }), [tools, parentRunning, liveSubagents]);
+  const latestOutcome = latest ? subagentOutcome(latest, statuses)
+    : statuses.get(delegationId) ?? (liveMatch && liveSubagentOutcome(liveMatch));
+  const running = latestOutcome === "running" && (Boolean(liveMatch) || Boolean(latest && parentRunning));
+  const stopId = running && (!latest || !delegationIsCreating(latest)) ? latestDelegationId : undefined;
   const modelId = latest ? delegateModelId(latest) : "";
   const thinkingLevel = latest ? delegateThinkingLevel(latest) : undefined;
   const modelDetails = [
@@ -81,7 +97,7 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
 
   useLayoutEffect(() => {
     scheduleFollowScroll();
-  }, [transcriptResult, scheduleFollowScroll]);
+  }, [transcriptResult, liveSubagents, scheduleFollowScroll]);
 
   return (
     <TranscriptSearchContext.Provider value={searchTarget}>
@@ -98,28 +114,44 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
             tabIndex={0}
           >
             <div ref={contentRef} className="subagent-transcript-list">
-              {transcriptResult ? transcriptResult.turns.map(({ call, task, reply }) => (
-                <Fragment key={reply.id}>
+              {transcriptResult ? transcriptResult.turns.map(({ call, task, reply }) => {
+                const id = delegationIdForMessage(call);
+                const outcome = subagentOutcome(call, statuses);
+                const live = liveSubagents.get(id);
+                const result = results.get(id);
+                const report = result?.report ?? live?.report;
+                const inReply = Boolean(report && getAssistantTurnSummary(reply).responses.some(
+                  ({ message }) => message.content.trim() === report.trim(),
+                ));
+                return <Fragment key={reply.id}>
                   <div className="message-row user">
                     <div className="message-col">
                       <div className="message-bubble">
-                        <div className="message-user-text selectable">{task || t("panel.subagentTaskEmpty")}</div>
+                        <CollapsibleUserText messageId={call.id} dir="auto">
+                          {task || t("panel.subagentTaskEmpty")}
+                        </CollapsibleUserText>
                       </div>
                     </div>
                   </div>
+                  {inReply && (result?.reportKind ?? live?.reportKind) === "partial" ? (
+                    <strong className="subagent-partial-label">{t("chat.subagentPartialOutput")}</strong>
+                  ) : null}
                   {reply.parts.length > 0 ? (
                     <div className="message-row assistant assistant-turn" role="article" aria-label={t("chat.assistantMessage")}>
                       <div className="message-col">
                         <AssistantTurnBody
                           entry={reply}
                           isActive={call === latest && running}
-                          outcome={subagentOutcome(call, statuses)}
+                          outcome={outcome}
                         />
                       </div>
                     </div>
                   ) : null}
-                </Fragment>
-              )) : (
+                  <SubagentResult outcome={outcome} live={live} result={result} inReply={inReply} />
+                </Fragment>;
+              }) : latestOutcome && (results.has(delegationId) || liveMatch?.issue || liveMatch?.error || liveMatch?.report) ? (
+                <SubagentResult outcome={latestOutcome} live={liveMatch} result={results.get(delegationId)} />
+              ) : (
                 <div className="subagent-transcript-empty" role="status">{t("panel.subagentEmpty")}</div>
               )}
             </div>
@@ -149,7 +181,12 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
                     </span>
                   ) : null}
                   {stopId ? (
-                    <SubagentStopButton delegationId={stopId} name={transcriptResult?.agentName} running compact />
+                    <SubagentStopButton
+                      delegationId={stopId}
+                      name={transcriptResult?.agentName ?? liveMatch?.agentName}
+                      running
+                      compact
+                    />
                   ) : null}
                 </div>
               ) : null}
@@ -158,5 +195,43 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
         </div>
       </DisclosureAnchorContext.Provider>
     </TranscriptSearchContext.Provider>
+  );
+}
+
+/** Terminal details are independent of child rows, including in a partial history window. */
+function SubagentResult({ outcome, live, result, inReply }: {
+  outcome: SubagentOutcome;
+  live?: SubagentLiveSummary;
+  result?: DelegationResult;
+  inReply?: boolean;
+}) {
+  const { t } = useTranslation();
+  const issue = live?.issue === "outcome_unconfirmed" && outcome !== "unconfirmed" ? undefined : live?.issue;
+  const failed = outcome === "failed" || outcome === "timed_out" || outcome === "denied";
+  const hasReason = failed || outcome === "aborted" || outcome === "stopped";
+  const code = hasReason && (result?.code || live?.errorCode);
+  const message = hasReason && (result?.message || live?.error);
+  const report = !inReply && (result?.report ?? live?.report);
+  const kind = result?.reportKind ?? live?.reportKind;
+  if (!failed && !code && !message && !issue && !report) return null;
+  return (
+    <div className="subagent-result" data-status={outcome}>
+      <div>
+        <strong>{t(`chat.subagentStatus.${outcome}`)}</strong>
+        {message ? <span dir="auto"> · {message}</span> : null}
+        {code ? <> <code>{code}</code></> : null}
+      </div>
+      {issue ? <div>
+        {t(`chat.subagentIssue.${issue}`)}
+        {live?.deliveryErrorCode ? <> <code>{live.deliveryErrorCode}</code></> : null}
+      </div> : null}
+      {report && report !== message ? (
+        <div>
+          {kind === "partial" ? <strong>{t("chat.subagentPartialOutput")}</strong> : null}
+          {kind === "diagnostic" ? <strong>{t("chat.subagentDiagnostic")}</strong> : null}
+          <div dir="auto" className="subagent-result-body">{report}</div>
+        </div>
+      ) : null}
+    </div>
   );
 }

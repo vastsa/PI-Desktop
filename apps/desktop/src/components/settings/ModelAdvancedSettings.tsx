@@ -398,7 +398,7 @@ function TokenLimitField({ label, hint, presets, value, onChange }: TokenLimitFi
               type="button"
               className={cx("provider-thinking-chip", on && "selected")}
               ariaLabel={preset.label}
-              tooltip={preset.label}
+              tooltip={preset.tokens.toLocaleString()}
               aria-pressed={on}
               onClick={() => onChange(preset.tokens)}
             >

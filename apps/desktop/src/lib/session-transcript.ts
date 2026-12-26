@@ -8,16 +8,7 @@ import {
   registerSessionMessageRewrite,
 } from "./session-transcript-updates";
 
-type OptimisticFileReference = {
-  size?: number;
-  localReference?: string;
-  path: string;
-  name: string;
-  kind?: "image" | "file" | "session" | "directory" | "agent";
-  mimeType?: string;
-  /** Large-text paste tokens travel inline in the text, not as attachments. */
-  token?: string;
-};
+import type { ComposerDraftFileReference } from "./composer-smart-stop";
 
 const OPTIMISTIC_USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_OPTIMISTIC_ECHO_DELAY_MS = 30_000;
@@ -32,14 +23,21 @@ const IMAGE_PATH_PATTERN = /\.(avif|bmp|gif|heic|jpe?g|png|tiff?|webp)$/i;
 export function optimisticUserMessage(
   id: string,
   content: string,
-  fileReferences: readonly OptimisticFileReference[] = [],
+  fileReferences: readonly ComposerDraftFileReference[] = [],
   createdAt: string = new Date().toISOString(),
 ): UiMessage {
   // A plain file chip travels as `@path` text and needs no attachment row, but
   // an image chip is one: it also records where its path sits, so the row shows
   // the image in place before the durable echo arrives (D288).
   const rendered = fileReferences.flatMap((reference) => {
-    if (reference.kind === "directory" || reference.kind === "agent") return [];
+    if (
+      reference.kind === "directory" ||
+      reference.kind === "agent" ||
+      reference.kind === "skill" ||
+      reference.kind === "task"
+    ) {
+      return [];
+    }
     const kind =
       reference.kind ??
       (IMAGE_PATH_PATTERN.test(reference.path) ? ("image" as const) : ("file" as const));
@@ -99,9 +97,32 @@ export function projectMessageEnd(
   const empty =
     !(event.message.content || "").trim() &&
     !(event.message.thinking || "").trim();
-  return failed && empty && !event.message.error
+  return failed && empty && !event.message.error && !event.message.usage && !event.message.responseDurationMs && !event.message.responseOutputTokens
     ? removeLiveSessionMessage(next, event.message.id)
     : upsertLiveSessionMessage(next, event.message);
+}
+
+export function settleTranscriptAfterError(
+  messages: UiMessage[],
+  aborted: boolean,
+): UiMessage[] {
+  return messages
+    .filter((message) => !(
+      message.role === "assistant" &&
+      message.status === "aborted" &&
+      !message.usage && !message.responseDurationMs && !message.responseOutputTokens && !message.error &&
+      !message.content.trim() &&
+      !(message.thinking || "").trim()
+    ))
+    .map((message) => {
+      if (message.role === "tool" && message.toolStatus === "running") {
+        return { ...message, toolStatus: "error", status: "error", isError: true };
+      }
+      if (message.role === "assistant" && message.status === "streaming") {
+        return { ...message, status: aborted ? "aborted" : "error" };
+      }
+      return message;
+    });
 }
 
 /**
@@ -290,7 +311,9 @@ export function mergeLiveSessionMessages(
     const liveIndex = liveIndexById.get(durableMessage.id);
     const live =
       liveIndex === undefined ? undefined : liveNormalized[liveIndex];
-    push(preservePlanHistory(live && isInFlightMessage(live) ? live : durableMessage, live));
+    const keepLive = live && (isInFlightMessage(live) ||
+      (hasTerminalTaskResult(live) && !sameDurableTaskResult(durableMessage, live)));
+    push(preservePlanHistory(keepLive ? live : durableMessage, live));
     // Live-only rows between two durable ids belong in the overlap. Trailing
     // rows after the last shared id wait until the durable page is complete
     // so a not-yet-cached user echo stays ahead of the streaming tail.
@@ -319,19 +342,67 @@ function isInFlightMessage(message: UiMessage): boolean {
   return message.status === "streaming" || message.toolStatus === "running";
 }
 
+export function isTaskMessage(message: UiMessage): boolean {
+  return message.role === "tool" && message.toolName?.toLowerCase() === "task";
+}
+
+function jsonObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+function hasTerminalTaskResult(message: UiMessage): boolean {
+  if (!isTaskMessage(message)) return false;
+  const details = jsonObject(jsonObject(message.toolResult)?.details);
+  const status = details?.status;
+  return typeof details?.delegationId === "string" && details.delegationId.length > 0 &&
+    (status === "completed" || status === "failed" || status === "aborted" ||
+     status === "timed_out" || status === "stopped");
+}
+
+function isDisplayPreview(text: string): boolean {
+  return text.includes("[truncated for display");
+}
+
+function sameUnclippedJson(stored: unknown, live: unknown): boolean {
+  if (typeof stored === "string") return stored === live && !isDisplayPreview(stored);
+  if (Array.isArray(stored)) {
+    return Array.isArray(live) && stored.length === live.length &&
+      stored.every((item, index) => sameUnclippedJson(item, live[index]));
+  }
+  const storedObject = jsonObject(stored);
+  if (!storedObject) return stored === live;
+  const liveObject = jsonObject(live);
+  if (!liveObject || Object.hasOwn(storedObject, "_truncated")) return false;
+  const keys = Object.keys(storedObject);
+  return keys.length === Object.keys(liveObject).length &&
+    keys.every(key => Object.hasOwn(liveObject, key) &&
+      sameUnclippedJson(storedObject[key], liveObject[key]));
+}
+
+function sameDurableTaskResult(stored: UiMessage, live: UiMessage): boolean {
+  // Task may settle its tool call while the delegation remains running. The
+  // later result replaces the same row; only the complete terminal payload
+  // proves that this snapshot can be dropped.
+  return hasTerminalTaskResult(stored) && hasTerminalTaskResult(live) &&
+    stored.toolCallId === live.toolCallId && stored.toolStatus === live.toolStatus &&
+    stored.content === live.content && !isDisplayPreview(stored.content) &&
+    sameUnclippedJson(stored.toolResult, live.toolResult);
+}
+
 /**
- * Whether a durable session page already contains every live row.
- *
- * Live provenance can drop only after this is true. Assistant/tool rows are
- * not persisted until the outbox drains, so an idle switch that replaced the
- * snapshot with the durable page would drop replies that were already on
- * screen (D324).
+ * Whether a durable session page already contains every live row. Normal
+ * outbox rows are covered by ID (D324); Task rewrites its result under the
+ * same ID and needs a stronger, untruncated persistence check.
  */
 export function durableCoversLiveSessionMessages(
   durableMessages: UiMessage[],
   liveMessages: UiMessage[] | undefined,
 ): boolean {
   if (!liveMessages || liveMessages.length === 0) return true;
-  const durableIds = new Set(durableMessages.map((message) => message.id));
-  return liveMessages.every((message) => durableIds.has(message.id));
+  const byId = new Map(durableMessages.map(message => [message.id, message]));
+  return liveMessages.every(message => {
+    const stored = byId.get(message.id);
+    return stored !== undefined && (!isTaskMessage(message) || sameDurableTaskResult(stored, message));
+  });
 }

@@ -4,6 +4,13 @@ import test from "node:test";
 import { remoteHostErrorKey } from "../src/lib/remote-host-errors.ts";
 import { remoteEn, remoteZh } from "../src/locales/remote.ts";
 
+test("live pairing and database failures have localized remedies", () => {
+  for (const [step, key] of [["host-in-use", "hostInUse"], ["database-too-new", "databaseTooNew"], ["database-check-failed", "databaseCheckFailed"]]) {
+    assert.equal(remoteHostErrorKey({ code: "HOST_BOOTSTRAP_FAILED", details: { step } }), `remote:${key}`);
+    assert.ok(remoteEn[key] && remoteZh[key]);
+  }
+});
+
 test("remoteHostErrorKey maps a failed SSH bootstrap to a dedicated message", () => {
   const error = Object.assign(new Error("ssh command failed with exit code 255: Permission denied, please try again."), {
     errorCode: "HOST_BOOTSTRAP_FAILED",
