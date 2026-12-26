@@ -47,8 +47,10 @@ export function ConfigSyncConnectionFields({ form, configured, locked, disabled,
         </Field>
         {!locked ? (
           <Field label={configured ? t("settings.configSync.backupPasswordUnlock") : t("settings.configSync.backupPassword")}
-            hint={configured ? t("settings.configSync.backupPasswordOptional") : t("settings.configSync.backupPasswordHint")}>
-            <PasswordInput value={form.backupPassword} onChange={(event) => onChange("backupPassword", event.target.value)}
+            hint={!configured ? t("settings.configSync.backupPasswordHint") : undefined}>
+            <PasswordInput value={form.backupPassword}
+              placeholder={configured ? t("settings.configSync.backupPasswordOptional") : undefined}
+              onChange={(event) => onChange("backupPassword", event.target.value)}
               aria-label={t("settings.configSync.backupPassword")} autoComplete="new-password"
               showLabel={t("settings.configSync.showPassword")} hideLabel={t("settings.configSync.hidePassword")}
               disabled={disabled} />
@@ -64,7 +66,7 @@ export function ConfigSyncConnectionFields({ form, configured, locked, disabled,
           {textField("region")}
           {textField("prefix")}
           {textField("deviceLabel")}
-          <Field label={t("settings.configSync.addressing")} hint={t("settings.configSync.addressingHint")}>
+          <Field label={t("settings.configSync.addressing")}>
             <SettingsMenuSelect fullWidth label={t("settings.configSync.addressing")}
               value={form.pathStyle ? "path" : "virtual"} disabled={disabled}
               options={[
@@ -73,7 +75,7 @@ export function ConfigSyncConnectionFields({ form, configured, locked, disabled,
               ]}
               onChange={(value) => onChange("pathStyle", value === "path")} />
           </Field>
-          <Field label={t("settings.configSync.sessionToken")} hint={t("settings.configSync.sessionTokenHint")}>
+          <Field label={t("settings.configSync.sessionToken")}>
             <PasswordInput value={form.sessionToken}
               onChange={(event) => onChange("sessionToken", event.target.value)}
               aria-label={t("settings.configSync.sessionToken")} autoComplete="new-password"

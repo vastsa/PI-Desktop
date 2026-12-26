@@ -69,7 +69,6 @@ export function LanWebUiSection() {
       <SettingsCard title={t("title")} caption={t("caption")}>
         <SettingsRow
           title={t("enable")}
-          description={t("enableHelp")}
           detail={(
             <span className="lan-status" role="status">
               <span className={cx("settings-remote-host-pulse", running && !loadFailed && "is-online")} aria-hidden="true" />
@@ -88,15 +87,16 @@ export function LanWebUiSection() {
           <div className="lan-address">
             <span className="lan-address-icon" aria-hidden="true"><IconWifi size={18} /></span>
             <div className="lan-address-copy">
-              <div className="lan-address-label">{t("address")}</div>
               <code className="lan-address-url">{view.origin}</code>
-              <div className="lan-address-hint">{t(localOnly ? "localOnly" : "addressHint")}</div>
+              {localOnly ? (
+                <div className="lan-address-hint">{t("localOnly")}</div>
+              ) : null}
             </div>
             <CopyButton text={view.origin} />
           </div>
         ) : view ? (
           <>
-            <SettingsRow nested title={t("network")} description={t("networkHelp")}>
+            <SettingsRow nested title={t("network")}>
               <SettingsMenuSelect
                 label={t("network")}
                 value={address ?? ""}

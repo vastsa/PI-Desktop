@@ -104,30 +104,11 @@ export function PluginDetailSheet({
                     </span>
                   ) : null}
                 </h2>
-                <div className="plugins-sheet-meta">
-                  <span className="plugins-row-id">{detail?.id || selectedId}</span>
-                  {detail?.author ? (
-                    <>
-                      <span className="plugins-dot" aria-hidden>
-                        ·
-                      </span>
-                      <span>{detail.author}</span>
-                    </>
-                  ) : null}
-                  {detail?.publisherId ? (
-                    <>
-                      <span className="plugins-dot" aria-hidden>
-                        ·
-                      </span>
-                      {/* The account that published it, which is not the display
-                          author: one is who wrote the plugin, the other is who
-                          the platform verified. */}
-                      <span className="plugins-sheet-publisher">
-                        {t("plugins.publisher", { id: detail.publisherId })}
-                      </span>
-                    </>
-                  ) : null}
-                </div>
+                {detail?.author ? (
+                  <div className="plugins-sheet-meta">
+                    <span>{detail.author}</span>
+                  </div>
+                ) : null}
               </div>
               <TooltipButton
                 type="button"
@@ -202,9 +183,6 @@ export function PluginDetailSheet({
 
                 <div className="plugins-sheet-body">
                   <section className="plugins-sheet-section">
-                    <h3 className="plugins-sheet-section-title">
-                      {t("plugins.aboutTitle")}
-                    </h3>
                     <p className="plugins-sheet-desc">{detail.description}</p>
                     {detail.repository || detail.homepage ? (
                       <div className="plugins-sheet-links">
@@ -429,6 +407,20 @@ export function PluginDetailSheet({
                       <p className="plugins-sheet-desc">{t("plugins.readmeEmpty")}</p>
                     )}
                   </section>
+
+                  <footer className="plugins-sheet-meta-footer">
+                    <span className="plugins-row-id">{detail.id}</span>
+                    {detail.publisherId ? (
+                      <>
+                        <span className="plugins-dot" aria-hidden>
+                          ·
+                        </span>
+                        <span className="plugins-sheet-publisher">
+                          {t("plugins.publisher", { id: detail.publisherId })}
+                        </span>
+                      </>
+                    ) : null}
+                  </footer>
                 </div>
               </>
             )}

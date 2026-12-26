@@ -25,11 +25,8 @@ export function AgentBehaviorSettings({
   const { t } = useTranslation();
   return (
     <div className="settings-stack">
-      <SettingsCard
-        title={t("settings.sessionDefaults")}
-        caption={t("settings.sessionDefaultsCaption")}
-      >
-        <SettingsRow title={t("settings.mode")} description={t("settings.modeDesc")}>
+      <SettingsCard title={t("settings.sessionDefaults")}>
+        <SettingsRow title={t("settings.mode")}>
           <SegmentedControl
             value={settings.defaultMode === "ptc" ? "ptc" : "agent"}
             onChange={(value) => void saveSettings({ defaultMode: value })}

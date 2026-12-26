@@ -6,7 +6,7 @@ import { isSubagentStyle, resolveSubagentStyle, type AppSettings } from "@pi-des
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
 import { ContextStrategySettings } from "./ContextStrategySettings";
 import { useTranslation } from "react-i18next";
-import { SettingsToggle } from "../../../components/ui";
+import { SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { ShowThinkingRow } from "../../../components/settings/ShowThinkingRow";
 import { TranscriptDisplayModeRow } from "../../../components/settings/TranscriptDisplayModeRow";
 import {
@@ -30,7 +30,7 @@ export function ConversationSettings({
   const { t } = useTranslation();
   return (
     <div className="settings-stack">
-      <SettingsCard title={t("settings.chatDisplay")} caption={t("settings.chatDisplayCaption")}>
+      <SettingsCard title={t("settings.chatDisplay")}>
         <ShowThinkingRow settings={settings} saveSettings={saveSettings} />
         <AutoCollapseThinkingRow settings={settings} saveSettings={saveSettings} />
         <TranscriptDisplayModeRow settings={settings} saveSettings={saveSettings} />
@@ -62,14 +62,16 @@ export function ConversationSettings({
 
       <ContextStrategySettings settings={settings} saveSettings={saveSettings} />
       <SettingsCard title={t("settings.chatInput")}>
-        <SettingsRow
-          title={t("settings.enterToSend")}
-          description={t("settings.enterToSendDesc")}
-        >
-          <SettingsToggle
-            checked={settings.enterToSend}
+        <SettingsRow title={t("settings.enterToSend")}>
+          <SegmentedControl
+            value={settings.enterToSend ? "enter" : "mod-enter"}
+            onChange={(value) => void saveSettings({ enterToSend: value === "enter" })}
+            options={[
+              { value: "enter", label: "Enter" },
+              { value: "mod-enter", label: "⌘/Ctrl+Enter" },
+            ]}
             label={t("settings.enterToSend")}
-            onChange={() => void saveSettings({ enterToSend: !settings.enterToSend })}
+            role="group"
           />
         </SettingsRow>
         <LargePasteThresholdRow settings={settings} saveSettings={saveSettings} />
