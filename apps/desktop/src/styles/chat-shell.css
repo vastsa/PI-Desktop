@@ -101,7 +101,7 @@
   background: var(--ds-raised);
   box-shadow: 0 2px 12px var(--ds-border-default), 0 1px 3px var(--ds-border-subtle);
   color: var(--ds-text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 
