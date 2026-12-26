@@ -649,9 +649,13 @@ body {
 网络受 `manifest.net.domains`（§6.6）约束。激活范围同样适用：限定到特定项目的插件不会
 在其他项目提供其视图。
 
-用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的工作面板视图；指定已不在前台的
-会话会被拒绝。首次位置通过 URL 参数 `piViewOpen` 传入，加载后的新位置通过
+用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的视图（工作面板视图或侧栏页面）；
+指定已不在前台的会话会被拒绝。首次位置通过 URL 参数 `piViewOpen` 传入，加载后的新位置通过
 `view:open` 事件 `{ path }` 传入，不重载页面，也不丢弃未保存状态。
+在插件自己的面板或视图页面里，也可以直接调用
+`window.pluginBridge.invoke("ui.revealView", { viewId })` 打开本插件声明的侧栏页面。
+只有用户的可信手势（当前任务内真实输入事件触发的点击或按键处理函数；定时器、后台刷新不会
+携带手势）会把主窗口前置，后台或无手势调用仍会导航到侧栏页面，但不会抢焦点。
 
 `examples/plugins/hello` 在 `views/greetings.html` 提供可运行的视图。PI-Desktop 自带的文件
 视图也以相同方式实现为内置插件：`apps/desktop/resources/plugins/pi.file-manager` 是通过
@@ -677,7 +681,10 @@ body {
 
 - `placement: "sidebar"` 在左栏「新建任务 / 定时任务 / 插件市场」之后添加入口，点击后在中间
   区域以整页打开视图，页头由宿主绘制。后退 / 前进或再次点击入口会回到之前的位置。左栏页面
-  不是工作面板标签：不能设置 `acceptsTranscriptSelection`，`pi.ui.revealView` 也不会显示它。
+  不是工作面板标签：不能设置 `acceptsTranscriptSelection`。插件可用 `pi.ui.revealView({ viewId })`
+  或在自己面板或视图页面里调用 `window.pluginBridge.invoke("ui.revealView", { viewId })`
+  打开自己的侧栏页，`location` 与工作面板视图一样传递；只有可信用户手势会把主窗口前置，
+  后台调用只导航不聚焦，完整契约见 API 规范 §ui。
 - `scope` 可为 `global`（默认，全应用一个页面）、`project`（每个本地项目一个页面）或
   `session`（每个本地会话一个页面）。有作用域的页面会在 URL 中收到 `piViewScope` 以及
   `piProjectPath` 和/或 `piSessionId`。在同一项目的会话之间切换时，项目级视图保持显示，

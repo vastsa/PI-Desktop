@@ -752,8 +752,13 @@ Two optional fields change where a view lives and how many pages it has:
   Scheduled tasks, and Plugin market, that opens the view as a full page in the
   center. The host draws the page header. Back / forward and a second click on
   the entry return to where the user came from. A sidebar page is not a work
-  panel tab: it cannot set `acceptsTranscriptSelection` and `pi.ui.revealView`
-  does not show it.
+  panel tab: it cannot set `acceptsTranscriptSelection`. A plugin can open its
+  own sidebar page with `pi.ui.revealView({ viewId })` from the plugin process,
+  or with `window.pluginBridge.invoke("ui.revealView", { viewId })` from its
+  panel or view page; `location` is carried like for a work panel view. Only a
+  trusted user gesture (a click or key handler) raises the main window; a
+  background or gesture-free call still navigates to the page without taking
+  focus. See the API spec §ui for the full contract.
 - `scope` is `global` (default, one page for the app), `project` (one page per
   local project), or `session` (one page per local conversation). Scoped pages
   receive `piViewScope` plus `piProjectPath` and/or `piSessionId` in their URL.

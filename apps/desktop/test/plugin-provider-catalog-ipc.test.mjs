@@ -306,7 +306,7 @@ test("only the main shell's top frame can redeem a File Manager drag", async () 
   assert.deepEqual(redeemed, [payload]);
 });
 
-test("view open addresses the page the view's scope names and keeps sidebar pages subject-free", async () => {
+test("view open addresses the page the view's scope names and forwards locations to sidebar pages", async () => {
   const handlers = new Map();
   const opened = [];
   const plugin = {
@@ -349,10 +349,10 @@ test("view open addresses the page the view's scope names and keeps sidebar page
 
   const open = handlers.get(IPC.invoke.pluginViewOpen);
   await handlers.get(IPC.invoke.pluginSessionActive)({ sessionId: "s1", projectPath: "/work/a" });
-  await assert.rejects(
-    open({ pluginId: "test.scope", viewId: "board", sessionId: "s1", location: "README.md" }),
-    /INVALID_ARGUMENT: a sidebar view does not take a location/,
-  );
+  // A sidebar page accepts the same subject location as a work panel view.
+  await open({ pluginId: "test.scope", viewId: "board", sessionId: "s1", location: "README.md", requestId: "req-board-1" });
+  assert.equal(opened.at(-1).location, "README.md");
+  assert.equal(opened.at(-1).requestId, "req-board-1");
   await open({ pluginId: "test.scope", viewId: "board", sessionId: "s1" });
   await open({ pluginId: "test.scope", viewId: "notes", sessionId: "s1" });
   await open({ pluginId: "test.scope", viewId: "trace", sessionId: "s1" });
@@ -360,6 +360,7 @@ test("view open addresses the page the view's scope names and keeps sidebar page
   assert.deepEqual(
     opened.map((request) => [request.viewId, request.instance, request.context.scope]),
     [
+      ["board", undefined, "global"],
       ["board", undefined, "global"],
       ["notes", "project:/work/a", "project"],
       ["trace", "session:s1", "session"],

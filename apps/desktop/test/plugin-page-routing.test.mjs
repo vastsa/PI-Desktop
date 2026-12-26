@@ -153,3 +153,24 @@ test("pruning keeps the index on the page on screen and collapses repeats", () =
   assert.equal(resolveStep(stack, 2, 1, live), 3);
   assert.equal(resolveStep(stack, 0, -1, live), null);
 });
+
+test("a revealed sidebar location is carried once and cleared by plain navigation", () => {
+  const h = harness();
+  h.actions.openPluginPage(BOARD, { location: "docs/spec.md" });
+  assert.equal(h.get().page, "pluginView");
+  assert.equal(h.get().pluginViewRef, BOARD);
+  assert.equal(h.get().pluginPageLocation, "docs/spec.md");
+  const firstId = h.get().pluginPageOpenIntent?.id;
+  assert.ok(firstId);
+  // A repeated reveal of the same subject issues a fresh open request so a
+  // live page receives view:open again.
+  h.actions.openPluginPage(BOARD, { location: "docs/spec.md" });
+  assert.ok(h.get().pluginPageOpenIntent?.id);
+  assert.notEqual(h.get().pluginPageOpenIntent?.id, firstId);
+  h.actions.openPluginPage(BOARD);
+  assert.equal(h.get().pluginPageLocation ?? null, null);
+  assert.equal(h.get().pluginPageOpenIntent ?? null, null);
+  h.actions.openPluginPage(BOARD, { location: "docs/spec.md" });
+  h.actions.setPage("chat");
+  assert.equal(h.get().pluginPageLocation ?? null, null);
+});

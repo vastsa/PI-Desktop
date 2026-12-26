@@ -404,11 +404,6 @@ export function registerPluginUiIpc({
         (candidate) => candidate?.id === viewId,
       );
       if (!view) throw new Error("plugin has no such view");
-      // A sidebar page is opened from its entry, never pointed at a subject:
-      // file references, the launcher and plans only target docked views.
-      if (view.placement === "sidebar" && location) {
-        throw new Error("INVALID_ARGUMENT: a sidebar view does not take a location");
-      }
       const selection = payload?.selection;
       const session = selectedSession;
       const isCurrentSession = () => session?.id === sessionId && session === selectedSession &&

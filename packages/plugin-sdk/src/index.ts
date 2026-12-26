@@ -981,11 +981,13 @@ export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "pr
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
 export type PluginRevealViewInput = {
   /**
-   * One of the plugin's own work panel views. Omitting it names the view only
-   * when the plugin contributes exactly one (sidebar views are not counted).
+   * One of the plugin's own views: a work panel view or a sidebar page.
+   * Omitting it names the view only when the plugin contributes exactly one
+   * work panel view (a sidebar page beside it is not counted); a plugin that
+   * declares no work panel view may omit it for its one sidebar page.
    */
   readonly viewId?: string;
-  /** Opaque subject for the view, the same value `piViewOpen` carries. */
+  /** Opaque subject for either placement, the same value `piViewOpen` carries. */
   readonly location?: string;
   /**
    * The session whose work panel should show the view. Omitting it means the
@@ -1352,18 +1354,26 @@ export type PluginHostApi = {
       input: PluginNativeNotificationInput,
     ) => Promise<PluginNativeNotificationResult>;
     /**
-     * Show one of this plugin's own `contributes.views` in the work panel of a
-     * session (`ui.view`). The view travels through the same `location` channel
-     * the tool launcher and chat file references use, and a live view receives
-     * it as a `view:open` push instead of a reload.
+     * Show one of this plugin's own `contributes.views` (`ui.view`): a work
+     * panel view in the work panel of a session, or a sidebar view as its
+     * center page. A work panel view travels through the same `location`
+     * channel the tool launcher and chat file references use, and a live view
+     * receives it as a `view:open` push instead of a reload.
      *
-     * Rejects with `INVALID_ARGUMENT` when no session is active, when the named
-     * `sessionId` is no longer the one the user is looking at, or when `viewId`
-     * does not name exactly one of the plugin's views.
+     * Rejects with `NOT_FOUND` when `viewId` names no declared view, and with
+     * `INVALID_ARGUMENT` when the call omits `viewId` beside several views,
+     * when a work panel reveal has no active session, when a named `sessionId`
+     * is no longer the one the user is looking at, or when `location` exceeds
+     * 8 KiB.
      *
-     * Only `placement: "workPanel"` views can be revealed: a plugin cannot take
-     * over the main area by opening its sidebar page. Sidebar views are ignored
-     * when `viewId` is omitted, and naming one rejects with `NOT_FOUND`.
+     * A sidebar view opens from the plugin process, its panel or view page
+     * (`window.pluginBridge.invoke("ui.revealView", …)`), or a renderer slot,
+     * with no gesture required, and carries `location` like a work panel view.
+     * Only a trusted user gesture — a real input event handled in that task,
+     * not a timer, background refresh, or synthetic event — raises the main
+     * window; a background or gesture-free call navigates to the page without
+     * taking focus. A global sidebar page opens without an active session; a
+     * scoped page follows the current project or conversation.
      */
     revealView: (input?: PluginRevealViewInput) => Promise<void>;
   };

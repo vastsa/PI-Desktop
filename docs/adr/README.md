@@ -476,3 +476,4 @@ git history.
 | stateful-sharded-pr-review | [Stateful incremental and sharded automated PR reviews](stateful-sharded-pr-review.md) | Accepted |
 | global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |
 | session-experts-and-task-slots | [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](session-experts-and-task-slots.md) | Accepted (#3008) |
+| plugin-reveal-sidebar-view-from-panel-gesture | [A plugin panel can open its own sidebar page from a user gesture](plugin-reveal-sidebar-view-from-panel-gesture.md) | Accepted (amends plugin-view-placement-and-scope and 0331) |

@@ -2048,15 +2048,18 @@ export const api = {
     );
   },
   /**
-   * A plugin asked to show one of its own views in a session's work panel
-   * (`pi.ui.revealView`). The shell owns tabs, so it opens the tab for the
-   * session the main process already validated as the active one.
+   * A plugin asked to show one of its own views (`pi.ui.revealView`). The
+   * shell owns both surfaces, so it opens the session's work panel tab or
+   * navigates to the sidebar page the main process validated. A trusted user
+   * gesture has already raised the main window in the main process; a
+   * background or gesture-free reveal only navigates.
    */
   onPluginViewReveal: (
     listener: (event: {
       pluginId: string;
       viewId: string;
-      sessionId: string;
+      placement: "workPanel" | "sidebar";
+      sessionId?: string;
       location?: string;
     }) => void,
   ) => {
@@ -2065,20 +2068,21 @@ export const api = {
       const event = payload as {
         pluginId?: unknown;
         viewId?: unknown;
+        placement?: unknown;
         sessionId?: unknown;
         location?: unknown;
       };
-      if (
-        typeof event?.pluginId !== "string" ||
-        typeof event?.viewId !== "string" ||
-        typeof event?.sessionId !== "string"
-      ) {
+      if (typeof event?.pluginId !== "string" || typeof event?.viewId !== "string") {
         return;
       }
+      // Older main processes sent work-panel reveals only.
+      const placement = event.placement === "sidebar" ? "sidebar" : "workPanel";
+      if (placement === "workPanel" && typeof event.sessionId !== "string") return;
       listener({
         pluginId: event.pluginId,
         viewId: event.viewId,
-        sessionId: event.sessionId,
+        placement,
+        ...(typeof event.sessionId === "string" && event.sessionId ? { sessionId: event.sessionId } : {}),
         ...(typeof event.location === "string" && event.location ? { location: event.location } : {}),
       });
     });

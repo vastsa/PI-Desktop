@@ -5,6 +5,7 @@ import { Button } from "../../components/ui";
 import { usePluginViewSurface } from "../../components/workpanel/use-plugin-view-surface";
 import { WorkTabEmpty } from "../../components/workpanel/WorkTabEmpty";
 import { useBlockingOverlayActive } from "../../lib/blocking-overlay";
+import type { PluginViewOpenIntent } from "../../lib/plugin-view-open-request";
 import { pluginViewIcon } from "../../lib/plugin-view-icons";
 import { useAppStore } from "../../stores/app-store";
 
@@ -35,6 +36,8 @@ export function PluginPage({
     return id && !id.startsWith("remote:") ? id : undefined;
   });
   const hasProject = useAppStore((s) => Boolean(s.workspace?.path) && !s.workspace?.remote);
+  const pageLocation = useAppStore((s) => s.pluginPageLocation);
+  const pageOpenRequest = useAppStore((s) => s.pluginPageOpenIntent);
 
   if (!view) {
     return (
@@ -73,6 +76,8 @@ export function PluginPage({
             // touch it.
             sessionId={view.scope === "global" ? undefined : sessionId}
             searchOpen={searchOpen}
+            location={pageLocation ?? undefined}
+            openRequest={pageOpenRequest}
           />
         )}
       </div>
@@ -84,10 +89,14 @@ function PluginPageSurface({
   view,
   sessionId,
   searchOpen,
+  location,
+  openRequest,
 }: {
   view: PluginViewMeta;
   sessionId?: string;
   searchOpen: boolean;
+  location?: string;
+  openRequest: PluginViewOpenIntent | null;
 }) {
   const { t } = useTranslation();
   const settingsOpen = useAppStore((s) => s.settingsOpen);
@@ -97,6 +106,8 @@ function PluginPageSurface({
     viewId: view.viewId,
     scope: view.scope,
     sessionId,
+    location,
+    openRequest: openRequest ?? undefined,
     // Native views composite above renderer content, so the page steps aside
     // for every host overlay and comes back when it closes.
     blocked: searchOpen || settingsOpen || blockingOverlayActive,
