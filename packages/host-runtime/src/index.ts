@@ -29,3 +29,4 @@ export * from "./continuations/subagent-handoff.js";
 export * from "./continuations/subagent-recovery.js";
 export * from "./continuations/request-lifecycle.js";
 export * from "./continuations/delivery.js";
+export * from "./continuations/headless-requests.js";

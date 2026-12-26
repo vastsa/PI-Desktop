@@ -173,6 +173,7 @@ export class RacpServer {
       attachments: false,
       serverRequests: true,
       turnQueue: true,
+      ...(options.agentHost.supportsRequestStatus ? { requestStatus: true } : {}),
       hostEvents: true,
       history: true,
       remoteHostProfile: true,

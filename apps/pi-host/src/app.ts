@@ -7,6 +7,9 @@ import {
   PlanExecutionDispatcher,
   RuntimeService,
   RuntimeSupervisor,
+  createAsyncContinuationServices,
+  createHeadlessRequests,
+  subagentBatchKey,
   createHeadlessLaunchResolver,
   createHostQueueStore,
   createHostSessionPort,
@@ -57,7 +60,22 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const getSidecar = () => state.sidecar;
 
   const launch = createHeadlessLaunchResolver({ getHost, dataDir: config.dataDir, log: (level, message, data) => log(level, message, data) });
-  const runtime = new RuntimeService({ getHost, getSidecar, launch, log });
+  const requests = createHeadlessRequests({
+    read: async id => {
+      const sources = await services.pendingSources(id);
+      // The lifecycle also polls while waiting. Recover a missed change
+      // notification without attaching another per-client scan loop.
+      if (sources.bash.size || sources.delegates.size) wake();
+      return sources;
+    },
+    busy: id => runtime.isBusy(id),
+    kick: id => agentHost.kick(id),
+    log: error => log("warn", "background settlement failed", { error: String(error) }),
+  });
+  const runtime: RuntimeService = new RuntimeService({
+    getHost, getSidecar, launch, log, requests,
+    authorizeContinuation: subject => store.canContinue(subject),
+  });
 
   const approvals: ApprovalPort = {
     async resolveTool(requestId, decision) {
@@ -96,16 +114,32 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   });
   const plans = new PlanExecutionDispatcher({ getHost, getSidecar, launch, runtime, log });
 
-  // Every runtime event feeds the module; a settled turn closes it there too.
-  const abortingSessions = new Set<string>();
+  const services = createAsyncContinuationServices({
+    acquireSessionOperation: id => runtime.acquireSessionOperation(id),
+    getHost, getSidecar, isQuitting: () => state.stopping,
+    log: (message, error) => log("warn", message, { error: String(error) }),
+    onCircuitBreakerTripped: sessionId => log("warn", "background continuation paused", { sessionId }),
+    onDeliveryFailed: requests.failed,
+    onSessionDrained: id => void requests.reconcile(id),
+    start: async (id, origin) => {
+      if (!getHost() || !getSidecar() || runtime.isBusy(id)) {
+        throw Object.assign(new Error("Runtime busy"), { errorCode: "AGENT_BUSY" });
+      }
+      return agentHost.startBackgroundContinuation(requests.principal(id, origin), id, origin,
+        origin.kind === "subagent" ? subagentBatchKey(id, origin.ids) : undefined);
+    },
+  });
+  const { backgroundContinuations, subagentContinuations } = services;
+  const wake = () => { backgroundContinuations.wake(); subagentContinuations.wake(); };
+
   runtime.onEvent((envelope: AgentEventEnvelope) => {
-    const interrupted = envelope.event.type === "agent_end" && abortingSessions.has(envelope.sessionId);
-    if (envelope.event.type === "agent_end" || envelope.event.type === "error") abortingSessions.delete(envelope.sessionId);
-    try {
-      agentHost.ingest(envelope, { interrupted });
-    } catch (error) {
-      log("warn", "agent host ingest failed", { sessionId: envelope.sessionId, type: envelope.event.type, error: String(error) });
+    backgroundContinuations.observe(envelope);
+    if (envelope.event.type === "message_end" && envelope.event.message.role === "user") {
+      services.circuitBreaker.recordUserPrompt(envelope.sessionId);
     }
+    // The pipeline emits before persistence. Only the durable finalizer can
+    // release AgentHost occupancy and its queue.
+    if (!requests.defer(envelope)) agentHost.ingest(envelope);
   });
   runtime.onSteeringPersistence((sessionId, messageId, persisted) => {
     if (!persisted) {
@@ -116,26 +150,18 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       log("warn", "queue attachment after steering persistence failed", { sessionId, error: String(error) });
     });
   });
-  runtime.onTurnEnded((info) => {
-    abortingSessions.delete(info.sessionId);
-    const status = info.reason === "aborted" ? "interrupted" : info.reason === "error" ? "failed" : "completed";
-    try {
-      agentHost.endTurn(info.sessionId, info.turnId, status, info.errorCode ? { error: { code: info.errorCode, message: info.errorCode, retriable: false, traceId: "" } } : {});
+  runtime.onTurnEnded(info => {
+    void requests.finish(info).then(terminal => {
+      if (state.stopping) return;
+      const status = !info.settled || info.reason === "aborted" ? "interrupted" : info.reason === "error" ? "failed" : "completed";
+      if (terminal && info.settled && (terminal.event.type === "error" || info.reason !== "error")) agentHost.ingest(terminal, { interrupted: status === "interrupted" });
+      else agentHost.endTurn(info.sessionId, info.turnId, status, info.errorCode ? {
+        error: { code: info.errorCode, message: info.errorCode, retriable: false, traceId: "" },
+      } : {});
       agentHost.kick(info.sessionId);
-    } catch (error) {
-      log("warn", "agent host end turn failed", { sessionId: info.sessionId, turnId: info.turnId, error: String(error) });
-    }
+      wake();
+    }).catch(error => log("error", "request settlement failed", { sessionId: info.sessionId, error: String(error) }));
   });
-  const originalAbort = runtime.abort.bind(runtime);
-  runtime.abort = async (sessionId, turnId) => {
-    abortingSessions.add(sessionId);
-    try {
-      await originalAbort(sessionId, turnId);
-    } catch (error) {
-      abortingSessions.delete(sessionId);
-      throw error;
-    }
-  };
 
   const startHost = async () => {
     const host = new HostProcess({ binaryPath: config.hostCoreBinary, dataDir: config.dataDir, onStderr: log.child("host") });
@@ -143,19 +169,26 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       if (state.host !== host) return;
       state.host = null;
       if (intentional || state.stopping) return;
+      requests.lost("host");
       log("error", "host-core exited unexpectedly");
       void supervisor.superviseRestart("host");
     });
-    state.host = host;
+    // The transport can accept writes before the RPC handshake. Keep the
+    // replacement private until it can serve authenticated session reads.
     try {
       await host.handshake();
       await host.call("session.recoverInflightMessages").catch((error: unknown) => log("warn", "in-flight recovery failed", { error: String(error) }));
+      if (state.stopping || !host.isAvailable()) throw new Error("Host stopped during startup");
     } catch (error) {
-      if (state.host === host) state.host = null;
       await host.dispose();
       throw error;
     }
+    state.host = host;
     runtime.attachHost(host);
+    host.onNotification(method => {
+      if (getHost() === host && method === "backgroundTasks.changed") backgroundContinuations.wake();
+    });
+    wake();
     state.sidecar?.setHost(host);
     log("info", "host-core handshake ok", { generation: host.generation });
   };
@@ -164,10 +197,21 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       launch: { command: config.nodeBinary, args: [config.sidecarEntry], env: { ...process.env, PI_DESKTOP_DATA_DIR: config.dataDir } },
       onStderr: log.child("agent"),
     });
+    // Runtime must observe the exit before the supervisor drops its identity.
+    runtime.attachSidecar(sidecar);
+    sidecar.onNotification((method, params) => {
+      if (getSidecar() !== sidecar) return;
+      if (method === "agent.event") subagentContinuations.observe(sidecar, params as AgentEventEnvelope);
+      if (method === "subagent.lifecycle") subagentContinuations.lifecycle(sidecar, params);
+      if (method === "subagent.statusChanged") subagentContinuations.status(sidecar, params);
+      if (method === "subagent.deliveriesReady") subagentContinuations.wake();
+    });
     sidecar.onExit(({ intentional, code, signal, stderrTail }) => {
       if (state.sidecar !== sidecar) return;
       state.sidecar = null;
       if (intentional || state.stopping) return;
+      requests.lost("sidecar");
+      void subagentContinuations.exited(sidecar, code != null || signal != null);
       log("error", "agent sidecar exited unexpectedly", { exitCode: code, signal, stderrTail });
       void supervisor.superviseRestart("sidecar");
     });
@@ -202,19 +246,31 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
         }),
       queuePrioritize: async (params) => agentHost.prioritizeTurn({ subject: "extension", roles: ["controller"] }, String(params.id ?? "")),
     });
+    const initialHost = state.host;
+    if (initialHost) sidecar.setHost(initialHost);
+    try {
+      await sidecar.call("sidecar.configure", { hostBinary: config.hostCoreBinary, dataDir: config.dataDir });
+      if (state.stopping) throw new Error("Host stopped during sidecar startup");
+      if (state.host && state.host !== initialHost) sidecar.setHost(state.host);
+    } catch (error) {
+      await sidecar.dispose();
+      throw error;
+    }
     state.sidecar = sidecar;
-    runtime.attachSidecar(sidecar);
-    if (state.host) sidecar.setHost(state.host);
-    await sidecar.call("sidecar.configure", { hostBinary: config.hostCoreBinary, dataDir: config.dataDir });
+    requests.sidecarReady();
+    wake();
     log("info", "agent sidecar configured");
   };
   const supervisor = new RuntimeSupervisor({
     start: { host: startHost, sidecar: startSidecar },
     afterRestart: () => plans.drainApprovedPlanExecutions(),
+    isReady: kind => state[kind] !== null,
     isShuttingDown: () => state.stopping,
     onEvent: (event) => {
-      if (event.phase === "fatal") log("error", `${event.kind} restart gave up`, { reason: event.reason, error: event.error ? String(event.error) : undefined });
-      else if (event.phase === "restarted") log("warn", `${event.kind} restarted after crash`, { attempt: event.attempt });
+      if (event.phase === "fatal") {
+        requests.lost(event.kind, true);
+        log("error", `${event.kind} restart gave up`, { reason: event.reason, error: event.error ? String(event.error) : undefined });
+      } else if (event.phase === "restarted") log("warn", `${event.kind} restarted after crash`, { attempt: event.attempt });
       else if (event.phase === "restart_failed") log("error", `${event.kind} restart failed`, { attempt: event.attempt, error: String(event.error) });
     },
   });
@@ -238,6 +294,8 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     await plans.drainApprovedPlanExecutions().catch((error: unknown) => log("warn", "queued approved plan drain failed", { error: String(error) }));
   } catch (error) {
     state.stopping = true;
+    services.dispose();
+    requests.dispose();
     await admin?.close();
     plans.dispose();
     await state.sidecar?.dispose();
@@ -267,7 +325,10 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const operations: RacpHostOperations = {
     ...createHostOperations({
       getHost,
-      runtime,
+      runtime: {
+        isBusy: id => runtime.isBusy(id) || requests.waiting(id),
+        compact: runtime.compact.bind(runtime),
+      },
       browseRoot: config.browseRoot,
       dataDir: config.dataDir,
       disposeSession: async (sessionId) => {
@@ -276,6 +337,8 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
           sidecar.clearProjectInstructionRoot(sessionId);
           await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
         }
+        subagentContinuations.cancel(sessionId);
+        requests.forget(sessionId);
         agentHost.forgetSession(sessionId);
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
@@ -289,6 +352,8 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     liveAddress = binding.address;
   } catch (error) {
     state.stopping = true;
+    services.dispose();
+    requests.dispose();
     await admin?.close();
     server.close();
     await terminal?.closeAll();
@@ -313,6 +378,8 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     async stop() {
       if (state.stopping) return;
       state.stopping = true;
+      services.dispose();
+      requests.dispose();
       log("info", "pi-host stopping");
       await admin?.close();
       server.close();

@@ -319,6 +319,81 @@
       }
     }
   },
+  "RequestSnapshot": {
+    "type": "object",
+    "required": [
+      "sessionId",
+      "requestId",
+      "status"
+    ],
+    "properties": {
+      "sessionId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "requestId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "status": {
+        "anyOf": [
+          {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "queued"
+              },
+              {
+                "type": "string",
+                "const": "running"
+              },
+              {
+                "type": "string",
+                "const": "waiting_approval"
+              },
+              {
+                "type": "string",
+                "const": "waiting_input"
+              },
+              {
+                "type": "string",
+                "const": "completed"
+              },
+              {
+                "type": "string",
+                "const": "interrupted"
+              },
+              {
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "type": "string",
+                "const": "canceled"
+              }
+            ]
+          },
+          {
+            "type": "string",
+            "const": "waiting_background"
+          },
+          {
+            "type": "string",
+            "const": "settling"
+          }
+        ]
+      },
+      "activeTurnId": {
+        "type": "string"
+      },
+      "deliveredIntoTurnId": {
+        "type": "string"
+      },
+      "errorCode": {
+        "type": "string"
+      }
+    }
+  },
   "Turn": {
     "type": "object",
     "required": [
@@ -2188,6 +2263,9 @@
           "bindings"
         ],
         "properties": {
+          "requestStatus": {
+            "type": "boolean"
+          },
           "eventReplay": {
             "type": "boolean"
           },

@@ -95,6 +95,29 @@ describe("RuntimeSupervisor", () => {
     expect(events.at(-1)).toEqual({ kind: "host", phase: "fatal", reason: "unrecoverable", error: refusal });
   });
 
+  it("retries a replacement lost while approved plans are draining", async () => {
+    let live = false, attempts = 0;
+    const events: SupervisorEvent[] = [];
+    const supervisor: RuntimeSupervisor = new RuntimeSupervisor({
+      start: {
+        host: async () => undefined,
+        sidecar: async () => { live = true; attempts++; },
+      },
+      afterRestart: async () => {
+        if (attempts === 1) {
+          live = false;
+          void supervisor.superviseRestart("sidecar");
+        }
+      },
+      isReady: () => live,
+      onEvent: event => events.push(event),
+      sleep: async () => undefined,
+    });
+    await supervisor.superviseRestart("sidecar");
+    expect(attempts).toBe(2);
+    expect(events.map(e => e.phase)).toEqual(["restarting", "restart_failed", "restarting", "restarted"]);
+  });
+
   it("joins a concurrent request for the same child and never restarts during shutdown", async () => {
     let shuttingDown = false;
     const { supervisor, starts, events } = harness({ shuttingDown: () => shuttingDown });

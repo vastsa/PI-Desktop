@@ -488,6 +488,22 @@ Shutdown does not wake queued work. The queue is Host state,
 persisted by host-core, restored after a restart, and held until a controller
 attaches, so the local desktop and every remote client see the same pending
 prompts.
+For a Host advertising `capabilities.requestStatus`, the first public
+`turn.id` returned by `turn/start` is also the logical request ID, including
+when queued. A viewer can call `request/get` with `{sessionId, requestId}`
+after reconnect and read `{request}` (RacpRequestSnapshot). The request
+context ID identifies a protocol call only. Poll this read when necessary.
+No new event kind or replay cursor is required. Older Hosts omit this
+capability. Their physical terminal events cannot prove request completion.
+
+A request can be queued, running, settling or waiting_background. Completion
+requires a durable terminal turn and no remaining finite work for that root.
+A promoted question can finish independently. A delivered steering input
+follows its target through `deliveredIntoTurnId`. Ordinary queued prompts wait
+for all roots. Failed, interrupted and canceled requests are terminal too.
+An unknown or expired ID returns NOT_FOUND. These snapshots are bounded,
+process-local state. Restarting pi-host does not resume old work.
+
 The turn continues after the client disconnects. `turn/stop` is the graceful
 stop at the next assistant/tool boundary; `turn/interrupt` is the immediate
 abort; both are explicit and idempotent. A transport disconnect alone never
