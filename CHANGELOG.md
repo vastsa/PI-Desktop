@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Plugins can run bounded background agent tasks with your models after you
+  grant the new `agent.run` permission. Runs use only the supplied context,
+  have no tools by default, and leave no chat history unless the plugin opts
+  in and has permission to save a temporary chat (#3117).
+
 - Alt+Enter now sends the current draft ahead of waiting prompts even while
   only background work remains. Empty shortcuts leave the queue alone. Send
   now and corrections share a two-second pause after the last input and show

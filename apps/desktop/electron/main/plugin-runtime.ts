@@ -141,6 +141,7 @@ import {
 } from "./plugin-theme-assets.js";
 import { desktopDataDir } from "./data-paths";
 import { McpServerClient, type McpServerClientOptions } from "./plugin-mcp";
+import { PluginRuns, type PluginRunService } from "./plugin-runs";
 import { PluginToolInvocations, type PluginToolInvocation } from "./plugin-tool-invocations";
 import { pluginWorkspaceForCall, pluginWorkspacePath } from "./plugin-workspace-context";
 import { McpCallRegistry } from "./mcp-call-registry";
@@ -195,6 +196,7 @@ export type RegisteredPluginTool = {
   name: string;
   description: string;
   risk?: string;
+  mcpPermission?: "mcp.server.local" | "mcp.server.remote";
   schema?: unknown;
   /**
    * Action names that may run in Plan or Goal mode. Omitted or empty
@@ -203,7 +205,7 @@ export type RegisteredPluginTool = {
   planSafeActions?: readonly string[];
   execute: (
     args: unknown,
-    ctx?: Omit<PluginToolExecContext, "log">,
+    ctx?: Omit<PluginToolExecContext, "log"> & { background?: boolean; beforeDispatch?: () => void },
   ) => Promise<unknown>;
 };
 
@@ -531,6 +533,7 @@ export type PluginHostServices = {
   onPluginUnload?: (pluginId: string) => void;
   listModels?: () => Promise<PluginModelInfo[]>;
   getSessionContext?: (sessionId: string, stripToolName?: string) => Promise<PluginLlmContext>;
+  runAgent?: PluginRunService;
   complete?: (input: PluginCompleteInput & {
     sessionId?: string;
     stripToolName?: string;
@@ -717,6 +720,7 @@ const HOST_API_ALLOWLIST = new Set([
   "session.truncateFrom",
   "usage.listTurns",
   "agent.complete",
+  "agent.run",
   "providers.oauth.prompt",
   "providers.oauth.notify",
   "keyboard.registerGlobalShortcut",
@@ -1431,6 +1435,7 @@ export class PluginRuntime {
   private serviceStates = new Map<string, PluginServiceStatus>();
   private busSubscriptions = new Map<string, BusSubscription>();
   private busRate = new Map<string, { windowStart: number; count: number }>();
+  private readonly runs = new PluginRuns();
   private readonly toolInvocations = new PluginToolInvocations();
   private readonly rendererCalls = new RendererCallRelay();
   /** Gesture tokens issued for one in-flight plugin UI call, keyed by plugin id. */
@@ -2407,6 +2412,7 @@ export class PluginRuntime {
     }
     if (loaded) {
       loaded.disposing = true;
+      this.runs.cancel(loaded);
       this.toolInvocations.cancelOwner(loaded, "Plugin unloaded");
       if (ownsSlot) await this.stopServices(loaded);
     }
@@ -2518,6 +2524,7 @@ export class PluginRuntime {
     // stopping must already be covered by the guard in `handleChildExit`.
     for (const loaded of loadedPlugins) {
       loaded.disposing = true;
+      this.runs.cancel(loaded);
       this.toolInvocations.cancelOwner(loaded, "Application shutting down");
     }
     this.disposeWatchers();
@@ -2941,6 +2948,9 @@ export class PluginRuntime {
       void this.userGestureContext.run(userGesture, () =>
         this.toolInvocations.run(loaded, message.invocationId, async () => {
           if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
+          if (this.toolInvocations.current(loaded)?.background && message.api !== "plugin.getSettings") {
+            throw apiError("PERMISSION_DENIED", "Host interactions are unavailable inside background tools");
+          }
           if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
           if (typeof message.api === "string" && message.api.startsWith("experts.state.")) {
             if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
@@ -3253,6 +3263,7 @@ export class PluginRuntime {
               sessionId,
               toolName: name,
               turnId: ctx?.turnId,
+              background: ctx?.background,
               signal: ctx?.signal,
             });
             try {
@@ -3587,6 +3598,18 @@ export class PluginRuntime {
         }
         return this.services.usage.listTurns(loaded.manifest.id, input);
       }
+      case "agent.run": {
+        this.assertPermission(loaded, "agent.run");
+        if (this.inFlightTool(pluginId)) throw apiError("PERMISSION_DENIED", "Nested runs are unavailable");
+        if (!this.services.runAgent) throw apiError("UNSUPPORTED", "agent.run unavailable");
+        return this.runs.start(loaded, pluginId, args[0], this.services.runAgent, {
+          active: () => !this.disposed && !loaded.disposing && this.loaded.get(pluginId) === loaded &&
+            this.services.pluginActiveInProject?.(pluginId, null) === true,
+          granted: permission => loaded.permissions.has(permission),
+          lookup: name => this.tools.get(name),
+          audit: entry => this.services.audit?.(entry),
+        });
+      }
       case "agent.complete": {
         return this.runAgentComplete(loaded, (args[0] ?? {}) as PluginCompleteInput);
       }
@@ -3612,6 +3635,7 @@ export class PluginRuntime {
   }
 
   private handleChildExit(loaded: LoadedPlugin, code: number): void {
+    this.runs.cancel(loaded);
     this.toolInvocations.cancelOwner(loaded, "Plugin host process exited");
     if (loaded.disposing) return;
     if (this.loaded.get(loaded.manifest.id) !== loaded) return;
@@ -4353,10 +4377,11 @@ export class PluginRuntime {
               tool.description ?? `${server.label ?? server.id} tool "${tool.name}" (MCP)`,
             // Remote code the desktop cannot inspect; never silently auto-approved.
             risk: "medium",
+            mcpPermission: permission,
             schema: tool.inputSchema,
             execute: async (toolArgs, ctx) => this.mcpCalls.run(
               ctx?.sessionId,
-              (signal) => client.callTool(tool.name, toolArgs, signal),
+              (signal) => client.callTool(tool.name, toolArgs, signal, ctx?.beforeDispatch),
               ctx?.signal,
             ),
           },

@@ -47,6 +47,8 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "agent.modelContext": "high",
   "agent.tool.register": "high",
   "agent.complete": "high",
+  "agent.run": "high",
+  "agent.run.mcp": "high",
   "agent.extension": "high",
   "agent.expert": "high",
   // Its code runs in the app's own document, so the grant is the boundary.

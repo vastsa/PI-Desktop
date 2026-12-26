@@ -16,12 +16,52 @@ import {
   type PluginProviderContrib,
   type PluginManifest,
   type PluginToolExecContext,
+  type PluginCompleteInput,
+  type PluginCompleteResult,
+  type PluginHostApi,
+  type PluginRunInput,
+  type PluginRunResult,
 } from "./index.js";
 
 const base = { schemaVersion: 1, id: "demo.x", name: "X", version: "0.1.0", main: "main.js" };
 
 it("keeps the plugin policy contract independent of the PTC execution path", () => {
   expectTypeOf<PluginToolExecContext["mode"]>().toEqualTypeOf<"agent" | "plan" | "goal" | undefined>();
+});
+
+it("exposes the headless run contract without changing one-shot completion", () => {
+  expectTypeOf<PluginHostApi["agent"]["run"]>().toEqualTypeOf<
+    (input: PluginRunInput) => Promise<PluginRunResult>
+  >();
+  expectTypeOf<PluginHostApi["agent"]["complete"]>().toEqualTypeOf<
+    (input: PluginCompleteInput) => Promise<PluginCompleteResult>
+  >();
+  expectTypeOf<PluginRunInput>().toEqualTypeOf<{
+    modelKey: string;
+    messages: Array<{ role: "user" | "assistant"; content: string }>;
+    system?: string;
+    cacheKey?: string;
+    tools?: string[];
+    maxTurns?: number;
+    timeoutMs?: number;
+    keepTemporaryChat?: boolean;
+  }>();
+  expectTypeOf<PluginRunResult>().toEqualTypeOf<{
+    runId: string;
+    sessionId?: string;
+    saveError?: string;
+    text: string;
+    stopReason: "completed" | "max_turns" | "timeout" | "denied" | "failed" | "cancelled";
+    turns: number;
+    toolCalls: number;
+    usage: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      incomplete: boolean;
+    };
+  }>();
 });
 
 describe("validateManifest", () => {
@@ -760,6 +800,8 @@ describe("PLUGIN_PERMISSIONS", () => {
       "bus.subscribe",
       "agent.prompt.inject",
       "agent.complete",
+      "agent.run.mcp",
+      "agent.run",
       "composer.transform",
       "composer.suggest",
       "models.list",

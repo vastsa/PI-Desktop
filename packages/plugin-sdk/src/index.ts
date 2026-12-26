@@ -1014,6 +1014,42 @@ export type PluginCompleteResult = {
   };
 };
 
+export type PluginRunInput = {
+  modelKey: string;
+  /** The entire initial message context, in order. No active chat is inherited. */
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  system?: string;
+  /** Optional workflow group for provider prompt caching, not a conversation ID. */
+  cacheKey?: string;
+  /** Explicit tool names. Defaults to no tools; tool authorization still applies. */
+  tools?: string[];
+  /** Maximum model turns, an integer from 1 through 32 (default: 8). */
+  maxTurns?: number;
+  /** Run-wide time budget in milliseconds, an integer from 1 through 300000 (default: 120000). */
+  timeoutMs?: number;
+  /** Opt in to saving a temporary chat. Requires the separate `session.import` grant. */
+  keepTemporaryChat?: boolean;
+};
+
+export type PluginRunResult = {
+  runId: string;
+  sessionId?: string;
+  /** A save error is separate from the outcome of the run. */
+  saveError?: string;
+  text: string;
+  stopReason: "completed" | "max_turns" | "timeout" | "denied" | "failed" | "cancelled";
+  turns: number;
+  toolCalls: number;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    /** Some usage was not reported by the provider. An explicit zero is still a report. */
+    incomplete: boolean;
+  };
+};
+
 export type PluginServiceContext = {
   /** Appends a line to the plugin's host log. */
   log: (msg: string) => void;
@@ -1471,6 +1507,8 @@ export type PluginHostApi = {
     setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
+    /** Start an isolated, bounded run using explicit context. Requires `agent.run`. */
+    run: (input: PluginRunInput) => Promise<PluginRunResult>;
   };
   models: {
     list: () => Promise<PluginModelInfo[]>;
@@ -1682,6 +1720,8 @@ export const PLUGIN_PERMISSIONS = [
   "agent.tool.register",
   "agent.prompt.inject",
   "agent.complete",
+  "agent.run",
+  "agent.run.mcp",
   "agent.modelContext",
   "composer.transform",
   // One dismissible line in the composer's placeholder layer. A grant here can

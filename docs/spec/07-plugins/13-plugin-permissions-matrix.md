@@ -55,7 +55,7 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `session.artifacts.preview` | high | `pi.session.artifacts.preview`, `saveAs` | Confirm at install | Also requires `session.artifacts.read`. Verified historical bytes only. Export through the host save dialog, never to a plugin-supplied destination. |
 | `session.observe` | medium | `session:turnStarted`, `session:userMessagePersisted` | Confirm at install | Session, turn, and persisted message identifiers only; plugin process only, subject to the session's project scope. No transcript or Composer access. |
 | `session.autoTitle` | high | `pi.session.getAutoTitleContext`, `pi.session.setAutoTitle` | Confirm at install | First user prompt (≤1,000 chars) and first assistant reply (≤500 chars) only, for default-titled sessions; title writes are compare-and-set. It does not grant transcript reads |
-| `session.import` | high | `pi.session.import`, `pi.session.importBatch` | Confirm at install | Imports only into the calling plugin's declared session sources; bounded and rate-limited |
+| `session.import` | high | `pi.session.import`, `pi.session.importBatch`, `pi.agent.run({ keepTemporaryChat: true })` | Confirm at install | Imports only into the calling plugin's declared session sources; bounded and rate-limited. Also required to retain the plugin's own headless run as a temporary chat |
 | `session.read.own` | medium | `pi.session.list`, `pi.session.get`, `pi.session.listMessages` | Confirm at install | Reads only sessions imported by the calling plugin; no cross-plugin access |
 | `session.update.own` | medium | `pi.session.rename` | Confirm at install | Renames only the calling plugin's active imported sessions |
 | `session.delete.own` | high | `pi.session.delete` | Confirm at install | Trash/purge only the calling plugin's imported sessions; rate-limited |
@@ -64,6 +64,8 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `session.delete.all` | high | `pi.session.delete`, `pi.session.deleteMessage`, `pi.session.truncateFrom` | Confirm at install | Trash/purge any session and cut or delete its messages. Keeps the session-delete rate limit; message rewrites share a 60/min message-write budget |
 | `usage.read` | medium | `pi.usage.listTurns` | Confirm at install | Read-only listing of completed-turn facts (per-turn token counters and identifiers, keyset-paginated); no message body and no write path |
 | `agent.complete` | high | `pi.agent.complete` | Confirm at install | Host-owned one-shot; spends user quota; `includeSessionContext` also needs `session.read` |
+| `agent.run` | high | `pi.agent.run` | Confirm at install | Spends user quota on bounded background runs. Explicit context and tool selection only; no implicit conversation read or write |
+| `agent.run.mcp` | high | Plugin-owned MCP tools explicitly named in `pi.agent.run` | Confirm at install | Also requires `agent.run` and the corresponding local or remote MCP transport grant. No other plugins' or user-configured MCP tools |
 | `speech.adapter.register` | high | `pi.speech.registerAdapter` / `unregisterAdapter` | Confirm at install | Registers a speech protocol. Handles stay in the guest; HTTP plans are executed by the host with the bound provider key and must stay on that origin. Built-in protocol ids are reserved |
 
 The Default policy column is the intended policy. The current host does not
@@ -203,6 +205,8 @@ plugin's row (Files), so "Edit files" is followed by the list.
 | `session.artifacts.preview` | Read saved file versions in the selected session | 读取当前会话产物的历史内容 |
 | `usage.read` | Read usage statistics | 读取用量统计 |
 | `agent.complete` | Run a one-shot completion with your models | 用你的模型发起一次补全 |
+| `agent.run` | Run background agent tasks with your models | 用你的模型运行后台智能体任务 |
+| `agent.run.mcp` | Use this plugin's MCP tools in background agent tasks | 在后台智能体任务中使用此插件的 MCP 工具 |
 | `composer.transform` | Transform text in the Composer | 转换输入框中的文本 |
 | `composer.suggest` | Offer a suggestion in the Composer | 在输入框中给出建议 |
 | `speech.adapter.register` | Register a speech adapter | 注册语音适配器 |

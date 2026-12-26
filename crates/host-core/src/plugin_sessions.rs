@@ -115,6 +115,8 @@ fn invalid(message: impl Into<String>) -> anyhow::Error {
     anyhow!("INVALID_PARAMS: {}", message.into())
 }
 
+const AGENT_CHAT_SOURCE: &str = "pi-desktop.plugin-agent";
+
 fn limit(message: impl Into<String>) -> anyhow::Error {
     anyhow!("LIMIT_EXCEEDED: {}", message.into())
 }
@@ -441,7 +443,11 @@ fn prepare_import(
 }
 
 fn validate_source(source: &str) -> Result<String> {
-    required_text(source, "source", MAX_SOURCE_CHARS)
+    let source = required_text(source, "source", MAX_SOURCE_CHARS)?;
+    if source == AGENT_CHAT_SOURCE {
+        return Err(invalid("source is reserved for saved plugin agent runs"));
+    }
+    Ok(source)
 }
 
 fn parse_source_label(value: &Value) -> Result<Option<&str>> {
@@ -549,6 +555,34 @@ fn write_and_index(
         return Err(error);
     }
     Ok(())
+}
+
+/// Save explicit agent output via the regular pathless import index, using a
+/// host-only origin namespace so general imports cannot claim the run ID.
+pub(crate) fn save_agent_chat(
+    db: &Database,
+    plugin_id: &str,
+    run_id: Uuid,
+    mut item: Value,
+    summary: Value,
+) -> Result<String> {
+    let external_id = run_id.to_string();
+    if let Some(id) = find_origin(db, plugin_id, AGENT_CHAT_SOURCE, &external_id)? {
+        return Ok(id);
+    }
+    item["externalId"] = json!(external_id);
+    let mut prepared = prepare_import(db, &item, Uuid::new_v4().to_string(), None)?;
+    prepared.origin_json = serde_json::to_string(&summary)?;
+    let session_id = &prepared.session_id;
+    let marker = crate::plugin_agent::mark_pending(db, session_id)?;
+    let outcome = write_and_index(db, plugin_id, AGENT_CHAT_SOURCE, None, &prepared);
+    if let Err(error) =
+        crate::plugin_agent::finish_pending(db, session_id, &marker, outcome.is_ok())
+    {
+        tracing::warn!(%error, "could not clear pending plugin agent save");
+    }
+    outcome?;
+    Ok(prepared.session_id)
 }
 
 fn import_one(

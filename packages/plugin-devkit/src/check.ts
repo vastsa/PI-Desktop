@@ -38,6 +38,8 @@ export const HIGH_RISK_PERMISSIONS = [
   "agent.extension",
   "agent.expert",
   "agent.complete",
+  "agent.run",
+  "agent.run.mcp",
   "renderer.extension",
   "provider.register",
   "provider.oauth",

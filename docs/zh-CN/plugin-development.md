@@ -21,6 +21,7 @@
 | Agent 工具 | Agent 可以调用的函数 | `contributes.agentTools`、`pi.agent.registerTool` |
 | OAuth Provider | 由宿主管理登录与加密凭据的 Provider 条目 | `contributes.providers`、`provider.oauth`、`onProviderOAuth` |
 | 单次补全 | 由宿主使用用户已配置模型执行的补全 | `pi.models.list`、`pi.session.getLlmContext`、`pi.agent.complete` |
+| 后台智能体运行 | 使用显式上下文、可按需调用工具的有界后台任务 | `pi.agent.run`、`agent.run` 权限 |
 | 技能 | Agent 按需加载的指令 | `contributes.skills`、`agent.prompt.inject` 权限 |
 | 主题 | 覆盖设计令牌 | `contributes.themes`、`ui.theme` 权限 |
 | MCP 服务器 | 从本地或远程 MCP 服务器发现工具 | `contributes.mcpServers`、相应 MCP 权限 |
@@ -1035,6 +1036,35 @@ await pi.ui.showToast(answer.text);
 后台服务、输入框转换、当前会话快照都不授予读取正文的能力。
 处理 `TIMEOUT`、`RATE_LIMITED` 及 Provider 分类错误，避免无限重试。
 
+### 后台智能体运行
+
+在清单中声明 `agent.run`；已有的 `agent.complete` 授权不包含此能力。`modelKey`
+应使用已就绪模型的原始标识，例如通过 `pi.models.list()`（需 `models.list`）取得的 `key`。
+
+```js
+const result = await pi.agent.run({
+  modelKey: model.key,
+  system: "Summarize the supplied text in three bullet points.",
+  messages: [{ role: "user", content: documentText }],
+  cacheKey: "document-summary", // Optional workflow group, not conversation state.
+});
+if (result.stopReason === "completed") await pi.ui.showToast(result.text);
+```
+
+运行不会继承聊天、项目指令、记忆、技能或扩展上下文。默认无工具；通过 `tools` 显式指定后，
+可用运行专属临时目录中的 `Read`、`Glob`、`Grep`、`Write`、`Edit`，以及本插件自己注册的低风险工具。
+调用本插件声明的 MCP 工具还需 `agent.run.mcp` 和对应的本地或远端 MCP 服务权限。
+需要人工确认的工具会被拒绝，不可在插件工具回调中调用 `agent.run`。
+
+默认最多 8 个模型回合，最长 120 秒；`maxTurns` 可设为 1–32 的整数，`timeoutMs` 可设为
+1–300,000 的整数。检查 `stopReason`、`turns`、`toolCalls` 和模型服务报告的 `usage`；缓存计数可为零或缺失，
+`usage.incomplete` 表示统计不完整。把固定指令和工具放在变化的任务数据之前。省略 `cacheKey` 仍使用稳定默认分组；
+缓存不会共享对话上下文，也不保证实际命中。
+
+默认不创建聊天。有 `session.import` 授权时，可设置 `keepTemporaryChat: true` 保存为临时聊天，
+成功后返回 `sessionId`。`saveError` 独立于运行结果；重新运行可能重复外部工具副作用。
+完整契约见 [插件 API 规范](/spec/07-plugins/03-plugin-api#agent-run-requires-agent-run)。
+
 ### 本地会话上下文卡片
 
 声明 `permissions: ["ui.contextCards"]` 和 `contributes.contextCards: [{ id: "tasks", title: "任务" }]`。
@@ -1564,7 +1594,7 @@ export default defineExpert({
 |---|---|
 | 低 | `ui.panel`, `ui.view`, `ui.theme`, `ui.settings`, `ui.window.appearance`, `notify` |
 | 中等 | `ui.microphone`, `clipboard.read`, `clipboard.write`, `fs.read`, `composer.transform`, `composer.suggest`, `models.list`, `session.read.own`, `session.update.own`, `usage.read`, `shell.openExternal`, `background.service`, `bus.publish`, `bus.subscribe`, `audio.playback.background`, `keyboard.globalShortcut` |
-| 高 | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
+| 高 | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.run`, `agent.run.mcp`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
 
 `keyboard.globalShortcut` 与 `net.websocket` 已实现。`pi.audio.*` 已经存在并且
 可以调用，其方法仍由权限把关，但当前宿主还没有设备后端：获得授权的调用会以

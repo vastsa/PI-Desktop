@@ -1313,6 +1313,60 @@ answers with whichever code the failing service classified, in the same
 `data.errorCode` → `errorCode` → `code` precedence every other host boundary
 uses.
 
+### agent.run (requires `agent.run`)
+
+`pi.agent.run(input: PluginRunInput): Promise<PluginRunResult>` uses the user's
+configured model without disclosing credentials. `modelKey` is the opaque
+model binding key, and `messages` is the ordered initial context of `{ role:
+"user" | "assistant", content: string }` rows. An omitted `system` adds no
+Desktop system prompt. The run does not inherit an active session, memory,
+project instructions, skills, extension context, or prior run state.
+
+- `tools` defaults to none. Explicitly named tools may be `Read`, `Glob`,
+  `Grep`, `Write`, and `Edit` confined to a run-specific scratch directory,
+  or the calling plugin's own low-risk tools registered with `agent.tool.register`.
+  Use `pluginToolName(pluginId, toolName)` for registered tools and
+  `pluginToolName(pluginId, pluginMcpToolKey(serverId, toolName))` for tools
+  discovered from a declared MCP server. Its tools additionally require
+  `agent.run.mcp` and the corresponding transport
+  grant (`mcp.server.local` or `mcp.server.remote`). User-configured MCP tools,
+  other plugins' tools, shell, desktop control, and interactive approvals are
+  unavailable. Plugin tool callbacks cannot start nested runs. Authorization,
+  scope, and run liveness are checked before dispatch. No run can stand in
+  for user approval.
+- `maxTurns` bounds model turns (integer 1–32, default 8), and `timeoutMs`
+  bounds the run duration (integer 1–300,000, default 120,000). Completion,
+  failure, timeout, revocation, and unload stop further dispatch and release
+  run-owned resources. Cleanup cannot reverse completed external effects.
+- `cacheKey` optionally partitions provider prompt caching by workflow. By
+  default the group is stable for the same plugin, host user configuration,
+  and model route. The host derives a bounded opaque identifier scoped to that
+  group; it is independent of the fresh `runId`, including across restarts.
+  Only compatible routes receive a cache identifier and explicit provider
+  caching opt-outs are honored. Identical system text and tool definitions
+  preserve the request prefix, including during tool continuations. Cached
+  prefixes never restore messages, responses, tool results, or provider
+  conversation state. Actual hits are provider-dependent.
+- `keepTemporaryChat` defaults to `false`; the run does not create a project,
+  session, or history in that case. Opt-in saving requires `session.import`.
+  At most one visible temporary chat is saved per run, with displayable
+  messages, sanitized tool summaries, and the final status; no hidden
+  reasoning, credentials, or scratch directory are retained. The returned
+  `sessionId` indicates a save; `saveError` reports a save failure separately
+  and does not rerun the task.
+
+The call rejects before execution for invalid input (`INVALID_ARGUMENT`), a
+missing grant or ineligible tool (`PERMISSION_DENIED`), or an exhausted
+admission budget (`RATE_LIMITED`). A run that started reports its stop reason
+in the result.
+
+The result also includes `runId`, `text`, `stopReason` (`completed`,
+`max_turns`, `timeout`, `denied`, `failed`, or `cancelled`), model `turns`,
+`toolCalls`, and `usage`. Usage aggregates provider-reported `inputTokens`
+and `outputTokens` and includes `cacheReadTokens` or `cacheWriteTokens` when
+reported, including zero. `incomplete` indicates missing or partial usage;
+cache hits are never inferred from prompt similarity.
+
 ### clipboard / shell
 ```ts
 pi.clipboard.readText(): Promise<string>
@@ -2197,6 +2251,7 @@ Any of the following calls must be logged for audit:
 - session.getActive (the selected session's presence, never its transcript)
 - ui.revealView (view id, session id, whether a location was carried)
 - agent.complete (model key, sizes, usage — never prompt or completion text)
+- agent.run (run metadata and outcome only — never prompt, completion text, tool arguments, or raw cache key)
 - provider.oauth (plugin id, declared provider id, operation, result/error code — never credential contents)
 
 Log fields:
@@ -2225,7 +2280,7 @@ The desktop plugin runtime now implements the MVP host API surface used by local
 - `fs.readText` / `fs.stat` / `fs.readRange` / `fs.readPreview` / `fs.openDefault` / `fs.openInBrowser` / `fs.reveal` /
   `fs.writeText` / `fs.glob` / `fs.list` / `fs.remove` / `fs.requestDirectory`,
   bounded by `manifest.fs` (ADR 0088)
-- `agent.registerTool` / `unregisterTool` / `agent.complete`
+- `agent.registerTool` / `unregisterTool` / `agent.complete` / `agent.run`
 - `speech.registerAdapter` / `unregisterAdapter` (`speech.adapter.register`)
 - `models.list`, `session.getLlmContext`
 - `session.getActive` and the `session:activated` event (`ui.revealView` needs `ui.view`)

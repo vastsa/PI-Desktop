@@ -18,6 +18,7 @@ mod network_proxy;
 mod notifications;
 mod permissions;
 mod plans;
+mod plugin_agent;
 mod plugin_sessions;
 mod plugin_usage;
 mod plugins;

@@ -3099,6 +3099,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       "agent.prompt.inject": "Adjust agent instructions",
       "agent.modelContext": "Contribute text to model requests",
       "agent.complete": "Run a one-shot completion with your models",
+      "agent.run": "Run background agent tasks with your models",
+      "agent.run.mcp": "Use this plugin's MCP tools in background agent tasks",
       "composer.transform": "Transform text in the Composer",
       "composer.suggest": "Offer a suggestion in the Composer",
       "agent.extension": "Run code inside the agent",
@@ -3159,6 +3161,10 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       "agent.modelContext": "Can supply additional reference text to the model during a turn. Does not grant transcript access or control over tool approvals.",
       "agent.complete":
         "Can spend your model quota on a one-shot completion. The plugin never receives your API keys.",
+      "agent.run":
+        "Can spend your model quota on multi-step tasks and use selected tools without opening a chat. It does not automatically read your conversations. Saving a run as a chat requires a separate permission.",
+      "agent.run.mcp":
+        "Can invoke the MCP tools this plugin declares without asking at each call. The corresponding local or remote MCP server permission is still required. Calls can send data to the server and have effects outside the app.",
       "composer.transform":
         "Lets this plugin transform text you explicitly select in the Composer. It receives the draft and selected model key, but no conversation history or attachments.",
       "composer.suggest":

@@ -446,6 +446,7 @@ function buildApi() {
         tools.delete(name);
         await call("agent.unregisterTool", [name]);
       },
+      run: (input) => call("agent.run", [input ?? {}]),
       complete: (input) => call("agent.complete", [input ?? {}]),
     },
     models: {

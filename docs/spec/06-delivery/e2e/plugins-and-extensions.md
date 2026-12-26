@@ -2397,6 +2397,46 @@ window; opening a normal panel afterward must still work.
   `plugin-session-context.test.ts`, `subagent-wiring.test.mjs`); full UI
   journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-plugin-agent-run: Isolated background runs, provider cache grouping, and optional chat
+
+- **Preconditions**: Isolated Desktop profile, loopback model endpoint capturing
+  requests, and development plugins with harmless local and MCP fixtures.
+  Start an ordinary chat with an identifiable history and use no paid providers.
+- **Steps and expected results**:
+  1. Try `pi.agent.run` with only `agent.complete` granted: no provider/tool
+     call occurs. Install or update with `agent.run`; review shows a separate
+     high-risk grant. Review `agent.run.mcp` separately; a transport grant
+     alone must not enable background calls.
+  2. Run two distinct inputs concurrently with the same default group. Repeat
+     using an explicit group and after a restart. Capture unique run IDs,
+     stable system/tool/message prefixes and compatible cache routing within a
+     group, but different keys across plugins, model routes, or explicit
+     groups. Disable caching or use an unsupported route; no unsupported
+     cache field or continuation pointer is sent. No request contains Desktop
+     chat context, another run's inputs, or another run's tool results.
+  3. Omit `tools` and inspect the empty model tool catalog. Then explicitly
+     select an allowed tool and script two calls followed by final text. Verify
+     turns and call counts, stable prefixes on continuation, and usage with
+     reported zeroes, missing fields, and partial per-turn reports. These
+     checks do not establish actual provider cache hits.
+  4. Try paths outside scratch storage, tools requiring user approval, a
+     nested run from a plugin tool callback, other plugins' tools, and
+     user-configured MCP tools. All are refused. Run the plugin's own MCP
+     fixture with both required grants, then revoke permission or unload
+     during a held run. Also exercise timeout, max turns, and provider failure.
+     Verify named outcomes, no subsequent dispatch, and scratch cleanup.
+  5. Verify no project, chat, or history was added. Opt into saving without
+     `session.import` and verify no write. Enable the grant and repeat;
+     verify exactly one visible chat with the returned `sessionId`, surviving
+     restart, with no credentials, hidden reasoning, or scratch state. Force a
+     save failure and verify `saveError` does not replace the run outcome or
+     replay the model/tool work. Recheck one-shot and ordinary chat behavior.
+- **Specs linked**: `07-plugins/03-plugin-api.md`,
+  `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
+- **Acceptance**: G (plugin agent tools), F (persistence), Security
+- **Milestone**: M5
+- **Status**: Draft (isolated candidate scenario; no live provider required)
+
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable
 
 - **Preconditions**: A packaged or development build of PI-Desktop.
