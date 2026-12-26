@@ -22,6 +22,10 @@
   in File Manager with an explicit open-request receipt. Verify `pi.file-manager`
   `history` is suppressed for isolated worktrees and mid-flight cross-project
   transitions (including case-distinct paths on case-sensitive Linux).
+- Open a depth-one clone in File Manager. History and commit details report
+  that the layout is unsupported. Complete the clone's history with
+  `git fetch --unshallow` and refresh. The same commit now shows its actual
+  changes. A genuine root commit still lists its initial files as added.
 - Verify leading-edge pointer drag and keyboard resizing clamps width to
   260–520px, persists globally across sessions, and resets to automatic sizing
   on double-click. Verify bare clicks on the resize handle do not persist width.
@@ -68,6 +72,7 @@
   and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
   two opens, retained draft, unload cleanup, cold load).
 - Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
+- Bundled plugin shallow-history path: `apps/desktop/test/file-manager-git-history.test.mjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
 
 Status: Automated (unit / component / Electron E2E):
