@@ -37,7 +37,7 @@ const entries = [
     name: "@earendil-works/pi-ai",
     patch: `patches/@earendil-works__pi-ai@${targetVersion}.patch`,
     packagePath: "packages/agent-runtime/node_modules/@earendil-works/pi-ai",
-    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator"],
+    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator", "relaxRequiredRefLoops"],
   },
   {
     name: "@earendil-works/pi-coding-agent",
@@ -82,6 +82,7 @@ for (const entry of entries) {
 // itself; flash-transcript.test.ts asserts it against the installed catalog.
 const piAiPatch = readFileSync(join(root, entries[1].patch), "utf8");
 for (const declarationPath of [
+  "dist/api/google-shared.d.ts",
   "dist/index.d.ts",
   "dist/types.d.ts",
   "dist/providers/compat-schema.d.ts",

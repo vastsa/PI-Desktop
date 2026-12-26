@@ -20,8 +20,9 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-ai",
-    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator"],
+    markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After", "skip_thought_signature_validator", "relaxRequiredRefLoops"],
     extra: [
+      "diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts",
       "diff --git a/dist/index.d.ts b/dist/index.d.ts",
       "diff --git a/dist/types.d.ts b/dist/types.d.ts",
       "diff --git a/dist/providers/compat-schema.d.ts b/dist/providers/compat-schema.d.ts",
