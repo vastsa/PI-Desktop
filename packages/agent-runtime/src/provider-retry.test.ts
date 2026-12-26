@@ -11,6 +11,7 @@ import {
   classifyProviderError,
   createProviderRetryStream,
   delayWithAbort,
+  matchesAdditionalProviderRetry,
   isOpaqueBadRequest,
   isTransientProviderRetryCode,
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
@@ -1917,5 +1918,21 @@ describe("deterministic client-side and local JS runtime errors", () => {
       );
       expect(retrySleep).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe("additional provider retries", () => {
+  const rules = [{ providerId: "relay", statusCode: 402, keyword: "credit" }];
+  it("prefers a captured HTTP failure status and requires the active binding", () => {
+    const error = classifyAgentError("401: credit unavailable");
+    expect(matchesAdditionalProviderRetry(error, rules, "relay", 402)).toBe(true);
+    expect(matchesAdditionalProviderRetry(error, rules, "other", 402)).toBe(false);
+    expect(matchesAdditionalProviderRetry(error, rules, "relay", 200)).toBe(false);
+    expect(matchesAdditionalProviderRetry(classifyAgentError("402: other"), rules, "relay")).toBe(false);
+  });
+
+  it.each(["TURN_ABORTED", "CONTEXT_TOO_LARGE", "INTERNAL"])("keeps %s terminal", (code) => {
+    const error = { ...classifyAgentError("402: credit unavailable"), code };
+    expect(matchesAdditionalProviderRetry(error, rules, "relay")).toBe(false);
   });
 });

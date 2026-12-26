@@ -122,7 +122,7 @@ export class OfflineSidecar {
     const envelope = frame.params;
     this.events.push(envelope);
     const event = envelope.event;
-    const expectedError = (error) => this.expectContextValidationError &&
+    const expectedError = (error) => this.expectedProviderError?.(error) || this.expectContextValidationError &&
       error?.code === "INTERNAL" && error.retriable === false &&
       error.details?.origin === "local" && error.details?.phase === "context-validation";
     if (event.type === "message_end") {
