@@ -97,7 +97,6 @@ export function LiveVoiceDetails({ t, call, status, transcripts, open, onClose, 
           </TooltipButton>
         </div>
         <div className="live-voice-service-label">
-          <span className="live-voice-hint">{t("liveVoice.provider")}</span>
           <strong>{provider?.providerLabel ?? t("liveVoice.providerUnavailable")}</strong>
           <span className="live-voice-hint">{t(`liveVoice.adapters.${call.adapterId}.title`)}</span>
         </div>
@@ -116,7 +115,9 @@ export function LiveVoiceDetails({ t, call, status, transcripts, open, onClose, 
                   <IconExternal size={15} aria-hidden="true" />
                 </TooltipButton>
               </div>
-              <p className="live-voice-hint">{t(workBinding.contextEnabled ? "liveVoice.contextShared" : "liveVoice.contextNotShared")}</p>
+              {!workBinding.contextEnabled ? (
+                <p className="live-voice-hint">{t("liveVoice.contextNotShared")}</p>
+              ) : null}
               {activeSessionId !== workBinding.workSessionId ? (
                 <p className="live-voice-hint">{t("liveVoice.viewingDifferentSession", {
                   label: viewingSession

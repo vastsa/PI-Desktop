@@ -1589,7 +1589,7 @@
   border: 1px solid var(--ds-border-default);
   border-radius: var(--radius-md-plus);
   background: var(--ds-bg-elevated-opaque);
-  padding: 16px;
+  padding: 14px;
   color: var(--ds-text-primary);
   box-shadow: var(--ds-shadow-dialog);
   font-size: var(--text-xs);
@@ -1641,42 +1641,45 @@
   text-align: right;
 }
 
-/* Sections inside the popover are set apart by space alone (D297). */
-.context-inspector-window,
+/* Sections inside the popover are separated by quiet spacing and subtle rhythm. */
 .context-inspector-kpis,
 .context-inspector-summary,
 .context-inspector-compaction {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .context-inspector-window {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  color: var(--ds-text-secondary);
-  font-size: var(--text-xs);
+  gap: 10px;
+  margin-top: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-.context-inspector-window > span:first-child {
-  color: var(--ds-text-muted);
-  font-size: var(--text-2xs);
-}
-
 .context-inspector-window strong {
-  margin-left: auto;
-  color: var(--ds-text-primary);
+  color: var(--ds-text-secondary);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 
-.context-inspector-window-percent {
-  display: inline-block;
-  min-width: 4ch;
-  color: var(--ds-text-muted);
-  text-align: right;
+.context-inspector-ceiling {
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
   white-space: nowrap;
+}
+
+.context-inspector-compact-row {
+  margin-top: 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+}
+
+.context-inspector-compact-row strong {
+  color: var(--ds-text-secondary);
+  font-weight: var(--font-weight-medium);
 }
 
 .context-inspector-kpis {

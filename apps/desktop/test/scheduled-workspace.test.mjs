@@ -446,7 +446,7 @@ test("the editor states an interval as a count plus its unit", async () => {
     assert.match(minutes, /class="scheduled-interval"/);
     assert.match(minutes, /value="90"/);
     assert.match(minutes, /Minutes/);
-    assert.match(minutes, /Runs once per interval/);
+    assert.doesNotMatch(minutes, /Runs once per interval/);
 
     const hours = await editor({
       ...TASK_INTERVAL,

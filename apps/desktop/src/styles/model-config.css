@@ -1018,19 +1018,31 @@
 
 .provider-chosen-advanced-toggle {
   flex: none;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  background: var(--ds-tile-deep);
-  color: var(--ds-text-muted);
-  font-size: var(--text-3xs);
-  line-height: var(--leading-normal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--ds-text-faint);
   cursor: pointer;
+}
+
+.provider-chosen-advanced-toggle svg {
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .provider-chosen-advanced-toggle:hover,
 .provider-chosen-advanced-toggle[aria-expanded="true"] {
-  background: var(--ds-bg-active);
+  background: var(--ds-bg-hover);
   color: var(--ds-text-primary);
+}
+
+.provider-chosen-advanced-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 
 .provider-chosen-advanced-toggle:focus-visible,
