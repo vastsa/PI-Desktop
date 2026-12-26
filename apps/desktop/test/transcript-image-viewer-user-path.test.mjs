@@ -39,8 +39,8 @@ const sessionId = "fixture";
 const message = (id, role, content, extra = {}) => ({
   id, role, content, status: "complete", createdAt: "2026-12-02T00:00:00.000Z", ...extra,
 });
-const user = message("user", "user", "Compare these screenshots", { attachments: [
-  { kind: "image", name: "before.png", ref: "attachments/" + "a".repeat(64), mimeType: "image/png" },
+const user = message("user", "user", "@before.png Compare these screenshots", { attachments: [
+  { kind: "image", name: "before.png", inlinePath: "@before.png", ref: "attachments/" + "a".repeat(64), mimeType: "image/png" },
   { kind: "image", name: "after.png", ref: "attachments/" + "b".repeat(64), mimeType: "image/png" },
 ] });
 const generated = message("generate", "tool", "", {
@@ -91,6 +91,12 @@ window.fx = {
         </TranscriptDisclosureProvider>
       </SlotSessionProvider></I18nextProvider>,
     ));
+  },
+  inlineImageOffset() {
+    const body = document.querySelector(".message-user-text");
+    const chip = body.querySelector(".message-attachment-image-chip button").getBoundingClientRect();
+    const text = body.querySelector("[data-source-start]").getClientRects()[0];
+    return (chip.top + chip.bottom - text.top - text.bottom) / 2;
   },
   viewer() {
     const dialog = viewer();
@@ -162,6 +168,9 @@ app.whenReady().then(async () => {
   await wait("Boolean(window.fx)");
   await evaluate("window.fx.mount()");
   await wait("document.querySelectorAll('.chat-image-local').length === 2 && document.querySelector('.chat-image-chip') && document.querySelector('.generated-image-preview img')");
+
+  const offset = await evaluate("window.fx.inlineImageOffset()");
+  assert.ok(Math.abs(offset) <= 2, "Inline image offset from text: " + offset + "px");
 
   // A loaded local image is a named button; a failed one keeps its file chip.
   assert.deepEqual(await evaluate(image("Second chart") + ".getAttribute('role') + ':' + " + image("Second chart") + ".tabIndex"), "button:0");
