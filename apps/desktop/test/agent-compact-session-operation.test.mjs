@@ -76,9 +76,7 @@ function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
     "../runtime/background-stop": {
       stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
     },
-    "../runtime/subagent-handoff": load("../electron/main/runtime/subagent-handoff.ts", {
-      "./background-continuations": {},
-    }),
+    "../runtime/subagent-handoff": hostRuntime,
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),

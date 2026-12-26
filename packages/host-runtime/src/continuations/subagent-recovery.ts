@@ -1,5 +1,5 @@
 import type { SubagentDeliveryItem, SubagentLiveSummary, UiMessage } from "@pi-desktop/shared";
-import type { DeliveryClient, LiveList, ReportBatch } from "./subagent-handoff";
+import type { DeliveryClient, LiveList, ReportBatch } from "./subagent-handoff.js";
 
 type Run = { owner: DeliveryClient; summary: SubagentLiveSummary; delivery?: SubagentDeliveryItem };
 type Issue = NonNullable<SubagentLiveSummary["issue"]>;

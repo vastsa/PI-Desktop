@@ -1,9 +1,9 @@
 import {
   backgroundContinuationOrigin,
-  backgroundBatchCompletionMessage,
+  deliverContinuation,
   type ContinuationCircuitBreaker,
 } from "../runtime/background-continuations";
-import { assertReportCurrent, persistTaskReport, recordPromptReceipt, type DeliveryView } from "../runtime/subagent-handoff";
+import { assertReportCurrent, recordPromptReceipt, type DeliveryView } from "../runtime/subagent-handoff";
 import { stopBackgroundWorkOrThrow } from "../runtime/background-stop";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, type RemoteWorkspace, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
@@ -821,49 +821,13 @@ export function registerAgentIpc({
     // Only the Host claim can enable a silent completion reply on this turn.
     if (isTrustedCompletionNotice) completionNoticeTurns.add(durableTurnId);
     try {
-      let completion: UiMessage | undefined;
-      if (background) {
-        if (background.kind === "subagent") {
-          completion = await persistTaskReport(background, req.sessionId, durableTurnId, host, sidecar,
-            () => getHost() === host && getSidecar() === sidecar && isTurnDispatchable(req.sessionId, durableTurnId), emitAgentEvent, requestId);
-        } else {
-          if (getHost() !== host || getSidecar() !== sidecar || launch.sidecarParams.remoteWorkspace || !isTurnDispatchable(req.sessionId, durableTurnId)) {
-            throw new Error("Background continuation admission expired");
-          }
-          const batchIds = background.ids && background.ids.length > 0 ? background.ids : [background.id];
-          let snapshots: unknown[];
-          if (batchIds.length > 1) {
-            const batch = await host.call<{ jobs: unknown[] }>("backgroundContinuations.claimBatch", {
-              sessionId: req.sessionId,
-              ids: batchIds,
-              turnId: durableTurnId,
-            });
-            snapshots = batch.jobs;
-          } else {
-            const snapshot = await host.call("backgroundContinuations.claim", {
-              sessionId: req.sessionId,
-              id: batchIds[0],
-              turnId: durableTurnId,
-            });
-            snapshots = [snapshot];
-          }
-          const claimedIds = snapshots
-            .map((entry) => (entry as { job?: { id?: unknown } } | null)?.job?.id)
-            .filter((id): id is string => typeof id === "string" && id.length > 0);
-          completion = backgroundBatchCompletionMessage(
-            claimedIds.length > 0 ? claimedIds : batchIds,
-            durableTurnId,
-            snapshots,
-            background.sourceTurnId,
-            requestId,
-          );
-          await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
-          emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
-          if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) {
-            throw new Error("Background continuation dispatch expired");
-          }
-        }
-      }
+      const completion = background ? await deliverContinuation(
+        background, req.sessionId, durableTurnId, host, sidecar,
+        () => getHost() === host && getSidecar() === sidecar &&
+          (background.kind === "subagent" || !launch.sidecarParams.remoteWorkspace) &&
+          isTurnDispatchable(req.sessionId, durableTurnId),
+        emitAgentEvent, requestId,
+      ) : undefined;
       result = await sidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",
         {
