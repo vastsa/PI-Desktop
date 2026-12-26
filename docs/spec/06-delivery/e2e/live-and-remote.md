@@ -1115,3 +1115,6 @@ Kill host-core during a wait and check that the
 request is interrupted even when the replacement returns an empty list. Check device
 revocation before claim. Separately hold an explorer task while a promoted
 turn runs, then verify TaskReport delivery before the ordinary queue drains.
+Inject an Agent Host ingestion failure separately on the assistant message
+and the deferred terminal event. Verify that the first reply is persisted,
+both the turn and request complete, and the next queued input runs once.

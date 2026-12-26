@@ -154,8 +154,20 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     void requests.finish(info).then(terminal => {
       if (state.stopping) return;
       const status = !info.settled || info.reason === "aborted" ? "interrupted" : info.reason === "error" ? "failed" : "completed";
-      if (terminal && info.settled && (terminal.event.type === "error" || info.reason !== "error")) agentHost.ingest(terminal, { interrupted: status === "interrupted" });
-      else agentHost.endTurn(info.sessionId, info.turnId, status, info.errorCode ? {
+      let ingested = false;
+      if (terminal && info.settled && (terminal.event.type === "error" || info.reason !== "error")) {
+        try {
+          agentHost.ingest(terminal, { interrupted: status === "interrupted" });
+          ingested = true;
+        } catch (error) {
+          // Deferred terminals run outside RuntimeService.emit. Release only
+          // the still-active turn using its already persisted outcome.
+          log("warn", "terminal event ingest failed", {
+            sessionId: info.sessionId, turnId: info.turnId, type: terminal.event.type, error: String(error),
+          });
+        }
+      }
+      if (!ingested) agentHost.endTurn(info.sessionId, info.turnId, status, info.errorCode ? {
         error: { code: info.errorCode, message: info.errorCode, retriable: false, traceId: "" },
       } : {});
       agentHost.kick(info.sessionId);

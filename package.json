@@ -134,7 +134,7 @@
     "test:e2e:context-strategy-budget": "node scripts/e2e-context-strategy-budget.mjs",
     "test:e2e:collaboration": "node scripts/e2e-session-collaboration.mjs",
     "test:e2e:session-completion": "node scripts/e2e-session-completion.mjs",
-    "test:e2e:headless-continuation": "node scripts/e2e-headless-continuation.mjs && node scripts/e2e-headless-continuation.mjs --delegate && node scripts/e2e-headless-continuation.mjs --restart-sidecar && node scripts/e2e-headless-continuation.mjs --slow-sidecar && node scripts/e2e-headless-continuation.mjs --restart-host && node scripts/e2e-headless-continuation.mjs --revoke",
+    "test:e2e:headless-continuation": "node scripts/e2e-headless-continuation.mjs && node scripts/e2e-headless-continuation.mjs --delegate && node scripts/e2e-headless-continuation.mjs --restart-sidecar && node scripts/e2e-headless-continuation.mjs --slow-sidecar && node scripts/e2e-headless-continuation.mjs --restart-host && node scripts/e2e-headless-continuation.mjs --revoke && node scripts/e2e-headless-continuation.mjs --fail-ingest=message_end && node scripts/e2e-headless-continuation.mjs --fail-ingest=agent_end",
     "test:e2e:remote-host": "node scripts/e2e-remote-host.mjs",
     "test:e2e:remote-file-manager": "node scripts/e2e-remote-file-manager.mjs",
     "test:e2e:remote-mvp": "node scripts/e2e-remote-mvp.mjs",

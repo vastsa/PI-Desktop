@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { channel } from "node:diagnostics_channel";
-import { join } from "node:path";
+import { mock } from "node:test";
+import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +13,7 @@ import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { RacpClient, wsClientTransport } from "../packages/racp/dist/index.js";
 
 const dataDir = await mkdtemp(join(tmpdir(), "pi-request-"));
+process.env.PATH = [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter);
 process.env.HOME = process.env.USERPROFILE = dataDir;
 const { startPiHost } = await import("../apps/pi-host/dist/app.js");
 const { parseArgs, resolveConfig } = await import("../apps/pi-host/dist/config.js");
@@ -29,11 +31,18 @@ const poll = setInterval(() => {
 setTimeout(() => process.exit(1), 60000).unref();`);
 const revoke = process.argv.includes("--revoke");
 const delegate = process.argv.includes("--delegate");
+const failEvent = process.argv.find(arg => arg.startsWith("--fail-ingest="))?.split("=")[1];
 const worker = Promise.withResolvers();
 let round = 0, failure, app, client;
 let promoted = 0, ordinary = 0, workers = 0;
 async function respond(messages) {
   const user = JSON.stringify(messages.findLast(row => row.role === "user")?.content);
+  if (failEvent) {
+    assert.ok(++round <= 2, "duplicate prompt");
+    assert.match(user, round === 1 ? /First question/ : /Second question/);
+    if (round === 1) await worker.promise;
+    return { content: round === 1 ? "Durable answer." : "Queue advanced." };
+  }
   if (delegate && user?.includes("Worker question")) {
     assert.equal(++workers, 1);
     await worker.promise;
@@ -104,7 +113,8 @@ const provider = createServer(async (req, res) => {
 
 try {
   await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
-  const host = new Host(resolveHostBinary(), dataDir, { quiet: true });
+  const hostBinary = resolveHostBinary();
+  const host = new Host(hostBinary, dataDir, { quiet: true });
   let sessionId;
   await host.start();
   try {
@@ -120,7 +130,7 @@ try {
     sessionId = session.id;
     await host.call("session.configure", { id: sessionId, mode: "agent", permissionMode: "auto" });
   } finally { await host.stop(); }
-  const config = resolveConfig(parseArgs(["--data-dir", dataDir, "--browse-root", dataDir, "--port", "0"]));
+  const config = resolveConfig(parseArgs(["--host-core", hostBinary, "--data-dir", dataDir, "--browse-root", dataDir, "--port", "0"]));
   const slowRestart = process.argv.includes("--slow-sidecar");
   const restart = slowRestart || process.argv.includes("--restart-sidecar");
   if (slowRestart) {
@@ -162,8 +172,22 @@ try {
   const { deviceToken, deviceId } = await client.request("connection/pair", { deviceLabel: "fixture" });
   await client.close();
   await connect(deviceToken);
+  let injected = false;
+  if (failEvent) {
+    const ingest = app.agentHost.ingest.bind(app.agentHost);
+    mock.method(app.agentHost, "ingest", (envelope, meta) => {
+      const event = envelope.event;
+      if (!injected && !envelope.parentToolCallId && event.type === failEvent &&
+          (event.type !== "message_end" || event.message.role === "assistant")) {
+        injected = true;
+        throw new Error("injected " + failEvent);
+      }
+      return ingest(envelope, meta);
+    });
+  }
+  const text = failEvent ? "First question" : delegate ? "Delegate and wait." : "Run both jobs.";
   const { turn } = await client.request("turn/start", {
-    sessionId, input: { text: delegate ? "Delegate and wait." : "Run both jobs." }, context: { requestId: "call", idempotencyKey: "once" },
+    sessionId, input: { text }, context: { requestId: "call", idempotencyKey: "once" },
   });
   async function until(status, count, requestId = turn.id) {
     const deadline = Date.now() + 45000;
@@ -171,17 +195,32 @@ try {
       if (failure) throw failure;
       const { request } = await client.request("request/get", { sessionId, requestId });
       assert.equal(request.requestId, requestId);
-      if (request.status === status && round === count) return console.log(status, round);
+      if (request.status === status && (count === undefined || round === count)) return console.log(status, round);
       if (["completed", "failed", "interrupted"].includes(request.status)) assert.fail(JSON.stringify(request));
       await delay(100);
     } while (Date.now() < deadline);
     assert.fail("timeout awaiting " + status + " at round " + round);
   }
-  await until("waiting_background", 2);
-  await assert.rejects(client.request("request/get", { sessionId: "other", requestId: turn.id }),
-    error => error.code === "NOT_FOUND");
+  const queue = async text => (await client.request("turn/start", {
+    sessionId, admission: "queue", input: { text }, context: { requestId: text, idempotencyKey: text },
+  })).turn;
+  let next;
+  if (failEvent) {
+    next = await queue("Second question");
+    assert.equal(next.status, "queued");
+    worker.resolve();
+    await until("completed");
+    assert.equal(injected, true);
+  } else {
+    await until("waiting_background", 2);
+    await assert.rejects(client.request("request/get", { sessionId: "other", requestId: turn.id }),
+      error => error.code === "NOT_FOUND");
+  }
   assert.equal((await client.request("turn/get", { turnId: turn.id })).turn.status, "completed");
-  if (hostLoss) {
+  if (next) {
+    await until("completed", 2, next.id);
+    assert.equal((await client.request("turn/get", { turnId: next.id })).turn.status, "completed");
+  } else if (hostLoss) {
     await crash();
     await writeFile(join(project, "release-1"), "");
     await until("interrupted", 2);
@@ -195,9 +234,6 @@ try {
     await writeFile(join(project, "release-1"), "");
     await until("interrupted", 2);
   } else if (delegate) {
-    const queue = async text => (await client.request("turn/start", {
-      sessionId, admission: "queue", input: { text }, context: { requestId: text, idempotencyKey: text },
-    })).turn;
     const later = await queue("Ordinary question");
     const first = await queue("Promoted question");
     assert.equal(later.status, "queued");
@@ -245,9 +281,16 @@ try {
     }
   }
   const { items } = await history();
-  assert.equal(items.filter(item => item.content.role === "user").length, delegate ? 3 : 1);
-  if (!revoke && !hostLoss) assert.match(JSON.stringify(items), delegate ? /Report delivered/ : /Both jobs finished/);
+  if (failEvent) {
+    assert.equal(items.filter(item => item.content.role === "user").length, 2);
+    assert.match(JSON.stringify(items), /Durable answer/);
+    assert.match(JSON.stringify(items), /Queue advanced/);
+  } else {
+    assert.equal(items.filter(item => item.content.role === "user").length, delegate ? 3 : 1);
+    if (!revoke && !hostLoss) assert.match(JSON.stringify(items), delegate ? /Report delivered/ : /Both jobs finished/);
+  }
 } finally {
+  mock.restoreAll();
   worker.resolve();
   await client?.close();
   await app?.stop();
