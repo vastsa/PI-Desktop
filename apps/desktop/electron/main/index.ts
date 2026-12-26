@@ -743,7 +743,6 @@ const continuationServices = createAsyncContinuationServices({
   onSessionDrained: onBackgroundWorkDrained,
 });
 const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
-
 const modeServices = createModeServices({
   getHost,
   getAgentHostBridge: () => mainState.agentHostBridge,
@@ -853,7 +852,8 @@ let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
   guardModeSettlement: modeServices.runs.guardGoalSettlement,
   observeBackgroundResult: backgroundContinuations.observe,
-  subagentContinuations, runtimeState,
+  subagentContinuations,
+  runtimeState,
   steeringReplies,
   logger,
   sendToRenderer,
