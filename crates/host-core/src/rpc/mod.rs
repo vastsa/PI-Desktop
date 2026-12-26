@@ -14,6 +14,7 @@ mod modes_rpc;
 mod plugin_reviews_rpc;
 mod project_group_rpc;
 mod project_remove_rpc;
+mod provider_preferences;
 mod remote_tools;
 mod response_limits;
 mod review_actions_rpc;
@@ -2504,20 +2505,9 @@ pub(crate) async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "providers": list }))
         }
-        "providers.reorder" => {
-            let input: providers::ProviderReorderInput = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let moved = providers::reorder_providers(&st.db, &st.secrets, input)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            if !moved {
-                return Err(rpc_err(
-                    1002,
-                    "provider or reorder target not found",
-                    "INVALID_PARAMS",
-                ));
-            }
-            Ok(json!({ "ok": true }))
+        "providers.reorder" => provider_preferences::reorder(&state, params).await,
+        "providers.setModelContextPercent" => {
+            provider_preferences::context_percent(&state, params).await
         }
         "providers.create" => {
             let input: ProviderCreateInput = serde_json::from_value(params)
@@ -4499,6 +4489,9 @@ pub(crate) async fn handle_request(
                     return serde_json::to_value(tool_aborted_result(&p, call_started))
                         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"));
                 }
+                let mut capture = session_artifacts_rpc::bind_capture(
+                    &state, &data_dir, &p, &tx, remote_workspace.is_none(), pending_review.is_some(),
+                ).await;
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
                     let (shell_id, cancellation, auto_delivery_enabled) = {
@@ -4561,9 +4554,7 @@ pub(crate) async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
-                        artifact_capture: crate::session_artifacts::Capture::bind(
-                            &state, &data_dir, &p, &tx,
-                        ),
+                        artifact_capture: capture.take(),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
                             && eligible_for_auto_delivery,
@@ -4577,11 +4568,8 @@ pub(crate) async fn handle_request(
                 }
 
                 let mut result = if session_artifacts_rpc::presents_file(&p) {
-                    let capture =
-                        crate::session_artifacts::Capture::bind(&state, &data_dir, &p, &tx)
-                            .filter(|_| !workspace_only && remote_workspace.is_none());
                     session_artifacts_rpc::present(
-                        capture,
+                        capture.take(),
                         &p,
                         ws_path.as_deref(),
                         scratch_path.as_deref(),
@@ -4646,15 +4634,7 @@ pub(crate) async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                session_artifacts_rpc::finalize_review(
-                    &state,
-                    &tx,
-                    &data_dir,
-                    &p,
-                    pending_review,
-                    &mut result,
-                )
-                .await?;
+                session_artifacts_rpc::finalize_review(capture, &p, pending_review, &mut result).await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn

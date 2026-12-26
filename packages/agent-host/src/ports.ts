@@ -43,7 +43,7 @@ export type TrustedModeOrigin = "host" | "approval";
 /** Main-only identity: serialized input cannot request an automatic turn. */
 export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
 export type TrustedBackgroundContinuation =
-  | { kind?: "bash"; id: string; ids?: string[]; host: object; sourceTurnId?: string }
+  | { kind?: "bash"; id: string; ids?: string[]; host: object; sourceTurnId?: string; requestId?: string }
   | {
       kind: "subagent";
       id: string;
@@ -53,6 +53,8 @@ export type TrustedBackgroundContinuation =
     };
 
 export type TurnStartRequest = {
+  /** A promoted row opening its own turn shares the steering quiet window. */
+  immediateSend?: boolean;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
   sessionId: string;

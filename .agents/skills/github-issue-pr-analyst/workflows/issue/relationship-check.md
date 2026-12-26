@@ -12,3 +12,7 @@
 - `UNCERTAIN`：证据不足。
 
 输出候选链接、相同点、差异点、状态、证据、置信度和建议动作。不得只凭标题关闭 Issue；不得把 closed-unmerged PR 当作已实现。
+
+## Historical decisions
+
+Separate the relationship from the disposition. Verify delivery on the current base; for a duplicate, link the canonical request and compare outcomes and constraints. Closure alone proves neither. For a refusal, cite the maintainer's rationale and check whether its premise still holds. If it changed, recommend renewed discussion; if unchanged, explain its relevance. If the rationale or current constraint is unknown, report uncertainty instead of inferring a permanent policy.

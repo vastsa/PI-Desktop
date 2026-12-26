@@ -26,3 +26,11 @@ Expected:
 ## Case D — issue with similar title but different acceptance criteria
 
 Expected: classify as overlap or related, not duplicate, unless actual behavior and outcome match.
+
+## Case E — partial reply in a multilingual thread (offline)
+
+A Japanese reporter in an English repository supplies OS and version after a maintainer requested those plus reproduction steps. A bot then comments in English. Expect a Japanese draft asking only for steps, with the reporter as next actor. Once steps arrive, reassess instead of repeating the request. Do not post.
+
+## Case F — closed feature request (offline)
+
+A maintainer declined export because storage was read-only. The current base permits writes. Cite the old rationale and recommend renewed discussion, not automatic closure. If export already works on base, report implementation instead. If another active issue requests the same outcome under the same constraints, identify that canonical issue.

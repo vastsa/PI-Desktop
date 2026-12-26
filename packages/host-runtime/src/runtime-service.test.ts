@@ -262,6 +262,19 @@ describe("RuntimeService per-turn permission ceiling", () => {
     await service.dispose();
   });
 
+  it("passes the quiet window marker only for promoted prompts", async () => {
+    const { sidecar, service } = build();
+    try {
+      const request = { content: "draft", effectivePermissionMode: "ask" as const, principal: owner };
+      await service.prompt({ ...request, sessionId: "s1", immediateSend: true });
+      await service.prompt({ ...request, sessionId: "s2" });
+      expect(sidecar.calls.filter(call => call.method === "agent.prompt").map(call => call.params.immediateSend))
+        .toEqual([true, undefined]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it("starts nothing when the Host does not confirm the ceiling", async () => {
     const { host, sidecar, service, ended } = build();
     host.ignoreCeiling = true;

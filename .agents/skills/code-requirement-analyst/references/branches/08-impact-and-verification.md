@@ -29,7 +29,7 @@ Identify the smallest useful test layers:
 - migration/compatibility tests for persisted data and versions;
 - manual verification only where automation is unsuitable.
 
-For each test, state what it proves. Do not claim tests passed unless actually run.
+For each proposed check, name the public entry point, observable result and failure it would detect. State any material blind spot: if the defect could survive a passing check (for example, a mock supplies correct routing), add the smallest check exercising the missing boundary or record the residual risk. Distinguish proposed checks from inspected tests and actual runs.
 
 ## Risk register
 

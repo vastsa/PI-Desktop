@@ -2,7 +2,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.2-beta.5";
+export const APP_VERSION = "0.25.2-beta.6";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -327,6 +327,7 @@ export const IPC = {
     providersReorder: "pi-desktop/providers/reorder",
     providersCreate: "pi-desktop/providers/create",
     providersUpdate: "pi-desktop/providers/update",
+    providersSetModelContextPercent: "pi-desktop/providers/setModelContextPercent",
     providersDelete: "pi-desktop/providers/delete",
     /**
      * Set or clear one provider's API key. Separate from `providersUpdate`

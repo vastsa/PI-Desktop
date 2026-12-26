@@ -1,4 +1,4 @@
-import { formatTokenCount, type ModelInfo, type ProviderPublic } from "@pi-desktop/shared";
+import type { ModelInfo, ProviderPublic } from "@pi-desktop/shared";
 import type { TFunction } from "i18next";
 import type { CSSProperties, RefObject } from "react";
 import { IconCheck, IconEye, IconSearch, IconSettings, IconSparkles, IconX } from "../../../components/icons";
@@ -10,6 +10,8 @@ import {
   sameComposerModelId,
 } from "../../../lib/composer-models";
 import { providerDisplayName } from "../../../lib/provider-display";
+import { formatContextBudget, modelContextCapacity } from "../../../lib/context-usage";
+import { ModelContextScrub, type ContextScrubOptions } from "./ModelContextScrub";
 import type { ComposerModelSection } from "./hooks/useComposerModelMenu";
 
 export type ComposerModelGroup = {
@@ -19,6 +21,7 @@ export type ComposerModelGroup = {
 };
 
 type ModelRowProps = {
+  scrub?: ContextScrubOptions;
   t: TFunction;
   provider: ProviderPublic;
   model: ModelInfo;
@@ -30,65 +33,73 @@ type ModelRowProps = {
   selectModel: (provider: ProviderPublic, modelId: string) => void | Promise<void>;
 };
 
-function ModelRow({ t, provider, model, index, highlighted, active, showProvider, selectModel }: ModelRowProps) {
+function ModelRow({ t, provider, model, index, highlighted, active, showProvider, selectModel, scrub }: ModelRowProps) {
   const optionTitle = model.modelId;
   const alias = composerModelBinding(provider, model.modelId)?.alias?.trim();
   const optionDisplayName = composerModelDisplayName(provider, model.modelId);
+  const capacity = scrub && modelContextCapacity(provider, model.modelId, model, scrub.live);
+  const adjustable = capacity?.adjustable && !provider.ownerPluginId;
   return (
-    <button
-      type="button"
-      data-model-index={index}
-      title={optionTitle}
-      className={`composer-plus-item composer-model-option ${active ? "active" : ""} ${highlighted ? "kb-active" : ""}`}
-      role="menuitemradio"
-      aria-checked={active}
-      onClick={() => void selectModel(provider, model.modelId)}
-    >
-      <span className="composer-model-option-main">
-        {/*
-          One label per row, never both: the name the user set wins over the
-          catalog's, and an alias carries its own tone so which one is on
-          screen stays visible. The wire id remains the row's title.
-        */}
-        <span className={`composer-model-label ${alias ? "is-alias" : ""}`}>
-          {alias || optionDisplayName}
+    <div className="composer-model-row" data-adjustable={adjustable || undefined}>
+      <button
+        type="button"
+        data-model-index={index}
+        title={optionTitle}
+        className={`composer-plus-item composer-model-option ${active ? "active" : ""} ${highlighted ? "kb-active" : ""}`}
+        role="menuitemradio"
+        aria-checked={active}
+        onClick={() => void selectModel(provider, model.modelId)}
+      >
+        <span className="composer-model-option-main">
+          {/*
+            One label per row, never both: the name the user set wins over the
+            catalog's, and an alias carries its own tone so which one is on
+            screen stays visible. The wire id remains the row's title.
+          */}
+          <span className={`composer-model-label ${alias ? "is-alias" : ""}`}>
+            {alias || optionDisplayName}
+          </span>
+          <span className="composer-model-option-meta">
+            {showProvider ? (
+              <span className="composer-model-option-provider">{providerDisplayName(provider)}</span>
+            ) : (
+              <>
+                {composerModelBadges(model, provider).map((badge) => {
+                  const badgeLabel = t(
+                    badge === "reasoning" ? "chat.modelBadgeReasoning" : "chat.modelBadgeVision",
+                  );
+                  return (
+                    <span
+                      key={badge}
+                      className="composer-model-option-badge"
+                      title={badgeLabel}
+                      aria-label={badgeLabel}
+                      role="img"
+                    >
+                      {badge === "reasoning" ? (
+                        <IconSparkles size={12} aria-hidden="true" />
+                      ) : (
+                        <IconEye size={12} aria-hidden="true" />
+                      )}
+                    </span>
+                  );
+                })}
+                {!scrub && model.contextWindow ? (
+                  <span className="composer-model-option-ctx">{formatContextBudget(model.contextWindow)}</span>
+                ) : null}
+              </>
+            )}
+            {capacity && !adjustable && <span className="composer-model-option-ctx"
+              title={capacity.adjustable ? undefined : t("chat.contextLocked")}>{formatContextBudget(capacity.effectiveWindow)}</span>}
+          </span>
         </span>
-        <span className="composer-model-option-meta">
-          {showProvider ? (
-            <span className="composer-model-option-provider">{providerDisplayName(provider)}</span>
-          ) : (
-            <>
-              {composerModelBadges(model, provider).map((badge) => {
-                const badgeLabel = t(
-                  badge === "reasoning" ? "chat.modelBadgeReasoning" : "chat.modelBadgeVision",
-                );
-                return (
-                  <span
-                    key={badge}
-                    className="composer-model-option-badge"
-                    title={badgeLabel}
-                    aria-label={badgeLabel}
-                    role="img"
-                  >
-                    {badge === "reasoning" ? (
-                      <IconSparkles size={12} aria-hidden="true" />
-                    ) : (
-                      <IconEye size={12} aria-hidden="true" />
-                    )}
-                  </span>
-                );
-              })}
-              {model.contextWindow ? (
-                <span className="composer-model-option-ctx">{formatTokenCount(model.contextWindow)}</span>
-              ) : null}
-            </>
-          )}
+        <span className="composer-model-check-slot" aria-hidden="true">
+          {active ? <IconCheck size={13} className="composer-model-check" /> : null}
         </span>
-      </span>
-      <span className="composer-model-check-slot" aria-hidden="true">
-        {active ? <IconCheck size={13} className="composer-model-check" /> : null}
-      </span>
-    </button>
+      </button>
+      {scrub && capacity && adjustable && <ModelContextScrub t={t} providerId={provider.id} modelId={model.modelId}
+        capacity={capacity} options={scrub} />}
+    </div>
   );
 }
 
@@ -98,11 +109,13 @@ function ModelRow({ t, provider, model, index, highlighted, active, showProvider
  * Selection is owned by the caller, never by this view.
  */
 export function ComposerModelList({
+  scrub,
   t, query, setQuery, modelSearchRef, modelListRef, modelGroups,
   modelHighlight, setModelHighlight, selectedProviderId, selectedModelId, selectModel,
   recentEntries, sections, activeSection, sectionStep, selectSection, showSectionRail, searching, paneRows,
   onOpenModelSettings,
 }: {
+  scrub?: ContextScrubOptions;
   onOpenModelSettings?: () => void;
   paneRows: number;
   recentEntries: Array<{ provider: ProviderPublic; model: ModelInfo }>;
@@ -225,7 +238,7 @@ export function ComposerModelList({
                   t={t} provider={provider} model={model} index={index}
                   highlighted={modelHighlight === index}
                   active={isActive(provider, model)}
-                  showProvider selectModel={selectModel}
+                  showProvider selectModel={selectModel} scrub={scrub}
                 />
               ))}
             </div>
@@ -248,7 +261,7 @@ export function ComposerModelList({
                     t={t} provider={group.provider} model={model} index={index}
                     highlighted={modelHighlight === index}
                     active={isActive(group.provider, model)}
-                    showProvider={false} selectModel={selectModel}
+                    showProvider={false} selectModel={selectModel} scrub={scrub}
                   />
                 );
               })}

@@ -650,13 +650,14 @@ no eligible rows the sidebar does not request the collaboration list.
 - Right-clicking a tab or invoking the context-menu key on the focused tab opens
   Close Tab, Close Other Tabs, and Close All Tabs. Close Other Tabs activates the
   targeted tab and closes every other tab; it is disabled for a single tab.
-  Close All Tabs closes Browser resources and leaves the panel open on New.
+  Close All Tabs closes Browser resources and collapses the panel; reopening
+  it shows New.
 - Activating a tool that is already open activates its existing resource instead
   of replacing it, so Browser keeps its URL and Files its selection (D173).
 - Every resource can be closed from its tab. Closing the active resource selects
-  the right neighbor, then the left; closing the final tab keeps the panel open
-  on the New launcher. The viewport-fixed panel toggle hides the panel without
-  deleting tabs.
+  the right neighbor, then the left; closing the final tab collapses the panel,
+  and an explicit reopen shows the New launcher. The viewport-fixed panel toggle
+  hides the panel without deleting tabs.
 - On every platform, opening and collapsing the visible panel change only the
   internal flex allocation; native window bounds remain unchanged. The inner
   divider updates the renderer-owned panel target from 244px upward, capped by
@@ -1041,7 +1042,8 @@ of their own targets.
   steering input into the active turn. Started operations and background
   delegates keep running. The input joins at
   the next model-request boundary after the current tool batch settles.
-  An idle Send now dispatches immediately. If promotion races the Host's first
+  An idle Send now starts its turn and echoes its input immediately; its first
+  model request still waits for the shared two-second quiet window in §3.5. If promotion races the Host's first
   active-turn event or steering is temporarily refused, the Host retries at the
   next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
@@ -1050,11 +1052,11 @@ of their own targets.
   Check before resending.
   Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
-  message has already started and direct the user to Stop. With the composer
-  empty, the steering shortcut in §3.5 promotes the first waiting row the same
-  way, so Send now never requires the pointer.
-- Without Send now, the next FIFO row starts automatically after the active
-  turn completes, fails, or is aborted. A terminal event can arrive before
+  message has already started and direct the user to Stop. Only an explicit
+  Send now action on a row promotes that existing entry.
+- Without Send now, the next FIFO row waits for the full request, including
+  pending background reports and their automatic continuations. A definitive
+  failure does not pause subsequent rows. A terminal event can arrive before
   persistence releases the session; finalization must wake the queue again
   after releasing ownership. No additional send or session switch is required.
 - Abort remains immediate and never clears the queue. Queued prompts survive
@@ -1065,15 +1067,18 @@ of their own targets.
 
 - `Alt+Enter` submits the visible draft to the current turn immediately. On
   macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
-  precedence over an open autocomplete menu. An idle composer sends normally.
-- With an empty composer the same shortcut sends the first waiting follow-up
-  now, exactly as that row's Send now action does, so a prompt queued during the
-  turn is not stranded above the composer. Rows still awaiting Host admission
-  and already promoted rows are skipped. A visible draft always takes
-  precedence over the queue, and a blocked composer promotes nothing. Like the
-  row action, this does not depend on the session's steering capability: where
-  steering is unavailable the Host keeps the promoted row queued, so the
-  shortcut sends the next queued follow-up as soon as the turn ends.
+  precedence over an open autocomplete menu. An idle composer with no queued
+  rows sends normally.
+- With an empty composer the shortcut does nothing, regardless of the queue.
+  A non-empty draft takes priority over ordinary waiting rows. With no active
+  foreground turn, run the ordinary send checks first (slash-command dispatch
+  and model readiness), then admit and promote the draft as Send now; a new
+  foreground turn may start without canceling background work or waiting for
+  those rows. When no work or queue is pending, send normally without a delay.
+- Immediate drafts and promoted rows share a two-second trailing quiet window
+  in their target turn. Echo each input independently. Show only one waiting
+  hint for the newest accepted input. Ordinary sends neither join nor extend
+  the window.
 - `Shift+Enter` and `Alt+Shift+Enter` insert a newline. An Enter confirming an
   IME candidate (`isComposing` or key code 229) never sends or steers.
 - Steering appears as a user message in the current transcript, clears the

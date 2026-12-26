@@ -258,6 +258,7 @@
 }
 
 .composer-model-thinking-menu .composer-menu-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -855,6 +856,191 @@
   color: var(--ds-text-faint);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+}
+
+.composer-model-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.composer-model-row[data-adjustable] .composer-model-option {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.composer-model-row[data-adjustable] .composer-model-check-slot {
+  position: absolute;
+  right: 8px;
+}
+
+.composer-model-row[data-adjustable]:hover {
+  background: var(--ds-bg-hover);
+  border-radius: var(--radius-2xs);
+}
+
+.model-context-scrub {
+  position: relative;
+  flex: none;
+  margin-right: 26px;
+  padding: 3px 5px;
+  border-radius: var(--radius-xs);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.model-context-scrub:is([data-capped], :hover, :focus-visible, [data-adjusting]) {
+  color: var(--ds-text-primary);
+  background: var(--ds-tile-deep);
+}
+
+.model-context-scrub[data-dragging] {
+  cursor: grabbing;
+  background: var(--ds-bg-active);
+}
+
+.composer-model-row:has(.model-context-scrub[data-dragging]) {
+  background: var(--ds-bg-active);
+  border-radius: var(--radius-2xs);
+}
+
+/*
+  Two mutually exclusive faces share one grid cell: at rest the icon plus the
+  ceiling (or current/struck-ceiling once capped), and on hover, focus, or
+  while adjusting the percent and current window. An invisible widest-case
+  ghost holds the column, so digit changes and the hover swap never reflow
+  the model name or row meta.
+*/
+.model-context-scrub-value,
+.model-context-hud-value {
+  display: inline-grid;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.model-context-scrub-value {
+  align-items: center;
+  justify-items: end;
+}
+
+.model-context-hud-value {
+  align-items: baseline;
+  justify-items: start;
+}
+
+.model-context-scrub-value > *,
+.model-context-hud-value > * {
+  grid-area: 1 / 1;
+}
+
+.model-context-scrub-frame {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.model-context-scrub-rest,
+.model-context-scrub-hover,
+.model-context-hud-live,
+.model-context-hud-ghost {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.model-context-scrub-hover { visibility: hidden; }
+
+.model-context-scrub:is(:hover, :focus-visible, [data-adjusting]) .model-context-scrub-rest:not(.model-context-scrub-ghost) {
+  visibility: hidden;
+}
+
+.model-context-scrub:is(:hover, :focus-visible, [data-adjusting]) .model-context-scrub-hover:not(.model-context-scrub-ghost) {
+  visibility: visible;
+}
+
+.model-context-scrub-ghost,
+.model-context-hud-ghost {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.model-context-value-percent {
+  min-width: 4ch;
+  text-align: right;
+}
+
+.model-context-value-window {
+  display: inline-block;
+  text-align: right;
+}
+
+.model-context-value-sep,
+.model-context-total-slash,
+.model-context-total-ceiling {
+  color: var(--ds-text-faint);
+}
+
+.model-context-total-icon { flex: none; }
+
+.model-context-total-ceiling { text-decoration: line-through; }
+
+.model-context-track {
+  position: absolute;
+  inset: auto 8px 0;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0.4;
+}
+
+.model-context-track[data-dragging] {
+  height: 3px;
+  opacity: 1;
+  background: var(--ds-tile-deep);
+}
+
+.model-context-track > * {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ds-accent);
+  border-radius: var(--radius-full);
+}
+
+.model-context-track i { background: var(--ds-text-faint); }
+.model-context-track b { top: -3px; width: 2px; background: var(--ds-warning); }
+
+.model-context-hud {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  background: var(--ds-bg-elevated-opaque);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-raised-shadow);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.model-context-hud strong { white-space: nowrap; }
+.model-context-hud[data-level="warning"] { color: var(--ds-warning); }
+.model-context-hud[data-level="critical"] { color: var(--ds-error); }
+
+.model-context-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--ds-accent);
 }
 
 .composer-plus-item.active {

@@ -17,6 +17,7 @@
 | | | | |
 
 ## 4. 建议需求规格
+<!-- Complex specs: outcome → real prerequisites → acceptance check in §7. -->
 ### 功能行为
 ### 状态与数据
 ### 异常与边界
@@ -35,6 +36,7 @@
 - **替代方案及代价：**
 
 ## 7. 验收标准
+<!-- Link the requirement and independent basis to the observable check, entry point and material coverage gaps. -->
 - [ ] Given ... When ... Then ...
 
 ## 8. 假设、未知与冲突

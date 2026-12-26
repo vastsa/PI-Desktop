@@ -12,6 +12,7 @@ export type BackgroundJobSummary = {
   state: "running" | "exited" | "failed" | "stopped";
   elapsedMs: number;
   exitCode: number | null;
+  artifactError?: { code: "ARTIFACT_UNAVAILABLE"; message: string };
   stopRequested: boolean;
 };
 

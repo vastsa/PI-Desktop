@@ -1567,10 +1567,12 @@
 
 .context-inspector-ring-value {
   color: currentColor;
+  min-width: 4ch;
   font-size: var(--text-xs);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-compact);
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -1631,10 +1633,12 @@
 .context-inspector-heading-percent {
   flex: 0 0 auto;
   color: currentColor;
+  min-width: 4ch;
   font-size: var(--text-lg);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-none);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 /* Sections inside the popover are set apart by space alone (D297). */
@@ -1668,7 +1672,10 @@
 }
 
 .context-inspector-window-percent {
+  display: inline-block;
+  min-width: 4ch;
   color: var(--ds-text-muted);
+  text-align: right;
   white-space: nowrap;
 }
 

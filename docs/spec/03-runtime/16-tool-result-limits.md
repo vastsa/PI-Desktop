@@ -37,7 +37,7 @@ copy could never be fuller than the excerpt it exists to back.
 | Bash timeout | 60s default; 1–21,600s override | kill process tree + error |
 | `Edit.ops` payload | 256 KB, 200 ops | `INVALID_ARGUMENT`; further Edit caps in [18](18-line-anchored-edit-contract.md) §12 |
 
-A clipped line is not a displayed line. `Read` excludes every line it cut at
+A clipped line is not a displayed line. `Read` and `Grep` exclude lines cut at
 `MAX_LINE_CHARS` from the provenance set the `Edit` contract validates against
 ([18-line-anchored-edit-contract](18-line-anchored-edit-contract.md) §4.3), so a
 minified or generated line must be narrowed into view before it can be edited.
@@ -52,6 +52,12 @@ are what exhausted context in the first place.
 Read never refuses on file size. The former >512KB rejection told the model to
 "use Grep or Bash to sample it", which is exactly how an unpaginated read became
 a `sed`/`awk` pipeline whose output nothing bounded.
+
+Text Read and Grep tag generation scan regular files in bounded blocks up to
+the length reported by the open handle. Appends beyond that point are left
+for the next call. A short read or cancelled scan cannot publish a partial
+version. The tag covers the entire normalized input even after the display
+window fills or the normalized UTF-8 text exceeds the 2 MiB snapshot limit.
 
 ## 3. Truncation marker format
 

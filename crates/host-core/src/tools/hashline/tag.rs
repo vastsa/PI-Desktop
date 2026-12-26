@@ -4,9 +4,9 @@
 
 use sha2::{Digest, Sha256};
 
-const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
-const UTF16LE_BOM: &[u8] = &[0xFF, 0xFE];
-const UTF16BE_BOM: &[u8] = &[0xFE, 0xFF];
+pub(super) const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+pub(super) const UTF16LE_BOM: &[u8] = &[0xFF, 0xFE];
+pub(super) const UTF16BE_BOM: &[u8] = &[0xFE, 0xFF];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnding {
@@ -111,7 +111,7 @@ pub fn join_lines(lines: &[String], trailing_newline: bool) -> String {
     out
 }
 
-fn rtrim_hash_line(line: &str) -> &str {
+pub(super) fn rtrim_hash_line(line: &str) -> &str {
     line.trim_end_matches([' ', '\t', '\r'])
 }
 
@@ -138,7 +138,10 @@ pub fn hash_input(lf_text: &str) -> String {
 }
 
 pub fn tag_of_hash_input(hash_input: &str) -> String {
-    let digest = Sha256::digest(hash_input.as_bytes());
+    format_tag(&Sha256::digest(hash_input.as_bytes()).into())
+}
+
+pub(super) fn format_tag(digest: &[u8; 32]) -> String {
     let low = u16::from_be_bytes([digest[30], digest[31]]);
     format!("{low:04X}")
 }

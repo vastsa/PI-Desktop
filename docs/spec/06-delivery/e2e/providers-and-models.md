@@ -2,6 +2,16 @@
 
 ## E2E-MODEL-active-request-switch
 
+- **Context preference coverage (#3124)**: Configure A at 1000K and B at
+  400K. Drag B to 50%, exercise the wheel, keyboard and double-click reset,
+  and verify A remains selected. During A's blocked tool, press Home on A;
+  check the 13% floor, unchanged user ceiling and output limit, queued
+  status and chip. Switch to B before releasing the tool. Then start a new
+  session on A: 118,010 occupied tokens leave 9% of 130K. The next send
+  produces one summary before the next ordinary request. The runtime matrix
+  also checks locked small windows and the exact trigger boundary for both
+  built-in strategies.
+
 - **Preconditions**: Build Desktop with the Pi dependencies pinned in
   `pnpm-lock.yaml` and a native Host that supports paginated context restore.
   Use an isolated temporary home, data directory and Chromium profile, an
@@ -158,6 +168,51 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   `providerStatus`. A structured `status` field still wins over the prefix.
 - **Automated coverage:** `packages/agent-runtime/src/agent-errors.test.ts`.
 - **Specs:** `03-runtime/08-error-codes.md` §3.2.
+
+## E2E-PROVIDER-non-retriable-client-request-errors
+
+- **Preconditions:** Isolated Agent runtime classifier, retry stream, and
+  `completeOneShot` with stubbed transports; no credentials, network, or user
+  history.
+- **Steps:** Surface deterministic adapter/binding validation errors (such as
+  an invalid Google `thinkingLevelMap` for `gemini-3.1-pro-preview`, missing
+  Vertex project/location, invalid/missing Azure OpenAI base URL, or missing
+  API implementation/provider registration), missing local provider
+  credentials, and non-network JavaScript runtime errors (`TypeError`,
+  `RangeError`, `ReferenceError`, `URIError`, `EvalError`, both as native
+  instances and flattened strings, including SDK `"Connection error.: <msg>"`
+  wrappers, keyword-shadowed names, loose mid-string `(503)` /
+  `Invalid status code: 500`, messages containing `stream` or `upstream`, empty
+  `errorMessage` with `cause` or `errorDetails`, and via `completeOneShot`).
+  Separately surface `TypeError` fetch transport failures (`fetch failed`,
+  `Failed to fetch`, `Load failed`, `NetworkError`, `Network request failed`,
+  `error sending request for url`, socket connection/close failures,
+  `"Connection error."`, `"Connection error.: ECONNRESET"`, `"other side
+  closed"`, `"connection reset by peer"`), `TypeError: terminated`, `TypeError:
+  Premature close`, `TypeError: request timed out`, `SyntaxError`, generic
+  stream errors (`stream error`, `SSE stream error`, `upstream unavailable`),
+  statusless upstream failures, a genuine HTTP 429 whose body contains
+  `"is not defined"`, and HTTP 502 with a `TypeError` message.
+- **Expected:** Deterministic adapter validation errors and non-network JS
+  runtime errors end immediately on the first attempt as non-retriable
+  `PROVIDER_ERROR` (without entering retry backoff, attaching a `"429: "`
+  prefix, reporting a loose `providerStatus`, or claiming
+  `details.origin: "local"`), and missing local credentials map to
+  non-retriable `PROVIDER_UNAUTHORIZED`. Empty `errorMessage` falls back to a
+  non-empty `cause.message`, the built-in error name on thrown runtime errors,
+  or `"Completion failed."` in `completeOneShot` (and an own `cause: undefined`
+  with no `errorMessage` stays retryable `PROVIDER_ERROR`). Transport
+  `TypeError`s stay retryable `NETWORK_ERROR`; `terminated`, `Premature close`,
+  timeouts, `SyntaxError`, generic stream failures, unrecognized statusless
+  upstream messages, HTTP 429 `"is not defined"` bodies (with the `"429: "`
+  prefix preserved), and HTTP 502 responses remain retryable.
+- **Coverage:** `packages/agent-runtime/src/agent-errors.test.ts`,
+  `packages/agent-runtime/src/provider-retry.test.ts`, and
+  `packages/agent-runtime/src/one-shot-complete.test.ts`.
+- **Specs:** [Error codes](../../03-runtime/08-error-codes.md) §3.2 and §4.
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime classifier/retry/one-shot regression coverage added.
 
 ## E2E-PROVIDER-anthropic-oauth-claude-code-identity
 

@@ -13,3 +13,5 @@
 输出 `意图复述`、`清晰之处`、`缺失信息`、`相似工作`、`S0-S3`、`建议处理动作`。不默认生成 Given/When/Then 完整验收集，不设计完整架构，也不承诺排期。
 
 如果用户明确要求深度判断技术影响，可以有限度检查相关实现和测试，但仍以 Issue 是否成立、范围是否合适、是否已有实现为中心。
+
+For a previously declined or closed request, apply [historical decisions](relationship-check.md#historical-decisions) before recommending an action.

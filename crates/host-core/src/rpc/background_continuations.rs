@@ -48,11 +48,12 @@ pub(super) async fn handle(
             (
                 id.clone(),
                 entry.source_turn_id.clone(),
+                entry.request_id.clone(),
                 entry.on_abnormal_exit_only,
             )
         })
         .collect();
-    pending.sort_by_key(|(id, _, _)| {
+    pending.sort_by_key(|(id, ..)| {
         st.background_tasks
             .tasks
             .get(id)
@@ -60,7 +61,7 @@ pub(super) async fn handle(
     });
     let mut ready = Vec::new();
     let mut finite = Vec::new();
-    for (id, source_turn, on_abnormal_exit_only) in pending {
+    for (id, source_turn, request_id, on_abnormal_exit_only) in pending {
         let Some(task) = st.background_tasks.tasks.get(&id).cloned() else {
             continue;
         };
@@ -102,13 +103,17 @@ pub(super) async fn handle(
             continue;
         }
         if let Some((final_state, exit_code)) = outcome {
-            ready.push(json!({
+            let mut item = json!({
                 "id": id,
                 "sessionId": task.session_id,
                 "sourceTurnId": source_turn,
                 "state": final_state,
                 "exitCode": exit_code,
-            }));
+            });
+            if let Some(request_id) = request_id {
+                item["requestId"] = request_id.into();
+            }
+            ready.push(item);
         }
     }
     if method == "backgroundContinuations.list" {

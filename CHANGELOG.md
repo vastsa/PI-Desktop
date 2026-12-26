@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Alt+Enter now sends the current draft ahead of waiting prompts even while
+  only background work remains. Empty shortcuts leave the queue alone. Send
+  now and corrections share a two-second pause after the last input and show
+  one waiting hint without combining the individual messages.
+
+- Drag a model's context size in the Composer to limit its window without
+  changing its configured maximum. New sessions remember the limit, and
+  running turns pick it up at the next model request. Double-click to reset
+  (#3124).
+
 - Reading busy background logs no longer holds up session operations. Output
   updates reuse existing conversation history and keep the final task result
   visible if a late progress event arrives (#3155).

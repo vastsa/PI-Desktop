@@ -2,7 +2,6 @@ import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cx } from "../../components/ui";
 import { IconChevronRight, IconFolder, IconStar } from "../../components/icons";
-import { projectColor } from "../../lib/recent-projects";
 import {
   formatUpdated,
   GROUP_LABEL_KEYS,
@@ -74,7 +73,6 @@ export function ProjectArchiveIndex({
                 workspacePath,
                 openProjectPaths,
               });
-              const color = project.color || projectColor(project.path);
               const totalSessions = sessionCounts.get(project.path) ?? 0;
               return (
                 <div
@@ -98,7 +96,7 @@ export function ProjectArchiveIndex({
                     onClick={() => onSelect(project.path)}
                     onDoubleClick={() => onActivate(project.path)}
                   >
-                    <span className="projects-glyph" style={{ background: color }}>
+                    <span className={cx("projects-glyph", project.pinned && "is-pinned")}>
                       {project.pinned ? (
                         <IconStar size={15} fill="currentColor" aria-hidden />
                       ) : (

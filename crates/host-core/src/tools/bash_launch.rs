@@ -1,5 +1,30 @@
 use super::*;
 
+pub(super) async fn settle_outputs(
+    capture: crate::session_artifacts::Capture,
+    job: Option<&BackgroundTask>,
+    result: &mut Result<Value, (String, String)>,
+    was_stopped: bool,
+) {
+    use crate::session_artifacts::Outcome;
+    let outcome = match &*result {
+        Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
+        Err((code, _)) if code == "TOOL_TIMEOUT" || was_stopped => Outcome::Stopped,
+        _ => Outcome::Failed,
+    };
+    if capture
+        .finish(job.map(|task| task.id.clone()), outcome)
+        .await
+        .is_err()
+    {
+        if let Some(task) = job {
+            task.shared.lock().await.artifact_failed = true;
+        } else if let Ok(value) = result {
+            value["artifactError"] = crate::session_artifacts::capture_error();
+        }
+    }
+}
+
 pub(crate) async fn spawn_bash_runner(
     mut config: ToolRunnerStartConfig,
     shell: &str,

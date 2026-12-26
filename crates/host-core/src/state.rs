@@ -118,12 +118,15 @@ pub struct AppState {
     pub mode_gate_executions: crate::mode_runs::GateExecutions,
     /// Approved executions actually admitted to a turn by this Host process.
     pub(crate) model_execution_turns: model_execution_turns::ModelExecutionTurns,
+    pub(crate) continuation_roots: HashMap<(String, String), String>,
     pub(crate) session_context_writes: HashMap<(String, String), SessionContextWrite>,
 }
 
 impl AppState {
     pub(crate) fn release_session_admissions(&mut self, id: &str) {
         self.model_execution_turns.release_session(id);
+        self.continuation_roots
+            .retain(|(session, _), _| session != id);
         self.session_context_writes
             .retain(|(session, _), _| session != id);
     }
@@ -229,6 +232,7 @@ impl AppState {
             computer_stopped_at: None,
             mode_gate_executions: crate::mode_runs::GateExecutions::default(),
             model_execution_turns: model_execution_turns::ModelExecutionTurns::default(),
+            continuation_roots: HashMap::new(),
             session_context_writes: HashMap::new(),
         })
     }

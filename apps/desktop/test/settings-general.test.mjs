@@ -580,6 +580,14 @@ test("settings rail uses short parallel labels and descriptive page titles", () 
     assert.match(trLocaleSource, new RegExp(`${key.split(".").at(-1)}:`));
   }
   assert.match(settingsPageSource, /className="settings-page-subtitle"/);
+  assert.match(
+    stylesSource,
+    /\.settings-page-header\s*\{[^}]*align-items:\s*flex-start;/s,
+  );
+  assert.match(
+    stylesSource,
+    /\.settings-section-title\s*\{[^}]*min-height:\s*38px;[^}]*align-items:\s*center;/s,
+  );
   assert.match(settingsSearchSource, /id: "agent",[\s\S]*?keywordKeys/);
   assert.doesNotMatch(
     settingsSearchSource,

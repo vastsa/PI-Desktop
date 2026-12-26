@@ -487,10 +487,11 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
   const retryPlateRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
+    if (activity.phase === "steering-pending") return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [activity.since]);
+  }, [activity.phase, activity.since]);
 
   const elapsed = formatToolDuration(
     Math.max(0, Math.floor((now - activity.since) / 1000)),
@@ -624,9 +625,9 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
         <span />
       </span>
       {labelContent}
-      <span className="working-elapsed" aria-hidden="true">
-        {elapsed}
-      </span>
+      {activity.phase !== "steering-pending" && (
+        <span className="working-elapsed" aria-hidden="true">{elapsed}</span>
+      )}
     </div>
   );
 }

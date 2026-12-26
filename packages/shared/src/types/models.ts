@@ -237,6 +237,7 @@ export type ModelBinding = {
    * marker existed; readers then apply the historical rule documented on
    * `effectiveContextWindow`. */
   contextWindowSource?: ContextWindowSource;
+  contextWindowPercent?: number | null;
   maxTokens: number;
   /** Provenance of `maxTokens`, independent of `contextWindowSource`. */
   maxTokensSource?: ModelLimitSource;
