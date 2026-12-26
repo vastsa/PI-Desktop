@@ -127,6 +127,10 @@ test("a rejected command-shell write names its reason instead of a generic refus
     assert.match(source, /commandShellSaveErrorReason: "[^"]*\{\{reason\}\}"/);
     assert.doesNotMatch(source, /commandShellSaveError:/);
   }
+  // The blocked remedy must cover both blocking sources the host gates on
+  // (running turns and pending/queued/running Plan/Goal work), not just sessions.
+  assert.match(english, /commandShellSaveBlocked:\s*\n\s*"[^"]*Plan\/Goal/);
+  assert.match(chinese, /commandShellSaveBlocked:\s*\n\s*"[^"]*规划\/目标/);
 });
 
 test("approval and shell surfaces have locale-backed responsive copy", () => {

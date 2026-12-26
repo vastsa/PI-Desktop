@@ -2146,7 +2146,7 @@ sklm: {
     commandShellDefault: "Effective: {{shell}} (default)",
     commandShellFallback: "Configured shell unavailable; using {{shell}}.",
     commandShellSaveBlocked:
-      "The command shell can only be changed while every session is idle. Stop running sessions, then retry.",
+      "The command shell can only be changed while every session is idle and no Plan/Goal approval or execution is pending or running. Resolve that work, then retry.",
     commandShellSaveErrorReason: "Couldn't save the command shell: {{reason}}",
     editProvider: "Edit",
     "copyProvider": "Copy configuration",

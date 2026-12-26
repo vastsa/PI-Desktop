@@ -2095,7 +2095,7 @@ export const ptBR = {
     commandShellDefault: "Em uso: {{shell}} (padrão)",
     commandShellFallback: "Shell configurado indisponível; usando {{shell}}.",
     commandShellSaveBlocked:
-      "O shell de comandos só pode ser alterado quando todas as sessões estão ociosas. Pare as sessões em execução e tente novamente.",
+      "O shell de comandos só pode ser alterado quando todas as sessões estão ociosas e não há aprovação ou execução de Plano/Meta pendente. Resolva esse trabalho e tente novamente.",
     commandShellSaveErrorReason: "Não foi possível salvar a escolha do shell de comando: {{reason}}",
     editProvider: "Editar",
     copyProvider: "Copiar configuração",

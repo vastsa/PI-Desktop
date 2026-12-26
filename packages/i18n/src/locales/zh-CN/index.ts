@@ -2117,7 +2117,7 @@ sklm: {
     commandShellDefault: "实际使用：{{shell}}（默认）",
     commandShellFallback: "已配置的 Shell 不可用，当前使用 {{shell}}。",
     commandShellSaveBlocked:
-      "仅当所有会话空闲时才能修改命令 Shell。请先停止运行中的会话，再重试。",
+      "仅当所有会话空闲且没有待审批或执行中的规划/目标工作时才能修改命令 Shell。请先处理这些任务，再重试。",
     commandShellSaveErrorReason: "无法保存命令 Shell：{{reason}}",
     editProvider: "编辑",
     "copyProvider": "复制配置",

@@ -5,10 +5,11 @@
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - A rejected command shell selection now says why instead of a bare refusal:
-  while any session runs it names the idle-only rule, and any other failure
-  shows the underlying error message (#3200).
+  while any session or Plan/Goal work is live it names the idle-only rule,
+  and any other failure shows the underlying error message (#3200).
 - In Settings → Models, find AI services by name, account label, base URL,
   or configured model ID (#3204).
+
 - Plugins can run bounded background agent tasks with your models after you
   grant the new `agent.run` permission. Runs use only the supplied context,
   have no tools by default, and leave no chat history unless the plugin opts

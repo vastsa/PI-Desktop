@@ -2126,7 +2126,7 @@ sklm: {
     "commandShellDefault": "En vigueur : {{shell}} (par défaut)",
     "commandShellFallback": "Shell configuré indisponible ; en utilisant {{shell}}.",
     "commandShellSaveBlocked":
-      "Le shell de commande ne peut être modifié que lorsque toutes les sessions sont inactives. Arrêtez les sessions en cours, puis réessayez.",
+      "Le shell de commande ne peut être modifié que lorsque toutes les sessions sont inactives et qu'aucune approbation ou exécution Plan/Objectif n'est en attente. Terminez ce travail, puis réessayez.",
     "commandShellSaveErrorReason": "Impossible d'enregistrer le shell de commande : {{reason}}",
     "editProvider": "Modifier",
     "copyProvider": "Copier la configuration",

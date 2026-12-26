@@ -2136,7 +2136,7 @@ sklm: {
     commandShellDefault: "적용됨: {{shell}} (기본값)",
     commandShellFallback: "설정한 셸을 사용할 수 없어 {{shell}}을(를) 사용합니다.",
     commandShellSaveBlocked:
-      "명령 셸은 모든 세션이 유휴 상태일 때만 변경할 수 있습니다. 실행 중인 세션을 중지한 후 다시 시도하세요.",
+      "명령 셸은 모든 세션이 유휴 상태이고 대기 중이거나 실행 중인 계획/목표 작업이 없을 때만 변경할 수 있습니다. 해당 작업을 마무리한 후 다시 시도하세요.",
     commandShellSaveErrorReason: "명령 셸을 저장할 수 없습니다: {{reason}}",
     editProvider: "편집",
     "copyProvider": "설정 복사",

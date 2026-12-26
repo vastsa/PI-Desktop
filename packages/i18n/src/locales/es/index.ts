@@ -2125,7 +2125,7 @@ sklm: {
     "commandShellDefault": "Efectivo: {{shell}} (predeterminado)",
     "commandShellFallback": "Shell configurado no disponible; usando {{shell}}.",
     "commandShellSaveBlocked":
-      "El shell de comandos solo se puede cambiar cuando todas las sesiones están inactivas. Detén las sesiones en ejecución y vuelve a intentarlo.",
+      "El shell de comandos solo se puede cambiar cuando todas las sesiones están inactivas y no hay ninguna aprobación o ejecución de Plan/Meta pendiente. Resuelve ese trabajo y vuelve a intentarlo.",
     "commandShellSaveErrorReason": "No se pudo guardar el shell de comandos: {{reason}}",
     "editProvider": "Editar",
     "copyProvider": "Copiar configuración",

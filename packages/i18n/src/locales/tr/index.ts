@@ -2131,7 +2131,7 @@ sklm: {
     commandShellDefault: "Etkin: {{shell}} (varsayılan)",
     commandShellFallback: "Yapılandırılan kabuk yok; {{shell}} kullanılıyor.",
     commandShellSaveBlocked:
-      "Komut kabuğu yalnızca tüm oturumlar boştayken değiştirilebilir. Çalışan oturumları durdurup yeniden deneyin.",
+      "Komut kabuğu yalnızca tüm oturumlar boşken ve bekleyen ya da çalışan bir Plan/Hedef onayımı ya da yürütmesi yokken değiştirilebilir. Bu işi tamamlayıp yeniden deneyin.",
     commandShellSaveErrorReason: "Komut kabuğu kaydedilemedi: {{reason}}",
     editProvider: "Düzen",
     "copyProvider": "Yapılandırmayı kopyala",
