@@ -36,6 +36,11 @@
   with a dedicated `SESSION_HISTORY_CHANGED` code and the reader restarts
   paging from the tail, bounded; a failure that survives the restarts keeps
   the underlying reason in the tool error (#3111).
+- A first follow-up on a settled subagent no longer pages the whole session
+  transcript from the archive. An uncompacted restore is complete in memory,
+  so Task(resume) and TaskList answer from it — with every chain check kept —
+  and archived paging now applies only after a compaction checkpoint trims the
+  in-memory history (#3111).
 - Long tasks no longer stop after eight automatic follow-ups. Subagent reports
   distinguish partial work from failure diagnostics. After three identical
   failures on one delegation chain, Desktop asks before retrying it (#3074).

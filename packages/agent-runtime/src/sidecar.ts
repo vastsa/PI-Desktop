@@ -364,7 +364,11 @@ async function runtimeFor(
     history,
     compaction,
     checkpointAnchorIndex,
-    archivedHistory: true,
+    // A restore without a compaction checkpoint returns every transcript row,
+    // so the in-memory history is complete and resume/TaskList answer from
+    // memory (issue #3111 A01–A03). A checkpoint trims everything before its
+    // boundary, so archived paging — with its bounded restart — stays required.
+    archivedHistory: compaction !== undefined,
     compactionSettings: params.compactionSettings,
     contextStrategy: config.contextStrategy,
     pluginTools,

@@ -1032,7 +1032,10 @@ export type AgentRuntimeOptions = {
    * session's agent carries only its own history). */
   history?: UiMessage[];
   /** Restore overflow is explicit and must checkpoint before a model request. */
-  /** Older delegation history remains on disk until a task tool needs it. */
+  /** Older delegation history remains on disk until a task tool needs it.
+   * True only when the in-memory transcript is incomplete (a compaction
+   * checkpoint trimmed it); an uncompacted restore is complete, so resume
+   * and TaskList answer from memory (issue #3111). */
   archivedHistory?: boolean;
   /** Latest host-owned checkpoint used only to rebuild model context. */
   compaction?: ContextCompactionRecord;
@@ -2155,7 +2158,8 @@ export class DesktopAgentRuntime {
     this.uniqueToolCalls = createToolCallIdentity(this.fullEntries.map((entry) => entry.message));
     this.activeCompaction = opts.compaction;
     // A checkpoint tail can omit the root or middle of a resume chain. Only
-    // install complete history, and never replace native in-flight state.
+    // install complete history — `archivedHistory` false means the restored
+    // transcript is whole — and never replace native in-flight state.
     if (!this.archivedHistory) this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
     for (const record of this.runningDelegations()) record.resumeTranscript = this.transcriptHistory;
     // Parts: [0] is the product persona; [1:] are operational rules a custom

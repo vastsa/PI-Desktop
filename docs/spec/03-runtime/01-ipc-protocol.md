@@ -1280,8 +1280,12 @@ Large-session transport and restoration:
   still govern native model compaction.
 - TaskList and Task resume load archived task rows on demand, without an
   aggregate byte budget. Restored chains preserve live runs and current grants.
-  RACP `session.historyPage` orders IDs by first position and uses the latest
-  payload of each ID.
+  An uncompacted restore returns every transcript row, so the runtime's
+  in-memory history is complete and these consumers answer from memory with no
+  archived reads, invariant to unrelated history (issue #3111). Archived
+  on-demand paging applies once a compaction checkpoint trimmed the in-memory
+  history, or after a live compaction. RACP `session.historyPage` orders IDs by
+  first position and uses the latest payload of each ID.
 - Host `session.containsMessage({ id, messageId }) -> { contains }` checks an
   exact transcript ID through the indexed message identities, independent of
   history page boundaries.

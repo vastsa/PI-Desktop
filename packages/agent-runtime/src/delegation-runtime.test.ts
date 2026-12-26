@@ -820,4 +820,125 @@ describe("Task delegation on the real child loop", () => {
     const largeStateBytes = await retainedBytesForBodySize(16_384);
     expect(largeStateBytes).toBe(smallStateBytes);
   });
+
+  it("resumes a settled delegation from memory without archived reads, invariant to unrelated history (issue #3111 A01–A03)", async () => {
+    // The sidecar marks a restore without a compaction checkpoint complete
+    // (`archivedHistory: false`), so first resume and TaskList must answer
+    // from the in-memory transcript regardless of how much unrelated history
+    // the session accumulated.
+    for (const unrelated of [0, 70, 700]) {
+      const f = await modelServer((req, res) => reply(res, req.model, "Resumed work done."));
+      const archivedReads: string[] = [];
+      const filler: UiMessage[] = Array.from({ length: unrelated }, (_, index) => ({
+        id: `unrelated-${index}`,
+        role: index % 2 === 0 ? "user" : "assistant" as const,
+        content: `unrelated-${index}`,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: "complete" as const,
+      }));
+      const history: UiMessage[] = [
+        ...filler,
+        {
+          id: "task-a", role: "tool", toolCallId: "task-a", toolName: "Task", toolStatus: "success",
+          content: "", createdAt: "2026-01-01T00:01:00.000Z",
+          toolArgs: { agent: "fixer", task: "Fix the parser." },
+          toolResult: { details: { delegationId: "del-a", agent: "fixer", status: "completed", modelId: "child" } },
+        },
+        {
+          id: "response-a", role: "assistant", parentToolCallId: "task-a", agentName: "fixer",
+          content: "Parser fixed.", createdAt: "2026-01-01T00:01:01.000Z", status: "complete",
+        },
+        {
+          id: "task-b", role: "tool", toolCallId: "task-b", toolName: "Task", toolStatus: "success",
+          content: "", createdAt: "2026-01-01T00:02:00.000Z",
+          toolArgs: { agent: "fixer", task: "Inspect chain B." },
+          toolResult: { details: { delegationId: "del-b", agent: "fixer", status: "completed", modelId: "child" } },
+        },
+        {
+          id: "response-b", role: "assistant", parentToolCallId: "task-b", agentName: "fixer",
+          content: "sibling-b-private", createdAt: "2026-01-01T00:02:01.000Z", status: "complete",
+        },
+      ];
+      const { runtime } = session(f.provider("child"), (method) => {
+        if (method === "session.get") {
+          archivedReads.push(method);
+          throw new Error("archived read on a complete in-memory transcript");
+        }
+        return undefined;
+      }, { history, archivedHistory: false });
+
+      const resumedId = resultId(await tool(runtime, "Task").execute("resume-a", {
+        agent: "fixer", task: "Continue the fix.", resume: "del-a",
+      }));
+      await waitForTask(runtime, resumedId);
+      // One launch, one model request, zero archived reads — for every size.
+      expect(f.requests).toHaveLength(1);
+      expect(archivedReads).toEqual([]);
+      const sent = JSON.stringify(f.requests[0]?.messages ?? []);
+      expect(sent).toContain("Fix the parser.");
+      expect(sent).toContain("Parser fixed.");
+      expect(sent).toContain("Continue the fix.");
+      expect(sent).not.toContain("sibling-b-private");
+      if (unrelated > 0) expect(sent).not.toContain(`unrelated-${unrelated - 1}`);
+
+      // TaskList answers from the same memory without archived reads (C04).
+      const list = await tool(runtime, "TaskList").execute("list-a", {});
+      expect(archivedReads).toEqual([]);
+      const resumable = (list.details as { resumable?: { delegationId: string }[] }).resumable ?? [];
+      expect(resumable.map(entry => entry.delegationId)).toContain("del-b");
+    }
+  });
+
+  it("keeps successive memory resumes ordered on one chain without duplication (issue #3111 A04)", async () => {
+    const replies = ["First follow-up done.", "Second follow-up done."];
+    let served = 0;
+    const f = await modelServer((req, res) => reply(res, req.model, replies[served++] ?? "Unexpected request."));
+    const history: UiMessage[] = [
+      {
+        id: "task-a", role: "tool", toolCallId: "task-a", toolName: "Task", toolStatus: "success",
+        content: "", createdAt: "2026-01-01T00:01:00.000Z",
+        toolArgs: { agent: "fixer", task: "Fix the parser." },
+        toolResult: { details: { delegationId: "del-a", agent: "fixer", status: "completed", modelId: "child" } },
+      },
+      {
+        id: "response-a", role: "assistant", parentToolCallId: "task-a", agentName: "fixer",
+        content: "Parser fixed.", createdAt: "2026-01-01T00:01:01.000Z", status: "complete",
+      },
+    ];
+    const { runtime } = session(f.provider("child"), (method) => {
+      if (method === "session.get") throw new Error("archived read on a complete in-memory transcript");
+      return undefined;
+    }, { history, archivedHistory: false });
+
+    const firstId = resultId(await tool(runtime, "Task").execute("resume-1", {
+      agent: "fixer", task: "First ask.", resume: "del-a",
+    }));
+    await waitForTask(runtime, firstId);
+    const secondId = resultId(await tool(runtime, "Task").execute("resume-2", {
+      agent: "fixer", task: "Second ask.", resume: firstId,
+    }));
+    await waitForTask(runtime, secondId);
+    expect(f.requests).toHaveLength(2);
+    // The seed replays the original task, every prior reply and the new ask;
+    // it does not re-render an earlier follow-up's own brief (ADR 0279 §3).
+    const second = JSON.stringify(f.requests[1]?.messages ?? []);
+    const texts = ["Fix the parser.", "Parser fixed.", "First follow-up done.", "Second ask."];
+    for (const text of texts) expect(second).toContain(text);
+    const order = texts.map((text) => second.indexOf(text));
+    expect([...order].sort((left, right) => left - right)).toEqual(order);
+    expect(second.match(/Parser fixed\./g)).toHaveLength(1);
+  });
+
+  it("still rejects an unknown resume id on a complete in-memory transcript (issue #3111 C03)", async () => {
+    const f = await modelServer((req, res) => reply(res, req.model, "Unexpected work."));
+    const { runtime } = session(f.provider("child"), (method) => {
+      if (method === "session.get") throw new Error("archived read on a complete in-memory transcript");
+      return undefined;
+    }, { history: [], archivedHistory: false });
+    const result = await tool(runtime, "Task").execute("resume-missing", {
+      agent: "fixer", task: "Continue.", resume: "missing-del",
+    });
+    expect(result.details).toMatchObject({ errorCode: "SUBAGENT_NOT_STARTED" });
+    expect(f.requests).toHaveLength(0);
+  });
 });
