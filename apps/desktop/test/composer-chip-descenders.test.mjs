@@ -91,3 +91,16 @@ test("mode chip cross-fades on switch and pulses while planning is live", () => 
     /prefers-reduced-motion:\s*reduce[\s\S]*?\.composer-mode-chip-face,/,
   );
 });
+
+test("inline attachment chip keeps descenders unclipped and centers optically", () => {
+  const start = styles.indexOf(".composer-chip {");
+  assert.notEqual(start, -1, "missing .composer-chip rule");
+  const close = styles.indexOf("}", start);
+  const block = styles.slice(start, close + 1);
+
+  assert.doesNotMatch(block, /line-height:\s*var\(--leading-none\);/);
+  assert.match(block, /line-height:\s*var\(--leading-normal\);/);
+  assert.doesNotMatch(block, /vertical-align:\s*middle;/);
+  assert.match(block, /vertical-align:\s*calc\(0\.38 \* var\(--text-base\) - 10\.5px\);/);
+  assert.match(block, /contain:\s*layout;/);
+});
