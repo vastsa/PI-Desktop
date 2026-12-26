@@ -409,6 +409,30 @@ fn ask_gate_waits_for_approve_or_reject() {
 }
 
 #[test]
+fn handoff_does_not_change_custom_mode_accounting() {
+    let fx = fixture();
+    let sid = session(&fx, "agent");
+    configure(&fx.db, &sid, "flow", Some(&flow())).unwrap();
+    let run = start_run(&fx, &sid, "source").run;
+    let error = settle_turn(
+        &fx.db,
+        SettleParams {
+            session_id: sid,
+            run_id: run.id.clone(),
+            turn_id: "source".into(),
+            tokens: 5,
+            outcome: TurnOutcome::Handoff,
+            error: None,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("MODE_INVALID_ARGUMENT"));
+    let finished = settle(&fx, &run, "source", TurnOutcome::Completed);
+    assert_eq!(finished.run.rounds_completed, 1);
+    assert_eq!(finished.run.tokens_used, 100);
+}
+
+#[test]
 fn budget_limits_host_claims_only() {
     let fx = fixture();
     let sid = session(&fx, "agent");

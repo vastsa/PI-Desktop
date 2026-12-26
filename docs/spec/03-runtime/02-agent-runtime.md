@@ -2226,8 +2226,24 @@ requests that need a live turn (`agent.steer`, `asktool.resolve`,
 ### Durable Goal round lifecycle
 
 The Host owns the persisted Goal status, budget and the staged Goal run state.
-One completed durable turn is one round; model/tool sub-steps are not separate
-rounds. A completed but unmet Goal may continue only when Host settlement allows
+One Goal round covers a root request and all its trusted automatic TaskReport
+and BashOutput continuations, including nested handoffs. A new user prompt or
+the Host's next autonomous iteration starts a separate round. Each physical
+turn releases its claim and charges its own token usage exactly once. A normal
+end with running or undelivered work for that root settles as `handoff`: no
+round is charged and no autonomous iteration starts. The token cap still
+applies. A normal end after the last automatic result charges one round.
+An abort, failure or idle notification alone never charges a round.
+
+Main uses the request lifecycle's pending snapshot, including pending delivery,
+in-flight admission and recovery. A failed probe is not proof of completion.
+An acknowledged prompt awaiting receipt cleanup, a healthy persistent service
+and a historical task requiring manual resume do not hold a round open.
+While results are outstanding, `CompleteStage` and `GoalCheckpoint` end the
+physical turn without committing a report, changing status or setting a timer.
+Only the original running Goal can claim its trusted background returns.
+
+A completed but unmet Goal may continue only when Host settlement allows
 it and the budget remains. Blocked, approval-waiting, paused, aborted, failed,
 stopped and budget-exhausted runs do not dispatch automatically. Null token
 budget means unlimited; zero is a strict zero cap.
@@ -2438,10 +2454,12 @@ identify which outcomes can resume the session.
   turn completion does not stop a delegate. A stop request revokes dispatch
   before waiting for the worker to settle, without revoking its siblings.
 
-**Parent handoff.** Launch does not terminate the turn. Continue independent
+**Parent handoff.** Agent-backed Goals use the same finite Bash yield policy
+as Agent. A Goal does not widen the base mode's delivery or tool permissions.
+Launch does not terminate the turn. Continue independent
 work or give one short progress update and end the turn, without declaring
 success or asking the user to resume it. Inspect once for a user request,
-diagnosis or job ID; never loop or alternate status tools to wait. The Agent
+diagnosis or job ID; never loop or alternate status tools to wait. The Agent and Goal
 runtime records successful status-only batches by tool and job identity or
 list membership/state (not elapsed time or log text). When all observations in
 a batch repeat earlier ones and still indicate automatic delivery, finish

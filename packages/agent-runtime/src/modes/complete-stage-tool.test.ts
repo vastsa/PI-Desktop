@@ -62,6 +62,16 @@ function text(result: { content: Array<{ type: string; text?: string }> }): stri
 }
 
 describe("CompleteStage", () => {
+  it("hands off without claiming completion or failing the Goal while results are pending", async () => {
+    const pending = Object.assign(new Error("pending"), { data: { errorCode: "GOAL_BACKGROUND_PENDING" } });
+    const { tool, endTurn, failTurn } = harness({ "modes.completeStage": [pending] });
+    const result = await tool.execute("call-1", { summary: "Done" });
+    expect(result).toMatchObject({ terminate: true, details: { errorCode: "GOAL_BACKGROUND_PENDING" } });
+    expect(text(result)).toContain("No completion or checkpoint was recorded");
+    expect(endTurn).toHaveBeenCalledOnce();
+    expect(failTurn).not.toHaveBeenCalled();
+  });
+
   it("hands the summary and artifacts to modes.completeStage", async () => {
     const { host, tool, endTurn } = harness({ "modes.completeStage": [{ status: "finished", run: RUN }] });
     await tool.execute("call-1", { summary: " Done ", artifacts: { goal: "# Objective\n" } });

@@ -176,6 +176,7 @@ export class AgentSidecar {
   private exitNotified = false;
   private stderrTail: string[] = [];
   private host: SidecarHostLink | null = null;
+  guardModeSettlement?: (params: Record<string, unknown>) => Promise<void>;
   private unsubscribeHost: (() => void) | null = null;
   private unsubscribeHostExit: (() => void) | null = null;
   private stdoutReader?: ReturnType<typeof readNdjsonLines>;
@@ -694,8 +695,11 @@ export class AgentSidecar {
           );
           return;
         }
-        if (!this.host) throw new Error("host unavailable");
-        const result = await this.host.call(method, params);
+        const host = this.host;
+        if (!host) throw new Error("host unavailable");
+        if (method === "modes.completeStage" || method === "goals.checkpoint") await this.guardModeSettlement?.(params);
+        if (host !== this.host || this.disposed) throw new Error("host unavailable");
+        const result = await host.call(method, params);
         this.writeToChild(
           JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",
         );

@@ -287,7 +287,8 @@ export async function sessionHasPendingBackgroundWork(sessionId: string, getSide
   if (sidecar) {
     const info = await sidecar.call<{ subagents?: { status?: string }[]; pendingDeliveryCount?: number; pendingTurnIds?: string[]; hasActiveOrPending?: boolean }>(
       "agent.listSubagents", { sessionId, ...(acceptedDeliveryIds.length ? { acceptedDeliveryIds } : {}) },
-    ).catch(() => { pending = true; return null; });
+    ).catch(() => null);
+    if (!info) return true;
     for (const turnId of info?.pendingTurnIds ?? []) sources?.add(turnId);
     if (info?.hasActiveOrPending || (!acceptedDeliveryIds.length && (info?.pendingDeliveryCount ?? 0) > 0) ||
         info?.subagents?.some(item => item.status === "running")) pending = true;
@@ -297,7 +298,10 @@ export async function sessionHasPendingBackgroundWork(sessionId: string, getSide
       host.call<{ tasks?: { sessionId?: string; state?: string; kind?: string }[] }>("backgroundTasks.list"),
       host.call<{ tasks?: { sessionId?: string }[]; pending?: { sessionId: string; sourceTurnId?: string }[] }>("backgroundContinuations.list", {}),
     ]);
-    if (list.status === "rejected" || intents.status === "rejected") return true;
+    if (list.status === "rejected" || intents.status === "rejected") {
+      sources?.clear();
+      return true;
+    }
     for (const task of intents.value?.pending ?? []) {
       if (task.sessionId === sessionId && task.sourceTurnId) sources?.add(task.sourceTurnId);
     }
@@ -332,7 +336,12 @@ export function createAsyncContinuationServices(deps: CoordinatorDeps & {
     async hasPendingBackgroundWork(sessionId: string, sources?: Set<string>) {
       const sidecar = deps.getSidecar(), host = deps.getHost();
       const pending = await sessionHasPendingBackgroundWork(sessionId, deps.getSidecar, deps.getHost, subagentContinuations.received(sessionId), sources);
-      return subagentContinuations.pending(sessionId, sources) || pending || sidecar !== deps.getSidecar() || host !== deps.getHost();
+      if (sidecar !== deps.getSidecar() || host !== deps.getHost()) {
+        sources?.clear();
+        return true;
+      }
+      if (pending && !sources?.size) return true;
+      return subagentContinuations.pending(sessionId, sources) || pending;
     },
     dispose() { backgroundContinuations.dispose(); subagentContinuations.dispose(); },
   };

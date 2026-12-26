@@ -18,13 +18,14 @@ function continuationSource(origin?: TrustedBackgroundContinuation) {
 
 export function createRequestLifecycle(deps: {
   busy: (sessionId: string) => boolean;
-  released: (sessionId: string, turnId: string) => void;
+  released: (sessionId: string, turnId: string, cancelledGoals: ReadonlySet<string>) => void;
   log: (error: unknown) => void;
 }) {
   const waiting = new Map<string, Wait>();
   const terminals = new Map<string, Map<string, AgentEventEnvelope>>();
   const latestTurn = new Map<string, string>();
   const roots = new Map<string, Map<string, string>>();
+  const goalRuns = new Map<string, Map<string, string>>();
   const late = new Map<string, Set<string>>();
   const cancelled = new Map<string, Set<string>>();
 
@@ -40,6 +41,7 @@ export function createRequestLifecycle(deps: {
     waiting.delete(sessionId);
     latestTurn.delete(sessionId);
     roots.delete(sessionId);
+    goalRuns.delete(sessionId);
     late.delete(sessionId);
   }
 
@@ -71,12 +73,32 @@ export function createRequestLifecycle(deps: {
     });
     if (waiting.get(sessionId) !== wait) return;
     if (pending || deps.busy(sessionId)) return schedule(sessionId, wait);
+    const cancelledGoals = new Set<string>();
+    for (const [root, runId] of goalRuns.get(sessionId) ?? []) {
+      if (cancelled.get(sessionId)?.has(root)) cancelledGoals.add(runId);
+    }
     forget(sessionId);
-    deps.released(sessionId, wait.turnId);
+    deps.released(sessionId, wait.turnId, cancelledGoals);
   }
 
   return {
     continuationRoot,
+    bindGoal(sessionId: string, turnId: string, runId: string) {
+      const root = roots.get(sessionId)?.get(turnId);
+      if (!root) return;
+      const runs = goalRuns.get(sessionId) ?? new Map<string, string>();
+      runs.set(root, runId);
+      goalRuns.set(sessionId, runs);
+    },
+    goalRunFor(sessionId: string, turnId: string) {
+      const root = roots.get(sessionId)?.get(turnId);
+      return root && !cancelled.get(sessionId)?.has(root) ? goalRuns.get(sessionId)?.get(root) : undefined;
+    },
+    ownsPending(sessionId: string, turnId: string, sources: Set<string>) {
+      const owners = roots.get(sessionId);
+      const root = owners?.get(turnId) ?? turnId;
+      return !sources.size || [...sources].some(source => (owners?.get(source) ?? source) === root);
+    },
     retrySettlement(sessionId: string, turnId: string, retry: () => Promise<unknown>) {
       const wait = waiting.get(sessionId);
       if (wait?.turnId === turnId) wait.retry = retry;
@@ -171,6 +193,7 @@ export function createRequestLifecycle(deps: {
       terminals.clear();
       latestTurn.clear();
       roots.clear();
+      goalRuns.clear();
       late.clear();
       cancelled.clear();
     },

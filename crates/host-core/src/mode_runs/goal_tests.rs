@@ -42,6 +42,55 @@ fn goal_session(fx: &Fixture) -> String {
     sid
 }
 
+#[test]
+fn background_handoffs_charge_tokens_but_only_the_final_reply_spends_a_round() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let mut run = start_run(&fx, &sid, "first").run;
+    let handoff: TurnOutcome = serde_json::from_value(json!("handoff")).unwrap();
+    for (source, next, tokens) in [("first", "report", 100), ("report", "output", 200)] {
+        let waiting = settle(&fx, &run, source, handoff);
+        assert!(!waiting.continue_run);
+        assert_eq!(waiting.run.state, RunState::Running);
+        assert!(waiting.run.active_turn_id.is_none());
+        let duplicate = settle(&fx, &run, source, TurnOutcome::Completed);
+        assert!(!duplicate.changed);
+        let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+        assert_eq!((goal.turns_used, goal.tokens_used), (0, tokens));
+        let claimed = claim(&fx, &waiting.run, next, Origin::Host);
+        assert!(claimed.claimed);
+        run = claimed.run;
+    }
+    let finished = settle(&fx, &run, "output", TurnOutcome::Completed);
+    assert!(finished.continue_run);
+    let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!((goal.turns_used, goal.tokens_used), (1, 300));
+}
+
+#[test]
+fn handing_off_cannot_bypass_the_goal_token_budget() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+    session_goals::update_goal(
+        &fx.db,
+        &sid,
+        goal.revision,
+        None,
+        None,
+        None,
+        Some(Some(100)),
+    )
+    .unwrap();
+    let run = start_run(&fx, &sid, "source").run;
+    let waiting = settle(&fx, &run, "source", TurnOutcome::Handoff);
+    assert_eq!(waiting.run.state, RunState::BudgetExhausted);
+    assert!(!waiting.continue_run);
+    assert!(!claim(&fx, &waiting.run, "report", Origin::Host).claimed);
+    let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!((goal.turns_used, goal.tokens_used), (0, 100));
+}
+
 fn checkpoint(
     fx: &Fixture,
     session_id: &str,

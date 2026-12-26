@@ -39,6 +39,7 @@ import { clearActiveBackgroundSubagents, recordActiveBackgroundSubagents } from 
 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
+  guardModeSettlement?: AgentSidecar["guardModeSettlement"];
   observeBackgroundResult?: (event: AgentEventEnvelope) => void;
   subagentContinuations?: ReturnType<typeof import("./subagent-continuations").createSubagentContinuationCoordinator>;
   steeringReplies: Set<string>;
@@ -94,9 +95,8 @@ export type SidecarRuntimeDependencies = {
 };
 
 export function createSidecarRuntime({
-  runtimeState,
-  observeBackgroundResult,
-  subagentContinuations,
+  runtimeState, guardModeSettlement,
+  observeBackgroundResult, subagentContinuations,
   steeringReplies,
   logger,
   sendToRenderer,
@@ -416,8 +416,8 @@ export function createSidecarRuntime({
   });
   };
   const startSidecar = async (): Promise<void> => {
-
   const s = new AgentSidecar((text) => logger.child("agent", text));
+  s.guardModeSettlement = guardModeSettlement;
   wireSidecar(s);
   if (readPluginModelContext) {
     s.setPluginModelContextReader((params) => runtimeState.sidecar === s && !isQuitting()

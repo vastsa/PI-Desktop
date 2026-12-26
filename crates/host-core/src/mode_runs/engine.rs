@@ -415,6 +415,9 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
         });
     }
     let held = run.claimed_by(&params.turn_id);
+    if params.outcome == TurnOutcome::Handoff && run.mode_id != GOAL_MODE_ID {
+        return Err(invalid_argument("handoff requires a Goal run"));
+    }
     remember_settled(&mut run, &params.turn_id);
     run.tokens_used = run
         .tokens_used
@@ -451,7 +454,10 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
                     run.set_waiting(WaitReason::TurnEnd);
                 }
             }
-            TurnOutcome::Completed => {}
+            TurnOutcome::Handoff if run.state == RunState::Running && run.budget_exhausted() => {
+                run.set_state(RunState::BudgetExhausted);
+            }
+            TurnOutcome::Completed | TurnOutcome::Handoff => {}
         }
         if continue_run && run.budget_exhausted() {
             run.set_state(RunState::BudgetExhausted);

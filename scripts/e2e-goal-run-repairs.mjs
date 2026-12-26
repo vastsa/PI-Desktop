@@ -25,7 +25,16 @@ await withScenario("goal-repairs", async ({ host, workspace, dataDir }) => {
   const sessionId = session.id;
   await host.call("session.configure", { id: sessionId, mode: "agent", permissionMode: "auto" });
   const settlements = [];
+  const pendingSources = new Set();
+  const hasPendingBackgroundWork = async (id, sources) => {
+    assert.equal(id, sessionId);
+    for (const source of pendingSources) sources?.add(source);
+    return pendingSources.size > 0;
+  };
   const port = { async call(method, params) {
+    if (method === "backgroundContinuations.claim" && params.id === "build") {
+      return { job: { kind: "bash", id: "build" }, state: "exited", exitCode: 0, stdout: "passed" };
+    }
     const value = await host.call(method, params);
     if (method === "modes.settleTurn") settlements.push(value);
     return value;
@@ -41,6 +50,8 @@ await withScenario("goal-repairs", async ({ host, workspace, dataDir }) => {
   let plans;
   const catalog = createModeCatalogService({ dir: join(dataDir, "modes") });
   const runs = createModeRunCoordinator({
+    hasPendingBackgroundWork,
+    getRequests: () => bridge.requests,
     getHost: () => port, catalog, logger: { app() {} }, isQuitting: () => false,
     startContinuation: (...args) => bridge.startModeContinuation(...args),
     abortTurn: async id => {
@@ -55,6 +66,7 @@ await withScenario("goal-repairs", async ({ host, workspace, dataDir }) => {
     invoke: (channel, args) => handlers.get(channel)(...args), log() {},
   });
   plans = createPlanRuntime({
+    hasPendingBackgroundWork,
     runtimeState: { host: port, agentHostBridge: bridge }, planState: { approvedExecutionDrain: null },
     logger: { app() {} }, sendToRenderer() {}, coordination,
     scheduledRunsBySession: new Map(), activeToolCalls: new Map(), planSubmissionTurnIds: new Set(),
@@ -64,21 +76,22 @@ await withScenario("goal-repairs", async ({ host, workspace, dataDir }) => {
     acquireSessionOperation: coordination.acquireSessionOperation, isQuitting: () => false,
     onTurnEnded: (...args) => runs.settleTurn(...args),
   });
+  const sidecar = {
+    setProjectInstructionRoot() {},
+    async call(method, params) {
+      assert.equal(method, "agent.prompt");
+      const message = { id: `answer-${prompts.length + 1}`, role: "assistant", content: "Synthetic answer", status: "complete", createdAt: new Date().toISOString() };
+      await host.call("session.appendMessage", { sessionId, turnId: params.turnId, message });
+      bridge.ingest({ sessionId, turnId: params.turnId, ts: Date.now(), event: { type: "agent_start" } });
+      prompts.push(params);
+      promptWaiters.get(prompts.length)?.(params);
+      return { accepted: true, turnId: params.turnId };
+    },
+  };
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     modeRuns: runs, getHost: () => port, getAgentHostBridge: () => bridge,
-    getSidecar: () => ({
-      setProjectInstructionRoot() {},
-      async call(method, params) {
-        assert.equal(method, "agent.prompt");
-        const message = { id: `answer-${prompts.length + 1}`, role: "assistant", content: "Synthetic answer", status: "complete", createdAt: new Date().toISOString() };
-        await host.call("session.appendMessage", { sessionId, turnId: params.turnId, message });
-        bridge.ingest({ sessionId, turnId: params.turnId, ts: Date.now(), event: { type: "agent_start" } });
-        prompts.push(params);
-        promptWaiters.get(prompts.length)?.(params);
-        return { accepted: true, turnId: params.turnId };
-      },
-    }),
+    getSidecar: () => sidecar, isTurnDispatchable: coordination.isTurnDispatchable,
     logger: { app() {} }, persistenceOutbox: {}, dataDir, activeTurns, completionNoticeTurns: new Set(),
     activeTurnUsages: coordination.activeTurnUsages, approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart: coordination.recordTurnStart, acquireSessionOperation: coordination.acquireSessionOperation,
@@ -126,7 +139,44 @@ await withScenario("goal-repairs", async ({ host, workspace, dataDir }) => {
   assert.equal(detail.messages.filter(message => message.role === "user").length, 2, "autonomous turns create no synthetic user rows");
   assert.equal(detail.mode, "agent");
   assert.equal(bridge.queue.list(sessionId).length, 0);
-  await runs.control({ sessionId, runId: current.id, expectedRevision: current.revision, action: "stop" });
+  await runs.update({ sessionId, runId: current.id, expectedRevision: current.revision, budget: { maxTurns: 1, maxTokens: null } });
+  const finish = async (turnId, expectedRounds, expectedTokens) => {
+    coordination.activeTurnUsages.set(sessionId, { inputTokens: 3, outputTokens: 2 });
+    await plans.finishTurn(sessionId, "completed", undefined, { turnId });
+    const { goal } = await host.call("goals.get", { sessionId });
+    assert.equal(goal.turnsUsed, expectedRounds);
+    assert.equal(goal.tokensUsed, expectedTokens);
+    assert.equal(bridge.requests.waiting(sessionId), expectedRounds === 0);
+    const { run } = await runs.get(sessionId);
+    assert.equal(run.roundsCompleted, expectedRounds);
+    assert.equal(run.state, expectedRounds === 0 ? "running" : "budget_exhausted");
+    assert.equal(run.activeTurnId, undefined);
+  };
+  pendingSources.add(replaced.turnId);
+  await finish(replaced.turnId, 0, 5);
+  await bridge.startBackgroundContinuation(sessionId, {
+    host: port, kind: "subagent", id: "review", ids: ["review"],
+    deliveries: [{ originTurnId: replaced.turnId, delegationId: "review", agentName: "reviewer", status: "completed",
+      report: "Run the build", reportKind: "final", turns: 1, toolCalls: 1, durationMs: 10 }],
+  });
+  const report = prompts.at(-1);
+  assert.equal(report.modeTurn.runId, current.id);
+  assert.equal(report.modeTurn.origin, "host");
+  assert.equal(report.backgroundCompletion.toolName, "TaskReport");
+  pendingSources.clear();
+  pendingSources.add(report.turnId);
+  await finish(report.turnId, 0, 10);
+  await bridge.startBackgroundContinuation(sessionId, { host: port, kind: "bash", id: "build", sourceTurnId: report.turnId });
+  const output = prompts.at(-1);
+  assert.equal(output.modeTurn.runId, current.id);
+  assert.equal(output.modeTurn.origin, "host");
+  assert.equal(output.backgroundCompletion.toolName, "BashOutput");
+  assert.equal(output.backgroundCompletion.toolResult.details.requestId, replaced.turnId);
+  pendingSources.clear();
+  await finish(output.turnId, 1, 15);
+  assert.equal(prompts.length, 5);
+  console.log("PASS one remaining Goal round covers TaskReport and nested BashOutput; all three turns charge tokens");
+  await runs.control({ sessionId, runId: current.id, expectedRevision: (await runs.get(sessionId)).run.revision, action: "stop" });
   assert.equal((await runs.get(sessionId)).run, null);
   console.log("PASS Goal -> Agent input -> automatic Goal with Auto -> durable second Goal replacement -> separate transcript turns -> Stop");
 }, resolveHostBinary(), temp);
