@@ -1241,6 +1241,36 @@ describe("AgentHost turns", () => {
 
     expect(result.turn.status).toBe("completed");
     expect(host.getTurn(result.turn.id).status).toBe("completed");
+    const snapshot = await host.snapshot("s1");
+    expect(snapshot.session.status).toBe("idle");
+    expect(snapshot.session.activeTurnId).toBeUndefined();
+    expect(snapshot.activeTurn).toBeUndefined();
+  });
+
+  it("drains the next queued turn when agent_end precedes the queued prompt receipt", async () => {
+    const { host, runtime } = build();
+    const start = (text: string) => host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text }, context: { requestId: text },
+    });
+    const first = await start("first");
+    const fast = await start("fast");
+    const next = await start("next");
+    expect(runtime.prompts.map(prompt => prompt.content)).toEqual(["first"]);
+    runtime.promptOverride = async ({ content }) => {
+      const turnId = `runtime-${content}`;
+      if (content === "fast") {
+        host.ingest(envelope("s1", turnId, { type: "agent_start" }));
+        host.ingest(envelope("s1", turnId, { type: "agent_end", messageIds: [] }));
+      }
+      return { turnId };
+    };
+    host.ingest(envelope("s1", first.turn.id, { type: "agent_end", messageIds: [] }));
+
+    await vi.waitFor(() => expect(host.getTurn(next.turn.id).status).toBe("running"));
+    expect(host.getTurn(fast.turn.id).status).toBe("completed");
+    expect((await host.snapshot("s1")).session.activeTurnId).toBe(next.turn.id);
+    expect(host.queueEntries("s1")).toEqual([]);
+    expect(runtime.prompts.map(prompt => prompt.content)).toEqual(["first", "fast", "next"]);
   });
 
 

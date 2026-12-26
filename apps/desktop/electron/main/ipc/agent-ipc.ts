@@ -823,7 +823,8 @@ export function registerAgentIpc({
     try {
       const completion = background ? await deliverContinuation(
         background, req.sessionId, durableTurnId, host, sidecar,
-        () => getHost() === host && getSidecar() === sidecar && !launch.sidecarParams.remoteWorkspace &&
+        () => getHost() === host && getSidecar() === sidecar &&
+          (background.kind === "subagent" || !launch.sidecarParams.remoteWorkspace) &&
           isTurnDispatchable(req.sessionId, durableTurnId),
         emitAgentEvent, requestId,
       ) : undefined;
