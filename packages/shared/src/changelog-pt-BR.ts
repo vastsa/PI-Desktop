@@ -5,6 +5,7 @@ export const ptBREntries: ChangelogEntry[] = [
     version: "0.25.2",
     date: "2026-12-22",
     highlights: [
+      "Use /compact seguido de uma instrução para resumir a conversa atual antes de enviar a tarefa.",
       "Chame Session Experts versionados dos plugins ativados: o avatar e os detalhes do especialista ficam ao lado do seletor de permissões, e a escolha é bloqueada ao enviar a primeira mensagem.",
       "Agent e PTC são os modos base, enquanto Plan e Goal compartilham um único slot de tarefa exclusivo; digite /plan ou /goal, ou use o menu +, para fixar um chip de tarefa no início de um rascunho que permanece apenas na memória até o envio.",
     ],

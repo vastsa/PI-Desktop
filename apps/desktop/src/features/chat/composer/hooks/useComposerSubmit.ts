@@ -107,11 +107,8 @@ export function useComposerSubmit({
     const submittedDraftKey = draftKey;
     const submittedDraftRevision = draft.draftRevision(submittedDraftKey);
     const submittedDraft = draft.draftSnapshot(rawText);
-    // Recall keeps what the user typed, in the conversation that submitted it.
-    // For a mode command that is the whole `/agent …` text rather than its body,
-    // so re-submitting re-runs it; every other recorded path stores exactly the
-    // accepted payload. A send from the empty home has no session yet, so the id
-    // is resolved after the submission materialized it.
+    // Recall keeps the whole input so submitting it again re-runs the command.
+    // A send from the empty home resolves its session after creation.
     let acceptedSessionId = activeSessionId ?? undefined;
     const remember = () => {
       if (acceptedSessionId) recordHistory?.(submittedDraft, acceptedSessionId);
@@ -139,6 +136,36 @@ export function useComposerSubmit({
       if (dispatch.action === "dispatch") {
         const command = dispatch.command;
         const commandBody = dispatch.body;
+        const isCompaction = command.kind === "builtin" && command.id === "builtin.agent.compact";
+        if (isCompaction) {
+          const active = useAppStore.getState();
+          if (!activeSessionId || active.activeSessionId !== activeSessionId || active.isRunning) return;
+        }
+        if (isCompaction && commandBody) {
+          if (!modelReady) {
+            showToast(t("errors.MODEL_NOT_CONFIGURED"), { variant: "error" });
+            return;
+          }
+          try {
+            if (!(await useAppStore.getState().compactContext())) return;
+            if (useAppStore.getState().activeSessionId !== activeSessionId) return;
+            const visibleDraft = rawText.trim();
+            const visibleCommandEnd = visibleDraft.search(/\s/);
+            const visibleCommandBody =
+              visibleCommandEnd === -1 ? "" : visibleDraft.slice(visibleCommandEnd).trim();
+            const accepted = await sendPrompt(
+              serializeInlineComposerFileReferences(visibleCommandBody, activeFileReferences),
+              draft.draftSnapshot(visibleCommandBody),
+              activeSessionId ?? undefined,
+              captureAcceptedSession,
+            );
+            if (accepted) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            if (accepted) remember();
+          } catch (error) {
+            showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+          }
+          return;
+        }
         const isTaskSlashCommand =
           command.id === "builtin.task.plan" || command.id === "builtin.task.goal";
         if (isTaskSlashCommand && !commandBody && onActivateTaskChip) {
@@ -221,10 +248,7 @@ export function useComposerSubmit({
         }
         if (!commandBody) {
           try {
-            const isCompaction = command.kind === "builtin" && command.id === "builtin.agent.compact";
             if (isCompaction) {
-              const active = useAppStore.getState();
-              if (!activeSessionId || active.activeSessionId !== activeSessionId || active.isRunning) return;
               // The compaction RPC settles after the checkpoint has finished.
               draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
             }

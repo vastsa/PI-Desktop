@@ -5,6 +5,7 @@ export const deEntries: ChangelogEntry[] = [
     version: "0.25.2",
     date: "2026-12-22",
     highlights: [
+      "Mit /compact und einer anschließenden Eingabe wird die aktuelle Unterhaltung zusammengefasst, bevor die Aufgabe gesendet wird.",
       "Versionierte Session Experts aus aktivierten Plugins aufrufen: Avatar und Expertendetails stehen neben der Berechtigungsauswahl, und die Wahl wird mit der ersten Nachricht gesperrt.",
       "Agent und PTC sind die Basismodi, während Plan und Goal einen gemeinsamen, exklusiven Aufgaben-Slot nutzen; /plan, /goal oder das +-Menü fixiert einen Aufgaben-Chip am Anfang eines Entwurfs, der bis zum Senden nur im Speicher bleibt.",
     ],

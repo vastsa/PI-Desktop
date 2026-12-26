@@ -5,6 +5,7 @@ export const trEntries: ChangelogEntry[] = [
     version: "0.25.2",
     date: "2026-12-22",
     highlights: [
+      "Görevi göndermeden önce geçerli sohbeti özetlemek için /compact komutunun ardından isteğinizi yazın.",
       "Etkin eklentilerden sürümlü Session Experts çağırın: avatarları ve uzman ayrıntıları izin seçicisinin yanında görünür ve ilk ileti gönderildiğinde seçim kilitlenir.",
       "Agent ve PTC temel modlardır; Plan ve Goal birbirini dışlayan tek görev yuvasını paylaşır. /plan veya /goal yazın ya da + menüsünü kullanarak gönderilene kadar yalnızca bellekte kalan taslağın başına bir görev işareti sabitleyin.",
     ],

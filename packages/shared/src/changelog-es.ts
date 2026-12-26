@@ -5,6 +5,7 @@ export const esEntries: ChangelogEntry[] = [
     version: "0.25.2",
     date: "2026-12-22",
     highlights: [
+      "Usa /compact seguido de una instrucción para resumir la conversación actual antes de enviar la tarea.",
       "Invoca Session Experts versionados desde los plugins activados: su avatar y sus detalles aparecen junto al selector de permisos y la elección queda fijada al enviar el primer mensaje.",
       "Agent y PTC son los modos base, mientras que Plan y Goal comparten un único espacio de tarea exclusivo; escribe /plan o /goal, o usa el menú +, para fijar una ficha de tarea al inicio de un borrador que permanece en memoria hasta enviarlo.",
     ],

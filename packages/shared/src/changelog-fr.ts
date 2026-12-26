@@ -5,6 +5,7 @@ export const frEntries: ChangelogEntry[] = [
     version: "0.25.2",
     date: "2026-12-22",
     highlights: [
+      "Ajoutez une instruction après /compact pour résumer la conversation en cours avant d’envoyer la tâche.",
       "Invoquez des Session Experts versionnés depuis les extensions activées : leur avatar et leurs détails apparaissent à côté du sélecteur de permissions, et le choix est verrouillé dès le premier message envoyé.",
       "Agent et PTC sont les modes de base, tandis que Plan et Goal partagent un seul emplacement de tâche exclusif ; saisissez /plan ou /goal, ou utilisez le menu +, pour épingler une puce de tâche au début d'un brouillon conservé en mémoire jusqu'à l'envoi.",
     ],
