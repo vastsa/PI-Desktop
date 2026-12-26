@@ -45,6 +45,9 @@ mod session_mode_create_tests;
 mod session_mode_migration_tests;
 
 #[cfg(test)]
+mod session_restore_tests;
+
+#[cfg(test)]
 mod marketplace_rpc_tests;
 #[cfg(test)]
 mod plugin_reviews_rpc_tests;

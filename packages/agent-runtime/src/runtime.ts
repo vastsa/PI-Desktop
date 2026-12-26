@@ -1032,7 +1032,10 @@ export type AgentRuntimeOptions = {
    * session's agent carries only its own history). */
   history?: UiMessage[];
   /** Restore overflow is explicit and must checkpoint before a model request. */
-  /** Older delegation history remains on disk until a task tool needs it. */
+  /** Older delegation history remains on disk until a task tool needs it.
+   * True only when the in-memory transcript is incomplete (a compaction
+   * checkpoint trimmed it); an uncompacted restore is complete, so resume
+   * and TaskList answer from memory (issue #3111). */
   archivedHistory?: boolean;
   /** Latest host-owned checkpoint used only to rebuild model context. */
   compaction?: ContextCompactionRecord;
@@ -2155,7 +2158,8 @@ export class DesktopAgentRuntime {
     this.uniqueToolCalls = createToolCallIdentity(this.fullEntries.map((entry) => entry.message));
     this.activeCompaction = opts.compaction;
     // A checkpoint tail can omit the root or middle of a resume chain. Only
-    // install complete history, and never replace native in-flight state.
+    // install complete history — `archivedHistory` false means the restored
+    // transcript is whole — and never replace native in-flight state.
     if (!this.archivedHistory) this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
     for (const record of this.runningDelegations()) record.resumeTranscript = this.transcriptHistory;
     // Parts: [0] is the product persona; [1:] are operational rules a custom
@@ -5406,7 +5410,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
         if (resume) {
           try { await this.loadArchivedTaskIndex(); }
-          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+          catch (error) {
+            // Issue #3111: keep the underlying reason (e.g. a still-changed
+            // transcript after bounded paging restarts) observable instead of
+            // flattening every failure to the same generic sentence.
+            if (cancelled()) return fail(parentEnded);
+            const reason = error instanceof Error && error.message ? `: ${error.message}` : "";
+            return fail(`Could not verify the archived delegation history${reason}. No work was started.`);
+          }
         }
         if (cancelled()) return fail(parentEnded);
         const resumeLookup = resume ? this.resolveResumeChain(resume, definition.name) : undefined;

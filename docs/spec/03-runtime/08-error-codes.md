@@ -57,6 +57,7 @@ registered; reserved codes in §3.7 remain intentionally absent from
 | `PERMISSION_DENIED` | no | session ownership, permission mode, or continuation eligibility rejects the operation; do not retry without a change in authorization or state |
 | `NOT_FOUND` | no | entity not found |
 | `SESSION_NOT_FOUND` | no | a session-scoped RPC (including `tools.execute`) named a session the host does not have; an unknown id never inherits the global workspace |
+| `SESSION_HISTORY_CHANGED` | yes | `session.get` rejected a pinned `messageRevision` because the transcript was rewritten (e.g. a settled delegation snapshot replaced a non-tail Task row) while paging; the caller restarts paging from the tail instead of continuing the window (issue #3111) |
 | `CONFLICT` | maybe | state conflict / busy resource |
 | `UNSUPPORTED` | no | the operation has no implementation on this surface, e.g. a trusted-extension prompt while no desktop window can show it (spec 16 §9) |
 | `FORBIDDEN` | no | RACP: the principal's roles do not admit the method (spec 19 §13) |
