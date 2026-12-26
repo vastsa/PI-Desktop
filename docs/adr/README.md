@@ -472,6 +472,7 @@ git history.
 | bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |
 | task-thinking-override | [Per-delegation thinking override on Task](task-thinking-override.md) | Accepted |
+| declarative-plugins-without-main | [Omit the desktop entry for skills and agent extensions](declarative-plugins-without-main.md) | Proposed (#2897) |
 | ci-review-git-objects | [Read pinned Git objects during automated PR inspection](ci-review-git-objects.md) | Accepted |
 | stateful-sharded-pr-review | [Stateful incremental and sharded automated PR reviews](stateful-sharded-pr-review.md) | Accepted |
 | global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |

@@ -197,7 +197,8 @@ module.exports = {
 };
 `
     : "module.exports = {};\n";
-  writeFileSync(join(dir, "main.js"), mainSource);
+  // Exercise an extension-only plugin alongside existing hosted plugins.
+  if (name !== "greet") writeFileSync(join(dir, "main.js"), mainSource);
   const permissions = ["agent.extension"];
   const contributes = { agentExtensions: [`src/${name}.ts`] };
   if (name === "fx") contributes.contextStrategies = [{ id: "notes", name: "Fixture notes", apiVersion: 1 }];
@@ -231,7 +232,7 @@ module.exports = {
     id: `e2e.${name}`,
     name: `E2E ${name}`,
     version: "0.0.1",
-    main: "main.js",
+    ...(name === "greet" ? {} : { main: "main.js" }),
     permissions,
     contributes,
   }, null, 2));

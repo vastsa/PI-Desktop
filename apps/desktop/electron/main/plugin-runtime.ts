@@ -2134,9 +2134,8 @@ export class PluginRuntime {
   }
 
   /**
-   * Validate the manifest, start a dedicated host process and run `onLoad`
-   * inside it. Contribution points arrive over RPC while `onLoad` runs; a
-   * failure anywhere rolls the whole load back (spec 05 §7).
+   * Only an executable entry needs a plugin host. Both paths own their
+   * contributions until unload and roll them back on failure (spec 05 §7).
    */
   async loadFromPath(
     pluginPath: string,
@@ -2202,12 +2201,10 @@ export class PluginRuntime {
     if (activeEpoch === undefined) activeEpoch = startEpoch + 1;
     assertLoadActive();
 
-    const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
-    if (!mainPath) {
-      throw new Error("PLUGIN_INVALID: main entry must stay inside the plugin directory");
-    }
-    if (!existsSync(mainPath)) {
-      throw new Error("PLUGIN_LOAD_FAILED: main entry missing");
+    if (manifest.main !== undefined) {
+      const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
+      if (!mainPath) throw new Error("PLUGIN_INVALID: main entry must stay inside the plugin directory");
+      if (!existsSync(mainPath)) throw new Error("PLUGIN_LOAD_FAILED: main entry missing");
     }
 
     // A grant list is the user's answer and it is final: re-adding everything
@@ -2272,21 +2269,23 @@ export class PluginRuntime {
     }
     assertLoadActive();
 
-    const entry =
-      this.services.hostEntry ??
-      join(getModuleDirectory(import.meta.url), "plugin-host-process.js");
-    const spawn = this.services.spawnProcess ?? spawnUtilityProcess;
-    const child = await spawn({ pluginId: manifest.id, entry, pluginPath });
-    if (loadCancelled()) {
-      try {
-        child.kill();
-      } catch {
-        // A child that finished spawning after cancellation must not survive.
+    let child: PluginProcessHandle | undefined;
+    if (manifest.main !== undefined) {
+      const entry = this.services.hostEntry ??
+        join(getModuleDirectory(import.meta.url), "plugin-host-process.js");
+      const spawn = this.services.spawnProcess ?? spawnUtilityProcess;
+      child = await spawn({ pluginId: manifest.id, entry, pluginPath });
+      if (loadCancelled()) {
+        try {
+          child.kill();
+        } catch {
+          // A child that finished spawning after cancellation must not survive.
+        }
+        throw apiError(
+          "PLUGIN_UNLOADED",
+          "Plugin load cancelled before the host was published",
+        );
       }
-      throw apiError(
-        "PLUGIN_UNLOADED",
-        "Plugin load cancelled before the host was published",
-      );
     }
 
     const loaded: LoadedPlugin = {
@@ -2315,32 +2314,46 @@ export class PluginRuntime {
         instance,
       });
 
-    child.onMessage((message) => this.handleChildMessage(loaded, message));
-    child.onExit((code) => this.handleChildExit(loaded, code));
-    child.onLog?.((level, message) => {
-      if (!message) return;
-      this.services.audit?.({
-        pluginId: manifest.id,
-        api: "plugin.stdio",
-        level,
-        message,
-        ts: Date.now(),
-      });
-    });
-
     try {
-      await this.sendToChild(
-        loaded,
-        {
-          t: "init",
-          pluginId: manifest.id,
-          pluginPath,
-          main: manifest.main,
-          manifest,
-        },
-        PLUGIN_LOAD_TIMEOUT_MS,
-      );
+      if (child) {
+        child.onMessage((message) => this.handleChildMessage(loaded, message));
+        child.onExit((code) => this.handleChildExit(loaded, code));
+        child.onLog?.((level, message) => {
+          if (!message) return;
+          this.services.audit?.({
+            pluginId: manifest.id,
+            api: "plugin.stdio",
+            level,
+            message,
+            ts: Date.now(),
+          });
+        });
+        await this.sendToChild(
+          loaded,
+          {
+            t: "init",
+            pluginId: manifest.id,
+            pluginPath,
+            main: manifest.main,
+            manifest,
+          },
+          PLUGIN_LOAD_TIMEOUT_MS,
+        );
+        assertLoadActive();
+      }
+      this.registerSkills(loaded);
+      this.registerAgentExtensions(loaded);
+      if (child) {
+        this.registerThemes(loaded);
+        await this.registerMcpServers(loaded, loadCancelled);
+        assertLoadActive();
+        await this.startServices(loaded);
+        assertLoadActive();
+        // Shortcut commands must already have been registered by the child's onLoad.
+        this.registerDeclaredShortcuts(loaded);
+      }
       assertLoadActive();
+      loaded.ready = true;
     } catch (error) {
       const cancelled =
         this.disposed ||
@@ -2358,23 +2371,6 @@ export class PluginRuntime {
       }
       throw error;
     }
-
-    this.registerSkills(loaded);
-    this.registerAgentExtensions(loaded);
-    this.registerThemes(loaded);
-    await this.registerMcpServers(loaded, loadCancelled);
-    if (loadCancelled()) {
-      await abandonLoad(loaded);
-      throw apiError("PLUGIN_UNLOADED", "Plugin load cancelled during registration");
-    }
-    await this.startServices(loaded);
-    if (loadCancelled()) {
-      await abandonLoad(loaded);
-      throw apiError("PLUGIN_UNLOADED", "Plugin load cancelled during startup");
-    }
-    // Shortcut commands must already have been registered by the child's onLoad.
-    this.registerDeclaredShortcuts(loaded);
-    loaded.ready = true;
     this.services.audit?.({
       pluginId: manifest.id,
       api: "plugin.load.success",
@@ -2541,7 +2537,7 @@ export class PluginRuntime {
   private async disposePlugin(loaded: LoadedPlugin): Promise<void> {
     const pluginId = loaded.manifest.id;
     await this.stopServices(loaded);
-    if (!loaded.child) return;
+    if (!loaded.child) return this.clearContributions(pluginId);
     try {
       await this.sendToChild(
         loaded,
@@ -3855,7 +3851,6 @@ export class PluginRuntime {
         droppedExtension = true;
       }
     }
-    if (droppedExtension) this.services.agentExtensionsChanged?.();
     for (const [id, theme] of this.themes) {
       if (theme.pluginId === pluginId) this.themes.delete(id);
     }
@@ -3885,6 +3880,13 @@ export class PluginRuntime {
     // Same for a real-time connection: the host owns the socket, so a plugin
     // that is gone keeps neither the connection nor the frames still arriving.
     this.services.pluginSockets?.releasePlugin(pluginId);
+    if (droppedExtension) {
+      try {
+        this.services.agentExtensionsChanged?.();
+      } catch {
+        // A failed notification must not interrupt teardown or load rollback.
+      }
+    }
   }
 
   /**
@@ -4510,7 +4512,11 @@ export class PluginRuntime {
       }
       if (this.loaded.get(pluginId) !== loaded) return;
       this.serviceStates.delete(key);
-      this.services.onServiceChange?.({ ...current, state: "stopped", updatedAt: Date.now() });
+      try {
+        this.services.onServiceChange?.({ ...current, state: "stopped", updatedAt: Date.now() });
+      } catch {
+        // A failing observer must not prevent the host from being torn down.
+      }
       this.services.audit?.({
         pluginId,
         api: "plugin.service.stop",

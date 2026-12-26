@@ -1,0 +1,11 @@
+{
+  "fields": [
+    "schemaVersion", "id", "name", "version", "description", "author",
+    "homepage", "repository", "icon", "i18n", "engines", "enabledByDefault",
+    "permissions", "contributes"
+  ],
+  "permissions": {
+    "skills": "agent.prompt.inject",
+    "agentExtensions": "agent.extension"
+  }
+}

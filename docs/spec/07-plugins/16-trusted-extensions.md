@@ -33,7 +33,7 @@ so it is neither an `ExtensionAPI` member nor a row in the §5 support matrix.
 | Term | Meaning |
 |---|---|
 | Agent extension | One module a plugin lists in `contributes.agentExtensions`, written against `ExtensionAPI`, running with the trust level of the Agent sidecar |
-| Plugin | A PI-Desktop plugin with a manifest, running in its own process under the permission gateway (ADR 0008); the owner, installer, and enablement record of its agent extensions |
+| Plugin | A PI-Desktop plugin owns its agent extensions and their enablement record. A desktop entry runs in its own process under the permission gateway (ADR 0008). |
 | Adapter | The layer in `packages/agent-runtime` that implements `ExtensionAPI` on top of the desktop runtime |
 | Runner | One desktop-owned `TrustedExtensionRunner` instance bound to one desktop session (v1 note: the pi-coding-agent `ExtensionRunner` is not reused because it binds the terminal theme; its `ExtensionAPI` types are a types-only dependency) |
 
@@ -66,10 +66,10 @@ so it is neither an `ExtensionAPI` member nor a row in the §5 support matrix.
 
 ```json
 {
+  "schemaVersion": 1,
   "id": "acme.git-helper",
   "name": "Git helper",
   "version": "1.0.0",
-  "main": "main.js",
   "permissions": ["agent.extension"],
   "contributes": { "agentExtensions": ["src/index.ts"] }
 }
@@ -79,20 +79,20 @@ Rules: at most eight entries; each is a relative `.ts`, `.mts`, `.js`, or
 `.mjs` path inside the plugin directory; the file must exist at load; a
 manifest that lists entries without the permission is invalid
 ([02-plugin-manifest-schema.md](02-plugin-manifest-schema.md) §4 and §7).
-`main` may be a no-op module when the plugin contributes nothing else.
+`main` may be omitted under the manifest rules in §2.1 of spec 02.
 
 ### 3.2 Importing a pi CLI extension or skill package
 
 Plugins → "Import pi extension" opens a native picker (main owns the path,
 D344) for an explicit local file or directory. Main copies the selected
-source under `<dataDir>/plugins/imported/<slug>/src/`, writes a generated
-CommonJS no-op `main.cjs` and a manifest with id `imported.<slug>` (a unique suffix is
+source under `<dataDir>/plugins/imported/<slug>/src/`, writes a manifest
+without `main` with id `imported.<slug>` (a unique suffix is
 added for repeated imports), and registers the directory through the existing
 local-plugin flow. The confirmation before the picker remains the trust
 decision; the generated manifest declares the permissions needed by its actual
-contributions. The manifest's `main` points to `main.cjs` regardless of the
-source package's `type`; both copied package declarations retain their module
-semantics. Loading an imported plugin whose `main` is the generated CommonJS
+contributions. No desktop wrapper is generated. Both copied package declarations
+retain their module semantics. Existing imports with `main` remain hosted.
+Loading an imported plugin whose `main` is the generated CommonJS
 `main.js` wrapper rewrites that file in place to `main.cjs` and updates the
 manifest; copied package files, grants, and activation scope stay as they are.
 The rewrite matches only the generated no-op (including the original comment
@@ -174,7 +174,7 @@ appends any dynamic diagnostic on a new line.
 | A plugin package declaring `contributes.agentExtensions` | Installed like any plugin; the grant is asked for at install |
 | A `package.json` with `pi.extensions` | Entries under `src/`, exposed through `contributes.agentExtensions` with `agent.extension` |
 | A `package.json` with `pi.skills` | Markdown documents under `src/`, exposed through `contributes.skills` with `agent.prompt.inject` |
-| A skill-only package | A no-op plugin holding `agent.prompt.inject`, without `agent.extension` |
+| A skill-only package | A plugin without a desktop entry holding only `agent.prompt.inject` |
 
 `pi.skills` is an array of at most 32 nonempty relative Markdown-file or
 directory paths. An explicit `.md` file contributes that document. For a

@@ -200,6 +200,7 @@ The minimum selection is:
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
+- Desktop entry and package import changes also run `node --test apps/desktop/test/imported-package-skills-runtime.test.mjs` for declarative and legacy plugins.
 - Renderer UI slots, declarative controls and deferred renderer activation:
   `pnpm test:e2e:plugin-ui-slots` and `pnpm test:e2e:plugin-slot-history --base origin/main`
   (both parts of `E2E-PLUGIN-ui-slots-demand`). The latter writes two PNGs

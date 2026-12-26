@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -18,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { generateImportedExtensionPlugin } = await import("../electron/main/agent-extensions.ts");
+const { IMPORTED_PLUGIN_WRAPPER_SOURCE } = await import("../electron/main/imported-plugin-wrapper.ts");
 const { PluginRuntime } = await import("../electron/main/plugin-runtime.ts");
 const hostEntry = fileURLToPath(new URL("../electron/main/plugin-host-process.mjs", import.meta.url));
 
@@ -63,11 +63,12 @@ function createHarness(t, { skillsOnly = false, packageType } = {}) {
   write("node_modules/fixture-dependency/index.js", "module.exports = {};\n");
 
   const audits = [];
+  const spawns = [];
   const runtime = new PluginRuntime({
     hostEntry,
-    spawnProcess: ({ entry }) => {
-      // Execute only the repository's real plugin host and the importer's
-      // generated no-op main.cjs. Fixture extension modules are only catalogued.
+    spawnProcess: ({ entry, pluginId }) => {
+      // Only legacy plugins with explicit desktop entries need a child.
+      spawns.push(pluginId);
       const child = fork(entry, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
       return {
         postMessage: (message) => { if (child.connected) child.send(message); },
@@ -83,7 +84,7 @@ function createHarness(t, { skillsOnly = false, packageType } = {}) {
     runtime.disposeWatchers();
     rmSync(root, { recursive: true, force: true });
   });
-  return { source, importRoot, runtime, audits, bodies, paths };
+  return { source, importRoot, runtime, audits, bodies, paths, spawns };
 }
 
 function assertSkillCatalog(runtime, imported, bodies, paths) {
@@ -126,6 +127,25 @@ test("an imported npm package exposes all declared skill files and directories t
   }
 });
 
+test("a registration failure rolls back the loaded entry and both catalogs before retry", async (t) => {
+  const { source, importRoot, runtime, spawns } = createHarness(t);
+  const imported = generateImportedExtensionPlugin(source, importRoot);
+  runtime.setServices({ agentExtensionsChanged() { throw new Error("notification failed"); } });
+  await assert.rejects(runtime.loadFromPath(imported.path), /notification failed/);
+  assert.equal(runtime.getLoaded(imported.id), undefined);
+  assert.deepEqual(runtime.getSkills(), []);
+  assert.deepEqual(runtime.getAgentExtensions(), []);
+
+  runtime.setServices({ agentExtensionsChanged() {} });
+  await runtime.loadFromPath(imported.path);
+  assert.equal(runtime.getLoaded(imported.id).ready, true);
+  assert.equal(runtime.getAgentExtensions().length, 1);
+  assert.deepEqual(spawns, []);
+  await runtime.disposeAll();
+  assert.deepEqual(runtime.getSkills(), []);
+  assert.deepEqual(runtime.getAgentExtensions(), []);
+});
+
 test("imported skill grants remain independent of agent extension grants and are revoked on reload", async (t) => {
   const { source, importRoot, runtime, audits, bodies, paths } = createHarness(t);
   const imported = generateImportedExtensionPlugin(source, importRoot);
@@ -148,7 +168,7 @@ test("imported skill grants remain independent of agent extension grants and are
 });
 
 test("a skill-only pi package loads in the plugin runtime without requiring executable extensions", async (t) => {
-  const { source, importRoot, runtime, bodies, paths } = createHarness(t, { skillsOnly: true });
+  const { source, importRoot, runtime, bodies, paths, spawns } = createHarness(t, { skillsOnly: true });
   const imported = generateImportedExtensionPlugin(source, importRoot);
   await runtime.loadFromPath(imported.path);
   assertSkillCatalog(runtime, imported, bodies, paths);
@@ -156,18 +176,20 @@ test("a skill-only pi package loads in the plugin runtime without requiring exec
   const manifest = runtime.getLoaded(imported.id).manifest;
   assert.ok(manifest.permissions.includes("agent.prompt.inject"));
   assert.equal(manifest.permissions.includes("agent.extension"), false);
+  assert.deepEqual(spawns, []);
 });
 
 for (const packageType of ["module", "commonjs", undefined]) {
-  test(`imported ${packageType ?? "untyped"} packages initialize in the real plugin host`, async (t) => {
-    const { source, importRoot, runtime, bodies, paths } = createHarness(t, { packageType });
+  test(`imported ${packageType ?? "untyped"} packages register without a desktop host`, async (t) => {
+    const { source, importRoot, runtime, bodies, paths, spawns } = createHarness(t, { packageType });
     const imported = generateImportedExtensionPlugin(source, importRoot);
     await runtime.loadFromPath(imported.path);
     assertSkillCatalog(runtime, imported, bodies, paths);
     assert.equal(runtime.getAgentExtensions().length, 1);
     const manifest = runtime.getLoaded(imported.id).manifest;
-    assert.equal(manifest.main, "main.cjs");
-    assert.ok(existsSync(join(imported.path, manifest.main)));
+    assert.equal(Object.hasOwn(manifest, "main"), false);
+    assert.equal(existsSync(join(imported.path, "main.cjs")), false);
+    assert.deepEqual(spawns, []);
     assert.equal(existsSync(join(imported.path, "main.js")), false);
     const original = readFileSync(join(source, "package.json"), "utf8");
     for (const path of ["package.json", "src/package.json"]) {
@@ -183,7 +205,7 @@ test("re-importing an older ESM package creates a loadable copy without rewritin
   const oldManifest = JSON.parse(readFileSync(join(previous.path, "manifest.json"), "utf8"));
   oldManifest.main = "main.js";
   writeFileSync(join(previous.path, "manifest.json"), JSON.stringify(oldManifest));
-  renameSync(join(previous.path, "main.cjs"), join(previous.path, "main.js"));
+  writeFileSync(join(previous.path, "main.js"), IMPORTED_PLUGIN_WRAPPER_SOURCE);
   const oldFiles = new Map(["manifest.json", "main.js", "package.json", "src/package.json"]
     .map((path) => [path, readFileSync(join(previous.path, path), "utf8")]));
 
@@ -200,17 +222,18 @@ test("re-importing an older ESM package creates a loadable copy without rewritin
 });
 
 test("loading an older generated ESM wrapper rewrites it in place and initializes", async (t) => {
-  const { source, importRoot, runtime, bodies, paths } = createHarness(t, { packageType: "module" });
+  const { source, importRoot, runtime, bodies, paths, spawns } = createHarness(t, { packageType: "module" });
   const imported = generateImportedExtensionPlugin(source, importRoot);
   const oldManifest = JSON.parse(readFileSync(join(imported.path, "manifest.json"), "utf8"));
   oldManifest.main = "main.js";
   writeFileSync(join(imported.path, "manifest.json"), JSON.stringify(oldManifest, null, 2) + "\n");
-  renameSync(join(imported.path, "main.cjs"), join(imported.path, "main.js"));
+  writeFileSync(join(imported.path, "main.js"), IMPORTED_PLUGIN_WRAPPER_SOURCE);
   const originalPkg = readFileSync(join(imported.path, "package.json"), "utf8");
 
   await runtime.loadFromPath(imported.path);
   const manifest = runtime.getLoaded(imported.id).manifest;
   assert.equal(manifest.main, "main.cjs");
+  assert.deepEqual(spawns, [imported.id]);
   assert.ok(existsSync(join(imported.path, "main.cjs")));
   assert.equal(existsSync(join(imported.path, "main.js")), false);
   assert.equal(readFileSync(join(imported.path, "package.json"), "utf8"), originalPkg);

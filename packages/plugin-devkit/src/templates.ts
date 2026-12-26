@@ -310,8 +310,7 @@ function mainJs(template: TemplateName, vars: TemplateVars): string {
     );
   }
   if (!load.length) {
-    // skill-pack contributes prompt text only; the entry still has to exist
-    // because host-core rejects a manifest whose `main` is missing.
+    // Keep a desktop entry for the activation toast and older hosts.
     load.push('  await pi.ui.showToast("' + vars.name + ' skills are active.");');
   }
 
