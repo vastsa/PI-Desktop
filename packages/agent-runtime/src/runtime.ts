@@ -1507,24 +1507,15 @@ function framedCompletionContent(
   content: ToolResultMessage["content"],
   row: AutomaticCompletionRow,
 ): ToolResultMessage["content"] {
-  const prefix = `${automaticCompletionHeader(row.kind, row.count)}\n`;
+  const storedHeader = `${automaticCompletionHeader(row.kind, row.count)}\n`;
+  const prefix = row.kind === "subagent"
+    ? `For related follow-ups, use Task.resume with the appropriate specialist's delegationId if eligible. ${storedHeader}`
+    : storedHeader;
   return content.map((block, index) => {
-    if (index !== 0 || block.type !== "text") return block;
-    const payload = block.text.startsWith(prefix) ? block.text.slice(prefix.length) : block.text;
+    if (index !== 0 || block.type !== "text" || block.text.startsWith(prefix)) return block;
+    const payload = block.text.startsWith(storedHeader) ? block.text.slice(storedHeader.length) : block.text;
     return { ...block, text: `${prefix}${payload}` };
   });
-}
-
-/** User-role projection of a host-synthesized automatic completion row. The
- * untrusted-data header is rebuilt from shared constants instead of trusting
- * row-provided text; reuses toolResultFromUi for content and placeholder rules. */
-function automaticCompletionUserMessage(
-  m: UiMessage,
-  row: AutomaticCompletionRow,
-  timestamp: number,
-): UserMessage {
-  const result = toolResultFromUi(m, timestamp);
-  return { role: "user", content: framedCompletionContent(result.content, row), timestamp };
 }
 
 /** #3102: whether an outgoing request's provider/thinking binding cannot carry
@@ -2173,7 +2164,8 @@ export class DesktopAgentRuntime {
       ...(this.subagents.length
         ? [
             `## Delegation
-Do the work yourself by default. Delegate only bounded, independent tasks with a clear benefit over direct execution.
+Choose the best-suited specialist first. For related work, prefer reusing that specialist's context over starting fresh or doing it yourself, even for small follow-ups. Start fresh when independent context is needed.
+For new work, default to doing it yourself. Delegate only bounded, independent tasks with a clear benefit over direct execution.
 No recursive delegation, duplicate work, or agent debates.
 If the user names an expert, use that exact role. Copy only the user's exact relevant words into Task.userRequest; put your additions in Task.task. Do not substitute a role or add conflicting instructions. If the role is unavailable or the relevant text is unclear, tell the user or ask for clarification.
 Allow at most one optional review pass unless the user requests more. Fix and retest concrete, in-scope defects without restarting broad reviews.
@@ -3579,14 +3571,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         carrierToolSignatures = providerReplayToolCallSignatures(m.providerReplay);
       } else if (m.role === "tool") {
         if (!m.toolCallId || !m.toolName) continue;
-        const completionRow = completionRowsAsUserText ? automaticCompletionRow(m) : undefined;
-        if (completionRow) {
+        const result = toolResultFromUi(m, timestamp);
+        const completionRow = automaticCompletionRow(m);
+        if (completionRow && (completionRowsAsUserText || completionRow.kind === "subagent")) {
+          result.content = framedCompletionContent(result.content, completionRow);
+        }
+        if (completionRowsAsUserText && completionRow) {
           // Fresh continuation and history rebuild both land here: no carrier
           // is fabricated and the previous signed assistant row stays as it
           // ended instead of gaining an unsigned toolCall (#3102).
           toolCarrier = undefined;
           compactedCarrier = undefined;
-          append(m.id, automaticCompletionUserMessage(m, completionRow, timestamp));
+          append(m.id, { role: "user", content: result.content, timestamp });
           continue;
         }
         if (!toolCarrier) {
@@ -3615,7 +3611,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...(thoughtSignature ? { thoughtSignature } : {}),
         });
         toolCarrier.stopReason = "toolUse";
-        append(m.id, toolResultFromUi(m, timestamp));
+        append(m.id, result);
       }
     }
     return entries.filter(
@@ -5310,9 +5306,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name: SUBAGENT_TOOL_NAME,
       label: "Task",
       description: [
-        "Start one subagent in the background and return immediately. Agent mode delivers its final report automatically after this turn ends.\n\nPrefer doing the work yourself. Only delegate when it saves significant context or enables genuine parallelism — not for tasks you can finish in a few tool calls.",
-        "Use it only when the work is genuinely separable and substantial: parallel exploration of independent directions that each need many tool calls (one Task per direction in the same assistant message), a large multi-file implementation with a complete spec (fixer), an adversarial read-only review of a non-trivial change you already finished (code-reviewer), or a wide search whose raw output would fill this context (explorer, test-runner). A single file lookup or a small edit does not warrant delegation.",
-        "Do not delegate what you can finish in a couple of tool calls, and do not delegate anything that needs the user — a subagent cannot ask a question or propose a plan on your behalf.",
+        "Start or resume one background subagent and return immediately. Agent mode delivers its final report automatically after this turn ends.",
+        "For related work, prefer `resume` with a settled delegate in the right role. Omit `model`, `thinkingLevel`, and `scope` to keep its original restrictions. Use TaskSend instead if it is still running. If you lack the ID, check TaskList once.",
+        "Start a new delegation only for substantial, separable work that saves context or enables parallelism: independent exploration, a large multi-file implementation with a complete spec (fixer), an independent review of a non-trivial change (code-reviewer), or a wide search (explorer, test-runner). Handle small standalone tasks yourself.",
+        "Do not delegate anything that needs the user — a subagent cannot ask a question or propose a plan on your behalf.",
         ...(this.availableSubagentModelKeys().length
           ? [
               "Only pass `model` to intentionally use a listed delegation model or the session's exact model. Repeating the role's own Default model key keeps the pin. Changing a mode-private role's pinned model requires explicit user confirmation for this Task.",
@@ -5322,7 +5319,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ]),
         "The delegate cannot see this conversation. If the user explicitly names an expert, use that exact role and copy only the relevant, contiguous user text into `userRequest` (required for @expert). Put your paths, assumptions and reporting instructions in `task`, not in `userRequest`. Preserve all user restrictions; report conflicts, and ask for clarification rather than inventing a quote or substituting a role.",
         "Use `scope.write` on a new Task to narrow the role's existing access to workspace paths or explicit absolute paths in this session's scratch directory. Relative paths are workspace-only. Tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
-        `Make several Task calls in one assistant message to run them concurrently. ${BACKGROUND_HANDOFF} Use TaskSend for corrections and TaskStop to cancel. For a settled delegate, pass its \`resume\` delegationId and omit \`model\`, \`thinkingLevel\`, and \`scope\`; its original role and restrictions still apply.`,
+        `Make several Task calls in one assistant message to run them concurrently. ${BACKGROUND_HANDOFF} Use TaskStop to cancel.`,
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
       parameters: Type.Object({
@@ -5331,7 +5328,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }),
         task: Type.String({
           description:
-            "The complete brief: goal, context the delegate cannot infer, and the exact report you want back.",
+            "For a new delegate, give the goal, necessary context and requested report. On resume, give only what changed and what to do next.",
         }),
         userRequest: Type.Optional(Type.String({ description: "Verbatim relevant words from a user message for this exact expert. Required for an explicit @expert. No paraphrases, coordinator instructions, or unrelated messages." })),
         scope: Type.Optional(Type.Object({
@@ -5358,7 +5355,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         resume: Type.Optional(
           Type.String({
             description:
-              "delegationId of a settled subagent in this conversation to continue. Omit to start a new session.",
+              "The settled delegate's delegationId to continue with its prior context in this conversation. Omit to start fresh.",
           }),
         ),
       }),
@@ -5763,7 +5760,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           content: [
             {
               type: "text",
-              text: `Delegation ${delegationId} started: the ${definition.name} subagent is working asynchronously in the background${label ? ` (${label})` : ""}. ${BACKGROUND_HANDOFF} Use TaskSend to correct it or TaskStop to cancel.${scopeNote} Job reference: ${JSON.stringify({ kind: "delegation", id: delegationId })}.`,
+              text: `Delegation ${delegationId} started: the ${definition.name} subagent is working asynchronously in the background${label ? ` (${label})` : ""}. ${BACKGROUND_HANDOFF} While running, use TaskSend with this delegationId to add context or correct the brief, or TaskStop to cancel.${scopeNote} Job reference: ${JSON.stringify({ kind: "delegation", id: delegationId })}.`,
             },
           ],
           details: {
@@ -6093,7 +6090,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return {
       name: SUBAGENT_SEND_TOOL_NAME,
       label: "Task Send",
-      description: "Queue a coordinator instruction for a running Task in this conversation. It can reach the same run only at the next model or tool boundary. A queued reply is not delivery confirmation; do not poll for acknowledgement. This does not change the role, model, or write permissions.",
+      description: "Add context or correct a running Task in this conversation instead of starting another delegate. Instructions queue until the next model or tool boundary. Queued does not mean delivered; do not poll for acknowledgement. This does not change the role, model, or write permissions.",
       parameters: Type.Object({
         delegationId: Type.String({ description: "The running delegationId returned by Task." }),
         instruction: Type.String({ maxLength: MAX_DELEGATE_INSTRUCTION_CHARS, description: "The correction or additional context, not a new task or a user quote." }),
@@ -6150,7 +6147,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name: SUBAGENT_LIST_TOOL_NAME,
       label: "Task List",
       description:
-        "List subagent status once for a user request, a diagnostic, or to find a delegation ID for Task(resume: ...), TaskSend or TaskStop. Do not poll. Reports arrive automatically in a later turn.",
+        "If you need a delegationId, check once for resumable sessions (Task.resume) or running delegates (TaskSend, TaskStop). Also use for a user status request or a diagnostic. Do not poll. Reports arrive automatically in a later turn.",
       parameters: Type.Object({}),
       executionMode: "sequential",
       execute: async () => {
