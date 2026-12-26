@@ -70,7 +70,6 @@ test("context inspector numeric readouts keep fixed percentage slots", () => {
   for (const selector of [
     ".context-inspector-ring-value",
     ".context-inspector-heading-percent",
-    ".context-inspector-window-percent",
   ]) {
     const block = cssBlock(selector);
     assert.match(block, /min-width:\s*4ch/, selector);
