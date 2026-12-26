@@ -140,8 +140,8 @@ test("the combined chip and menu meet the compact accessible visual contract", (
   assert.match(composerSource, /event\.key === "Escape"/);
   assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?position:\s*fixed;/);
   assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?top:\s*0;/);
-  assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?width:\s*min\(380px,\s*calc\(100vw - 24px\)\)/);
-  assert.match(stylesSource, /\.composer-model-thinking-menu\.has-rail\s*\{[\s\S]*?width:\s*min\(540px,\s*calc\(100vw - 24px\)\)/);
+  assert.match(stylesSource, /\.composer-model-thinking-menu\s*\{[\s\S]*?width:\s*min\(320px,\s*calc\(100vw - 24px\)\)/);
+  assert.match(stylesSource, /\.composer-model-thinking-menu\.has-rail\s*\{[\s\S]*?width:\s*min\(420px,\s*calc\(100vw - 24px\)\)/);
   // The glyph is the collapsed-only form of the trigger: at full width the
   // model name already identifies the control.
   assert.match(stylesSource, /\.composer-model-thinking-icon\s*\{[\s\S]*?display:\s*none;/);
@@ -241,6 +241,8 @@ test("an alias is told apart from the catalog name, and capabilities are icons",
     stylesSource,
     /\.composer-model-label\.is-alias\s*\{[^}]*background:\s*var\(--ds-tile-deep\);/,
   );
+  assert.match(listSource, /const recentLabelCounts = new Map<string, number>\(\);/);
+  assert.match(listSource, /showProvider=\{\(recentLabelCounts\.get\(composerModelDisplayName\(provider, model\.modelId\)\.trim\(\)\.toLowerCase\(\)\) \?\? 0\) > 1\}/);
   // Capability markers are icons whose accessible name stays the translated
   // label, because the spelled-out badges were the widest thing in a row.
   assert.match(listSource, /IconSparkles size=\{12\}/);

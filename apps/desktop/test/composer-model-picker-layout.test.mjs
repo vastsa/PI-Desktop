@@ -30,6 +30,15 @@ const openai = {
     { id: "claude-sonnet-4-5-20250929-thinking", contextWindow: 1_000_000, contextWindowSource: "user" },
   ],
 };
+const pirten = {
+  id: "pirten",
+  name: "Pirten",
+  enabled: true,
+  hasSecret: true,
+  models: [
+    { id: "gpt-6.3-astra", contextWindow: 250_000, contextWindowSource: "user" },
+  ],
+};
 const alibaba = {
   id: "alibaba",
   name: "Alibaba (Coding Plan)",
@@ -40,13 +49,21 @@ const alibaba = {
   ],
 };
 
-const astraModel = {
+const astraOpenaiModel = {
   modelId: "gpt-6.3-astra",
   displayName: "gpt-6.3-astra",
   providerId: openai.id,
   contextWindow: 1_000_000,
   catalogSource: "models.dev",
   limit: { context: 272_000, input: 272_000, output: 128_000 },
+  capabilities: ["text"],
+  source: "discovered",
+};
+const astraPirtenModel = {
+  modelId: "gpt-6.3-astra",
+  displayName: "gpt-6.3-astra",
+  providerId: pirten.id,
+  contextWindow: 250_000,
   capabilities: ["text"],
   source: "discovered",
 };
@@ -76,7 +93,8 @@ const longModel = {
 };
 
 const recentEntries = [
-  { provider: openai, model: astraModel },
+  { provider: openai, model: astraOpenaiModel },
+  { provider: pirten, model: astraPirtenModel },
   { provider: openai, model: solModel },
   { provider: alibaba, model: deepseekModel },
   { provider: openai, model: longModel },
@@ -85,6 +103,7 @@ const recentEntries = [
 const sections = [
   { id: "recent", kind: "recent", count: recentEntries.length },
   { id: "provider:openai-codex", kind: "provider", provider: openai, label: openai.name, count: 3 },
+  { id: "provider:pirten", kind: "provider", provider: pirten, label: pirten.name, count: 1 },
   { id: "provider:alibaba", kind: "provider", provider: alibaba, label: alibaba.name, count: 1 },
 ];
 
@@ -113,7 +132,7 @@ function App() {
           selectSection={() => {}}
           showSectionRail
           searching={false}
-          paneRows={4}
+          paneRows={5}
           scrub={{ used: 0, live: {}, commit: async () => true }}
         />
       </div>
@@ -125,11 +144,13 @@ const view = createRoot(document.getElementById("root"));
 flushSync(() => view.render(<App />));
 
 window.measure = () => {
+  const menu = document.querySelector(".composer-model-thinking-menu");
   const rows = [...document.querySelectorAll(".composer-model-row")].map((row) => {
     const button = row.querySelector("button[role='menuitemradio']");
     const label = row.querySelector(".composer-model-label");
     const provider = row.querySelector(".composer-model-option-provider");
     const scrub = row.querySelector(".model-context-scrub");
+    const restText = row.querySelector(".model-context-scrub-rest:not(.model-context-scrub-ghost)")?.textContent ?? "";
     return {
       modelId: button?.getAttribute("title") ?? "",
       rowHeight: row.getBoundingClientRect().height,
@@ -137,14 +158,20 @@ window.measure = () => {
       labelScrollWidth: label?.scrollWidth ?? 0,
       labelClientWidth: label?.clientWidth ?? 0,
       providerWidth: provider?.getBoundingClientRect().width ?? 0,
-      scrubText: scrub?.textContent ?? "",
+      providerText: provider?.textContent ?? "",
+      scrubWidth: scrub?.getBoundingClientRect().width ?? 0,
+      restText,
     };
   });
-  return { viewportWidth: window.innerWidth, rows };
+  return {
+    viewportWidth: window.innerWidth,
+    menuWidth: menu?.getBoundingClientRect().width ?? 0,
+    rows,
+  };
 };
 `;
 
-test("composer model picker keeps recent model names readable and shows user 1M ceiling", {
+test("composer model picker stays compact, disambiguates only colliding names, and honors user 1M ceiling", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "composer-model-picker-layout-"));
@@ -195,30 +222,42 @@ app.whenReady().then(async () => {
     const { wide, narrow } = JSON.parse(stdout);
     const byId = (report, id) => report.rows.find((row) => row.modelId === id);
 
-    for (const id of ["gpt-6.3-astra", "gpt-6.1-sol", "deepseek-v3.2"]) {
+    assert.ok(wide.menuWidth <= 425, `menu should stay compact (<=425px), got ${wide.menuWidth}`);
+    for (const row of wide.rows) {
+      assert.ok(row.scrubWidth <= 60, `${row.modelId} scrub too wide: ${row.scrubWidth}`);
+      assert.ok(row.rowHeight <= 36, `${row.modelId} wrapped: height=${row.rowHeight}`);
+    }
+
+    const astraRows = wide.rows.filter((row) => row.modelId === "gpt-6.3-astra");
+    assert.equal(astraRows.length, 2, "expected two colliding gpt-6.3-astra rows");
+    for (const row of astraRows) {
+      assert.ok(row.providerWidth > 0, "colliding gpt-6.3-astra row must show provider label");
+      assert.ok(
+        row.labelScrollWidth <= row.labelClientWidth + 1,
+        `colliding gpt-6.3-astra (${row.providerText}) truncated at 960px: scrollWidth=${row.labelScrollWidth} clientWidth=${row.labelClientWidth}`,
+      );
+    }
+    const astraOpenai = astraRows.find((row) => row.providerText === "OpenAI (ChatGPT)");
+    assert.ok(astraOpenai, "missing OpenAI gpt-6.3-astra row");
+    assert.equal(astraOpenai.restText, "1.00M");
+
+    for (const id of ["gpt-6.1-sol", "deepseek-v3.2", "claude-sonnet-4-5-20250929-thinking"]) {
       const row = byId(wide, id);
       assert.ok(row, `missing row ${id}`);
+      assert.equal(row.providerWidth, 0, `${id} is unique and must not render a redundant provider label`);
+    }
+    for (const id of ["gpt-6.1-sol", "deepseek-v3.2"]) {
+      const row = byId(wide, id);
       assert.ok(
         row.labelScrollWidth <= row.labelClientWidth + 1,
         `${id} truncated at 960px: scrollWidth=${row.labelScrollWidth} clientWidth=${row.labelClientWidth}`,
       );
     }
     const longRow = byId(wide, "claude-sonnet-4-5-20250929-thinking");
-    assert.ok(longRow, "missing long model row");
     assert.ok(
-      longRow.labelWidth > longRow.providerWidth,
-      `model label (${longRow.labelWidth}) should outrank provider (${longRow.providerWidth})`,
+      longRow.labelWidth >= 170,
+      `long model label width ${longRow.labelWidth} should be >= 170px at 960px`,
     );
-    assert.ok(
-      longRow.labelWidth >= 150,
-      `model label width ${longRow.labelWidth} should be >= 150px at 960px`,
-    );
-    for (const row of wide.rows) {
-      assert.ok(row.rowHeight <= 36, `${row.modelId} wrapped: height=${row.rowHeight}`);
-    }
-    const astraWide = byId(wide, "gpt-6.3-astra");
-    assert.match(astraWide.scrubText, /1\.00M/);
-    assert.doesNotMatch(astraWide.scrubText, /272K/);
 
     for (const id of ["gpt-6.3-astra", "gpt-6.1-sol"]) {
       const row = byId(narrow, id);

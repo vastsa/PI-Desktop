@@ -150,6 +150,11 @@ export function ComposerModelList({
     selectedProviderId === provider.id && sameComposerModelId(selectedModelId ?? "", model.modelId);
   const flatCount = recentEntries.length + modelGroups.reduce((sum, group) => sum + group.models.length, 0);
   const railIndex = sections.findIndex((section) => section.id === activeSection);
+  const recentLabelCounts = new Map<string, number>();
+  for (const { provider, model } of recentEntries) {
+    const key = composerModelDisplayName(provider, model.modelId).trim().toLowerCase();
+    recentLabelCounts.set(key, (recentLabelCounts.get(key) ?? 0) + 1);
+  }
   let flatIndex = recentEntries.length;
   return <>
     <label className="composer-model-search">
@@ -246,7 +251,8 @@ export function ComposerModelList({
                   t={t} provider={provider} model={model} index={index}
                   highlighted={modelHighlight === index}
                   active={isActive(provider, model)}
-                  showProvider selectModel={selectModel} scrub={scrub}
+                  showProvider={(recentLabelCounts.get(composerModelDisplayName(provider, model.modelId).trim().toLowerCase()) ?? 0) > 1}
+                  selectModel={selectModel} scrub={scrub}
                 />
               ))}
             </div>

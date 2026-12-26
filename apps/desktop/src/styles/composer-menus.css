@@ -141,7 +141,7 @@
     Wide enough for a full model row plus six reasoning stops under the slider;
     narrower values ellipsized the "medium" label into "medi…".
   */
-  width: min(380px, calc(100vw - 24px));
+  width: min(320px, calc(100vw - 24px));
   padding: 6px;
   border-radius: var(--radius-lg);
 }
@@ -149,7 +149,7 @@
 /* With several sources the menu becomes two panes: a text-only source rail on
    the left and the selected source's models on the right. */
 .composer-model-thinking-menu.has-rail {
-  width: min(540px, calc(100vw - 24px));
+  width: min(420px, calc(100vw - 24px));
 }
 
 /* Rises from the trigger: a short lift and a near-imperceptible scale, so the
@@ -944,13 +944,6 @@
   grid-area: 1 / 1;
 }
 
-.model-context-scrub-frame {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
 .model-context-scrub-rest,
 .model-context-scrub-hover,
 .model-context-hud-live,
@@ -986,15 +979,9 @@
   text-align: right;
 }
 
-.model-context-value-sep,
-.model-context-total-slash,
-.model-context-total-ceiling {
+.model-context-value-sep {
   color: var(--ds-text-faint);
 }
-
-.model-context-total-icon { flex: none; }
-
-.model-context-total-ceiling { text-decoration: line-through; }
 
 .model-context-track {
   position: absolute;

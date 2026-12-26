@@ -47,18 +47,18 @@ test("context scrub swaps rest and hover faces without reflowing the row", () =>
     /\.model-context-scrub:is\(:hover, :focus-visible, \[data-adjusting\]\) \.model-context-scrub-hover:not\(\.model-context-scrub-ghost\)\s*\{[^}]*visibility:\s*visible;/,
   );
   assert.match(styles, /\.model-context-scrub-ghost,[\s\S]*?visibility:\s*hidden;/);
-  assert.match(styles, /\.model-context-total-ceiling\s*\{\s*text-decoration:\s*line-through;\s*\}/);
   const percent = cssBlock(".model-context-value-percent");
   assert.match(percent, /min-width:\s*4ch/);
   assert.match(percent, /text-align:\s*right/);
   assert.match(scrubSource, /model-context-scrub-rest/);
   assert.match(scrubSource, /model-context-scrub-hover/);
-  assert.match(scrubSource, /<s className="model-context-total-ceiling">/);
   assert.match(scrubSource, /model-context-scrub-ghost/);
+  assert.doesNotMatch(scrubSource, /IconGauge/);
+  assert.doesNotMatch(scrubSource, /model-context-total-ceiling/);
+  assert.doesNotMatch(scrubSource, /model-context-scrub-frame/);
   assert.match(scrubSource, /formatContextBudget/);
-  assert.match(scrubSource, /IconGauge/);
+  assert.match(scrubSource, /\{percent\}%<\/span>[\s\S]*?model-context-scrub-ghost/);
   assert.match(scrubSource, /data-dragging=/);
-  assert.match(scrubSource, /\{percent\}%<\/span>[\s\S]*?model-context-scrub-hover/);
   assert.match(scrubSource, /requestAnimationFrame/);
   assert.match(scrubSource, /onPointerUp=/);
   assert.match(scrubSource, /onPointerCancel=/);
