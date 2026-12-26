@@ -212,6 +212,7 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.commandShell",
       "settings.infiniteProviderRetry",
       "settings.infiniteProviderRetryDesc",
+      "settings.providerRetryRules",
       "computerUse.title",
     ],
   },
@@ -473,6 +474,16 @@ export type SettingsSearchOptions = {
   includeDevelopmentOnly?: boolean;
 };
 
+// A collapsed editor's fields should lead to its visible disclosure row.
+const rowSearchAliases: Record<string, string[]> = {
+  "settings.providerRetryRules": [
+    "settings.providerRetryRulesDesc",
+    "settings.retryStatusCode",
+    "settings.retryKeyword",
+    "settings.retryRuleAdd",
+  ],
+};
+
 export function searchSettings(
   query: string,
   t: (key: string) => string,
@@ -490,7 +501,7 @@ export function searchSettings(
       hits.push({ tab: entry.id, tabLabelKey: entry.labelKey, rowKey: null });
     }
     for (const key of entry.keywordKeys) {
-      if (t(key).toLowerCase().includes(q)) {
+      if (t(key).toLowerCase().includes(q) || rowSearchAliases[key]?.some((alias) => t(alias).toLowerCase().includes(q))) {
         hits.push({ tab: entry.id, tabLabelKey: entry.labelKey, rowKey: key });
       }
     }

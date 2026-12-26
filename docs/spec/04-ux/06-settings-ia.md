@@ -484,7 +484,7 @@ model's input, not its permissions.
 ### Agent behavior (`behavior` tab)
 
 Conversation defaults and lifecycle, and what the agent may do while it runs.
-Card order is **Session defaults → Sessions → Execution → Computer use**.
+Card order is **Session defaults → Sessions → Execution → Retry policy → Computer use**.
 
 - **Session defaults** card: the host-backed default operating mode (Agent /
   PTC / Plan / Goal), the global permission mode (ask / accept-edits / auto) that
@@ -512,15 +512,19 @@ Card order is **Session defaults → Sessions → Execution → Computer use**.
     no origin badge is shown. Restoring an automatic archive protects it until
     its activity advances beyond the restored timestamp or the user archives
     it manually. This exemption survives reloads and renames.
-- **Execution** card: the foreground cache warming, background-job
-  continuation and infinite provider retry switches. Select
-  PTC as a mode instead of toggling Codemode. The optional legacy boolean
-  `AppSettings.codemodeEnabled` remains valid for Agent and Agent-level user
-  modes and stages; never opt the user into PTC. Only a strict `true` shows **Disable Agent scripts** with
-  an explanation. It saves only `codemodeEnabled: false` and disappears;
-  there is no enable switch. The retry switch is off by default and explains
-  that network/transient provider failures keep retrying until success; Stop
-  still cancels the turn and the setting may continue API usage while enabled.
+- **Execution** card: foreground cache warming, background-job continuation
+  and provider retry settings. Select PTC as a mode instead of toggling
+  Codemode. The optional legacy boolean `AppSettings.codemodeEnabled` remains
+  valid for Agent and Agent-level user modes and stages; never opt the user
+  into PTC. Only a strict `true` shows **Disable Agent scripts** with an
+  explanation. It saves only `codemodeEnabled: false` and disappears;
+  there is no enable switch.
+  - Infinite retry is off by default. Stop still cancels the turn and the
+    setting may continue API usage while enabled.
+- **Retry policy** card: advanced rules are initially collapsed and independent of infinite retry.
+  Select a provider and enter an HTTP error status, a message keyword, or
+  both (both must match). The empty list preserves the default policy.
+  Removing the last rule disables additional retries.
 - **Computer use** card: last on the page. It omits card/row explanatory copy
   and the static scope note; controls, platform and permission status, errors,
   and the missing-model hint remain unchanged.
