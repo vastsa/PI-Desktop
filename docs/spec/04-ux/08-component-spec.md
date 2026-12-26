@@ -735,8 +735,10 @@ visually distinct from list content.
   or returns to the Sessions sort control if the row becomes hidden. Archived
   conversations and pins in archived projects stay hidden until Show archived
   is enabled. A dedicated labeled archive toggle sits between Recent and Projects
-  (when either list is enabled), visible while archived sessions or retained
-  projects exist or the filter is on. It shares the sort menu's filter state
+  (when either list is enabled), visible while enabling the filter can reveal
+  a row in an enabled sidebar list, or while the filter is on. Unpinned history of closed projects alone
+  does not show the toggle; those conversations remain accessible from search
+  or the project archive. It shares the sort menu's filter state
   and exposes its pressed state. Closing a project does not remove its global pins.
 - The `Sessions` toolbar places the sort button before the message-plus New Chat
   control. The sort menu and every other body-level sidebar menu remain

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function checkSessionAutoArchive({ cdp, check, waitFor, artifactDir }) {
+export async function checkSessionAutoArchive({ cdp, check, waitFor, sidebarSeed, closedArchive = false, artifactDir }) {
   const capture = async name => {
     if (!artifactDir) return;
     await mkdir(artifactDir, { recursive: true });
@@ -40,7 +40,7 @@ export async function checkSessionAutoArchive({ cdp, check, waitFor, artifactDir
   };
   const enter = async (selector, text) => {
     await until(`!!${element(selector)}`, selector);
-    await cdp.evaluate(`${element(selector)}.focus()`);
+    await cdp.evaluate(`${element(selector)}.focus(); ${element(selector)}.select()`);
     await cdp.send("Input.insertText", { text });
   };
   const openSettings = async () => {
@@ -63,6 +63,21 @@ export async function checkSessionAutoArchive({ cdp, check, waitFor, artifactDir
       await cdp.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
     }
   };
+
+  // The focused run includes archived history from a non-retained project.
+  // It remains searchable but cannot be revealed by the sidebar filter.
+  await until(`!!${element(row)}`, "sidebar history loaded");
+  await capture("no-revealable-archive");
+  check(await cdp.evaluate(`!${element(archiveToggle)}`),
+    closedArchive ? "closed project history alone does not show an archive toggle" : "no archived items means no archive toggle");
+  if (closedArchive) {
+    await press("k", "KeyK", 75, process.platform === "darwin" ? 4 : 2);
+    await enter(".search-input", "closed project archive probe");
+    await until(`[...document.querySelectorAll('.search-item[title="closed project archive probe"] .search-item-badge')].some(badge => badge.textContent === 'Archived')`, "closed project history remains searchable");
+    check(true, "archived history in a closed project is still available through search");
+    await press("Escape", "Escape", 27);
+    await until(`!${element(".search-input")}`, "closed history search dismissed");
+  }
 
   await openSettings();
   check(await cdp.evaluate(`${element(trigger)}.textContent.trim() === 'Off' && !!${element(row)}`),
@@ -106,4 +121,26 @@ export async function checkSessionAutoArchive({ cdp, check, waitFor, artifactDir
   await openSettings();
   check(await cdp.evaluate(`${element(trigger)}.textContent.trim() === 'Off'`), "Off clears the saved deadline across reloads");
   await click(".settings-dialog-close");
+
+  if (sidebarSeed) {
+    // Gamma is retained and empty: archiving it cannot create an archived
+    // session, so this exercises the retained-project branch independently.
+    const project = `[data-sidebar-project-group=${JSON.stringify(sidebarSeed.paths.gamma)}]`;
+    await click(`${project} .project-more`);
+    await click('[data-action="toggle-project-archive"]');
+    await until(`!${element(project)} && !!${element(archiveToggle)}`, "only the retained project is archived");
+    check(true, "a retained archived project alone shows the direct toggle");
+    await clickArchiveToggle();
+    await until(`!!${element(`${project}.archived`)} && ${element(archiveToggle)}?.getAttribute("aria-pressed") === "true"`, "archived project revealed");
+    check(true, "the direct toggle reveals a retained archived project");
+    await cdp.evaluate(`${element(project)}.scrollIntoView({ block: "nearest" })`);
+    await capture("archived-project-visible");
+    await click(`${project} .project-more`);
+    await click('[data-action="toggle-project-archive"]');
+    await until(`!!${element(`${project}:not(.archived)`)} && ${element(archiveToggle)}?.getAttribute("aria-pressed") === "true"`, "restored project with filter still on");
+    check(true, "the active filter remains available after restoring the last visible archive");
+    await clickArchiveToggle();
+    await until(`!${element(archiveToggle)}`, "empty archive filter hidden again");
+    check(true, "the entry disappears once the filter is off and nothing is revealable");
+  }
 }

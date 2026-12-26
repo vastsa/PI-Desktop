@@ -278,7 +278,8 @@ may be retained while exactly one workspace supplies the visible shell context.
   state remains recognizable without opening its overflow menu.
 - **Archive** is non-destructive. Archived rows are hidden by default,
   available through a visible Show archived toggle beside the sidebar lists
-  when archived items exist (also retained in the sort menu), and restorable.
+  when the filter can reveal archived items in the enabled sidebar lists or
+  is already active (also retained in the sort menu), and restorable.
   Archiving does not cancel
   a turn or delete a transcript.
 - **Delete** removes a session or project permanently. Session deletion takes two

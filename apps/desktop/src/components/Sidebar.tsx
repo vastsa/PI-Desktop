@@ -35,7 +35,9 @@ import { useSidebarFamilyPages } from "../features/sessions/useSidebarFamilyPage
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
   getGlobalPinnedSessions,
+  hasRevealableSidebarArchive,
   normalizeProjectPath,
+  projectMetaFor,
   sessionArchived,
   sessionPinned,
 } from "../lib/sidebar-session-groups";
@@ -182,13 +184,6 @@ function projectName(path: string, fallback?: string) {
 function optionalTimestamp(value?: string): number | null {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function projectMetaFor(
-  path: string,
-  projectMeta: Record<string, ProjectMeta>,
-): ProjectMeta {
-  return projectMeta[normalizeProjectPath(path) || path] ?? projectMeta[path] ?? {};
 }
 
 function projectDomId(path: string): string {
@@ -673,11 +668,17 @@ export function Sidebar({
     return candidates;
   }, [sessions, showArchived, sessionMeta]);
 
-  const hasArchivedSessions = useMemo(
-    () => listableSessions(sessions).some((session) => sessionArchived(session, sessionMeta[session.id])),
-    [sessions, sessionMeta],
-  );
-  const hasArchivedProjects = showProjectsSection && openProjectPaths.some((path) => projectMetaFor(path, projectMeta).archived);
+  const hasArchivedItems = useMemo(() => hasRevealableSidebarArchive({
+    sessions,
+    sessionMeta,
+    projectMeta,
+    openProjectPaths,
+    workspacePath: workspace?.path,
+    showRecent: showSessionsSection,
+    showProjects: showProjectsSection,
+    showPinned: showPinnedSection,
+  }), [sessions, sessionMeta, projectMeta, openProjectPaths, workspace?.path,
+    showSessionsSection, showProjectsSection, showPinnedSection]);
 
   const compareSessions = useCallback((a: SessionSummary, b: SessionSummary) => {
     const aMeta = sessionMeta[a.id] ?? {};
@@ -2564,7 +2565,7 @@ export function Sidebar({
           />
         ) : null}
 
-        {(showSessionsSection || showProjectsSection) && (showArchived || hasArchivedSessions || hasArchivedProjects) ? (
+        {(showSessionsSection || showProjectsSection) && (showArchived || hasArchivedItems) ? (
           <Button
             type="button"
             variant="ghost"

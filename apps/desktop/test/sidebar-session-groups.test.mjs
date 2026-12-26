@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   groupSidebarSessions,
   getGlobalPinnedSessions,
+  hasRevealableSidebarArchive,
   normalizeProjectPath,
   projectPathsForNewSessions,
   sessionMatchesProject,
@@ -141,4 +142,44 @@ test("global pins honor session and project archives including normalized paths"
       .length,
     0,
   );
+});
+
+test("archive entry follows revealable sidebar sources, not all historical sessions", () => {
+  const archive = (rows, overrides = {}) => hasRevealableSidebarArchive({
+    sessions: rows,
+    sessionMeta: {},
+    projectMeta: {},
+    openProjectPaths: ["/open", "/empty"],
+    workspacePath: "/active",
+    showRecent: true,
+    showProjects: true,
+    showPinned: true,
+    ...overrides,
+  });
+  const closed = session({ id: "closed", projectPath: "/closed", archived: true });
+  const temp = session({ id: "temp", archived: true });
+  const retained = session({ id: "retained", projectPath: "/open/", archived: true });
+  const active = session({ id: "active", projectPath: "/active", archived: true });
+  const remote = session({
+    id: "remote:host:session", source: "remote", remoteHostKey: "host", remoteProjectId: "project",
+    projectPath: "/remote", archived: true,
+  });
+  assert.equal(archive([]), false);
+  assert.equal(archive([closed]), false);
+  assert.equal(archive([closed], { sessionMeta: { closed: { pinned: true } } }), true);
+  assert.equal(archive([closed], { showPinned: false, sessionMeta: { closed: { pinned: true } } }), false);
+  assert.equal(archive([temp]), true);
+  assert.equal(archive([temp], { showRecent: false }), false);
+  assert.equal(archive([retained]), true);
+  assert.equal(archive([active]), true);
+  assert.equal(archive([retained], { showRecent: false, showProjects: false }), false);
+  assert.equal(archive([remote]), true);
+  assert.equal(archive([remote], { showProjects: false }), false);
+  assert.equal(archive([session({ archived: true, scheduledRun: true })]), false);
+  assert.equal(archive([], { projectMeta: { "/empty": { archived: true } } }), true);
+  assert.equal(archive([], { projectMeta: { "/active": { archived: true } } }), true);
+  assert.equal(archive([], { projectMeta: { "/closed": { archived: true } } }), false);
+  assert.equal(archive([], { showProjects: false, projectMeta: { "/empty": { archived: true } } }), false);
+  const closedPin = session({ id: "closed-pin", pinned: true, projectPath: "/closed" });
+  assert.equal(archive([closedPin], { projectMeta: { "/closed": { archived: true } } }), true);
 });
