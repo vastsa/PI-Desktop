@@ -12,7 +12,7 @@ import { api } from "../../apps/desktop/src/lib/api";
 import "../../apps/desktop/src/styles/model-config.css";
 import "../../apps/desktop/src/styles/composer.css";
 
-declare global { var cardReorderPerformance: () => ReturnType<typeof import("./card-reorder-performance").cardReorderPerformance>; var providerOrderProbe: (restart?: boolean) => Promise<unknown>; }
+declare global { var cardReorderPerformance: () => ReturnType<typeof import("./card-reorder-performance").cardReorderPerformance>; var providerOrderProbe: (restart?: boolean, searchAndOrderOnly?: boolean) => Promise<unknown>; }
 const assert = (value: unknown, message: string) => { if (!value) throw new Error(message); };
 const painted = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 async function until(condition: () => boolean, message: string | (() => string)) {
@@ -32,7 +32,7 @@ function ModelMenu() {
     thinkingLabel="off" thinkingLevel="off" controlsBlocked={false} onCloseOtherMenus={() => {}} />;
 }
 
-globalThis.providerOrderProbe = async (restart = false) => {
+globalThis.providerOrderProbe = async (restart = false, searchAndOrderOnly = false) => {
   const previous = useAppStore.getState();
   const host = document.createElement("div");
   host.style.cssText = "width: 850px; margin: 24px;";
@@ -80,6 +80,21 @@ globalThis.providerOrderProbe = async (restart = false) => {
     assert(names() === "A,B,C", "legacy providers should retain creation order");
     assert(!host.querySelector(".model-provider-reorder"), "cards should not display a separate drag handle");
     const original = useAppStore.getState().providers;
+    const search = host.querySelector<HTMLInputElement>('.model-config-page input[type="search"]')!;
+    const filter = (query: string) => flushSync(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, query);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    filter("  REASONER ");
+    assert(names() === "A", "a secondary model ID should find its service");
+    filter("127.0.0.1");
+    key("B", "ArrowUp");
+    assert(names() === "A,B,C", "search must preserve order and block reorder");
+    filter("missing-service");
+    assert(!rows().length && host.querySelector('.model-provider-panel [role="status"]')?.textContent ===
+      i18n.t("settings.noMatchingProviders"), "no-match feedback missing");
+    flushSync(() => host.querySelector<HTMLButtonElement>(".model-config-page .agent-capability-search-clear")!.click());
+    assert(!search.value && names() === "A,B,C", "clear must restore the full list");
     const start = row("A").getBoundingClientRect();
     flushSync(() => row("A").dispatchEvent(new PointerEvent("pointerdown", { pointerId: 3, button: 0, clientX: start.left + 50, clientY: start.top + 10, bubbles: true })));
     flushSync(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, clientX: start.left + 52, clientY: start.top + 12, bubbles: true })));
@@ -172,6 +187,10 @@ globalThis.providerOrderProbe = async (restart = false) => {
         element!.click();
       });
     };
+    if (searchAndOrderOnly) {
+      assert(errors.length === 0, `render errors: ${errors.map(String)}`);
+      return { ok: true, search: true, drag: true, keyboard: true, cancelledDrag: true, failedSave: true, staleRefresh: true };
+    }
     click(host.querySelector(".model-default-row button"));
     await until(() => !!document.querySelector('[aria-label="A · deepseek-reasoner"]'), "second model missing from default picker");
     click(document.querySelector('[aria-label="A · deepseek-reasoner"]'));
