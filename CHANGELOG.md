@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
+  conversation. Use Enter or Shift+Enter to move between matching messages.
 - A rejected command shell selection now says why instead of a bare refusal:
   while any session runs it names the idle-only rule, and any other failure
   shows the underlying error message (#3200).
