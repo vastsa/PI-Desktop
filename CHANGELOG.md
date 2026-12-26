@@ -61,6 +61,10 @@
   for a visible browser page, one at a time, after a trusted user click or
   key press; it hides with the panel and closes when the page navigates or the
   tab closes (#3046).
+- Agent behavior settings now let you retry specific provider errors by HTTP
+  status or message. For example, a shared gateway can retry a credit error
+  without retrying every invalid API key. No rules are enabled by default.
+  Thanks to @czxieddan for the proposal and initial implementation (#3066, #3067).
 - Windows can now use SSH password authentication with a compatible OpenSSH
   client. Remote project creation distinguishes denied or missing directories
   from connection failures, including paths entered by hand.

@@ -6,7 +6,7 @@
  * records it against the real account and model.
  */
 import type { Context } from "@earendil-works/pi-ai";
-import type { MessageUsage } from "@pi-desktop/shared";
+import type { MessageUsage, ProviderRetryRule } from "@pi-desktop/shared";
 import { usageFromPi } from "../agent-messages.js";
 import { classifyWithJev, JEV_MODEL_REF } from "../jev-classifier-tool.js";
 import { completeOneShot } from "../one-shot-complete.js";
@@ -17,6 +17,8 @@ import type { CodemodeModelHost, CodemodeModelInfo } from "./model-globals.js";
 export type RuntimeModelHostOptions = {
   provider: () => RuntimeProviderConfig;
   sessionId: string;
+  providerRetryRules?: () => ProviderRetryRule[];
+  infiniteProviderRetry?: () => boolean;
   jevApiKey?: string;
   /** The turn current when a model call starts; late usage stays with it. */
   turnId?: () => string | undefined;
@@ -78,6 +80,8 @@ export function createRuntimeModelHost(options: RuntimeModelHostOptions): Codemo
         const result = await complete(provider, context, "off", {
           signal,
           maxOutputTokens: request.maxOutputTokens,
+          providerRetryRules: options.providerRetryRules?.(),
+          infiniteProviderRetry: options.infiniteProviderRetry?.() === true,
           sessionId: options.sessionId,
           onUsage: (usage) => options.emitUsage(usage, turnId),
         });
