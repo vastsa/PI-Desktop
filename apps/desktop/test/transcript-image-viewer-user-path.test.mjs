@@ -52,7 +52,7 @@ const generated = message("generate", "tool", "", {
 });
 const answer = message("answer", "assistant", [
   "Here are the charts.",
-  "![First chart](/fixture/out/first.png)",
+  "![First chart](file:///fixture/out/first.png)",
   "![Remote cat](https://images.example/cat.png)",
   "[![Second chart](/fixture/out/second.png)](https://destination.example/details)",
   "![Missing chart](/fixture/out/missing.png)",

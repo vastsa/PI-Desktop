@@ -4335,7 +4335,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
      `![](/etc/passwd)`. Confirm the workspace image renders inline and the
-     outside-root path does not load file bytes.
+     outside-root path does not load file bytes. Repeat with a local
+     `file:///` URL for the workspace image, including a percent-encoded
+     space in its name. Check that the viewer and side panel open the same
+     file and that `file://server/share/pixel.png` stays unloaded.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
   5. Right-click the inline workspace image; choose Copy image, then
