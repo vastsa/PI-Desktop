@@ -2010,6 +2010,7 @@ sklm: {
     "retryRuleAdd": "Añadir regla",
     "retryEdit": "Editar",
     "retrySaveFailed": "No se pudieron guardar las reglas.",
+    "retryProviderMissing": "El proveedor ya no existe",
     "sessionContextDefaultOpen": "Abrir la tarjeta de contexto por defecto",
     "sessionContextDefaultOpenDesc": "Muestra la tarjeta al entrar en una conversación local. Puedes abrirla o cerrarla en cualquier momento.",
     subagentStyle: "Estilo de subagentes",

@@ -95,13 +95,18 @@ function RuleList({ rules, saveSettings }: Props) {
       ...(keyword ? { keyword: trimmed } : {}),
     };
     const valid = options.some((option) => option.id === providerId) && !invalidStatus && isValidProviderRetryRules(next);
+    const missingProvider = !!providerId && !options.some((option) => option.id === providerId);
     return (
       <>
         <SettingsRow nested title={t("settings.retryProvider")}>
           <SettingsMenuSelect
             label={t("settings.retryProvider")}
             value={providerId}
-            options={[{ id: "", label: t("settings.retryChooseProvider"), disabled: true }, ...options]}
+            options={[
+              { id: "", label: t("settings.retryChooseProvider"), disabled: true },
+              ...options,
+              ...(missingProvider ? [{ id: providerId, label: t("settings.retryProviderMissing"), disabled: true }] : []),
+            ]}
             disabled={saving}
             onChange={(id) => setDraft({ ...value, providerId: id })}
           />
@@ -140,12 +145,19 @@ function RuleList({ rules, saveSettings }: Props) {
     <>
       {rules.map((rule, index) => {
         if (draft?.index === index) return <Fragment key={index}>{editor(draft)}</Fragment>;
-        const label = options.find((option) => option.id === rule.providerId)?.label ?? rule.providerId;
+        const option = options.find((item) => item.id === rule.providerId);
+        const label = option?.label ?? rule.providerId;
         return (
           <SettingsRow
             nested key={index} title={label}
             detail={
               <>
+                {!option && (
+                  <>
+                    <span className="text-error" role="alert">{t("settings.retryProviderMissing")}</span>
+                    {" · "}
+                  </>
+                )}
                 <span className="break-all">{[rule.statusCode && `HTTP ${rule.statusCode}`, rule.keyword].filter(Boolean).join(" · ")}</span>
                 {deleting === index && failed && error}
               </>

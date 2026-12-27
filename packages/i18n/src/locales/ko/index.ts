@@ -2018,6 +2018,7 @@ sklm: {
     retryRuleAdd: "규칙 추가",
     retryEdit: "편집",
     retrySaveFailed: "재시도 규칙을 저장하지 못했습니다.",
+    retryProviderMissing: "공급자가 더 이상 존재하지 않습니다",
     sessionContextDefaultOpen: "세션 컨텍스트 카드 기본 열기",
     sessionContextDefaultOpenDesc: "로컬 대화에 들어갈 때 카드를 표시합니다. 언제든 직접 열거나 닫을 수 있습니다.",
     subagentStyle: "하위 에이전트 표시",

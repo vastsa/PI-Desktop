@@ -3971,7 +3971,10 @@ PowerShell-launched fixture; activation must not restore the native outline.
      shell), Sessions (Auto-archive after), Execution (infinite retry), Retry
      policy (collapsed advanced rules), Computer use last. With infinite retry
      off, add a provider rule, edit it, reopen settings to check persistence,
-     and delete it. The infinite retry switch must stay off.
+     and delete it. The infinite retry switch must stay off. Add a rule for a
+     provider, delete that provider in Models, and reopen the rules: the row
+     shows a red missing-provider warning beside its stored id, and its editor
+     requires choosing an existing provider before saving.
   5. Visit System: Network, Storage, Power, and on Windows/Linux Close
      behavior.
   6. Search the rail for `theme`, `主题`, `proxy`, `scheduled`, `paste`, and

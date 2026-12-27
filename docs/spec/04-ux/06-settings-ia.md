@@ -524,7 +524,10 @@ Card order is **Session defaults → Sessions → Execution → Retry policy →
 - **Retry policy** card: advanced rules are initially collapsed and independent of infinite retry.
   Select a provider and enter an HTTP error status, a message keyword, or
   both (both must match). The empty list preserves the default policy.
-  Removing the last rule disables additional retries.
+  Removing the last rule disables additional retries. A rule whose provider
+  no longer exists keeps the stored provider id as its row title and adds a
+  red missing-provider warning to the row; its editor names the provider as
+  missing and requires choosing an existing provider before saving.
 - **Computer use** card: last on the page. It omits card/row explanatory copy
   and the static scope note; controls, platform and permission status, errors,
   and the missing-model hint remain unchanged.

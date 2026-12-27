@@ -7,6 +7,9 @@
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,
   or configured model ID (#3204).
+- A retry policy rule whose provider was deleted now shows a red warning that
+  the provider no longer exists instead of only its internal id, and editing
+  the rule asks for an existing provider (#3224).
 
 - Plugins can run bounded background agent tasks with your models after you
   grant the new `agent.run` permission. Runs use only the supplied context,
