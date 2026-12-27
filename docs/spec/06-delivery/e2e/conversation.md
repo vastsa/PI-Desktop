@@ -496,8 +496,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected:** The transcript scrolls to that turn and stays there: the turn
   lands just below the scroller's top edge and the jump-to-latest control
   appears, because the jump leaves follow mode before it scrolls. A pinned
-  follow must never re-bottom the view one frame after the click. The outline's
-  earlier-history control keeps its existing reveal behavior.
+  follow must never re-bottom the view one frame after the click. The outline
+  contains only request and reply dashes, not a history-loading control.
 - **Status:** Automated in `pnpm test:e2e:transcript-minimap-jump`, which mounts
   the production `ChatTranscript` in a real Chromium page with a synthetic
   session, clicks an outline dash while follow is pinned, and asserts the
@@ -2222,35 +2222,24 @@ this does not claim an installed full-app settings journey.
 
 ## E2E-041: Conversation minimap navigates long transcripts
 
-- **Preconditions**: A session contains enough user and assistant turns to
-  scroll beyond one viewport and densely fill the minimap, including assistant
-  responses emitted as multiple fragments around tool activity; a
-  second session has at least two eligible turn markers that still fit in one
-  viewport.
-- **Steps**: 1) Open the long session. 2) Scroll through the transcript and
-  observe the active minimap marker. 3) Hover a marker and inspect its preview.
-  4) Use keyboard focus to reach another marker. 5) Activate a marker. 6) Open a
-  session with fewer than two eligible turn markers. 7) Open the
-  multi-message session that still fits one viewport. 8) Resize the long session
-  window taller until content no longer overflows, then shorter again. 9) At a
-  short window height, inspect and activate the first and last markers near the
-  minimap's vertical bounds, including from the titlebar-facing side.
-- **Expected**: The rail contains one marker per visible user message;
-  assistant and tool rows create no marker. The marker near the upper-third reading
-  anchor exposes `aria-current`; hover and focus show the same localized sender
-  and preview; nearby markers magnify horizontally without shifting the stack;
-  activation smoothly scrolls to that user message;
-  the rail is absent when fewer than two eligible markers exist **or** when
-  content does not overflow one viewport; the rail reappears once overflow
-  returns after a resize. Dense markers remain centered in the unobstructed
-  span between the 46px titlebar and docked composer, compress uniformly, and
-  remain interactive without entering the native window drag region. The
-  empty-home and docked composer use the same horizontal width envelope, and
-  the composer does not shrink when the minimap appears.
+- **Preconditions**: A session has 100 request/reply pairs but only the newest
+  four pairs are loaded. A separate complete session fits one viewport.
+- **Steps**: Scroll only the rail to the beginning. Preview the third reply,
+  activate it, then activate the fifth request and return to latest. Check the
+  short session and resize its window across the overflow threshold.
+- **Expected**: Long request dashes pair with short answer dashes; tools and
+  intermediate replies add no markers. No earlier-history placeholder appears.
+  Hover and focus show the sender and preview. Browsing the rail does not page
+  the transcript. One 60-message read around the third answer places its start
+  24px below the viewport top when space permits. The second jump reuses the
+  same page. The original tail survives, and the rail keeps its full extent.
+  The marker nearest the upper-third anchor exposes `aria-current`. The rail
+  stays between titlebar and composer without affecting their width and hides
+  when the complete conversation fits.
 - **Specs linked**: `04-ux/08-component-spec.md`
 - **Acceptance**: C (chat stream), Quality (keyboard and long-thread navigation)
 - **Milestone**: M3
-- **Status**: Draft
+- **Status**: Cross-page navigation automated in `pnpm test:e2e:transcript-minimap-jump`.
 
 ## E2E-042: Pre-v7 storage archives via breaking reset; transcripts live in session files
 
@@ -3867,8 +3856,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   stays single-flight, does not set `overflow-y: hidden` or discard main scroll
   input, tracks the newest actual message anchor across ongoing upward movement,
   and keeps that message within `2px` when the page prepends; there is no
-  early-threshold observer or eager draining at rest. The `<= 120px` hard edge,
-  explicit earlier-history action, and underfilled observer use the same moving
+  early-threshold observer or eager draining at rest. The `<= 120px` hard edge
+  and underfilled observer use the same moving
   anchor without locking overflow or discarding input. Native wheel movement
   must occur during IO, with insertion preserving the resulting reading point.
   Nested scrolling, editable fields and title activation remain independent.

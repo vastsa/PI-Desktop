@@ -105,7 +105,7 @@ export function useChatFind(
     loading={transcript.loading}
     earlier={transcript.hasMoreBefore ? () => void loadPage(sessionId, "before") : undefined}
     later={transcript.hasMoreAfter ? () => void loadPage(sessionId, "after") : undefined} />;
-  return { bar, target };
+  return { bar, target, close };
 }
 
 // The release guide renders this controlled view without mounting the live

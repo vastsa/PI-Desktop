@@ -75,13 +75,13 @@ export function installTranscriptSearchFocus({
   );
   if (!message) return;
   const row = message.closest<HTMLElement>(".message-row") ?? message;
-  row.classList.add("transcript-search-target");
+  if (!target.outline) row.classList.add("transcript-search-target");
   const fresh = position.current.requestId !== target.requestId;
   if (fresh)
     position.current = { requestId: target.requestId, alignUntil: performance.now() + 1500 };
-  onNavigate(fresh);
+  if (fresh || !target.outline) onNavigate(fresh);
 
-  let match = locateTranscriptSearch(message, target.query, source);
+  let match = target.outline ? { ranges: [] } : locateTranscriptSearch(message, target.query, source);
   let highlight: Highlight | undefined;
   const paint = () => {
     match.sourceElement?.classList.add("transcript-search-source-match");
@@ -101,7 +101,7 @@ export function installTranscriptSearchFocus({
       match.ranges[0]?.getBoundingClientRect() ??
       (match.sourceElement ?? message).getBoundingClientRect();
     const viewport = scroller.getBoundingClientRect();
-    scroller.scrollTop += rect.top - viewport.top - Math.min(160, scroller.clientHeight / 3);
+    scroller.scrollTop += rect.top - viewport.top - (target.outline ? 24 : Math.min(160, scroller.clientHeight / 3));
     onPosition?.(scroller.scrollTop);
   };
   paint();
@@ -128,7 +128,7 @@ export function installTranscriptSearchFocus({
     paint();
     align();
   });
-  mutation.observe(message, { childList: true, subtree: true, characterData: true });
+  if (!target.outline) mutation.observe(message, { childList: true, subtree: true, characterData: true });
   return () => {
     window.clearTimeout(timer);
     resize.disconnect();

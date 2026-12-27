@@ -785,12 +785,7 @@ export class NativePiSessionService {
       const record = this.records.get(session.id);
       if (!record) continue;
       try {
-        const snapshot = nativePiSnapshot(record.path);
-        const entries = parseSessionEntries(snapshot.bytes.toString("utf8"));
-        const header = entries.find((entry) => entry.type === "session") as any;
-        this.validateIdentity(record, header);
-        const manager = SessionManager.inMemory(record.cwd, undefined, entries);
-        const messages = visibleMessages(manager).filter(
+        const messages = this.readBranch(record).all.filter(
           (message) =>
             (message.role === "user" || message.role === "assistant") &&
             searchContains(message.content, normalized),
@@ -829,6 +824,21 @@ export class NativePiSessionService {
     return { hits, nextOffset: null };
   }
 
+  private readBranch(record: NativeSessionRecord) {
+    const snap = nativePiSnapshot(record.path);
+    const entries = parseSessionEntries(snap.bytes.toString("utf8"));
+    const header = entries.find((entry) => entry.type === "session");
+    this.validateIdentity(record, header);
+    const manager = SessionManager.inMemory(record.cwd, undefined, entries);
+    return { record, snap, header, manager, all: visibleMessages(manager) };
+  }
+
+  outline(id: string): UiMessage[] {
+    return this.readBranch(this.record(id)).all.flatMap(({ id, role, content, createdAt, turnId, parentToolCallId, nestedParentToolCallId, steering }) =>
+      (role === "user" || role === "assistant") && !parentToolCallId && !nestedParentToolCallId && !steering
+        ? [{ id, role, content: content.trim().slice(0, 280), createdAt, turnId }] : []);
+  }
+
   detail(
     id: string,
     options: {
@@ -838,13 +848,7 @@ export class NativePiSessionService {
       contentLimit?: number;
     } = {},
   ): SessionDetail | null {
-    const record = this.record(id);
-    const snap = nativePiSnapshot(record.path);
-    const entries = parseSessionEntries(snap.bytes.toString("utf8"));
-    const header = entries.find((entry) => entry.type === "session") as any;
-    this.validateIdentity(record, header);
-    const manager = SessionManager.inMemory(record.cwd, undefined, entries);
-    const all = visibleMessages(manager);
+    const { record, snap, header, manager, all } = this.readBranch(this.record(id));
     const limit = Math.max(1, Math.min(options.messageLimit ?? 100, 500));
     const around = options.messageAround?.trim();
     const aroundIndex = around ? all.findIndex((message) => message.id === around) : -1;
@@ -854,13 +858,8 @@ export class NativePiSessionService {
     const before = aroundIndex >= 0
       ? Math.min(all.length, start + limit)
       : Math.min(options.messageBefore ?? all.length, all.length);
-    const messages = all.slice(start, before).map((message) => ({
-      ...message,
-      content:
-        options.contentLimit && message.id !== around
-          ? message.content.slice(0, options.contentLimit)
-          : message.content,
-    }));
+    const messages = all.slice(start, before).map(message => options.contentLimit && message.id !== around
+      ? { ...message, content: message.content.slice(0, options.contentLimit) } : message);
     const context = manager.buildSessionContext();
     let reason = this.structuralReadOnlyReason(snap, header, record.cwd);
     if (!reason && hasTrustRequiringProjectResources(record.cwd) && new ProjectTrustStore(this.agentDir).get(record.cwd) !== true) {
@@ -881,7 +880,7 @@ export class NativePiSessionService {
       source: "pi-native",
       capabilities: { canPrompt: !reason, canStop: this.runtimes.get(id)?.isRunning ?? false, canRefresh: true },
       ...(reason ? { readOnlyReason: reason } : {}),
-      createdAt: typeof header.timestamp === "string" ? header.timestamp : new Date(snap.mtimeMs).toISOString(),
+      createdAt: typeof header?.timestamp === "string" ? header.timestamp : new Date(snap.mtimeMs).toISOString(),
       updatedAt: manager.getBranch().at(-1)?.timestamp ?? new Date(snap.mtimeMs).toISOString(),
       messages,
       messageStart: start,

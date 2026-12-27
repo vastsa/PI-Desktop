@@ -311,15 +311,17 @@ test("hidden placeholder replies with metrics stay synchronized across increment
   assert.equal(getAssistantTurnSummary(becameVisible.entries[1]).usage?.outputTokens, 60);
 });
 
-test("the minimap never reads assistant bodies and marks only user messages", () => {
+test("the minimap caches assistant excerpts and uses one answer per request", () => {
   let reads = 0;
   const later = message("later", "assistant", "");
   Object.defineProperty(later, "content", { get() { reads++; return "x".repeat(100_000); } });
-  const markers = buildConversationMinimapMarkers([
+  const rows = [
     message("u", "user", "Question"), message("first", "assistant", "a".repeat(280)),
     later, message("system", "system", "Boundary"), message("after-system", "assistant", "Same marker"),
     message("u2", "user", "Next"), message("a2", "assistant", "Second answer"),
-  ]);
-  assert.equal(reads, 0);
-  assert.deepEqual(markers.map(({ id }) => id), ["u", "u2"]);
+  ];
+  const markers = buildConversationMinimapMarkers(rows);
+  buildConversationMinimapMarkers(rows.slice());
+  assert.equal(reads, 1);
+  assert.deepEqual(markers.map(({ id }) => id), ["u", "after-system", "u2", "a2"]);
 });

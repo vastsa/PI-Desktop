@@ -267,10 +267,25 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
     handle: handlers.get(IPC.invoke.sessionFork),
     list: handlers.get(IPC.invoke.sessionList),
     search: handlers.get(IPC.invoke.sessionSearch),
+    outline: handlers.get(IPC.invoke.sessionOutline),
     hostCalls,
     sidecarCalls,
   };
 }
+
+test("session outline routes only the ID to the owning local reader", async () => {
+  const reader = calls => ({ call: async (method, input) => {
+    calls.push({ method, input });
+    return { messages: [] };
+  } });
+  const { outline, hostCalls, sidecarCalls } = forkHarness({ host: reader, sidecar: reader });
+  await outline({ id: "local", messageLimit: 1 });
+  await outline({ id: "native-pi:branch" });
+  await assert.rejects(outline({ id: "remote:host:session" }), /Local session/);
+  await assert.rejects(outline({ id: " " }), /Local session/);
+  assert.deepEqual(hostCalls, [{ method: "session.outline", input: { id: "local" } }]);
+  assert.deepEqual(sidecarCalls, [{ method: "native.session.outline", input: { id: "native-pi:branch" } }]);
+});
 
 const searchSession = (id, updatedAt) => ({
   session: { id, title: id, updatedAt, source: id.startsWith("native") ? "pi-native" : "desktop" },

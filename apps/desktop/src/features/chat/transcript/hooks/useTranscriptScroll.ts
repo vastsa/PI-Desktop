@@ -12,7 +12,6 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import type { PendingPermission } from "../../../../lib/pending-permissions";
-import { transcriptEntryMessages } from "../../../../lib/assistant-turns";
 import { getTranscriptProjection } from "../../../../lib/transcript-projection";
 import type { TranscriptCompactionMark } from "../../../../lib/transcript-compaction";
 import {
@@ -566,7 +565,7 @@ export function useTranscriptScroll({
   const deferredProjection = useDeferredValue(projection);
   const renderedProjection =
     readingWindow || historyPending || firstCommit || paneRevealed ? projection : deferredProjection;
-  const { entries, visible, history: allHistoryEntries } = renderedProjection;
+  const { entries, history: allHistoryEntries } = renderedProjection;
   const tailEntry = entries.at(-1);
   // Published for `reachTop`, which is declared above this projection but only
   // runs from a scroll event, long after this render committed.
@@ -720,39 +719,7 @@ export function useTranscriptScroll({
     return () => window.clearTimeout(timer);
   }, [veilPhase]);
 
-  // The minimap must describe the mounted rows, not every loaded message: it
-  // resolves a click by looking up the marker's node in the scroller, so a dash
-  // for a withheld row would jump nowhere (D261).
-  const minimapMessages = useMemo(
-    () =>
-      transcriptWindow.bounded
-        ? transcriptEntryMessages(
-            tailEntry ? [...historyEntries, tailEntry] : historyEntries,
-          )
-        : visible,
-    [historyEntries, tailEntry, transcriptWindow.bounded, visible],
-  );
   const hasEarlierHistory = transcriptWindow.hiddenAbove > 0 || hasMoreBefore;
-
-
-  const revealEarlierHistory = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    retryHistoryPaging();
-    if (isHistoryRevealPosition(el)) {
-      reachTop();
-      return;
-    }
-    releaseDisclosureAnchor();
-    releaseFollow();
-    const reduceMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    el.scrollTo({
-      top: 0,
-      behavior: reduceMotion ? "auto" : "smooth",
-    });
-  }, [reachTop, releaseDisclosureAnchor, releaseFollow, retryHistoryPaging]);
 
   const jumpToLatest = useCallback((arrive?: () => void) => {
     // Retire the gesture and all competing owners before yielding any frames.
@@ -851,13 +818,11 @@ export function useTranscriptScroll({
     showJump,
     historyEntries,
     tailEntry,
-    minimapMessages,
     hasEarlierHistory,
     hydrationBounded,
     veilCovering,
     veilPhase,
     handleScroll,
-    revealEarlierHistory,
     scrollToBottom,
     jumpToLatest,
     isLatestNavigationActive: latestNavigation.isActive,

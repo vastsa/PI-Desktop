@@ -457,6 +457,14 @@ to later refresh and inference; the vendor picker does not collect them.
   Whole-session, non-assistant, streaming/error, or live-turn anchors return
   `CONFLICT`, normalized by Electron to `AGENT_BUSY`. The source turn continues
   without sharing runtime state with the child.
+- `session.outline({ id, offset?, limit? })` returns `{ messages, hasMore? }`.
+  Unpaged reads cover the session. A supplied limit is clamped to 1–200;
+  offsets and `hasMore` count indexed candidates before filtering, so even
+  an empty projection can have a next page. Resolve canonical records by ID,
+  excluding nested activity, steering and empty replies. Return message ID,
+  role, creation time, optional turn ID, at most 280 characters of preview and
+  only the source fields needed to link automatic completions. Exclude thinking,
+  attachments, tool arguments and tool output. This read never mutates history.
 - `session.get` — accepts an optional renderer read window:
   `messageBefore` is the exclusive zero-based end offset, `messageLimit` is
   the positive page size, and `contentLimit` is the positive character budget

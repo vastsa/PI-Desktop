@@ -81,6 +81,7 @@ const HANDLED_CHANNELS: ReadonlySet<string> = new Set([
   IPC.invoke.agentGetStatus,
   IPC.invoke.agentSteer,
   IPC.invoke.sessionGet,
+  IPC.invoke.sessionOutline,
   IPC.invoke.sessionConfigure,
   IPC.invoke.sessionFork,
   IPC.invoke.sessionRename,
@@ -249,6 +250,8 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
         // Steering an in-flight turn is a local sidecar affordance with no RACP
         // operation; the renderer already guards it behind a capability check.
         throw capabilityUnavailable("steering is not available on a remote host");
+      case IPC.invoke.sessionOutline:
+        return history.outline(hostIdFor(args));
       case IPC.invoke.sessionGet: {
         const remoteSessionId = remoteIdFor(args);
         const input = typeof args[0] === "object" ? args[0] as RemoteHistoryReadOptions : {};

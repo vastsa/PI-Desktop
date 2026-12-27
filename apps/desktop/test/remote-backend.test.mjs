@@ -139,6 +139,7 @@ test("handles() covers exactly the channels the remote profile serves", () => {
     IPC.invoke.agentGetStatus,
     IPC.invoke.agentSteer,
     IPC.invoke.sessionGet,
+    IPC.invoke.sessionOutline,
     IPC.invoke.sessionConfigure,
     IPC.invoke.sessionFork,
     IPC.invoke.sessionRename,

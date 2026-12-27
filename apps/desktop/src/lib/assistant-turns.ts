@@ -672,15 +672,6 @@ export function assistantTurnModelMessages(entry: AssistantTurnEntry): UiMessage
   return messages;
 }
 
-/**
- * The rows these entries actually render, in transcript order.
- *
- * The minimap resolves a click by finding the marker's `data-minimap-id` node in
- * the scroller, so it must be built from the mounted entries rather than from
- * every loaded message (D261). Fed the full set while the transcript window
- * withholds older rows, it would draw dashes whose click target does not exist
- * and jump nowhere.
- */
 export function transcriptEntryMessages(
   entries: readonly TranscriptEntry[],
 ): UiMessage[] {

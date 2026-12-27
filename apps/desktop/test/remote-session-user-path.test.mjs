@@ -215,6 +215,52 @@ function transcriptReader(initial, read) {
     visible: () => transcriptViewMessages(state.messages, state.transcriptViews[id]) };
 }
 
+test("remote outlines only accept bounded navigation fields and tolerate legacy hosts", async () => {
+  const { client, backend } = fixture();
+  const read = () => backend.invoke(IPC.invoke.sessionOutline, [{ id: "remote:h1:s1" }]);
+  assert.deepEqual(await read(), { messages: [] });
+  const entry = item("middle", "Answer");
+  entry.content.command = { untrusted: true };
+  entry.content.thinking = "private";
+  client.request = async () => ({ items: [entry], navigation: { outline: true }, hasMore: false });
+  const result = await read();
+  assert.equal(result.messages[0].command, undefined);
+  assert.equal(result.messages[0].thinking, undefined);
+  entry.content.role = "system";
+  await assert.rejects(read(), /Invalid remote outline/);
+  entry.content.role = "assistant";
+  client.request = async () => ({ items: [entry], navigation: { outline: true }, hasMore: true });
+  await assert.rejects(read(), /Invalid remote outline/);
+});
+
+test("remote outline jumps and pages both directions without exposing Host offsets to the renderer", async () => {
+  const { client, backend } = fixture();
+  const original = client.request.bind(client);
+  const navigation = [];
+  client.request = async (method, params) => {
+    if (method !== "session/history") return original(method, params);
+    navigation.push(params.navigation);
+    if (params.navigation.outlineOffset !== undefined) return {
+      items: [item("middle", "Answer")], navigation: { outline: true }, hasMore: false,
+    };
+    const around = params.navigation.around;
+    const end = params.navigation.end;
+    return { items: [item(around ?? (end === 40 ? "old" : "new"), "body")], hasMore: end !== 40,
+      navigation: { start: end === 40 ? 0 : 40, end: end ?? 100, hasMoreAfter: end !== 160 } };
+  };
+  const id = "remote:h1:s1";
+  const read = (sessionId, options) => backend.invoke(IPC.invoke.sessionGet, [{ id: sessionId, ...options }]);
+  const runtime = transcriptReader((await read(id)).session, read);
+  const outline = await backend.invoke(IPC.invoke.sessionOutline, [{ id }]);
+  assert.equal(outline.messages[0].id, "middle");
+  await runtime.navigateTranscript({ sessionId: id, messageId: "middle", query: "", outline: true });
+  assert.notEqual(runtime.get().transcriptViews[id].messageStart, 40);
+  await runtime.loadTranscriptPage(id, "before");
+  await runtime.loadTranscriptPage(id, "after");
+  assert.deepEqual(navigation, [{ outlineOffset: 0 }, { around: "middle" }, { end: 40 }, { end: 160 }]);
+  assert.deepEqual(runtime.visible().map(message => message.id), ["old", "middle", "new"]);
+});
+
 test("shared transcript reader retains real remote history when returning to the live latest window", async () => {
   const f = fixture();
   const original = f.client.request.bind(f.client);

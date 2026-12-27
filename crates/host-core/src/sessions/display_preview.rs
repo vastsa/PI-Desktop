@@ -7,7 +7,7 @@ fn identifier(value: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && id.len() <= 128)
 }
 
-fn source_details(details: &Value) -> Option<Value> {
+pub(crate) fn source_details(details: &Value) -> Option<Value> {
     let mut compact = if details["automaticBackgroundCompletion"] == true {
         json!({"automaticBackgroundCompletion": true, "sourceTurnId": identifier(&details["sourceTurnId"])?})
     } else if details["automaticSubagentCompletion"] == true {

@@ -1,11 +1,62 @@
 use serde_json::{json, Value};
+use std::{collections::HashMap, sync::Arc};
+use tokio::sync::Mutex;
 
 use super::{remote_tools, rpc_err, session_display, JsonRpcError};
 use crate::{
     db::Database,
     sessions::{self, SessionDetail},
+    state::AppState,
     transcripts::restore,
 };
+
+pub(super) async fn outline(
+    state: Arc<Mutex<AppState>>,
+    params: &Value,
+) -> Result<Value, JsonRpcError> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?
+        .to_owned();
+    let offset = params
+        .get("offset")
+        .and_then(Value::as_i64)
+        .unwrap_or_default()
+        .max(0);
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_i64)
+        .map(|size| size.clamp(1, 200));
+    tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+        let (data_dir, candidates, more) = {
+            let current = state.blocking_lock();
+            let db = &current.db;
+            if sessions::session_summary(db, &id)?.is_none() {
+                return Ok(json!({"messages": []}));
+            }
+            let mut query = db.conn().prepare_cached(
+                "SELECT m.id, t.id FROM messages m LEFT JOIN turns t ON m.turn_id=t.id AND t.session_id=m.session_id
+                 WHERE m.session_id=?1 AND (m.role IN ('user','assistant') OR m.tool_name IN ('BashOutput','TaskReport'))
+                 ORDER BY m.seq LIMIT ?2 OFFSET ?3"
+            )?;
+            let mut rows = query.query(rusqlite::params![id, limit.map_or(-1, |size| size + 1), offset])?;
+            let mut candidates = HashMap::new();
+            let mut more = false;
+            while let Some(row) = rows.next()? {
+                if limit == Some(candidates.len() as i64) {
+                    more = true;
+                    break;
+                }
+                candidates.insert(row.get(0)?, row.get(1)?);
+            }
+            (db.data_dir().to_owned(), candidates, more)
+        };
+        let messages = restore::outline::read(&data_dir, &id, &candidates)?;
+        Ok(json!({"messages": messages, "hasMore": more}))
+    }).await.map_err(|error| internal(error.into()))?.map_err(internal)
+}
 
 pub(super) fn history_page(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     let id = params
@@ -86,6 +137,66 @@ pub(super) fn contains_message(db: &Database, params: &Value) -> Result<Value, J
 
 fn internal(error: anyhow::Error) -> JsonRpcError {
     rpc_err(1000, error.to_string(), "INTERNAL")
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn outline_receipts_keep_only_source_ids_and_allow_bounded_older_jumps() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = AppState::open(directory.path()).unwrap();
+    app.handshook = true;
+    let session = sessions::create_session(&app.db, None, None, None, None, None).unwrap();
+    let turn = sessions::begin_turn(&app.db, &session.id, None, None).unwrap();
+    for mut row in [
+        json!({"role":"user","id":"ask","content":"request"}),
+        json!({"role":"tool","id":"cmd","toolName":"Bash","content":"private"}),
+        json!({"role":"tool","id":"background-completion-job","toolCallId":"background-completion-job","toolName":"BashOutput","content":"private",
+            "toolResult":{"details":{"automaticBackgroundCompletion":true,"sourceTurnId":"origin","requestId":"root","output":"private"}}}),
+        json!({"role":"assistant","id":"answer","content":"done"}),
+    ] {
+        row["createdAt"] = json!("2026-12-01T00:00:00Z");
+        sessions::append_message(
+            &app.db,
+            &session.id,
+            &serde_json::from_value(row).unwrap(),
+            Some(&turn),
+        )
+        .unwrap();
+    }
+    let state = Arc::new(Mutex::new(app));
+    let call = |method: &'static str, params| {
+        super::handle_request(
+            state.clone(),
+            method,
+            params,
+            tokio::sync::mpsc::unbounded_channel().0,
+        )
+    };
+    let page = call("session.outline", json!({"id":session.id,"limit":2}))
+        .await
+        .unwrap();
+    assert_eq!(page["messages"][0]["turnId"], turn);
+    assert_eq!(
+        page["messages"][1]["toolResult"]["details"]["requestId"],
+        "root"
+    );
+    assert_eq!(page["hasMore"], true);
+    assert!(!page.to_string().contains("private"));
+    let older = call(
+        "session.get",
+        json!({"id":session.id,"messageAround":page["messages"][0]["id"],"messageLimit":1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(older["session"]["messages"][0]["content"], "request");
+    let tail = call(
+        "session.outline",
+        json!({"id":session.id,"offset":2,"limit":2}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(tail["messages"][0]["id"], "answer");
+    assert_eq!(tail["hasMore"], false);
 }
 
 pub(super) fn restore_context(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {

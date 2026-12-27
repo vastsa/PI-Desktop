@@ -150,11 +150,16 @@ export function createTranscriptReadingRuntime({ get, set }: StoreAccess, read: 
         signal.removeEventListener("abort", rollback);
       }
     },
-    navigateTranscript: async (input) => {
+    navigateTranscript: async (input, onMissing) => {
       const { sessionId } = input;
       if (get().activeSessionId !== sessionId) return;
       const focus: TranscriptSearchTarget = { ...input, requestId: ++nextRequestId };
       const previous: TranscriptView = { ...currentView(sessionId), loading: null };
+      if (focus.outline && (previous.focus || previous.restored || previous.messages.length <= TRANSCRIPT_SEARCH_PAGE_SIZE) &&
+          previous.messages.some(message => message.id === focus.messageId)) {
+        publish(sessionId, { ...previous, focus, restored: true });
+        return;
+      }
       const pending: TranscriptView = { ...previous, loading: "target" };
       publish(sessionId, pending);
       try {
@@ -169,13 +174,16 @@ export function createTranscriptReadingRuntime({ get, set }: StoreAccess, read: 
           return;
         }
         const message = session?.messages.find((candidate) => candidate.id === focus.messageId);
-        if (!session || !message) throw new Error("Message no longer exists in this conversation.");
+        if (!session || !message) {
+          onMissing?.();
+          throw new Error("Message no longer exists in this conversation.");
+        }
         if (message.parentToolCallId && !session.navigationParent)
           throw new Error("The task for this message no longer exists in this conversation.");
         set((state) => ({
           transcriptViews: {
             ...state.transcriptViews,
-            [sessionId]: transcriptViewFromSession(session, focus),
+            [sessionId]: { ...transcriptViewFromSession(session, focus), ...(focus.outline ? { restored: true } : {}) },
           },
         }));
       } catch (error) {
@@ -190,9 +198,7 @@ export function createTranscriptReadingRuntime({ get, set }: StoreAccess, read: 
     loadTranscriptPage: async (sessionId, direction) => {
       const view = currentView(sessionId);
       const remote = isRemoteSession({ id: sessionId });
-      // Remote history exposes older-item cursors only; never synthesize a
-      // forward cursor by applying local physical-offset arithmetic.
-      if (remote && direction === "after") return;
+      if (remote && direction === "after" && view.messageEnd === undefined) return;
       if (view.loading || !(direction === "before" ? view.hasMoreBefore : view.hasMoreAfter))
         return;
       const limit = view.focus ? TRANSCRIPT_SEARCH_PAGE_SIZE : TRANSCRIPT_PAGE_SIZE;
@@ -201,7 +207,7 @@ export function createTranscriptReadingRuntime({ get, set }: StoreAccess, read: 
       try {
         const { session } = await read(sessionId, {
           messageBefore:
-            direction === "before" ? view.messageStart : (view.messageEnd ?? 0) + limit,
+            direction === "before" ? view.messageStart : remote ? view.messageEnd : (view.messageEnd ?? 0) + limit,
           messageLimit: limit,
           contentLimit: TRANSCRIPT_CONTENT_LIMIT,
         });
@@ -213,9 +219,9 @@ export function createTranscriptReadingRuntime({ get, set }: StoreAccess, read: 
         // transcripts continue merging physical message offsets unchanged.
         publish(sessionId, remote ? {
           ...extended,
-          messageStart: session.messageStart ?? 0,
-          messageEnd: undefined,
-          hasMoreAfter: false,
+          messageStart: direction === "before" ? session.messageStart ?? 0 : view.messageStart,
+          messageEnd: direction === "after" ? session.messageEnd : view.messageEnd,
+          hasMoreAfter: direction === "after" ? session.hasMoreAfter === true : view.hasMoreAfter,
         } : extended);
       } catch (error) {
         reportError(sessionId, pending, error);

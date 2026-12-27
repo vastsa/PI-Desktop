@@ -817,7 +817,7 @@ fn truncate_display_text(text: String, limit: usize) -> (String, bool) {
     )
 }
 
-mod display_preview;
+pub(crate) mod display_preview;
 use display_preview::{preview_result, preview_value};
 
 fn cap_record_block_value(value: &mut Value, budget: &mut usize) {

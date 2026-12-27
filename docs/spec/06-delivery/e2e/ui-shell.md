@@ -2874,12 +2874,9 @@ independent
   6. Hover and click conversation minimap dashes at several heights, then switch
      to another session and back.
   7. Activate a long session whose newest page collapses to less than one
-     viewport (one tool-heavy turn) and confirm the outline is present with its
-     earlier-history continuation, that clicking it reveals earlier turns, and
-     that it keeps advancing without a manual scroll gesture until the whole
-     history is loaded and mounted.
-  8. Confirm the continuation disappears once nothing earlier remains, and that a
-     short completed conversation that fits one viewport still shows no rail.
+     viewport (one tool-heavy turn). Jump directly to an earlier request from
+     the outline, without growing the mounted window through intervening pages.
+  8. Confirm a short complete conversation that fits one viewport shows no rail.
 - **Expected**: Mounted transcript rows stay bounded by the window rather than
   growing with how far back the user scrolled, so the recorded row count and heap
   usage after paging far back stay close to the values recorded before it.
@@ -2887,12 +2884,10 @@ independent
   the viewport anchored to the row being read. Every minimap message dash jumps to
   a real row. Streaming stays smooth with the composer responsive, pinned-follow
   and jump-to-latest behave as specified, and switching away and back paints the
-  retained pane at the position it was left. Earlier history is never stranded: with rows withheld or an older
-  page pending, the outline stays available with an actionable earlier-history
-  continuation and keeps advancing when the top boundary remains visible, even
-  when the mounted tail does not overflow one viewport (D269). The continuation
-  and the rail disappear once the full history is loaded and mounted and the
-  transcript fits one page.
+  retained pane at the position it was left. With rows withheld or an older
+  page pending, the outline still represents actual requests and replies, not
+  a loading control. The transcript independently keeps advancing while the
+  top boundary remains visible, even with an underfilled mounted tail (D269).
 - **Specs linked**: `04-ux/08-component-spec.md` §7 and §8,
   `03-runtime/04-data-storage.md`, ADR 0120, ADR 0127, ADR 0130, D108, D269
 - **Acceptance**: C (conversation), H (diagnostics), Quality

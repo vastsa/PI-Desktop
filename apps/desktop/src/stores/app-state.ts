@@ -240,7 +240,7 @@ export type AppState = {
   bootstrap: () => Promise<void>;
   refreshSessions: (options?: RefreshSessionsOptions) => Promise<void>;
   prefetchSession: (id: string) => Promise<void>;
-  navigateTranscript: (target: Omit<TranscriptSearchTarget, "requestId">) => Promise<void>;
+  navigateTranscript: (target: Omit<TranscriptSearchTarget, "requestId">, onMissing?: () => void) => Promise<void>;
   restoreTranscriptReading: (sessionId: string, position: TranscriptReadingPosition, signal: AbortSignal) => Promise<boolean>;
   loadTranscriptPage: (sessionId: string, direction: "before" | "after") => Promise<void>;
   returnToLatestTranscript: (sessionId: string) => void;

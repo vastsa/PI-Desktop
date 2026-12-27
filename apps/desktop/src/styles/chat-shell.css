@@ -703,25 +703,33 @@
   bottom: calc(var(--composer-dock-height, 200px) + 16px);
   z-index: 6;
   display: flex;
-  width: 26px;
+  width: 34px;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: clamp(
-    0px,
-    calc(4px - var(--minimap-marker-count) * 0.05px),
-    2px
-  );
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
+.minimap-list {
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.minimap-track {
+  position: relative;
+}
+
 .minimap-marker {
+  position: absolute;
+  left: 0;
   display: flex;
   align-items: center;
-  flex: 0 1 auto;
   width: 100%;
-  height: 8px;
+  height: var(--minimap-pitch);
   min-height: 0;
   padding: 0;
   border: none;
@@ -740,43 +748,18 @@
 }
 
 .minimap-marker.user {
-  --dash-w: 13px;
+  --dash-w: 14px;
+  padding-top: 2px;
 }
 
-.minimap-marker.history {
-  --dash-w: 13px;
-  --history-marker-color: color-mix(in oklab, var(--ds-text-primary) 14%, transparent);
-}
-
-.minimap-marker.history::before {
-  background: repeating-linear-gradient(
-    90deg,
-    var(--history-marker-color) 0 2px,
-    transparent 2px 4px
-  );
+.minimap-marker.assistant {
+  --dash-w: 8px;
+  padding-bottom: 2px;
 }
 
 .minimap-marker:hover::before,
 .minimap-marker:focus-visible::before {
   background: var(--ds-text-secondary);
-}
-
-.minimap-marker.history:hover::before,
-.minimap-marker.history:focus-visible::before {
-  --history-marker-color: var(--ds-text-secondary);
-  background: repeating-linear-gradient(
-    90deg,
-    var(--history-marker-color) 0 2px,
-    transparent 2px 4px
-  );
-}
-
-.minimap-marker.history:disabled {
-  cursor: progress;
-}
-
-.minimap-marker.history:disabled::before {
-  opacity: 0.55;
 }
 
 .minimap-marker.active::before {

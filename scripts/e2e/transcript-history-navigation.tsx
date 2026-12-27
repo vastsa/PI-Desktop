@@ -58,6 +58,8 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
           reads.push(before);
           value = await new Promise(resolve => pending.push({ resolve, response }));
         } else value = response;
+      } else if (channel === IPC.invoke.sessionOutline) {
+        value = { messages: data.map(({ id, role, content, createdAt, turnId }) => ({ id, role, createdAt, turnId, content: content.slice(0, 280) })) };
       } else if (channel === IPC.invoke.sessionGitContext || channel === IPC.invoke.sessionContextFiles) {
         const input = args[0];
         assert(input && typeof input === "object" && "sessionId" in input && input.sessionId === id, "context read belongs to the visible session");

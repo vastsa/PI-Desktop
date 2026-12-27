@@ -270,7 +270,6 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     const largest = sessions[2];
     await select(largest);
     // A mounted older row must invalidate its own projection and minimap preview.
-    // The outline only marks user messages, so correct a mounted older user row.
     const older = largest.messages.slice(0, -6).findLast((item) => item.role === "user")!;
     send(largest.summary.id, { type: "message_end", message: { ...older, content: "Older row corrected", status: "complete" } });
     await until(() => host.textContent?.includes("Older row corrected") === true, "older row correction");

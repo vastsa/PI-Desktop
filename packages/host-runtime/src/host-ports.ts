@@ -182,11 +182,28 @@ export function createHostSessionPort(getHost: () => HostRpc | null): SessionPor
       });
       return result.contains;
     },
-    async history(sessionId, { limit, beforeItemId }) {
+    async history(sessionId, { limit, beforeItemId, navigation }) {
       const host = getHost();
       if (!host) return { items: [], hasMore: false };
 
       let messageLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1_000, Math.floor(limit))) : 1;
+      if (navigation && "outlineOffset" in navigation) {
+        const page = await host.call<{ messages: UiMessage[]; hasMore?: boolean }>("session.outline", {
+          id: sessionId, offset: navigation.outlineOffset, limit: Math.min(200, messageLimit),
+        });
+        return { items: page.messages.map(toRacpItem), hasMore: page.hasMore === true, navigation: { outline: true } };
+      }
+      if (navigation) {
+        const { session } = await host.call<{ session: import("@pi-desktop/shared").SessionDetail | null }>("session.get", {
+          id: sessionId, messageLimit: Math.min(200, messageLimit), contentLimit: 64 * 1024,
+          ...("around" in navigation ? { messageAround: navigation.around } : { messageBefore: navigation.end }),
+        });
+        if (!session) throw new RacpError("NOT_FOUND", "History target not found");
+        return {
+          items: session.messages.map(toRacpItem), hasMore: session.hasMoreBefore === true,
+          navigation: { start: session.messageStart ?? 0, end: session.messageEnd ?? 0, hasMoreAfter: session.hasMoreAfter === true },
+        };
+      }
       for (;;) {
         try {
           const page = await host.call<HostHistoryPage>("session.historyPage", {

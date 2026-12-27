@@ -5,6 +5,7 @@ import { useAppStore } from "../stores/app-store";
 import { headPermission, sessionPermissions } from "../lib/pending-permissions";
 import { headAsk } from "../lib/pending-asks";
 import { useTranscriptView } from "../hooks/use-transcript-view";
+import { useConversationOutline } from "../hooks/use-conversation-outline";
 import { TranscriptDisclosureProvider } from "../features/chat/transcript/disclosure";
 import type { RestoreTranscriptReading } from "../hooks/use-transcript-reading-position";
 import { registerContextPane } from "../features/chat/context/context-pane";
@@ -47,6 +48,7 @@ export const SessionPane = memo(function SessionPane({
   const isRunning = useAppStore(
     (state) => state.runningSessions[sessionId] ?? false,
   );
+  const outline = useConversationOutline(sessionId, visible, isRunning, transcript.messages);
   const pendingPermission = useAppStore((state) =>
     headPermission(state.pendingPermissions, sessionId),
   );
@@ -86,6 +88,9 @@ export const SessionPane = memo(function SessionPane({
         <ChatTranscript
           sessionId={sessionId}
           messages={transcript.messages}
+          outlineMessages={outline.messages}
+          onOutlineMissing={outline.refresh}
+          onDismissFind={find?.close}
           hasMoreBefore={transcript.hasMoreBefore}
           onLoadOlder={() => loadTranscriptPage(sessionId, "before")}
           searchTarget={find ? find.target : searchTarget}

@@ -253,17 +253,11 @@ test("the window is owned per session pane, so no switch can inherit a budget", 
   assert.match(surface, /<SessionPane\s*key=\{id\}/);
 });
 
-test("the minimap keeps message dashes reachable and represents withheld history explicitly", () => {
-  // Message dashes still resolve to mounted DOM nodes. Older loaded/unloaded
-  // history is one honest continuation control, never a phantom message dash.
-  assert.match(minimap, /querySelectorAll<HTMLElement>\("\[data-minimap-id\]"\)/);
-  assert.match(transcript, /messages=\{minimapMessages\}/);
-  assert.match(transcript, /hasEarlier=\{hasEarlierHistory\}/);
-  assert.match(transcript, /onRevealEarlier=\{revealEarlierHistory\}/);
-  assert.match(
-    transcript,
-    /transcriptWindow\.bounded\s*\?\s*transcriptEntryMessages\(/,
-  );
+test("the outline is independent of the mounted rows and supports unmounted targets", () => {
+  assert.match(minimap, /querySelectorAll<HTMLElement>\("\[data-message-id\]"\)/);
+  assert.match(transcript, /messages=\{outlineMessages\}/);
+  assert.match(transcript, /navigateTranscript\(\{ sessionId, messageId/);
+  assert.doesNotMatch(minimap, /showEarlierMessages|onRevealEarlier|earlier-history/);
   assert.match(
     transcript,
     /const hasEarlierHistory = transcriptWindow\.hiddenAbove > 0 \|\| hasMoreBefore/,

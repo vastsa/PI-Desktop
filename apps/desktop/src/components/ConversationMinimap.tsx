@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,13 +16,7 @@ import {
   shouldRenderConversationMinimap,
   type ConversationMinimapMarker,
 } from "../lib/conversation-minimap";
-import { TooltipButton } from "./ui";
-
-/* Codex-style conversation minimap: a packed stack of dashes on the left edge
- * of the thread, one per user message. Moving the cursor
- * along the rail magnifies nearby dashes with a macOS-Dock cosine falloff, the
- * nearest turn shows a preview popover, and clicking jumps to that turn. Dashes
- * grow horizontally only, so magnification never shifts the stack layout. */
+import type { TranscriptEntry } from "../lib/assistant-turns";
 
 /* Dock magnification: reach of the falloff and peak growth factor. */
 const MAGNIFY_RADIUS = 46;
@@ -31,21 +26,22 @@ const POPOVER_SNAP = 24;
 const POPOVER_HEIGHT = 132;
 /* Hide the rail until content actually overflows one viewport. */
 const OVERFLOW_EPSILON_PX = 1;
-const EARLIER_HISTORY_MARKER_ID = "__earlier-history__";
 
 export const ConversationMinimap = memo(function ConversationMinimap({
   scrollRef,
   messages,
   hasEarlier = false,
-  loadingEarlier = false,
-  onRevealEarlier,
+  mountedEntries,
+  onNavigate,
+  needsNavigation,
   onReleaseFollow,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>;
   messages: UiMessage[];
   hasEarlier?: boolean;
-  loadingEarlier?: boolean;
-  onRevealEarlier?: () => void;
+  mountedEntries: readonly TranscriptEntry[];
+  onNavigate: (messageId: string) => void;
+  needsNavigation: boolean;
   /**
    * Leaves the transcript's follow mode before a dash scrolls to its turn.
    * While follow is still pinned, the jump's scroll carries no input gesture,
@@ -55,12 +51,16 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 }) {
   const { t } = useTranslation();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [focused, setFocused] = useState<{ id: string; top: number } | null>(null);
   const [hovered, setHovered] = useState<{
     marker: ConversationMinimapMarker;
     top: number;
   } | null>(null);
   const [overflows, setOverflows] = useState(false);
   const railRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  const [listTop, setListTop] = useState(0);
   const markerEls = useRef(new Map<string, HTMLButtonElement>());
   const moveRaf = useRef(0);
 
@@ -75,15 +75,28 @@ export const ConversationMinimap = memo(function ConversationMinimap({
     [messages],
   );
   const markerIdentity = useMemo(
-    () =>
-      [
-        ...(hasEarlier ? [EARLIER_HISTORY_MARKER_ID] : []),
-        ...markers.map((marker) => marker.id),
-      ].join("\u0000"),
-    [hasEarlier, markers],
+    () => markers.map(marker => marker.id).join("\u0000"),
+    [markers],
   );
-  const markersRef = useRef(markers);
-  markersRef.current = markers;
+  const byId = useMemo(() => new Map(markers.map((marker, index) => [marker.id, { marker, index }])), [markers]);
+  const markersRef = useRef(byId);
+  markersRef.current = byId;
+  const visible = shouldRenderConversationMinimap({ markerCount: markers.length, overflows, hasEarlier });
+  const pitch = Math.max(8, Math.min(12, Math.floor(height / Math.max(1, markers.length))));
+  const scrollTop = Math.min(listTop, Math.max(0, markers.length * pitch - height));
+  const start = Math.max(0, Math.floor(scrollTop / pitch) - 5);
+  const end = Math.min(markers.length, Math.ceil((scrollTop + height) / pitch) + 5);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !visible || !height) return;
+    const index = activeId ? markersRef.current.get(activeId)?.index : undefined;
+    if (index === undefined) return;
+    const top = index * pitch;
+    if (top < list.scrollTop || top + pitch > list.scrollTop + height) {
+      list.scrollTop = Math.max(0, top - height / 2);
+      setListTop(list.scrollTop);
+    }
+  }, [activeId, height, markerIdentity, pitch, visible]);
 
   /* Recompute cached offsets from DOM. Called on resize / marker changes only. */
   const recomputeOffsets = useCallback(() => {
@@ -93,10 +106,10 @@ export const ConversationMinimap = memo(function ConversationMinimap({
       return;
     }
     const baseTop = el.getBoundingClientRect().top;
-    const markerIds = new Set(markersRef.current.map((marker) => marker.id));
+    const markerIds = markersRef.current;
     const out: { id: string; offset: number }[] = [];
-    el.querySelectorAll<HTMLElement>("[data-minimap-id]").forEach((node) => {
-      const id = node.dataset.minimapId || "";
+    el.querySelectorAll<HTMLElement>("[data-message-id]").forEach((node) => {
+      const id = node.dataset.messageId || "";
       if (!markerIds.has(id)) return;
       out.push({
         id,
@@ -120,31 +133,17 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
   const measureMagnifyCenters = useCallback(() => {
     const centers: { id: string; center: number }[] = [];
+    const list = listRef.current;
+    const base = list ? list.offsetTop - list.scrollTop : 0;
     // Read-only pass: no style writes, so layout is computed at most once.
     for (const [id, btn] of markerEls.current) {
-      centers.push({ id, center: btn.offsetTop + btn.offsetHeight / 2 });
+      centers.push({ id, center: base + btn.offsetTop + btn.offsetHeight / 2 });
     }
     centers.sort((a, b) => a.center - b.center);
     magnifyCentersRef.current = centers;
   }, []);
 
-  /* Fresh offset query used only by jumpTo (needs pixel-accurate data). */
-  const getOffsets = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return [];
-    const baseTop = el.getBoundingClientRect().top;
-    const markerIds = new Set(markersRef.current.map((marker) => marker.id));
-    const out: { id: string; offset: number }[] = [];
-    el.querySelectorAll<HTMLElement>("[data-minimap-id]").forEach((node) => {
-      const id = node.dataset.minimapId || "";
-      if (!markerIds.has(id)) return;
-      out.push({
-        id,
-        offset: node.getBoundingClientRect().top - baseTop + el.scrollTop,
-      });
-    });
-    return out;
-  }, [scrollRef]);
+  useLayoutEffect(measureMagnifyCenters, [measureMagnifyCenters, listTop, height, pitch, markerIdentity]);
 
   /* Use cached offsets + binary search for O(log n) active tracking. */
   const updateActive = useCallback(() => {
@@ -195,7 +194,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
     recomputeOffsets();
     updateOverflow();
     measureMagnifyCenters();
-  }, [markerIdentity, measureMagnifyCenters, recomputeOffsets, updateOverflow]);
+  }, [markerIdentity, mountedEntries, measureMagnifyCenters, recomputeOffsets, updateOverflow]);
 
   /* Dash centers follow the rail's own box, which is not driven by the marker
      set or the window alone: the rail's height is derived from
@@ -205,8 +204,10 @@ export const ConversationMinimap = memo(function ConversationMinimap({
   useEffect(() => {
     const rail = railRef.current;
     if (!rail || typeof ResizeObserver === "undefined") return;
+    setHeight(rail.clientHeight);
     let frame = 0;
     const observer = new ResizeObserver(() => {
+      setHeight(rail.clientHeight);
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measureMagnifyCenters);
     });
@@ -217,11 +218,11 @@ export const ConversationMinimap = memo(function ConversationMinimap({
     };
     // `overflows` gates whether the rail is mounted at all, so the observer has
     // to be reattached when it returns.
-  }, [measureMagnifyCenters, overflows]);
+  }, [measureMagnifyCenters, visible]);
 
   useEffect(() => {
     updateActive();
-  }, [markerIdentity, updateActive]);
+  }, [markerIdentity, mountedEntries, updateActive]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -271,8 +272,11 @@ export const ConversationMinimap = memo(function ConversationMinimap({
     (id: string) => {
       const el = scrollRef.current;
       if (!el) return;
-      const target = getOffsets().find((entry) => entry.id === id);
-      if (!target) return;
+      const target = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+      if (!target || needsNavigation) {
+        onNavigate(id);
+        return;
+      }
       // Leaving follow mode is part of the jump, not a side effect: a scroll
       // with no input gesture behind it is read as a layout clamp, and follow
       // would re-bottom the transcript before the reader saw the turn.
@@ -281,11 +285,11 @@ export const ConversationMinimap = memo(function ConversationMinimap({
         "(prefers-reduced-motion: reduce)",
       ).matches;
       el.scrollTo({
-        top: Math.max(0, target.offset - 24),
+        top: Math.max(0, el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 24),
         behavior: reduceMotion ? "auto" : "smooth",
       });
     },
-    [scrollRef, getOffsets, onReleaseFollow],
+    [scrollRef, needsNavigation, onNavigate, onReleaseFollow],
   );
 
   /* Dock magnification, applied imperatively so mousemove never re-renders.
@@ -316,7 +320,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
       btn.style.setProperty("--magnify", scale.toFixed(3));
     }
     if (nearest) {
-      const marker = markersRef.current.find((m) => m.id === nearest!.id);
+      const marker = markersRef.current.get(nearest.id)?.marker;
       const rail = railRef.current;
       if (marker && rail) {
         const top = Math.min(
@@ -352,20 +356,11 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
   useEffect(() => () => cancelAnimationFrame(moveRaf.current), []);
 
-  if (
-    !shouldRenderConversationMinimap({
-      markerCount: markers.length,
-      overflows,
-      hasEarlier,
-    })
-  ) {
-    return null;
-  }
-
-  const userLabel = t("chat.userMessage");
-  const earlierLabel = loadingEarlier
-    ? t("chat.loadingEarlierMessages")
-    : t("chat.showEarlierMessages");
+  if (!visible) return null;
+  const label = (marker: ConversationMinimapMarker) =>
+    t(marker.role === "user" ? "chat.userMessage" : "chat.assistantMessage");
+  const preview = byId.get(hovered?.marker.id ?? focused?.id ?? "")?.marker;
+  const previewTop = hovered?.top ?? focused?.top ?? 0;
 
   return (
     <nav
@@ -374,59 +369,53 @@ export const ConversationMinimap = memo(function ConversationMinimap({
       aria-label={t("chat.minimap")}
       style={
         {
-          "--minimap-marker-count": markers.length + Number(hasEarlier),
+          "--minimap-pitch": `${pitch}px`,
         } as CSSProperties
       }
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
     >
-      {hasEarlier ? (
-        <TooltipButton
-          type="button"
-          ref={(node) => {
-            if (node) markerEls.current.set(EARLIER_HISTORY_MARKER_ID, node);
-            else markerEls.current.delete(EARLIER_HISTORY_MARKER_ID);
-          }}
-          className={`minimap-marker history ${loadingEarlier ? "loading" : ""}`}
-          ariaLabel={earlierLabel}
-          tooltip={earlierLabel}
-          aria-busy={loadingEarlier || undefined}
-          disabled={loadingEarlier || !onRevealEarlier}
-          onClick={onRevealEarlier}
-        />
-      ) : null}
-      {markers.map((marker) => (
-        <button
-          key={marker.id}
-          ref={(node) => {
-            if (node) markerEls.current.set(marker.id, node);
-            else markerEls.current.delete(marker.id);
-          }}
-          className={`minimap-marker user ${
-            marker.id === activeId ? "active" : ""
-          }`}
-          aria-label={userLabel}
-          aria-current={marker.id === activeId ? "true" : undefined}
-          onFocus={(event) =>
-            setHovered({
-              marker,
-              top: Math.max(0, event.currentTarget.offsetTop - 36),
-            })
-          }
-          onBlur={() => setHovered(null)}
-          onClick={() => jumpTo(marker.id)}
-        />
-      ))}
-      {hovered && hovered.marker.preview ? (
+      <div className="minimap-list" ref={listRef} onScroll={event => {
+        setListTop(event.currentTarget.scrollTop);
+        handleMouseLeave();
+      }}>
+        <div className="minimap-track" style={{ height: markers.length * pitch }}>
+          {markers.slice(start, end).map((marker, offset) => (
+            <button
+              key={marker.id}
+              type="button"
+              data-outline-id={marker.id}
+              style={{ top: (start + offset) * pitch }}
+              ref={(node) => {
+                if (node) markerEls.current.set(marker.id, node);
+                else markerEls.current.delete(marker.id);
+              }}
+              className={`minimap-marker ${marker.role} ${marker.id === activeId ? "active" : ""}`}
+              aria-label={label(marker)}
+              aria-current={marker.id === activeId ? "true" : undefined}
+              onFocus={event => {
+                const top = event.currentTarget.getBoundingClientRect().top - (railRef.current?.getBoundingClientRect().top ?? 0);
+                setFocused({ id: marker.id, top: Math.max(0, Math.min(height - POPOVER_HEIGHT, top - 36)) });
+              }}
+              onBlur={() => setFocused(null)}
+              onClick={event => {
+                if (event.detail > 0) setFocused(null);
+                jumpTo(marker.id);
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      {preview?.preview ? (
         <div
           className="minimap-popover"
           role="tooltip"
-          style={{ top: `${hovered.top}px` }}
+          style={{ top: `${previewTop}px` }}
         >
           <div className="minimap-popover-role">
-            {userLabel}
+            {label(preview)}
           </div>
-          <div className="minimap-popover-text">{hovered.marker.preview}</div>
+          <div className="minimap-popover-text">{preview.preview}</div>
         </div>
       ) : null}
     </nav>

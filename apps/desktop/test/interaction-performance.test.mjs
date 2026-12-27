@@ -335,7 +335,7 @@ test("minimap hover magnification never measures geometry per dash", () => {
   // The measurement pass is read-only, so it cannot thrash either.
   const measure = minimap.slice(
     minimap.indexOf("const measureMagnifyCenters"),
-    minimap.indexOf("/* Fresh offset query"),
+    minimap.indexOf("useLayoutEffect(measureMagnifyCenters"),
   );
   assert.match(measure, /btn\.offsetTop \+ btn\.offsetHeight \/ 2/);
   assert.doesNotMatch(measure, /style\.setProperty/);
@@ -344,7 +344,7 @@ test("minimap hover magnification never measures geometry per dash", () => {
   // gap is marker-count dependent and its height follows the composer).
   assert.match(
     minimap,
-    /\}, \[markerIdentity, measureMagnifyCenters, recomputeOffsets, updateOverflow\]\)/,
+    /\}, \[markerIdentity, mountedEntries, measureMagnifyCenters, recomputeOffsets, updateOverflow\]\)/,
   );
   const resize = minimap.slice(
     minimap.indexOf("const scheduleResize"),
@@ -369,7 +369,7 @@ test("minimap re-measures dash centers when the rail's own box changes", () => {
   assert.match(railObserver, /observer\.disconnect\(\)/);
   assert.match(railObserver, /cancelAnimationFrame\(frame\)/);
   // `overflows` gates whether the rail is mounted, so the observer must reattach.
-  assert.match(railObserver, /\}, \[measureMagnifyCenters, overflows\]\)/);
+  assert.match(railObserver, /\}, \[measureMagnifyCenters, visible\]\)/);
   // The composer is the source of that variable.
   assert.match(
     composer,

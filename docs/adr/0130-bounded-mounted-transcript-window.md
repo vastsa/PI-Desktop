@@ -47,18 +47,11 @@ previous session from over-mounting for a frame.
 Kept in steady state it would put a blank viewport between the user and the
 growth trigger.
 
-### 6. Minimap message dashes come from mounted entries
+### 6 and 6a. Outline navigation (superseded)
 
-Dashes are built from `transcriptEntryMessages`, and a click resolves the
-marker's `data-minimap-id` node inside the scroller, so markers for withheld rows
-would render dashes that jump nowhere.
-
-### 6a. Withheld history is represented explicitly (amended by D269)
-
-While `hiddenAbove > 0` or the host reports `hasMoreBefore`, the rail shows one
-dotted earlier-history continuation that runs the two-stage escalation of clause
-2, and D108's two-marker-plus-overflow rule resumes once no earlier history
-remains.
+[ADR conversation-outline](conversation-outline.md) replaces mounted-only
+markers and D269's dotted continuation with a session-wide request index.
+The two-stage escalation in clause 2 still applies to transcript scrolling.
 
 ### 6b. Hard-edge escalation observes the top boundary (amended by D269)
 

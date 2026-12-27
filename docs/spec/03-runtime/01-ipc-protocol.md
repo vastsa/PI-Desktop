@@ -1232,6 +1232,12 @@ Minimal interface:
   the main window before delivering one selection event. Deferred plugin calls,
   MCP callers, and other non-gesture calls remain focus-neutral.
 - `session/fork({ sessionId, title?, throughMessageId? }) -> { session: SessionDetail }`
+- `session/outline({ id }) -> { messages }` returns display-only navigation
+  records in conversation order, not a body page. Text is capped at 280
+  characters. Turn IDs and compact automatic completion links preserve request
+  ownership. Main routes local reads to `session.outline`, native Pi reads to
+  `native.session.outline`, and remote reads to the owning remote backend.
+  Never put these previews into live messages, model context, or storage.
 - `session/get({ id, messageBefore?, messageAround?, messageLimit?, contentLimit? })` — without
   read-window options returns the complete UI projection; with them returns a
   bounded newest/older page plus `messageStart` and `hasMoreBefore`. The

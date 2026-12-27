@@ -1997,25 +1997,20 @@ storage but compose into one assistant turn until the next user message.
   Repeated opens retain drafts and reveal the position again. Incompatible or
   unavailable plugins retain the host `file:` tab and its line-scroll fallback.
 - Hover or focus a minimap marker: show the localized sender and a bounded
-  plaintext preview of that user message; nearby markers magnify horizontally
-  without reflowing the rail
-- Click a minimap marker: smoothly scroll its message near the top of the
-  transcript viewport
+  plaintext preview of the request or answer. Nearby markers magnify
+  horizontally without reflowing the rail.
+- Click either marker to place the start of that message near the top of the
+  transcript. Leave follow mode first. Reuse mounted rows or an available
+  reading range; otherwise read a bounded window around the stable message ID.
+  Do not highlight search terms or read intervening pages.
 - Scroll the transcript: update the active minimap marker against an anchor
   near the upper third of the viewport
-- Show the minimap rail only while the transcript overflows one page; if
-  content fits the viewport, hide the rail even when two or more markers exist.
-  Exception (D269): while earlier history is withheld above the mounted window or
-  an older page is still on the host, the rail stays visible with its
-  earlier-history continuation regardless of marker count and overflow
-- Click the earlier-history continuation: run the same grow-then-fetch
-  escalation as reaching the top. It is labeled and disabled while a page loads,
-  never shows a message preview, and disappears once the whole history is loaded
-  and mounted
+- Hide the rail when the complete conversation fits on screen. If rows are
+  withheld or pages remain on either side, keep the index accessible even when
+  the current page fits. Never add a placeholder for earlier history.
 - Center the minimap stack inside the unobstructed vertical span below the
-  46px titlebar and above the docked composer. As marker count grows, compress
-  marker pitch and spacing so every marker remains inside that span rather
-  than entering the native window drag region
+  46px titlebar and above the docked composer. Compress the pitch from 12px to
+  8px, then scroll the virtualized rail independently of the transcript.
 - Follow-scroll requests from stream events and content resize are coalesced to
   at most one pending animation frame. A new token cannot cancel and recreate
   already scheduled follow work.
@@ -2111,14 +2106,15 @@ storage but compose into one assistant turn until the next user message.
 - No inline message branching tree; regenerate variants remain linear per user
   root turn. Session-level Create branch produces an independent conversation
   row instead of adding tree chrome inside the transcript.
-- The minimap renders when at least two eligible turn markers exist **and** the
-  transcript content overflows one viewport (scrollHeight > clientHeight), or
-  whenever earlier history remains unmounted or unloaded (D269).
-  Each visible user message creates one marker; assistant and tool rows do
-  not create markers, and a one-page transcript never shows the rail.
+- The minimap shows a 14px request dash followed by one 8px dash for the
+  latest nonempty answer, when available. Keep request order; linked automatic
+  completions update their original answer. Tool events, steering messages and
+  nested messages add no dashes. A fully mounted session needs at least two
+  markers and overflow; a partial one needs only one marker.
 - Marker previews are capped at 280 source characters and are display-only
-- Derived visible rows, minimap rows, and activity grouping share the immutable
-  `messages` projection with the Composer context inspector. After warm-up, an
+- Visible rows and activity grouping share the immutable `messages` projection
+  with the Composer context inspector. The minimap overlays live rows on the
+  session outline and caches previews by message identity. After warm-up, an
   ordinary same-shape delta updates indexed changed rows without rereading
   unchanged message bodies or rebuilding completed groups. This applies to the
   normal 100-row page and deliberately loaded full histories, and to foreground
@@ -2823,15 +2819,12 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   DOM identity. A reading bookmark for a pinned pane records the steady-state
   budget, so a grown window is never restored onto the live tail. The loaded
   messages and pagination cursor remain available for another ascent.
-- **Minimap describes mounted rows**: the minimap resolves a click by finding the
-  marker's `data-minimap-id` node inside the scroller, so its message markers are
-  built from the mounted entries. Built from every loaded message while the window
-  withholds older rows, it would draw dashes whose click target does not exist.
-- **Withheld history is stated, not hidden** (D269): message dashes stay
-  mounted-only, and everything above the window is represented by one dotted
-  continuation control that triggers the same escalation. Without it the rail
-  disappeared exactly when navigation was most needed — a bounded tail holding a
-  single tool-heavy turn has fewer than two markers and often does not overflow.
+- **Minimap describes the session**: use the complete live projection when
+  available, otherwise read compact navigation records independently of body
+  pages. Match mounted `data-message-id` nodes, including answer fragments.
+  A cross-page jump uses the shared reading view, retaining the live tail and
+  two-way paging. Only the latest navigation may commit. A missing target
+  preserves the previous range and requests a fresh index.
 - **History advances on boundary visibility** (D269): the top loading row is
   observed inside the scroller with the same near-top threshold the scroll handler
   uses. An underfilled tail page, a page whose fetched rows all land outside the

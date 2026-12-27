@@ -9,6 +9,29 @@ import {
 } from "./host-ports.js";
 
 describe("host ports", () => {
+  it("projects viewer navigation through bounded host reads, not full transcripts", async () => {
+    const calls: unknown[] = [];
+    const messages = [{ id: "old", role: "user", content: "question" }];
+    const port = createHostSessionPort(() => ({
+      async call<T>(method: string, params?: Record<string, unknown>) {
+        calls.push([method, params]);
+        return (method === "session.outline" ? { messages, hasMore: true } : {
+          session: { messages, messageStart: 12, messageEnd: 72, hasMoreBefore: true, hasMoreAfter: true },
+        }) as T;
+      },
+    }));
+    expect(await port.history("s", { navigation: { outlineOffset: 200 }, limit: 200 })).toMatchObject({
+      navigation: { outline: true }, hasMore: true, items: [{ id: "old" }],
+    });
+    expect(await port.history("s", { navigation: { around: "old" }, limit: 60 })).toMatchObject({
+      navigation: { start: 12, end: 72, hasMoreAfter: true },
+    });
+    expect(calls).toEqual([
+      ["session.outline", { id: "s", offset: 200, limit: 200 }],
+      ["session.get", { id: "s", messageLimit: 60, messageAround: "old", contentLimit: 65536 }],
+    ]);
+  });
+
   it("maps a host session record to the Agent Host summary without leaking the absolute path", () => {
     const summary = toSessionSummary({
       id: "s1",
