@@ -334,6 +334,14 @@ export function Sidebar({
   const [draggingProjectKey, setDraggingProjectKey] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{ key: string; insertAfter: boolean } | null>(null);
   const [windowFocused, setWindowFocused] = useState(true);
+  const [relativeTimeNow, setRelativeTimeNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (settings?.sidebarSessionTime !== true) return;
+    setRelativeTimeNow(Date.now());
+    const timer = window.setInterval(() => setRelativeTimeNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [settings?.sidebarSessionTime]);
 
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const menuFirstItemRef = useRef<HTMLButtonElement | null>(null);
@@ -2117,7 +2125,6 @@ export function Sidebar({
       openSessionRowMenu(id, event.currentTarget);
     },
   };
-  const today = new Date().setHours(0, 0, 0, 0);
   const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, hasRunningWorker }: CollaborationRowParts = {}) => {
     const { id, worktree } = session;
     const meta = sessionMeta[id];
@@ -2153,7 +2160,7 @@ export function Sidebar({
         menuOpen={sessionMenu === id}
         hovered={sessionHoverCard?.session.id === id}
         updatedAt={options.showLastReplyDate ? session.updatedAt : undefined}
-        today={options.showLastReplyDate ? today : undefined}
+        now={options.showLastReplyDate ? relativeTimeNow : undefined}
         creator={hasRunningWorker !== undefined}
         status={sidebarSessionStatus({
           running: running || Boolean(hasRunningWorker),

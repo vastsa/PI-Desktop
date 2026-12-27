@@ -80,7 +80,11 @@ test("invalid timestamps do not render a misleading date", () => {
 
 test("project session rows show the date until hover or focus reveals actions", () => {
   assert.match(sidebarSource, /sidebarSessionTime === true/);
+  assert.match(sidebarSource, /now=\{options\.showLastReplyDate \? relativeTimeNow : undefined\}/);
+  assert.doesNotMatch(sidebarSource, /new Date\(\)\.setHours\(0, 0, 0, 0\)/);
+  assert.match(sidebarSource, /setInterval\(\(\) => setRelativeTimeNow\(Date\.now\(\)\), 60_000\)/);
   assert.match(sidebarSource, /menuOpen=\{sessionMenu === id\}/);
+  assert.match(rowSource, /now\?: number/);
   assert.match(rowSource, /className=\{cx\("thread-item-meta", menuOpen && "is-menu-open"/);
   assert.match(rowSource, /className="thread-item-last-reply"/);
   assert.match(rowSource, /t\("notifications\.justNow"\)/);

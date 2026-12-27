@@ -64,7 +64,7 @@ type RowProps = {
   menuOpen: boolean;
   hovered: boolean;
   updatedAt?: string;
-  today?: number;
+  now?: number;
   creator: boolean;
 };
 
@@ -79,7 +79,7 @@ const statusLabels = {
 export const SidebarSessionRow = memo(function SidebarSessionRow({
   id, title, active, selected, dragging, draggable, deleting, pinned, archived, temporary,
   recentProject, owningProject, native, remote, remoteHostLabel, branch, worktreeStatus,
-  setupStatus, status, menuOpen, hovered, updatedAt, today, creator,
+  setupStatus, status, menuOpen, hovered, updatedAt, now, creator,
 }: RowProps) {
   const { t, i18n } = useTranslation();
   const actions = useContext(RowActions);
@@ -92,10 +92,10 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({
   const visibleStatus = sidebarRowStatus(status, hasRunningSubagent);
   const statusLabel = visibleStatus ? t(statusLabels[visibleStatus]) : undefined;
   const menuLabel = t("nav.sessionActions", { defaultValue: "Session actions" });
-  const lastReplyDate = updatedAt && today !== undefined
+  const lastReplyDate = updatedAt && now !== undefined
     ? formatSessionLastReplyDate(
       updatedAt,
-      new Date(today),
+      new Date(now),
       i18n.resolvedLanguage ?? i18n.language,
       t("notifications.justNow"),
     )

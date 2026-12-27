@@ -306,8 +306,9 @@ may be retained while exactly one workspace supplies the visible shell context.
 - Each project group shows the ten most-recent rows in the active sort order
   by default; the remaining sessions fold behind a **Load N more…** control.
   Loading more does not otherwise reorder the list. When Session time is enabled, each project
-  session row shows its title and localized last-reply age through seven
-  calendar days, then a month/day date; hover or keyboard focus replaces the
+  session row shows its title and localized last-reply age with just-now text
+  under one minute, minutes under one hour, hours under one day, and relative
+  calendar days through seven days, then a month/day date; hover or keyboard focus replaces the
   date with the session actions. Expanded state is per-group, for the current
   session only, and not persisted.
 - Presentation changes are saved best-effort. Storage failure must not block
