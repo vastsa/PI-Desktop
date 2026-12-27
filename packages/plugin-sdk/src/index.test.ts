@@ -494,6 +494,15 @@ describe("contributes.views", () => {
     })).toMatch(/acceptsTranscriptSelection must be a boolean/);
   });
 
+  it("limits focus layout and sidebar shortcuts to work panel views", () => {
+    const focused = { ...view, layout: "focus" as const, sidebarEntry: true };
+    expect(validateContributions({ views: [focused] })).toBeUndefined();
+    for (const invalid of [{ layout: "wide" }, { sidebarEntry: 1 },
+      { placement: "sidebar", layout: "focus" }, { placement: "sidebar", sidebarEntry: true }]) {
+      expect(validateContributions({ views: [{ ...view, ...invalid } as never] })).toMatch(/layout|sidebarEntry/);
+    }
+  });
+
   it("validates view placement and scope", () => {
     expect(validateContributions({ views: [{ ...view, placement: "sidebar" }] })).toBeUndefined();
     for (const scope of ["global", "project", "session"] as const) {

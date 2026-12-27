@@ -826,6 +826,12 @@ export const PLUGIN_VIEW_ICONS = [
 
 export type PluginViewIcon = (typeof PLUGIN_VIEW_ICONS)[number];
 
+/** Payload for pluginBridge.invoke("view.setLayout", request). */
+export type PluginViewLayoutRequest =
+  | { mode: "focus" | "split" | "exit" | "trial" | "detach" | "redock" }
+  | { mode: "edit"; width?: number };
+export type PluginViewLayoutEvent = { mode: "detach"; detached: true } | { mode: "redock"; detached: false };
+
 /** User-selected transcript text sent to a single docked view. */
 export type PluginViewSelection = { sessionId: string; text: string };
 
@@ -855,6 +861,10 @@ export type PluginViewContrib = {
    * primary navigation and shows the view as a full page in the main area.
    */
   placement?: PluginViewPlacement;
+  /** Temporarily maximize this work panel view and hide the sidebar. */
+  layout?: "focus";
+  /** Offer a work panel shortcut alongside sidebar pages. */
+  sidebarEntry?: boolean;
   /**
    * How many live instances of the view exist, and so which context one
    * instance serves. `"global"` (default) keeps one page for the whole app;
@@ -933,11 +943,16 @@ export type PluginTool = {
 };
 
 export type PluginToolExecContext = {
+  /** Root managed session, including for delegated calls. */
   sessionId?: string;
+  /** Agent identity for a managed run, or the delegation ID for a background task. */
   agentId?: string;
   runId?: string;
   projectId?: string;
+  /** Originating root turn, even if a background task outlives it. */
   turnId?: string;
+  /** Runtime ID of this tool call, not the parent Task call or transport request. */
+  toolCallId?: string;
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
   modelKey?: string;
@@ -1330,6 +1345,20 @@ export type PluginAppearance = {
 /** Built-in theme preference, or a registered `plugin:<pluginId>:<themeId>` id. */
 export type AppThemePreferenceId = "system" | "light" | "dark" | `plugin:${string}`;
 
+/** Coordinates are CSS pixels in a synthetic scene, never a user's page. */
+export interface PluginThemePreviewInput {
+  action: "render" | "components" | "inspect" | "interact" | "hitTest" | "dispose" | "validate" | "capabilities";
+  css?: string;
+  base?: "dark" | "light";
+  scene?: string;
+  width?: number;
+  height?: number;
+  component?: string;
+  states?: string[];
+  x?: number;
+  y?: number;
+}
+
 /** Runtime theme payload for `pi.themes.upsert`. Sanitized with the load-time rules. */
 export type PluginThemeUpsertInput = {
   /** Local theme id (same rules as `contributes.themes[].id`). */
@@ -1386,6 +1415,9 @@ export type PluginHostApi = {
   };
   /** Runtime theme registry for the calling plugin only (`ui.theme`). */
   themes: {
+    /** Synthetic fixtures only; requires ui.theme. */
+    preview?: (input: PluginThemePreviewInput) => Promise<Record<string, unknown>>;
+    trial?: (themeId: string) => Promise<{ confirmed: boolean }>;
     upsert: (input: PluginThemeUpsertInput) => Promise<void>;
     remove: (themeId: string) => Promise<void>;
     list: () => Promise<PluginThemeSummary[]>;
@@ -2530,6 +2562,15 @@ export function validateContributions(
     }
     if (view.scope !== undefined && !(PLUGIN_VIEW_SCOPES as readonly unknown[]).includes(view.scope)) {
       return `view "${view.id}" scope must be one of: ${PLUGIN_VIEW_SCOPES.join(", ")}`;
+    }
+    if (view.layout !== undefined && view.layout !== "focus") {
+      return `view "${view.id}" layout must be focus`;
+    }
+    if (view.sidebarEntry !== undefined && typeof view.sidebarEntry !== "boolean") {
+      return `view "${view.id}" sidebarEntry must be a boolean`;
+    }
+    if (view.placement === "sidebar" && (view.layout !== undefined || view.sidebarEntry !== undefined)) {
+      return `view "${view.id}" layout and sidebarEntry require workPanel placement`;
     }
     // A sidebar page is not in the transcript's "send selection" menu.
     if (view.placement === "sidebar" && view.acceptsTranscriptSelection === true) {

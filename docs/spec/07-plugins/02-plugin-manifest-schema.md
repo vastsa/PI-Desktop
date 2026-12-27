@@ -295,6 +295,8 @@ type PluginViewContrib = {
   order?: number; // ascending sort key in the plugin-views menu group, default 0
   acceptsTranscriptSelection?: boolean; // add a selected-text action to the transcript menu
   placement?: "workPanel" | "sidebar"; // where the view lives, default "workPanel"
+  layout?: "focus"; // workPanel only: temporarily maximize and collapse the sidebar
+  sidebarEntry?: boolean; // workPanel only: add a local-session shortcut, not a page
   scope?: "global" | "project" | "session"; // one page per app / project / conversation, default "global"
 };
 

@@ -552,8 +552,14 @@ function installWidgetDragMap(dragRegion: HTMLElement): void {
  * `view` — before page scripts run, so CSS can branch on it without a bridge
  * round trip.
  */
+let detachedView = process.argv.includes("--pi-plugin-initial-panel");
+ipcRenderer.on("pi-plugin-panel-event:view:layout", (_, layout) => {
+  if (!isEmbeddedPanel()) return;
+  detachedView = layout?.detached === true;
+  publishPanelShape();
+});
 function publishPanelShape(): void {
-  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() ? "view" : "panel";
+  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() && !detachedView ? "view" : "panel";
   document.documentElement?.setAttribute("data-pi-plugin-panel-shape", shape);
 }
 

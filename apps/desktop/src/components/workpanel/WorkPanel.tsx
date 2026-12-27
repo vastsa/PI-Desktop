@@ -223,6 +223,7 @@ function LocalWorkPanel({
   const pluginViews = workPanelViews(useAppStore((s) => s.pluginViews));
   const width = useAppStore((s) => s.workPanelWidth);
   const yieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
+  const compactTrial = useAppStore((s) => s.workPanelEditor?.trial);
   const activateTab = useAppStore((s) => s.activateWorkPanelTab);
   const reorderTabs = useAppStore((s) => s.reorderWorkPanelTabs);
   const closeTab = useAppStore((s) => s.closeWorkPanelTab);
@@ -301,8 +302,8 @@ function LocalWorkPanel({
   const isResizing = panelDragWidth !== null;
 
   useLayoutEffect(() => {
-    if (!exiting && layout.shouldCollapseSidebar) onAutoCollapseSidebar?.();
-  }, [exiting, layout.shouldCollapseSidebar, onAutoCollapseSidebar]);
+    if (!exiting && !compactTrial && layout.shouldCollapseSidebar) onAutoCollapseSidebar?.();
+  }, [exiting, compactTrial, layout.shouldCollapseSidebar, onAutoCollapseSidebar]);
 
   useEffect(() => {
     if (isResizing) {

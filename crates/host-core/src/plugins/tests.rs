@@ -1229,6 +1229,57 @@ fn view_contributions_validate_placement_and_scope() {
 }
 
 #[test]
+fn view_contributions_validate_layout_and_sidebar_entry() {
+    let dir = tempdir().unwrap();
+    let write_view = |name: &str, extra: Value| {
+        let root = dir.path().join(name);
+        let mut view = json!({ "id": "a", "title": "A", "entry": "views/a.html" });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": [view] }), json!(["ui.view"])),
+            &[("views/a.html", "<html></html>")],
+        );
+        root
+    };
+
+    let focused = write_view(
+        "focused",
+        json!({ "layout": "focus", "sidebarEntry": true }),
+    );
+    assert!(PluginManager::read_manifest(&focused).is_ok());
+    let work_panel = write_view(
+        "work-panel",
+        json!({ "placement": "workPanel", "layout": "focus", "sidebarEntry": false }),
+    );
+    assert!(PluginManager::read_manifest(&work_panel).is_ok());
+
+    let bad_layout = write_view("bad-layout", json!({ "layout": "wide" }));
+    assert!(read_manifest_err(&bad_layout).contains("layout must be focus"));
+    let typed_layout = write_view("typed-layout", json!({ "layout": true }));
+    assert!(read_manifest_err(&typed_layout).contains("layout must be focus"));
+    let bad_sidebar_entry = write_view("bad-sidebar-entry", json!({ "sidebarEntry": 1 }));
+    assert!(read_manifest_err(&bad_sidebar_entry).contains("sidebarEntry must be a boolean"));
+    let sidebar_layout = write_view(
+        "sidebar-layout",
+        json!({ "placement": "sidebar", "layout": "focus" }),
+    );
+    assert!(read_manifest_err(&sidebar_layout).contains("require workPanel placement"));
+    let sidebar_entry = write_view(
+        "sidebar-entry",
+        json!({ "placement": "sidebar", "sidebarEntry": false }),
+    );
+    assert!(read_manifest_err(&sidebar_entry).contains("require workPanel placement"));
+    let sidebar_bad_layout = write_view(
+        "sidebar-bad-layout",
+        json!({ "placement": "sidebar", "layout": "wide" }),
+    );
+    assert!(read_manifest_err(&sidebar_bad_layout).contains("layout must be focus"));
+}
+
+#[test]
 fn bundled_plugins_refresh_from_disk_but_keep_user_state() {
     let ship = tempdir().unwrap();
     let plugin_manifest = |version: &str| {
