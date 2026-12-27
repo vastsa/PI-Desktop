@@ -3,10 +3,16 @@ import type { ChangelogEntry } from "./changelog.js";
 export const enEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Call versioned Session Experts from enabled plugins: their avatar and details sit beside the permission picker, and the choice locks when the first message is sent.",
       "Agent and PTC are the base modes while Plan and Goal share one exclusive task slot; type /plan or /goal, or use the + menu, to pin a task chip at the start of a draft that stays in memory until you send it.",
+      "Your chat history stays intact. Custom modes are retired, and unfinished plans and goals from the old version are archived rather than resumed.",
+      "Press Cmd+F on Mac or Ctrl+F on Windows and Linux to search loaded messages in the current chat. Enter and Shift+Enter move between matches.",
+      "Drag the context size in the model picker to limit an adjustable model to as little as 128K. Double-click to reset it.",
+      "Send recurring reports to an existing conversation with a matching workspace and mode.",
+      "Search configured AI services by name, account, URL or model ID in Settings.",
+      "Open Session context in the LAN WebUI to see the branch, changed files and task progress from your phone.",
     ],
   },
   {
