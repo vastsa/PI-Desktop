@@ -2498,7 +2498,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   span carries no timing signal (zero elapsed time, or no timed provider wait,
   model response, or tool row), it is omitted and the total keeps no `100%`.
   Network/provider wait and streamed response are separate; parallel top-level
-  tools count overlapping time once, and nested delegate timing is excluded. Older messages retain the
+  tools count overlapping time once, nested delegate timing is excluded, and
+  Host-synthesized automatic completion rows (`BashOutput`/`TaskReport`
+  deliveries without `tool_start`/`tool_end`) are not tool executions and stay
+  out of the tool timing population, so one delivered completion never turns
+  the tool row unavailable. Older messages retain the
   existing response duration for the model row but cannot contribute request
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing

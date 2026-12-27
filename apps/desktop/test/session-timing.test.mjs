@@ -7,6 +7,7 @@ import {
   loadEarlierModelResponseDuration,
   loadEarlierSessionTiming,
   sumModelResponseDuration,
+  sumSessionTiming,
 } from "../src/lib/session-timing.ts";
 
 test("session response duration sums top-level model responses only", () => {
@@ -169,6 +170,87 @@ test("session timing separates provider wait, streamed response, and overlapping
       otherPercent: 55,
     },
   );
+});
+
+test("automatic completion rows do not make top-level tool time unavailable", () => {
+  // #3237: Host-synthesized automatic completion rows reuse the BashOutput and
+  // TaskReport tool names but never run through tool_start/tool_end, so they
+  // carry no duration. They must stay out of the tool timing population while a
+  // real BashOutput tool call keeps its duration.
+  const start = Date.parse("2026-10-01T00:00:00.000Z");
+  const at = (offsetMs) => new Date(start + offsetMs).toISOString();
+  const timings = [
+    { role: "assistant", createdAt: at(0), providerWaitMs: 1_000, modelStreamDurationMs: 2_000 },
+    {
+      role: "tool",
+      createdAt: at(3_000),
+      toolCompletedAt: at(6_000),
+      toolDurationMs: 3_000,
+      toolStatus: "success",
+      toolCallId: "call-bash-output",
+      toolName: "BashOutput",
+    },
+    {
+      role: "tool",
+      createdAt: at(6_000),
+      toolStatus: "success",
+      status: "complete",
+      toolCallId: "background-completion-job-1",
+      toolName: "BashOutput",
+    },
+    {
+      role: "tool",
+      createdAt: at(7_000),
+      toolStatus: "success",
+      status: "complete",
+      toolCallId: "subagent-completion-delegation-1",
+      toolName: "TaskReport",
+    },
+  ];
+  const totals = sumSessionTiming(timings, start + 20_000);
+  assert.equal(totals.toolMessageCount, 1);
+  assert.equal(totals.toolTimingCount, 1);
+  assert.deepEqual(
+    calculateSessionTimingBreakdown({ elapsedMs: 20_000, now: start + 20_000, messages: timings }),
+    {
+      networkRequestMs: 1_000,
+      networkRequestPercent: 5,
+      modelResponseMs: 2_000,
+      modelResponsePercent: 10,
+      toolCallMs: 3_000,
+      toolCallPercent: 15,
+      otherMs: 14_000,
+      otherPercent: 70,
+    },
+  );
+
+  // A real top-level tool row without timing still leaves the tool share
+  // unavailable instead of reporting an incomplete total.
+  const incomplete = calculateSessionTimingBreakdown({
+    elapsedMs: 20_000,
+    now: start + 20_000,
+    messages: [
+      { role: "assistant", createdAt: at(0), providerWaitMs: 1_000, modelStreamDurationMs: 2_000 },
+      {
+        role: "tool",
+        createdAt: at(3_000),
+        toolCompletedAt: at(6_000),
+        toolDurationMs: 3_000,
+        toolStatus: "success",
+        toolCallId: "call-bash",
+        toolName: "Bash",
+      },
+      {
+        role: "tool",
+        createdAt: at(9_000),
+        toolStatus: "success",
+        toolCallId: "call-read",
+        toolName: "Read",
+      },
+    ],
+  });
+  assert.equal(incomplete.toolCallMs, undefined);
+  assert.equal(incomplete.toolCallPercent, undefined);
 });
 
 test("session timing uses legacy model durations and live request/stream timers", () => {
