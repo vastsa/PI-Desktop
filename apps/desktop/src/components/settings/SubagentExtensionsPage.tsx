@@ -123,7 +123,7 @@ function SubagentExtensionCategory({ rule, setRule, result, retry }: {
         ) : !catalogReady ? (
           <div className="ext-subagent-extension-controls">
             <p className="ext-subagent-extension-muted" role="alert">{t("extensions.subagents.extensionLoading.catalogError")}</p>
-            <Button variant="ghost" onClick={retry}>{t("common.retry")}</Button>
+            <Button variant="ghost" onClick={retry}>{t("errors.action.retry")}</Button>
           </div>
         ) : visible.length ? (
           <ul className="ext-subagent-extension-list">
