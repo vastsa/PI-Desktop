@@ -517,6 +517,61 @@ describe("contributes.views", () => {
     ).toBeUndefined();
   });
 
+  it("accepts wideSplit only as a boolean on workPanel views", () => {
+    expect(validateContributions({ views: [{ ...view, wideSplit: true }] })).toBeUndefined();
+    expect(validateContributions({ views: [{ ...view, wideSplit: false }] })).toBeUndefined();
+    expect(
+      validateContributions({ views: [{ ...view, placement: "workPanel", wideSplit: true }] }),
+    ).toBeUndefined();
+    for (const wideSplit of ["true", 1, null, {}]) {
+      expect(
+        validateContributions({ views: [{ ...view, wideSplit: wideSplit as never }] }),
+      ).toMatch(/wideSplit must be a boolean/);
+    }
+    expect(
+      validateContributions({ views: [{ ...view, placement: "sidebar", wideSplit: true }] }),
+    ).toMatch(/wideSplit is only supported in the work panel/);
+    expect(
+      validateContributions({ views: [{ ...view, placement: "sidebar", wideSplit: false }] }),
+    ).toMatch(/wideSplit is only supported in the work panel/);
+  });
+
+  it("allows dockTarget only on sidebar views, as another local view id", () => {
+    const sidebar = {
+      id: "side",
+      title: "Side",
+      entry: "views/side.html",
+      placement: "sidebar" as const,
+    };
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "changes" }] }),
+    ).toBeUndefined();
+    // The target is resolved by the host, not checked across entries here.
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "notDeclared" }] }),
+    ).toBeUndefined();
+    expect(
+      validateContributions({
+        views: [view, { ...sidebar, placement: "workPanel", dockTarget: "changes" }],
+      }),
+    ).toMatch(/dockTarget is only supported in the sidebar/);
+    expect(
+      validateContributions({
+        views: [view, { ...sidebar, placement: undefined, dockTarget: "changes" }],
+      }),
+    ).toMatch(/dockTarget is only supported in the sidebar/);
+    for (const dockTarget of ["", "1bad", "other/view", "pi.other/view", null, 7]) {
+      expect(
+        validateContributions({
+          views: [view, { ...sidebar, dockTarget: dockTarget as never }],
+        }),
+      ).toMatch(/dockTarget must be a valid view id of this plugin/);
+    }
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "side" }] }),
+    ).toMatch(/dockTarget cannot point to itself/);
+  });
+
   it("requires both locales for a localized title", () => {
     expect(
       validateContributions({ views: [{ ...view, title: { en: "Changes" } as never }] }),

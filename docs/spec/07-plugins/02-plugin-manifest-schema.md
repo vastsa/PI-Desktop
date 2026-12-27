@@ -295,6 +295,8 @@ type PluginViewContrib = {
   order?: number; // ascending sort key in the plugin-views menu group, default 0
   acceptsTranscriptSelection?: boolean; // add a selected-text action to the transcript menu
   placement?: "workPanel" | "sidebar"; // where the view lives, default "workPanel"
+  wideSplit?: boolean; // workPanel only: temporary widest split beside visible chat, not maximized preview
+  dockTarget?: string; // sidebar only: sibling workPanel view ID, with the sidebar page as fallback
   scope?: "global" | "project" | "session"; // one page per app / project / conversation, default "global"
 };
 

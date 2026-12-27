@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { IconPlug } from "../../components/icons";
 import { cx } from "../../components/ui";
 import { pluginViewIcon, pluginViewInitial } from "../../lib/plugin-view-icons";
+import { sidebarDockTarget } from "../../lib/wide-split";
+import { pluginWorkPanelTab } from "../../lib/work-panel-tabs";
 import { useAppStore } from "../../stores/app-store";
 
 /**
@@ -41,6 +43,15 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
             title={`${view.title} · ${view.pluginName}`}
             onClick={() => {
               onBeforeNavigate?.();
+              if (view.dockTarget) {
+                const state = useAppStore.getState();
+                const target = sidebarDockTarget(state, view);
+                if (target) {
+                  setPage("chat");
+                  state.openWorkPanelTab(pluginWorkPanelTab(target.pluginId, target.viewId));
+                  return;
+                }
+              }
               if (active) {
                 if (canNavBack()) navBack();
                 else setPage("chat");

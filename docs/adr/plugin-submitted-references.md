@@ -1,0 +1,5 @@
+# Plugin reference receipts and delegated tool attribution
+
+A candidate returned to the composer may be removed or never selected. Giving every candidate authority or reading a whole transcript to decide which was sent would violate least privilege. After the same durable user insertion that emits `session:userMessagePersisted`, route only bounded namespace/UUID keys to the named active renderer plugin, under both renderer and observation grants. Do not change the existing observation payload. A typed marker is not proof of permission: plugins must validate their own opaque, expiring capabilities and reject unknown or stale IDs. No storage migration, replay or delivery guarantee is added. Older hosts without receipts cannot enable receipt-dependent actions.
+
+Ordinary plugin tools can run on behalf of a delegated role. Preserve the existing dispatchability gate, then label the call from the same live delegation registry, never the model's arguments. Background headless run context remains unchanged. See the [API](../spec/07-plugins/03-plugin-api.md) and [acceptance paths](../spec/06-delivery/e2e/plugin-composer-reference.md).

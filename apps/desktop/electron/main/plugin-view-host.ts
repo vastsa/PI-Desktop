@@ -2,7 +2,7 @@ import {
   session,
   shell,
   WebContentsView,
-  type BrowserWindow,
+  BrowserWindow,
   type WebContents,
 } from "electron";
 import { join, resolve } from "node:path";
@@ -71,6 +71,8 @@ export type PluginViewOpenRequest = {
   /** Absolute path to the view's HTML entry. */
   htmlPath: string;
   composerFileLines?: boolean;
+  /** Supplied only for eligible work-panel entries with a separate-window grant. */
+  detachedTitle?: string;
   /** Egress allowlist from `manifest.net.domains`. */
   netDomains?: readonly string[];
   /** The install-time `net.anyHost` grant, passed through to the egress policy. */
@@ -109,6 +111,8 @@ type LiveView = {
   instance?: string;
   context?: PluginViewContext;
   view: WebContentsView;
+  detached?: BrowserWindow;
+  detachedTitle?: string;
   /** Absolute path to this view's HTML entry; its URL is rebuilt from it. */
   htmlPath: string;
   /** Monotonic counter; lowest value is the least recently shown. */
@@ -303,6 +307,7 @@ export class PluginViewHost {
         this.senders.register(existing.view.webContents.id, request.pluginId);
         existing.view.webContents.send(PLUGIN_VIEW_ACTIVATE);
       }
+      existing.detachedTitle = request.detachedTitle;
       existing.usedAt = ++this.clock;
       if (!request.restoreOnly || warm) this.deliverLocation(existing, location, request.requestId);
       if (request.selection) {
@@ -324,6 +329,7 @@ export class PluginViewHost {
       ...(request.instance ? { instance: request.instance } : {}),
       ...(request.context ? { context: request.context } : {}),
       view,
+      detachedTitle: request.detachedTitle,
       htmlPath: request.htmlPath,
       usedAt: ++this.clock,
       location: normalizeLocation(request.location),
@@ -334,6 +340,17 @@ export class PluginViewHost {
       selection: request.selection,
     };
     this.views.set(key, entry);
+    const page = view.webContents;
+    page.ipc.handle("pi-plugin-view-set-detached", (event, detached: unknown) => {
+      if (event.sender !== page || !event.senderFrame || event.senderFrame !== page.mainFrame ||
+          event.senderFrame.detached || this.views.get(key) !== entry || entry.standby ||
+          !entry.detachedTitle || typeof detached !== "boolean" ||
+          (!entry.detached && this.visibleKey !== key)) {
+        throw new Error("View placement unavailable");
+      }
+      if (detached && !entry.detached) this.moveOut(entry, entry.detachedTitle);
+      else if (!detached && entry.detached) this.returnView(entry, entry.detached);
+    });
     // A docked view can call the bridge from its first script, so its identity is
     // registered before the document loads and released only when the page is
     // gone — never when the host merely drops the cached surface around it.
@@ -514,7 +531,7 @@ export class PluginViewHost {
     if (!entry || entry.standby) return;
     if (this.visibleKey && this.visibleKey !== key) this.detachVisible();
     this.wantedKey = key;
-    if (!entry.loaded) return;
+    if (!entry.loaded || entry.detached) return;
     entry.usedAt = ++this.clock;
     if (!this.window || this.window.isDestroyed()) return;
     const children = this.window.contentView.children;
@@ -524,6 +541,53 @@ export class PluginViewHost {
     entry.view.setBounds(this.bounds);
     this.visibleKey = key;
     this.emitSurface();
+  }
+
+  private moveOut(entry: LiveView, title: string): void {
+    if ([...this.views.values()].some((other) => other.pluginId === entry.pluginId && other.detached)) {
+      throw new Error("This plugin already has a detached view");
+    }
+    const win = new BrowserWindow({
+      title, show: false, width: 1100, height: 760, autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false },
+    });
+    // The shell never navigates. Only the original sandboxed child paints it.
+    const resize = () => {
+      if (entry.detached !== win || win.isDestroyed()) return;
+      const [width, height] = win.getContentSize();
+      entry.view.setBounds({ x: 0, y: 0, width, height });
+    };
+    win.on("resize", resize);
+    win.once("close", () => this.returnView(entry, win, true));
+    win.once("closed", () => this.returnView(entry, win, true));
+    entry.detached = win;
+    this.detachVisible();
+    this.wantedKey = entry.key;
+    try {
+      win.contentView.addChildView(entry.view);
+      resize();
+      win.show();
+      entry.view.webContents.focus();
+      entry.view.webContents.send("pi-plugin-panel-event:view:placement", { detached: true });
+    } catch (error) {
+      this.returnView(entry, win);
+      throw error;
+    }
+  }
+
+  private returnView(entry: LiveView, win: BrowserWindow, closing = false): void {
+    if (entry.detached !== win) return;
+    entry.detached = undefined;
+    if (!win.isDestroyed()) {
+      if (win.contentView.children.includes(entry.view)) win.contentView.removeChildView(entry.view);
+      if (!closing) win.destroy();
+    }
+    if (this.views.get(entry.key) !== entry || !entry.view.webContents || entry.view.webContents.isDestroyed()) return;
+    entry.usedAt = ++this.clock;
+    this.evictBeyondLimit();
+    // Never overlay a different tab or a modal that became active meanwhile.
+    if (this.wantedKey === entry.key) this.setVisible(entry.pluginId, entry.viewId, true, entry.instance);
+    entry.view.webContents.send("pi-plugin-panel-event:view:placement", { detached: false });
   }
 
   close(pluginId: string, viewId: string, instance?: string): void {
@@ -569,6 +633,7 @@ export class PluginViewHost {
     if (this.wantedKey === key) this.wantedKey = null;
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
+    if (entry.detached) this.returnView(entry, entry.detached);
     // Electron clears the getter before emitting "destroyed".
     const page = entry.view.webContents;
     if (page && !page.isDestroyed()) page.close();
@@ -619,9 +684,10 @@ export class PluginViewHost {
 
   /** Evict least-recently-shown views, never the one currently on screen. */
   private evictBeyondLimit(): void {
-    while (this.views.size > MAX_LIVE_VIEWS) {
+    while ([...this.views.values()].filter((entry) => !entry.detached).length > MAX_LIVE_VIEWS) {
       const candidates = [...this.views.values()]
         .filter((entry) => entry.key !== this.visibleKey)
+        .filter((entry) => !entry.detached)
         .sort((a, b) => a.usedAt - b.usedAt);
       const oldest = candidates[0];
       if (!oldest) return;

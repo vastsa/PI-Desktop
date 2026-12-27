@@ -1,0 +1,2972 @@
+{
+  "schemaVersion": 1,
+  "plugin": "pi-desktop-plugin-design-studio",
+  "version": "0.2.1",
+  "releaseBlockers": [],
+  "resources": [
+    {
+      "id": "kit-native",
+      "name": "Native",
+      "category": "组件库 · 设计适配",
+      "coverage": "浏览器原生控件 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "browser-html",
+      "components": [
+        {
+          "id": "kit-native-button",
+          "name": "按钮",
+          "mode": "browser-html",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-native-input",
+          "name": "输入框",
+          "mode": "browser-html",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-native-check",
+          "name": "复选框",
+          "mode": "browser-html",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-native-select",
+          "name": "选择器",
+          "mode": "browser-html",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-native-card",
+          "name": "内容卡片",
+          "mode": "browser-html",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-bootstrap",
+      "name": "Bootstrap",
+      "category": "组件库",
+      "coverage": "官方 CSS · 无 JS 插件 · HTML / CSS · 按钮、输入框、开关、选择器、滑块",
+      "source": "bootstrap",
+      "version": "5.3.9",
+      "license": "MIT",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "official-css-subset",
+      "components": [
+        {
+          "id": "kit-bootstrap-button",
+          "name": "按钮",
+          "mode": "official-css-subset",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-bootstrap-input",
+          "name": "输入框",
+          "mode": "official-css-subset",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-bootstrap-check",
+          "name": "开关",
+          "mode": "official-css-subset",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-bootstrap-select",
+          "name": "选择器",
+          "mode": "official-css-subset",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-bootstrap-range",
+          "name": "滑块",
+          "mode": "official-css-subset",
+          "version": 1,
+          "properties": [
+            "number"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "保留内联 @scope 样式及 MIT 声明，需浏览器支持 @scope；无 JS 插件",
+      "dependency": "bootstrap@5.3.9",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-shadcn",
+      "name": "shadcn/ui",
+      "category": "组件库 · 设计适配",
+      "coverage": "中性色 · 弱投影 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-shadcn-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-shadcn-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-shadcn-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-shadcn-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-shadcn-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-antd",
+      "name": "Ant Design",
+      "category": "组件库 · 设计适配",
+      "coverage": "紧凑表单 · 蓝色主操作 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-antd-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-antd-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-antd-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-antd-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-antd-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-element",
+      "name": "Element Plus",
+      "category": "组件库 · 设计适配",
+      "coverage": "细边框 · 轻量反馈 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-element-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-element-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-element-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-element-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-element-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-mui",
+      "name": "Material / MUI",
+      "category": "组件库 · 设计适配",
+      "coverage": "悬浮投影 · 大写按钮 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-mui-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-mui-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-mui-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-mui-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-mui-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "跨端",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-fluent",
+      "name": "Fluent",
+      "category": "组件库 · 设计适配",
+      "coverage": "底沿描边 · 分层表面 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-fluent-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-fluent-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-fluent-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-fluent-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-fluent-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-arco",
+      "name": "Arco Design",
+      "category": "组件库 · 设计适配",
+      "coverage": "浅底 · 小圆角 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-arco-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-arco-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-arco-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-arco-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-arco-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-naive",
+      "name": "Naive UI",
+      "category": "组件库 · 设计适配",
+      "coverage": "绿色强调 · 窄描边 · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-naive-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-naive-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-naive-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-naive-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-naive-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-framework7",
+      "name": "Framework7",
+      "category": "组件库 · 设计适配",
+      "coverage": "整行列表 · 导航层级 · HTML / CSS · 按钮、输入框、复选框、选择器、列表单元格",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-framework7-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-framework7-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-framework7-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-framework7-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-framework7-cell",
+          "name": "列表单元格",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "移动",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-ionic",
+      "name": "Ionic",
+      "category": "组件库 · 设计适配",
+      "coverage": "触控按钮 · 列表分隔 · HTML / CSS · 按钮、输入框、复选框、选择器、列表单元格",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-ionic-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-ionic-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ionic-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ionic-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ionic-cell",
+          "name": "列表单元格",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "移动",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-vant",
+      "name": "Vant",
+      "category": "组件库 · 设计适配",
+      "coverage": "通栏操作 · 紧凑单元格 · HTML / CSS · 按钮、输入框、复选框、选择器、列表单元格",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-vant-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-vant-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-vant-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-vant-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-vant-cell",
+          "name": "列表单元格",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "移动",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-ant-mobile",
+      "name": "Ant Design Mobile",
+      "category": "组件库 · 设计适配",
+      "coverage": "大字号 · 大触控面 · HTML / CSS · 按钮、输入框、复选框、选择器、列表单元格",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-ant-mobile-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-ant-mobile-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ant-mobile-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ant-mobile-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ant-mobile-cell",
+          "name": "列表单元格",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "移动",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-konsta",
+      "name": "Konsta UI",
+      "category": "组件库 · 设计适配",
+      "coverage": "胶囊操作 · 分组卡片 · HTML / CSS · 按钮、输入框、复选框、选择器、列表单元格",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-konsta-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-konsta-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-konsta-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-konsta-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-konsta-cell",
+          "name": "列表单元格",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "移动",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-ios",
+      "name": "自研 iOS",
+      "category": "组件库 · 设计适配",
+      "coverage": "分组列表 · Web 表达，非 UIKit · HTML / CSS · 按钮、输入框、复选框、选择器、列表单元格、分段选择",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-ios-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-ios-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ios-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ios-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ios-cell",
+          "name": "列表单元格",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-ios-segment",
+          "name": "分段选择",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "移动",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "kit-macos",
+      "name": "自研 macOS",
+      "category": "组件库 · 设计适配",
+      "coverage": "桌面工具栏 · Web 表达，非 AppKit · HTML / CSS · 按钮、输入框、复选框、选择器、内容卡片、窗口工具栏",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "kit",
+      "file": "src/components/catalog.ts",
+      "editing": "HTML/CSS、实例参数和可用变体",
+      "mode": "html-adaptation",
+      "components": [
+        {
+          "id": "kit-macos-button",
+          "name": "按钮",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": [
+            "次要"
+          ]
+        },
+        {
+          "id": "kit-macos-input",
+          "name": "输入框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-macos-check",
+          "name": "复选框",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-macos-select",
+          "name": "选择器",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-macos-card",
+          "name": "内容卡片",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        },
+        {
+          "id": "kit-macos-toolbar",
+          "name": "窗口工具栏",
+          "mode": "html-adaptation",
+          "version": 1,
+          "properties": [
+            "text",
+            "slot"
+          ],
+          "variants": []
+        }
+      ],
+      "platform": "Web",
+      "export": "HTML/CSS；无第三方组件运行时",
+      "origin": "builtin"
+    },
+    {
+      "id": "atelier",
+      "name": "山形器物 · 移动商店",
+      "category": "项目",
+      "coverage": "HTML / CSS · iOS · 陶土手记",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "ios",
+      "style": "clay",
+      "frames": [
+        "本期精选",
+        "器物详情",
+        "订单确认"
+      ],
+      "links": 4,
+      "origin": "builtin"
+    },
+    {
+      "id": "studio",
+      "name": "灵感档案 · 桌面编辑器",
+      "category": "项目",
+      "coverage": "HTML / CSS · macOS · 雾面玻璃",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "macos",
+      "style": "ice",
+      "frames": [
+        "图库"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "copilot",
+      "name": "知页 · AI 研究台",
+      "category": "项目",
+      "coverage": "HTML / CSS · Web · 鸢尾协作",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "web",
+      "style": "iris",
+      "frames": [
+        "研究对话"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "journal",
+      "name": "远行手帐",
+      "category": "页面",
+      "coverage": "HTML / CSS · iPadOS · 松林清晨",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "ipados",
+      "style": "pine",
+      "frames": [
+        "游记"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "pulse",
+      "name": "能源监测台",
+      "category": "页面",
+      "coverage": "HTML / CSS · Windows · 夜航仪表",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "windows",
+      "style": "signal",
+      "frames": [
+        "实时概览"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "habits",
+      "name": "晨间习惯",
+      "category": "页面",
+      "coverage": "HTML / CSS · Android · 松林清晨",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "android",
+      "style": "pine",
+      "frames": [
+        "今日习惯"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "print",
+      "name": "独立杂志 · 首屏",
+      "category": "布局",
+      "coverage": "HTML / CSS · Web · 独立刊物",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "web",
+      "style": "press",
+      "frames": [
+        "刊物首页"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "kanban",
+      "name": "三列任务看板",
+      "category": "布局",
+      "coverage": "HTML / CSS · Web · 鸢尾协作",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "template",
+      "file": "src/resources/templates.ts",
+      "editing": "副本中的 HTML/CSS、画布和交互",
+      "platform": "web",
+      "style": "iris",
+      "frames": [
+        "迭代看板"
+      ],
+      "links": 0,
+      "origin": "builtin"
+    },
+    {
+      "id": "flow-review",
+      "name": "移动端路径评审",
+      "category": "技能 · AI 指引",
+      "coverage": "可编辑提示文本，不含模型",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "guide",
+      "file": "src/resources/templates.ts",
+      "editing": "可复制编辑提示词，不含模型",
+      "origin": "builtin"
+    },
+    {
+      "id": "adaptive",
+      "name": "跨设备重排",
+      "category": "技能 · AI 指引",
+      "coverage": "可编辑提示文本，不含模型",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "guide",
+      "file": "src/resources/templates.ts",
+      "editing": "可复制编辑提示词，不含模型",
+      "origin": "builtin"
+    },
+    {
+      "id": "ai-states",
+      "name": "AI 产品状态设计",
+      "category": "技能 · AI 指引",
+      "coverage": "可编辑提示文本，不含模型",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "guide",
+      "file": "src/resources/templates.ts",
+      "editing": "可复制编辑提示词，不含模型",
+      "origin": "builtin"
+    },
+    {
+      "id": "mobile",
+      "name": "移动端",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "mobile",
+        "name": "移动端",
+        "width": 375,
+        "height": 812,
+        "top": 24,
+        "bottom": 16,
+        "touch": 44,
+        "gutter": 18,
+        "guide": "单手触达 · 主要操作靠下，内容纵向滚动"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "ios",
+      "name": "iOS",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "ios",
+        "name": "iOS",
+        "width": 390,
+        "height": 844,
+        "top": 47,
+        "bottom": 34,
+        "touch": 44,
+        "gutter": 20,
+        "guide": "大标题、分组列表 · 下方留出手势区域"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "ipados",
+      "name": "iPadOS",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "ipados",
+        "name": "iPadOS",
+        "width": 1194,
+        "height": 834,
+        "top": 24,
+        "bottom": 20,
+        "touch": 44,
+        "gutter": 28,
+        "guide": "主从分栏 · 收窄窗口时折叠侧栏"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "macos",
+      "name": "macOS",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "macos",
+        "name": "macOS",
+        "width": 1280,
+        "height": 800,
+        "top": 28,
+        "bottom": 0,
+        "touch": 28,
+        "gutter": 24,
+        "guide": "紧凑工具栏 · 保留窗口控制区，支持键盘聚焦"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "android",
+      "name": "Android",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "android",
+        "name": "Android",
+        "width": 412,
+        "height": 915,
+        "top": 24,
+        "bottom": 24,
+        "touch": 48,
+        "gutter": 16,
+        "guide": "层级化表面与悬浮操作 · 适配系统返回"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "windows",
+      "name": "Windows",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "windows",
+        "name": "Windows",
+        "width": 1366,
+        "height": 768,
+        "top": 32,
+        "bottom": 0,
+        "touch": 32,
+        "gutter": 24,
+        "guide": "命令栏、导航轨 · 密集数据行保留焦点轮廓"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "web",
+      "name": "Web",
+      "category": "平台",
+      "coverage": "安全区、间距和触控变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "platform",
+      "file": "resources/platforms.json",
+      "editing": "画布尺寸、安全区和间距变量",
+      "metrics": {
+        "id": "web",
+        "name": "Web",
+        "width": 1440,
+        "height": 960,
+        "top": 0,
+        "bottom": 0,
+        "touch": 40,
+        "gutter": 32,
+        "guide": "内容限宽 · 键盘可达，窄屏重排网格"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "clay",
+      "name": "陶土手记",
+      "category": "风格",
+      "coverage": "可编辑 HTML 样板和变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "style",
+      "file": "src/resources/styles/catalog.ts",
+      "editing": "HTML/CSS 样板及项目变量",
+      "tokens": {
+        "primary": "#984527",
+        "paper": "#f4eee6",
+        "ink": "#34241a",
+        "surface": "#fffaf4",
+        "radius": "20px",
+        "font": "Georgia,SimSun,serif"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "ice",
+      "name": "雾面玻璃",
+      "category": "风格",
+      "coverage": "可编辑 HTML 样板和变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "style",
+      "file": "src/resources/styles/catalog.ts",
+      "editing": "HTML/CSS 样板及项目变量",
+      "tokens": {
+        "primary": "#185ac6",
+        "paper": "#e8f1fd",
+        "ink": "#162749",
+        "surface": "#ffffffbd",
+        "radius": "24px",
+        "font": "system-ui,sans-serif"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "signal",
+      "name": "夜航仪表",
+      "category": "风格",
+      "coverage": "可编辑 HTML 样板和变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "style",
+      "file": "src/resources/styles/catalog.ts",
+      "editing": "HTML/CSS 样板及项目变量",
+      "tokens": {
+        "primary": "#bdff72",
+        "paper": "#11171b",
+        "ink": "#ecf3ef",
+        "surface": "#212a2f",
+        "radius": "8px",
+        "font": "ui-monospace,monospace"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "press",
+      "name": "独立刊物",
+      "category": "风格",
+      "coverage": "可编辑 HTML 样板和变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "style",
+      "file": "src/resources/styles/catalog.ts",
+      "editing": "HTML/CSS 样板及项目变量",
+      "tokens": {
+        "primary": "#ac2236",
+        "paper": "#fffdf4",
+        "ink": "#201e1a",
+        "surface": "#f4efdd",
+        "radius": "0px",
+        "font": "Georgia,SimSun,serif"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "iris",
+      "name": "鸢尾协作",
+      "category": "风格",
+      "coverage": "可编辑 HTML 样板和变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "style",
+      "file": "src/resources/styles/catalog.ts",
+      "editing": "HTML/CSS 样板及项目变量",
+      "tokens": {
+        "primary": "#5b42ce",
+        "paper": "#f3f2fa",
+        "ink": "#252039",
+        "surface": "#ffffff",
+        "radius": "14px",
+        "font": "system-ui,sans-serif"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "pine",
+      "name": "松林清晨",
+      "category": "风格",
+      "coverage": "可编辑 HTML 样板和变量",
+      "source": "Design Studio 原创",
+      "version": "1.0.0",
+      "license": "随插件使用，可编辑及导出设计",
+      "offline": true,
+      "kind": "style",
+      "file": "src/resources/styles/catalog.ts",
+      "editing": "HTML/CSS 样板及项目变量",
+      "tokens": {
+        "primary": "#12604d",
+        "paper": "#e6f1e9",
+        "ink": "#15372e",
+        "surface": "#fcfffa",
+        "radius": "32px",
+        "font": "system-ui,sans-serif"
+      },
+      "origin": "builtin"
+    },
+    {
+      "id": "lucide",
+      "name": "Lucide React",
+      "category": "图标库",
+      "coverage": "内联 SVG · 许可见素材",
+      "source": "lucide-react",
+      "version": "0.562.0",
+      "license": "ISC / MIT",
+      "offline": true,
+      "kind": "icons",
+      "file": "src/resources/assets/catalog.tsx",
+      "editing": "内联 SVG，保留 ISC 与 Feather MIT 许可",
+      "icons": [
+        {
+          "id": "House",
+          "zh": "首页 主页 家",
+          "en": "Home House"
+        },
+        {
+          "id": "Search",
+          "zh": "搜索 查找",
+          "en": "Search"
+        },
+        {
+          "id": "Settings",
+          "zh": "设置 齿轮",
+          "en": "Settings"
+        },
+        {
+          "id": "Heart",
+          "zh": "心形 爱心 喜欢",
+          "en": "Heart"
+        },
+        {
+          "id": "Star",
+          "zh": "星星 收藏",
+          "en": "Star"
+        },
+        {
+          "id": "User",
+          "zh": "用户 个人",
+          "en": "User"
+        },
+        {
+          "id": "Users",
+          "zh": "团队 群组",
+          "en": "Users"
+        },
+        {
+          "id": "Menu",
+          "zh": "菜单",
+          "en": "Menu"
+        },
+        {
+          "id": "X",
+          "zh": "关闭 取消",
+          "en": "Close X"
+        },
+        {
+          "id": "Plus",
+          "zh": "添加 加号",
+          "en": "Plus"
+        },
+        {
+          "id": "Minus",
+          "zh": "减少 减号",
+          "en": "Minus"
+        },
+        {
+          "id": "Check",
+          "zh": "勾选 完成",
+          "en": "Check"
+        },
+        {
+          "id": "ChevronRight",
+          "zh": "更多 下一个",
+          "en": "Chevron Right"
+        },
+        {
+          "id": "ArrowLeft",
+          "zh": "返回 左箭头",
+          "en": "Arrow Left"
+        },
+        {
+          "id": "ArrowRight",
+          "zh": "前进 右箭头",
+          "en": "Arrow Right"
+        },
+        {
+          "id": "Camera",
+          "zh": "相机 拍照",
+          "en": "Camera"
+        },
+        {
+          "id": "Image",
+          "zh": "图片 相册",
+          "en": "Image"
+        },
+        {
+          "id": "Mail",
+          "zh": "邮件 信封",
+          "en": "Mail"
+        },
+        {
+          "id": "Bell",
+          "zh": "通知 铃铛",
+          "en": "Bell"
+        },
+        {
+          "id": "MapPin",
+          "zh": "位置 地图 定位",
+          "en": "Map Pin"
+        },
+        {
+          "id": "Calendar",
+          "zh": "日历 日期",
+          "en": "Calendar"
+        },
+        {
+          "id": "Clock",
+          "zh": "时间 时钟",
+          "en": "Clock"
+        },
+        {
+          "id": "Cloud",
+          "zh": "云 天气",
+          "en": "Cloud"
+        },
+        {
+          "id": "Download",
+          "zh": "下载",
+          "en": "Download"
+        },
+        {
+          "id": "Upload",
+          "zh": "上传",
+          "en": "Upload"
+        },
+        {
+          "id": "Trash2",
+          "zh": "删除 垃圾桶",
+          "en": "Trash"
+        },
+        {
+          "id": "Pencil",
+          "zh": "编辑 铅笔",
+          "en": "Pencil Edit"
+        },
+        {
+          "id": "Copy",
+          "zh": "复制",
+          "en": "Copy"
+        },
+        {
+          "id": "Share2",
+          "zh": "分享",
+          "en": "Share"
+        },
+        {
+          "id": "ShoppingCart",
+          "zh": "购物车",
+          "en": "Shopping Cart"
+        },
+        {
+          "id": "Bookmark",
+          "zh": "书签 收藏",
+          "en": "Bookmark"
+        },
+        {
+          "id": "Lock",
+          "zh": "锁 安全",
+          "en": "Lock"
+        },
+        {
+          "id": "Eye",
+          "zh": "查看 眼睛",
+          "en": "Eye"
+        },
+        {
+          "id": "Play",
+          "zh": "播放",
+          "en": "Play"
+        },
+        {
+          "id": "Pause",
+          "zh": "暂停",
+          "en": "Pause"
+        },
+        {
+          "id": "File",
+          "zh": "文件",
+          "en": "File"
+        },
+        {
+          "id": "Folder",
+          "zh": "文件夹",
+          "en": "Folder"
+        },
+        {
+          "id": "MessageCircle",
+          "zh": "消息 对话",
+          "en": "Message Circle"
+        },
+        {
+          "id": "Phone",
+          "zh": "电话",
+          "en": "Phone"
+        },
+        {
+          "id": "Sun",
+          "zh": "太阳 亮色",
+          "en": "Sun"
+        },
+        {
+          "id": "Moon",
+          "zh": "月亮 深色",
+          "en": "Moon"
+        },
+        {
+          "id": "Music",
+          "zh": "音乐",
+          "en": "Music"
+        },
+        {
+          "id": "Globe",
+          "zh": "地球 网络",
+          "en": "Globe"
+        },
+        {
+          "id": "Send",
+          "zh": "发送",
+          "en": "Send"
+        },
+        {
+          "id": "RefreshCw",
+          "zh": "刷新",
+          "en": "Refresh"
+        },
+        {
+          "id": "Link",
+          "zh": "链接",
+          "en": "Link"
+        },
+        {
+          "id": "ChartBar",
+          "zh": "图表 数据",
+          "en": "Chart Bar"
+        },
+        {
+          "id": "Shield",
+          "zh": "盾牌 安全",
+          "en": "Shield"
+        },
+        {
+          "id": "Wallet",
+          "zh": "钱包",
+          "en": "Wallet"
+        },
+        {
+          "id": "Compass",
+          "zh": "指南针 探索",
+          "en": "Compass"
+        },
+        {
+          "id": "Mountain",
+          "zh": "山峰",
+          "en": "Mountain"
+        }
+      ],
+      "dependency": "lucide-react@0.562.0",
+      "origin": "builtin"
+    },
+    {
+      "version": "1",
+      "source": "Design Studio 原创",
+      "license": "随插件供宿主加载；未另授独立再发行许可",
+      "offline": true,
+      "editing": "内置文本只读；调用模型由宿主提供，不保证离线推理",
+      "mode": "host-text",
+      "id": "designer",
+      "name": "设计工坊",
+      "kind": "expert",
+      "file": "expert/prompt.md",
+      "roles": [
+        "ui",
+        "ux",
+        "component",
+        "system",
+        "review"
+      ],
+      "origin": "builtin"
+    },
+    {
+      "version": "1",
+      "source": "Design Studio 原创",
+      "license": "随插件供宿主加载；未另授独立再发行许可",
+      "offline": true,
+      "editing": "内置文本只读；调用模型由宿主提供，不保证离线推理",
+      "mode": "host-text",
+      "id": "ds-layout",
+      "name": "ds-layout",
+      "kind": "skill",
+      "file": "expert/skills/layout.md",
+      "roles": [
+        "main",
+        "ui"
+      ],
+      "coverage": "布局：改指定元素、批建多尺寸画布或保留原稿做整页改版时加载。",
+      "origin": "builtin"
+    },
+    {
+      "version": "1",
+      "source": "Design Studio 原创",
+      "license": "随插件供宿主加载；未另授独立再发行许可",
+      "offline": true,
+      "editing": "内置文本只读；调用模型由宿主提供，不保证离线推理",
+      "mode": "host-text",
+      "id": "ds-flow",
+      "name": "ds-flow",
+      "kind": "skill",
+      "file": "expert/skills/flow.md",
+      "roles": [
+        "main",
+        "ux"
+      ],
+      "coverage": "路径：设置流程入口、补跳转或排查断路时加载。",
+      "origin": "builtin"
+    },
+    {
+      "version": "1",
+      "source": "Design Studio 原创",
+      "license": "随插件供宿主加载；未另授独立再发行许可",
+      "offline": true,
+      "editing": "内置文本只读；调用模型由宿主提供，不保证离线推理",
+      "mode": "host-text",
+      "id": "ds-components",
+      "name": "ds-components",
+      "kind": "skill",
+      "file": "expert/skills/components.md",
+      "roles": [
+        "main",
+        "component"
+      ],
+      "coverage": "复用：插入已有实例或按要求把选中内容提取为组件时加载。",
+      "origin": "builtin"
+    },
+    {
+      "version": "1",
+      "source": "Design Studio 原创",
+      "license": "随插件供宿主加载；未另授独立再发行许可",
+      "offline": true,
+      "editing": "内置文本只读；调用模型由宿主提供，不保证离线推理",
+      "mode": "host-text",
+      "id": "ds-system",
+      "name": "ds-system",
+      "kind": "skill",
+      "file": "expert/skills/system.md",
+      "roles": [
+        "main",
+        "system"
+      ],
+      "coverage": "规范：读取品牌约束、新增变量或补充 DESIGN.md 时加载。",
+      "origin": "builtin"
+    },
+    {
+      "version": "1",
+      "source": "Design Studio 原创",
+      "license": "随插件供宿主加载；未另授独立再发行许可",
+      "offline": true,
+      "editing": "内置文本只读；调用模型由宿主提供，不保证离线推理",
+      "mode": "host-text",
+      "id": "ds-review",
+      "name": "ds-review",
+      "kind": "skill",
+      "file": "expert/skills/review.md",
+      "roles": [
+        "main",
+        "review"
+      ],
+      "coverage": "审查：检查可访问性、比较视觉方案或整理开发交付依据时加载。",
+      "origin": "builtin"
+    }
+  ],
+  "fontReferences": {
+    "file": "src/resources/assets/catalog.tsx",
+    "fonts": [
+      "system-ui",
+      "serif",
+      "sans-serif",
+      "monospace",
+      "Arial",
+      "Segoe UI",
+      "Georgia",
+      "Times New Roman",
+      "Verdana",
+      "Courier New",
+      "Microsoft YaHei",
+      "SimSun",
+      "SimHei",
+      "PingFang SC",
+      "Noto Sans SC",
+      "Inter",
+      "Roboto"
+    ],
+    "bundled": false,
+    "editing": "仅 CSS 字体族引用；需本机安装或回退，未授予字体打包权"
+  },
+  "extensions": [],
+  "dependencies": [
+    {
+      "id": "@codemirror/autocomplete@6.20.4",
+      "name": "@codemirror/autocomplete",
+      "version": "6.20.4",
+      "path": "node_modules/@codemirror/autocomplete",
+      "source": "https://registry.npmjs.org/@codemirror/autocomplete/-/autocomplete-6.20.4.tgz",
+      "integrity": "sha512-yF8RhOf2SXlg00+qtupzLhrglcas61boqaONiNcbPIebHCpJocpqTBA6dyrtUrQO47hqyTdeob/3XnYilT7TaQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/commands@6.11.2",
+      "name": "@codemirror/commands",
+      "version": "6.11.2",
+      "path": "node_modules/@codemirror/commands",
+      "source": "https://registry.npmjs.org/@codemirror/commands/-/commands-6.11.2.tgz",
+      "integrity": "sha512-NbH6Q9lmcXvf9s5/mMJIwL2Hjl2NEdsN/dDlezGnaFOQgNZ59dT7ndKUf21/PIjJacD/Ti2Ifi4TsBkO6WHvsg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/lang-css@6.3.1",
+      "name": "@codemirror/lang-css",
+      "version": "6.3.1",
+      "path": "node_modules/@codemirror/lang-css",
+      "source": "https://registry.npmjs.org/@codemirror/lang-css/-/lang-css-6.3.1.tgz",
+      "integrity": "sha512-kr5fwBGiGtmz6l0LSJIbno9QrifNMUusivHbnA1H6Dmqy4HZFte3UAICix1VuKo0lMPKQr2rqB+0BkKi/S3Ejg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/lang-html@6.4.12",
+      "name": "@codemirror/lang-html",
+      "version": "6.4.12",
+      "path": "node_modules/@codemirror/lang-html",
+      "source": "https://registry.npmjs.org/@codemirror/lang-html/-/lang-html-6.4.12.tgz",
+      "integrity": "sha512-pw2ReWKUqSkbvh76RAT4NYxiogRu+PWkR2ukAwO9uOgrm8uipkzjtKKtNpyeAQwHOqxEeSvAXZ6vr3AfyB9y/w==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/lang-javascript@6.2.5",
+      "name": "@codemirror/lang-javascript",
+      "version": "6.2.5",
+      "path": "node_modules/@codemirror/lang-javascript",
+      "source": "https://registry.npmjs.org/@codemirror/lang-javascript/-/lang-javascript-6.2.5.tgz",
+      "integrity": "sha512-zD4e5mS+50htS7F+TYjBPsiIFGanfVqg4HyUz6WNFikgOPf2BgKlx+TQedI1w6n/IqRBVBbBWmGFdLB/7uxO4A==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/language@6.13.1",
+      "name": "@codemirror/language",
+      "version": "6.13.1",
+      "path": "node_modules/@codemirror/language",
+      "source": "https://registry.npmjs.org/@codemirror/language/-/language-6.13.1.tgz",
+      "integrity": "sha512-zfvU2r3TyylQLMj/te+5CnQ0rSqZi8B1oTCBbQkagcLW4Xc6imab6qN+pEJhsuNOLaJqiRyBXp9UhWA1DhVvDw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/lint@6.9.8",
+      "name": "@codemirror/lint",
+      "version": "6.9.8",
+      "path": "node_modules/@codemirror/lint",
+      "source": "https://registry.npmjs.org/@codemirror/lint/-/lint-6.9.8.tgz",
+      "integrity": "sha512-qNvtcE73xUto/D1RvtgSRI4A1Hg8ekxlvtZpjHpdpisLBnhyu82EUEJMEgaxkjuQCA8vqnrylENWKOsEDCOHcw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/search@6.7.3",
+      "name": "@codemirror/search",
+      "version": "6.7.3",
+      "path": "node_modules/@codemirror/search",
+      "source": "https://registry.npmjs.org/@codemirror/search/-/search-6.7.3.tgz",
+      "integrity": "sha512-pD3bONMUhzkg4+cTpk3mkh3UAveJbZ5fhqPlRhYsP7mgBPEGhyy+8aUvy7Nggsc8MlZMkS1SKGzC7iFGh4YkUw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/state@6.7.6",
+      "name": "@codemirror/state",
+      "version": "6.7.6",
+      "path": "node_modules/@codemirror/state",
+      "source": "https://registry.npmjs.org/@codemirror/state/-/state-6.7.6.tgz",
+      "integrity": "sha512-kAz+AncRtKuIknedxT1bq4XwXv4UowhbkHU1myPrtVb/jZtImWuV5BXzv5vK6i3kYACsdiZiQKFQQ5Mq7elW8w==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/streamparser@6.0.0",
+      "name": "@codemirror/streamparser",
+      "version": "6.0.0",
+      "path": "node_modules/@codemirror/streamparser",
+      "source": "https://registry.npmjs.org/@codemirror/streamparser/-/streamparser-6.0.0.tgz",
+      "integrity": "sha512-JTFPF6xrfjt0mnfGPgzcLiMwYmvIyNaoizp8BYzv8FE8KrT6GBGDZ190rtt+O7Wke3gG/MFHyiY9YGNeimof4w==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/theme-one-dark@6.1.3",
+      "name": "@codemirror/theme-one-dark",
+      "version": "6.1.3",
+      "path": "node_modules/@codemirror/theme-one-dark",
+      "source": "https://registry.npmjs.org/@codemirror/theme-one-dark/-/theme-one-dark-6.1.3.tgz",
+      "integrity": "sha512-NzBdIvEJmx6fjeremiGp3t/okrLPYT0d9orIc7AFun8oZcRk58aejkqhv6spnz4MLAevrKNPMQYXEWMg4s+sKA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@codemirror/view@6.44.5",
+      "name": "@codemirror/view",
+      "version": "6.44.5",
+      "path": "node_modules/@codemirror/view",
+      "source": "https://registry.npmjs.org/@codemirror/view/-/view-6.44.5.tgz",
+      "integrity": "sha512-mFVeR1A4126S6l/N6kaCLENrbXu3JhLRC1ClR62l1vG8YtS8ACL5YM3WGvIM7SBezmFcrNvBVB+rnThHNM5iJQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@lezer/common@1.5.7",
+      "name": "@lezer/common",
+      "version": "1.5.7",
+      "path": "node_modules/@lezer/common",
+      "source": "https://registry.npmjs.org/@lezer/common/-/common-1.5.7.tgz",
+      "integrity": "sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@lezer/css@1.3.9",
+      "name": "@lezer/css",
+      "version": "1.3.9",
+      "path": "node_modules/@lezer/css",
+      "source": "https://registry.npmjs.org/@lezer/css/-/css-1.3.9.tgz",
+      "integrity": "sha512-ZmzgvTOBdJWGIsY/ItAfN7UW8DV802oZG+jeG6E508SwEzz5YhuAajptpWPICvIyqYAD2+VjMdOS40GgGkyEOQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@lezer/highlight@1.2.5",
+      "name": "@lezer/highlight",
+      "version": "1.2.5",
+      "path": "node_modules/@lezer/highlight",
+      "source": "https://registry.npmjs.org/@lezer/highlight/-/highlight-1.2.5.tgz",
+      "integrity": "sha512-O1GMVKgtf5YspFaRzpmqkVgMtIk2HG9uMAbH6wdAIdNh3TVzCsch/+cRi+6l2//UGDKe6NB9BW3cvuR5ezMQ0w==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@lezer/html@1.3.14",
+      "name": "@lezer/html",
+      "version": "1.3.14",
+      "path": "node_modules/@lezer/html",
+      "source": "https://registry.npmjs.org/@lezer/html/-/html-1.3.14.tgz",
+      "integrity": "sha512-eX9cwtLgt4q+C+M0ILnAf83PWkoF4OWijkk7sJmmnHhG/hZNKi4CHS1Fsk2xrvL3LkpaBokNuK7awwyL/Hc6kA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@lezer/javascript@1.5.8",
+      "name": "@lezer/javascript",
+      "version": "1.5.8",
+      "path": "node_modules/@lezer/javascript",
+      "source": "https://registry.npmjs.org/@lezer/javascript/-/javascript-1.5.8.tgz",
+      "integrity": "sha512-iUlrcmNPQNI4oK+a4dQsuswiLrXcUqXH2lWuVSxaRsLyWkQC/sla2qKwQQeiEL/lMDTwGNinQUQwRCvEjkiO8A==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@lezer/lr@1.4.14",
+      "name": "@lezer/lr",
+      "version": "1.4.14",
+      "path": "node_modules/@lezer/lr",
+      "source": "https://registry.npmjs.org/@lezer/lr/-/lr-1.4.14.tgz",
+      "integrity": "sha512-f1RBJ41YrcpBXZZyQ29T47mF0QiMlkyPzmAfjejqBIl4pbtsF2lXMVcxI6KR4JjDvT4Jn3Jl2KlQECP74L8r3Q==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@marijn/find-cluster-break@1.0.4",
+      "name": "@marijn/find-cluster-break",
+      "version": "1.0.4",
+      "path": "node_modules/@marijn/find-cluster-break",
+      "source": "https://registry.npmjs.org/@marijn/find-cluster-break/-/find-cluster-break-1.0.4.tgz",
+      "integrity": "sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@popperjs/core@2.11.8",
+      "name": "@popperjs/core",
+      "version": "2.11.8",
+      "path": "node_modules/@popperjs/core",
+      "source": "https://registry.npmjs.org/@popperjs/core/-/core-2.11.8.tgz",
+      "integrity": "sha512-P1st0aksCrn9sGZhp8GMYwBnQsbvAWsZAX44oXNNvLHGqAOcoVxmjZiohstwQ7SqKnbR47akdNi+uleWD8+g6A==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE.md"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/d3-color@3.1.3",
+      "name": "@types/d3-color",
+      "version": "3.1.3",
+      "path": "node_modules/@types/d3-color",
+      "source": "https://registry.npmjs.org/@types/d3-color/-/d3-color-3.1.3.tgz",
+      "integrity": "sha512-iO90scth9WAbmgv7ogoq57O9YpKmFBbmoEoCHDB2xMBY0+/KVrqAaCDyCE16dUspeOvIxFFRI+0sEtqDqy2b4A==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/d3-drag@3.0.7",
+      "name": "@types/d3-drag",
+      "version": "3.0.7",
+      "path": "node_modules/@types/d3-drag",
+      "source": "https://registry.npmjs.org/@types/d3-drag/-/d3-drag-3.0.7.tgz",
+      "integrity": "sha512-HE3jVKlzU9AaMazNufooRJ5ZpWmLIoc90A37WU2JMmeq28w1FQqCZswHZ3xR+SuxYftzHq6WU6KJHvqxKzTxxQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/d3-interpolate@3.0.4",
+      "name": "@types/d3-interpolate",
+      "version": "3.0.4",
+      "path": "node_modules/@types/d3-interpolate",
+      "source": "https://registry.npmjs.org/@types/d3-interpolate/-/d3-interpolate-3.0.4.tgz",
+      "integrity": "sha512-mgLPETlrpVV1YRJIglr4Ez47g7Yxjl1lj7YKsiMCb27VJH9W8NVM6Bb9d8kkpG/uAQS5AmbA48q2IAolKKo1MA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/d3-selection@3.0.14",
+      "name": "@types/d3-selection",
+      "version": "3.0.14",
+      "path": "node_modules/@types/d3-selection",
+      "source": "https://registry.npmjs.org/@types/d3-selection/-/d3-selection-3.0.14.tgz",
+      "integrity": "sha512-MNPlh+N6rSlRKvFXYpjof2vI5jplJcKrupkztVPbILLXHGTuP1UruCpAwEFZcfDuV4WBy86dENp6tEhQcfwSEg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/d3-transition@3.0.9",
+      "name": "@types/d3-transition",
+      "version": "3.0.9",
+      "path": "node_modules/@types/d3-transition",
+      "source": "https://registry.npmjs.org/@types/d3-transition/-/d3-transition-3.0.9.tgz",
+      "integrity": "sha512-uZS5shfxzO3rGlu0cC3bjmMFKsXv+SmZZcgp0KD22ts4uGXp5EVYGzu/0YdwZeKmddhcAccYtREJKkPfXkZuCg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/d3-zoom@3.0.9",
+      "name": "@types/d3-zoom",
+      "version": "3.0.9",
+      "path": "node_modules/@types/d3-zoom",
+      "source": "https://registry.npmjs.org/@types/d3-zoom/-/d3-zoom-3.0.9.tgz",
+      "integrity": "sha512-0sE1406XBYJGiqD3AusTl9ZqC//2mIXix51tbom25gDCA8ri4xnSZg28CaSE8Srl6FClqABUKfsn0qghgdepMA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/react@19.3.4",
+      "name": "@types/react",
+      "version": "19.3.4",
+      "path": "node_modules/@types/react",
+      "source": "https://registry.npmjs.org/@types/react/-/react-19.3.4.tgz",
+      "integrity": "sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@types/react-dom@19.3.0",
+      "name": "@types/react-dom",
+      "version": "19.3.0",
+      "path": "node_modules/@types/react-dom",
+      "source": "https://registry.npmjs.org/@types/react-dom/-/react-dom-19.3.0.tgz",
+      "integrity": "sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@xyflow/react@12.12.1",
+      "name": "@xyflow/react",
+      "version": "12.12.1",
+      "path": "node_modules/@xyflow/react",
+      "source": "https://registry.npmjs.org/@xyflow/react/-/react-12.12.1.tgz",
+      "integrity": "sha512-g41OHmP+GL5wDBQKpgYt8AF6RlB4CrABtiStXhCMqdItK6gPdSpsuDk8V0YtdyvIvMPTjDJvkuLkz0JbSYu5Cw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "zustand@4.5.7",
+      "name": "zustand",
+      "version": "4.5.7",
+      "path": "node_modules/@xyflow/react/node_modules/zustand",
+      "source": "https://registry.npmjs.org/zustand/-/zustand-4.5.7.tgz",
+      "integrity": "sha512-CHOUy7mu3lbD6o6LJLfllpjkzhHXSBlX8B9+qPddUsIfeF5S/UZ5q0kmCsnRqT1UHFQZchNFDDzMbQsuesHWlw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "@xyflow/system@0.0.84",
+      "name": "@xyflow/system",
+      "version": "0.0.84",
+      "path": "node_modules/@xyflow/system",
+      "source": "https://registry.npmjs.org/@xyflow/system/-/system-0.0.84.tgz",
+      "integrity": "sha512-96zfGFjH3oZ3T0MRdH4gJ0SlXuCIxbBuHVevZ4xry5UTxqjzjt010+LRdholgepq7jhrcaz1JNtzrETscwnkEA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "bootstrap@5.3.9",
+      "name": "bootstrap",
+      "version": "5.3.9",
+      "path": "node_modules/bootstrap",
+      "source": "https://registry.npmjs.org/bootstrap/-/bootstrap-5.3.9.tgz",
+      "integrity": "sha512-20cU0rcfw8WdxtVbmfU+xT2EjvVTw9Ror/h1Qvd7DXCujRg8OO9mdBCsmTHdJFf3BuadmBNJtgIuUXsBqSkk/w==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "Scoped CSS subset; :root adapted to :scope. No Bootstrap JS."
+    },
+    {
+      "id": "classcat@5.0.5",
+      "name": "classcat",
+      "version": "5.0.5",
+      "path": "node_modules/classcat",
+      "source": "https://registry.npmjs.org/classcat/-/classcat-5.0.5.tgz",
+      "integrity": "sha512-JhZUT7JFcQy/EzW605k/ktHtncoo9vnyW/2GspNYwFlN1C/WmjuV/xtS04e9SOkL2sTdw0VAZ2UGCcQ9lR6p6w==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE.md"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "codemirror@6.0.2",
+      "name": "codemirror",
+      "version": "6.0.2",
+      "path": "node_modules/codemirror",
+      "source": "https://registry.npmjs.org/codemirror/-/codemirror-6.0.2.tgz",
+      "integrity": "sha512-VhydHotNW5w1UGK0Qj96BwSk/Zqbp9WbnyK2W/eVMv4QyF41INRGpjUhFJY7/uDNuudSc33a/PKr4iDqRduvHw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "crelt@1.0.7",
+      "name": "crelt",
+      "version": "1.0.7",
+      "path": "node_modules/crelt",
+      "source": "https://registry.npmjs.org/crelt/-/crelt-1.0.7.tgz",
+      "integrity": "sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "csstype@3.2.4",
+      "name": "csstype",
+      "version": "3.2.4",
+      "path": "node_modules/csstype",
+      "source": "https://registry.npmjs.org/csstype/-/csstype-3.2.4.tgz",
+      "integrity": "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-color@3.1.1",
+      "name": "d3-color",
+      "version": "3.1.1",
+      "path": "node_modules/d3-color",
+      "source": "https://registry.npmjs.org/d3-color/-/d3-color-3.1.1.tgz",
+      "integrity": "sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-dispatch@3.0.2",
+      "name": "d3-dispatch",
+      "version": "3.0.2",
+      "path": "node_modules/d3-dispatch",
+      "source": "https://registry.npmjs.org/d3-dispatch/-/d3-dispatch-3.0.2.tgz",
+      "integrity": "sha512-sAzH4Y4nsLo8eSqw5jKiZt+LU2wZmL/qS+OkxQGjhwazB/D7TY34R/QK1eshfGr7cZEKymKZ/Haem7m+lu98Sg==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-drag@3.0.1",
+      "name": "d3-drag",
+      "version": "3.0.1",
+      "path": "node_modules/d3-drag",
+      "source": "https://registry.npmjs.org/d3-drag/-/d3-drag-3.0.1.tgz",
+      "integrity": "sha512-OWeoayCq8J69hUIjvL+Mb6Q6Oaj/fyHV5XaXByEUAG+JUjIfTGDnk3qGpcXrD3VmQ3BSV96fcbM6fqq7C0tbPA==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-ease@3.0.2",
+      "name": "d3-ease",
+      "version": "3.0.2",
+      "path": "node_modules/d3-ease",
+      "source": "https://registry.npmjs.org/d3-ease/-/d3-ease-3.0.2.tgz",
+      "integrity": "sha512-B5znKqRmKROAN4oHWQ50W/qisVjA9GXh2WMsVKdFVp4DxWmcrOsweqgUOUVsv5th96kwaZlokU6SlV4J3gak1w==",
+      "license": "BSD-3-Clause",
+      "selected": "BSD-3-Clause",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-interpolate@3.0.2",
+      "name": "d3-interpolate",
+      "version": "3.0.2",
+      "path": "node_modules/d3-interpolate",
+      "source": "https://registry.npmjs.org/d3-interpolate/-/d3-interpolate-3.0.2.tgz",
+      "integrity": "sha512-IRzGU62DtxhvsnSTWMQIdnoZ6gA+BCWwBon1EJI6SjoN595799b6z/QRBzXfFhE8iupUPp3042yBNo0STPqnzQ==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-selection@3.0.1",
+      "name": "d3-selection",
+      "version": "3.0.1",
+      "path": "node_modules/d3-selection",
+      "source": "https://registry.npmjs.org/d3-selection/-/d3-selection-3.0.1.tgz",
+      "integrity": "sha512-ODSf35vqCrlCfp7hrm0eZjvOosSXSYLjqvIlhMBV9q9VOx7EBJG6pc+uXBswEZNJgCGJ+qnKYcWutbZDIxe/Xg==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-timer@3.0.2",
+      "name": "d3-timer",
+      "version": "3.0.2",
+      "path": "node_modules/d3-timer",
+      "source": "https://registry.npmjs.org/d3-timer/-/d3-timer-3.0.2.tgz",
+      "integrity": "sha512-1Il1aliroVSErrv5aulRBxAY+7+DnaoLIWGd1C6SsBTWDeobWiP/V69vwb8vT6abR1kKwaNe1196pmaQ1fK90A==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-transition@3.0.2",
+      "name": "d3-transition",
+      "version": "3.0.2",
+      "path": "node_modules/d3-transition",
+      "source": "https://registry.npmjs.org/d3-transition/-/d3-transition-3.0.2.tgz",
+      "integrity": "sha512-RcjCsdFgyFoDB+QXLC5m60ZkTN0k9zH+ovoLlTdJnDS1AbfbcuowiM4pCKSTOclNibS4f4J4cbv2m7O7y8NTOQ==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "d3-zoom@3.0.1",
+      "name": "d3-zoom",
+      "version": "3.0.1",
+      "path": "node_modules/d3-zoom",
+      "source": "https://registry.npmjs.org/d3-zoom/-/d3-zoom-3.0.1.tgz",
+      "integrity": "sha512-kfjD3BDQu/FOatpZ6JdMSyIoDwTxIpI29ySTI2J5ZlDaH1WbuJGQJ2Q9oJkWTEZEW98j6idezoomSD3Cn2zwiw==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "entities@6.0.1",
+      "name": "entities",
+      "version": "6.0.1",
+      "path": "node_modules/entities",
+      "source": "https://registry.npmjs.org/entities/-/entities-6.0.1.tgz",
+      "integrity": "sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==",
+      "license": "BSD-2-Clause",
+      "selected": "BSD-2-Clause",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "fflate@0.8.4",
+      "name": "fflate",
+      "version": "0.8.4",
+      "path": "node_modules/fflate",
+      "source": "https://registry.npmjs.org/fflate/-/fflate-0.8.4.tgz",
+      "integrity": "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "html-to-image@1.11.13",
+      "name": "html-to-image",
+      "version": "1.11.13",
+      "path": "node_modules/html-to-image",
+      "source": "https://registry.npmjs.org/html-to-image/-/html-to-image-1.11.13.tgz",
+      "integrity": "sha512-cuOPoI7WApyhBElTTb9oqsawRvZ0rHhaHwghRLlTuffoD1B2aDemlCruLeZrUIIdvG7gs9xeELEPm6PhuASqrg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "lucide-react@0.562.0",
+      "name": "lucide-react",
+      "version": "0.562.0",
+      "path": "node_modules/lucide-react",
+      "source": "https://registry.npmjs.org/lucide-react/-/lucide-react-0.562.0.tgz",
+      "integrity": "sha512-82hOAu7y0dbVuFfmO4bYF1XEwYk/mEbM5E+b1jgci/udUBEE/R7LF5Ip0CCEmXe8AybRM8L+04eP+LGZeDvkiw==",
+      "license": "ISC",
+      "selected": "ISC AND MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "Selected SVGs; accessibility labels adjusted on insertion."
+    },
+    {
+      "id": "nanoid@3.3.20",
+      "name": "nanoid",
+      "version": "3.3.20",
+      "path": "node_modules/nanoid",
+      "source": "https://registry.npmjs.org/nanoid/-/nanoid-3.3.20.tgz",
+      "integrity": "sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "parse5@7.3.0",
+      "name": "parse5",
+      "version": "7.3.0",
+      "path": "node_modules/parse5",
+      "source": "https://registry.npmjs.org/parse5/-/parse5-7.3.0.tgz",
+      "integrity": "sha512-IInvU7fabl34qmi9gY8XOVxhYyMyuH2xUNpb2q8/Y+7552KlejkRvqvD19nMoUW/uQGGbqNpA6Tufu5FL5BZgw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "picocolors@1.1.1",
+      "name": "picocolors",
+      "version": "1.1.1",
+      "path": "node_modules/picocolors",
+      "source": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+      "integrity": "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==",
+      "license": "ISC",
+      "selected": "ISC",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "postcss@8.5.35",
+      "name": "postcss",
+      "version": "8.5.35",
+      "path": "node_modules/postcss",
+      "source": "https://registry.npmjs.org/postcss/-/postcss-8.5.35.tgz",
+      "integrity": "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "react@19.3.1",
+      "name": "react",
+      "version": "19.3.1",
+      "path": "node_modules/react",
+      "source": "https://registry.npmjs.org/react/-/react-19.3.1.tgz",
+      "integrity": "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "react-dom@19.3.1",
+      "name": "react-dom",
+      "version": "19.3.1",
+      "path": "node_modules/react-dom",
+      "source": "https://registry.npmjs.org/react-dom/-/react-dom-19.3.1.tgz",
+      "integrity": "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "scheduler@0.28.0",
+      "name": "scheduler",
+      "version": "0.28.0",
+      "path": "node_modules/scheduler",
+      "source": "https://registry.npmjs.org/scheduler/-/scheduler-0.28.0.tgz",
+      "integrity": "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "source-map-js@1.3.0",
+      "name": "source-map-js",
+      "version": "1.3.0",
+      "path": "node_modules/source-map-js",
+      "source": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz",
+      "integrity": "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==",
+      "license": "BSD-3-Clause",
+      "selected": "BSD-3-Clause",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "style-mod@4.1.5",
+      "name": "style-mod",
+      "version": "4.1.5",
+      "path": "node_modules/style-mod",
+      "source": "https://registry.npmjs.org/style-mod/-/style-mod-4.1.5.tgz",
+      "integrity": "sha512-WQ2llCZa9sZSkJA+aOwpg5DkfbAXFKGh//t3MRTBeruFiSBC+GXUmbBzrw3bXyboCWAbtCW9InDfBsXrRD/rAg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "use-sync-external-store@1.7.0",
+      "name": "use-sync-external-store",
+      "version": "1.7.0",
+      "path": "node_modules/use-sync-external-store",
+      "source": "https://registry.npmjs.org/use-sync-external-store/-/use-sync-external-store-1.7.0.tgz",
+      "integrity": "sha512-6L+EeigHMQhdaIPNIFUKwfWJSwWFQ8gJbJ2DLOs5sDIegTwR9fRxvnM3uciHKjIZhFz+KAv2emhWMRvDmMcY8A==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "w3c-keyname@2.2.8",
+      "name": "w3c-keyname",
+      "version": "2.2.8",
+      "path": "node_modules/w3c-keyname",
+      "source": "https://registry.npmjs.org/w3c-keyname/-/w3c-keyname-2.2.8.tgz",
+      "integrity": "sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    },
+    {
+      "id": "zustand@5.1.1",
+      "name": "zustand",
+      "version": "5.1.1",
+      "path": "node_modules/zustand",
+      "source": "https://registry.npmjs.org/zustand/-/zustand-5.1.1.tgz",
+      "integrity": "sha512-gFaQOZA92bF7cdh3zdiL66Xu3tXPqiSTzCmQBUYqGwwOaEUX+khKyJfY4mSauIOuZ2fJ7f02roWTGBFwa5a0cg==",
+      "license": "MIT",
+      "selected": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "changes": "No upstream source edits declared; bundling/minification may apply."
+    }
+  ]
+}

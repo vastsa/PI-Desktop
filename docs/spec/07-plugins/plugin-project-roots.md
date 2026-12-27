@@ -1,0 +1,10 @@
+# Plugin project root grants
+
+`pi.fs.projectRoot({ kind: "workspace" | "choose" | "check" | "release", id?: string }): Promise<{ id: string; path: string } | null>` is an additive plugin-process API. Feature-detect on older hosts. Main requires an active plugin with granted `fs.read` and `fs.write` and `root: "userSelected"` for **both** modes. A panel cannot invoke this method. No operation accepts paths, session IDs, extra fields or plugin IDs.
+
+- `workspace` takes no ID. It returns the current local workspace, not scratch, the plugin data folder or a newly created directory. A selected session must agree with the visible workspace; a calling tool must also belong to it. Missing, remote and ineligible roots reject with `NOT_FOUND`. Plugins create their own dedicated subdirectory.
+- `choose` takes no ID. The native directory picker returns one local directory or `null` on cancellation. It does not change `fs.requestDirectory()` state or any other grant.
+- Each acquisition issues a new random ID, even for the same directory (maximum 256 live per plugin load). `check` requires an ID. It returns the original pair only while owned by this load and valid. Unknown, released, replaced or stale roots return `null`. Main verifies canonical path, directory type, device, inode and creation time, rejecting links, redirected ancestors and protected roots. Workspace switches invalidate workspace grants even after switching back. Picker grants are independent.
+- `release` requires an ID, revokes only the caller's matching grant and returns `null`. Nothing persists across reload. Permission and generation checks also apply after asynchronous admission.
+
+These grants do not extend ordinary `pi.fs` scope and are not an OS sandbox. A plugin must keep paths in its process, validate every descendant, recheck before use or commit, and dispose of watches and transactions on invalidation. See the [decision](../../adr/plugin-project-roots.md) and [acceptance scenario](../06-delivery/e2e/plugin-project-roots.md).

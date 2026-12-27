@@ -9,7 +9,7 @@ import type { PluginRuntime } from "../plugin-runtime";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { ExpertServices } from "../experts";
 import type { RuntimeState } from "./context";
-import { isBackgroundSubagentTurnActive } from "./background-subagent-registry";
+import { activeDelegationRole, isBackgroundSubagentTurnActive } from "./background-subagent-registry";
 import type { FinishTurn } from "./plans";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createRemoteWorkspaceToolRelay, type RemoteWorkspaceToolRequest } from "../remote/remote-workspace-tools";
@@ -403,6 +403,7 @@ export function createHostRuntime({
               const result = await tool.execute(q.args, {
                 sessionId: q.sessionId,
                 turnId: q.turnId,
+                ...(backgroundSubagent ? { agentId: activeDelegationRole(runtimeState, q.sessionId, q.turnId, q.backgroundDelegationId) } : {}),
                 mode: sessionMode === "ptc" ? "agent" : sessionMode,
                 modelKey,
                 thinkingLevel,

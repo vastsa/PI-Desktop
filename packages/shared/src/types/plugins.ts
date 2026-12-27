@@ -141,6 +141,10 @@ export type PluginViewMeta = {
   icon?: string;
   order: number;
   acceptsTranscriptSelection?: boolean;
+  /** Start docked beside the narrowest usable chat, without entering preview. */
+  wideSplit?: boolean;
+  /** Optional sibling work-panel view for this sidebar shortcut in a local chat. */
+  dockTarget?: string;
   /** `"sidebar"` views are full pages opened from the sidebar, not work panel tabs. */
   placement: PluginViewPlacement;
   /** One live instance for the app, per project, or per conversation. */

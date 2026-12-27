@@ -11,6 +11,7 @@ import { suppressLinuxFramelessSystemMenu } from "./frameless-system-menu";
 import { getModuleDirectory } from "./module-path";
 import { PanelSenders, panelReadyWithin, pageGoneWithin, resolvePanelInvocation } from "./plugin-panel-senders";
 import { PanelOperationSerializer } from "./plugin-panel-senders";
+import { capturePanelRegion } from "./plugin-panel-capture";
 import {
   isPluginPanelWindowControlAction,
   PLUGIN_PANEL_MIN_SIZE,
@@ -91,7 +92,7 @@ type BridgeHandler = (
   pluginId: string,
   channel: string,
   payload?: Record<string, unknown>,
-  context?: { droppedPath?: string; senderId?: number; userGesture?: boolean },
+  context?: { droppedPath?: string; senderId?: number; userGesture?: boolean; referenceClick?: true },
 ) => Promise<unknown>;
 
 /** Reports an egress attempt a panel was not allowed to make. */
@@ -248,6 +249,25 @@ export class PluginPanelHost {
         if (invocation.kind === "gone") return;
         const pluginId = invocation.pluginId;
         const channel = String(rawChannel ?? "");
+        if (channel === "composer.appendReference") {
+          const { sender, senderFrame: frame } = event;
+          if (rawChannel !== channel || rawGesture !== true || !frame || frame.detached || frame !== sender.mainFrame ||
+              sender.isLoadingMainFrame() || !frame.url.startsWith("file://") ||
+              sender.navigationHistory.getEntryAtIndex(0)?.url.split(/[?#]/)[0] !== frame.url.split(/[?#]/)[0] ||
+              !this.senderResolvers.some(resolve => resolve(sender.id) === pluginId) ||
+              !BrowserWindow.getAllWindows().some(win => !win.isDestroyed() && win.isVisible() && !win.isMinimized() &&
+                win.contentView.children.some(child => child.getVisible() && "webContents" in child && child.webContents === sender))) {
+            throw new Error("Invalid composer reference sender");
+          }
+          return this.bridge(pluginId, channel, rawPayload as Record<string, unknown>, {
+            senderId: sender.id, referenceClick: true,
+          });
+        }
+        if (rawChannel === "view.captureRegion") {
+          return capturePanelRegion(event, rawPayload, BrowserWindow.getAllWindows, () =>
+            this.pluginIdForSender(event.sender.id) === pluginId && !this.widgetLocales.has(event.sender.id),
+          );
+        }
         const payload =
           rawPayload && typeof rawPayload === "object"
             ? (rawPayload as Record<string, unknown>)
@@ -283,6 +303,10 @@ export class PluginPanelHost {
             ok: false,
             error: { code: "NOT_FOUND", message: "invalid panel invoker" },
           };
+          return;
+        }
+        if (String(rawChannel ?? "") === "composer.appendReference") {
+          event.returnValue = { ok: false, error: { code: "PERMISSION_DENIED", message: "Use invoke" } };
           return;
         }
         const channel = String(rawChannel ?? "");

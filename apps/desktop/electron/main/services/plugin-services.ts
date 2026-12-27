@@ -63,6 +63,8 @@ import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
+import { createComposerReferenceRelay } from "./composer-reference";
+import { routeSubmittedReferences } from "./submitted-references";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
@@ -161,8 +163,16 @@ export function createPluginServices({
       : null;
   });
   const browserElementPicks = createBrowserPanelPicker(() => browserHost, fileManagerComposerContext, resolveBuiltinPluginsDir(), getMainWindow, dataDir);
+  const references = createComposerReferenceRelay(fileManagerComposerContext, () => getMainWindow()?.webContents,
+    (page, request) => page.send(IPC.event.composerReference, request));
+  ipcMain.handle(IPC.invoke.composerReferenceResult, (event, id: unknown, ok: unknown) => ({
+    ok: true,
+    data: !!event.senderFrame && event.senderFrame === event.sender.mainFrame && !event.senderFrame.detached &&
+      references.answer(event.sender, id, ok),
+  }));
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
+      if (channel === "composer.appendReference") return references.append(pluginId, context?.referenceClick === true, payload);
       if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, {
         ...fileManagerComposerContext,
         publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
@@ -609,8 +619,11 @@ export function createPluginServices({
     const projectPath = sessionProjects.get(payload.sessionId);
     plugins.broadcastEvent(event, [payload], (pluginId) => pluginActiveInProject(pluginId, projectPath));
   };
-  const observePersistedUserMessage = ({ sessionId, turnId, messageId }: PluginSessionUserMessagePersisted): void => {
-    announceObservedSession("session:userMessagePersisted", { sessionId, turnId, messageId });
+  const observePersistedUserMessage = (identity: PluginSessionUserMessagePersisted, content = ""): void => {
+    announceObservedSession("session:userMessagePersisted", identity);
+    if (sessionProjects.has(identity.sessionId)) {
+      routeSubmittedReferences(plugins, identity, content, (id) => pluginActiveInProject(id, sessionProjects.get(identity.sessionId)));
+    }
   };
   const announceTurnEnded = (payload: TurnEndedPayload): void => {
     modelContext.end(payload.sessionId, payload.turnId);
