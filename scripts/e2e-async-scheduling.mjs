@@ -327,6 +327,11 @@ async function connect(port, type) {
       pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
+  // Windows can occlude the test window mid-run. Chromium then skips layout
+  // for content-visibility rows and reports empty innerText for their answers.
+  if (type === "page" && process.platform === "win32") {
+    await call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  }
   return {
     ws,
     call,
