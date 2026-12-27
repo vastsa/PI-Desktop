@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sidebar sessions show fine-grained ages — just now, minutes, or hours —
+  instead of "0 days ago" for today's activity, and "yesterday" once a day has
+  passed (#3230).
 - Each session can now run up to 64 subagents at once, up from 10.
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
