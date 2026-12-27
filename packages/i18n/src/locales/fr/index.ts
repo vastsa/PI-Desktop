@@ -2003,6 +2003,8 @@ sklm: {
     "providerRetryRules": "Politique de nouvelle tentative",
     "providerRetryRulesDesc": "Réessayer aussi en cas d’erreurs du fournisseur correspondant aux règles. Des frais peuvent s’appliquer.",
     "retryRulesOff": "Désactivée · Aucune règle",
+    "retryRulesSearch": "Rechercher les règles de nouvelle tentative",
+    "retryRulesNoResults": "Aucune règle correspondante",
     "retryProvider": "Fournisseur",
     "retryChooseProvider": "Choisir un fournisseur",
     "retryStatusCode": "Code d’état HTTP",

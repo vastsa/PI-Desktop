@@ -2020,6 +2020,8 @@ sklm: {
     providerRetryRules: "Retry policy",
     providerRetryRulesDesc: "Also retry matching provider errors. Retries may incur charges.",
     retryRulesOff: "Off · No rules",
+    retryRulesSearch: "Search retry rules",
+    retryRulesNoResults: "No matching rules",
     retryProvider: "Provider",
     retryChooseProvider: "Choose a provider",
     retryStatusCode: "HTTP status code",

@@ -521,7 +521,9 @@ Card order is **Session defaults → Sessions → Execution → Retry policy →
   there is no enable switch.
   - Infinite retry is off by default. Stop still cancels the turn and the
     setting may continue API usage while enabled.
-- **Retry policy** card: advanced rules are initially collapsed and independent of infinite retry.
+- **Retry policy** card: advanced rules open in a separate scrollable dialog, independent of infinite retry.
+  Search filters the list by provider name or ID, HTTP status and error keyword without modifying
+  saved rules. The close button and Escape return to the unchanged settings page.
   Select a provider and enter an HTTP error status, a message keyword, or
   both (both must match). The empty list preserves the default policy.
   Removing the last rule disables additional retries.

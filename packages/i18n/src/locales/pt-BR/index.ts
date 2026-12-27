@@ -1975,6 +1975,8 @@ export const ptBR = {
     providerRetryRules: "Política de novas tentativas",
     providerRetryRulesDesc: "Tentar novamente também para erros do provedor que correspondam às regras. Pode haver cobranças.",
     retryRulesOff: "Desativada · Sem regras",
+    retryRulesSearch: "Buscar regras de nova tentativa",
+    retryRulesNoResults: "Nenhuma regra correspondente",
     retryProvider: "Provedor",
     retryChooseProvider: "Escolha um provedor",
     retryStatusCode: "Código de status HTTP",
