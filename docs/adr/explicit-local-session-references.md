@@ -1,6 +1,7 @@
-# Explicit local session references
+# ADR explicit-local-session-references: Explicit local session references
 
-Status: Proposed (#3218)
+- Status: Proposed
+- Related: issue #3218
 
 ## Context
 
