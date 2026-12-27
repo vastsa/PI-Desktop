@@ -3,10 +3,16 @@ import type { ChangelogEntry } from "./changelog.js";
 export const ptBREntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Chame Session Experts versionados dos plugins ativados: o avatar e os detalhes do especialista ficam ao lado do seletor de permissões, e a escolha é bloqueada ao enviar a primeira mensagem.",
       "Agent e PTC são os modos base, enquanto Plan e Goal compartilham um único slot de tarefa exclusivo; digite /plan ou /goal, ou use o menu +, para fixar um chip de tarefa no início de um rascunho que permanece apenas na memória até o envio.",
+      "O histórico de conversas é mantido. Os modos personalizados foram descontinuados e os planos e objetivos pendentes da versão anterior são arquivados sem retomada.",
+      "Pressione Cmd+F no Mac ou Ctrl+F no Windows e Linux para pesquisar nas mensagens carregadas da conversa atual. Use Enter e Shift+Enter para navegar pelos resultados.",
+      "Arraste o tamanho do contexto no seletor de modelos para reduzir o limite de cada modelo ajustável até 128K. Clique duas vezes para restaurá-lo.",
+      "Envie relatórios recorrentes a uma conversa existente com o mesmo espaço de trabalho e modo.",
+      "Nas configurações, pesquise serviços de IA configurados por nome, conta, URL ou ID do modelo.",
+      "No celular, abra o contexto da sessão na WebUI da rede local para ver a branch, os arquivos alterados e o progresso das tarefas.",
     ],
   },
   {

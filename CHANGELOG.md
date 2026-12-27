@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Each session can now run up to 64 subagents at once, up from 10.
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,
@@ -31,8 +32,9 @@
   updates reuse existing conversation history and keep the final task result
   visible if a late progress event arrives (#3155).
 
-- Settings → About now previews all eleven 0.25.2 highlights in one stack.
-  Previewing the cards during beta does not dismiss the stable release notes.
+- The 0.25.2 release guide covers Plan and Goal, conversation search, experts,
+  model context limits and scheduled reports in five cards. Replay it from
+  Settings → About. Opening the beta preview does not dismiss the stable guide.
 
 - Steering and Send now wait for running tools instead of stopping them.
   Pending calls can be skipped before dispatch, and the conversation shows

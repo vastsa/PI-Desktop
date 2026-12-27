@@ -21,7 +21,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | [ADR 0053：Plan checkpoint](/adr/0053-plan-checkpoint-artifact-and-execution-epoch) | 计划审批、artifact 和执行 epoch |
 | [ADR 0079：VitePress 文档站](/adr/0079-vitepress-documentation-site) | 双语文档站的结构与部署方式 |
 | [ADR 0083：自定义全局界面字体](/adr/0083-custom-global-ui-font) | 设置字体选择器与系统字体枚举（内置字体已由 ADR 0298 移除） |
-| [ADR 0089：主动后台子代理委托](/adr/0089-proactive-background-subagent-delegation) | 部分被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代；保留正向触发、内置角色、permission 作用域与并发上限 10 |
+| [ADR 0089：主动后台子代理委托](/adr/0089-proactive-background-subagent-delegation) | 部分被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代；保留正向触发、内置角色、permission 作用域与并发上限 64 |
 | [ADR 0090：用户可配置的关闭行为](/adr/0090-user-configurable-close-behavior-close-to-tray) | 首次关闭只问一次，关闭到托盘或退出，设置里可改 |
 | [ADR 0095：用厂商账户登录](/adr/0095-vendor-account-oauth-login) | 用订阅账户代替 API 密钥，凭据留在主进程，sidecar 按请求取短时令牌 |
 | [ADR 0106：核心五条内置命令](/adr/0106-core-five-builtin-commands) | 将命令面板和输入框 `/` 菜单冻结为五条第一方命令 |
