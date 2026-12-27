@@ -25,10 +25,10 @@ export function formatSessionLastReplyDate(
       return justNow ?? formatter.format(0, "second");
     }
     if (magnitude < HOUR_MS) {
-      return formatter.format(Math.round(delta / MINUTE_MS), "minute");
+      return formatter.format(Math.trunc(delta / MINUTE_MS), "minute");
     }
     if (magnitude < DAY_MS) {
-      return formatter.format(Math.round(delta / HOUR_MS), "hour");
+      return formatter.format(Math.trunc(delta / HOUR_MS), "hour");
     }
     const replyDate = new Date(timestamp);
     const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());

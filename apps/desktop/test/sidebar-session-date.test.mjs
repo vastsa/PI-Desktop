@@ -37,11 +37,27 @@ test("formats session activity from seconds through seven calendar days", () => 
   );
   assert.equal(
     formatSessionLastReplyDate(
+      new Date(now.getTime() - (59 * 60_000 + 59_000)).toISOString(),
+      now,
+      "zh-CN",
+    ),
+    "59分钟前",
+  );
+  assert.equal(
+    formatSessionLastReplyDate(
       new Date(now.getTime() - 2 * 60 * 60_000).toISOString(),
       now,
       "zh-CN",
     ),
     "2小时前",
+  );
+  assert.equal(
+    formatSessionLastReplyDate(
+      new Date(now.getTime() - (23 * 60 * 60_000 + 59 * 60_000)).toISOString(),
+      now,
+      "zh-CN",
+    ),
+    "23小时前",
   );
   assert.equal(
     formatSessionLastReplyDate(atLocalDay(1), now, "zh-CN"),
