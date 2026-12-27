@@ -32,7 +32,10 @@ fallback. Desktop preserves an installed version that is at least as new.
    repair and the isolated host-open/position checks. It includes the combined
    `views-src/package.json` verification chain. The directory receiver joins
    upstream's pending lists and follows superseding reads without waiting for
-   Git decorations. Do **not** replay the older
+   Git decorations. Session-directory reads use their own scope instead of
+   waiting for project preference writes. A scope change clears the legacy
+   path receipt without replaying requests that have explicit IDs.
+   Do **not** replay the older
    `file-manager-directory-location.patch`, `file-manager-open-request.patch`,
    `file-manager-markdown-gfm.patch` or `file-manager-session-artifacts.patch`
    patches; their behavior is now upstreamed.
@@ -52,7 +55,7 @@ fallback. Desktop preserves an installed version that is at least as new.
 5. Update the checksums and run the bundled plugin, Git deadline, file mutation,
    directory location, positioned-file Electron, host-open, theme, and remote
    regressions against the shipped copy. In the pinned upstream checkout run
-   `node tests/electron/verify-workflow.cjs` and
+   `node tests/electron/verify-workflow.cjs`, `node tests/electron/verify-session-routing.cjs` and
    `node tests/electron/verify-tab-navigation.cjs` with `PDF_PLUGIN_DIR` set
    to the absolute path of the Desktop copy and isolated QA dependencies as
    described in `tests/electron/README.md`.
@@ -69,7 +72,7 @@ permissions.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `CHANGELOG.md` | 45479 | `f9393d9fdd37cd1ae48dd2a840f16e6a9a387aacaa1d22fea742040d4bfe2df2` |
+| `CHANGELOG.md` | 45661 | `dc238f885d59e2f044c1f18bf60d9a1b3ed940594f7227c8b29dd79e743b9533` |
 | `LICENSE` | 1067 | `ebaec3ae096498a39f6b86e3ac8017e39818fb5aaff80b452349f94bc275ec0d` |
 | `README.md` | 54467 | `4122bda7cebb39dd78777c3ff27c540a965174bcb3dfc6902f509ccdaed23257` |
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
@@ -79,6 +82,6 @@ permissions.
 | `manifest.json` | 6593 | `16507b46463d3736b6b445d173dbf5537a0bc22db5b2890dce0aa0aa711e269c` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4092 | `824659ef3bf66a91b80519edf33c4d4b6c6df7055083e683750783c32ea8c484` |
-| `views/assets/index.js` | 6958656 | `ad6ca35cc794aacd8b33ef3a6bf3160728c185ff17bc48253e52dd3607a071b4` |
+| `views/assets/index.js` | 6958798 | `c666cfff871ea65d066cd8e2ea8fe2cf257a23b22b024cd7eb1b454111c01618` |
 | `views/assets/pdfjs-LICENSES.txt` | 61789 | `a8b04e2e9022721482079ee5c85b9f05ae129e6a2cfd59ea67f2629a3fc23640` |
 | `views/index.html` | 345 | `771fd3d8afdea7fca75ed1f1918c1ce93ad1c87babdb321cfb85e910465cd2c1` |

@@ -95,6 +95,23 @@ async function regression(name) {
     assert.equal((await state()).reads.length, 0);
     report.noWorkspaceInvalid = await state();
     win.destroy();
+  } else if (name === 'session-race') {
+    await open(locations.cold);
+    await located(180, 4, 'target_180');
+    await control({ action: 'enableSession' });
+    await control({ action: 'holdPrefs' });
+    await emit(locations.rootB);
+    await until('window.__fixtureState().prefsHeld', 'sibling preference reply held');
+    await emit(locations.sessionFile);
+    await located(1, 1, 'session target');
+    assert.equal((await state()).prefsHeld, true, 'a session read does not depend on a project preference reply');
+    await control({ action: 'releasePrefs' });
+    await until('window.__fixtureState().runtimeRoot === ' + JSON.stringify(process.env.PI_PROJECT), 'restore project, not session, as persisted root');
+    await emit(locations.rootSame);
+    await located(120, 3, 'target_120');
+    assert.ok(!(await state()).reads.some(read => read.path === 'b.ts'));
+    report.sessionRace = await state();
+    win.destroy();
   } else if (name === 'root-race') {
     for (const latest of ['rootSame', 'rootOther', 'rootThird']) {
       await open(locations.cold);
@@ -119,7 +136,7 @@ async function regression(name) {
 }
 app.whenReady().then(async () => {
   try {
-    const scenarios = process.env.PI_POSITION_SCENARIO ? [process.env.PI_POSITION_SCENARIO] : ['draft-race', 'no-workspace', 'root-race'];
+    const scenarios = process.env.PI_POSITION_SCENARIO ? [process.env.PI_POSITION_SCENARIO] : ['draft-race', 'no-workspace', 'root-race', 'session-race'];
     for (const name of scenarios) await regression(name);
     if (process.env.PI_POSITION_SCENARIO) {
       console.log('POSITION_PROBE ' + JSON.stringify({ ok: true, report }));
@@ -282,6 +299,11 @@ contextBridge.exposeInMainWorld('pluginBridge', {
 });
 contextBridge.exposeInMainWorld('__fixtureControl', value => {
   if (value.action === 'open') listeners.get('view:open')?.({ path: value.location, requestId: 'legacy-wrapper-' + ++delivery });
+  if (value.action === 'enableSession') {
+    globalThis.pi.session = { getActiveDirectory: async () => ({
+      path: path.join(__dirname, 'scratch'), projectPath: process.env.PI_PROJECT, sessionId: 'folder-race',
+    }) };
+  }
   if (value.action === 'holdPrefs') holdPrefs = true;
   if (value.action === 'releasePrefs') releasePrefs?.();
   if (value.action === 'hold') holdPath = value.path;
@@ -330,6 +352,8 @@ test("shipped File Manager receives Desktop positions through cold and warm loca
   try {
     const project = join(temp, "project"), second = join(temp, "second"), external = join(temp, "attachment");
     await mkdir(project); await mkdir(second);
+    await mkdir(join(temp, "scratch"));
+    await writeFile(join(temp, "scratch", "long.ts"), "session target");
     const sibling = join(temp, "sibling-root"), third = join(temp, "third-root");
     await mkdir(sibling); await mkdir(third);
     await writeFile(join(sibling, "b.ts"), "stale B root");
@@ -348,6 +372,7 @@ test("shipped File Manager receives Desktop positions through cold and warm loca
     const locations = {
       raceText: location(join(temp, "racetext"), { line: 1 }, "race-text"),
       raceMime: location(join(temp, "racetext"), { mimeType: "image/png" }, "race-mime"),
+      sessionFile: location(join(temp, "scratch", "long.ts"), { line: 1 }, "session-file"),
       rootB: location(join(sibling, "b.ts"), { line: 1 }, "root-b"),
       rootSame: location("long.ts", { line: 120, column: 3 }, "root-same"),
       rootOther: location("other.ts", { line: 90 }, "root-other"),

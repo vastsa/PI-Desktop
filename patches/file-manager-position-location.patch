@@ -37,7 +37,7 @@ index 9559cd0..9350223 100644
    "dependencies": {
      "@codemirror/autocomplete": "^6.18.4",
 diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
-index b855177..a4c948b 100644
+index b855177..7c3833f 100644
 --- a/views-src/src/App.tsx
 +++ b/views-src/src/App.tsx
 @@ -90,6 +90,7 @@ export default function App() {
@@ -86,7 +86,7 @@ index b855177..a4c948b 100644
    prefsRef.current = prefs;
    rootRef.current = root;
  
-@@ -279,15 +285,33 @@ export default function App() {
+@@ -279,15 +285,35 @@ export default function App() {
      if (tab?.file.kind === 'text' && handleRef.current) tab.editor = handleRef.current.capture();
    }, [documents]);
  
@@ -108,8 +108,10 @@ index b855177..a4c948b 100644
      }).catch(() => null);
 -    if (revision !== revisionRef.current || sequence !== requestSequence.current) return false;
 +    if (!current()) {
-+      const committedRoot = workspaceKey(workspaceRef.current) === requestedWorkspace
-+        ? activeRootRef.current : previousRoot ?? null;
++      // A session folder is a separate read scope, never a project preference.
++      const active = activeRootRef.current;
++      const committedRoot = workspaceKey(workspaceRef.current) === requestedWorkspace && active && !active.session
++        ? active : previousRoot ?? null;
 +      if (committedRoot) {
 +        const repair = await invoke<PrefsResponse>(channels.prefsSet, {
 +          partial: { projectRoots: { [key]: committedRoot.path } },
@@ -122,7 +124,7 @@ index b855177..a4c948b 100644
      if (!response?.ok) {
        setError(tRef.current('switchFailed'));
        return false;
-@@ -313,6 +337,7 @@ export default function App() {
+@@ -313,6 +339,7 @@ export default function App() {
      revisionRef.current += 1;
      openTokenRef.current += 1;
      openPathRef.current = null;
@@ -130,7 +132,7 @@ index b855177..a4c948b 100644
      setOpeningPath(null);
      setDirectories(new Map());
      setExpanded(new Set());
-@@ -433,12 +458,25 @@ export default function App() {
+@@ -433,12 +460,25 @@ export default function App() {
        apply();
      });
      workspaceRefreshRef.current = stop.refresh;
@@ -162,7 +164,7 @@ index b855177..a4c948b 100644
      return () => { workspaceRefreshRef.current = null; stopOpen(); stop(); bindDirectory(); };
    }, []);
  
-@@ -494,7 +532,12 @@ export default function App() {
+@@ -494,7 +534,12 @@ export default function App() {
    // ready 之后才放行排队的宿主请求：这个 effect 在应用完项目组的那次渲染之后
    // 才跑，所以 applyHostOpen 读到的组、基点与偏好都是最新的。
    useEffect(() => {
@@ -176,7 +178,7 @@ index b855177..a4c948b 100644
      setPendingOpen(null);
      if (pendingOpen.sequence === requestSequence.current && pendingOpen.key === workspaceKey(root)) {
        hostOpenRef.current(pendingOpen.request);
-@@ -522,9 +565,16 @@ export default function App() {
+@@ -522,9 +567,16 @@ export default function App() {
        return new Map(prev).set(path, state);
      });
      if (!existing?.entries) setDir({ loading: true });
@@ -195,7 +197,7 @@ index b855177..a4c948b 100644
        if (!result.ok) {
          if (result.code === 'WORKSPACE_CHANGED') {
            workspaceRefreshRef.current?.();
-@@ -543,7 +593,8 @@ export default function App() {
+@@ -543,7 +595,8 @@ export default function App() {
        });
        return result.entries;
      }).catch(cause => {
@@ -205,7 +207,7 @@ index b855177..a4c948b 100644
        return undefined;
      }).finally(() => {
        if (pendingLists.current.get(path) === request) pendingLists.current.delete(path);
-@@ -657,17 +708,21 @@ export default function App() {
+@@ -657,17 +710,21 @@ export default function App() {
     * 临时目录 / 附件），它没有对应的树条目。
     */
    const openEntry = useCallback(
@@ -230,7 +232,7 @@ index b855177..a4c948b 100644
          if (documents.active !== cached) captureTab();
          if (!preview && cached.preview) documents.patch(entry.path, { preview: false });
          documents.activate(entry.path, destination);
-@@ -679,9 +734,9 @@ export default function App() {
+@@ -679,9 +736,9 @@ export default function App() {
          const request: ReadRequest = external
            ? { path: entry.path, external: true }
            : { path: entry.path };
@@ -242,7 +244,7 @@ index b855177..a4c948b 100644
          if (!response.ok) {
            if (response.code === "WORKSPACE_CHANGED") {
              workspaceRefreshRef.current?.();
-@@ -786,24 +841,34 @@ export default function App() {
+@@ -786,24 +843,37 @@ export default function App() {
     * 落盘失败就什么都不换——宁可让这次切换失败，也不能让树和包含基点各说各话。
     */
    const activateRoot = useCallback(
@@ -267,15 +269,14 @@ index b855177..a4c948b 100644
 -      await loadRef.current("", true);
 -      return activated === revisionRef.current && expected === requestSequence.current;
 +      const requestedWorkspace = workspaceKey(workspace);
-+      const previousRoot = activeRootRef.current;
 +      const stillCurrent = () => expected === requestSequence.current &&
 +        workspaceKey(workspaceRef.current) === requestedWorkspace;
-+      const transition = rootTransitionRef.current.then(async () => {
++      const activate = async () => {
 +        if (!stillCurrent()) return false;
 +        const key = projectKeyOf(workspace);
 +        const project = resolveSelectedRoot(roots.filter(entry => !entry.session), prefsRef.current.projectRoots[key]);
 +        if (!target.session && (project?.path !== target.path || pendingRoots.current.has(key))) {
-+          if (!await persistProjectRoot(workspace, target, stillCurrent, previousRoot)) return false;
++          if (!await persistProjectRoot(workspace, target, stillCurrent, project)) return false;
 +        }
 +        if (!stillCurrent()) return false;
 +        bindDirectory(target.session ? workspace.sessionDirectory : workspace.remote ? undefined : target.path);
@@ -287,13 +288,17 @@ index b855177..a4c948b 100644
 +        const activated = revisionRef.current;
 +        await loadRef.current("", true);
 +        return activated === revisionRef.current && stillCurrent();
-+      });
++      };
++      // Session requests carry their own validated directory. Only project
++      // switches must wait for an earlier preference write and its repair.
++      if (target.session) return activate();
++      const transition = rootTransitionRef.current.then(activate);
 +      rootTransitionRef.current = transition.then(() => {});
 +      return transition;
      },
      [documents, persistProjectRoot, resetExplorer, roots],
    );
-@@ -855,6 +920,14 @@ export default function App() {
+@@ -855,6 +925,14 @@ export default function App() {
      (request: HostOpenRequest) => {
        const sequence = ++requestSequence.current;
        const requestedWorkspace = workspaceKey(workspaceRef.current);
@@ -308,7 +313,7 @@ index b855177..a4c948b 100644
        setView("files");
        dispatchReview({ type: "document" });
        const rawPath = request.path;
-@@ -863,17 +936,34 @@ export default function App() {
+@@ -863,17 +941,34 @@ export default function App() {
        const contained = absolute ? findRootForPath(roots, rawPath) : null;
        const base = contained ? contained.root : absolute ? null : primaryRootOf(roots);
        const relPath = contained ? contained.rel : rawPath;
@@ -348,7 +353,7 @@ index b855177..a4c948b 100644
            return;
          }
          // 项目内路径：展开并加载祖先目录，与搜索命中的跳转是同一套做法。
-@@ -882,29 +972,38 @@ export default function App() {
+@@ -882,29 +977,39 @@ export default function App() {
          setExpanded((prev) => new Set([...prev, ...parents]));
          void (async () => {
            for (const parent of parents) {
@@ -377,9 +382,10 @@ index b855177..a4c948b 100644
 -      const pending = !base?.session && workspaceRef.current && pendingRoots.current.has(projectKeyOf(workspaceRef.current));
 -      if (!base || (!pending && samePath(activeRootRef.current?.path ?? "", base.path))) {
 -        show();
-+      // 基点没变（也包括「没有项目」与组外路径）：等旧基点写入落定后直接开。
++      // Project reads wait for outstanding preference repairs; session reads do not.
 +      if (!base || samePath(activeRootRef.current?.path ?? "", base.path)) {
-+        void rootTransitionRef.current.then(() => { if (currentRequest()) show(); });
++        if (base?.session) show();
++        else void rootTransitionRef.current.then(() => { if (currentRequest()) show(); });
          return;
        }
        // 要先换基点：换成功再打开；守卫被取消的话基点也不动。
@@ -397,7 +403,7 @@ index b855177..a4c948b 100644
    );
  
    const save = useCallback(
-@@ -1377,6 +1476,7 @@ export default function App() {
+@@ -1377,6 +1482,7 @@ export default function App() {
    // 默认落在哪一侧，全部由 lib/viewers.ts 一处判定，偏好决定默认值。
    const viewer = openFile && openFile.kind === "text" ? resolveViewer(openFile.path, prefs) : null;
    if (viewer && documents.active?.mode && viewer.modes.includes(documents.active.mode)) viewer.mode = documents.active.mode;
@@ -405,7 +411,7 @@ index b855177..a4c948b 100644
    /**
     * 当前打开文件的 git 状态。fm.read 打开那一刻就带回来了（左侧列表收起时也只有
     * 这一条路）；打开之后才发生的改动——用户自己刚存过一次——由树里的徽标补上，
-@@ -1387,6 +1487,7 @@ export default function App() {
+@@ -1387,6 +1493,7 @@ export default function App() {
  
    const changeViewerMode = (mode: ViewerMode) => {
      if (!viewer) return;
@@ -413,7 +419,7 @@ index b855177..a4c948b 100644
      if (openFile) documents.patch(openFile.path, { mode });
      if (viewer.modes.includes("markdown")) persistPrefs({ mdPreview: mode === "markdown" });
      else if (viewer.modes.includes("table")) persistPrefs({ csvTable: mode === "table" });
-@@ -1476,6 +1577,10 @@ export default function App() {
+@@ -1476,6 +1583,10 @@ export default function App() {
        return;
      }
      const sequence = ++requestSequence.current;
@@ -424,7 +430,7 @@ index b855177..a4c948b 100644
      const reveal = () => {
        if (sequence !== requestSequence.current) return;
        showView("git");
-@@ -2032,7 +2137,7 @@ export default function App() {
+@@ -2032,7 +2143,7 @@ export default function App() {
                  <Skeleton kind={/\.pdf$/i.test(openingPath) ? "page" : /\.(?:csv|tsv|xlsx|db|sqlite)$/i.test(openingPath) ? "table" : "lines"} label={`${t("loading")} ${baseNameOf(openingPath)}`} />
                </div>}
                <div className="fm-view" hidden={!documentVisible || !openFile}>
@@ -433,7 +439,7 @@ index b855177..a4c948b 100644
                    activeRoot={fileRoot} workspacePath={root?.path} viewer={viewer} tablePageSize={prefs.tablePageSize} t={t}
                    handleRef={handleRef} restore={documents.active?.editor} onPosition={caret.update} wrap={wrapLines}
                    onDirty={() => { if (openFile && !documents.get(openFile.path)?.dirty) documents.patch(openFile.path, { dirty: true }); }}
-@@ -2131,7 +2236,7 @@ export default function App() {
+@@ -2131,7 +2242,7 @@ export default function App() {
          />
        ) : null}
  
@@ -520,10 +526,10 @@ index 0e766a7..c9505ce 100644
      errNoBridge: "本页面需要在 PI-Desktop 中打开。",
      changes: "变更",
 diff --git a/views-src/src/lib/hostOpen.ts b/views-src/src/lib/hostOpen.ts
-index 0b6096a..2bdb1cc 100644
+index 0b6096a..d57ebfb 100644
 --- a/views-src/src/lib/hostOpen.ts
 +++ b/views-src/src/lib/hostOpen.ts
-@@ -1,62 +1,94 @@
+@@ -1,62 +1,98 @@
 -/**
 - * 宿主「打开这个文件」请求的投递路径。
 - *
@@ -652,13 +658,17 @@ index 0b6096a..2bdb1cc 100644
 +    onRequest(request);
 +  };
 +  const unsubscribe = on(HOST_OPEN_EVENT, accept);
++  // An unversioned path can identify a different document after a scope switch.
++  const resetPath = () => { lastPath = null; };
++  const stopSession = on("session:activated", resetPath);
++  const stopWorkspace = on("workspace:changed", resetPath);
 +  const params = new URLSearchParams(window.location.search);
 +  accept({ path: params.get(HOST_OPEN_QUERY_KEY), requestId: params.get(HOST_OPEN_REQUEST_ID_QUERY_KEY) });
-+  return () => { unsubscribe(); recentIds.clear(); };
++  return () => { unsubscribe(); stopSession(); stopWorkspace(); recentIds.clear(); };
  }
  
  /**
-@@ -83,26 +115,3 @@ export function readGitHistoryRequest(location: string): GitHistoryRequest | nul
+@@ -83,26 +119,3 @@ export function readGitHistoryRequest(location: string): GitHistoryRequest | nul
    }
    return { commit: commit && COMMIT_OID.test(commit) ? commit : null };
  }
@@ -709,10 +719,10 @@ index 75ae3f2..5a8b564 100644
      case "UNSUPPORTED":
 diff --git a/views-src/verify-host-open.mjs b/views-src/verify-host-open.mjs
 new file mode 100644
-index 0000000..b19d31b
+index 0000000..9269b4d
 --- /dev/null
 +++ b/views-src/verify-host-open.mjs
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,175 @@
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
 +import { build } from "esbuild";
@@ -870,6 +880,22 @@ index 0000000..b19d31b
 +    for (let i = 0; i < 300; i++) emit({ path: "plan.md", requestId: `click-${i}` });
 +    emit({ path: "plan.md", requestId: "original" });
 +    assert.equal(received.length, 301);
++  });
++});
++
++test("legacy paths reopen across session and workspace changes, but request IDs remain unique", () => {
++  bridge(query("example.txt", "original"), ({ received, emit, listeners, stop }) => {
++    for (const event of ["session:activated", "workspace:changed"]) {
++      listeners.get(event)?.();
++      emit({ path: "example.txt", requestId: "original" });
++      emit({ path: "example.txt" });
++      emit({ path: "example.txt" });
++    }
++    assert.deepEqual(received, [
++      { path: "example.txt", requestId: "original" }, { path: "example.txt" }, { path: "example.txt" },
++    ]);
++    stop();
++    assert.equal(listeners.size, 0);
 +  });
 +});
 diff --git a/views-src/verify-position-location.mjs b/views-src/verify-position-location.mjs

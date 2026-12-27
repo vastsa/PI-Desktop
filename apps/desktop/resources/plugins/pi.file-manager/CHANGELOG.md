@@ -6,6 +6,9 @@
   file-location, primary-root, filename validation and Git deadline fixes.
 - Keep directory opens on the newest listing when a watch refresh supersedes
   a pending read. Deferred Git badges remain scoped to the selected folder.
+- Open a session file without waiting for a superseded project folder change.
+  Keep project preferences separate and accept legacy path opens after a
+  session or workspace change.
 
 ## 0.17.0
 

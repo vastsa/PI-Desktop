@@ -1468,15 +1468,21 @@ window; opening a normal panel afterward must still work.
      reorder tabs, reopen a closed file and edit an optional preview tab.
   3. Select text in the draft, switch to session artifacts, use End to reach
      the last item, change layouts, refresh, and return to Files.
+  4. In a clean view, hold a sibling-folder preference reply, open a session
+     file, release the reply and open the same relative path in the project.
 - **Expected**: The filter keeps matching ancestors; project search reaches
   unopened folders. Only confirmed edits change disk. A modified preview is
   pinned. The selected snapshot survives refresh and layout changes without
-  mounting every row. Returning preserves the draft and its selection.
+  mounting every row. Returning preserves the draft and its selection. The
+  session document opens before the reply and never becomes the remembered
+  project root; the project open shows its own file.
 - **Specs linked**: `04-ux/08-component-spec.md` §5.2.2, ADR 0241.
 - **Acceptance**: G (plugins), Quality
 - **Milestone**: M6+
 - **Status**: Automated with the pinned upstream `verify-workflow.cjs` and
   `verify-tab-navigation.cjs` against Desktop's bundle; see `UPSTREAM.md`.
+  The session race is covered by `file-manager-position-location-user-path.e2e.mjs`
+  and upstream `verify-session-routing.cjs`.
 
 ## E2E-PLUGIN-file-manager-markdown-and-workbook-previews
 
