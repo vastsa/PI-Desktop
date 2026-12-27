@@ -1187,6 +1187,9 @@ transient and never restored into durable UI messages or transcript records.
 
 The session Agent can hand separable pieces of work to delegates that run in
 their own context, in the background, and report back on demand.
+The parent prompt follows the user's instructions on whether and how to
+delegate, then compatible project instructions. Neither the prompt nor the
+`Task` description prescribes a default strategy or minimum task size.
 
 **Catalog.** Definitions are Markdown documents from two sources: the five
 builtins shipped inline in `agent-runtime` (`explorer`, `code-reviewer`,

@@ -3,7 +3,8 @@
 - Status: Superseded in part by
   [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md)
   (within-turn subagent lifetime, `TaskWait`, and shared Bash wait controls
-  replaced; proactive prompt guidance, builtin `explorer`/`fixer`, permission
+  replaced; the proactive triggers in §2 are superseded by user-directed
+  delegation per runtime spec §5f; builtin `explorer`/`fixer`, permission
   scope, and concurrency cap 10 remain in effect; resumable delegations amended
   by ADR 0279)
 - Date: 2026-08-16
