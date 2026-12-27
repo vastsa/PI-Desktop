@@ -13,14 +13,39 @@ const sidebarStyles = await Promise.all([
   readFile(new URL("../src/styles/sessions.css", import.meta.url), "utf8"),
 ]).then((styles) => styles.join("\n"));
 
-test("formats session activity through seven calendar days and uses a date after that", () => {
+test("formats session activity from seconds through seven calendar days", () => {
   const now = new Date(2026, 9, 16, 12);
   const atLocalDay = (daysAgo) =>
     new Date(2026, 9, 16 - daysAgo, 8).toISOString();
 
   assert.equal(
-    formatSessionLastReplyDate(atLocalDay(0), now, "zh-CN"),
-    "0天前",
+    formatSessionLastReplyDate(
+      new Date(now.getTime() - 30_000).toISOString(),
+      now,
+      "zh-CN",
+      "刚刚",
+    ),
+    "刚刚",
+  );
+  assert.equal(
+    formatSessionLastReplyDate(
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+      now,
+      "zh-CN",
+    ),
+    "5分钟前",
+  );
+  assert.equal(
+    formatSessionLastReplyDate(
+      new Date(now.getTime() - 2 * 60 * 60_000).toISOString(),
+      now,
+      "zh-CN",
+    ),
+    "2小时前",
+  );
+  assert.equal(
+    formatSessionLastReplyDate(atLocalDay(1), now, "zh-CN"),
+    "昨天",
   );
   assert.equal(
     formatSessionLastReplyDate(atLocalDay(7), now, "zh-CN"),
@@ -42,6 +67,7 @@ test("project session rows show the date until hover or focus reveals actions", 
   assert.match(sidebarSource, /menuOpen=\{sessionMenu === id\}/);
   assert.match(rowSource, /className=\{cx\("thread-item-meta", menuOpen && "is-menu-open"/);
   assert.match(rowSource, /className="thread-item-last-reply"/);
+  assert.match(rowSource, /t\("notifications\.justNow"\)/);
   assert.match(
     sidebarStyles,
     /\.thread-item:hover \.thread-item-last-reply,[\s\S]*?\.thread-item:focus-within \.thread-item-last-reply\s*\{\s*opacity:\s*0;\s*visibility:\s*hidden;/,
