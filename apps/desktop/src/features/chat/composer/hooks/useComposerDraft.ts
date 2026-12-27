@@ -522,6 +522,7 @@ export function useComposerDraft({
         createFileReferenceFromSnapshot(fileReference, referenceSessionId),
       );
       const nextDraftState = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
+      pendingEditorCaretRef.current = nextDraftState.text.length;
       setValue(nextDraftState.text);
       setFileReferences(nextDraftState.references);
       lastCaretRef.current = nextDraftState.text.length;
