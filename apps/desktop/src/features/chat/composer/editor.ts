@@ -289,6 +289,20 @@ export function setEditorCaret(el: HTMLElement, index: number): void {
   range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
+  scrollCaretIntoEditor(el, range);
+}
+
+/**
+ * A programmatically placed caret lands outside the composer's visible scroll
+ * box once the draft passes the 7-line cap; the browser only scrolls carets it
+ * sees the user move, so nudge `scrollTop` ourselves (#3231).
+ */
+function scrollCaretIntoEditor(el: HTMLElement, range: Range): void {
+  const caret = range.getBoundingClientRect();
+  if (caret.height === 0 && caret.top === 0 && caret.bottom === 0) return;
+  const box = el.getBoundingClientRect();
+  if (caret.bottom > box.bottom) el.scrollTop += caret.bottom - box.bottom;
+  else if (caret.top < box.top) el.scrollTop -= box.top - caret.top;
 }
 
 /**

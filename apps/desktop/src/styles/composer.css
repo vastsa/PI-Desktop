@@ -448,7 +448,8 @@
   width: 100%;
   min-height: 3lh;
   max-height: 7lh;
-  overflow-y: hidden;
+  /* The draft scrolls past the 7-line cap instead of clipping the caret (#3231). */
+  overflow-y: auto;
   resize: none;
   border: 0;
   outline: none;
