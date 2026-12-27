@@ -69,6 +69,7 @@ const host = spawn(hostBin, [], {
   },
   stdio: ["pipe", "pipe", "pipe"],
 });
+const hostClosed = new Promise((resolve) => host.once("close", resolve));
 host.stderr.on("data", (chunk) => {
   const text = String(chunk).trim();
   if (text) console.error("[host]", text);
@@ -475,6 +476,8 @@ try {
 } finally {
   host.stdin.end();
   host.kill();
+  // Windows keeps the registry's database files locked until the process exits.
+  await hostClosed;
   for (const dir of [dataDir, homeDir, projectA, projectB]) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
