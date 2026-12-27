@@ -883,7 +883,7 @@ export function registerAgentIpc({
           turnId: durableTurnId,
           cacheWarmingEligible: !background && !voiceOrigin && !launch.sidecarParams.remoteWorkspace &&
             !scheduledRunsBySession?.has(req.sessionId) && !isAutomationRequest(req),
-          content: background ? "" : withReferenceStatus(modelContent, req, sessionReferences),
+          content: background ? "" : sessionMessage ? modelContent : withReferenceStatus(modelContent, req, sessionReferences),
           ...(completion ? { backgroundCompletion: completion } : {}),
           ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
           ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),

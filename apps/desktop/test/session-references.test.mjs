@@ -76,45 +76,37 @@ test("only explicit local targets cross groups; references cannot chain or survi
   assert.match(withReferenceStatus(missing.content, missing, await resolve(missing)), /session_reference_unavailable/);
 });
 
-test("a trusted paste or contiguous typing supplies only its own submission's targets", async () => {
-  const { recordReferenceInput, captureReferenceInput, referenceInputFor, forgetReferenceInput } =
-    await import("../src/lib/composer-reference-input.ts");
-  const editor = {};
+test("resubmitting a restored draft resolves its current targets without new input events", async () => {
+  const { referenceInputFor } = await import("../src/lib/composer-reference-input.ts");
+  const { submitWithLatestDraftRestore } = await import("../src/features/chat/composer/hooks/submit-with-latest-draft-restore.mjs");
   const id = "acf45b8e-c537-45f5-a447-456613651fde";
   const link = formatSessionLink(id);
-  const paste = isTrusted => recordReferenceInput(editor, { isTrusted, clipboardData: { getData: () => link } }, 0);
-  const submit = () => {
-    const snapshot = { text: link, fileReferences: [] };
-    captureReferenceInput(editor, snapshot);
-    assert.deepEqual(referenceInputFor({ ...snapshot }), {});
-    return referenceInputFor(snapshot);
-  };
-  paste(false);
-  assert.deepEqual(submit(), {});
-  paste(true);
-  forgetReferenceInput(editor);
-  assert.deepEqual(submit(), {});
-  paste(true);
-  assert.deepEqual(submit(), { composerInputTargets: [id] });
-  assert.deepEqual(submit(), {});
-  for (const scenario of ["chip", "removed", "plugin", "replaced"]) {
-    paste(true);
-    const draft = {
-      text: scenario === "removed" ? "unrelated" : "Read X",
-      fileReferences: [{ token: "X", kind: "session", path: scenario === "replaced" ? "other" : id,
-        ...(scenario === "plugin" ? { plugin: { send: link } } : {}) }],
-    };
-    captureReferenceInput(editor, draft);
-    assert.deepEqual(referenceInputFor(draft), scenario === "chip" ? { composerInputTargets: [id] } : {});
+  const draft = { text: "Read X", fileReferences: [{ token: "X", kind: "session", path: id }] };
+  let restored;
+  await submitWithLatestDraftRestore("current", async () => false, () => { restored = structuredClone(draft); });
+  const host = fakeHost({ [id]: { id, projectPath: "/other", messages: [{ content: "marker" }] } },
+    [PROJECT, "/other"].map(path => ({ roots: [{ path }] })));
+  for (const snapshot of [restored, { text: id, fileReferences: [] }, { text: link, fileReferences: [] }]) {
+    const request = { sessionId: "current", content: snapshot === restored ? "Read " + link : snapshot.text, ...referenceInputFor(snapshot) };
+    markComposerReferences(request);
+    const result = await resolveSessionReferences({ host, logger: silentLogger, projectPath: PROJECT, ...request });
+    assert.deepEqual(result.map(item => item.ref), [id]);
   }
-  for (const value of [link, id]) {
-    for (const [index, data] of [...value].entries()) {
-      recordReferenceInput(editor, { isTrusted: true, inputType: "insertText", data }, index + 1);
-    }
-    assert.deepEqual(submit(), { composerInputTargets: [id] });
-    recordReferenceInput(editor, { isTrusted: true, clipboardData: { getData: () => value } }, 0);
-    assert.deepEqual(submit(), { composerInputTargets: [id] });
+  assert.deepEqual(referenceInputFor({ ...draft, text: "removed" }), {});
+  assert.deepEqual(referenceInputFor({ ...draft, fileReferences: [{ token: "X", plugin: { send: link } }] }), {});
+});
+
+test("replayed references report unavailable context without fetching cross-project messages", async () => {
+  const id = "acf45b8e-c537-45f5-a447-456613651fde";
+  const host = fakeHost({ [id]: { id, projectPath: "/other", messages: [{ content: "secret" }] } },
+    [PROJECT, "/other"].map(path => ({ roots: [{ path }] })));
+  for (const content of [formatSessionLink(id), id]) {
+    const request = { sessionId: "current", content };
+    const result = await resolveSessionReferences({ host, logger: silentLogger, projectPath: PROJECT, ...request });
+    assert.deepEqual(result, []);
+    assert.match(withReferenceStatus(content, request, result), /session_reference_unavailable/);
   }
+  assert.ok(!host.calls.some(([method]) => method === "session.get"));
 });
 
 test("a reference changing project between metadata and transcript reads is discarded", async () => {

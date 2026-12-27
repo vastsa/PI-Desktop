@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef } from "react";
-import { recordReferenceInput } from "../../../lib/composer-reference-input";
 import { installComposerDeletionGuard } from "./native-deletion";
 import type {
   ClipboardEvent,
@@ -145,14 +144,12 @@ export function ComposerInput({
           autoCapitalize="off"
           translate="no"
           onCopy={onCopy}
-          onPasteCapture={event => recordReferenceInput(event.currentTarget, event.nativeEvent, 0)}
           onPaste={onPaste}
           onInput={(event) => {
             const element = event.currentTarget;
             const source = readEditorValue(element);
             const { start } = editorSelectionRange(element);
             const native = event.nativeEvent as InputEvent;
-            recordReferenceInput(element, native, start);
             // An input outside a composition proves the previous one ended,
             // even when the IME never sent compositionend (#929).
             if (!native.isComposing) onSettledInput();

@@ -184,8 +184,6 @@ export class AgentHost {
   private readonly snapshotItems: number;
   private readonly hasPendingTranscriptMessage?: AgentHostOptions["hasPendingTranscriptMessage"];
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
-  // Never serialize permission into the queue or restore it from a persisted row.
-  private readonly composerReferences = new WeakMap<TurnRecord, readonly string[]>();
   private readonly states = new Map<string, SessionState>();
   private readonly pendingQueueAttachments = new Set<string>();
   private readonly turnIndex = new Map<string, string>();
@@ -829,7 +827,7 @@ export class AgentHost {
       }
       turn = this.ensureTurn(state, record.id);
       const targets = params[COMPOSER_REFERENCES];
-      if (targets?.length) this.composerReferences.set(turn, targets);
+      if (targets?.length) turn[COMPOSER_REFERENCES] = targets;
       turn.status = "queued";
       turn.admission = "queue";
       turn.queuePosition = position;
@@ -1444,7 +1442,7 @@ export class AgentHost {
           const started = await this.runtime.prompt({
             sessionId,
             content: record.content,
-            ...(this.composerReferences.has(turn) ? { [COMPOSER_REFERENCES]: this.composerReferences.get(turn) } : {}),
+            ...(turn[COMPOSER_REFERENCES] ? { [COMPOSER_REFERENCES]: turn[COMPOSER_REFERENCES] } : {}),
             ...(record.priority !== undefined && turn.priorityPrincipal?.pairedDevice === true && !record.startGoal && !record.sessionMessageId ? { immediateSend: true } : {}),
             startGoal: record.startGoal === true,
             ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
@@ -1561,7 +1559,7 @@ export class AgentHost {
         turn.deliveryObserved = false;
         turn.deliveryFinished = false;
         turn.deliveryTurnId = this.resolveTurnId(state, runtimeTurnId);
-        return { head: record, targets: this.composerReferences.get(turn) };
+        return { head: record, targets: turn[COMPOSER_REFERENCES] };
       });
       if (!delivery) return;
       const { head, targets } = delivery;

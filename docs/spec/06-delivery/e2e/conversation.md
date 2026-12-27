@@ -1233,7 +1233,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bounded excerpt without a second prompt. Repeat with C's standalone UUID,
   a queued draft and Send now. A's own link attaches nothing. Replaying the
   same cross-project content from a tool, automation or restored queue row
-  must not attach C. A link in C's text must not fetch a third conversation.
+  must not attach C. A restored row reports a missing excerpt to the model.
+  Reject a submission, then submit its restored draft again: C should attach
+  without retyping. A link in C's text must not fetch a third conversation.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
@@ -1249,6 +1251,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Acceptance criterion**: C — Conversation & stream
 - **Milestone**: M2
 - **Status**: Offline Host coverage: `node scripts/e2e-session-references.mjs`.
+  This exercises resolution and quotation, not a full desktop restart.
+  The isolated Electron input test is `apps/desktop/test/composer-alt-enter-queue.test.mjs`;
+  queue dispatch and recovery use `apps/desktop/test/agent-host-bridge-per-turn-ceiling.test.mjs`.
   The resolver and the chip are also covered at source level by
   `apps/desktop/test/session-references.test.mjs` and
   `apps/desktop/test/session-reference-ui.test.mjs`

@@ -38,6 +38,7 @@ function fixture({ sessionPermissionMode, queueEntries = [] }) {
           },
         };
       }
+      if (method === "permissions.pending") return { requests: [] };
       if (method === "session.queueList") return { entries: queueEntries };
       if (method === "session.queuePush") {
         pushed.push(params);
@@ -203,6 +204,29 @@ test("explicit targets survive direct, queued and promoted dispatch but not seri
       assert.equal(JSON.parse(JSON.stringify(request))[COMPOSER_REFERENCES], undefined);
     }
   }
+});
+
+test("restoring a queued reference reports the missing excerpt, not a fresh read", async () => {
+  const { markComposerReferences, withReferenceStatus, resolveSessionReferences } = await import("../electron/main/session-references.ts");
+  const first = fixture({ sessionPermissionMode: "ask" });
+  first.setBusy(true);
+  const draft = { sessionId: "s1", content: "pi-desktop://session/other", composerInputTargets: ["other"] };
+  markComposerReferences(draft);
+  await first.bridge.queue.push(draft);
+  const restored = fixture({ sessionPermissionMode: "ask", queueEntries: structuredClone(first.pushed) });
+  await restored.bridge.attach("s1");
+  await restored.dispatched;
+  const { request } = restored.prompts[0];
+  const methods = [];
+  const host = { async call(method) {
+    methods.push(method);
+    if (method === "project.groups.list") return { groups: ["/a", "/b"].map(path => ({ roots: [{ path }] })) };
+    return { session: { id: "other", projectPath: "/b", messages: [{ content: "private" }] } };
+  } };
+  const result = await resolveSessionReferences({ host, logger: { app() {} }, projectPath: "/a", ...request });
+  assert.deepEqual(result, []);
+  assert.ok(!methods.includes("session.get"));
+  assert.match(withReferenceStatus(request.content, request, result), /session_reference_unavailable/);
 });
 
 test("only a promoted draft opens a prompt with the internal quiet-window marker", async () => {

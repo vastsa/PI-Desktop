@@ -11,18 +11,18 @@ prompts and tool-authored queue entries select private context.
 
 ## Decision
 
-The trusted Composer observes native paste and contiguous input, not plugin
-or history text. It intersects those IDs with the submitted draft excluding
-plugin substitutions. Main independently intersects the evidence with the
-actual text only at the local main-frame IPC entry, before command expansion.
-Internal calls cannot mint grants by serializing the same fields. This trusts
-the desktop renderer, not plugins or other frames; it is not an isolation
-boundary against a compromised main window.
+Use the submitted draft, not its keystroke history. A restored draft can be
+sent again without retyping. Exclude plugin token substitutions and intersect
+candidate IDs with the actual prompt at the local main-frame IPC entry before
+command expansion. Internal invocations cannot mint grants by serializing the
+same fields. This trusts the main frame, including extensions running there;
+it cannot independently prove human authorship inside that frame.
 
-A non-serializable symbol carries the approved IDs through the
-in-process bridge. Queued permission belongs to the admitted turn in a weak
-map, not its text, transcript ID, principal, or serialized queue record.
-Promotion preserves the original admission; restoring a queue does not.
+A non-serializable symbol carries the submitted IDs on the live turn through
+the in-process bridge. Promotion preserves that context; restoring a queue
+reports missing excerpts without granting a fresh cross-project read.
+The runtime instructs the model not to read other conversations without the
+user's explicit permission. This instruction is not an access control.
 The desktop principal alone is insufficient because internal producers use it.
 
 At dispatch both roots must resolve to local Host groups. Same-group behavior

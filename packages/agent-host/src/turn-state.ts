@@ -1,7 +1,7 @@
 import { RACP_ACTIVE_TURN_STATUSES, type RacpPermissionMode, type RacpTurn } from "@pi-desktop/shared";
-import type { Principal } from "./ports.js";
+import type { ComposerReferences, Principal } from "./ports.js";
 
-export type TurnRecord = RacpTurn & {
+export type TurnRecord = RacpTurn & ComposerReferences & {
   /** A queued input consumed by another turn cannot be canceled retroactively. */
   deliveredIntoTurnId?: string;
   /** This input is being delivered or awaits its durable transcript acknowledgement. */

@@ -160,9 +160,9 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript("window.prepareReference()");
     await win.webContents.insertText(link);
     const typed = await win.webContents.executeJavaScript("window.submitReference()");
-    const injected = await win.webContents.executeJavaScript("window.submitReference(" + JSON.stringify(link) + ")");
+    const resubmitted = await win.webContents.executeJavaScript("window.submitReference(" + JSON.stringify(link) + ")");
     require("node:assert/strict").deepEqual(typed, { composerInputTargets: [id] });
-    require("node:assert/strict").deepEqual(injected, {});
+    require("node:assert/strict").deepEqual(resubmitted, typed);
     console.log("COMPOSER_ALT_PROBE " + JSON.stringify(result));
     app.exit(0);
   } catch (error) { console.error(error?.stack ?? error); app.exit(1); }

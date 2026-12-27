@@ -4247,11 +4247,11 @@ Anatomy:
   Reference-only drafts are sendable. Builtin/plugin dispatch still bypasses
   the model-ready gate when no prompt text or file reference is sent.
 - A `pi-desktop://session/<id>` link in the draft is the reference itself: no
-  new trigger symbol joins `@` files and `/` commands, and the link stays
-  visible plaintext while the draft is unsent. Immediately before dispatch,
-  main resolves each link to another conversation in the same project into a
-  bounded excerpt attachment (§20B). An unknown id, a self-reference, and a
-  conversation in another project stay plaintext.
+  new trigger symbol joins file mentions and slash commands. The existing
+  chip can reopen the conversation independently of excerpt availability.
+  Main resolves same-group links and explicit Composer targets in other
+  registered local groups (links or standalone UUIDs) into bounded excerpts
+  (§20B). Unknown, self and remote targets do not grant cross-project reads.
 - The Agent/PTC/Plan/Goal mode aliases can prefix a prompt in the same draft:
   `/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
   the mode first, then send `<prompt>` plus any serialized references through
@@ -5210,6 +5210,9 @@ Conversation overflow                    Composer draft (unsent)
   require the same current Host group (ADR 0249) or an explicit Composer target
   in another registered local group. An ordinary desktop user may also submit a
   standalone conversation UUID. No additional prompt or new chip is required.
+  Resubmitting a failed, cached or edited draft uses its current references,
+  not a record of keystrokes. Restoring a queue automatically does not renew
+  cross-project access; the model is told when the excerpt is unavailable.
   Internal messages cannot grant cross-project access. Self, missing, ambiguous
   roots and remote targets cannot create cross-project excerpts.
 - User-message chips retain the draft's compact atomic outline, badge, label

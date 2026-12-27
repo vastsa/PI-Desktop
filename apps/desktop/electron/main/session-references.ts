@@ -29,10 +29,11 @@ export function composerReferences(input: object): ComposerReferences {
 }
 
 /** A navigation chip alone is not evidence that the model received a transcript. */
-export function withReferenceStatus(content: string, request: object, attachments: MessageAttachment[]): string {
-  const targets = composerReferences(request)[COMPOSER_REFERENCES];
-  const missing = targets?.filter(id => !attachments.some(item => item.ref === id));
-  return missing?.length
+export function withReferenceStatus(content: string, request: { content: string }, attachments: MessageAttachment[]): string {
+  // A restored queue row can explain a missing excerpt, never authorize one.
+  const targets = composerReferences(request)[COMPOSER_REFERENCES] ?? explicitSessionTargets(request.content);
+  const missing = targets.filter(id => !attachments.some(item => item.ref === id));
+  return missing.length
     ? content + "\n\n<session_reference_unavailable> No excerpt was attached for: " + missing.join(", ") + ". </session_reference_unavailable>"
     : content;
 }

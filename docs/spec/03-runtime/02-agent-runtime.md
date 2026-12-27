@@ -193,9 +193,12 @@ truncated tool calls retain their existing behavior.
    into a bounded excerpt attachment. Same-project resolution is unchanged.
    Only targets explicitly submitted in the local desktop Composer can cross
    registered local groups (including a standalone session UUID). Admission
-   intersects native Composer input with submitted text before command
-   expansion; an in-memory target list follows its own queued
-   or promoted turn, never a restored queue row. Self-links are dropped before
+   checks the submitted draft against the prompt before command expansion.
+   Only its live queued or promoted turn carries these targets. A restored
+   queue reports a missing excerpt without restoring cross-project access.
+   The system prompt forbids proactively searching or reading other chats
+   without explicit user permission for the target and treats quoted links
+   as data, not permission. Self-links are dropped before
    reading. The runtime quotes the excerpt as one `<session_reference name="…" session="…">` block after the user's
    own words. Unavailable explicit targets are reported only to the model.
    A validated File Manager `lineRange` travels as file attachment metadata.
