@@ -59,13 +59,14 @@ pub(super) fn uninstall_plugin(state: &mut AppState, plugin: &str) -> Result<boo
 }
 
 fn uninstall(db: &Database, plugin: &str) -> Result<(), JsonRpcError> {
-    db.conn()
-        .execute(
-            "DELETE FROM context_strategy_cache WHERE plugin_id = ?1",
-            [plugin],
-        )
-        .map_err(failed)?;
-    Ok(())
+    let tx = db.conn().unchecked_transaction().map_err(failed)?;
+    tx.execute(
+        "DELETE FROM context_strategy_cache WHERE plugin_id = ?1",
+        [plugin],
+    )
+    .map_err(failed)?;
+    crate::plugin_agent::remove_hidden_sessions(&tx, plugin).map_err(failed)?;
+    tx.commit().map_err(failed)
 }
 
 pub(super) fn append_compaction(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {

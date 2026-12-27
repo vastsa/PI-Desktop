@@ -96,7 +96,11 @@ export function createLanOrganization(options: {
       const current = backup();
       if (current) {
         applyPatch(current, entry);
-        writeSidebarBackup(options.dataDir, current);
+        writeSidebarBackup(options.dataDir, current, {
+          ...(entry.kind === "session" && typeof entry.patch.archived === "boolean"
+            ? { explicitArchiveSessionIds: [entry.key] }
+            : {}),
+        });
       }
       notify?.({ seq: next, patches: [entry] });
     },

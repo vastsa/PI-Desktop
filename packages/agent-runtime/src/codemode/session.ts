@@ -7,7 +7,7 @@
  */
 import type { AgentTool, ToolCallHooks } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
-import type { AgentEventEnvelope, MessageUsage } from "@pi-desktop/shared";
+import type { AgentEventEnvelope, MessageUsage, ProviderRetryRule } from "@pi-desktop/shared";
 import type { RuntimeProviderConfig } from "../provider-binding.js";
 import { CODEMODE_TOOL_NAME } from "./limits.js";
 import { NestedToolRunner, type NestedToolHost } from "./nested-calls.js";
@@ -30,6 +30,8 @@ export type SessionCodemodeBindings = {
   activeToolCalls: Map<string, ActiveSessionToolCall>;
   settleBatch(message: AssistantMessage): void;
   provider(): RuntimeProviderConfig;
+  providerRetryRules(): ProviderRetryRule[];
+  infiniteProviderRetry(): boolean;
   jevApiKey?: string;
 };
 
@@ -84,6 +86,8 @@ export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): Ag
     models: createRuntimeModelHost({
       provider: bindings.provider,
       sessionId: bindings.sessionId,
+      providerRetryRules: bindings.providerRetryRules,
+      infiniteProviderRetry: bindings.infiniteProviderRetry,
       ...(bindings.jevApiKey ? { jevApiKey: bindings.jevApiKey } : {}),
       turnId: bindings.turnId,
       emitUsage: bindings.emitUsage,

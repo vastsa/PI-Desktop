@@ -279,10 +279,10 @@ describe("subagent model fallback over real transport", () => {
       },
     };
     const result = await f.run({
-      initialMessages: [{ role: "user", content: "z".repeat(12_000), timestamp: 1 }],
+      initialMessages: [{ role: "user", content: "z".repeat(16_000), timestamp: 1 }],
       fallbackModels: [{ key: "secondary/secondary", provider: small }],
     });
-    // The carried context (~3 000 tokens) never reaches the 2 048-token safe
+    // The carried context (~4 500 tokens) exceeds the 3 769-token safe
     // budget of the fallback, so the fallback is skipped without a request and
     // the run reports the actionable overflow instead of the raw provider text.
     expect(result.status).toBe("failed");

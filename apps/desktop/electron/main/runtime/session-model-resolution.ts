@@ -1,4 +1,4 @@
-import { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding, optionalProviderHeaders } from "@pi-desktop/agent-runtime";
+import { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding, modelConfigWithContextPercent, optionalProviderHeaders } from "@pi-desktop/agent-runtime";
 import { ErrorCodes, imageGenerationBindings, isImageOnlyChatModel, OAUTH_AUTH_KIND, resolveBindingLimits, trustedExtensionAgentKeyFromProviderId, type SessionSummary, type SessionThinkingLevel, type AppSettings } from "@pi-desktop/shared";
 import { catalogModelConfigFor } from "../models-dev-catalog";
 import type { SessionLaunchRuntimeDependencies } from "./session-launch";
@@ -123,12 +123,13 @@ export function createSessionModelResolver({ runtimeState, modelsDevCatalog, ven
     const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
       ? await discoveredContextWindow(provider, modelId, { apiKey: secret.value })
       : undefined;
-    const modelConfig = discoveredWindow === undefined ? boundModelConfig : {
+    const ceilingConfig = discoveredWindow === undefined ? boundModelConfig : {
       ...boundModelConfig,
       contextWindow: discoveredWindow,
       catalogContextWindow: discoveredWindow,
       limit: { ...boundModelConfig.limit, context: discoveredWindow },
     };
+    const modelConfig = modelConfigWithContextPercent(ceilingConfig, storedModel?.contextWindowPercent);
     // Only a pure image-generation endpoint is rejected: a model the user
     // marked for image generation that also supports conversation keeps its
     // chat eligibility (#2253). The catalog row (or a catalog miss on a custom

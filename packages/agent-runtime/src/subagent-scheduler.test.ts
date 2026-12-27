@@ -773,6 +773,7 @@ describe("SubagentScheduler", () => {
     const scheduler = new SubagentScheduler();
     const { record } = makeDelegation({
       delegationId: "d-rpc",
+      taskTurnId: "origin",
       status: "completed",
       completedAt: 2_000,
       result: { status: "completed", report: "rpc report" },
@@ -795,8 +796,13 @@ describe("SubagentScheduler", () => {
     );
     expect(list).toMatchObject({
       handled: true,
-      result: { pendingDeliveryCount: 1, hasActiveOrPending: true },
+      result: { pendingDeliveryCount: 1, hasActiveOrPending: true, pendingTurnIds: ["origin"] },
     });
+    const accepted = await dispatchSubagentSchedulerRpc("agent.listSubagents", {
+      sessionId: "sess-rpc", acceptedDeliveryIds: ["d-rpc"],
+    }, scheduler);
+    expect(accepted).toMatchObject({ result: { pendingDeliveryCount: 1, hasActiveOrPending: false, pendingTurnIds: [] } });
+    expect(scheduler.hasActiveOrPending("sess-rpc", new Set(["other"]))).toBe(true);
     expect(scheduler.hasActiveOrPending("sess-rpc")).toBe(true);
     const ack = await dispatchSubagentSchedulerRpc(
       "agent.ackSubagentDeliveries",

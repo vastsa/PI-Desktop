@@ -457,6 +457,7 @@ describe("Pi 1.4 client identity", () => {
 
     try {
       await runtime.prompt("Say ready.", "identity-user", "identity-turn");
+      // The Desktop identity overrides pi-agent-core's default attribution and client token.
       expect(identities).toEqual([DESKTOP_AGENT_IDENTITY]);
     } finally {
       await runtime.dispose();
@@ -741,6 +742,239 @@ function scriptedStream(batches: unknown[][], requests: AgentMessage[][] = []) {
     return stream;
   };
 }
+
+describe("steering quiet window", () => {
+  function fixture() {
+    const requests: AgentMessage[][] = [];
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ onEvent });
+    Object.assign(runtime, { models: { streamSimple: scriptedStream([], requests) } });
+    const steer = (id: string) => runtime.steer({ text: id }, "turn", {
+      id, role: "user", content: id, steering: true, createdAt: new Date().toISOString(),
+    });
+    const users = (index: number) => requests[index].flatMap(message => message.role !== "user" ? [] :
+      typeof message.content === "string" ? [message.content] : message.content.flatMap(part => part.type === "text" ? [part.text] : []));
+    return { runtime, requests, steer, onEvent, users };
+  }
+
+  it("echoes each steer immediately and sends 0/1500/3400 together at 5400 after a running request", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, onEvent, steer, users } = fixture();
+    const stream = scriptedStream([], requests);
+    Object.assign(runtime, { models: { streamSimple(model: unknown, context: AgentContext) {
+      if (!requests.length) expect(steer("first")).toEqual({ accepted: true, turnId: "turn" });
+      return stream(model, context);
+    } } });
+    try {
+      const running = runtime.prompt("original", "initial", "turn");
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(requests).toHaveLength(1);
+      steer("second");
+      await vi.advanceTimersByTimeAsync(1_900);
+      steer("third");
+      expect(runtime.getStatus().activity).toMatchObject({ phase: "steering-pending", since: 3_400, messageId: "third" });
+      expect(onEvent.mock.calls.flatMap(([{ event }]) => event.type === "message_end" && event.message.role === "user"
+        ? [event.message.id] : [])).toEqual(["first", "second", "third"]);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(2);
+      await running;
+      expect(users(1)).toEqual(["original", "first", "second", "third"]);
+      expect(runtime.getStatus().activity).toBeUndefined();
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it.each(["abort", "graceful", "dispose"])("releases an active wait on %s without a second request", async stop => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, steer, onEvent } = fixture();
+    const stream = scriptedStream([], requests);
+    Object.assign(runtime, { models: { streamSimple(model: unknown, context: AgentContext) {
+      if (!requests.length) steer("correction");
+      return stream(model, context);
+    } } });
+    try {
+      const running = runtime.prompt("first", "initial", "turn");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(runtime.getStatus().activity?.phase).toBe("steering-pending");
+      if (stop === "abort") await runtime.abort();
+      else if (stop === "dispose") await runtime.dispose();
+      else expect(runtime.requestGracefulStop()).toEqual({ requested: true });
+      await running;
+      expect(runtime.getStatus().isRunning).toBe(false);
+      expect(requests).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+      if (stop !== "dispose") {
+        expect(onEvent.mock.calls.filter(([{ event }]) => event.type === "agent_end")).toHaveLength(1);
+        expect(onEvent.mock.calls.filter(([{ event }]) => event.type === "error")).toHaveLength(0);
+      }
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("waits before core drains the assistant-tail continuation after turn_end", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, steer, users, onEvent } = fixture();
+    onEvent.mockImplementation(({ event }) => {
+      if (event.type === "turn_end" && requests.length === 1) steer("late");
+    });
+    try {
+      const running = runtime.prompt("first", "initial", "turn");
+      await vi.advanceTimersByTimeAsync(1_000);
+      steer("later");
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(2);
+      await running;
+      expect(users(1)).toEqual(["first", "late", "later"]);
+      expect(onEvent.mock.calls.filter(([{ event }]) => event.type === "agent_start")).toHaveLength(1);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("preserves the pending batch across silent-response recovery", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, steer, users } = fixture();
+    const stream = scriptedStream([[]], requests);
+    Object.assign(runtime, { models: { streamSimple(model: unknown, context: AgentContext) {
+      if (!requests.length) steer("correction");
+      return stream(model, context);
+    } } });
+    try {
+      const running = runtime.prompt("first", "initial", "turn");
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(2);
+      await running;
+      expect(users(1)).toEqual(["first", "correction"]);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("includes steering that arrives during provider backoff in the retried request", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, steer, users } = fixture();
+    const stream = scriptedStream([], requests);
+    Object.assign(runtime, { models: { streamSimple(model: unknown, context: AgentContext) {
+      if (requests.length) return stream(model, context);
+      requests.push([...context.messages]);
+      const failure = assistantMessage({ content: [{ type: "text", text: "partial response" }], stopReason: "error" }) as AssistantMessage;
+      failure.errorMessage = "502 Bad Gateway";
+      const failed = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        failed.push({ type: "start", partial: failure });
+        failed.push({ type: "error", reason: "error", error: failure });
+        failed.end(failure);
+      });
+      return failed;
+    } } });
+    try {
+      const running = runtime.prompt("first", "initial", "turn");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(runtime.getStatus().activity?.phase).toBe("retrying");
+      steer("correction");
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(2);
+      await running;
+      expect(users(1)).toEqual(["first", "correction"]);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("starts the promoted row window on acceptance, isolated from ordinary prompts", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, steer, users } = fixture();
+    const other = fixture();
+    try {
+      const running = runtime.prompt({ text: "promoted", immediateSend: true }, "initial", "turn");
+      expect(runtime.getStatus().activity).toMatchObject({ phase: "steering-pending", since: 0, messageId: "initial" });
+      await other.runtime.prompt("ordinary", "other", "other-turn");
+      expect(other.requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1_500);
+      steer("second");
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(1);
+      await running;
+      expect(users(0)).toEqual(["promoted", "second"]);
+    } finally { await runtime.dispose(); await other.runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it.each(["abort", "graceful", "dispose"])("releases the initial wait on %s without dispatch or replay", async stop => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, steer, users } = fixture();
+    try {
+      const running = runtime.prompt({ text: "promoted", immediateSend: true }, "initial", "turn");
+      steer("correction");
+      await vi.advanceTimersByTimeAsync(100);
+      if (stop === "abort") await runtime.abort();
+      else if (stop === "dispose") await runtime.dispose();
+      else expect(runtime.requestGracefulStop()).toEqual({ requested: true });
+      await running;
+      expect(runtime.getStatus().isRunning).toBe(false);
+      expect(requests).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+      if (stop !== "dispose") {
+        await runtime.prompt("next");
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(requests).toHaveLength(1);
+        expect(users(0)).toEqual(["promoted", "correction", "next"]);
+      }
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("waits two seconds before an idle promoted start sends its first request", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests, users } = fixture();
+    try {
+      const running = runtime.prompt({ text: "promoted", immediateSend: true }, "initial", "turn");
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toHaveLength(1);
+      await running;
+      expect(users(0)).toEqual(["promoted"]);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("stops an idle promoted start during its quiet window before dispatch", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime, requests } = fixture();
+    try {
+      const running = runtime.prompt({ text: "promoted", immediateSend: true }, "initial", "turn");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(runtime.requestGracefulStop()).toEqual({ requested: true });
+      await running;
+      expect(requests).toHaveLength(0);
+      expect(runtime.getStatus().isRunning).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { await runtime.dispose(); vi.useRealTimers(); }
+  });
+
+  it("aborts next-request preparation after graceful stop without pending steering", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { runtime } = fixture();
+    const agent = (runtime as any).agent;
+    const abort = vi.spyOn(agent, "abort").mockImplementation(() => {});
+    const prepare = vi.spyOn(runtime as any, "prepareUpcomingModelRequest").mockResolvedValue(undefined);
+    try {
+      agent.state.isStreaming = true;
+      expect(runtime.requestGracefulStop()).toEqual({ requested: true });
+      await agent.prepareNextTurnWithContext({
+        toolResults: [],
+        message: { stopReason: "toolUse" },
+      }, undefined);
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalled();
+    } finally {
+      prepare.mockRestore();
+      abort.mockRestore();
+      await runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("background handoff", () => {
   const inspect = (call: string, id = "build") => toolCall(call, "BashOutput", { id });
@@ -3904,6 +4138,18 @@ describe("DesktopAgentRuntime configuration matching", () => {
     }
     expect(host.call).toHaveBeenCalledTimes(3);
     await runtime.dispose();
+  });
+
+  it("distinguishes staggered background jobs from daemons in Agent instructions", async () => {
+    const runtime = createRuntime({ backgroundJobContinuationEnabled: true });
+    try {
+      const { state } = Reflect.get(runtime, "agent") as Agent;
+      const bash = state.tools.find(tool => tool.name === "Bash")!;
+      expect(state.systemPrompt).toContain("even when the user asks to run in the background");
+      expect(state.systemPrompt).toMatch(/staggered jobs.*omit runInBackground/i);
+      expect(bash.description).toMatch(/omit runInBackground.*finite/i);
+      expect(bash.parameters.properties.runInBackground.description).toMatch(/daemon.*normal exit does not resume/i);
+    } finally { await runtime.dispose(); }
   });
 
   it("omits legacy notifyOnExit from Bash schema and forwards runInBackground cleanly", async () => {
@@ -7839,9 +8085,10 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     await runtime.dispose();
   });
 
-  it("retries one transient stream failure without duplicating the assistant bubble", async () => {
+  it.each(["terminated", "402: payment required"])("retries %s without duplicating the assistant bubble", async (errorMessage) => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
+    runtime.setProviderRetryRules([{ providerId: provider.id, statusCode: 402 }]);
     const agent = (runtime as any).agent;
     const handleAgentEvent = (runtime as any).handleAgentEvent.bind(runtime);
     const failedMessage = {
@@ -7859,7 +8106,7 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
       stopReason: "error",
-      errorMessage: "terminated",
+      errorMessage,
       timestamp: 2,
     };
     const toolUseMessage = {
@@ -8063,6 +8310,43 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES + 2; attempt += 1) {
       expect(claim(rateLimited, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
     }
+    await runtime.dispose();
+  });
+
+  it("refreshes scoped retry rules on reuse and preserves the configured ceilings", async () => {
+    const runtime = createRuntime({ onEvent: vi.fn() });
+    const rules = [{ providerId: provider.id, statusCode: 401 }];
+    runtime.setInfiniteProviderRetry(true);
+    const claim = runtime["claimProviderRetry"].bind(runtime);
+    const unauthorized = classifyAgentError("401: invalid api key");
+    expect(unauthorized).toMatchObject({ code: "PROVIDER_UNAUTHORIZED", retriable: false });
+
+    runtime.setProviderRetryRules([{ providerId: "other", statusCode: 401 }]);
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    runtime.setProviderRetryRules(rules);
+    runtime.setInfiniteProviderRetry(false);
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
+    }
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    expect(claim(classifyAgentError("502: gateway"), "request")).toBeUndefined();
+    expect(claim(classifyAgentError("429: too many requests"), "request")).toBe(1);
+    expect(runtime["providerErrorWithDiagnostics"](unauthorized, "request").details)
+      .toMatchObject({ retryAttempt: PROVIDER_TRANSIENT_MAX_RETRIES });
+
+    runtime["resetRunRecoveryState"]();
+    runtime.setInfiniteProviderRetry(true);
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES + 2; attempt += 1) {
+      expect(claim(unauthorized, "stream")).toBe(attempt);
+    }
+    const localFailure = {
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    };
+    expect(claim(localFailure, "request")).toBeUndefined();
+    expect(claim({ ...unauthorized, code: "TURN_ABORTED" }, "request")).toBeUndefined();
+    runtime.setProviderRetryRules(undefined);
+    expect(claim(unauthorized, "request")).toBeUndefined();
     await runtime.dispose();
   });
 
@@ -9012,9 +9296,10 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
     expect((runtime as any).contextBudget([])).toMatchObject({
       tokens: expect.any(Number),
-      hardLimit: 224_000,
-      requestHeadroom: 32_000,
-      keepRecentTokens: 44_800,
+      hardLimit: 243_200,
+      autoCompactAt: 217_600,
+      requestHeadroom: 12_800,
+      keepRecentTokens: 48_640,
     });
 
     await runtime.dispose();
@@ -9033,8 +9318,9 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
 
     expect((runtime as any).contextBudget([])).toMatchObject({
-      hardLimit: 16_000,
-      requestHeadroom: 16_000,
+      hardLimit: 29_440,
+      autoCompactAt: 24_000,
+      requestHeadroom: 2_560,
       keepRecentTokens: 8_000,
     });
 
@@ -9342,6 +9628,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const goal = "Set up the empty project, then verify it.";
     const summary = "Setup is complete. Verify the homepage.";
     const correction = "Verify the checkout page first.";
+    const earlier = "Use the verification checklist.";
     const turnId = "active-compaction";
     const requests: Message[][] = [];
     const timeline: string[] = [];
@@ -9350,6 +9637,9 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
         if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false };
         if (method === "tools.execute") {
           timeline.push("tool result");
+          runtime.steer({ text: earlier }, turnId, {
+            id: "tool-steering", role: "user", content: earlier, createdAt: new Date().toISOString(), steering: true,
+          });
           return { ok: true, content: "Fixture result." };
         }
         if (method === "session.appendCompaction") timeline.push("checkpoint");
@@ -9391,7 +9681,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
         requests.push([...context.messages]);
         timeline.push("provider request");
         const reason = firstRequest ? "toolUse" : "stop";
-        const input = firstRequest ? 80_000 : 1_000;
+        const input = firstRequest ? 85_000 : 1_000;
         const reply: AssistantMessage = {
           ...assistant,
           api: model.api,
@@ -9415,9 +9705,14 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     };
     const providerBoundary = runtime as unknown as { models: typeof models };
     providerBoundary.models = models;
+    vi.useFakeTimers();
 
     try {
-      await runtime.prompt(goal, "compaction-goal", turnId);
+      const running = runtime.prompt(goal, "compaction-goal", turnId);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(timeline).toEqual(["provider request", "tool result", "summary", "checkpoint"]);
+      await vi.advanceTimersByTimeAsync(1);
+      await running;
 
       expect(timeline).toEqual([
         "provider request", "tool result", "summary", "checkpoint", "provider request",
@@ -9428,9 +9723,11 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       expect(resumedConversation).toEqual([
         { role: "user", text: goal },
         { role: "user", text: expect.stringContaining(summary) },
+        { role: "user", text: earlier },
         { role: "user", text: correction },
       ]);
     } finally {
+      vi.useRealTimers();
       await runtime.dispose();
     }
   });
@@ -12020,18 +12317,20 @@ describe("DesktopAgentRuntime subagents", () => {
       runtime.steer({ text: "Change direction" }, "active-turn", {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
-      await vi.waitFor(() => expect(host.call).toHaveBeenCalledWith("tools.abort", expect.objectContaining({ toolCallId: "long-bash" })));
+      expect(host.call).toHaveBeenCalledWith("tools.skipPending", expect.objectContaining({ toolCallId: "long-bash" }));
       runtime.steer({ text: "Another constraint" }, "active-turn", {
         id: "steer-user-2", role: "user", content: "Another constraint", createdAt: new Date().toISOString(), steering: true,
       });
-      expect(host.call.mock.calls.filter(([method]) => method === "tools.abort")).toHaveLength(1);
+      expect(host.call.mock.calls.filter(([method]) => method === "tools.abort")).toHaveLength(0);
+      expect(host.call.mock.calls.filter(([method]) => method === "tools.skipPending")).toHaveLength(1);
       vi.useFakeTimers();
       await vi.advanceTimersByTimeAsync(11_000);
       expect(requests).toHaveLength(1);
-      finish({ ok: false, content: "Interrupted", errorCode: "TOOL_ABORTED" });
+      finish({ ok: true, content: "finished normally" });
       vi.useRealTimers();
       await running;
       expect(requests).toHaveLength(2);
+      expect(JSON.stringify(requests[1])).toContain("finished normally");
       expect(JSON.stringify(requests[1])).toContain("Change direction");
       expect(requests[1].filter((message) => message.role === "user" && JSON.stringify(message.content).includes("Another constraint"))).toHaveLength(1);
     } finally {
@@ -12059,7 +12358,7 @@ describe("DesktopAgentRuntime subagents", () => {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
       expect(host.call.mock.calls.some(([method]) => method === "tools.abort")).toBe(false);
-      expect(runtime.getStatus().activity?.phase).toBe("waiting-tool-stop");
+      expect(runtime.getStatus().activity).toMatchObject({ phase: "steering-pending", toolName: "Bash" });
       expect(requests).toHaveLength(1);
       finish({ ok: true, content: "done" });
       await running;
@@ -12128,6 +12427,49 @@ describe("DesktopAgentRuntime subagents", () => {
     }
   });
 
+  it("pairs a Host skip once and admits a fresh decision after FIFO steering", async () => {
+    const fixture = gatedHost();
+    const requests: AgentMessage[][] = [];
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ host: fixture.host, onEvent });
+    Object.assign(runtime, { models: { streamSimple: scriptedStream([
+      [{ type: "toolCall", id: "old", name: "Write", arguments: { path: "old.txt", content: "old" } }],
+      [{ type: "toolCall", id: "fresh", name: "Read", arguments: { path: "new.txt" } }],
+    ], requests) } });
+    const running = runtime.prompt("Write file", "initial-user", "active-turn");
+    try {
+      await vi.waitFor(() => expect(fixture.entered).toEqual(["old"]));
+      vi.useFakeTimers();
+      for (const text of ["cancel old", "read new"]) {
+        runtime.steer({ text }, "active-turn", {
+          id: text, role: "user", content: text, createdAt: new Date().toISOString(), steering: true,
+        });
+      }
+      const call = fixture.host.call.mock.calls.find(([method]) => method === "tools.execute")?.[1];
+      expect(fixture.host.call).toHaveBeenCalledWith("tools.skipPending", expect.objectContaining({ admissionId: call.admissionId }));
+      fixture.finish("old", { ok: false, isError: true, errorCode: "TOOL_SKIPPED" });
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(fixture.entered).toEqual(["old"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fixture.entered).toEqual(["old", "fresh"]);
+      expect(toolResults(requests[1])).toEqual([{ id: "old", isError: true, text: expect.stringContaining("Skipped") }]);
+      expect(requests[1].slice(-2).map(message => JSON.stringify(message))).toEqual([
+        expect.stringContaining("cancel old"), expect.stringContaining("read new"),
+      ]);
+      expect(runtime.getStatus().activity?.phase).not.toBe("steering-pending");
+      const ends = onEvent.mock.calls.map(([entry]) => entry.event).filter(event => event.type === "tool_end");
+      expect(ends).toMatchObject([{ toolCallId: "old", result: { details: { steeringSkipped: true } } }]);
+      fixture.finish("fresh");
+      await running;
+    } finally {
+      vi.useRealTimers();
+      fixture.drain();
+      await runtime.abort();
+      await running;
+      await runtime.dispose();
+    }
+  });
+
   it("settles each parallel read before delivering steering", async () => {
     const fixture = gatedHost();
     const requests: AgentMessage[][] = [];
@@ -12142,9 +12484,12 @@ describe("DesktopAgentRuntime subagents", () => {
       runtime.steer({ text: "Change direction" }, "active-turn", {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
+      fixture.finish("read-b");
+      expect(requests).toHaveLength(1);
+      fixture.finish("read-a");
       await running;
       const aborted = fixture.host.call.mock.calls.filter(([method]) => method === "tools.abort");
-      expect(aborted.map(([, args]) => args.toolCallId).sort()).toEqual(["read-a", "read-b"]);
+      expect(aborted).toHaveLength(0);
       expect(toolResults(requests[1]).map((result) => result.id)).toEqual(["read-a", "read-b"]);
       expect(JSON.stringify(requests[1])).toContain("Change direction");
     } finally {
@@ -12169,6 +12514,7 @@ describe("DesktopAgentRuntime subagents", () => {
       runtime.steer({ text: "Change direction" }, "active-turn", {
         id: "steer-user", role: "user", content: "Change direction", createdAt: new Date().toISOString(), steering: true,
       });
+      fixture.finish("first");
       await running;
       expect(fixture.entered).toEqual(["first"]);
       expect(JSON.stringify(requests[1])).toContain("Skipped because new user input is waiting");
@@ -16353,7 +16699,7 @@ it("compacts when a pending system update crosses the limit on top of journaled 
     };
     const update = (revision: number): Message => ({
       role: "system", content: "", timestamp: revision + 1,
-      sections: { skills: String(revision).padEnd(20_000, "中") },
+      sections: { skills: String(revision).padEnd(22_000, "中") },
     });
     const journaled = [0, 1, 2, 3].map(update);
     journaled.forEach((message, index) => inner.systemJournal.remember(message, `row-${index}`));

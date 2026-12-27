@@ -110,9 +110,9 @@ and transient 5xx envelopes retain their existing classifications.
 | `TURN_ABORTED` | no | turn aborted by user/system |
 | `BACKGROUND_STOP_FAILED` | yes | transcript rewrite could not confirm that running subagents and pending background continuations stopped; the rewrite was aborted and may be retried after background work settles |
 | `AGENT_SIDECAR_CRASHED` | no | the Node agent sidecar process died mid-turn; the owning turn settles as aborted with this code instead of an unrelated plan-approval code (issue #1077) |
-| `AGENT_SIDECAR_OOM` | no | the sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; the same turn fails the same way until the input shrinks (issue #1077) |
+| `AGENT_SIDECAR_OOM` | no | the shared sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; every active turn on the process settles as aborted with this code, and the user-facing copy describes shared-runtime exhaustion and an interrupted turn instead of blaming one conversation (issues #1077, #3131) |
 | `MODEL_NOT_CONFIGURED` | no | no usable model selected, or provider rejects the selected model as unknown |
-| `PROVIDER_ERROR` | yes | upstream provider failure; retryable 5xx gateway errors get up to ten same-turn retries, while malformed 400/422 requests, adapter-refused options, HTTP 402, and explicit billing, credit, spend, usage, or disk exhaustion (including `insufficient_quota` and insufficient-credits wording) are terminal |
+| `PROVIDER_ERROR` | yes | upstream provider failure; retryable 5xx gateway errors get up to ten same-turn retries, while malformed 400/422 requests, adapter-refused options or invalid adapter/model configuration, non-network JavaScript runtime errors (`TypeError`, `RangeError`, `ReferenceError`, `URIError`, `EvalError`), HTTP 402, and explicit billing, credit, spend, usage, or disk exhaustion (including `insufficient_quota` and insufficient-credits wording) are terminal |
 | `PROVIDER_UNAUTHORIZED` | no | bad/missing provider credentials |
 | `PROVIDER_RATE_LIMITED` | yes | temporary provider throughput limit; runtime retries up to ten times across setup/stream. Explicit billing/account exhaustion remains terminal `PROVIDER_ERROR`, including when returned with HTTP 429 |
 | `CONTEXT_TOO_LARGE` | no | prompt/context still exceeds the safe model budget after recovery, the second provider overflow occurred, or automatic recovery is disabled |
@@ -327,8 +327,8 @@ codes surface through the same error object as any other call.
 | code | retriable | meaning |
 |---|---|---|
 | `HOST_DISCONNECTED` | yes | the remote host connection dropped; in-flight calls are rejected and the client reconnects and resubscribes by cursor |
-| `HOST_BOOTSTRAP_FAILED` | no | provisioning the remote `pi-host` over SSH failed (download, checksum mismatch, or `install.sh`); `details.reason` names the stage |
-| `HOST_VERSION_MISMATCH` | no | the remote `pi-host` version does not match the desktop; the desktop refuses to drive an incompatible host |
+| `HOST_BOOTSTRAP_FAILED` | no | SSH provisioning, startup or live pairing failed. When available, `details.step` identifies the failed stage. See the recovery steps below. |
+| `HOST_VERSION_MISMATCH` | no | An idle installation needs verified realignment, a legacy Host has a different release, or required workspace capabilities are missing. A live Host advertising `pairingProtocol: 1` may use a different release if identity, RACP and workspace checks pass. |
 | `REMOTE_AUTH_FAILED` | no | the device or pairing token was rejected on the RACP-WS upgrade |
 | `REMOTE_CONNECTION_FAILED` | yes | the RACP-WS transport could not connect (non-loopback URL, refused socket) |
 | `REMOTE_FORWARD_FAILED` | yes | the SSH loopback port forward could not be established |
@@ -337,6 +337,17 @@ codes surface through the same error object as any other call.
 | `PAIRING_FAILED` | no | `connection/pair` could not mint a device credential |
 | `PAIRING_TOKEN_EXPIRED` | no | the single-use pairing token expired before pairing completed |
 | `CAPABILITY_UNAVAILABLE` | no | an operation was requested for a capability the host advertised as unavailable (e.g. attachments, tool relay) |
+
+SSH installation and reconnect use these `HOST_BOOTSTRAP_FAILED` values in
+`details.step`. A specific recovery step takes precedence over the original
+version mismatch when realignment fails. Show the localized remedy without
+exposing raw SSH output.
+
+| `details.step` | Recovery |
+|---|---|
+| `host-in-use` | Retry when the Host can accept another device. Schedule any required legacy Host upgrade when other devices are idle. |
+| `database-too-new` | Update Desktop to a release that supports the remote database. Keep the database intact. |
+| `database-check-failed` | Check that the remote account can read the database and retry the compatibility check. |
 
 ### 3.9 Live Voice
 
@@ -496,12 +507,32 @@ HTTP-date headers before client backoff and caps a wait at 30 seconds; the
 non-429 path applies the same precedence with an 8-second cap and otherwise
 waits 1, 2, 4, then remains at 8 seconds for later retries. Only the failed
 request is replayed; the session and its tool state are untouched. A
-non-retryable `PROVIDER_ERROR` from a
-malformed 400/422 request never enters either budget. The persisted
-`infiniteProviderRetry` setting is false by default; when true it removes only
-the retry-count ceiling for the admitted transient/network classes (including
-429). Backoff, `Retry-After`, cancellation, and terminal classification remain
-unchanged, and the setting may continue API usage until the user stops the turn.
+non-retryable `PROVIDER_ERROR` from a malformed 400/422 request, a deterministic
+adapter option/mapping validation error, or a non-network JavaScript runtime
+error (`TypeError`, `RangeError`, `ReferenceError`, `URIError`, `EvalError`)
+never enters either budget. Deterministic JavaScript runtime messages
+(including SDK `"Connection error.: <msg>"` wrappers) and non-`TypeError`
+runtime instances classify as non-retryable `PROVIDER_ERROR` before transport,
+timeout, rate-limit, and stream checks when no HTTP status is present, and skip
+loose mid-string status probes (`(NNN)` / `status code NNN`). When an assistant
+error envelope has an empty, whitespace-only, or absent `errorMessage` and an
+`Error` `cause` with non-empty text, classification reads `cause.message`.
+Remaining `TypeError` instances keep recognized transport classifications
+(`fetch failed`, `Failed to fetch`, `Load failed`, `NetworkError`,
+`Network request failed`, `error sending request for url`, socket
+connection/close failures), timeout wording, and explicit stream-termination
+wording (`STREAM_TERMINATION_PATTERN`, including `TypeError: terminated` and
+`Premature close`), then fall back to terminal `PROVIDER_ERROR` before generic
+`/stream/i`. `SyntaxError` JSON parse failures keep their existing retryable
+classification, and missing local provider credentials map to terminal
+`PROVIDER_UNAUTHORIZED`. The classifications above describe the default
+policy. Optional `providerRetryRules` may additionally admit an otherwise
+terminal provider response (for example, a gateway's 402 credit error) for a
+specific provider. They never override a local failure or cancellation.
+`infiniteProviderRetry` is false by default; when true it removes only the
+retry-count ceiling for admitted session failures, including rule matches.
+Backoff, `Retry-After` and cancellation are unchanged. API usage may continue
+until the user stops the turn.
 
 A `NETWORK_ERROR` carries the failing transport layer as bounded `details`:
 `networkCategory` (`dns`, `tls`, `timeout`, `refused`, `unreachable`, `reset`,

@@ -924,14 +924,60 @@
   line-height: var(--leading-heading);
 }
 
-.project-memory-dialog .project-instructions-dialog-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.project-memory-dialog {
+  width: min(100%, 600px);
+  gap: 16px;
+  padding: 22px 22px 18px;
 }
 
-.project-memory-dialog {
-  width: min(100%, 760px);
+.project-memory-dialog-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.project-memory-dialog-icon {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-chip);
+  color: var(--ds-accent);
+}
+
+.project-memory-dialog-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.project-memory-dialog-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-memory-dialog-project-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-chip);
+  padding: 2px 9px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-normal);
 }
 
 .project-memory-dialog-description,
@@ -952,18 +998,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 0 2px;
 }
 
 .project-memory-dialog-count {
   color: var(--ds-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs-plus);
+  font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 
 .project-memory-dialog-list {
   display: flex;
-  max-height: min(46vh, 420px);
-  min-height: 120px;
+  max-height: min(46vh, 400px);
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
@@ -974,15 +1021,22 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border: 1px solid color-mix(in oklab, var(--ds-text-primary) 9%, transparent);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-md-plus);
   background: var(--ds-tile);
-  padding: 10px;
+  padding: 12px;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.project-memory-card:focus-within {
+  background: var(--ds-tile-hover);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ds-accent) 28%, transparent);
 }
 
 .project-memory-card-head {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 28px;
+  grid-template-columns: 22px minmax(0, 1fr) 28px;
   align-items: center;
   gap: 8px;
 }
@@ -993,15 +1047,16 @@
   height: 22px;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-xs);
-  background: color-mix(in oklab, var(--ds-accent) 12%, transparent);
-  color: var(--ds-accent);
+  border-radius: var(--radius-2xs);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary);
   font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 
 .project-memory-entry-content {
-  min-height: 78px;
+  min-height: 76px;
   resize: vertical;
 }
 
@@ -1013,6 +1068,10 @@
   justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--ds-text-muted);
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .project-memory-remove:hover:not(:disabled) {
@@ -1022,22 +1081,63 @@
 
 .project-memory-dialog-empty {
   display: flex;
-  min-height: 150px;
+  min-height: 176px;
   align-items: center;
   justify-content: center;
   flex-direction: column;
   gap: 10px;
-  border: 1px dashed color-mix(in oklab, var(--ds-text-primary) 16%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--ds-text-primary) 2.5%, transparent);
-  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--ds-tile);
+  padding: 28px 24px;
   color: var(--ds-text-secondary);
   font-size: var(--text-sm);
   text-align: center;
 }
 
-.project-memory-dialog-empty > svg {
+.project-memory-dialog-empty.is-loading {
+  min-height: 140px;
+  color: var(--ds-text-muted);
+}
+
+.project-memory-dialog-empty-icon {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-chip);
   color: var(--ds-accent);
+}
+
+.project-memory-dialog-empty-title {
+  color: var(--ds-text-primary);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.project-memory-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.project-memory-dialog-footer .project-memory-dialog-hint {
+  flex: 1 1 200px;
+}
+
+.project-memory-dialog-footer .project-instructions-dialog-actions {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-memory-card,
+  .project-memory-remove {
+    transition: none;
+  }
 }
 
 .project-instructions-dialog-project,

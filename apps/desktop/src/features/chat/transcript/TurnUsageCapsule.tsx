@@ -77,10 +77,12 @@ function CompositionBar({ breakdown }: { breakdown: TurnUsageBreakdown }) {
  */
 export function TurnUsageCapsule({
   usage,
+  legacyUsage,
   throughput,
   estimated = false,
 }: {
   usage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   throughput?: number;
   /** Output tokens came from the interrupted-response estimate, not provider usage. */
   estimated?: boolean;
@@ -113,10 +115,10 @@ export function TurnUsageCapsule({
   const providers = useAppStore((state) => state.providers);
   const costView = useMemo(
     () => usageCostView(summarizeUsageCost(
-      turnProviderCosts(usage),
+      turnProviderCosts(usage, legacyUsage),
       subscriptionProviderIds(providers),
     )),
-    [providers, usage],
+    [providers, usage, legacyUsage],
   );
   // Unpriced turns stay quiet: a dash on every local-model turn is noise.
   const cost = costView.kind === "unknown"
@@ -252,25 +254,38 @@ export function TurnUsageCapsule({
         }}
         onClick={show}
       >
-        <CompositionBar breakdown={breakdown} />
-        <span className="turn-usage-speed">{speed}</span>
-        <span className="turn-usage-separator" aria-hidden="true">
-          ·
-        </span>
-        <span className="turn-usage-total">{compactTotal}</span>
-        {inlineCost ? (
-          <>
-            <span className="turn-usage-separator" aria-hidden="true">
-              ·
-            </span>
-            <span className="turn-usage-cost-value">{inlineCost.text}</span>
-          </>
-        ) : null}
-        <IconChevronDown size={11} />
+        <TurnUsageSummary breakdown={breakdown} speed={speed} compactTotal={compactTotal} inlineCost={inlineCost?.text} />
       </Button>
       {popover && typeof document !== "undefined"
         ? portalToBody(popover)
         : null}
+    </>
+  );
+}
+
+export function TurnUsageSummary({ breakdown, speed, compactTotal, inlineCost }: {
+  breakdown: TurnUsageBreakdown;
+  speed: string;
+  compactTotal: string;
+  inlineCost?: string;
+}) {
+  return (
+    <>
+      <CompositionBar breakdown={breakdown} />
+      <span className="turn-usage-speed">{speed}</span>
+      <span className="turn-usage-separator" aria-hidden="true">
+        ·
+      </span>
+      <span className="turn-usage-total">{compactTotal}</span>
+      {inlineCost ? (
+        <>
+          <span className="turn-usage-separator" aria-hidden="true">
+            ·
+          </span>
+          <span className="turn-usage-cost-value">{inlineCost}</span>
+        </>
+      ) : null}
+      <IconChevronDown size={11} />
     </>
   );
 }

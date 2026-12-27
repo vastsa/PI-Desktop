@@ -1,6 +1,6 @@
 # Maintainer response draft
 
-按仓库常见语言与语气起草，礼貌、具体，不承诺未经确认的排期或路线图。
+Follow the original-author language rule in `SKILL.md`. For an existing exchange, apply [follow-up](triage.md#follow-up) before drafting. Acknowledge supplied facts and ask only for unresolved information. Keep the tone constructive without promising a roadmap.
 
 可选意图：确认理解、表示接纳讨论、要求最少补充信息、解释范围、链接相关记录、说明重复、说明不计划处理、总结调查结果、邀请贡献者提供补丁。
 

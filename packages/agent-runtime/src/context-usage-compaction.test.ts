@@ -12,7 +12,7 @@ type WireUsage = {
   input_tokens_details?: { cached_tokens: number };
 };
 const highUsage: WireUsage = {
-  input_tokens: 80_000, output_tokens: 100, total_tokens: 20_100,
+  input_tokens: 85_000, output_tokens: 100, total_tokens: 25_100,
   input_tokens_details: { cached_tokens: 60_000 },
 };
 const cleanups: Array<() => Promise<void>> = [];
@@ -106,7 +106,7 @@ describe("reported context occupancy and compaction", () => {
     await f.runtime.prompt("Start the task.", "user-1", "turn-1");
     const first = f.events.find(({ event }) => event.type === "message_end" && event.message.role === "assistant");
     expect(first?.event).toMatchObject({ type: "message_end", message: { usage: {
-      inputTokens: 20_000, outputTokens: 100, cacheReadTokens: 60_000, totalTokens: 20_100,
+      inputTokens: 25_000, outputTokens: 100, cacheReadTokens: 60_000, totalTokens: 25_100,
     } } });
 
     await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
@@ -121,7 +121,7 @@ describe("reported context occupancy and compaction", () => {
       { id: "old-user", role: "user", content: "Previous task.", createdAt: "2026-10-01T00:00:00Z" },
       { id: "old-answer", role: "assistant", content: "Previous response.", status: "complete",
         createdAt: "2026-10-01T00:00:01Z", usage: {
-          inputTokens: 20_000, outputTokens: 100, cacheReadTokens: 60_000, totalTokens: 20_100,
+          inputTokens: 25_000, outputTokens: 100, cacheReadTokens: 60_000, totalTokens: 25_100,
         } },
     ]);
 
@@ -155,7 +155,7 @@ describe("reported context occupancy and compaction", () => {
   });
 
   it("still compacts when only a partial bucket breakdown accompanies the total", async () => {
-    const f = await fixture([], { input_tokens: 0, output_tokens: 10, total_tokens: 80_000 });
+    const f = await fixture([], { input_tokens: 0, output_tokens: 10, total_tokens: 85_000 });
 
     await f.runtime.prompt("Start the task.", "user-1", "turn-1");
     await f.runtime.prompt("Continue the task.", "user-2", "turn-2");

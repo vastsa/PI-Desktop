@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v45)
+# 04. Data Storage (Schema v46)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -1467,9 +1467,15 @@ file, including approved external, scratch and visualization targets. A native
 execution uses its Review snapshot ID. A command uses a fresh UUID. A
 `declared` version records the authorized absolute destination at presentation
 time, independently of the command or writer that may have produced it.
-At commit, the original turn must still have a top-level user prompt in the
-same session. Internal turns without one retain no version and emit no change
-notification. Explicit presentation then reports `ARTIFACT_UNAVAILABLE`.
+Automatic Bash and TaskReport turns inherit only an unambiguous request root
+from a trusted handoff. Host verifies the root's top-level user prompt in the
+same session at admission and again at version commit. Managed output paths
+and all three version sources use this owner. The execution UUID or Review
+snapshot stays distinct. Neither the latest prompt nor transcript metadata
+can choose the owner. Internal turns without a visible owner retain no version
+and emit no change notification. Explicit presentation then reports
+`ARTIFACT_UNAVAILABLE`. Removing the owning prompt prunes its versions,
+including those produced by later continuations.
 
 `session_artifact_objects` maps `(session_id, SHA-256)` to one UUID-named file
 under `session-artifacts/<session>/objects/`. The Host verifies the size and
@@ -1689,9 +1695,11 @@ CREATE INDEX idx_notifications_unread
   true, inserts `task.completed` for `completed` or `task.failed` for `error`
   in the **same transaction**. Electron passes false when the main window
   is visible/focused and that exact session is the current chat, and for a
-  `completed` turn whose session still has a registered running background
-  subagent (the delegated work continues across turns; the next completed turn
-  announces once that registry settles). `aborted` never inserts a row.
+  `completed` turn whose request is not yet eligible to announce (finite
+  background work, pending delivery or recovery, a late or cancelled source,
+  or ordinary queued input waiting behind it). Failed turns retain
+  `task.failed`, and `aborted` never inserts a row (see
+  `docs/spec/03-runtime/10-session-state-machine.md`).
 - Repeating a terminal update cannot duplicate a notification because
   `turn_id` is unique. The RPC result includes the record only when this call
   inserted it; otherwise the `notification` field is omitted.
@@ -2077,6 +2085,10 @@ limit, may exceed the targets. No cache eviction changes durable history.
   that predates sharing refuses this database instead of applying its own delete
   rules to an owner's chats together with a borrowing project. On failure retain
   v44; older binaries reject v45.
+- **Schema v46** adds an opaque nullable checkpoint identity to
+  `session_goal_state`. The v45 backup precedes the additive migration,
+  which assigns an ID to each existing timed Goal without changing its
+  deadline, revision or carrying run. Older binaries reject v46.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

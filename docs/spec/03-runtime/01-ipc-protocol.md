@@ -335,10 +335,14 @@ existing runtime. They do not run launch configuration, `runtimeFor`, or
 `session.beginTurn`. Steering cannot change the active model, permission mode,
 workspace, or approved execution. Slash text is literal input on this channel.
 
-After accepted steering, status activity may be `waiting-tool-stop` while the
-current turn waits for a tool to settle. Local foreground shell and read calls
-receive cancellation; the activity does not assert that a process has exited.
-Remote or uncertain external operations retain their settlement fence.
+After acceptance, `steering-pending` reports the latest pending input's `since`,
+optional `messageId` (the transcript anchor) and optional `toolName` until
+consumption. Older senders may omit the anchor. Compaction keeps its own
+activity. This is neither a cancellation nor a provider receipt. The response
+may include `messageId` when Main had to replace the optimistic id. Retract
+only the provisional object on replacement or refusal. A matching authoritative
+turn echo takes precedence over a lost response. Retain `waiting-tool-stop`
+for legacy senders.
 
 Accepted input is echoed as ordinary user message events with the current
 `turnId`, main-prepared attachment refs, and `UiMessage.steering: true`. This
@@ -636,6 +640,7 @@ headless Agent Host module admits, orders, and drains the durable entries
 
 ```ts
 type AgentQueuePushRequest = {
+  immediateSend?: boolean; // Desktop draft: admit and prioritize under one Host admission lock
   sessionId: string;
   content: string;
   attachments?: AgentPromptAttachment[];
@@ -649,6 +654,7 @@ type QueuedTurnSummary = {
   attachments?: AgentPromptAttachment[];
   position: number;   // 1-based queue position
   priority?: number;  // set only for a promoted entry; the click order
+  promotion?: "degraded"; // immediateSend fell back to an ordinary row
   createdAt: string;
 };
 
@@ -660,7 +666,9 @@ type QueuedTurnSummary = {
 // pi-desktop/agent/event/queueChanged -> { sessionId, entries }
 ```
 
-`push` returns `AGENT_BUSY` with `queueFull` once a session holds eight
+`push` returns `promotion: "degraded"` when a requested `immediateSend`
+write-through promotion failed and the durable row remains an ordinary
+queue entry. It returns `AGENT_BUSY` with `queueFull` once a session holds eight
 entries and `IDEMPOTENCY_CONFLICT` when a key is reused with other input.
 `entries` arrive in delivery order: promoted entries first in ascending
 `priority` (the order they were promoted), then every remaining entry by
@@ -2181,7 +2189,9 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
   and the match names the folder that answered. Inside one root an exact path
   beats a shorthand; a shorthand matches only when its complete supplied suffix
   identifies one safe file. It never degrades to a shorter suffix, and an
-  ambiguous match returns `match: null`. Relative and indexed candidates must
+  ambiguous match returns `match: null`. Workspace shorthand lookup uses the
+  cached listing shared with `fs/search`, beyond the 8000-entry `fs/index`
+  snapshot, with the same listing bounds and ignore rules. Relative and indexed candidates must
   resolve to regular files whose real paths remain inside their answering root; an exact path through an
   escaping or dangling link cannot fall back to a same-name indexed file. The
   files-panel ignore set applies. An absolute reference may also name a store
@@ -2849,6 +2859,16 @@ submissions remain distinct; SDK entry IDs are never rewritten. Desktop event
 semantics are unchanged. Native terminal completion follows SDK settlement,
 not intermediate retry/compaction loop ends. Native abort never invokes
 `replaceSessionMessages` and reloads durable detail after abort returns.
+
+### Model context preference
+
+`pi-desktop/providers/setModelContextPercent({ providerId, modelId, percent })`
+accepts a whole percentage from 1 through 100 and returns `{ provider }` with
+public fields only. Main validates the request and supplies trusted catalog
+or account metadata for missing bindings. Host `providers.setModelContextPercent`
+owns the write. The route is not available through MCP control. Saving does
+not start a turn; applying to a running local session uses the existing
+request-boundary model configuration flow.
 
 ### Provider ordering
 

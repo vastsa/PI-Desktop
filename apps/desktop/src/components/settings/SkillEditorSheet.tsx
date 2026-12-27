@@ -209,7 +209,6 @@ export function SkillEditorSheet({
             <h3 id="skill-sheet-title" className="ext-sheet-title">
               {editing ? t("extensions.skills.editTitle") : t("extensions.skills.addTitle")}
             </h3>
-            <p className="ext-sheet-sub">{t("extensions.skills.sheetSubtitle")}</p>
           </div>
           <TooltipButton
             type="button"
@@ -225,11 +224,7 @@ export function SkillEditorSheet({
         <div className="ext-sheet-body">
           <Field
             label={t("extensions.skills.name")}
-            hint={
-              slug
-                ? t("extensions.skills.slugHint", { id: slug })
-                : t("extensions.skills.nameHint")
-            }
+            hint={slug ? t("extensions.skills.slugHint", { id: slug }) : undefined}
           >
             <Input
               value={draft.name}
@@ -242,10 +237,7 @@ export function SkillEditorSheet({
             />
           </Field>
 
-          <Field
-            label={t("extensions.skills.description")}
-            hint={t("extensions.skills.descriptionHint")}
-          >
+          <Field label={t("extensions.skills.description")}>
             <Textarea
               value={draft.description}
               rows={2}
@@ -307,9 +299,7 @@ export function SkillEditorSheet({
               <IconFolderOpen size={13} />
               {t("extensions.skills.reveal")}
             </Button>
-          ) : (
-            <span className="ext-sheet-note">{t("extensions.skills.sheetNote")}</span>
-          )}
+          ) : null}
           <div className="ext-sheet-actions-end">
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t("common.cancel")}

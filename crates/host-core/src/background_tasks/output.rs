@@ -8,49 +8,73 @@ pub enum BackgroundTaskKind {
     Daemon,
 }
 
+pub(super) fn suffix(ring: &VecDeque<String>, bytes: usize) -> String {
+    if bytes == 0 {
+        return String::new();
+    }
+    let mut remaining = bytes;
+    let mut first = ring.len();
+    let mut start = 0;
+    for chunk in ring.iter().rev() {
+        first -= 1;
+        if remaining <= chunk.len() {
+            start = chunk.len() - remaining;
+            while !chunk.is_char_boundary(start) {
+                start += 1;
+            }
+            break;
+        }
+        remaining -= chunk.len();
+    }
+    let mut result = String::with_capacity(bytes);
+    for chunk in ring.range(first..) {
+        result.push_str(&chunk[start..]);
+        start = 0;
+    }
+    result
+}
+
 fn slice_from_offset(
     ring: &VecDeque<String>,
+    retained: usize,
     total_written: u64,
     offset: Option<u64>,
 ) -> (String, u64, bool) {
-    let rendered = TaskShared::render(ring);
-    let ring_len = rendered.len() as u64;
-    let ring_start = total_written.saturating_sub(ring_len);
-    let Some(requested) = offset else {
-        return (rendered, total_written, false);
-    };
-    if requested < ring_start {
-        return (rendered, total_written, true);
-    }
-    if requested >= total_written {
-        return (String::new(), total_written, false);
-    }
-    let mut rel = (requested - ring_start) as usize;
-    while rel < rendered.len() && !rendered.is_char_boundary(rel) {
-        rel += 1;
-    }
-    (rendered[rel..].to_owned(), total_written, false)
+    let oldest = total_written.saturating_sub(retained as u64);
+    let requested = offset.unwrap_or(oldest);
+    let count = total_written.saturating_sub(requested.max(oldest));
+    (
+        suffix(ring, count as usize),
+        total_written,
+        requested < oldest,
+    )
 }
 
-pub async fn task_output_incremental(
-    registry: &BackgroundTaskRegistry,
-    id: &str,
+pub(crate) async fn read_output(
+    task: &BackgroundTask,
     stdout_offset: Option<u64>,
     stderr_offset: Option<u64>,
-) -> Result<Option<serde_json::Value>, String> {
-    let Some(task) = registry.tasks.get(id) else {
-        return Ok(None);
-    };
+) -> serde_json::Value {
     let shared = task.shared.lock().await;
-    let (stdout, next_stdout, stdout_reset) =
-        slice_from_offset(&shared.stdout, shared.stdout_total, stdout_offset);
-    let (stderr, next_stderr, stderr_reset) =
-        slice_from_offset(&shared.stderr, shared.stderr_total, stderr_offset);
-    Ok(Some(serde_json::json!({
+    let (stdout, next_stdout, stdout_reset) = slice_from_offset(
+        &shared.stdout,
+        shared.stdout_bytes,
+        shared.stdout_total,
+        stdout_offset,
+    );
+    let (stderr, next_stderr, stderr_reset) = slice_from_offset(
+        &shared.stderr,
+        shared.stderr_bytes,
+        shared.stderr_total,
+        stderr_offset,
+    );
+    let (state, exit_code, truncated) = (shared.state, shared.exit_code, shared.truncated);
+    drop(shared);
+    serde_json::json!({
         "id": task.id,
         "kind": task.kind,
-        "state": shared.state,
-        "exitCode": shared.exit_code,
+        "state": state,
+        "exitCode": exit_code,
         "stdout": stdout,
         "stderr": stderr,
         "stdoutOffset": next_stdout,
@@ -58,8 +82,8 @@ pub async fn task_output_incremental(
         "stdoutReset": stdout_reset,
         "stderrReset": stderr_reset,
         "reset": stdout_reset || stderr_reset,
-        "truncated": shared.truncated,
-    })))
+        "truncated": truncated,
+    })
 }
 
 pub fn stop_session_tasks(

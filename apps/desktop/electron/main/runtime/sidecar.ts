@@ -140,23 +140,21 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
-    runtimeState.agentHostBridge?.ingest(envelope);
-    sendToRenderer(IPC.event.agentMessage, envelope);
+    const bridge = runtimeState.agentHostBridge;
+    bridge?.ingest(envelope);
+    if (!bridge?.requests?.defer(envelope)) sendToRenderer(IPC.event.agentMessage, bridge?.requests?.project(envelope) ?? envelope);
     publishLanAgentEvent(envelope);
   };
-  const activeToolCalls = new Map<
-    string,
-    {
-      sessionId: string;
-      toolCallId: string;
-      toolName: string;
-      startedAt: number;
-      turnId?: string;
-      parentToolCallId?: string;
-      nestedParentToolCallId?: string;
-      agentName?: string;
-    }
-  >();
+  const activeToolCalls = new Map<string, {
+    sessionId: string;
+    toolCallId: string;
+    toolName: string;
+    startedAt: number;
+    turnId?: string;
+    parentToolCallId?: string;
+    nestedParentToolCallId?: string;
+    agentName?: string;
+  }>();
   const toolKey = (sessionId: string, toolCallId: string) => `${sessionId}:${toolCallId}`;
   /**
    * A crashed turn whose session moved on can never finalize: the newer turn's

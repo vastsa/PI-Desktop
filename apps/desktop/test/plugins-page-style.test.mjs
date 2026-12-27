@@ -99,13 +99,16 @@ test("installed plugins are cards in an auto-filling grid that lets menus overha
   assert.doesNotMatch(section, /\.plugins-menu\.is-up/);
 });
 
-// D296: the whole page is divider-free. In-flow rules — border-top/bottom,
-// inset hairline rings — are gone from plugins.css; the only stroke left is the
-// tooltip's, a floating layer. Menu groups are separated by space, not a line.
-test("extensions page draws no in-flow dividers", async () => {
+// D296 keeps cards and menus divider-free. Only the detail metadata footer
+// separates its content with a subtle line; the tooltip is a floating layer.
+test("extensions page reserves the divider for the detail metadata footer", async () => {
   const pluginsCss = await readFile(new URL("../src/styles/plugins.css", import.meta.url), "utf8");
 
-  assert.doesNotMatch(pluginsCss, /border-(top|bottom):\s*1px/);
+  const footer = pluginsCss.match(/\.plugins-sheet-meta-footer\s*\{[^}]*\}/)?.[0];
+  assert.ok(footer, "missing detail metadata footer");
+  assert.match(footer, /border-top:\s*1px solid var\(--ds-border-subtle\)/);
+  assert.doesNotMatch(footer, /border-bottom:/);
+  assert.doesNotMatch(pluginsCss.replace(footer, ""), /border-(top|bottom):\s*1px/);
   assert.doesNotMatch(pluginsCss, /inset 0 0 0 0\.5px/);
   assert.doesNotMatch(pluginsCss, /\[data-tip\]|content:\s*attr\(data-tip\)/);
   assert.match(stylesSource, /\.ui-tooltip\s*\{[\s\S]*?border:\s*1px solid/);

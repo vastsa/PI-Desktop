@@ -161,13 +161,12 @@ test("settings destinations own one subject each", () => {
   assert.match(systemSource, /preventScreenSleep: !settings\.preventScreenSleep/);
   assert.match(systemSource, /platform !== "darwin" && <CloseBehaviorSection \/>/);
 
-  // Conversation owns presentation and composer input, and says once that it
-  // changes neither the model nor what it may do.
-  assert.match(conversationSource, /settings\.chatDisplayCaption/);
+  // Conversation owns presentation and composer input.
+  assert.doesNotMatch(conversationSource, /settings\.chatDisplayCaption/);
   assert.match(conversationSource, /<ShowThinkingRow /);
   assert.match(conversationSource, /<TranscriptDisplayModeRow /);
   assert.match(conversationSource, /ContextUsageDisplayRow/);
-  assert.match(conversationSource, /enterToSend: !settings\.enterToSend/);
+  assert.match(conversationSource, /enterToSend: value === "enter"/);
   assert.match(conversationSource, /LargePasteThresholdRow/);
   assert.match(conversationSource, /<LinkOpenTargetRow /);
   assert.doesNotMatch(conversationSource, /defaultMode: value/);
@@ -580,6 +579,14 @@ test("settings rail uses short parallel labels and descriptive page titles", () 
     assert.match(trLocaleSource, new RegExp(`${key.split(".").at(-1)}:`));
   }
   assert.match(settingsPageSource, /className="settings-page-subtitle"/);
+  assert.match(
+    stylesSource,
+    /\.settings-page-header\s*\{[^}]*align-items:\s*flex-start;/s,
+  );
+  assert.match(
+    stylesSource,
+    /\.settings-section-title\s*\{[^}]*min-height:\s*38px;[^}]*align-items:\s*center;/s,
+  );
   assert.match(settingsSearchSource, /id: "agent",[\s\S]*?keywordKeys/);
   assert.doesNotMatch(
     settingsSearchSource,

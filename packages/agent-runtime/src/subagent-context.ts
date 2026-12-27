@@ -129,16 +129,18 @@ export function delegateSummaryModels(
 }
 
 /**
- * Decide the context for a delegate's next provider request. Below the shared
- * 90% automatic trigger nothing changes; at or above it the run compacts
+ * Decide the context for a delegate's next provider request. Below the active
+ * strategy's automatic trigger nothing changes; at or above it the run compacts
  * synchronously, then degrades, and only then reports the hard-limit overflow
  * its caller turns into `SUBAGENT_CONTEXT_OVERFLOW`.
  */
 export async function prepareDelegateTurnContext(input: {
   /** The delegate agent's current in-memory messages. */
   messages: AgentMessage[];
-  /** The model whose resolved output cap defines this request's hard limit. */
+  /** The model whose window defines this request's budget. */
   model: Model<Api>;
+  /** Active session context strategy (`pi-desktop` or `codex`); plugins inherit `pi-desktop`. */
+  contextStrategy?: string;
   /** New text the next provider request will append after any checkpoint. */
   additionalMessages?: AgentMessage[];
   /** Provider-visible prompt/tool overhead, separate from transcript rows. */
@@ -161,6 +163,7 @@ export async function prepareDelegateTurnContext(input: {
     additionalMessages,
     input.systemPrompt,
     input.tools,
+    input.contextStrategy,
   );
   if (budget.tokens < automaticCompactionThresholdFor(budget)) {
     return { kind: "unchanged" };
@@ -179,6 +182,7 @@ export async function prepareDelegateTurnContext(input: {
       additionalMessages,
       input.systemPrompt,
       input.tools,
+      input.contextStrategy,
     );
     if (fit.tokens < fit.hardLimit) {
       return { kind: "compacted", ...compacted };
@@ -190,6 +194,7 @@ export async function prepareDelegateTurnContext(input: {
     input.taskBrief,
     input.model,
     {
+      contextStrategy: input.contextStrategy,
       systemPrompt: input.systemPrompt,
       tools: input.tools,
       additionalMessages,
@@ -203,6 +208,7 @@ export async function prepareDelegateTurnContext(input: {
       additionalMessages,
       input.systemPrompt,
       input.tools,
+      input.contextStrategy,
     );
     if (fit.tokens < fit.hardLimit) {
       return { kind: "degraded", messages: degraded, tokensBefore: budget.tokens };
@@ -213,10 +219,11 @@ export async function prepareDelegateTurnContext(input: {
 
 function outputCapContextMessages(
   messages: AgentMessage[],
+  excludeSystemMessages = false,
 ): OutputCapContext["messages"] {
   return messages.filter(
     (message): message is Extract<AgentMessage, { content: unknown }> =>
-      "content" in message,
+      (!excludeSystemMessages || message.role !== "system") && "content" in message,
   );
 }
 
@@ -233,12 +240,17 @@ function delegateContextBudgetFor(
   additionalMessages: AgentMessage[] = [],
   systemPrompt?: string,
   tools?: unknown[],
+  contextStrategy?: string,
 ): ContextBudget {
   const requestMessages = [...messages, ...additionalMessages];
-  const estimate = contextBudgetFor(model, requestMessages);
+  const estimate = contextBudgetFor(model, requestMessages, contextStrategy);
+  // When systemPrompt or tools are passed separately, strip canonical
+  // role:"system" rows from the output-cap message slice so prompt/tool
+  // schemas are counted once instead of twice (matching runtime.ts).
+  const hasSeparatePromptOrTools = systemPrompt !== undefined || tools !== undefined;
   const requestTokens = estimateOutputCapInputTokens(
     {
-      messages: outputCapContextMessages(requestMessages),
+      messages: outputCapContextMessages(requestMessages, hasSeparatePromptOrTools),
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       ...(tools !== undefined ? { tools } : {}),
     },
@@ -297,6 +309,8 @@ async function compactDelegateContext(
   // One summary budget for every request of this compaction, the same
   // bounded limits and single content correction the session uses (#3099).
   const summaryBudget = createSummaryRequestBudget({
+    contextWindow: budget.contextWindow,
+    inputLimit: budget.inputLimit,
     hardLimit: budget.hardLimit,
     requestHeadroom: budget.requestHeadroom,
     modelMaxTokens: input.model.maxTokens,
@@ -368,6 +382,7 @@ async function compactDelegateContext(
  * and would condemn every rebuilt context to still look oversized.
  */
 export type DelegateDegradationOptions = {
+  contextStrategy?: string;
   systemPrompt?: string;
   tools?: unknown[];
   additionalMessages?: AgentMessage[];
@@ -381,7 +396,7 @@ export function degradedDelegateMessages(
   model: ContextBudgetModelInput,
   options: DelegateDegradationOptions = {},
 ): AgentMessage[] | undefined {
-  const limits = contextBudgetLimitsFor(model);
+  const limits = contextBudgetLimitsFor(model, options.contextStrategy);
   const briefIndex = messages.findIndex((message) => message.role === "user");
   const brief: UserMessage | undefined =
     briefIndex >= 0

@@ -16,12 +16,63 @@ import {
   type PluginProviderContrib,
   type PluginManifest,
   type PluginToolExecContext,
+  type PluginCompleteInput,
+  type PluginCompleteResult,
+  type PluginHostApi,
+  type PluginRunInput,
+  type PluginRunResult,
+  type PluginRunControl,
+  type PluginRunEvent,
+  type PluginRunStatus,
 } from "./index.js";
 
 const base = { schemaVersion: 1, id: "demo.x", name: "X", version: "0.1.0", main: "main.js" };
 
 it("keeps the plugin policy contract independent of the PTC execution path", () => {
   expectTypeOf<PluginToolExecContext["mode"]>().toEqualTypeOf<"agent" | "plan" | "goal" | undefined>();
+});
+
+it("exposes the headless run contract without changing one-shot completion", () => {
+  const run = null as unknown as PluginHostApi["agent"]["run"];
+  const input = { modelKey: "test/model", messages: [] } satisfies PluginRunInput;
+  const checkCalls = (background: boolean, control: PluginRunControl) => {
+    expectTypeOf(run(input)).toEqualTypeOf<Promise<PluginRunResult>>();
+    expectTypeOf(run({ ...input, action: "start", background: false })).toEqualTypeOf<Promise<PluginRunResult>>();
+    expectTypeOf(run({ ...input, background: true })).toEqualTypeOf<Promise<PluginRunStatus>>();
+    expectTypeOf(run(control)).toEqualTypeOf<Promise<PluginRunStatus>>();
+    expectTypeOf(run({ action: "send", runId: "run", messages: [{ role: "user", content: "continue" }] }))
+      .toEqualTypeOf<Promise<PluginRunStatus>>();
+    expectTypeOf(run({ ...input, background })).toEqualTypeOf<Promise<PluginRunResult | PluginRunStatus>>();
+  };
+  expectTypeOf(checkCalls).returns.toEqualTypeOf<void>();
+  expectTypeOf<PluginHostApi["agent"]["complete"]>().toEqualTypeOf<
+    (input: PluginCompleteInput) => Promise<PluginCompleteResult>
+  >();
+  expectTypeOf<PluginRunInput["thinkingLevel"]>().toEqualTypeOf<
+    "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | undefined
+  >();
+  expectTypeOf<PluginRunInput["onEvent"]>().toEqualTypeOf<((event: PluginRunEvent) => void) | undefined>();
+  expectTypeOf<PluginRunEvent["type"]>().toEqualTypeOf<"text" | "turn" | "tool" | "state" | "delegate">();
+  expectTypeOf<PluginRunControl["action"]>().toEqualTypeOf<"stop" | "pause" | "resume" | "status" | "send">();
+  expectTypeOf<PluginRunStatus["state"]>().toEqualTypeOf<"queued" | "running" | "paused" | "stopping" | "finished">();
+  expectTypeOf<Pick<PluginToolExecContext, "agentId" | "runId" | "projectId">>()
+    .toEqualTypeOf<{ agentId?: string; runId?: string; projectId?: string }>();
+  expectTypeOf<PluginRunResult>().toEqualTypeOf<{
+    runId: string;
+    sessionId?: string;
+    saveError?: string;
+    text: string;
+    stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
+    turns: number;
+    toolCalls: number;
+    usage: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      incomplete: boolean;
+    };
+  }>();
 });
 
 describe("validateManifest", () => {
@@ -760,6 +811,13 @@ describe("PLUGIN_PERMISSIONS", () => {
       "bus.subscribe",
       "agent.prompt.inject",
       "agent.complete",
+      "agent.run.mcp",
+      "agent.run",
+      "agent.run.session",
+      "agent.run.project",
+      "agent.run.project.write",
+      "agent.run.tools",
+      "agent.run.delegate",
       "composer.transform",
       "composer.suggest",
       "models.list",

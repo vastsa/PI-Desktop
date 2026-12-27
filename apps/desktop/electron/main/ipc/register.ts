@@ -315,6 +315,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
     getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
+    requestActivity: () => getAgentHostBridge()?.requests?.activity() ?? {},
     registrar,
     getHost,
     getSidecar,
@@ -337,6 +338,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+      getAgentHostBridge()?.requests?.forget(sessionId);
       void dependencies.expertServices?.instances.deactivateSession(sessionId).catch(() => undefined);
       void dependencies.expertServices?.confirmations.cancelForSession(sessionId).catch(() => undefined);
       dependencies.continuationCircuitBreaker?.reset(sessionId);
@@ -377,7 +379,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerGoalsIpc({
     registrar,
     getHost,
-    continueRun: (sessionId) => dependencies.modeServices.runs.continueResumedGoal(sessionId),
+    continueRun: (sessionId, result) => dependencies.modeServices.runs.continueResumedGoal(sessionId, result),
   });
   const invalidateCacheWarming = async () => {
     await getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined);

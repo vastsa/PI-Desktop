@@ -59,7 +59,12 @@ async function withCardsRender(run, releaseId) {
         ),
       );
 
-    await run({ render, resolved });
+    const frame = async (topic, step, zh = false) => {
+      const { StableExampleFrame } = await server.ssrLoadModule("/src/features/updates/StableExamples.tsx");
+      return renderToStaticMarkup(createElement(I18nextProvider, { i18n },
+        createElement(StableExampleFrame, { topic, step, zh })));
+    };
+    await run({ render, resolved, frame });
   } finally {
     await server.close();
   }
@@ -73,11 +78,51 @@ test("every card renders its preview without throwing", async () => {
       const html = render({ index });
       assert.ok(html.includes(`>${index + 1}/${total}<`), `card ${index} shows its position`);
       assert.match(html, /update-card-stage/, "the preview stage is there");
+      const stage = html.slice(html.indexOf("update-card-stage"), html.indexOf("update-card-copy"));
+      assert.ok(stage.includes(`data-topic="${resolved.copy.cards[index].id}"`));
+      assert.match(stage, /inert=""/);
       assert.match(html, /update-card-tag/, "the category chip is there");
       assert.doesNotMatch(html, />undefined</, `card ${index} renders no placeholder text`);
       assert.doesNotMatch(html, /NaN/, `card ${index} renders no broken number`);
     }
   });
+});
+
+test("stable previews show choices, selection and result without a live session", async () => {
+  await withCardsRender(async ({ frame }) => {
+    const tasks = await frame("tasks", 1);
+    assert.match(tasks, /\/plan/);
+    assert.match(tasks, /\/goal/);
+    assert.match(await frame("tasks", 2), /stable-plan/);
+    assert.match(await frame("experts", 1), /experts.summonExpert/);
+    const menu = await frame("experts", 2, true);
+    assert.match(menu, /安全审计专家/);
+    assert.match(menu, /Release Checklist.*v1\.2\.0/);
+    assert.equal(menu.match(/data-avatar-kind="image"/g)?.length, 4);
+    assert.match(menu, /data-avatar-kind="fallback"/);
+    const chip = await frame("experts", 3);
+    assert.match(chip, /Relea…/);
+    assert.doesNotMatch(chip, /composer-plus-menu|composer-expert-hover-card/);
+    const card = await frame("experts", 4);
+    assert.match(card, /Release Checklist/);
+    assert.match(card, /experts.cardDraftHint/);
+    assert.match(card, /settings.modeAgent/);
+    assert.doesNotMatch(card, /settings.modePtc/);
+    assert.match(await frame("ptc", 1), /composer-mode-menu/);
+    assert.match(await frame("ptc", 3), /settings.modePtcDesc/);
+    const choices = await frame("compression", 1);
+    assert.match(choices, /settings.contextPi.*settings.contextCodex.*Brief · Studio Notes/);
+    assert.match(await frame("compression", 2), /Brief · Studio Notes/);
+    const usage = await frame("usage", 2);
+    assert.match(usage, /6,420/);
+    assert.match(usage, /80%/);
+    assert.match(usage, /chat.usageReasoning/);
+    assert.match(usage, /chat.usageCostEstimatedHelp/);
+    assert.match(usage, /turn-usage-capsule/);
+    assert.match(await frame("model", 1), /Queued/);
+    assert.match(await frame("pick", 2), /selection.html/);
+    assert.match(await frame("schedule", 1), /Daily report/);
+  }, "0.25.2");
 });
 
 test("beta 5 shows read-only examples and keeps actions outside the preview", async () => {

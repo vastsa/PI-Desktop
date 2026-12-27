@@ -12,7 +12,7 @@ Task Slots (`none` | `plan` | `goal`, including staged Goal runs), standalone
 MCP/Skills/Subagents, plugin marketplace and launcher flows, session import,
 scheduled tasks, next-turn composer configuration, and host-owned session
 collaboration messages. The host wire protocol is v11; storage schema is
-[v45](03-runtime/04-data-storage.md).
+[v46](03-runtime/04-data-storage.md).
 
 ## Quick entry
 
@@ -104,7 +104,7 @@ docs/spec/
    the on-disk SHA-256 (`PLAN_FILE_MODIFIED`), supports exiting while keeping
    the file (`task.exitPlan`, `PLAN_EXITED_KEEP_FILE`), is approve/reject only,
    and expires after 30 absolute minutes with `PLAN_APPROVAL_TIMEOUT`.
-9. Protocol v11 and storage schema v45 (including the Epoch 2 upgrade) are
+9. Protocol v11 and storage schema v46 (including the Epoch 2 upgrade) are
    authoritative for orthogonal `base_mode`, multi-version Session Experts,
    `session_expert_kv`, `expert_confirmations`, exclusive `task_kind` slots,
    Plan/Goal checkpoints, `plan_approvals` execution fields, startup

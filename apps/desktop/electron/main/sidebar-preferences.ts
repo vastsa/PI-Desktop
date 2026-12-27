@@ -32,20 +32,30 @@ export function readSidebarBackup(dataDir: string): unknown {
   return value;
 }
 
-export function writeSidebarBackup(dataDir: string, value: unknown): void {
+export function writeSidebarBackup(
+  dataDir: string,
+  value: unknown,
+  options: { explicitArchiveSessionIds?: readonly string[] } = {},
+): void {
   serialize(value);
   const incoming = value as { sessionMeta: Record<string, unknown>; [key: string]: unknown };
   const overrides = pendingArchiveOverrides.get(dataDir);
+  const explicitArchiveSessionIds = new Set(options.explicitArchiveSessionIds ?? []);
+  const acknowledgedOverrideIds = new Set<string>();
   let sessionMeta = incoming.sessionMeta;
   if (overrides?.size) {
     sessionMeta = { ...sessionMeta };
     for (const [sessionId, override] of overrides) {
+      // LAN organization writes carry an explicit user action. A queued plugin
+      // update protects against stale renderer snapshots, but must not win over
+      // a newer archive/restore action.
+      if (explicitArchiveSessionIds.has(sessionId)) continue;
       const candidate = sessionMeta[sessionId];
       const candidateMeta = candidate && typeof candidate === "object" && !Array.isArray(candidate)
         ? candidate as Record<string, unknown>
         : {};
       if (candidateMeta.archived === override.archived) {
-        overrides.delete(sessionId);
+        acknowledgedOverrideIds.add(sessionId);
       } else {
         const merged: Record<string, unknown> = { ...candidateMeta, archived: override.archived };
         if (override.autoArchived) merged.autoArchived = true;
@@ -56,7 +66,6 @@ export function writeSidebarBackup(dataDir: string, value: unknown): void {
         sessionMeta[sessionId] = merged;
       }
     }
-    if (!overrides.size) pendingArchiveOverrides.delete(dataDir);
   }
   const json = serialize({ ...incoming, sessionMeta });
   mkdirSync(dataDir, { recursive: true });
@@ -70,6 +79,9 @@ export function writeSidebarBackup(dataDir: string, value: unknown): void {
       const directory = openSync(dataDir, "r");
       try { fsyncSync(directory); } finally { closeSync(directory); }
     }
+    for (const sessionId of acknowledgedOverrideIds) overrides?.delete(sessionId);
+    for (const sessionId of explicitArchiveSessionIds) overrides?.delete(sessionId);
+    if (overrides && !overrides.size) pendingArchiveOverrides.delete(dataDir);
   } finally {
     try { unlinkSync(temporary); } catch { /* The completed rename already consumed it. */ }
   }

@@ -12,6 +12,7 @@ const {
   subagentBatchCompletionMessage,
 } = await import("../electron/main/runtime/background-continuations.ts");
 const {
+  createAsyncContinuationServices,
   createSubagentContinuationCoordinator,
   sessionHasPendingBackgroundWork,
 } = await import("../electron/main/runtime/subagent-continuations.ts");
@@ -655,6 +656,58 @@ test("coordinators deduplicate onSettledNotify across AGENT_BUSY retries and tri
     }
     assert.deepEqual(tripped, ["s-dedup"]);
     assert.deepEqual(failed, ["j-fail-4"]);
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+test("the focused session sees a circuit breaker warning even when success notifications are suppressed", async () => {
+  const notices = [];
+  const settled = [];
+  const host = { async call(method) {
+    if (method === "backgroundContinuations.list") return { tasks: [{ sessionId: "focused", id: "fourth" }] };
+    assert.equal(method, "backgroundContinuations.fail");
+    return { ok: true };
+  } };
+  const services = createAsyncContinuationServices({
+    getHost: () => host, getSidecar: () => null, isQuitting: () => false,
+    start: assert.fail, log: assert.fail, shouldNotifySession: () => false, getLocale: () => "en",
+    sendToast: message => notices.push(message), onSessionDrained: sessionId => settled.push(sessionId),
+  });
+  try {
+    for (let index = 0; index < 3; index++) services.circuitBreaker.recordContinuation("focused", "exit:17");
+    services.backgroundContinuations.wake();
+    await until(() => settled.length === 1);
+    assert.deepEqual(settled, ["focused"]);
+    assert.deepEqual(notices, ["Automatic background continuation paused after repeated runs. Send a message to resume."]);
+  } finally {
+    services.dispose();
+  }
+});
+
+test("a failed rejection write retries only the terminal intent and never redispatches the prompt", async () => {
+  const events = [];
+  const failures = [];
+  let pending = true;
+  const host = { async call(method) {
+    if (method === "backgroundContinuations.list") return { tasks: pending ? [{ id: "job", sessionId: "owner" }] : [] };
+    assert.equal(method, "backgroundContinuations.fail");
+    events.push("write");
+    if (events.length === 2) throw new Error("storage unavailable");
+    pending = false;
+    return { ok: true };
+  } };
+  const coordinator = createBackgroundContinuationCoordinator({
+    getHost: () => host, isQuitting: () => false, debounceMs: 1,
+    start: async () => { events.push("start"); throw new Error("rejected"); },
+    log: (_message, error) => failures.push(error.message),
+    onSessionSettledWithoutStart: sessionId => events.push(`drained ${sessionId}`),
+  });
+  try {
+    coordinator.wake();
+    await until(() => events.some(event => event.startsWith("drained")), 4000);
+    assert.deepEqual(events, ["start", "write", "write", "drained owner"]);
+    assert.deepEqual(failures, ["rejected", "storage unavailable"]);
   } finally {
     coordinator.dispose();
   }

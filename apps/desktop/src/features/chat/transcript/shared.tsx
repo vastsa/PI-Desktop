@@ -158,6 +158,7 @@ export function MessageMeta({
   modelId,
   responseModelId,
   usage,
+  legacyUsage,
   responseDurationMs,
   responseOutputTokens,
   responseOutputEstimated,
@@ -166,6 +167,7 @@ export function MessageMeta({
   /** Concrete model the provider reported serving the turn, when it differs. */
   responseModelId?: string;
   usage?: MessageUsage;
+  legacyUsage?: MessageUsage[];
   responseDurationMs?: number;
   responseOutputTokens?: number;
   responseOutputEstimated?: boolean;
@@ -204,6 +206,7 @@ export function MessageMeta({
       {usage && showTurnUsage ? (
         <TurnUsageCapsule
           usage={usage}
+          legacyUsage={legacyUsage}
           throughput={throughput}
           estimated={responseOutputEstimated}
         />

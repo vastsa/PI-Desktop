@@ -207,7 +207,7 @@ function controlledStrategy(strategy: ContextStrategy) {
       if (method === "contextStrategy.write") writes.push(params);
       return { history: "original", revision: "", values: {} } as Result;
     },
-  }, "fixture", (messages) => ({ tokens: messages.length * 100, hardLimit: 200, keepRecentTokens: 60, requestHeadroom: 100 }));
+  }, "fixture", (messages) => ({ tokens: messages.length * 100, contextWindow: 300, inputLimit: 300, hardLimit: 200, autoCompactAt: 180, keepRecentTokens: 60, requestHeadroom: 100 }));
   coordinator.register(spec, strategy, { on: () => {}, registerTool: () => {} });
   const activate = () => coordinator.activate(new Map([[spec.id, true]]), lifecycle);
   const projectRequest = () => coordinator.project({ ...input, messages: [...input.messages] });
@@ -488,7 +488,7 @@ it("keeps compacting with a strategy after an oversized legacy summary, dropping
       return {operations:[{kind:"summarize",ids,text:"newest strategy notes. ".repeat(60)}]};
     }});` });
   // An older build left a summary near the cap, with its file appendix.
-  const paragraphs = Array.from({ length: 16 }, (_, i) => `legacy paragraph ${i} ${"y".repeat(1_180)}`);
+  const paragraphs = Array.from({ length: 18 }, (_, i) => `legacy paragraph ${i} ${"y".repeat(1_180)}`);
   const legacy: ContextCompactionRecord = {
     id: "legacy", summary: `${paragraphs.join("\n\n")}\n\n<read-files>\nsrc/a.ts\n</read-files>`,
     throughMessageId: "row-1", firstKeptMessageId: "row-0", retainedTail: [], tokensBefore: 50_000,
@@ -499,9 +499,9 @@ it("keeps compacting with a strategy after an oversized legacy summary, dropping
 
   const summary = run.checkpoint?.summary ?? "";
   expect(summary).toContain("newest strategy notes.");
-  expect(summary.indexOf("legacy paragraph 15 ")).toBeLessThan(summary.indexOf("newest strategy notes."));
+  expect(summary.indexOf("legacy paragraph 17 ")).toBeLessThan(summary.indexOf("newest strategy notes."));
   expect(summary).not.toContain("legacy paragraph 0 ");
-  expect(summary).toContain("legacy paragraph 15 ");
+  expect(summary).toContain("legacy paragraph 17 ");
   expect(summary).toContain("<read-files>\nsrc/a.ts\n</read-files>");
   expect(run.checkpoint?.details).toMatchObject({ previousSummaryTrimmed: true });
 });

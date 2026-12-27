@@ -100,10 +100,23 @@ continue admitting work independently.
 
 `steer` validates the current turn identity before changing any state, then
 queues user input through pi-agent-core's native steering queue in `all` mode.
-The current provider request and any started tool batch finish first; all
-accepted input is included at the next model-request boundary within the same
-durable turn. A live provider request is not rewritten or aborted. Main owns
+Accept, echo, start persistence and invalidate pending calls immediately.
+The next model request waits for both safe tool settlement and 2,000 ms of
+silence since the last accepted immediate input in this session and turn.
+The two waits overlap. A promoted prompt opening its own turn starts the same
+window before the first model request. Further accepted corrections reset it;
+ordinary FIFO entries do not. Keep IDs and attachments independent and include
+the batch in acceptance order. Later arrivals after consumption use the next
+window. Stop, terminal failure and disposal must not dispatch a stale batch.
+A live provider request is not rewritten or aborted. Main owns
 attachment validation and transcript persistence as for ordinary prompts.
+
+Skip unstarted calls in the previous decision, including calls awaiting Host
+admission. Pair each with one non-success result (`steeringSkipped` in UI
+details), not a mutation failure or a Stop. Await already admitted operations,
+including local shell, reads and external tools. Do not assume a remote or
+uncertain external operation has stopped. Steering does not accelerate automatic
+background execution. A new decision starts with fresh admission identities.
 
 Queued input retains its renderer message id when pi consumes it, including
 when another input arrives before the initial user message has been consumed.
@@ -365,17 +378,25 @@ the main session and its builtin subagents skip only the ten-retry ceiling for
 `NETWORK_ERROR`, `TIMEOUT`, `STREAM_FAILED`, retryable `PROVIDER_ERROR`
 (including 5xx gateway failures), and `PROVIDER_RATE_LIMITED`. The same backoff,
 `Retry-After` precedence, visible retry status, and abort/Stop path remain in
-force. Non-retryable errors, context recovery, compaction, tool execution, and
-one-shot completions are unchanged. The setting can keep billing requests alive
+force. Non-retryable errors, context recovery, compaction, and tool execution
+keep their existing behavior. The setting can keep billing requests alive
 indefinitely until the user stops the turn.
-Settings reads expose an explicit boolean for this flag: absent or disabled
-values normalize to `false`. Read-modify-write operations on unrelated settings
-must remain valid without enabling retries; non-boolean writes stay invalid.
-Each retry is abortable and reports its current backoff through the normalized
-status event. The `retrying` activity carries the classified error code, the
-bounded/redacted provider message, and the HTTP status when known. The main
-session, builtin subagents, and plugin one-shot completions use the same
-codes, budget size, and precedence.
+
+`providerRetryRules` supplements the default policy without changing its
+budgets, pacing or cancellation. An absent or empty list enables no additional
+retries. Each of up to 32 rules selects an exact provider ID and at least one
+of an HTTP error status (integer 400–599) and a literal, case-insensitive
+substring of the provider error message. Both conditions must match if given;
+any matching rule suffices. Provider IDs and keywords are trimmed and limited
+to 256 and 200 UTF-16 code units respectively. Invalid lists are rejected on
+write and treated as empty on read. Rules cannot retry local failures or aborts.
+Changing rules applies to the next turn, including on a reused runtime.
+
+`infiniteProviderRetry` remains an independent boolean, normalized to `false`
+when absent. A custom rule does not by itself enable infinite retries.
+Main-session and subagent retries are abortable and report their backoff through
+the normalized status event. The `retrying` activity carries the classified
+error code, bounded/redacted provider message, and HTTP status when known.
 
 When the retry budget is exhausted, the final assistant error and lifecycle
 `error` are emitted once. Provider failures carry bounded diagnostics in
@@ -579,8 +600,9 @@ resolver rejects non-native selections with `CONTEXT_COMPACTION_FAILED`
 before it looks up provider credentials. There is no session or project override.
 
 Native strategies are internal policies, not bundled plugin packages. Both use
-inline automatic checkpoints at 90% of the derived `hardLimit` and accept
-`new_context` requests. Neither speculates in the background. A plugin strategy
+inline automatic checkpoints at their policy-specific threshold (below the host
+`hardLimit`) and accept `new_context` requests. Neither speculates in the
+background. A plugin strategy
 instead projects each logical request, including the first and tool follow-ups,
 using the plan contract in `07-plugins/16-trusted-extensions.md` §5.1. The host
 journals originals, validates the projection and checks the effective budget
@@ -607,9 +629,11 @@ For every pi loop turn:
    accounts for instruction and tool-schema history as projected for the
    selected adapter, including chronological updates when it retains them and
    updates that are still waiting to be journaled at dispatch.
-3. below 90% of `hardLimit`, and with no pending model request, the next turn
-   proceeds unchanged (a budget reminder may be added to that request)
-4. at or above the 90% trigger, or when the model called `new_context`,
+3. below the active strategy's automatic compaction threshold, and with no
+   pending model request, the next turn proceeds unchanged (a budget reminder
+   may be added to that request)
+4. at or above the active strategy's automatic compaction threshold, or when
+   the model called `new_context`,
    compaction runs synchronously before the next provider request. In the
    summary family, generation is mandatory; the runtime preflights the summary
    input against the model window, reduces it once, and then splits a range that
@@ -686,17 +710,36 @@ every system update into the leading system message, it is a request-only user
 message that is neither persisted nor carried into the next run. Neither
 reminder is shown in the transcript.
 
-The hard boundary is the model context window minus request headroom. Automatic
-compaction starts at 90% of `hardLimit`; this deterministic margin is not
-configurable. Headroom is the maximum of a 16,384-token reserve floor, model
-maximum output capped at 25% of the context window, and a 5% safety margin. The
-reserve floor is itself capped at half the window. The cut-point target used by
-the runtime-owned preparation is derived from the model window as 20% of the hard budget clamped to
-8,000–64,000 tokens, then capped at half the hard budget; it decides where the
-boundary falls, not what survives it. The active-user retention limit is
-20,000 tokens, capped at half the hard budget so retention alone cannot fill a
-small window and leave the summary no room. Codex style shares this aggregate
-user budget. None of these values are configurable.
+Cancellation before checkpoint submission prevents the append. Once the host
+confirms an append, the runtime adopts that boundary even if the turn was
+cancelled while awaiting confirmation. Cancellation still stops the turn.
+
+Context budgets are separated into five responsibilities (issue #3114), evaluated
+on the model's effective context window (clamped by `catalogContextWindow` when
+known) and effective input limit `W` (further bounded by any independent
+`limit.input < limit.context` or `inputLimit`):
+
+1. **Automatic compaction threshold (`autoCompactAt`)** — owned by the active
+   built-in policy and independent of `model.maxTokens`:
+   - `pi-desktop` (default): `W - min(max(16,000, floor(W * 0.15)), floor(W * 0.25))`
+     (85% on 128K–1M windows; 75% on 32K–64K small windows).
+   - `codex`: `floor(W * 0.90)` (90% of `W`).
+   Always clamped to `<= hardLimit`. None of these thresholds are user-configurable.
+2. **Host hard request boundary (`hardLimit`)** — `W - requestHeadroom`, where
+   `requestHeadroom = min(W - 1, min(max(4,096, ceil(W * 0.05)), floor(W * 0.08)))`.
+   Decoupled from `model.maxTokens` so high output capabilities never reject safe
+   requests ahead of `autoCompactAt`.
+3. **Dynamic output budget (`clampOutputToContext`)** — caps actual wire output
+   tokens against `model.maxTokens` (defaulting to 8,192 when absent/invalid)
+   and remaining window space (`contextWindow - inputTokens - min(max(4,096, 1%), 5%)`).
+4. **Summary budget** — derives its output allowance independently from
+   `min(floor(contextWindow * 0.20), model.maxTokens)` before applying the #3099
+   convergence caps, and bounds summary prompt input by both total window and
+   any independent `inputLimit`.
+5. **Retained context budget** — the cut-point target used by runtime-owned
+   preparation is 20% of `hardLimit` clamped to 8,000–64,000 tokens (capped at
+   half `hardLimit`); the active-user / Codex user retention limit is 20,000
+   tokens capped at half `hardLimit`. None of these values are configurable.
 
 **Estimate calibration (D606).** Every threshold above is compared against one
 number, corrected against observed request usage. The runtime estimator anchors
@@ -1085,7 +1128,10 @@ when the history fits, while over-budget or oversized images become safe
 8000 px (D675). A pixel-limit rejection does not consume the aggregate byte
 budget, so an older image that still fits is inlined. Every provider request also replaces any image block past that
 pixel limit, in user prompts and tool results alike, with a text notice naming
-its size, so a session that already holds one recovers. An image whose message names it inline (`inlinePath`) is
+its size, so a session that already holds one recovers. For `anthropic-messages`
+requests with more than 20 remaining user and tool-result images combined,
+the final request uses a 3000 px longest-edge limit instead. This projection
+leaves stored images unchanged. An image whose message names it inline (`inlinePath`) is
 spliced back into the prompt at that position, so a restored turn keeps the
 order the user wrote. Reads are bounded by the admitted file size. Base64 is
 transient and never restored into durable UI messages or transcript records.
@@ -1479,17 +1525,21 @@ track the effective alternative, including after settlement and reload. If all
 alternatives fail, the result remains `failed` with the final provider error.
 See [ADR subagent-model-fallback](../../adr/subagent-model-fallback.md).
 
-**Context budget and compaction (ADR 0299, D623).** A delegate has the same
-window protection the session has, derived the same way. The budget comes
-from the model the run actually resolved — a `Task.model` override, a
-definition pin, or the inherited session model — through the shared
-derivation of §5.1, so `hardLimit` is that window minus the same request
-headroom and a per-definition `maxTokens` cap participates as the output
-budget. At a delegate turn boundary the run re-estimates its own context and
-starts compaction at `floor(hardLimit * 0.9)`, before the next provider
-request. A compaction result must still fit below `hardLimit`; that remains
-the non-negotiable provider-request guard. The retention mode follows the
-same lifecycle rule as the session, and there is no pre-computation.
+**Context budget and compaction (ADR 0299, D623, issue #3114).** A delegate has
+the same window protection and strategy threshold rules the session has,
+evaluated against the model the run actually resolved — a `Task.model` override,
+a definition pin, or the inherited session model — through the shared
+derivation of §5.1. The delegate inherits the session's built-in strategy rule
+(`codex` vs `pi-desktop`; third-party plugin selections inherit `pi-desktop` for
+in-memory delegate compaction) on its own model window and never reuses the
+parent's absolute token threshold. Per-definition `maxTokens` caps constrain
+the delegate's wire output via `clampOutputToContext` without pulling the
+automatic compaction trigger earlier. At a delegate turn boundary the run
+re-estimates its own context and starts compaction at its strategy's
+`autoCompactAt` before the next provider request. A compaction result must still
+fit below `hardLimit`; that remains the non-negotiable provider-request guard.
+The retention mode follows the same lifecycle rule as the session, and there is
+no pre-computation.
 
 When a summary cannot be generated or installed below the hard limit, the run
 degrades: it keeps the original task brief plus the most recent message(s),
@@ -2364,6 +2414,11 @@ The base runtime system section keeps shell dialect, scratch-variable syntax and
 legacy settings); only an explicit `false` disables automatic background Bash
 continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
 
+Agent instructions choose Bash mode by command lifetime, not the word
+"background". Omit `runInBackground` for finite tests, builds and staggered
+jobs; reserve it for persistent services. Use the returned `delivery` to
+identify which outcomes can resume the session.
+
 - **Yielded finite Bash (`BackgroundTaskKind::Yielded`):** Foreground commands
   start with a 60s budget (explicit cap raised to 24h / `86_400`s). If a finite
   command yields to the background at 10s without an explicit timeout, its
@@ -2400,7 +2455,12 @@ breaker is separate.
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal
 `state` and `exitCode`). Main uses trusted in-process identity through
-AgentHost admission; active turns and queued user input win. Neither coordinator
+AgentHost admission. Occupied turns, approval gates, held queues and explicit
+promotions retain priority. Ordinary FIFO entries wait for finite work, pending
+or claimed results, recovery and the final automatic turn. Only trusted
+continuations can pass that FIFO. Group deliveries by session and source turn;
+carry the originating turn and root request through subsequent handoffs.
+Neither coordinator
 counts normal continuations or imposes a frequency budget. Three consecutive
 identical Bash failures stop only further Bash delivery until user input.
 Bash results enter the transcript as `BashOutput` tool results; subagent reports
@@ -2439,6 +2499,10 @@ Main freezes ordered membership on first attempt. Retry the same `TaskReport`
 identity separately from newer results. A claim is a lease, not acceptance.
 After acceptance retry only outstanding item ACKs, not the prompt or the task.
 An ambiguous prompt waits for evidence from its original turn and sidecar.
+An idle confirmation without a receipt leaves an unconfirmed report and
+releases the gate without replay or success. Missing configuration and other
+permanent rejections are visible failures; bound retries of other non-busy
+pre-admission errors. Busy deferrals are not failures.
 Confirmed exit of that sidecar retires the outstanding dispatch and preserves
 its report as delivery unconfirmed, without admitting a duplicate prompt.
 For TaskReport prompts the sidecar marks explicit pre-dispatch RPC errors

@@ -659,4 +659,165 @@ describe("Task delegation on the real child loop", () => {
     expect(JSON.stringify(f.requests.at(-1)?.messages)).toContain("Saved exactly once.");
     expect(writes).toBe(1);
   });
+
+  it("keeps post-compaction TaskList retained state invariant to archived child body size across two sessions and loads only the selected chain on resume", async () => {
+    const buildArchive = (sessionTag: string, bodyBytes: number): UiMessage[] => {
+      const padding = "x".repeat(bodyBytes);
+      const readPayload = { content: [{ type: "text", text: `line1\nline2\n${padding}` }] };
+      const rows: UiMessage[] = [
+        {
+          id: `${sessionTag}-task-a`,
+          role: "tool",
+          toolCallId: `${sessionTag}-call-a`,
+          toolName: "Task",
+          toolStatus: "success",
+          content: "",
+          createdAt: "2026-01-01T00:00:01.000Z",
+          toolArgs: { agent: "fixer", task: `Fix ${sessionTag} chain A` },
+          toolResult: {
+            details: {
+              delegationId: `${sessionTag}-del-a`,
+              agent: "fixer",
+              status: "completed",
+              modelId: "child",
+            },
+          },
+        },
+        {
+          id: `${sessionTag}-read-a`,
+          role: "tool",
+          toolCallId: `${sessionTag}-read-call-a`,
+          toolName: "Read",
+          toolStatus: "success",
+          parentToolCallId: `${sessionTag}-call-a`,
+          agentName: "fixer",
+          content: JSON.stringify(readPayload),
+          toolArgs: { path: "src/target.ts" },
+          toolResult: readPayload,
+          createdAt: "2026-01-01T00:00:02.000Z",
+        },
+        {
+          id: `${sessionTag}-asst-a`,
+          role: "assistant",
+          parentToolCallId: `${sessionTag}-call-a`,
+          agentName: "fixer",
+          content: `Chain A finding for ${sessionTag}`,
+          createdAt: "2026-01-01T00:00:03.000Z",
+        },
+        {
+          id: `${sessionTag}-task-b`,
+          role: "tool",
+          toolCallId: `${sessionTag}-call-b`,
+          toolName: "Task",
+          toolStatus: "success",
+          content: "",
+          createdAt: "2026-01-01T00:00:04.000Z",
+          toolArgs: { agent: "fixer", task: `Inspect ${sessionTag} chain B` },
+          toolResult: {
+            details: {
+              delegationId: `${sessionTag}-del-b`,
+              agent: "fixer",
+              status: "completed",
+              modelId: "child",
+            },
+          },
+        },
+      ];
+      for (let i = 0; i < 64; i++) {
+        const payload = { content: [{ type: "text", text: `chain-b-secret-${sessionTag}-${i}-${padding}` }] };
+        rows.push({
+          id: `${sessionTag}-bash-b-${i}`,
+          role: "tool",
+          toolCallId: `${sessionTag}-bash-call-b-${i}`,
+          toolName: "Bash",
+          toolStatus: "success",
+          parentToolCallId: `${sessionTag}-call-b`,
+          agentName: "fixer",
+          content: JSON.stringify(payload),
+          toolArgs: { command: `echo ${i}` },
+          toolResult: payload,
+          createdAt: "2026-01-01T00:00:05.000Z",
+        });
+      }
+      return rows;
+    };
+
+    const pagedHost = (allRows: UiMessage[]) => (method: string, params?: unknown) => {
+      if (method !== "session.get") return undefined;
+      const req = (params ?? {}) as { messageLimit?: number; messageBefore?: number };
+      const end = req.messageBefore ?? allRows.length;
+      const limit = req.messageLimit ?? 32;
+      const start = Math.max(0, end - limit);
+      return {
+        session: {
+          messages: allRows.slice(start, end),
+          messageStart: start,
+          messageEnd: end,
+          hasMoreBefore: start > 0,
+          messageRevision: "rev-1",
+        },
+      };
+    };
+
+    const retainedBytesForBodySize = async (bodyBytes: number) => {
+      const f = await modelServer((req, res) => reply(res, req.model, "Resumed OK."));
+      const rows1 = buildArchive("s1", bodyBytes);
+      const rows2 = buildArchive("s2", bodyBytes);
+      const s1 = session(f.provider("child"), pagedHost(rows1), { history: [], archivedHistory: true });
+      const s2 = session(f.provider("child"), pagedHost(rows2), { history: [], archivedHistory: true });
+
+      const list1 = await tool(s1.runtime, "TaskList").execute("list-1", {});
+      const list2 = await tool(s2.runtime, "TaskList").execute("list-2", {});
+      expect(list1.details).toMatchObject({
+        resumable: [
+          { agent: "fixer", delegationId: "s1-del-b", files: [] },
+          { agent: "fixer", delegationId: "s1-del-a", files: ["src/target.ts"] },
+        ],
+      });
+      expect(list2.details).toMatchObject({
+        resumable: [
+          { agent: "fixer", delegationId: "s2-del-b", files: [] },
+          { agent: "fixer", delegationId: "s2-del-a", files: ["src/target.ts"] },
+        ],
+      });
+
+      const rt1 = s1.runtime as unknown as { transcriptHistory: UiMessage[]; delegationChains: { resumableList: (opts: { runningDelegationIds: Set<string> }) => unknown } };
+      const rt2 = s2.runtime as unknown as { transcriptHistory: UiMessage[]; delegationChains: { resumableList: (opts: { runningDelegationIds: Set<string> }) => unknown } };
+      // Cold post-compaction TaskList must NOT attach archived child rows to transcriptHistory.
+      expect(rt1.transcriptHistory).toHaveLength(0);
+      expect(rt2.transcriptHistory).toHaveLength(0);
+
+      const serializedState =
+        JSON.stringify(rt1.transcriptHistory).length +
+        JSON.stringify(rt1.delegationChains.resumableList({ runningDelegationIds: new Set() })).length +
+        JSON.stringify(rt2.transcriptHistory).length +
+        JSON.stringify(rt2.delegationChains.resumableList({ runningDelegationIds: new Set() })).length;
+
+      // Real selected-chain resume on s1 chain A must load chain A's archived context
+      // (including tool call/result pairing) and never leak chain B's archived bodies.
+      const resumedId = resultId(
+        await tool(s1.runtime, "Task").execute("resume-a", {
+          agent: "fixer",
+          task: "Continue chain A.",
+          resume: "s1-del-a",
+        }),
+      );
+      await waitForTask(s1.runtime, resumedId);
+      const sent = JSON.stringify(f.requests[0]?.messages ?? []);
+      expect(sent).toContain("Fix s1 chain A");
+      expect(sent).toContain("Chain A finding for s1");
+      expect(sent).toContain("src/target.ts");
+      expect(sent).not.toContain("chain-b-secret-s1");
+      // Archived rows from chain B are still absent from transcriptHistory after resuming chain A.
+      expect(rt1.transcriptHistory.some((row) => row.parentToolCallId === "s1-call-b")).toBe(false);
+
+      await s1.runtime.dispose();
+      await s2.runtime.dispose();
+      return serializedState;
+    };
+
+    const smallStateBytes = await retainedBytesForBodySize(256);
+    const largeStateBytes = await retainedBytesForBodySize(16_384);
+    expect(largeStateBytes).toBe(smallStateBytes);
+  });
 });

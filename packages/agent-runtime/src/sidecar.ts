@@ -22,16 +22,14 @@ import {
   type RuntimePromptAttachment,
   type RuntimeProviderConfig,
 } from "./runtime.js";
+import { getSidecarHealth } from "./sidecar-health.js";
 import { SubagentScheduler } from "./subagent-scheduler.js";
 import { dispatchSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
 import type { PluginSkillDef } from "./plugin-skills-prompt.js";
-import type { SessionMessageOrigin, TrustedExtensionSpec } from "@pi-desktop/shared";
+import type { ProviderRetryRule, SessionMessageOrigin, TrustedExtensionSpec } from "@pi-desktop/shared";
 import type { ProjectInstructions } from "./project-instructions.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
-import {
-  normalizeSupportedThinkingLevels,
-  normalizeThinkingLevel,
-} from "./sidecar-config.js";
+import { normalizeSupportedThinkingLevels, normalizeThinkingLevel } from "./sidecar-config.js";
 import { matchesExpectedTurnId } from "./turn-target.js";
 import { applyNodeNetworkProxy } from "./node-proxy.js";
 import { applyAdditiveDefaultCaCertificates } from "./system-ca.js";
@@ -144,6 +142,7 @@ type RuntimeParams = {
   turnId?: string;
   pluginModelContextEnabled?: boolean;
   thinkingLevel?: SessionThinkingLevel;
+  providerRetryRules?: ProviderRetryRule[];
   infiniteProviderRetry?: boolean;
   backgroundJobContinuationEnabled?: boolean;
   backgroundCompletion?: UiMessage;
@@ -182,6 +181,7 @@ type RuntimeParams = {
   contextStrategy?: string;
   attachmentsDir?: string;
   userMessageId?: string;
+  immediateSend?: boolean;
   sessionMessage?: SessionMessageOrigin;
   attachments?: RuntimePromptAttachment[];
 };
@@ -317,6 +317,7 @@ async function runtimeFor(
     reusable.setPluginSkills(pluginSkills);
     reusable.setCompactionSettings(params.compactionSettings);
     reusable.setInfiniteProviderRetry(params.infiniteProviderRetry === true);
+    reusable.setProviderRetryRules(params.providerRetryRules);
     reusable.setBackgroundJobContinuationEnabled(params.backgroundJobContinuationEnabled === true);
     reusable.setFastMode(params.fastMode === true);
     reusable.setMode(mode, modeDefinition);
@@ -354,6 +355,7 @@ async function runtimeFor(
     commandShell: params.commandShell,
     thinkingLevel,
     infiniteProviderRetry: params.infiniteProviderRetry === true,
+    providerRetryRules: params.providerRetryRules,
     backgroundJobContinuationEnabled: params.backgroundJobContinuationEnabled === true,
     fastMode: params.fastMode === true,
     jevApiKey: params.jevApiKey,
@@ -436,7 +438,9 @@ async function handle(method: string, params: any, admission?: ReportAdmission):
       return { ok: true, mode: "host-proxy" };
     }
     case "sidecar.health":
-      return { ok: true, runtimes: runtimes.size };
+      // Retained runtimes may be idle. Never open a service or scan session
+      // files just to decide whether quitting would interrupt work.
+      return getSidecarHealth(runtimes, subagentScheduler, nativePiServiceFactory?.().hasActiveTurn() ?? false);
     case "native.session.list": {
       const service = await getNativePiService();
       return { sessions: await service.list({ projectPaths: nativeProjectPaths(params) }) };
@@ -541,15 +545,13 @@ async function handle(method: string, params: any, admission?: ReportAdmission):
       const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
       admission?.check();
       const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn, admission));
-      const userMessageId =
-        typeof params.userMessageId === "string" && params.userMessageId
-          ? params.userMessageId
-          : undefined;
+      const userMessageId = typeof params.userMessageId === "string" && params.userMessageId ? params.userMessageId : undefined;
       // The per-turn permission ceiling (spec §7.3) is recorded on the
       // durable turn by host-core and enforced on every `tools.execute`; the
       // runtime carries no copy of it.
       const prompt: RuntimePrompt = {
         text: content,
+        immediateSend: params.immediateSend === true,
         cacheWarmingEligible: params.cacheWarmingEligible === true,
         ...(params.backgroundCompletion ? { backgroundCompletion: params.backgroundCompletion } : {}),
         mcpServerIds: parseMcpServerIds(params.mcpServerIds),

@@ -146,10 +146,14 @@ export type QueuedTurnSummary = {
   position: number;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
+  /** The immediate promotion fell back to an ordinary waiting row. */
+  promotion?: "degraded";
   createdAt: string;
 };
 
 export type AgentQueuePushRequest = {
+  /** Admit this draft with the same priority as a manually promoted row. */
+  immediateSend?: boolean;
   sessionId: string;
   content: string;
   startGoal?: boolean;
@@ -292,6 +296,7 @@ export function formatAskToolOutput(
 export type AgentEvent =
   | { type: "agent_start" }
   | { type: "agent_end"; messageIds: string[] }
+  | { type: "request_idle" }
   | { type: "turn_start" }
   | { type: "usage"; usage: MessageUsage }
   | { type: "subagent_usage"; delegationId: string; originTurnId?: string; usage: MessageUsage }
@@ -355,6 +360,8 @@ export type AgentEvent =
   | { type: "status"; status: AgentStatus };
 
 export type AgentEventEnvelope = {
+  requestPending?: boolean;
+  requestTurnIds?: string[];
   sessionId: string;
   turnId?: string;
   ts: number;

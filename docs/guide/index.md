@@ -43,6 +43,18 @@ owns tool execution and the workspace sandbox, the permission gateway, plugin
 host services, RPC, and persistence. The pi sidecar owns the agent loop and
 provider-facing model work.
 
+## Adjust a model's context window
+
+Open the model menu in the Composer and drag the size at the end of a model
+row, or scroll over it. For example, set a 1000K model to 20% to use 200K.
+Focus the size and use Left/Right for 1% steps (Shift for 5%), Home for the
+minimum, or End to reset. Double-click also restores the full window.
+
+The preference follows that model on that provider across sessions. Windows
+of 128K or less stay unchanged. The usage ring updates immediately; reducing
+the window can trigger automatic compaction before the next request, not in
+the middle of a response. Check the ring details for the effective window.
+
 ## Working with the docs
 
 The documentation is English-first at the source-of-truth level. The [中文入口](/zh-CN/)

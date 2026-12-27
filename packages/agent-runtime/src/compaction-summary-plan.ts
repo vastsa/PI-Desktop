@@ -22,7 +22,12 @@ import type { CompactResult, CompactionPreparation, FileOperations, Result } fro
  * `SummaryRequestBudget`.
  */
 
-export type SummaryWindow = { hardLimit: number; requestHeadroom: number };
+export type SummaryWindow = {
+  contextWindow?: number;
+  inputLimit?: number;
+  hardLimit: number;
+  requestHeadroom: number;
+};
 
 export type SummaryPlan<T extends CompactionPreparation> =
   | { kind: "single"; input: T }

@@ -49,6 +49,48 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn bounded_receipts_retain_only_verified_source_ids_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.sqlite");
+        let db = Database::open(&path).unwrap();
+        let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
+        let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let details = [
+            json!({"automaticBackgroundCompletion":true,"sourceTurnId":"source","requestId":"root"}),
+            json!({"automaticSubagentCompletion":true,"delegations":[{"originTurnId":"source","report":"long"}],"requestId":"root"}),
+            json!({"automaticSubagentCompletion":true,"delegations":[{"originTurnId":"source"},{"originTurnId":"other"}]}),
+        ];
+        for (index, detail) in details.iter().enumerate() {
+            let id = format!("receipt-{index}");
+            let message: UiMessage = serde_json::from_value(json!({
+                "id":id,"toolCallId":id,"toolName":if index == 0 {"BashOutput"} else {"TaskReport"},
+                "role":"tool","content":"","createdAt":"2026-11-01T00:00:00Z","status":"complete",
+                "toolResult":{"content":[{"type":"text","text":"x".repeat(100_000)}],"details":detail}
+            })).unwrap();
+            sessions::append_message(&db, &session.id, &message, Some(&turn)).unwrap();
+        }
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        let detail = sessions::get_session_with_options(
+            &db,
+            &session.id,
+            sessions::SessionReadOptions {
+                content_limit: Some(1024),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let page = serialize(&db, detail).unwrap();
+        for index in 0..2 {
+            let result = &page["messages"][index]["toolResult"];
+            assert_eq!(result["details"]["sourceTurnId"], "source");
+            assert_eq!(result["details"]["requestId"], "root");
+            assert!(result.to_string().len() < 4096);
+        }
+        assert!(page["messages"][2]["toolResult"]["details"]["sourceTurnId"].is_null());
+    }
+
+    #[test]
     fn turn_ids_survive_restart_and_bounded_history_without_user_rows() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.sqlite");

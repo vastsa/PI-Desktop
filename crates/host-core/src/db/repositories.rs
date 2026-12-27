@@ -245,7 +245,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27..=44 => {}
+            27..=45 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -372,6 +372,9 @@ impl Database {
         }
         if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 44 {
             super::shared_root_migration::migrate_v44_to_v45(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 45 {
+            super::session_goal_migration::migrate_v45_to_v46(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;
@@ -576,6 +579,16 @@ impl Database {
 
     pub fn get_project_memory(&self, path: &str) -> Result<ProjectMemoryRecord> {
         let key = canonical_project_path(path)
+            .ok_or_else(|| anyhow!("project path must not be blank"))?;
+        self.project_memory_by_registered_path(&key)
+    }
+
+    /// Read an already verified registry key without resolving the directory again.
+    pub(crate) fn project_memory_by_registered_path(
+        &self,
+        path: &str,
+    ) -> Result<ProjectMemoryRecord> {
+        let key = normalize_project_path(path)
             .ok_or_else(|| anyhow!("project path must not be blank"))?;
         let value = self.kv_get(PROJECT_MEMORY_NAMESPACE, &key)?;
         let content = value

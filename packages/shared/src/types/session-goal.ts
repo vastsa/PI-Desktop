@@ -34,6 +34,8 @@ export type SessionGoal = {
   elapsedMs: number;
   /** Epoch ms after which the Host may resume the goal; null means never. */
   nextDueAt: number | null;
+  /** Opaque checkpoint identity; independent of metadata edits. */
+  dueId?: string | null;
   /** The staged-mode run that last carried this goal. */
   lastRunId: string | null;
   /** What the most recent checkpoint reported; null when none was written. */
@@ -72,11 +74,17 @@ export type GoalUpdateRequest = {
   maxTokens?: number | null;
 };
 
+/** The idle run returned by a manual Goal resume, before any turn claims it. */
+export type ResumedGoalRun = Pick<ModeRun, "id" | "revision">;
+
 /** `goals.setStatus`. `achieved` and `abandoned` are final. */
 export type GoalSetStatusRequest = {
   sessionId: string;
+  /** Host-only condition for restoring Pause after failed admission. */
+  expectedIdleRun?: ResumedGoalRun;
   status: SessionGoalStatus;
   expectedRevision: number;
+  expectedDue?: GoalDueSnapshot;
 };
 
 /**
@@ -85,7 +93,10 @@ export type GoalSetStatusRequest = {
  * deadline, so Main has to start the next turn, as it does for
  * `modes.control`. An older Host omits it.
  */
-export type GoalSetStatusResult = GoalResult & { continue?: boolean };
+export type GoalSetStatusResult = GoalResult & {
+  continue?: boolean;
+  resumedRun?: ResumedGoalRun | null;
+};
 
 /** `goals.changed` payload; `goal` is null once the session has none. */
 export type GoalChangedEvent = { sessionId: string; goal: SessionGoal | null };
@@ -113,7 +124,23 @@ export type GoalCheckpointRequest = {
 export type GoalCheckpointResult = { goal: SessionGoal; run: ModeRun };
 
 /** `goals.setNextDue`: schedule (`number`) or cancel (`null`) a resumption. */
-export type GoalSetNextDueRequest = { sessionId: string; nextDueAt: number | null };
+export type GoalSetNextDueRequest = {
+  sessionId: string;
+  nextDueAt: number | null;
+  expectedDue?: GoalDueSnapshot;
+};
+
+/** A deadline and its carrying run can change independently of the revision. */
+export type GoalDueSnapshot = {
+  revision: number;
+  nextDueAt: number;
+  dueId: string;
+  lastRunId: string | null;
+};
+
+/** `goals.resumeDue` checks the polled checkpoint before resuming its idle run. */
+export type GoalResumeDueRequest = { sessionId: string; expectedDue: GoalDueSnapshot };
+export type GoalResumeDueResult = { continue: boolean };
 
 /** `goals.due`: active goals whose resumption is due now. */
 export type GoalDueResult = { goals: SessionGoal[] };

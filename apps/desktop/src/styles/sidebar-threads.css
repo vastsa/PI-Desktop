@@ -54,12 +54,18 @@
 }
 
 .thread-item-meta {
-  /* The action and date overlap in one slot; opacity keeps its width stable. */
+  /* The action and trailing label (date or project name) overlap in one slot;
+     opacity keeps its width stable. */
   display: grid;
   width: max-content;
   flex: 0 0 auto;
   align-items: center;
   justify-items: end;
+}
+
+.thread-item-meta:has(.thread-item-project) {
+  grid-template-columns: minmax(24px, auto);
+  max-width: 40%;
 }
 
 .thread-item-meta > * {
@@ -502,19 +508,34 @@
 
 .thread-item-project {
   min-width: 0;
-  max-width: 40%;
-  margin-left: auto;
+  max-width: 100%;
   overflow: hidden;
   color: var(--ds-text-muted);
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-out),
+    visibility var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-/* Recent rows share one line between task and project identity. Let a long
-   task title take only the space left after the project label. */
-.thread-item.recent-project-session .thread-item-project {
-  flex: 0 0 auto;
+.thread-item:hover .thread-item-project,
+.thread-item:focus-within .thread-item-project,
+.thread-item-meta.is-menu-open .thread-item-project {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@media (hover: none) {
+  .thread-item-meta .thread-item-project {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.sidebar[data-window-blur="true"] .thread-item:hover:not(:has(.thread-item-meta.is-menu-open)) .thread-item-project {
+  opacity: 1;
+  visibility: visible;
 }
 
 /* Multi-select highlight: visually distinct from the single active row. */

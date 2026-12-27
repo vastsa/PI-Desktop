@@ -15,7 +15,8 @@ type CoordinatorDeps = {
   acquireSessionOperation?: (sessionId: string) => Promise<() => void>;
   onRecoveredTask?: (sessionId: string, message: import("@pi-desktop/shared").UiMessage) => void;
 };
-const permanent = new Set(["NOT_FOUND", "SESSION_NOT_FOUND", "PERMISSION_DENIED", "FORBIDDEN", "INVALID_ARGUMENT", "INVALID_PARAMS", "MODE_CONTINUATION_SKIPPED"]);
+const permanent = new Set(["NOT_FOUND", "SESSION_NOT_FOUND", "PERMISSION_DENIED", "FORBIDDEN", "INVALID_ARGUMENT", "INVALID_PARAMS",
+  "MODE_CONTINUATION_SKIPPED", "MODEL_NOT_CONFIGURED", "PROVIDER_NOT_CONFIGURED", "MODEL_NOT_FOUND", "PROVIDER_NOT_FOUND"]);
 function errorCode(error: unknown) {
   const value = error as { errorCode?: string; code?: string | number; data?: { errorCode?: string } } | null;
   return value?.errorCode ?? value?.data?.errorCode ?? value?.code;
@@ -81,7 +82,7 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         if (n < 3) await new Promise(resolve => setTimeout(resolve, 50 * 2 ** n));
       }
       if (chunk.some(id => remaining.has(id))) {
-        schedule(backoff(batch.attempts++));
+        schedule(backoff(batch.receiptRetries++));
         return;
       }
     }
@@ -117,15 +118,21 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         // success nor rejection. Ignore future lease replays of these IDs.
         recovery.show(batch, "delivery_unconfirmed");
         deps.log("Subagent continuation acceptance unconfirmed", code);
+        schedule(backoff(batch.receiptRetries++));
         return;
       }
       batch.dispatch = undefined;
       const busy = code === "AGENT_BUSY";
+      if (!busy && batch.deliveryRetries >= 5) {
+        batch.rejected = typeof code === "string" ? code : "DELIVERY_RETRY_EXHAUSTED";
+        deps.log("Subagent continuation retries exhausted", batch.rejected);
+        return finish(batch);
+      }
       if (!busy) {
         deps.log("Subagent continuation could not start; requeueing", code);
         recovery.show(batch, "delivery_unconfirmed");
       }
-      const delay = busy ? 1000 : backoff(batch.attempts++);
+      const delay = busy ? 1000 : backoff(batch.deliveryRetries++);
       batch.retryAt = Date.now() + delay;
       if (batch.source === deps.getSidecar()) {
         try {
@@ -138,6 +145,18 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
     }
     await finish(batch);
   }
+  async function checkDispatch(batch: ReportBatch, sidecar: DeliveryClient) {
+    const dispatch = batch.dispatch;
+    if (!dispatch || dispatch.sidecar !== sidecar) return;
+    const result = await sidecar.call<{ status?: { isRunning?: boolean } }>("agent.getStatus", { sessionId: batch.sessionId });
+    if (!current(batch) || dispatch !== batch.dispatch || sidecar !== deps.getSidecar()) return;
+    if (batch.acceptedTurnId) return finish(batch);
+    if (result.status?.isRunning !== false) return schedule(backoff(batch.receiptRetries++));
+    batch.rejected = "DELIVERY_UNCONFIRMED";
+    batch.dispatch = undefined;
+    recovery.show(batch, "delivery_unconfirmed");
+    await acknowledge(batch);
+  }
   async function drain() {
     if (disposed || deps.isQuitting() || running) return;
     running = true;
@@ -149,6 +168,10 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
       for (const batch of [...batches.values()]) {
         if (pendingAcks.has(batch)) await acknowledge(batch);
         else if (batch.acceptedTurnId) await finish(batch);
+        else if (batch.dispatch) await checkDispatch(batch, sidecar).catch(error => {
+          deps.log("Subagent receipt status unavailable", error);
+          schedule(backoff(batch.receiptRetries++));
+        });
       }
       const { sessions } = await sidecar.call<{ sessions: { sessionId: string; ids: string[] }[] }>("agent.listPendingSubagentDeliveries", {});
       readFailures = 0;
@@ -162,10 +185,19 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         if (!fresh.length) continue;
         const { deliveries } = await sidecar.call<{ deliveries: SubagentDeliveryItem[] }>("agent.claimSubagentDeliveries", { sessionId, ids: fresh });
         if (!valid(sessionId) || !deliveries.length) continue;
-        const batch = newBatch(sessionId, sidecar, deliveries);
-        batches.set(batch.key, batch);
-        deps.onSettledNotify?.(sessionId, deliveries);
-        await dispatch(batch, host, sidecar);
+        const groups = new Map<string | undefined, SubagentDeliveryItem[]>();
+        for (const item of deliveries) {
+          const group = groups.get(item.originTurnId) ?? [];
+          group.push(item);
+          groups.set(item.originTurnId, group);
+        }
+        for (const group of groups.values()) {
+          if (!valid(sessionId)) break;
+          const batch = newBatch(sessionId, sidecar, group);
+          batches.set(batch.key, batch);
+          deps.onSettledNotify?.(sessionId, group);
+          await dispatch(batch, host, sidecar);
+        }
       }
       for (const batch of existing) {
         const { sessionId, ids } = batch;
@@ -227,7 +259,18 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
     observe(sidecar: DeliveryClient, event: AgentEventEnvelope) {
       for (const batch of batches.values()) if (observePromptReceipt(batch, sidecar, event)) wake();
     },
-    pending: (sessionId: string) => [...batches.values()].some(b => b.sessionId === sessionId && !b.dispatch && !b.rejected),
+    hasOutstandingWork: () => batches.size > 0 || recovery.hasOutstandingWork(),
+    pending(sessionId: string, sources?: Set<string>) {
+      let pending = recovery.recovering(sessionId);
+      for (const batch of batches.values()) {
+        if (batch.sessionId !== sessionId || batch.acceptedTurnId || batch.rejected) continue;
+        pending = true;
+        for (const item of batch.deliveries) if (item.originTurnId) sources?.add(item.originTurnId);
+      }
+      return pending;
+    },
+    received: (sessionId: string) => [...batches.values()].flatMap(batch =>
+      batch.sessionId === sessionId && (batch.acceptedTurnId || batch.rejected) ? batch.ids : []),
     dispose() {
       disposed = true;
       clearTimeout(timer);
@@ -238,33 +281,34 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
 }
 
 /** A failed query is not proof that background work has drained. */
-export async function sessionHasPendingBackgroundWork(sessionId: string, getSidecar: CoordinatorDeps["getSidecar"], getHost: CoordinatorDeps["getHost"]) {
+export async function sessionHasPendingBackgroundWork(sessionId: string, getSidecar: CoordinatorDeps["getSidecar"], getHost: CoordinatorDeps["getHost"], acceptedDeliveryIds: string[] = [], sources?: Set<string>) {
   const sidecar = getSidecar(), host = getHost();
-  let uncertain = false;
+  let pending = false;
   if (sidecar) {
-    const info = await sidecar.call<{ subagents?: { status?: string }[]; pendingDeliveryCount?: number; hasActiveOrPending?: boolean }>(
-      "agent.listSubagents", { sessionId },
-    ).catch(() => { uncertain = true; return null; });
-    if (info?.hasActiveOrPending || (info?.pendingDeliveryCount ?? 0) > 0 || info?.subagents?.some(item => item.status === "running")) return true;
+    const info = await sidecar.call<{ subagents?: { status?: string }[]; pendingDeliveryCount?: number; pendingTurnIds?: string[]; hasActiveOrPending?: boolean }>(
+      "agent.listSubagents", { sessionId, ...(acceptedDeliveryIds.length ? { acceptedDeliveryIds } : {}) },
+    ).catch(() => { pending = true; return null; });
+    for (const turnId of info?.pendingTurnIds ?? []) sources?.add(turnId);
+    if (info?.hasActiveOrPending || (!acceptedDeliveryIds.length && (info?.pendingDeliveryCount ?? 0) > 0) ||
+        info?.subagents?.some(item => item.status === "running")) pending = true;
   }
   if (host) {
     const [list, intents] = await Promise.allSettled([
       host.call<{ tasks?: { sessionId?: string; state?: string; kind?: string }[] }>("backgroundTasks.list"),
-      host.call<{ tasks?: { sessionId?: string }[] }>("backgroundContinuations.list", {}),
+      host.call<{ tasks?: { sessionId?: string }[]; pending?: { sessionId: string; sourceTurnId?: string }[] }>("backgroundContinuations.list", {}),
     ]);
     if (list.status === "rejected" || intents.status === "rejected") return true;
-    if (list.value?.tasks?.some(task => task.sessionId === sessionId && task.state === "running" && task.kind === "yielded") ||
+    for (const task of intents.value?.pending ?? []) {
+      if (task.sessionId === sessionId && task.sourceTurnId) sources?.add(task.sourceTurnId);
+    }
+    if (intents.value?.pending?.some(task => task.sessionId === sessionId) ||
+        (!intents.value?.pending && list.value?.tasks?.some(task => task.sessionId === sessionId && task.state === "running" && task.kind === "yielded")) ||
         intents.value?.tasks?.some(task => task.sessionId === sessionId)) return true;
   }
-  return uncertain;
-}
-
-function formatTemplate(template: string, params: Record<string, string | number>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_match, key: string) => String(params[key] ?? ""));
+  return pending;
 }
 
 export function createAsyncContinuationServices(deps: CoordinatorDeps & {
-  shouldNotifySession: (sessionId: string) => boolean;
   sendToast: (message: string) => void;
   getLocale: () => string;
   onSessionDrained: (sessionId: string) => void;
@@ -273,32 +317,23 @@ export function createAsyncContinuationServices(deps: CoordinatorDeps & {
   const catalog = () => catalogs[resolveLocale(deps.getLocale())].taskDock;
   const backgroundContinuations = createBackgroundContinuationCoordinator({
     ...deps, circuitBreaker,
-    onSettledNotify: (sessionId, count) => {
-      if (!deps.shouldNotifySession(sessionId)) return;
-      const t = catalog();
-      deps.sendToast(count === 1 ? t.toastBashFinishedOne : formatTemplate(t.toastBashFinishedMany, { count }));
-    },
-    onCircuitBreakerTripped(sessionId) {
-      if (deps.shouldNotifySession(sessionId)) deps.sendToast(catalog().toastCircuitBreakerTripped);
+    onCircuitBreakerTripped() {
+      deps.sendToast(catalog().toastCircuitBreakerTripped);
     },
     onSessionSettledWithoutStart: deps.onSessionDrained,
   });
   const subagentContinuations = createSubagentContinuationCoordinator({
     ...deps,
-    onSettledNotify: (sessionId, deliveries) => {
-      if (!deps.shouldNotifySession(sessionId)) return;
-      const t = catalog();
-      deps.sendToast(deliveries.length === 1
-        ? formatTemplate(t.toastSubagentFinishedOne, { name: deliveries[0].agentName })
-        : formatTemplate(t.toastSubagentFinishedMany, { count: deliveries.length }));
-    },
     onSessionSettledWithoutStart: deps.onSessionDrained,
     onAcknowledged: deps.onSessionDrained,
   });
   return {
     circuitBreaker, backgroundContinuations, subagentContinuations,
-    hasPendingBackgroundWork: async (sessionId: string) => subagentContinuations.pending(sessionId) ||
-      sessionHasPendingBackgroundWork(sessionId, deps.getSidecar, deps.getHost),
+    async hasPendingBackgroundWork(sessionId: string, sources?: Set<string>) {
+      const sidecar = deps.getSidecar(), host = deps.getHost();
+      const pending = await sessionHasPendingBackgroundWork(sessionId, deps.getSidecar, deps.getHost, subagentContinuations.received(sessionId), sources);
+      return subagentContinuations.pending(sessionId, sources) || pending || sidecar !== deps.getSidecar() || host !== deps.getHost();
+    },
     dispose() { backgroundContinuations.dispose(); subagentContinuations.dispose(); },
   };
 }

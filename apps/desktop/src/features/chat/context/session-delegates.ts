@@ -1,4 +1,4 @@
-import type { SubagentLiveSummary, UiMessage } from "@pi-desktop/shared";
+import type { SubagentLiveSummary, ThinkingLevel, UiMessage } from "@pi-desktop/shared";
 import { delegationChainMaps } from "../../../lib/assistant-turns";
 import { turnUsageBreakdown } from "../../../lib/context-usage";
 import { delegationIdForMessage, recordedDelegationId } from "../../../lib/subagent-panel";
@@ -13,13 +13,14 @@ import {
   type SubagentTiming,
 } from "../../../lib/subagent-topology";
 import { delegateTaskDescription } from "../../../lib/subagent-transcript";
-import { delegateAgentName, delegateModelId } from "../transcript/model";
+import { delegateAgentName, delegateModelId, delegateThinkingLevel } from "../transcript/model";
 
 export type ContextDelegate = {
   id: string;
   agent: string;
   task: string;
   model: string;
+  thinkingLevel?: ThinkingLevel;
   status: SubagentOutcome;
   /** Running, but its Task call has not returned the delegate handle yet. */
   creating: boolean;
@@ -137,6 +138,7 @@ export function contextDelegates(
       agent: names.get(latest.toolCallId) || delegateAgentName(latest),
       task: delegateTaskDescription(latest).slice(0, 800),
       model: delegateModelId(latest) || usage.get(latest.toolCallId)?.model || argText(latest, "model"),
+      thinkingLevel: delegateThinkingLevel(latest),
       status,
       creating: status === "running" && delegationIsCreating(latest),
       settledMs,

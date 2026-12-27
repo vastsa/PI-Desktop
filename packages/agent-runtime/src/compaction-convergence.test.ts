@@ -10,8 +10,8 @@ import { automaticCompactionThresholdFor, contextBudgetLimitsFor } from "./conte
  * Issue #3099 user path: a real runtime and agent loop against a loopback
  * Chat Completions server. Only the network and Host I/O are faked.
  *
- * Window 100 000 / max output 8 192 → hardLimit 83 616, automatic threshold
- * 75 254, summary cap 4 180 tokens, file appendix cap 522 tokens.
+ * Window 100 000 / max output 8 192 → hardLimit 95 000, PI-Desktop automatic
+ * threshold 84 000, summary cap 4 750 tokens, file appendix cap 593 tokens.
  */
 
 type Body = Record<string, unknown>;
@@ -21,9 +21,9 @@ type Reply =
   | { kind: "status"; status: number; message: string }
   | { kind: "hold"; until: Promise<void> };
 
-const HIGH_USAGE = 80_000;
-const AUTO_THRESHOLD = 75_254;
-const SUMMARY_CAP = 4_180;
+const HIGH_USAGE = 86_000;
+const AUTO_THRESHOLD = 84_000;
+const SUMMARY_CAP = 4_750;
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -282,19 +282,20 @@ describe("checkpoint admission through the runtime (#3099)", () => {
   });
 
   it("shrinks only the retained Codex user tail when it alone keeps the context over the threshold", async () => {
-    // 32K window: hardLimit 16 000, threshold 14 400, retained users up to 8 000 tokens.
-    // Three ~4 000-token requests put the restored history over the threshold,
-    // so the next prompt compacts first.
-    const big = (label: string) => `${label}: ${"please keep these detailed requirements in mind. ".repeat(280)}`;
+    // 16K window (Codex): hardLimit 14 720, threshold 14 400, retained users up to 7 360 tokens.
+    // Three ~3 400-token user turns put the restored history over 14 400, so the next prompt
+    // compacts first; the full 7 360-token retained user tail + ~1 800-token summary + system
+    // prompt + tools (~5 500 tokens) crosses 14 400 until admission shrinks older retained users.
+    const big = (label: string) => `${label}: ${"please keep these detailed requirements in mind. ".repeat(240)}`;
     const createdAt = "2026-01-01T00:00:00.000Z";
     const history = ["first", "second", "third"].flatMap((label, index) => [
       { id: `u-${index}`, role: "user", content: big(label), createdAt, status: "complete" },
       { id: `a-${index}`, role: "assistant", content: `Answered ${label}.`, createdAt, status: "complete" },
     ]) as UiMessage[];
     const f = await fixture({
-      history, contextWindow: 32_000, maxTokens: 4_096, contextStrategy: "codex",
+      history, contextWindow: 16_000, maxTokens: 4_096, contextStrategy: "codex",
       turn: () => ({ kind: "text", text: "Done." }),
-      // A near-cap handoff: with the full 7 808-token user tail it lands just over the threshold.
+      // A near-cap handoff: with the full retained user tail it lands just over 14 400.
       summary: () => ({ kind: "text", text: summaryText("handoff", 195) }),
     });
     await f.prompt("Current request: finish the release notes.");
@@ -304,7 +305,7 @@ describe("checkpoint admission through the runtime (#3099)", () => {
     const checkpoint = f.checkpoints[0]!;
     const details = checkpoint.details as { retainedTailShrunk?: boolean; contextTokens: number };
     expect(details.retainedTailShrunk).toBe(true);
-    const limits = contextBudgetLimitsFor({ contextWindow: 32_000, maxTokens: 4_096 });
+    const limits = contextBudgetLimitsFor({ contextWindow: 16_000, maxTokens: 4_096 }, "codex");
     expect(automaticCompactionThresholdFor(limits)).toBe(14_400);
     expect(details.contextTokens).toBeLessThan(14_400);
     expect(checkpoint.summary).toContain("handoff");

@@ -216,6 +216,7 @@ await withScenario("session-artifacts", async ({ host, workspace, dataDir }) => 
   });
   assert.equal(failedRun.ok, true, JSON.stringify(failedRun));
   assert.equal(failedRun.content.exitCode, 0);
+  assert.equal(failedRun.content.artifactError.code, "ARTIFACT_UNAVAILABLE");
   await endTurn(host, failedCapture.turnId);
   const failedOutput = await realpath(failedRun.content.stdout.trim());
   assert.equal(await readFile(join(failedOutput, "original.txt"), "utf8"), "original");

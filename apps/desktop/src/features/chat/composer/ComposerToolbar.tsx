@@ -19,6 +19,7 @@ import { useExpertsStore } from "../../experts/experts-store";
 import { modeErrorMessage } from "../../modes/mode-run-model";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
+import { composerContextUsage, resolveContextCapacity } from "../../../lib/context-usage";
 import { ComposerControlSlots } from "./ComposerControlSlots";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -142,6 +143,11 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
+  const live = useAppStore(state => state.liveContextWindows);
+  const capped = useAppStore(state => resolveContextCapacity(providerId, modelId, state.providerModels, state.providers, live)?.capped ?? false);
+  const strategy = useAppStore(state => state.settings?.contextStrategy);
+  const enabled = useAppStore(state => state.settings?.contextCompaction?.enabled);
+  const commit = useAppStore(state => state.setModelContextPercent);
   const toolbar = (
     <div className="composer-toolbar">
       <div className="composer-left">
@@ -238,6 +244,7 @@ export function ComposerToolbar({
         {contextUsage ? <ContextUsageInspector {...contextUsage} /> : null}
         <ModelSwitchIndicator sessionId={workSessionId} />
         <ComposerModelPicker
+          contextScrub={{ capped, strategy, enabled, live, commit, used: contextUsage ? composerContextUsage(contextUsage).usedTokens : 0 }}
           t={t}
           controller={modelMenu}
           modelLabel={modelLabel}

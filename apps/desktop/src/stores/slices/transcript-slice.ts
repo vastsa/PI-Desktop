@@ -5,6 +5,7 @@ import type {
 } from "@pi-desktop/shared";
 import { isRenderableAttachment } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { requestPrompt } from "../../lib/continuation-source";
 import { resolveComposerSmartStop } from "../../lib/composer-smart-stop";
 import {
   clearSessionPermissions,
@@ -104,19 +105,8 @@ export function createTranscriptSlice({
       if (index < 0) return;
       const target = state.messages[index];
       if (target.role !== "assistant") return;
-      let userIndex = -1;
-      for (let i = index - 1; i >= 0; i -= 1) {
-        const candidate = state.messages[i];
-        if (
-          candidate.role === "user" &&
-          (candidate.content.trim() || candidate.attachments?.length)
-        ) {
-          userIndex = i;
-          break;
-        }
-      }
-      if (userIndex < 0) return;
-      const root = state.messages[userIndex];
+      const root = requestPrompt(state.messages, index);
+      if (!root) return;
       await get().editUserMessage(root.id, root.content, root.attachments);
     },
 
@@ -527,6 +517,12 @@ export function createTranscriptSlice({
               ),
       }));
       const state = get();
+      if (abortScope === "turn" && abortResult.value && typeof abortResult.value === "object" &&
+          "requestPending" in abortResult.value && abortResult.value.requestPending === true) {
+        submittedDraft?.resolveAbort?.(false);
+        if (runtime.submittedComposerDrafts.get(sessionId) === submittedDraft) runtime.submittedComposerDrafts.delete(sessionId);
+        return;
+      }
       if (state.activeSessionId !== sessionId) {
         submittedDraft?.resolveAbort?.(false);
         runtime.submittedComposerDrafts.delete(sessionId);

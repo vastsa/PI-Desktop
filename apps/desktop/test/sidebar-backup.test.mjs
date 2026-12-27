@@ -8,6 +8,7 @@ import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { registerSidebarPreferencesIpc } = await import("../electron/main/ipc/sidebar-preferences-ipc.ts");
 const { createPluginSessionArchiveService } = await import("../electron/main/services/plugin-session-archive.ts");
+const { createLanOrganization } = await import("../electron/main/lan-webui/organization.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 test("sidebar IPC rejects untrusted callers before reading or writing the selected profile", async t => {
@@ -104,6 +105,29 @@ test("plugin archive updates survive stale startup writes and restore auto-archi
 
   // An ordinary unarchived session has no metadata and restoring it is a true no-op.
   assert.equal(setSessionArchivedInSidebarBackup(root, "new", false), false);
+});
+
+test("a later LAN archive action supersedes an older plugin override", async t => {
+  const root = await mkdtemp(join(tmpdir(), "sidebar-archive-order-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = {
+    openProjectPaths: [], projectSort: "manual", projectMeta: {},
+    sessionView: { sort: "updated", archived: false },
+    sessionMeta: { s1: { archived: false, pinned: true } },
+  };
+  writeSidebarBackup(root, original);
+
+  assert.equal(setSessionArchivedInSidebarBackup(root, "s1", true), true);
+  const organization = createLanOrganization({ dataDir: root });
+  organization.patch({ kind: "session", key: "s1", patch: { archived: false } });
+  assert.equal(readSidebarBackup(root).sessionMeta.s1.archived, false);
+
+  // The next renderer write may still contain its pre-plugin snapshot. The
+  // pending LAN patch must win, while the older plugin override stays cleared.
+  writeSidebarBackup(root, organization.overlay(original));
+  const final = readSidebarBackup(root).sessionMeta.s1;
+  assert.equal(final.archived, false);
+  assert.equal(final.pinned, true);
 });
 
 test("plugin archive service persists before notifying, rejects missing sessions, and stays silent on write failure", async t => {

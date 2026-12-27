@@ -5,6 +5,24 @@ pub(super) fn presents_file(request: &ToolsExecuteParams) -> bool {
     request.tool_name == "Read" && request.args.get("present") == Some(&Value::Bool(true))
 }
 
+pub(super) async fn bind_capture(
+    state: &Arc<Mutex<AppState>>,
+    data: &Path,
+    request: &ToolsExecuteParams,
+    tx: &mpsc::UnboundedSender<String>,
+    local: bool,
+    reviewing: bool,
+) -> Option<Capture> {
+    if !local
+        || !(reviewing
+            || request.tool_name == "Bash"
+            || (presents_file(request) && !request.workspace_only))
+    {
+        return None;
+    }
+    Capture::bind(state, data, request, tx).await
+}
+
 pub(super) async fn present(
     capture: Option<Capture>,
     request: &ToolsExecuteParams,
@@ -51,9 +69,7 @@ pub(super) async fn present(
 }
 
 pub(super) async fn finalize_review(
-    state: &Arc<Mutex<AppState>>,
-    tx: &mpsc::UnboundedSender<String>,
-    data: &Path,
+    capture: Option<Capture>,
     request: &tools::ToolsExecuteParams,
     pending: Option<review::PendingChange>,
     result: &mut tools::ToolsExecuteResult,
@@ -67,11 +83,13 @@ pub(super) async fn finalize_review(
     }
     match review::finalize_with_artifact(&pending) {
         Ok((change, postimage)) => {
-            if let Some((path, digest)) = postimage {
-                if let Some(capture) = Capture::bind(state, data, request, tx) {
-                    capture
-                        .native(change.snapshot_id.clone(), path, digest)
-                        .await;
+            if let (Some((path, digest)), Some(capture)) = (postimage, capture) {
+                if capture
+                    .native(change.snapshot_id.clone(), path, digest)
+                    .await
+                    .is_err()
+                {
+                    result.content["artifactError"] = crate::session_artifacts::capture_error();
                 }
             }
             if let Some(object) = result.content.as_object_mut() {

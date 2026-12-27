@@ -1027,6 +1027,28 @@ describe("SubagentRun watchdogs", () => {
     }
   });
 
+  it("retries matching provider errors with one ten-retry budget", () => {
+    const providerRetryRules = [{ providerId: provider.id, keyword: "invalid" }];
+    const { run } = createRun({ providerRetryRules });
+    const claim = (error: unknown) => run.claimProviderRetry(error, "stream");
+    const unauthorized = classifyAgentError("401: invalid api key");
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized)).toBe(attempt);
+    }
+    expect(claim(unauthorized)).toBeUndefined();
+
+    const { run: infinite } = createRun({ providerRetryRules, infiniteProviderRetry: true });
+    const infiniteClaim = (error: unknown) => infinite.claimProviderRetry(error, "request");
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES + 2; attempt += 1) {
+      expect(infiniteClaim(unauthorized)).toBe(attempt);
+    }
+    expect(infiniteClaim({
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    })).toBeUndefined();
+    expect(infiniteClaim({ ...unauthorized, code: "TURN_ABORTED" })).toBeUndefined();
+  });
+
   it("never terminates the delegate on a turn count", async () => {
     const { run } = createRun();
     // 80 was the highest value the removed clamp ever allowed.
@@ -1065,7 +1087,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const tools = [{
       name: "Read",
       label: "Read",
-      description: "t".repeat(2_200),
+      description: "t".repeat(4_000),
       parameters: Type.Object({}),
       execute: async () => ({
         content: [{ type: "text" as const, text: "unused" }],
@@ -1074,7 +1096,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     }];
     const { run } = createRun({
       provider: smallProvider,
-      systemPrompt: "s".repeat(6_200),
+      systemPrompt: "s".repeat(12_000),
       tools,
     });
     const prompt = vi.spyOn(run.agent, "prompt").mockResolvedValue(undefined);
@@ -1192,7 +1214,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const { run } = createRun({
       fallbackModels: [{ key: "small/small-model", provider: small }],
     });
-    const brief = { role: "user", content: "y".repeat(12_000), timestamp: 1 };
+    const brief = { role: "user", content: "y".repeat(16_000), timestamp: 1 };
     const failure = {
       ...assistantMessage({ content: [], stopReason: "error" }),
       errorMessage: "prompt is too long",
@@ -1225,7 +1247,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const { run, events } = createRun({
       fallbackModels: [{ key: "big/big-model", provider: big }],
     });
-    const brief = { role: "user", content: "y".repeat(12_000), timestamp: 1 };
+    const brief = { role: "user", content: "y".repeat(16_000), timestamp: 1 };
     const failure = {
       ...assistantMessage({ content: [], stopReason: "error" }),
       errorMessage: "prompt is too long",
@@ -1344,9 +1366,12 @@ describe("SubagentRun retries before fallback", () => {
     expect(continued).toHaveBeenCalledOnce();
   });
 
-  it.each([429, 503])("exhausts the shared retry budget before switching after HTTP %s", async (status) => {
+  it.each([402, 429, 503])("exhausts the shared retry budget before switching after HTTP %s", async (status) => {
     const fallback = { ...provider, id: "backup", modelId: "backup-model" };
-    const { run } = createRun({ fallbackModels: [{ key: "backup/backup-model", provider: fallback }] });
+    const { run } = createRun({
+      providerRetryRules: [{ providerId: provider.id, statusCode: 402 }],
+      fallbackModels: [{ key: "backup/backup-model", provider: fallback }],
+    });
     const state = run.agent.state;
     const attempts: string[] = [];
     const attempt = async () => {

@@ -28,6 +28,7 @@ export function carryProjectPluginView({
   to: { session: SessionSummary | undefined; context: WorkPanelContext };
 }): WorkPanelContext | null {
   if (!from.context.open || !from.session || !to.session || from.session.id === to.session.id) return null;
+  if (to.context.dismissed) return null;
   const project = localProject(from.session);
   if (!project || localProject(to.session) !== project) return null;
   const active = from.context.tabs.find((tab) => tab.id === from.context.activeTabId);

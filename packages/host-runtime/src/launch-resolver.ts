@@ -9,6 +9,7 @@ import {
   isActiveInProject,
   isCommandShellCatalog,
   normalizeMode,
+  normalizeProviderRetryRules,
   resolveBindingLimits,
   trustedExtensionAgentKeyFromProviderId,
   type CommandShellCatalog,
@@ -25,6 +26,7 @@ import {
   loadInstructionChain,
   loadSubagentDefinitions,
   modelConfigWithBinding,
+  modelConfigWithContextPercent,
   optionalProviderHeaders,
   resolveSubagentProviders,
   visionFromModelConfig,
@@ -197,7 +199,9 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
   function effectiveModelConfig(provider: HostProviderRecord, modelId: string, baseUrl: string | undefined) {
     const storedModel = bindingForModel(provider, modelId);
     const resolvedLimits = resolveBindingLimits(catalogModelConfig(provider, modelId, baseUrl), storedModel);
-    const modelConfig = modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding);
+    const modelConfig = modelConfigWithContextPercent(
+      modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding), storedModel?.contextWindowPercent,
+    );
     return { modelConfig, capabilities: capabilitiesFromModelConfig(modelConfig), storedModel };
   }
 
@@ -384,6 +388,7 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
         mode: normalizeMode(overrides.mode ?? sessionMode ?? defaultMode ?? "agent"),
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
+        providerRetryRules: normalizeProviderRetryRules(settings.providerRetryRules),
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
         contextStrategy,
         commandShell,

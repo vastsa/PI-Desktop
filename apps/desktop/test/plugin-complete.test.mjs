@@ -15,6 +15,8 @@ register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const { PluginRuntime } = await import("../electron/main/plugin-runtime.ts");
 const { createPluginCompletion, readPluginSessionContext, listReadyPluginModels, pluginCompleteContext, parsePluginModelKey } =
   await import("../electron/main/plugin-agent-complete.ts");
+const { ModelsDevCatalog, catalogModelConfigFor } = await import("../electron/main/models-dev-catalog.ts");
+const { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding } = await import("@pi-desktop/agent-runtime");
 
 function forkPluginProcess({ entry }) {
   const child = fork(entry, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
@@ -422,4 +424,116 @@ test("the public plugin completion only reads transcript context when requested"
   rejectRewrittenSnapshot = true;
   await assert.rejects(complete({ modelKey: "prov/model", sessionId: launchMetadata.id, includeSessionContext: true }), /changed transcript window/);
   assert.equal(prompts.length, 2);
+});
+
+test("plugin completion with omitted thinkingLevel avoids THINKING_LEVEL_MINIMAL on Gemini Pro", async () => {
+  const catalog = new ModelsDevCatalog({
+    catalogPath: join(desktopRoot, "resources/models.dev/api.json"),
+  });
+  assert.equal(await catalog.ensureLoaded(), true);
+
+  const bindingsByModel = {
+    "gemini-3.1-pro-preview": {
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      // Legacy binding shape that still lists "off" alongside effort levels.
+      thinkingLevels: ["off", "low", "medium", "high"],
+    },
+    "gemini-3-pro-preview": {
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      // google has no bundled models.dev entry for this id (only third-party relays);
+      // the explicit binding enables reasoning without a catalog thinkingLevelMap.
+      thinkingLevels: ["off", "low", "medium", "high"],
+    },
+    "gemini-3-pro-custom": {
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      thinkingLevels: [],
+    },
+    "gemini-3-flash-preview": {
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      thinkingLevels: ["minimal", "low", "medium", "high"],
+    },
+  };
+
+  const capturedBodies = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    capturedBodies.push(JSON.parse(String(init?.body)));
+    const chunk = (body) => `data: ${JSON.stringify(body)}\n\n`;
+    return new Response(
+      chunk({ candidates: [{ content: { role: "model", parts: [{ text: "Short Title" }] }, index: 0 }] }) +
+        chunk({
+          candidates: [{ content: { role: "model", parts: [] }, finishReason: "STOP", index: 0 }],
+          usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
+        }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  };
+
+  try {
+    const complete = createPluginCompletion({
+      getHost: () => ({
+        async call(method) {
+          if (method === "settings.get") return {};
+          if (method === "session.getMetadata") return { session: null };
+          throw new Error(`unexpected host call: ${method}`);
+        },
+      }),
+      async resolveAgentRuntimeLaunch(_sessionId, _session, _settings, overrides) {
+        const modelId = overrides.modelId;
+        const catalogConfig = catalogModelConfigFor(catalog, {
+          providerId: "google",
+          vendorKey: modelId === "gemini-3-pro-custom" ? "custom" : "google",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+          apiStyle: "google_generative_ai",
+          modelId,
+        });
+        const modelConfig = modelConfigWithBinding(catalogConfig, bindingsByModel[modelId]);
+        const caps = capabilitiesFromModelConfig(modelConfig);
+        return {
+          providerId: "google",
+          modelId,
+          sidecarParams: {
+            provider: {
+              id: "google",
+              name: "Google Gemini",
+              vendorKey: "google",
+              apiStyle: "google_generative_ai",
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+              modelId,
+              apiKey: "AIza-test",
+              authKind: "api_key",
+              ...caps,
+              modelConfig,
+            },
+            thinkingLevel: clampThinkingLevel(caps, overrides.thinkingLevel ?? "off"),
+          },
+        };
+      },
+      vendorOAuth: {},
+    });
+
+    for (const [modelId, expectedLevel] of [
+      ["gemini-3.1-pro-preview", "LOW"],
+      ["gemini-3-pro-preview", "LOW"],
+      ["gemini-3-pro-custom", "LOW"],
+      ["gemini-3-flash-preview", "MINIMAL"],
+    ]) {
+      const before = capturedBodies.length;
+      const result = await complete({
+        modelKey: `google/${modelId}`,
+        messages: [{ role: "user", content: "Summarize this conversation." }],
+      });
+      assert.equal(result.text, "Short Title");
+      assert.equal(capturedBodies.length, before + 1);
+      const thinking = capturedBodies.at(-1)?.generationConfig?.thinkingConfig;
+      assert.equal(thinking?.thinkingLevel, expectedLevel, modelId);
+      assert.equal(thinking?.thinkingBudget, undefined, modelId);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

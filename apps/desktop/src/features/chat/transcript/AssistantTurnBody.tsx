@@ -67,7 +67,10 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
   toolsRef.current = tools;
   // Delegation status/timing depends on actual tool messages, never on thinking
   // or text and never on a Task's attached child transcript identity.
-  const delegationItems = useMemo(() => tools.map((message) => ({ kind: "tool" as const, message })), [tools]);
+  const delegationItems = useMemo(() => {
+    const items = entry.reports ? [...new Set([...tools, ...entry.reports])] : tools;
+    return items.map((message) => ({ kind: "tool" as const, message }));
+  }, [tools, entry.reports]);
   const paneSessionId = useSlotSessionId();
   const sessionId = useAppStore((state) => paneSessionId || state.activeSessionId);
   const liveSubagents = useLiveSubagentIndex(sessionId);
@@ -133,10 +136,11 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
           turnId={entry.id}
           processParts={process}
           turnParts={entry.parts}
+          modelMessages={entry.modelMessages}
           visibleSteps={visibleSteps}
           isActive={isActive}
           failed={summary.hasError || outcome === "failed" || outcome === "timed_out" || outcome === "denied"}
-          stopped={outcome === "stopped" || outcome === "aborted"}
+          stopped={summary.stopped || outcome === "stopped" || outcome === "aborted"}
           activity={runtimeActivity}
         >
           {segments.map((segment) => {

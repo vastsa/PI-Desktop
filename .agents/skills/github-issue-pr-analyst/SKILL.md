@@ -38,7 +38,7 @@ description: Maintain and review GitHub Issues and Pull Requests. Use for Issue 
 | 用户请求 | 工作流 |
 |---|---|
 | 单个 Issue 是什么、描述是否清楚 | `workflows/issue/quick-read.md` |
-| Issue 分类、优先级、标签、下一步 | `workflows/issue/triage.md` |
+| Issue triage, priority, labels, follow-up or next action | `workflows/issue/triage.md` |
 | Bug 复杂调查 | `workflows/issue/bug-investigation.md`，必要时加载 `workflows/agents/` |
 | Feature 是否足够清楚、是否值得讨论 | `workflows/issue/feature-assessment.md` |
 | Issue 是否重复/相关 | `workflows/issue/relationship-check.md` |
@@ -47,7 +47,7 @@ description: Maintain and review GitHub Issues and Pull Requests. Use for Issue 
 | PR 做了什么 | `workflows/pr/understanding.md` |
 | PR 代码审查 | `workflows/pr/review.md` |
 | PR 是否重复/已被实现 | `workflows/pr/duplicate-check.md` |
-| PR 风险与合并准备度 | `workflows/pr/risk-assessment.md` |
+| PR risk or any readiness recommendation, including batch reviews | `workflows/pr/risk-assessment.md` |
 | 最近 N 个 PR | `workflows/batch/recent-prs.md` |
 | 多个 Issue/PR 之间的关联 | `workflows/batch/relationship-clustering.md` |
 
@@ -121,7 +121,7 @@ Bug 根因、PR 测试状态、修复是否合入等重要判断必须标注证�
 - 单个简单 Issue：先给一句话复述，再说充分度和下一步。
 - 批量任务：优先用表格，短摘要，风险高的排前面。
 - 深度 Bug/PR：证据与结论对应，区分事实、作者陈述、假设和未知。
-- 对外回复：使用仓库的沟通语言，简洁、礼貌、不承诺未确认的时间表。
+- Draft public replies in the original Issue or PR author's language, not the latest commenter's or the repository default. If ambiguous, check the author's own prose; flag any remaining uncertainty. Be concise and polite without promising an unconfirmed timeline.
 - 不要把“未发现重复”写成“确定不存在重复”；应说明搜索状态、关键词范围和未检查的候选项。
 
 ## 10. 参考资料加载

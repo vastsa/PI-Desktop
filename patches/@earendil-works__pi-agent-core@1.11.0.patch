@@ -1,5 +1,5 @@
 diff --git a/dist/agent-loop.js b/dist/agent-loop.js
-index cf5c4200c557dc8aac150c0903e21f64e24ccea1..64272a953e8d1c2148f4ee80ace81db9cf64c529 100644
+index 32b3f10b97069f507dd376ff2257968abe19c145..75b3a0ffaee7c0da77e270d3a9863db49c6e424e 100644
 --- a/dist/agent-loop.js
 +++ b/dist/agent-loop.js
 @@ -300,6 +300,12 @@ async function streamAssistantResponse(context, config, signal, emit, streamFunc
@@ -16,7 +16,7 @@ index cf5c4200c557dc8aac150c0903e21f64e24ccea1..64272a953e8d1c2148f4ee80ace81db9
                      partialMessage = event.partial;
                      context.messages[context.messages.length - 1] = partialMessage;
 diff --git a/dist/agent.js b/dist/agent.js
-index e34d91afe7aa539ffff9f886352b02f23a1a51ea..ca4de6b800ea7f1b69a20f72ac852bffbdb32600 100644
+index 14f0ff6eeb0ae10565f2d86241d4aedd50e017ee..a6675fe58de665b6285adebd01f77c9d2cdbe99b 100644
 --- a/dist/agent.js
 +++ b/dist/agent.js
 @@ -1,3 +1,4 @@
@@ -24,7 +24,7 @@ index e34d91afe7aa539ffff9f886352b02f23a1a51ea..ca4de6b800ea7f1b69a20f72ac852bff
  import { createInitialSystemMessage, getCurrentSystemMessage, getCurrentSystemPrompt, toToolDeclaration, } from "@earendil-works/pi-ai";
  import { runAgentLoop, runAgentLoopContinue } from "./agent-loop.js";
  import { getDefaultStreamFn } from "./stream-fn.js";
-@@ -366,6 +367,7 @@ export class Agent {
+@@ -370,6 +371,7 @@ export class Agent {
          }
      }
      async handleRunFailure(error, aborted) {
@@ -32,7 +32,7 @@ index e34d91afe7aa539ffff9f886352b02f23a1a51ea..ca4de6b800ea7f1b69a20f72ac852bff
          const failureMessage = {
              role: "assistant",
              content: [{ type: "text", text: "" }],
-@@ -374,7 +376,8 @@ export class Agent {
+@@ -378,7 +380,8 @@ export class Agent {
              model: this._state.model.id,
              usage: EMPTY_USAGE,
              stopReason: aborted ? "aborted" : "error",

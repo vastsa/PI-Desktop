@@ -104,13 +104,40 @@ export function isReadOnlyToolName(name: string): boolean {
  * targets are deliberately excluded: the parent needs to know what a delegate
  * *saw*, and write serialization is already the path lock's job.
  */
-export function extractReadFiles(rows: readonly UiMessage[]): {
+export type DelegationReadSummary = {
+  target?: string;
+  lineCount: number;
+};
+
+/**
+ * Extract lightweight read metadata from a single delegate read-only tool row
+ * so archive status indexing can drop the raw `toolResult` body immediately.
+ */
+export function summarizeReadToolRow(row: UiMessage): DelegationReadSummary | undefined {
+  if (row.role !== "tool" || !row.toolName || !READ_TOOLS.has(row.toolName)) {
+    return undefined;
+  }
+  const target = readToolTarget(row);
+  const lineCount = readToolLineCount(row);
+  return { ...(target ? { target } : {}), lineCount };
+}
+
+export function extractReadFiles(
+  rows: readonly UiMessage[],
+  summaries?: ReadonlyMap<string, DelegationReadSummary>,
+): {
   files: string[];
   lineCount: number;
 } {
   const files: string[] = [];
   let lineCount = 0;
   for (const row of rows) {
+    const summary = summaries?.get(row.id);
+    if (summary) {
+      if (summary.target) files.push(summary.target);
+      lineCount += summary.lineCount;
+      continue;
+    }
     if (row.role !== "tool" || !row.toolName || !READ_TOOLS.has(row.toolName)) {
       continue;
     }
@@ -542,6 +569,7 @@ function chainStatusFromDetail(
  */
 export function rebuildChainsFromTranscript(
   transcript: readonly UiMessage[],
+  readSummaries?: ReadonlyMap<string, DelegationReadSummary>,
 ): DelegationChain[] {
   const calls: RebuiltTaskCall[] = [];
   const callIndexByToolCallId = new Map<string, number>();
@@ -619,17 +647,40 @@ export function rebuildChainsFromTranscript(
     byDelegationId.set(call.delegationId, group);
   }
 
+  // Index child rows once by parentToolCallId so rebuilding many chains stays
+  // O(transcript.length) instead of O(chains * transcript.length).
+  const rowsByParentCallId = new Map<string, Array<{ index: number; row: UiMessage }>>();
+  for (let index = 0; index < transcript.length; index++) {
+    const row = transcript[index];
+    if (typeof row.parentToolCallId !== "string") continue;
+    let bucket = rowsByParentCallId.get(row.parentToolCallId);
+    if (!bucket) {
+      bucket = [];
+      rowsByParentCallId.set(row.parentToolCallId, bucket);
+    }
+    bucket.push({ index, row });
+  }
+
   const chains: DelegationChain[] = [];
   for (const ordered of grouped.values()) {
     const root = ordered[0];
     let failureStreak: FailureStreak | undefined;
     for (const call of ordered) failureStreak = nextFailureStreak(failureStreak, call.status, call.errorCode);
     const toolCallIds = ordered.map((call) => call.toolCallId);
-    const rows = selectChainRows(transcript, {
-      toolCallIds,
-      agentName: root.agentName,
-    });
-    const reads = extractReadFiles(rows);
+    const uniqueCallIds = new Set(toolCallIds);
+    const indexedRows: Array<{ index: number; row: UiMessage }> = [];
+    for (const callId of uniqueCallIds) {
+      const bucket = rowsByParentCallId.get(callId);
+      if (!bucket) continue;
+      for (const entry of bucket) {
+        if (entry.row.agentName === root.agentName) indexedRows.push(entry);
+      }
+    }
+    if (uniqueCallIds.size > 1 && indexedRows.length > 1) {
+      indexedRows.sort((left, right) => left.index - right.index);
+    }
+    const rows = indexedRows.map((entry) => entry.row);
+    const reads = extractReadFiles(rows, readSummaries);
     const latest = ordered[ordered.length - 1];
     chains.push({
       delegateSessionId: root.delegationId,

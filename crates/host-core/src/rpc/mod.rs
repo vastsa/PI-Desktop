@@ -14,12 +14,14 @@ mod modes_rpc;
 mod plugin_reviews_rpc;
 mod project_group_rpc;
 mod project_remove_rpc;
+mod provider_preferences;
 mod remote_tools;
 mod response_limits;
 mod review_actions_rpc;
 mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
+mod session_append;
 mod session_artifacts_rpc;
 mod session_configuration;
 mod session_display;
@@ -28,11 +30,14 @@ mod session_scratch;
 mod session_turn_admission;
 mod skill_catalog;
 mod todos;
+pub(crate) mod tool_control;
 mod window_corner_rpc;
 mod window_owner;
 mod window_snap_rpc;
 mod worktree_rpc;
 
+#[cfg(test)]
+mod provider_retry_tests;
 #[cfg(test)]
 mod session_mode_create_tests;
 
@@ -428,10 +433,13 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
         }
     });
 
+    let mut plugin_agent_sweep = tokio::time::interval(Duration::from_secs(15));
+    plugin_agent_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut input_error = None;
     let mut writer_done = false;
     'serve: loop {
         tokio::select! {
+            _ = plugin_agent_sweep.tick() => state.lock().await.prune_plugin_agent_runs(),
             event = input_rx.recv() => {
                 let Some(event) = event else {
                     break 'serve;
@@ -927,6 +935,7 @@ fn prompt_enhancement_template_error(field: &str, value: &Value) -> Option<Strin
 fn normalize_settings_value(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
         crate::retired_settings::normalize(object);
+        crate::provider_retry::normalize(object);
         object.remove("planApprovalPermissionMode");
         if object.get("defaultMode").and_then(Value::as_str) == Some("chat") {
             object.insert("defaultMode".into(), Value::String("plan".into()));
@@ -1090,15 +1099,9 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
     let Some(object) = value.as_object() else {
         return Ok(());
     };
-    if object
-        .get("backgroundJobContinuationEnabled")
-        .is_some_and(|value| !value.is_boolean())
-    {
-        return Err(rpc_err(
-            1002,
-            "backgroundJobContinuationEnabled must be a boolean",
-            "INVALID_PARAMS",
-        ));
+    if !crate::provider_retry::valid(object) {
+        let message = "providerRetryRules is invalid";
+        return Err(rpc_err(1002, message, "INVALID_PARAMS"));
     }
     if let Some(key) = crate::retired_settings::invalid_field(object) {
         return Err(rpc_err(1002, format!("{key} is invalid"), "INVALID_PARAMS"));
@@ -1241,6 +1244,7 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
         }
     }
     for key in [
+        "backgroundJobContinuationEnabled",
         "infiniteProviderRetry",
         "keepAwakeWhileRunning",
         "foregroundCacheWarmingEnabled",
@@ -2502,20 +2506,9 @@ pub(crate) async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "providers": list }))
         }
-        "providers.reorder" => {
-            let input: providers::ProviderReorderInput = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let moved = providers::reorder_providers(&st.db, &st.secrets, input)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            if !moved {
-                return Err(rpc_err(
-                    1002,
-                    "provider or reorder target not found",
-                    "INVALID_PARAMS",
-                ));
-            }
-            Ok(json!({ "ok": true }))
+        "providers.reorder" => provider_preferences::reorder(&state, params).await,
+        "providers.setModelContextPercent" => {
+            provider_preferences::context_percent(&state, params).await
         }
         "providers.create" => {
             let input: ProviderCreateInput = serde_json::from_value(params)
@@ -2916,19 +2909,16 @@ pub(crate) async fn handle_request(
                     .ok_or_else(|| rpc_err(1002, "message required", "INVALID_PARAMS"))?,
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
+            let turn_id = params.get("turnId").and_then(Value::as_str);
             let st = state.lock().await;
-            let inserted_user_message_id = sessions::append_message_with_receipt(
+            session_append::append(
                 &st.db,
                 session_id,
                 &message,
-                turn_id.as_deref(),
+                turn_id,
+                params.get("retryFromTurnId"),
+                params.get("retryFromTurnIds"),
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true, "insertedUserMessageId": inserted_user_message_id }))
         }
         "session.saveInflightMessage" => {
             let session_id = params
@@ -3079,6 +3069,16 @@ pub(crate) async fn handle_request(
             let imported = sessions::import_session(&st.db, &summary, &messages)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true, "imported": imported, "skipped": !imported }))
+        }
+
+        // Internal Electron broker RPCs, never forwarded through a plugin or panel bridge.
+        "pluginAgent.begin"
+        | "pluginAgent.check"
+        | "pluginAgent.execute"
+        | "pluginAgent.end"
+        | "pluginAgent.save" => {
+            let mut st = state.lock().await;
+            crate::plugin_agent::handle(&mut st, method, params).map_err(plugin_session_rpc_err)
         }
 
         // Plugin sessions are a separate host-owned domain. Electron main is
@@ -4022,7 +4022,16 @@ pub(crate) async fn handle_request(
                 }
             };
 
+            let mut admission_key = tool_control::key(&params, &p);
+            let mut skipped = state
+                .lock()
+                .await
+                .tool_admissions
+                .register(&mut admission_key);
             let outcome: Result<Value, JsonRpcError> = async {
+                if tool_cancellation_requested(&skipped) {
+                    return Ok(tool_control::skipped(&p, call_started));
+                }
                 let (
                     auto_decision,
                     workspace_path,
@@ -4190,6 +4199,10 @@ pub(crate) async fn handle_request(
                     }
                 } else if let Some(rx) = pending_rx {
                     tokio::select! {
+                        _ = wait_for_tool_cancellation(&mut skipped) => {
+                            cancel_pending_permission(&state, &p).await;
+                            return Ok(tool_control::skipped(&p, call_started));
+                        },
                         outcome = rx => match outcome {
                             Ok(d) => d,
                             _ => PermissionDecision::Deny,
@@ -4324,6 +4337,7 @@ pub(crate) async fn handle_request(
                 };
                 let mut admission_cancellation = cancellation_receiver.clone();
                 let admitted = tokio::select! {
+                    _ = wait_for_tool_cancellation(&mut skipped) => return Ok(tool_control::skipped(&p, call_started)),
                     result = async {
                         if let Some(resources) = &file_resources {
                             tool_budget.acquire_files(&p.session_id, &p.tool_name, own_worktree,
@@ -4475,13 +4489,20 @@ pub(crate) async fn handle_request(
                         None
                     })
                 };
-                if tool_cancellation_requested(&cancellation_receiver) {
+                let invalidated = !state.lock().await.tool_admissions.claim(&admission_key);
+                if invalidated || tool_cancellation_requested(&cancellation_receiver) {
                     if let Some(pending) = pending_review {
                         review::discard_change(pending);
+                    }
+                    if invalidated {
+                        return Ok(tool_control::skipped(&p, call_started));
                     }
                     return serde_json::to_value(tool_aborted_result(&p, call_started))
                         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"));
                 }
+                let mut capture = session_artifacts_rpc::bind_capture(
+                    &state, &data_dir, &p, &tx, remote_workspace.is_none(), pending_review.is_some(),
+                ).await;
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
                     let (shell_id, cancellation, auto_delivery_enabled) = {
@@ -4544,9 +4565,7 @@ pub(crate) async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
-                        artifact_capture: crate::session_artifacts::Capture::bind(
-                            &state, &data_dir, &p, &tx,
-                        ),
+                        artifact_capture: capture.take(),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
                             && eligible_for_auto_delivery,
@@ -4560,11 +4579,8 @@ pub(crate) async fn handle_request(
                 }
 
                 let mut result = if session_artifacts_rpc::presents_file(&p) {
-                    let capture =
-                        crate::session_artifacts::Capture::bind(&state, &data_dir, &p, &tx)
-                            .filter(|_| !workspace_only && remote_workspace.is_none());
                     session_artifacts_rpc::present(
-                        capture,
+                        capture.take(),
                         &p,
                         ws_path.as_deref(),
                         scratch_path.as_deref(),
@@ -4629,15 +4645,7 @@ pub(crate) async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                session_artifacts_rpc::finalize_review(
-                    &state,
-                    &tx,
-                    &data_dir,
-                    &p,
-                    pending_review,
-                    &mut result,
-                )
-                .await?;
+                session_artifacts_rpc::finalize_review(capture, &p, pending_review, &mut result).await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn
@@ -4725,55 +4733,13 @@ pub(crate) async fn handle_request(
             .await;
             clear_bash_cancellation(&state, &p).await;
             clear_tool_cancellation(&state, &p).await;
+            state.lock().await.tool_admissions.finish(admission_key);
             modes_rpc::record_gate_call(&state, &p, &outcome).await;
             outcome
         }
 
-        "tools.abort" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let tool_call_id = params
-                .get("toolCallId")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
-            let tool_name = params.get("toolName").and_then(Value::as_str);
-            let mut st = state.lock().await;
-            let permission_found = st.cancel_pending_permission(session_id, tool_call_id);
-            let (cancellation_found, queued) = match tool_name {
-                Some("Bash" | "GenerateImages") => st.abort_or_queue_bash(session_id, tool_call_id),
-                Some(name) => st.abort_or_queue_tool(session_id, tool_call_id, name),
-                None => {
-                    let active_tool = st.abort_active_tool(session_id, tool_call_id);
-                    if active_tool {
-                        (true, false)
-                    } else {
-                        st.abort_or_queue_bash(session_id, tool_call_id)
-                    }
-                }
-            };
-            let remote = match sessions::session_summary(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                Some(_) => remote_tools::session_remote_workspace(&st, session_id)?.is_some(),
-                None => false,
-            };
-            if remote {
-                send_notification(
-                    &tx,
-                    "tools.remoteAbort",
-                    json!({ "sessionId": session_id, "toolCallId": tool_call_id }),
-                );
-            }
-            let found = cancellation_found || permission_found;
-            Ok(json!({
-                "ok": true,
-                "found": found,
-                "queued": queued,
-                "aborted": found || queued
-            }))
-        }
+        "tools.abort" => tool_control::abort(state, params, tx).await,
+        "tools.skipPending" => tool_control::skip(state, params).await,
 
         "permissions.evaluate" => {
             let session_id = params
@@ -4983,6 +4949,7 @@ pub(crate) async fn handle_request(
                 .plugins
                 .set_enabled(id, false)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            st.prune_plugin_agent_runs();
             // The declaration still exists, so the rows stay and are turned
             // off: a re-enable restores the credential the user already gave.
             if plugin.is_some() {
@@ -5000,6 +4967,7 @@ pub(crate) async fn handle_request(
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
             let ok = context_strategy::uninstall_plugin(&mut st, id)?;
+            st.prune_plugin_agent_runs();
             if ok {
                 if let Err(error) = crate::plugins::remove_plugin_providers(&st.db, &st.secrets, id)
                 {
@@ -5115,6 +5083,7 @@ pub(crate) async fn handle_request(
                 .plugins
                 .revoke_permissions(id, permissions)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            st.prune_plugin_agent_runs();
             Ok(json!({ "plugin": plugin }))
         }
         "plugins.setAutoUpdate" => {
@@ -9233,6 +9202,15 @@ mod tests {
 
     #[tokio::test]
     async fn tools_abort_cancels_a_pending_write_approval_before_it_can_mutate_files() {
+        cancel_pending_write("tools.abort", "TOOL_ABORTED").await;
+    }
+
+    #[tokio::test]
+    async fn steering_skips_a_pending_write_and_revokes_its_approval() {
+        cancel_pending_write("tools.skipPending", "TOOL_SKIPPED").await;
+    }
+
+    async fn cancel_pending_write(method: &str, expected: &str) {
         let data_dir = tempfile::tempdir().unwrap();
         let project = data_dir.path().join("project");
         fs::create_dir_all(&project).unwrap();
@@ -9270,6 +9248,7 @@ mod tests {
                 json!({
                     "sessionId": pending_session_id,
                     "toolCallId": "write-stop-pending-approval",
+                    "admissionId": "4f50cb31-c550-4feb-b06c-832d65097df1",
                     "toolName": "Write",
                     "args": {
                         "path": destination_for_tool,
@@ -9294,10 +9273,11 @@ mod tests {
 
         let aborted = handle_request(
             state.clone(),
-            "tools.abort",
+            method,
             json!({
                 "sessionId": session.id,
                 "toolCallId": "write-stop-pending-approval",
+                "admissionId": "4f50cb31-c550-4feb-b06c-832d65097df1",
                 "toolName": "Write"
             }),
             mpsc::unbounded_channel().0,
@@ -9310,7 +9290,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(result["errorCode"], "TOOL_ABORTED");
+        assert_eq!(result["errorCode"], expected);
         assert!(!destination.exists());
         assert_bash_registry_empty(&state).await;
         assert!(state.lock().await.active_tool_cancellations.is_empty());

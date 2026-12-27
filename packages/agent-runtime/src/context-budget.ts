@@ -14,19 +14,31 @@
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { builtinAutoCompactionThresholdFor, resolveEffectiveInputLimit } from "@pi-desktop/shared";
+export {
+  builtinAutoCompactionThresholdFor, resolveEffectiveInputLimit, resolveBuiltinContextStrategy,
+  piDesktopAutoCompactionThreshold, codexAutoCompactionThreshold, type BuiltinContextStrategyId,
+  PI_DESKTOP_COMPACTION_RESERVE_FLOOR_TOKENS, PI_DESKTOP_COMPACTION_RESERVE_RATIO,
+  PI_DESKTOP_COMPACTION_MAX_RESERVE_RATIO, CODEX_AUTO_COMPACTION_TRIGGER_RATIO,
+} from "@pi-desktop/shared";
 import { estimateContextTokens } from "./pi-runtime-estimates.js";
-import {
-  DEFAULT_CONTEXT_WINDOW,
-  DEFAULT_MAX_TOKENS,
-} from "./provider-binding.js";
+import { DEFAULT_CONTEXT_WINDOW } from "./provider-binding.js";
 
 /**
- * Tokens held back from the context window for the summary prompt and the
- * model's own output. Compaction thresholds are derived from the active model's
- * window rather than configured, and this floor reproduces the reserve that
- * used to be the default setting, so the hard safety boundary is unchanged.
+ * Legacy reserve-floor constant retained for callers that reference the old
+ * 16,384-token floor; strategy thresholds and request safety headroom now
+ * live in separate constants below (issue #3114).
  */
 export const COMPACTION_RESERVE_FLOOR_TOKENS = 16_384;
+/**
+ * Host-owned request safety headroom between `hardLimit` and the effective
+ * input limit (issue #3114). Decoupled from `model.maxTokens` — actual output
+ * tokens are clamped dynamically by `clampOutputToContext` — while remaining
+ * strictly above both built-in automatic compaction thresholds (<= 90%).
+ */
+export const REQUEST_SAFETY_RESERVE_FLOOR_TOKENS = 4_096;
+export const REQUEST_SAFETY_RESERVE_RATIO = 0.05;
+export const REQUEST_SAFETY_MAX_RESERVE_RATIO = 0.08;
 /**
  * Retained-tail target as a share of the safe budget, bounded so a 32K window
  * still keeps a usable tail and a 1M window does not carry the whole session
@@ -42,35 +54,85 @@ export const COMPACTION_MAX_KEEP_RECENT_TOKENS = 64_000;
  */
 export const COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS = 20_000;
 
-/** Context limits derived from the active model's window.
+/**
+ * Context limits derived from the active model's window and strategy.
  *
- * `hardLimit` is the safety boundary: the next provider request must not be
- * issued while the context is at or above it. Automatic compaction starts at
- * 90% of that budget, inline at the next turn boundary; there is no
- * off-critical-path variant.
+ * Automatic compaction threshold (`autoCompactAt`) and the host request safety
+ * boundary (`hardLimit`) are intentionally separated (issue #3114):
+ * - `autoCompactAt` belongs to the selected built-in policy (`pi-desktop` vs
+ *   `codex`) and does not depend on `model.maxTokens`.
+ * - `hardLimit` is the host-owned safety ceiling preventing unsafe requests,
+ *   also independent of `model.maxTokens` because `clampOutputToContext`
+ *   dynamically caps output tokens against the remaining window.
  */
 export type ContextBudget = {
   /** Estimated tokens in the reconstructed model context. */
   tokens: number;
+  /** Effective model context window (capped by published catalog window when both are known). */
+  contextWindow: number;
+  /** Effective input-token limit (capped by independent model input limit when declared). */
+  inputLimit: number;
   /** Point where an uncompacted provider request is no longer allowed. */
   hardLimit: number;
-  /** Tokens reserved for the request's own prompt and output. */
+  /** Automatic compaction trigger for the active strategy, capped at `hardLimit`. */
+  autoCompactAt: number;
+  /** Safety headroom reserved between `hardLimit` and `inputLimit`. */
   requestHeadroom: number;
   /** Approximate recent-context tokens a checkpoint should retain. */
   keepRecentTokens: number;
 };
 
-/** Fraction of the safe request budget that starts automatic compaction. */
+/** Fallback trigger ratio when a caller supplies only `{ hardLimit }`. */
 export const AUTO_COMPACTION_TRIGGER_RATIO = 0.9;
+
+function positiveTokenCount(value: number | undefined): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Math.max(1, Math.round(value));
+}
 
 /**
  * Start compaction before the hard boundary so estimator drift and one-turn
  * growth do not leave the provider request as the first overflow detector.
+ *
+ * Uses the strategy-derived `autoCompactAt` on full `ContextBudget` objects,
+ * recomputes when an explicit `strategy` override is passed, and preserves the
+ * legacy 90%-of-`hardLimit` fallback for partial `{ hardLimit }` callers.
  */
 export function automaticCompactionThresholdFor(
-  budget: Pick<ContextBudget, "hardLimit">,
+  budget: Pick<ContextBudget, "hardLimit"> &
+    Partial<
+      Pick<
+        ContextBudget,
+        "autoCompactAt" | "inputLimit" | "contextWindow" | "requestHeadroom"
+      >
+    >,
+  strategy?: string,
 ): number {
-  return Math.max(1, Math.floor(budget.hardLimit * AUTO_COMPACTION_TRIGGER_RATIO));
+  const hardLimit = Math.max(1, Math.round(budget.hardLimit));
+  if (strategy !== undefined) {
+    const effectiveWindow =
+      positiveTokenCount(budget.inputLimit) ??
+      positiveTokenCount(budget.contextWindow) ??
+      (budget.requestHeadroom !== undefined && Number.isFinite(budget.requestHeadroom)
+        ? Math.max(1, Math.round(hardLimit + Math.max(0, budget.requestHeadroom)))
+        : undefined);
+    if (effectiveWindow !== undefined) {
+      return Math.max(
+        1,
+        Math.min(builtinAutoCompactionThresholdFor(effectiveWindow, strategy), hardLimit),
+      );
+    }
+  }
+  if (
+    typeof budget.autoCompactAt === "number" &&
+    Number.isFinite(budget.autoCompactAt) &&
+    budget.autoCompactAt > 0
+  ) {
+    return Math.max(1, Math.min(Math.round(budget.autoCompactAt), hardLimit));
+  }
+  return Math.max(1, Math.floor(hardLimit * AUTO_COMPACTION_TRIGGER_RATIO));
 }
 
 /**
@@ -80,6 +142,12 @@ export function automaticCompactionThresholdFor(
  */
 export type ContextBudgetModel = {
   contextWindow?: number;
+  /** Published ceiling, when a user override may have enlarged `contextWindow`. */
+  catalogContextWindow?: number;
+  /** Independent input-token limit (e.g. models.dev `limit.input < limit.context`). */
+  limit?: { context?: number; input?: number };
+  /** Explicit independent input-token limit override. */
+  inputLimit?: number;
   maxTokens?: number;
 };
 
@@ -93,35 +161,42 @@ export type ContextBudgetModelInput = ContextBudgetModel | Model<Api>;
 /** Thresholds only, for callers that already know their own token count. */
 export type ContextBudgetLimits = Omit<ContextBudget, "tokens">;
 
+/** Resolve the effective context window, bounded by the published catalog ceiling when known. */
+export function resolveEffectiveContextWindow(model: ContextBudgetModel): number {
+  const configured = positiveTokenCount(model.contextWindow);
+  const catalog = positiveTokenCount(model.catalogContextWindow);
+  if (configured === undefined) return catalog ?? DEFAULT_CONTEXT_WINDOW;
+  return catalog === undefined ? configured : Math.min(configured, catalog);
+}
+
 /**
- * Derive the safety thresholds for a model window, without estimating tokens.
+ * Derive the separated request-safety, automatic-compaction, and retention
+ * thresholds for a model window without estimating message tokens.
  *
- * Headroom is the larger of the reserve floor, the model's own output budget,
- * and 5% of the window: a model that can emit 32K tokens needs at least that
- * much room, and a very large window needs proportionally more than the floor.
- * Every bound is clamped so a pathologically small window still yields a
- * positive limit rather than zero or a negative one.
+ * Neither `hardLimit` nor `autoCompactAt` depends on `model.maxTokens`: dynamic
+ * output capping (`clampOutputToContext`) constrains actual response length
+ * against the remaining window, while the summary pipeline maintains its own
+ * window-derived output budget (`compaction-summary-budget.ts`).
  */
 export function contextBudgetLimitsFor(
   model: ContextBudgetModel,
+  strategy?: string,
 ): ContextBudgetLimits {
-  const contextWindow = Math.max(
+  const contextWindow = resolveEffectiveContextWindow(model);
+  const inputLimit = resolveEffectiveInputLimit(model, contextWindow);
+  const safetyReserve = Math.min(
+    Math.max(
+      REQUEST_SAFETY_RESERVE_FLOOR_TOKENS,
+      Math.ceil(inputLimit * REQUEST_SAFETY_RESERVE_RATIO),
+    ),
+    Math.floor(inputLimit * REQUEST_SAFETY_MAX_RESERVE_RATIO),
+  );
+  const requestHeadroom = Math.min(inputLimit - 1, safetyReserve);
+  const hardLimit = Math.max(1, inputLimit - requestHeadroom);
+  const autoCompactAt = Math.max(
     1,
-    Math.round(model.contextWindow || DEFAULT_CONTEXT_WINDOW),
+    Math.min(builtinAutoCompactionThresholdFor(inputLimit, strategy), hardLimit),
   );
-  const modelOutputBudget = Math.min(
-    Math.max(1, Math.round(model.maxTokens || DEFAULT_MAX_TOKENS)),
-    Math.max(1, Math.floor(contextWindow * 0.25)),
-  );
-  const reserveFloor = Math.min(
-    COMPACTION_RESERVE_FLOOR_TOKENS,
-    Math.max(1, Math.floor(contextWindow * 0.5)),
-  );
-  const requestHeadroom = Math.min(
-    contextWindow - 1,
-    Math.max(reserveFloor, modelOutputBudget, Math.ceil(contextWindow * 0.05)),
-  );
-  const hardLimit = Math.max(1, contextWindow - requestHeadroom);
   const keepRecentTokens = Math.min(
     Math.max(
       COMPACTION_MIN_KEEP_RECENT_TOKENS,
@@ -134,7 +209,14 @@ export function contextBudgetLimitsFor(
     // no room, so the min/max clamp above never wins on a small window.
     Math.max(1, Math.floor(hardLimit * 0.5)),
   );
-  return { hardLimit, requestHeadroom, keepRecentTokens };
+  return {
+    contextWindow,
+    inputLimit,
+    hardLimit,
+    autoCompactAt,
+    requestHeadroom,
+    keepRecentTokens,
+  };
 }
 
 /**
@@ -156,14 +238,15 @@ function estimateContextTokensFor(
     : estimateContextTokens(messages);
 }
 
-/** Thresholds for a model window, plus the estimated size of `messages`. */
+/** Thresholds for a model window and strategy, plus the estimated size of `messages`. */
 export function contextBudgetFor(
   model: ContextBudgetModelInput,
   messages: AgentMessage[],
+  strategy?: string,
 ): ContextBudget {
   return {
     tokens: estimateContextTokensFor(model, messages).tokens,
-    ...contextBudgetLimitsFor(model),
+    ...contextBudgetLimitsFor(model, strategy),
   };
 }
 

@@ -618,9 +618,19 @@ require a separately authorized target; loopback is not that acceptance.
   `AGENTS.md` with local global instructions, then run Read and permissioned Bash.
   Drop SSH during Write and inspect the remote file before any manual retry.
   Exercise offline project browsing and the Settings connection status labels.
-  Repoint the fixture release so the paired Host no longer matches the desktop,
-  then select a remote folder and verify the Host is realigned over the same
-  verified install, re-paired in place and connected without removing it.
+  Exercise these cases in the isolated account:
+  1. Keep Desktop A connected. Record the Host PID, port and identity. Pair
+     Desktop B using the same SSH account and a different compatible release.
+     Retry a consumed token and read the session again from Desktop A.
+  2. Repeat with a running legacy Host that lacks `pairing.issue`. Check the
+     failure on Desktop B and verify that Desktop A still has its session.
+  3. Stop the old Host. Reconnect a paired Desktop with an outdated installation,
+     then repeat without a release receipt. Check that the old entry point never
+     starts before realignment. Repeat with a stale PID pointing to an unrelated
+     process and verify that the process survives.
+  4. With the Host stopped, test a database newer than the target release,
+     then an unreadable database. Check the UI message, `current` and database
+     contents after each refusal. Restore a compatible fixture and reconnect.
 - **Expected**: Bundled Node starts the Host without a system Node or remote
   release access. Reuse validates the external release receipt and installed
   manifest; failed staging leaves the previous `current` intact. Daily readiness
@@ -629,12 +639,17 @@ require a separately authorized target; loopback is not that acceptance.
   automatic retry. Local model requests, API keys, sessions and permissions stay
   local; workspace tools/files and root-only repository instructions come from
   the remote canonical root. A lost mutation reply reports
-  `REMOTE_MUTATION_OUTCOME_UNKNOWN` and is not replayed or executed locally. A
-  Host that falls behind the desktop release is realigned over the same verified
-  install and re-paired in place — once per release per host, and again on an
-  explicit user reconnect — while a Host that still cannot serve this desktop
-  keeps the upgrade message instead of looping or dropping the pairing.
-- **Automation**: `remote-host-realign.test.mjs`,
+  `REMOTE_MUTATION_OUTCOME_UNKNOWN` and is not replayed or executed locally.
+  - Live pairing issues independent device credentials and rejects token replay.
+    The PID, port and Host identity stay unchanged. Desktop A can still read its
+    session even when Desktop B receives `host-in-use` from a legacy Host.
+  - An idle outdated installation goes through verified deployment and read-only
+    schema checks before replacement. Reconnection preserves the saved Host ID.
+    Automatic attempts respect the cooldown. Explicit reconnect can retry.
+  - `database-too-new` and `database-check-failed` leave `current` and the
+    database intact. The UI recommends updating Desktop or checking database
+    access respectively. Reconnecting with compatible data succeeds.
+- **Automation**: `remote-host-realign.test.mjs`, `remote-host-live-pairing.test.mjs`,
   `remote-host-supervisor.test.mjs`, SSH bootstrap shell,
   packaging, artifact transfer, concurrent readiness/auth lifecycle and UI
   contract suites; `PI_HOST_CORE_BINARY=<candidate binary> node

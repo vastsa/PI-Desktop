@@ -15,7 +15,7 @@
 独占任务槽位（Plan | Goal）、多版本会话专家（Session Experts）、
 独立 MCP/Skills/Subagents、插件市场和启动器流程、会话
 导入、计划任务和下一轮输入框配置。主机线材
-协议为 v11；存储架构为 [v45](/spec/03-runtime/04-data-storage)。
+协议为 v11；存储架构为 [v46](/spec/03-runtime/04-data-storage)。
 
 ## 快速进入
 

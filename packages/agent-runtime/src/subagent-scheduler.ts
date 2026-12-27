@@ -161,13 +161,36 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     return count;
   }
 
-  hasActiveOrPending(sessionId: string): boolean {
+  private bucketHasActiveOrPending(entry: SessionBucket<T>): boolean {
+    if (entry.pendingDeliveries.size > 0 || entry.inFlight.size > 0) return true;
+    for (const record of entry.delegations.values()) {
+      if (record.status === "running") return true;
+    }
+    return false;
+  }
+
+  hasActiveOrPending(sessionId: string, received?: ReadonlySet<string>, sources?: Set<string>): boolean {
+    let pending = false;
+    const include = (turnId?: string) => {
+      pending = true;
+      if (turnId) sources?.add(turnId);
+    };
     for (const entry of this.sessionBuckets(sessionId)) {
       this.sweepExpiredLeases(sessionId, entry);
-      if (entry.pendingDeliveries.size > 0 || entry.inFlight.size > 0) return true;
+      for (const [id, item] of entry.pendingDeliveries) if (!received?.has(id)) include(item.originTurnId);
+      for (const [id, lease] of entry.inFlight) if (!received?.has(id)) include(lease.item.originTurnId);
       for (const record of entry.delegations.values()) {
-        if (record.status === "running") return true;
+        if (record.status === "running") include(record.taskTurnId);
       }
+    }
+    return pending;
+  }
+
+  /** Read-only process-wide activity, including work in detached runtimes.
+   * Expired claims are still outstanding, so a Quit probe need not sweep leases. */
+  hasAnyActiveOrPending(): boolean {
+    for (const sessionId of new Set([...this.sessions.keys(), ...this.tombstones.keys()])) {
+      if (this.sessionBuckets(sessionId).some(entry => this.bucketHasActiveOrPending(entry))) return true;
     }
     return false;
   }

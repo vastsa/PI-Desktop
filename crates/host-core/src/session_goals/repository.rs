@@ -12,7 +12,7 @@ use crate::db::now_ms;
 
 const COLUMNS: &str = "session_id, objective, acceptance, status, revision, max_turns, \
     max_tokens, turns_used, tokens_used, elapsed_ms, next_due_at, last_run_id, last_note, \
-    created_at, updated_at, run_base_turns, run_base_tokens, run_base_elapsed_ms, acceptance_revision";
+    created_at, updated_at, run_base_turns, run_base_tokens, run_base_elapsed_ms, acceptance_revision, due_id";
 
 fn conversion(
     index: usize,
@@ -54,6 +54,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<SessionGoal> {
         run_base_tokens: row.get(16)?,
         run_base_elapsed_ms: row.get(17)?,
         acceptance_revision: row.get(18)?,
+        due_id: row.get(19)?,
     })
 }
 
@@ -73,7 +74,7 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO session_goal_state ({COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18, ?19)
+                 ?16, ?17, ?18, ?19, ?20)
          ON CONFLICT(session_id) DO UPDATE SET
            objective = excluded.objective,
            acceptance = excluded.acceptance,
@@ -92,7 +93,8 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
            run_base_turns = excluded.run_base_turns,
            run_base_tokens = excluded.run_base_tokens,
            run_base_elapsed_ms = excluded.run_base_elapsed_ms,
-           acceptance_revision = excluded.acceptance_revision"
+           acceptance_revision = excluded.acceptance_revision,
+           due_id = excluded.due_id"
     ))?
     .execute(params![
         goal.session_id,
@@ -114,6 +116,7 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
         goal.run_base_tokens,
         goal.run_base_elapsed_ms,
         goal.acceptance_revision,
+        goal.due_id,
     ])?;
     Ok(())
 }
@@ -125,7 +128,8 @@ pub(super) fn update(conn: &Connection, goal: &SessionGoal, expected: i64) -> Re
         .prepare_cached(
             "UPDATE session_goal_state SET objective = ?3, acceptance = ?4, status = ?5,
                revision = ?6, max_turns = ?7, max_tokens = ?8, next_due_at = ?9,
-               updated_at = ?10, acceptance_revision = ?11
+               updated_at = ?10, acceptance_revision = ?11,
+               due_id = CASE WHEN ?9 IS NULL THEN NULL ELSE due_id END
              WHERE session_id = ?1 AND revision = ?2",
         )?
         .execute(params![
@@ -257,7 +261,9 @@ pub(super) fn set_next_due(
     let now = now_ms();
     let changed = conn
         .prepare_cached(
-            "UPDATE session_goal_state SET next_due_at = ?2, updated_at = ?3 WHERE session_id = ?1",
+            "UPDATE session_goal_state SET next_due_at = ?2, updated_at = ?3,
+               due_id = CASE WHEN ?2 IS NULL THEN NULL ELSE lower(hex(randomblob(16))) END
+             WHERE session_id = ?1",
         )?
         .execute(params![session_id, next_due_at, now])?;
     Ok(changed > 0)
