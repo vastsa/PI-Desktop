@@ -397,6 +397,9 @@ function launch() {
 let child = launch();
 let main;
 let page;
+// The renderer API is installed before bootstrap finishes its initial navigation.
+// Selecting a session earlier can let that navigation clear the restored pane.
+const rendererReady = `!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`;
 async function restart() {
   main.ws.close();
   page.ws.close();
@@ -404,7 +407,7 @@ async function restart() {
   child = launch();
   main = await connect(ports[1], "node");
   page = await connect(ports[0], "page");
-  await until(() => page.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`), "restart with the same isolated profile");
+  await until(() => page.evaluate(rendererReady), "restart with the same isolated profile");
 }
 
 async function runDesktop() {
@@ -717,7 +720,7 @@ async function runDesktop() {
   }
   const beforeReload = await page.evaluate("performance.timeOrigin");
   await page.call("Page.reload", { ignoreCache: true });
-  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && !!window.__PI_DESKTOP__`), "renderer reload");
+  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && ${rendererReady}`), "renderer reload");
   await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
   await until(() => page.evaluate(`${pane}?.querySelectorAll('.assistant-turn').length === 1 &&
