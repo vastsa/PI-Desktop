@@ -33,6 +33,16 @@ export function continuationSource(message: UiMessage): { requestId: string; sou
   if (origins.size === 1) return link(origins.values().next().value);
 }
 
+/** A Host-synthesized automatic completion row (`BashOutput`/`TaskReport`, #3102). */
+export function isAutomaticCompletionRow(message: UiMessage): boolean {
+  return message.role === "tool" && (
+    (message.toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME &&
+      message.id.startsWith(AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX)) ||
+    (message.toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME &&
+      message.id.startsWith(AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX))
+  );
+}
+
 export function requestPrompt(messages: UiMessage[], answerIndex: number): UiMessage | undefined {
   let target = messages[answerIndex]?.turnId;
   let linked = false;
@@ -43,10 +53,7 @@ export function requestPrompt(messages: UiMessage[], answerIndex: number): UiMes
     if (source) {
       target = source.requestId;
       linked = true;
-    } else if (row.turnId === target && row.role === "tool" && (
-      (row.toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME && row.id.startsWith(AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX)) ||
-      (row.toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME && row.id.startsWith(AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX))
-    )) {
+    } else if (row.turnId === target && isAutomaticCompletionRow(row)) {
       return undefined;
     }
     if (row.role === "user" && (!linked || row.turnId === target) && !row.steering &&

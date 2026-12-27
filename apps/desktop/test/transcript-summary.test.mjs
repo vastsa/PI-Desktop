@@ -830,3 +830,33 @@ test("prepend, same-id replacements, delete and append preserve existing block i
     assert.ok(blocks.every((block) => block.items.length <= TRANSCRIPT_RENDER_BLOCK_SIZE));
   }
 });
+
+test("a reply the turn outlived only through automatic completions stays outside the process (#3225)", async () => {
+  const { subagentBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
+  const rows = [
+    message("ask", "Please review the project", { role: "user", turnId: "ask" }),
+    message("think", "", { turnId: "root", thinking: "planning the review" }),
+    message("task", "", { turnId: "root", role: "tool", toolCallId: "task", toolName: "Task",
+      toolResult: { details: { delegationId: "d" } } }),
+    message("answer", "Full project analysis report.", { turnId: "root" }),
+    subagentBatchCompletionMessage("report", [{ delegationId: "d", originTurnId: "root", report: "review done" }], "root"),
+    message("think2", "", { turnId: "report", thinking: "summarizing the report" }),
+    message("supplement", "Brief summary of the subagent review.", { turnId: "report" }),
+  ];
+  const turns = buildTranscriptEntries(JSON.parse(JSON.stringify(rows))).entries.filter(entry => entry.kind === "assistant-turn");
+  assert.equal(turns.length, 1);
+  const { process, responses } = projectTurnProcess(turns[0]);
+  assert.deepEqual(responses.map(part => part.message.id), ["answer", "supplement"]);
+  assert.ok(process.every(part => part.kind === "activity"));
+  // A reply followed by tool calls the model requested is still process narration.
+  const working = [
+    message("ask2", "Keep going", { role: "user", turnId: "ask2" }),
+    message("narration", "Let me inspect the config first.", { turnId: "root2" }),
+    message("read", "", { turnId: "root2", role: "tool", toolCallId: "read", toolName: "Read", toolResult: "ok" }),
+    message("final", "Here is what I found.", { turnId: "root2" }),
+  ];
+  const [turn2] = buildTranscriptEntries(JSON.parse(JSON.stringify(working))).entries.filter(entry => entry.kind === "assistant-turn");
+  const second = projectTurnProcess(turn2);
+  assert.deepEqual(second.responses.map(part => part.message.id), ["final"]);
+  assert.ok(second.process.some(part => part.kind === "message" && part.message.id === "narration"));
+});
