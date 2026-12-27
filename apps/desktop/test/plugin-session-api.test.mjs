@@ -355,6 +355,43 @@ test("session.setArchived requires session.update.all and forwards an explicit b
   assert.deepEqual(runtime.drainToasts(), ["archived:true", "invalid:INVALID_PARAMS"]);
 });
 
+test("failed session.setArchived calls do not emit a success audit record", async (t) => {
+  const audits = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    audit: entry => audits.push(entry),
+    session: {
+      setArchived: async () => { throw Object.assign(new Error("missing session"), { code: "NOT_FOUND" }); },
+    },
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writePlugin({
+    id: "demo.session-archive-failure",
+    permissions: ["session.update.all"],
+    main: `
+      module.exports = {
+        async onLoad() {
+          await pi.commands.register({
+            id: "archive",
+            title: "Archive",
+            run: async () => {
+              try { await pi.session.setArchived({ sessionId: "missing", archived: true }); }
+              catch (error) { await pi.ui.showToast("failed:" + error.code); }
+            }
+          });
+        }
+      };
+    `,
+  });
+  await runtime.loadFromPath(dir, ["session.update.all"]);
+  await runCommand(runtime, "archive");
+  assert.deepEqual(runtime.drainToasts(), ["failed:NOT_FOUND"]);
+  assert.equal(audits.some(entry => entry.api === "session.setArchived" && entry.ok === true), false);
+});
+
 test("plugin auto-title APIs require the narrow permission and forward only bounded inputs", async (t) => {
   const calls = [];
   const runtime = new PluginRuntime({

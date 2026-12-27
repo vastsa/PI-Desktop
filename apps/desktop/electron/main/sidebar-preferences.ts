@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 const FILE = "sidebar-preferences.json";
 const MAX_BYTES = 2 * 1024 * 1024;
+const pendingArchiveOverrides = new Map<string, Map<string, { archived: boolean; autoArchived?: true; autoArchiveExemptThrough?: number }>>();
 
 function serialize(value: unknown): string {
   const record = (item: unknown) => !!item && typeof item === "object" && !Array.isArray(item);
@@ -32,7 +33,32 @@ export function readSidebarBackup(dataDir: string): unknown {
 }
 
 export function writeSidebarBackup(dataDir: string, value: unknown): void {
-  const json = serialize(value);
+  serialize(value);
+  const incoming = value as { sessionMeta: Record<string, unknown>; [key: string]: unknown };
+  const overrides = pendingArchiveOverrides.get(dataDir);
+  let sessionMeta = incoming.sessionMeta;
+  if (overrides?.size) {
+    sessionMeta = { ...sessionMeta };
+    for (const [sessionId, override] of overrides) {
+      const candidate = sessionMeta[sessionId];
+      const candidateMeta = candidate && typeof candidate === "object" && !Array.isArray(candidate)
+        ? candidate as Record<string, unknown>
+        : {};
+      if (candidateMeta.archived === override.archived) {
+        overrides.delete(sessionId);
+      } else {
+        const merged: Record<string, unknown> = { ...candidateMeta, archived: override.archived };
+        if (override.autoArchived) merged.autoArchived = true;
+        else delete merged.autoArchived;
+        if (typeof override.autoArchiveExemptThrough === "number") {
+          merged.autoArchiveExemptThrough = override.autoArchiveExemptThrough;
+        } else delete merged.autoArchiveExemptThrough;
+        sessionMeta[sessionId] = merged;
+      }
+    }
+    if (!overrides.size) pendingArchiveOverrides.delete(dataDir);
+  }
+  const json = serialize({ ...incoming, sessionMeta });
   mkdirSync(dataDir, { recursive: true });
   const temporary = join(dataDir, `.sidebar-${randomUUID()}.tmp`);
   const fd = openSync(temporary, "wx", 0o600);
@@ -54,6 +80,7 @@ export function setSessionArchivedInSidebarBackup(
   dataDir: string,
   sessionId: string,
   archived: boolean,
+  updatedAt?: unknown,
 ): boolean {
   const current = readSidebarBackup(dataDir) as {
     sessionMeta?: Record<string, unknown>;
@@ -70,13 +97,41 @@ export function setSessionArchivedInSidebarBackup(
   const previousMeta = previous && typeof previous === "object" && !Array.isArray(previous)
     ? previous as Record<string, unknown>
     : {};
-  if (previousMeta.archived === archived) return false;
-  writeSidebarBackup(dataDir, {
-    ...preferences,
-    sessionMeta: {
-      ...preferences.sessionMeta,
-      [sessionId]: { ...previousMeta, archived },
-    },
+  if ((previousMeta.archived === true) === archived) return false;
+  const nextMeta: Record<string, unknown> = { ...previousMeta, archived };
+  if (archived) {
+    delete nextMeta.autoArchiveExemptThrough;
+    delete nextMeta.autoArchived;
+  } else {
+    if (previousMeta.autoArchived === true) {
+      const activity = typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
+      nextMeta.autoArchiveExemptThrough = Number.isFinite(activity) ? activity : Date.now();
+    }
+    delete nextMeta.autoArchived;
+  }
+  const overrides = pendingArchiveOverrides.get(dataDir) ?? new Map();
+  const previousOverride = overrides.get(sessionId);
+  overrides.delete(sessionId);
+  try {
+    writeSidebarBackup(dataDir, {
+      ...preferences,
+      sessionMeta: {
+        ...preferences.sessionMeta,
+        [sessionId]: nextMeta,
+      },
+    });
+  } catch (error) {
+    if (previousOverride) overrides.set(sessionId, previousOverride);
+    if (overrides.size) pendingArchiveOverrides.set(dataDir, overrides);
+    throw error;
+  }
+  overrides.set(sessionId, {
+    archived,
+    ...(typeof nextMeta.autoArchived === "boolean" ? { autoArchived: true as const } : {}),
+    ...(typeof nextMeta.autoArchiveExemptThrough === "number"
+      ? { autoArchiveExemptThrough: nextMeta.autoArchiveExemptThrough }
+      : {}),
   });
+  pendingArchiveOverrides.set(dataDir, overrides);
   return true;
 }

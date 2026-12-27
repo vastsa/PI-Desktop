@@ -7,6 +7,7 @@ import { readSidebarBackup, setSessionArchivedInSidebarBackup, writeSidebarBacku
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { registerSidebarPreferencesIpc } = await import("../electron/main/ipc/sidebar-preferences-ipc.ts");
+const { createPluginSessionArchiveService } = await import("../electron/main/services/plugin-session-archive.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 test("sidebar IPC rejects untrusted callers before reading or writing the selected profile", async t => {
@@ -78,4 +79,77 @@ test("plugin archive changes are durable before renderer notification and preser
 
   assert.equal(setSessionArchivedInSidebarBackup(root, "s1", false), true);
   assert.equal(readSidebarBackup(root).sessionMeta.s1.archived, false);
+});
+
+test("plugin archive updates survive stale startup writes and restore auto-archive exemptions", async t => {
+  const root = await mkdtemp(join(tmpdir(), "sidebar-archive-startup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = {
+    openProjectPaths: [], projectSort: "manual", projectMeta: {},
+    sessionView: { sort: "updated", archived: false },
+    sessionMeta: { old: { archived: true, autoArchived: true } },
+  };
+  writeSidebarBackup(root, original);
+
+  assert.equal(setSessionArchivedInSidebarBackup(root, "old", false, "2025-01-01T00:00:00.000Z"), true);
+  const restored = readSidebarBackup(root).sessionMeta.old;
+  assert.equal(restored.archived, false);
+  assert.equal(restored.autoArchived, undefined);
+  assert.equal(restored.autoArchiveExemptThrough, Date.parse("2025-01-01T00:00:00.000Z"));
+
+  // A renderer that read the backup before the plugin update must not put its stale snapshot back.
+  writeSidebarBackup(root, original);
+  assert.equal(readSidebarBackup(root).sessionMeta.old.archived, false);
+  assert.equal(readSidebarBackup(root).sessionMeta.old.autoArchiveExemptThrough, Date.parse("2025-01-01T00:00:00.000Z"));
+
+  // An ordinary unarchived session has no metadata and restoring it is a true no-op.
+  assert.equal(setSessionArchivedInSidebarBackup(root, "new", false), false);
+});
+
+test("plugin archive service persists before notifying, rejects missing sessions, and stays silent on write failure", async t => {
+  const root = await mkdtemp(join(tmpdir(), "plugin-archive-service-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  writeSidebarBackup(root, {
+    openProjectPaths: [], projectMeta: {}, projectSort: "manual",
+    sessionView: { sort: "updated", archived: false },
+    sessionMeta: { s1: { archived: true, autoArchived: true } },
+  });
+  const events = [];
+  const service = createPluginSessionArchiveService({
+    dataDir: root,
+    getHost: () => ({ call: async (method, input) => {
+      assert.equal(method, "session.get");
+      assert.deepEqual(input, { id: "s1", messageLimit: 1 });
+      return { session: { updatedAt: "2025-01-01T00:00:00.000Z" } };
+    } }),
+    sendToRenderer: (channel, payload) => {
+      assert.equal(channel, IPC.event.sessionsChanged);
+      assert.equal(readSidebarBackup(root).sessionMeta.s1.archived, false);
+      assert.equal(readSidebarBackup(root).sessionMeta.s1.autoArchiveExemptThrough, Date.parse("2025-01-01T00:00:00.000Z"));
+      events.push(payload);
+    },
+  });
+
+  const result = await service("demo.plugin", { sessionId: "s1", archived: false });
+  assert.deepEqual(result, { sessionId: "s1", archived: false, updated: true });
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0], {
+    reason: "plugin.session.setArchived", pluginId: "demo.plugin", sessionId: "s1", archived: false,
+  });
+
+  const missing = createPluginSessionArchiveService({
+    dataDir: root,
+    getHost: () => ({ call: async () => ({}) }),
+    sendToRenderer: () => assert.fail("missing sessions must not notify"),
+  });
+  await assert.rejects(missing("demo.plugin", { sessionId: "missing", archived: true }), { code: "NOT_FOUND" });
+
+  const blockedPath = join(root, "not-a-directory");
+  await writeFile(blockedPath, "file");
+  const persistenceFailure = createPluginSessionArchiveService({
+    dataDir: blockedPath,
+    getHost: () => ({ call: async () => ({ session: {} }) }),
+    sendToRenderer: () => assert.fail("failed persistence must not notify"),
+  });
+  await assert.rejects(persistenceFailure("demo.plugin", { sessionId: "s2", archived: true }));
 });
