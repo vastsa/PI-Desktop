@@ -629,7 +629,7 @@ export function createPluginServices({
       }
     }
     try {
-      pluginViews.broadcast(event, payload, scopeFilter, SESSION_SCOPED_EVENTS.has(event));
+      pluginViews.broadcast(event, payload, scopeFilter);
     } catch (error) {
       logger.app("plugin", "warn", `${event} view broadcast failed`, {
         sessionId,

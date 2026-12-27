@@ -12,6 +12,7 @@ import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
 import { getModuleDirectory } from "./module-path";
 import { parseAllowedExternalUrl } from "./safe-open-external";
 import { PanelSenders, pageGoneWithin } from "./plugin-panel-senders";
+import { SESSION_SCOPED_EVENTS } from "./plugin-session-scope";
 import {
   PLUGIN_VIEW_LOCATION_EVENT,
   PLUGIN_VIEW_LOCATION_PARAM,
@@ -194,11 +195,11 @@ export class PluginViewHost {
   ) => void;
 
   /**
-   * Push a one-way event to every live docked view. Detached panel windows
-   * are broadcast separately by `PluginPanelHost`; both surfaces share the
-   * preload channel `pi-plugin-panel-event:<event>`.
+   * A paired page stays in this host when detached. Like a standalone panel,
+   * it must not receive selection events until it is docked again.
    */
-  broadcast(event: string, payload: unknown, filter?: (pluginId: string) => boolean, dockedOnly = false): void {
+  broadcast(event: string, payload: unknown, filter?: (pluginId: string) => boolean): void {
+    const dockedOnly = SESSION_SCOPED_EVENTS.has(event);
     const channel = `pi-plugin-panel-event:${event}`;
     for (const entry of this.views.values()) {
       if (entry.standby || (dockedOnly && entry.panel)) continue;

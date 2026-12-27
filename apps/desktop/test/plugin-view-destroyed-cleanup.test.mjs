@@ -129,6 +129,44 @@ test("paired entry moves one page, survives failed moves and restores a minimize
 });
 
 
+test("paired views receive scoped session events only while docked and in scope", async (t) => {
+  const host = new PluginViewHost();
+  t.after(() => host.dispose());
+  host.setWindow(new BrowserWindow());
+  const request = { pluginId: "demo", viewId: "edit", locale: "en", theme: "light", htmlPath: "/demo/edit.html" };
+  host.open(request);
+  const page = WebContentsView.instances.at(-1).webContents;
+  page.emit("did-finish-load");
+  host.setVisible("demo", "edit", true);
+  const received = [];
+  page.send = (channel, payload) => {
+    if (channel.startsWith("pi-plugin-panel-event:session:")) received.push([channel, payload.sessionId]);
+  };
+  const announce = (sessionId, allowedPlugin) => {
+    for (const event of ["session:activated", "session:artifactsChanged"]) {
+      host.broadcast(event, { sessionId }, id => id === allowedPlugin);
+    }
+  };
+
+  announce("outside", "other");
+  announce("docked", "demo");
+  host.openPairedPanel(request, "edit");
+  announce("detached", "demo");
+  host.broadcast("session:turnEnded", { sessionId: "finished" });
+  host.panelForSender("demo", "edit", page.id)("redock");
+  host.open(request);
+  host.setVisible("demo", "edit", true);
+  announce("redocked", "demo");
+
+  assert.deepEqual(received, [
+    ["pi-plugin-panel-event:session:activated", "docked"],
+    ["pi-plugin-panel-event:session:artifactsChanged", "docked"],
+    ["pi-plugin-panel-event:session:turnEnded", "finished"],
+    ["pi-plugin-panel-event:session:activated", "redocked"],
+    ["pi-plugin-panel-event:session:artifactsChanged", "redocked"],
+  ]);
+});
+
 test("panel-first launch reuses the same document and unload destroys it", async () => {
   const host = new PluginViewHost();
   const main = new BrowserWindow();
