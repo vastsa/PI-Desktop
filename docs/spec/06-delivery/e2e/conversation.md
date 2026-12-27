@@ -53,6 +53,14 @@ automatic delivery, Stop, late reports and interrupted request ordering.
 
 ## E2E-SUBAGENT-delegation-preferences
 
+- **Specs linked**: [Agent runtime §5f](../../03-runtime/02-agent-runtime.md).
+- **Acceptance criterion**: The parent prompt and complete built-in Task catalog
+  leave delegation choices to the user without a task-size threshold.
+- **Milestone**: M6+.
+- **Status/Coverage**: Manual request inspection pending. Runtime unit tests in
+  `runtime.test.ts` cover prompt composition and the built-in catalog only,
+  not provider transport or model behavior.
+
 With a subagent enabled, inspect the first Agent request with project
 instructions requesting delegation for single-file lookups, then repeat
 with delegation prohibited. Confirm each instruction reaches the model

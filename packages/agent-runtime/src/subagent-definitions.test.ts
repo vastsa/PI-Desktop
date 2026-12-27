@@ -43,6 +43,7 @@ describe("builtin subagent documents", () => {
     for (const definition of definitions) {
       expect(definition.source).toBe("builtin");
       expect(definition.description.length).toBeGreaterThan(20);
+      expect(definition.description).toBe(findSubagentPreset(definition.name)?.description);
       expect(definition.prompt.length).toBeGreaterThan(50);
     }
     // Only `fixer` and `ui-designer` may write to the workspace; every other
@@ -68,7 +69,6 @@ describe("builtin subagent documents", () => {
     const designer = definitions.find((definition) => definition.name === "ui-designer")!;
     expect(designer.tools).toContain("BrowserPreview");
     expect("maxTurns" in designer).toBe(false);
-    expect(designer.description).toBe(findSubagentPreset("ui-designer")?.description);
     expect(designer.prompt).toBe(findSubagentPreset("ui-designer")?.body.trim());
   });
 });
