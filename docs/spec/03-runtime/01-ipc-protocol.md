@@ -2444,7 +2444,9 @@ never accepted by the picker import channel (ADR 0181).
 ### composer/commands
 
 ```ts
-composer/commands(query?: { mode?: string; sessionId?: string }) -> { commands: ComposerCommand[] }
+// The subagent picker requests skillsOnly and uses catalogOnly on mcp.list
+// to read cached statuses without starting MCP discovery. Both default to false.
+composer/commands(query?: { mode?: string; sessionId?: string; skillsOnly?: boolean }) -> { commands: ComposerCommand[] }
 
 type ComposerCommand = {
   /** Slash name typed after "/", unique across the merged list. */

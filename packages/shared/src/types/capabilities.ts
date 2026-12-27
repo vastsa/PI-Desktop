@@ -1,5 +1,6 @@
 /** Shared public types grouped by the owning application domain. */
 import type { ActivationScope } from "../activation.js";
+import type { SubagentExtensionLoading } from "../subagent-extension-loading.js";
 import type { SubagentThinkingLevel } from "./models.js";
 
 /** The filesystem level that owns an agent capability. */
@@ -202,6 +203,7 @@ export type UserSubagentRecord = {
   model?: string;
   /** Ordered fallback pins; empty clears the list, absent preserves it on update. */
   fallbackModels?: string[];
+  extensionLoading?: SubagentExtensionLoading;
   thinkingLevel?: SubagentThinkingLevel;
   /** Output-token cap for one delegate response; omitted follows the model. */
   maxTokens?: number;
@@ -222,6 +224,8 @@ export type UserSubagentInput = {
   model?: string;
   /** Ordered fallback pins; empty clears the list, absent preserves it on update. */
   fallbackModels?: string[];
+  /** Empty object clears the overrides; absent preserves them on update. */
+  extensionLoading?: SubagentExtensionLoading;
   thinkingLevel?: SubagentThinkingLevel | "";
   /** `0` clears the override; absent leaves it unchanged. */
   /** `0` clears the cap; absent leaves it unchanged. */

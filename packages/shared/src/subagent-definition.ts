@@ -19,6 +19,9 @@ import {
   SUBAGENT_THINKING_LEVELS,
   type SubagentThinkingLevel,
 } from "./types.js";
+import { parseExtensionLoading, type SubagentExtensionLoading } from "./subagent-extension-loading.js";
+
+export type { SubagentExtensionLoading } from "./subagent-extension-loading.js";
 
 /**
  * Where a definition came from. User-owned global documents shadow builtins by
@@ -52,6 +55,8 @@ export type SubagentDefinition = {
    * and MCP tools the parent is allowed to call.
    */
   inheritTools?: boolean;
+  /** Optional user-owned overrides for loading extension categories. */
+  extensionLoading?: SubagentExtensionLoading;
   /** Provider/model this definition pins, when it pins one. */
   model?: SubagentModelPin;
   /** Ordered, definition-scoped alternatives after a provider failure. */
@@ -428,6 +433,11 @@ export function parseSubagentDefinition(
     }
   }
 
+  let extensionLoading: SubagentExtensionLoading | undefined;
+  if (options.source === "user") {
+    extensionLoading = parseExtensionLoading(frontmatter.get("extensionloading"), errors);
+  }
+
   const model = parseModelPin(frontmatter, errors);
   const fallbackModels: SubagentModelPin[] = [];
   const fallbackKeys = asList(frontmatter.get("fallbackmodels"));
@@ -509,6 +519,7 @@ export function parseSubagentDefinition(
       description,
       tools,
       ...(inheritTools ? { inheritTools: true } : {}),
+      ...(extensionLoading ? { extensionLoading } : {}),
       ...(model ? { model } : {}),
       ...(fallbackModels.length ? { fallbackModels } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),

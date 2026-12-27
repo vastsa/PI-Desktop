@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import test from "node:test";
+import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+
+const root = repositoryRoot();
+const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
+const fixture = String.raw`
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import i18n from "i18next";
+import { initReactI18next } from "react-i18next";
+import { catalogs } from "@pi-desktop/i18n";
+import { IPC } from "@pi-desktop/shared";
+import { AgentSubagentsPage } from "../../apps/desktop/src/components/settings/AgentSubagentsPage";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
+import "../../apps/desktop/src/styles/tokens.css";
+import "../../apps/desktop/src/styles/base.css";
+import "../../apps/desktop/src/styles/ui-kit.css";
+import "../../apps/desktop/src/styles/extensions.css";
+
+await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translation: catalogs.en } } });
+const projectPath = "C:/fixture";
+const record = (id, name) => ({ id, name, description: "Review documents", tools: ["Read"], enabled: true, path: id + ".md" });
+const old = record("legacy", "Legacy");
+const custom = { ...record("custom", "Custom"), extensionLoading: { skills: { mode: "auto", include: ["missing/skill", "skill-000"] }, mcp: { mode: "off", include: [] } } };
+const originals = [old, custom];
+const saves = [];
+const skills = Array.from({ length: 250 }, (_, index) => {
+  const number = String(index).padStart(3, "0");
+  return { kind: "skill", skillId: "skill-" + number, title: "Skill " + number, description: index < 17 ? "Review documents" : "Other task" };
+});
+skills.push({ kind: "skill", skillId: "review-plugin/check", title: "Review plugin contribution", description: "Review documents ".repeat(50) });
+skills.push({ kind: "template", skillId: "not-a-skill", title: "Do not list" });
+const server = (id, label, enabled = true) => ({ id, label, enabled, description: undefined });
+const routed = IPC.invoke;
+function invokeFixture(channel, payload) {
+  switch (channel) {
+    case routed.subagentList: return { subagents: originals };
+    case routed.subagentCatalog: return { builtins: [{ name: "explorer", source: "builtin", description: "Built-in", enabled: true, tools: ["Read"] }] };
+    case routed.subagentRead: return { subagent: originals.find(({ id }) => id === payload), body: "Read existing instructions." };
+    case routed.subagentCreate:
+    case routed.subagentUpdate: saves.push(payload); return { subagent: payload };
+    case routed.composerCommands:
+      if (payload?.sessionId !== "session-a" || payload.mode !== undefined || payload.skillsOnly !== true) throw new Error("Unexpected Skill source context");
+      return { commands: skills };
+    case routed.mcpList:
+      if (payload.projectPath !== projectPath || payload.catalogOnly !== true) throw new Error("Unexpected MCP catalog query");
+      return payload.level === "project"
+        ? { servers: [server("project-server", "Project server"), server("shadow", "Shadowed server", false)], statuses: [] }
+        : { servers: [server("global", "Global server"), server("global-shadow", "Shadowed server"), server("locked", "Needs authorization")], statuses: [{ serverId: "locked", authRequired: true }] };
+    case routed.pluginList: return { plugins: [
+      { id: "review-plugin", name: "Review plugin", description: "Reviewer", status: "ready", enabled: true },
+      { id: "disabled-plugin", name: "Disabled", status: "disabled", enabled: false },
+    ] };
+    default: throw new Error("Unexpected IPC: " + channel);
+  }
+}
+window.piDesktop = { platform: "win32", on() { return () => {}; }, async invoke(channel, payload) {
+  return { ok: true, data: invokeFixture(channel, payload) };
+} };
+useAppStore.setState({ workspace: { path: projectPath }, sessions: [{ id: "session-a", source: "local" }], activeSessionId: "session-a" });
+const t = (key, values) => i18n.t("extensions.subagents." + key, values);
+const ext = (key, values) => t("extensionLoading." + key, values);
+const doc = document;
+const rootNode = createRoot(doc.getElementById("root"));
+const frame = () => new Promise(requestAnimationFrame);
+async function until(find, message) {
+  for (let frames = 0; frames < 90; frames += 1) {
+    const result = find();
+    if (result) return result;
+    await frame();
+  }
+  throw new Error(message);
+}
+function check(value, message) { if (!value) throw new Error(message); }
+const visible = (node) => !node.closest("[hidden]");
+const byLabel = (label) => [...doc.querySelectorAll("button")].find((node) => visible(node) && node.getAttribute("aria-label") === label);
+const named = (text, selector = "button") => [...doc.querySelectorAll(selector)].find((node) => visible(node) && node.textContent.trim() === text);
+const dialog = () => doc.querySelector("[role=dialog]");
+const title = () => doc.getElementById("subagent-sheet-title");
+const panel = () => doc.querySelector('[role=tabpanel]:not([hidden])');
+const tab = (kind, count) => named(ext("tabCount", { name: ext(kind), count }), '[role=tab]');
+const rows = () => [...panel().querySelectorAll("li")];
+const checkbox = (text) => [...panel().querySelectorAll("label")].find((node) => node.textContent.trim() === text)?.querySelector("input");
+const search = () => panel().querySelector("input[type=search]");
+const click = (node) => {
+  check(node && !node.disabled, "Could not click the requested control");
+  flushSync(() => node.click());
+};
+function change(node, value) {
+  check(node, "Missing field");
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value").set;
+  flushSync(() => { setter.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); });
+}
+async function edit(record) {
+  click(await until(() => byLabel(t("rowActions", { name: record.name })), "Editor action did not load"));
+  await until(() => title()?.textContent === t("editTitle"), "Edit sheet did not open");
+}
+async function save() {
+  const expected = saves.length + 1;
+  click(named(i18n.t("common.save")));
+  await until(() => saves.length === expected && !dialog(), "Save did not close the editor");
+  return saves.at(-1);
+}
+async function selectMode(mode) {
+  click(byLabel(ext("mode")));
+  click(await until(() => named(ext("modeLabel." + mode), "[role=option]"), "Mode menu did not open"));
+}
+const configure = () => click(named(ext("configure")));
+const done = () => click(named(ext("done")));
+
+window.subagentExtensionProbe = async () => {
+  flushSync(() => rootNode.render(React.createElement(AgentSubagentsPage)));
+  await edit(old);
+  configure();
+  const initialDialog = dialog();
+  check(doc.activeElement === title(), "The second-page title did not receive focus");
+  check(getComputedStyle(title()).outlineStyle === "none", "The noninteractive title shows a focus ring");
+  await selectMode("all");
+  click(named(i18n.t("common.cancel")));
+  check(dialog() === initialDialog && doc.activeElement === named(ext("configure")), "Cancel did not return to the same editor and restore focus");
+  configure();
+  done();
+  check(!Object.hasOwn(await save(), "extensionLoading"), "Editing a legacy file added an extension field");
+
+  await edit(custom);
+  change(dialog().querySelector("textarea[aria-label='" + t("body") + "']"), "Keep the unsaved instructions.");
+  configure();
+  await until(() => tab("skills", 251) && tab("mcp", 2) && tab("plugins", 1), "Scoped tab counts did not load");
+  check(rows().length === 8 && rows()[0].textContent.includes("Review plugin contribution"), "Expected a paginated Skill catalog including plugin contributions");
+  const mixed = checkbox(ext("selectMatches"));
+  check(!mixed.checked && mixed.indeterminate, "Expected a mixed bulk selection");
+  const checked = rows().find((row) => row.querySelector("input:checked"))?.querySelector("input");
+  check(checked, "Expected a selected row");
+  const bounds = (element) => element.getBoundingClientRect();
+  const dimensions = () => [bounds(dialog()).height, bounds(panel().querySelector("[aria-live]")).top, bounds(named(ext("done"))).top];
+  const baseline = dimensions();
+  function checkGeometry(state) {
+    check(dimensions().every((value, index) => Math.abs(value - baseline[index]) < 1), "Unstable dialog or footer: " + state + JSON.stringify([baseline, dimensions()]));
+    check(rows().every(row => Math.abs(bounds(row).height - 48) < 1), "Uneven row heights: " + state);
+    check(panel().scrollWidth <= panel().clientWidth, "Horizontal overflow: " + state);
+  }
+  checkGeometry("long skill description");
+  const first = rows()[0];
+  const description = first.querySelector(".ext-subagent-extension-muted");
+  check(description.scrollWidth > description.clientWidth && getComputedStyle(description).textOverflow === "ellipsis"
+    && getComputedStyle(description).whiteSpace === "nowrap" && getComputedStyle(description).overflow === "hidden",
+    "Long descriptions must remain on one line");
+  check(first.title.includes(description.textContent), "Hover must reveal the complete description");
+  check(bounds(description).top >= bounds(first.querySelector(".ext-subagent-extension-item-name")).bottom - 1,
+    "Description must stay below the name");
+  const original = dialog().querySelector(".ext-tool-opt input");
+  for (const theme of ["dark", "light"]) {
+    doc.documentElement.dataset.theme = theme;
+    for (const input of [mixed, checked, checkbox(ext("selectedOnly"))]) {
+      check(getComputedStyle(input).appearance === getComputedStyle(original).appearance && Math.abs(bounds(input).width - 14) < 1,
+        "Picker checkboxes should use compact native marks in " + theme);
+    }
+    check(getComputedStyle(rows()[1]).borderBlockStartStyle === "solid", "Missing list divider in " + theme);
+  }
+  change(search(), "nothing-matches-this");
+  checkGeometry("no results");
+  change(search(), "review documents");
+  click(checkbox(ext("selectedOnly")));
+  check(rows().length === 1 && rows()[0].textContent.includes("Skill 000"), "Selected-only did not hide unchecked results");
+  click(checkbox(ext("selectMatches")));
+  check(checkbox(ext("selectMatches")).disabled && rows().length === 0, "Selected-only bulk action enabled hidden selections");
+  click(checkbox(ext("selectedOnly")));
+  click(checkbox(ext("selectMatches")));
+  click(named(ext("next")));
+  check(rows().length === 8 && rows().every(row => row.querySelector("input").checked), "Select all did not include the second page");
+  const pageTwoFirstRow = rows()[0].textContent;
+
+  click(tab("mcp", 2));
+  checkGeometry("two servers without descriptions");
+  check(rows().map((row) => row.textContent).every((text) => !/Shadowed|authorization/.test(text)), "Inactive or unauthorized MCP servers leaked into the catalog");
+  await selectMode("follow");
+  check(rows().every(row => !row.querySelector("input").checked), "Changing MCP mode reset the explicit empty selection");
+  click(tab("plugins", 1));
+  checkGeometry("one plugin");
+  await selectMode("all");
+  click(tab("skills", 251));
+  check(search().value === "review documents" && rows()[0].textContent === pageTwoFirstRow, "Tab switch lost search or page state");
+  change(search(), "missing/skill");
+  check(rows().length === 1 && rows()[0].textContent.includes(ext("unavailable")) && rows()[0].querySelector("input").checked,
+    "The unavailable saved selection did not survive the bulk change");
+  done();
+  const saved = await save();
+  check(saved.body === "Keep the unsaved instructions." && Object.keys(saved.extensionLoading).length === 3, "Saved draft lost unrelated editor fields");
+  const selected = new Set(saved.extensionLoading.skills.include);
+  check(selected.size === 19 && selected.has("review-plugin/check") && selected.has("missing/skill") && selected.has("skill-016"), "Saved Skills did not use exact IDs or include all matches");
+  check(saved.extensionLoading.mcp.mode === "follow" && saved.extensionLoading.mcp.include.length === 0, "Explicit empty MCP selection was lost");
+  check(saved.extensionLoading.plugins.mode === "all" && !Object.hasOwn(saved.extensionLoading.plugins, "include"), "Implicit all Plugin selection was not preserved");
+
+  for (const [inherit, expected] of [[false, "off"], [true, "follow"]]) {
+    click(named(t("add")));
+    change(dialog().querySelector('input[placeholder="' + t("namePlaceholder") + '"]'), inherit ? "Inherit" : "Read only");
+    change(dialog().querySelector('textarea[placeholder="' + t("descriptionPlaceholder") + '"]'), "Review documents");
+    if (inherit) {
+      const grant = [...dialog().querySelectorAll("label")].find((node) => node.textContent.trim() === t("toolsInherit"));
+      click(grant.querySelector("input"));
+    }
+    const created = await save();
+    check(Object.values(created.extensionLoading).length === 3 && Object.values(created.extensionLoading).every(({ mode }) => mode === expected),
+      "New subagent defaults did not respect explicit tool inheritance");
+  }
+  check(byLabel(t("edit"))?.disabled, "Built-in edit is no longer locked");
+  flushSync(() => rootNode.unmount());
+  return true;
+};
+`;
+
+test("custom subagent extensions round-trip through the settings sheet", {
+  skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
+}, async () => {
+  const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? join(root, "apps/desktop"), ".subagent-extensions-ui-"));
+  try {
+    const desktopModules = join(root, "apps/desktop/node_modules");
+    await build({
+      stdin: { contents: fixture, resolveDir: join(root, "scripts/e2e"), loader: "tsx" },
+      outfile: join(temp, "renderer.js"), bundle: true, platform: "browser", format: "esm", jsx: "automatic",
+      define: { "process.env.NODE_ENV": '"production"' },
+      alias: {
+        "@pi-desktop/i18n": join(root, "packages/i18n/src"),
+        "@pi-desktop/shared": join(root, "packages/shared/src"),
+        ...Object.fromEntries(["react", "react-dom", "i18next", "react-i18next"].map((name) => [name, join(desktopModules, name)])),
+      },
+      nodePaths: [desktopModules],
+      loader: { ".woff2": "file" },
+    });
+    await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script type="module" src="renderer.js"></script>');
+    await writeFile(join(temp, "main.cjs"), `
+const { app, BrowserWindow } = require("electron");
+const path = require("node:path");
+app.setPath("userData", path.join(__dirname, "profile"));
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ show: false, width: 950, height: 760,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  win.webContents.on("console-message", (event) => console.error(event.message));
+  try {
+    await win.loadFile(path.join(__dirname, "index.html"));
+    console.log("EXTENSION_PROBE " + await win.webContents.executeJavaScript("window.subagentExtensionProbe()"));
+    app.exit(0);
+  } catch (error) { console.error(error?.stack ?? error); app.exit(1); }
+});`);
+    const env = { ...process.env, TMP: temp, TEMP: temp, TMPDIR: temp };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk) => { output += chunk; });
+    }
+    const timer = setTimeout(() => child.kill("SIGKILL"), 45_000);
+    let code;
+    try {
+      code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
+    } finally { clearTimeout(timer); }
+    assert.equal(code, 0, output.slice(-6000));
+    assert.match(output, /EXTENSION_PROBE true/);
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});

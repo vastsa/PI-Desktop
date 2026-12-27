@@ -1201,6 +1201,29 @@ on the next prompt. The catalog is capped at `MAX_SUBAGENT_DEFINITIONS` (16);
 a malformed or unreadable document becomes a launch diagnostic and never fails
 the launch.
 
+Custom subagents can override extension loading independently of the built-in
+file and shell tool selection (ADR 0353). The optional `extensionLoading` map
+has keys `skills`, `mcp` and `plugins`. Each configured entry has a `mode` and
+an optional `include` list of skill IDs, server IDs or plugin IDs. Omission of
+a category uses the editor's existing inheritance default (public catalog
+when inherited, otherwise off). Omission of its list means all eligible
+sources; an empty list selects none. IDs cannot grant access to sources
+unavailable to the session. Builtin definitions and definitions without
+overrides keep their original behavior.
+
+For a configured user definition, native tools are limited to its explicit
+assignable names, or the seven editor tools for bare `inherit`. Neither
+unrelated host helpers nor mode/expert private catalogs enter that set.
+Normal plugin registrations and trusted plugin tools require a known owner;
+MCP servers use their registered IDs. Tool names do not establish ownership.
+The three categories are independent: selecting a plugin does not also select
+its skills. A write scope can further reduce the grant.
+
+- `off` excludes the category. `follow` follows the session's declaration policy.
+- `auto` advertises skill descriptions or tool summaries and loads the selected
+  instructions or tool schemas on demand. Tool activation is local to the delegate.
+- `all` loads selected skill instructions or tool definitions up front.
+
 Frontmatter adds `permission: inherit | ask | accept-edits | auto` (default
 `inherit`), which controls the scope the delegate's tool calls resolve under
 instead of the session mode (§5f.1). `tools: inherit` (alone or with assignable
@@ -2082,7 +2105,13 @@ definition is additionally told never to report an edit it could not have made;
 a write-capable one is told to touch only the files the task is about.
 Mutation framing uses the resolved set, not the raw frontmatter extras.
 
-Guidance blocks are the same text the session prompt uses, included only when
+Configured custom workers receive guidance only for their admitted tools.
+The first request contains one current baseline, not the parent's system
+messages, project memory, or any archived system declarations. After compaction
+the current prompt and active tool set replace the previous baseline. On resume
+only successful, still-eligible ToolSearch records can restore local activation.
+
+For legacy workers, guidance blocks follow the session prompt, included only when
 the resolved tools include the matching name: search/read scoping for
 Read/Grep/Glob, edit discipline for Edit/Write, the command shell contract for
 Bash, the `# Skills` catalog when `Skill` is present, and the scratch-directory

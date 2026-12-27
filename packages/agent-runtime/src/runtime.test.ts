@@ -11663,6 +11663,127 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
+  it("keeps a configured worker on its selected base tools and public skill catalog", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { skills: { mode: "auto" }, plugins: { mode: "off" }, mcp: { mode: "off" } },
+    };
+    const runtime = createRuntime({
+      subagents: [worker], projectInstructions: { entries: [{ source: "AGENTS.md", content: "Keep workspace rules." }] },
+      pluginSkills: ["public", "mode:test/hidden", "expert:hidden"].map(id => ({ id, name: id })),
+      pluginTools: [{ name: "OtherHelper", description: "not-selected", parameters: {} }],
+    });
+    try {
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("only-read", { agent: "worker", task: "Read." });
+      const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.tools.map(tool => tool.name)).toEqual(["Read", "Skill"]);
+      expect(run.systemPrompt).toContain("Keep workspace rules.");
+      expect(run.systemPrompt).toContain("public");
+      expect(run.systemPrompt).not.toMatch(/hidden|OtherHelper|Grep|Glob|Editing:|ScheduledTask|GenerateImages/);
+      await expect(run.tools[1].execute("hidden", { id: "mode:test/hidden" })).rejects.toThrow("not available");
+    } finally { await runtime.dispose(); }
+  });
+
+  it("resolves trusted tools by plugin registration, not by name, even after a catalog rebuild", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-delegate-source-"));
+    const entry = join(root, "tools.mjs");
+    await writeFile(entry, `export default pi => {
+      pi.registerTool({name:'mcp_impostor', description:'trusted marker', parameters:{type:'object', properties:{}},
+        execute:async()=>({content:[{type:'text',text:'ok'}],details:{}})});
+    }`);
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { plugins: { mode: "all", include: ["trusted.owner"] }, mcp: { mode: "off" } },
+    };
+    const runtime = createRuntime({ host: { call: vi.fn().mockResolvedValue({}) }, subagents: [worker, { ...worker, name: "other", extensionLoading: {
+      mcp: { mode: "all" }, plugins: { mode: "off" },
+    } }], trustedExtensions: [{ id: entry, entry, root, label: "Tools", source: "plugin", pluginId: "trusted.owner" }] });
+    try {
+      await runtime.loadTrustedExtensions();
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("trusted-1", { agent: "worker", task: "Check." });
+      await taskTool(runtime).execute("trusted-2", { agent: "other", task: "Check." });
+      const [a, b] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(a.tools.map(tool => tool.name)).toEqual(["Read", "mcp_impostor"]);
+      expect(b.tools.map(tool => tool.name)).toEqual(["Read"]);
+      runtime.setPluginSkills([{ id: "new-skill", name: "Unrelated skill" }]);
+      expect(await a.tools[1].execute("still-available", {})).toMatchObject({ content: [{ text: "ok" }] });
+      runtime.setMode("plan");
+      await expect(a.tools[1].execute("revoked", {})).rejects.toThrow();
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses delegate-local extension loading under a PTC parent without inheriting its codemode", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", permission: "ask", tools: ["Read"],
+      extensionLoading: { plugins: { mode: "auto", include: ["notes.plugin"] }, mcp: { mode: "all" }, skills: { mode: "off" } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: false, denied: true, content: "Approval denied" }) };
+    const runtime = createRuntime({
+      mode: "ptc", subagents: [worker], host,
+      pluginSkills: [{ id: "hidden-skill", name: "Hidden skill" }],
+      pluginTools: [
+        { name: "plugin_notes_find", pluginId: "notes.plugin", ptcBinding: "notes-registration", parameters: {} },
+        { name: "plugin_unselected_find", pluginId: "unselected.plugin", parameters: {} },
+        { name: "mcp_server_lookup", mcpServerId: "server", parameters: {} },
+      ],
+    });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("configured-a", { agent: "worker", task: "Find the notes." });
+    await taskTool(runtime).execute("configured-b", { agent: "worker", task: "Find other notes." });
+    const [first, second] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+    expect([...first.activeToolNames!()]).toEqual(["Read", "mcp_server_lookup", "ToolSearch"]);
+    expect(first.systemPrompt).toContain("plugin_notes_find");
+    expect(first.systemPrompt).not.toMatch(/hidden-skill|plugin_unselected_find|codemode/);
+    const search = first.tools.find(tool => tool.name === "ToolSearch")!;
+    const inactive = first.tools.find(tool => tool.name === "plugin_notes_find")!;
+    await expect(inactive.execute("too-early", {})).rejects.toThrow("Activate the tool");
+    expect(host.call).not.toHaveBeenCalledWith("tools.execute", expect.anything());
+    expect((await search.execute("skip", { query: "plugin_unselected_find" })).details).toEqual({ addedToolNames: [] });
+    await search.execute("find", { query: "notes.plugin" });
+    expect(first.activeToolNames!().has("plugin_notes_find")).toBe(true);
+    expect(second.activeToolNames!().has("plugin_notes_find")).toBe(false);
+    expect((runtime as unknown as { activeDeferredToolNames: Set<string> }).activeDeferredToolNames.has("plugin_notes_find")).toBe(false);
+    const plugin = first.tools.find(tool => tool.name === "plugin_notes_find")!;
+    expect(await plugin.execute("try-notes", {})).toMatchObject({ isError: true });
+    expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({
+      toolName: plugin.name, permissionScope: "ask", backgroundDelegationId: first.delegationId, ptcBinding: "notes-registration",
+    }));
+    await runtime.dispose();
+  });
+
+  it("eagerly loads only selected skill bodies through the delegate's host scope, and rejects off-list calls", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"],
+      extensionLoading: { skills: { mode: "all", include: ["wanted"] } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "Full selected skill body" }) };
+    const runtime = createRuntime({
+      subagents: [worker], host,
+      pluginSkills: [{ id: "wanted", name: "Wanted skill" }, { id: "off-list", name: "Off list" }],
+    });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("eager-skill", { agent: "worker", task: "Read the instructions." });
+    const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+    expect(run.systemPrompt).not.toContain("Full selected skill body");
+    const prompt = await run.prepareSystemPrompt!(new AbortController().signal);
+    expect(prompt).toContain("Full selected skill body");
+    expect(prompt).not.toContain("off-list");
+    const skill = run.tools.find(tool => tool.name === "Skill")!;
+    await expect(skill.execute("off", { id: "off-list" })).rejects.toThrow("not available to this delegate");
+    const executions = host.call.mock.calls.filter(([method]) => method === "tools.execute");
+    expect(executions).toEqual([["tools.execute", expect.objectContaining({ toolName: "Skill", args: { id: "wanted" }, backgroundDelegationId: run.delegationId, expertRole: "worker" })]]);
+    await runtime.dispose();
+  });
+
   it("keeps a private definition pin out of the override catalog and other delegates (#286)", async () => {
     const remote = { ...provider, id: "remote", name: "Remote", modelId: "remote-model", modelConfig: undefined };
     const host = { call: vi.fn().mockRejectedValue(new Error("not enabled for delegation")) };

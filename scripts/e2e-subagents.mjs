@@ -264,6 +264,19 @@ try {
       /You are worker/.test(inheritedRead.result?.body ?? ""),
     JSON.stringify(inheritedRead.result?.subagent),
   );
+  const extensionLoading = {
+    skills: { mode: "auto", include: ["manual"] },
+    mcp: { mode: "off" },
+    plugins: { mode: "all", include: ["sample.plugin"] },
+  };
+  const configured = await call("agents.update", { id: "worker", extensionLoading });
+  const reread = await call("agents.read", { id: "worker" });
+  check(
+    "custom extension settings survive an editor update and read",
+    !configured.error && reread.result?.subagent?.extensionLoading?.skills?.include?.[0] === "manual"
+      && reread.result.subagent.extensionLoading.mcp?.mode === "off",
+    JSON.stringify(configured.error ?? reread.result?.subagent?.extensionLoading),
+  );
   const activeWithInherited = await call("agents.active", { projectPath: projectA });
   check(
     "tools: inherit remains active",
@@ -312,6 +325,14 @@ try {
   const userDocuments = await readActive(projectA);
   const merged = await loadSubagentDefinitions(projectA, { userDocuments });
   const byName = new Map(merged.definitions.map((definition) => [definition.name, definition]));
+  const policy = byName.get("worker")?.extensionLoading;
+  check(
+    "only the configured worker reaches the runtime with extension restrictions",
+    policy?.plugins?.include?.[0] === "sample.plugin" && policy.plugins.mode === "all"
+      && policy.mcp?.mode === "off" && policy.skills?.mode === "auto"
+      && merged.definitions.every((d) => d.name === "worker" || d.extensionLoading === undefined),
+    JSON.stringify(policy),
+  );
   // A switched-off builtin leaves the delegation catalog and stays available as
   // a builtin row, which is where Settings keeps its switch (ADR 0270).
   const withDisabledBuiltin = await loadSubagentDefinitions(projectA, {

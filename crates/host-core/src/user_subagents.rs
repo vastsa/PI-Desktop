@@ -1,3 +1,4 @@
+mod extension_loading;
 mod model_fallbacks;
 
 use crate::activation::ActivationScope;
@@ -7,6 +8,7 @@ use crate::agent_capabilities::{
 };
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
+use extension_loading::SubagentExtensionLoading;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -64,6 +66,8 @@ pub struct UserSubagentRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_loading: Option<SubagentExtensionLoading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_level: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
@@ -84,6 +88,8 @@ pub struct UserSubagentInput {
     pub tools: Option<Vec<String>>,
     pub model: Option<String>,
     pub fallback_models: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "extension_loading::deserialize_present")]
+    pub extension_loading: Option<SubagentExtensionLoading>,
     pub thinking_level: Option<String>,
     pub max_tokens: Option<u32>,
     pub enabled: Option<bool>,
@@ -219,6 +225,7 @@ fn parse_record(path: &Path, state: &CapabilityState) -> Option<UserSubagentReco
             .cloned()
             .filter(|value| !value.is_empty()),
         fallback_models: model_fallbacks::parse(&raw).ok()?,
+        extension_loading: extension_loading::parse(&raw).ok()?,
         thinking_level: normalize_thinking(front.get("thinkinglevel").map(String::as_str)),
         max_tokens,
         path: path.to_string_lossy().to_string(),
@@ -228,7 +235,7 @@ fn parse_record(path: &Path, state: &CapabilityState) -> Option<UserSubagentReco
     })
 }
 
-fn render_document(record: &UserSubagentRecord, body: &str) -> String {
+fn render_document(record: &UserSubagentRecord, body: &str) -> Result<String> {
     let mut output = String::from("---\n");
     output.push_str(&format!("name: {}\n", record.name));
     output.push_str(&format!(
@@ -249,6 +256,10 @@ fn render_document(record: &UserSubagentRecord, body: &str) -> String {
             record.fallback_models.join(", ")
         ));
     }
+    if let Some(loading) = &record.extension_loading {
+        let json = serde_json::to_string(loading)?;
+        output.push_str(&format!("extensionLoading: {json}\n"));
+    }
     if let Some(level) = &record.thinking_level {
         output.push_str(&format!("thinkingLevel: {level}\n"));
     }
@@ -258,7 +269,7 @@ fn render_document(record: &UserSubagentRecord, body: &str) -> String {
     output.push_str("---\n\n");
     output.push_str(body.trim());
     output.push('\n');
-    output
+    Ok(output)
 }
 
 fn default_body(name: &str) -> String {
@@ -353,6 +364,7 @@ impl UserSubagentRegistry {
             fallback_models: model_fallbacks::normalize(
                 input.fallback_models.as_deref().unwrap_or(&[]),
             )?,
+            extension_loading: input.extension_loading,
             thinking_level: normalize_thinking(input.thinking_level.as_deref()),
             max_tokens: input
                 .max_tokens
@@ -368,7 +380,7 @@ impl UserSubagentRegistry {
         let path = directory.join(format!("{}.md", record.id));
         let default_body = default_body(&record.name);
         let body = input.body.as_deref().unwrap_or(default_body.as_str());
-        let document = render_document(&record, body);
+        let document = render_document(&record, body)?;
         if document.len() > MAX_SUBAGENT_BYTES {
             bail!("SUBAGENT_INVALID: document exceeds {MAX_SUBAGENT_BYTES} bytes");
         }
@@ -431,6 +443,9 @@ impl UserSubagentRegistry {
         if let Some(values) = input.fallback_models {
             next.fallback_models = model_fallbacks::normalize(&values)?;
         }
+        if let Some(loading) = input.extension_loading {
+            next.extension_loading = Some(loading);
+        }
         next.thinking_level = match input.thinking_level {
             Some(value) if value.trim().is_empty() => None,
             Some(value) => normalize_thinking(Some(value.as_str())),
@@ -449,7 +464,7 @@ impl UserSubagentRegistry {
                 .to_string_lossy()
                 .to_string();
         }
-        let document = render_document(&next, &body);
+        let document = render_document(&next, &body)?;
         if document.len() > MAX_SUBAGENT_BYTES {
             bail!("SUBAGENT_INVALID: document exceeds {MAX_SUBAGENT_BYTES} bytes");
         }
@@ -560,6 +575,90 @@ mod tests {
     }
 
     #[test]
+    fn extension_loading_round_trips_through_user_registry() {
+        use crate::agent_capabilities::test_support;
+        use serde_json::{json, Value};
+
+        let dir = tempdir().unwrap();
+        let agents = tempdir().unwrap();
+        test_support::with_global_agents(agents.path(), || {
+            let mut registry = UserSubagentRegistry::new(dir.path());
+            let expected = json!({
+                "skills": { "mode": "follow", "include": ["global:Review/API"] },
+                "mcp": { "mode": "auto" },
+                "plugins": { "mode": "all", "include": [] }
+            });
+            let input = serde_json::from_value(json!({
+                "name": "worker",
+                "description": "Review PRs",
+                "body": "Review the change.",
+                "tools": ["inherit"],
+                "extensionLoading": expected
+            }))
+            .unwrap();
+            let created = registry.create(input).unwrap();
+            let assert_loading = |record: &UserSubagentRecord, wanted: &Value| {
+                assert_eq!(
+                    &serde_json::to_value(record).unwrap()["extensionLoading"],
+                    wanted
+                );
+            };
+            assert_loading(&created, &expected);
+            let markdown = fs::read_to_string(&created.path).unwrap();
+            assert!(markdown.contains("\nextensionLoading: {"));
+            assert_loading(&registry.list().unwrap()[0], &expected);
+            assert_loading(&registry.active_for(None).unwrap()[0], &expected);
+
+            let input = serde_json::from_value(json!({ "description": "Review changes" })).unwrap();
+            let edited = registry.update("worker", input).unwrap().unwrap();
+            assert_loading(&edited, &expected);
+            let input = serde_json::from_value(json!({ "extensionLoading": {} })).unwrap();
+            let cleared = registry.update("worker", input).unwrap().unwrap();
+            assert_loading(&cleared, &json!({}));
+            let (reopened, body) = registry.read("worker").unwrap().unwrap();
+            assert_loading(&reopened, &json!({}));
+            assert_eq!(body, "Review the change.");
+        });
+    }
+
+    #[test]
+    fn malformed_extension_loading_is_rejected_before_the_user_document_is_used() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("worker.md");
+        let state = CapabilityState::new(dir.path(), SUBAGENT_KIND);
+        for invalid in [
+            "null",
+            "[]",
+            r#"{"tools":{"mode":"all"}}"#,
+            r#"{"skills":[]}"#,
+            r#"{"skills":["all",[]]}"#,
+            r#"{"mcp":{"mode":"bogus"}}"#,
+            r#"{"mcp":{"mode":{"all":null}}}"#,
+            r#"{"plugins":{"mode":"off","include":null}}"#,
+            r#"{"plugins":{"mode":"off","include":[""]}}"#,
+        ] {
+            let input = format!(r#"{{"extensionLoading":{invalid}}}"#);
+            assert!(
+                serde_json::from_str::<UserSubagentInput>(&input).is_err(),
+                "{input}"
+            );
+            let document = format!(
+                "---\ndescription: Review.\nextensionLoading: {invalid}\n---\nReview the change."
+            );
+            fs::write(&path, document).unwrap();
+            assert!(parse_record(&path, &state).is_none(), "{input}");
+        }
+
+        fs::write(&path, "---\ndescription: Review.\n---\nReview the change.").unwrap();
+        let legacy = parse_record(&path, &state).unwrap();
+        assert!(legacy.extension_loading.is_none());
+        assert!(serde_json::to_value(&legacy)
+            .unwrap()
+            .get("extensionLoading")
+            .is_none());
+    }
+
+    #[test]
     fn tools_are_normalized_and_unknown_tools_are_dropped() {
         assert_eq!(
             normalize_tools(Some(&vec!["read".into(), "Nope".into(), "Bash".into()])),
@@ -591,7 +690,7 @@ mod tests {
         let state = CapabilityState::new(dir.path(), SUBAGENT_KIND);
         let record = parse_record(&path, &state).expect("inherit-only document must load");
         assert_eq!(record.tools, vec!["inherit"]);
-        let rendered = render_document(&record, "Do the job.");
+        let rendered = render_document(&record, "Do the job.").unwrap();
         assert!(rendered.contains("tools: inherit\n"));
         assert!(!rendered.contains("tools: [inherit]"));
     }
@@ -612,13 +711,13 @@ mod tests {
             wire["fallbackModels"],
             serde_json::json!(["backup/one", "Other Gateway/vendor/two"])
         );
-        fs::write(&path, render_document(&record, "Keep the body.")).unwrap();
+        fs::write(&path, render_document(&record, "Keep the body.").unwrap()).unwrap();
         assert_eq!(
             parse_record(&path, &state).unwrap().fallback_models,
             record.fallback_models
         );
         record.fallback_models.clear();
-        let cleared = render_document(&record, "Keep the body.");
+        let cleared = render_document(&record, "Keep the body.").unwrap();
         assert!(!cleared.contains("fallbackModels"));
         fs::write(&path, cleared).unwrap();
         assert!(parse_record(&path, &state)
@@ -649,6 +748,7 @@ mod tests {
             tools: vec!["Read".into()],
             model: None,
             fallback_models: Vec::new(),
+            extension_loading: None,
             thinking_level: None,
             max_tokens: None,
             path: "/tmp/review.md".into(),
@@ -656,7 +756,9 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         };
-        assert!(!render_document(&record, "Review it").contains("enabled"));
+        assert!(!render_document(&record, "Review it")
+            .unwrap()
+            .contains("enabled"));
     }
 
     #[test]
@@ -671,6 +773,7 @@ mod tests {
             tools: vec!["Read".into()],
             model: None,
             fallback_models: Vec::new(),
+            extension_loading: None,
             thinking_level: None,
             max_tokens: Some(16_000),
             path: "/tmp/review.md".into(),
@@ -678,13 +781,15 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         };
-        let document = render_document(&record, "Review it");
+        let document = render_document(&record, "Review it").unwrap();
         assert!(document.contains("maxTokens: 16000\n"));
 
         // Absent means "follow the model", so the key must not appear at all —
         // a written `maxTokens: 0` would read back as an explicit empty cap.
         record.max_tokens = None;
-        assert!(!render_document(&record, "Review it").contains("maxTokens"));
+        assert!(!render_document(&record, "Review it")
+            .unwrap()
+            .contains("maxTokens"));
     }
 
     #[test]
@@ -704,7 +809,9 @@ mod tests {
         let record =
             parse_record(&path, &state).expect("a legacy maxTurns key must not fail the load");
         assert_eq!(record.description, "Uses the parent tools.");
-        assert!(!render_document(&record, "Do the job.").contains("maxTurns"));
+        assert!(!render_document(&record, "Do the job.")
+            .unwrap()
+            .contains("maxTurns"));
     }
 
     #[test]

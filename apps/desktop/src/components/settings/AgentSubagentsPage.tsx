@@ -33,6 +33,7 @@ import {
   fetchSubagentPageData,
   type BuiltinSubagentRow,
 } from "./subagent-settings";
+import { subagentExtensionLoadingForSave } from "./subagent-extension-settings";
 import {
   IconBot,
   IconCopy,
@@ -175,11 +176,13 @@ export function AgentSubagentsPage() {
   const save = async () => {
     if (!editor) return;
     const { draft, editing } = editor;
+    const extensionLoading = subagentExtensionLoadingForSave(draft, !!editing);
     const payload = {
       name: draft.name.trim(),
       description: draft.description.trim(),
       body: draft.body,
       tools: mergeSubagentToolGrant(draft.inheritTools, draft.tools),
+      ...(extensionLoading !== undefined ? { extensionLoading } : {}),
       // An empty string clears a pinned model; omitting it would keep the old one.
       model: draft.model.trim(),
       fallbackModels: draft.fallbackModels.map((pin) => pin.trim()),
