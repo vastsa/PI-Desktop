@@ -3425,6 +3425,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
         label: "확장 기능", configure: "설정", title: "확장 기능 설정",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "로드 방식",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",
+        tabCount_one: "{{name}} ({{count}})",
+        tabCount_other: "{{name}} ({{count}})",
         short: { follow: "따라가기", auto: "필요 시", all: "전체", off: "끔" },
         modeLabel: { follow: "상위 세션 따르기", auto: "필요할 때 로드", all: "전체 로드", off: "끔" },
         hint: {
@@ -3435,6 +3437,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
         },
         search: "이름 또는 설명 검색", selectMatches: "검색 결과 모두 선택", selectedOnly: "선택 항목만",
         selected: "{{count}}개 선택됨", unavailable: "현재 목록에서 사용할 수 없음",
+        selected_one: "{{count}}개 선택됨",
+        selected_other: "{{count}}개 선택됨",
         catalogError: "목록을 불러오지 못했습니다. 선택은 유지됩니다.", includeAll: "새 항목 자동 포함",
         pages: "검색 결과 페이지", previous: "이전", next: "다음", page: "{{page}} / {{total}}", done: "완료",
       },

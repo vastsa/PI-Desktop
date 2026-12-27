@@ -3382,6 +3382,8 @@ sklm: {
         label: "擴充功能", configure: "設定", title: "設定擴充功能",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "載入方式",
         summaryItem: "{{category}} {{mode}}", tabCount: "{{name}}（{{count}}）",
+        tabCount_one: "{{name}}（{{count}}）",
+        tabCount_other: "{{name}}（{{count}}）",
         short: { follow: "跟隨", auto: "按需", all: "全部", off: "關閉" },
         modeLabel: { follow: "跟隨主會話", auto: "按需載入", all: "全部載入", off: "關閉" },
         hint: {
@@ -3392,6 +3394,8 @@ sklm: {
         },
         search: "搜尋名稱或說明", selectMatches: "全選相符項目", selectedOnly: "只看已選",
         selected: "已選 {{count}} 項", unavailable: "目前目錄中無法使用",
+        selected_one: "已選 {{count}} 項",
+        selected_other: "已選 {{count}} 項",
         catalogError: "無法載入目錄，已保留原有選擇。", includeAll: "自動包含新增項目",
         pages: "結果分頁", previous: "上一頁", next: "下一頁", page: "{{page}} / {{total}}", done: "完成",
       },

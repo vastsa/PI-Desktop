@@ -3354,6 +3354,8 @@ export const ptBR = {
         label: "Extensões", configure: "Configurar", title: "Configurar extensões",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Modo de carregamento",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",
+        tabCount_one: "{{name}} ({{count}})",
+        tabCount_other: "{{name}} ({{count}})",
         short: { follow: "Herdar", auto: "Sob demanda", all: "Completo", off: "Desativado" },
         modeLabel: { follow: "Seguir a sessão principal", auto: "Carregar sob demanda", all: "Carregar por completo", off: "Desativado" },
         hint: {
@@ -3364,6 +3366,8 @@ export const ptBR = {
         },
         search: "Buscar por nome ou descrição", selectMatches: "Selecionar todos os resultados", selectedOnly: "Apenas selecionados",
         selected: "Seleção: {{count}}", unavailable: "Indisponível neste catálogo",
+        selected_one: "Seleção: {{count}}",
+        selected_other: "Seleção: {{count}}",
         catalogError: "Não foi possível carregar o catálogo. Sua seleção é mantida.", includeAll: "Incluir novos itens",
         pages: "Páginas de resultados", previous: "Anterior", next: "Próxima", page: "{{page}} / {{total}}", done: "Concluir",
       },

@@ -3419,6 +3419,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
         label: "Uzantılar", configure: "Yapılandır", title: "Uzantıları yapılandır",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Yükleme kipi",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",
+        tabCount_one: "{{name}} ({{count}})",
+        tabCount_other: "{{name}} ({{count}})",
         short: { follow: "Devral", auto: "Gerektiğinde", all: "Tam", off: "Kapalı" },
         modeLabel: { follow: "Üst oturumu izle", auto: "Gerektiğinde yükle", all: "Tam yükle", off: "Kapalı" },
         hint: {
@@ -3429,6 +3431,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
         },
         search: "Ada veya açıklamaya göre ara", selectMatches: "Tüm eşleşmeleri seç", selectedOnly: "Yalnızca seçilenler",
         selected: "{{count}} seçili", unavailable: "Bu katalogda kullanılamıyor",
+        selected_one: "{{count}} seçili",
+        selected_other: "{{count}} seçili",
         catalogError: "Katalog yüklenemedi. Seçimleriniz korunur.", includeAll: "Yenileri otomatik ekle",
         pages: "Sonuç sayfaları", previous: "Önceki", next: "Sonraki", page: "{{page}} / {{total}}", done: "Bitti",
       },

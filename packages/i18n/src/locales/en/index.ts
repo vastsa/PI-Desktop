@@ -3450,6 +3450,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
         mode: "Loading mode",
         summaryItem: "{{category}}: {{mode}}",
         tabCount: "{{name}} ({{count}})",
+        tabCount_one: "{{name}} ({{count}})",
+        tabCount_other: "{{name}} ({{count}})",
         short: { follow: "Follow", auto: "On demand", all: "Full", off: "Off" },
         modeLabel: { follow: "Follow parent session", auto: "Load on demand", all: "Load in full", off: "Off" },
         hint: {
@@ -3462,6 +3464,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
         selectMatches: "Select all matches",
         selectedOnly: "Selected only",
         selected: "{{count}} selected",
+        selected_one: "{{count}} selected",
+        selected_other: "{{count}} selected",
         unavailable: "Not available in this catalog",
         catalogError: "Could not load this catalog. Your selection is kept.",
         includeAll: "Auto-include new items",

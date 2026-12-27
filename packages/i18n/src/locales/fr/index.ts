@@ -3391,6 +3391,8 @@ sklm: {
         label: "Extensions", configure: "Configurer", title: "Configurer les extensions",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Mode de chargement",
         summaryItem: "{{category}} : {{mode}}", tabCount: "{{name}} ({{count}})",
+        tabCount_one: "{{name}} ({{count}})",
+        tabCount_other: "{{name}} ({{count}})",
         short: { follow: "Hériter", auto: "À la demande", all: "Complet", off: "Désactivé" },
         modeLabel: { follow: "Suivre la session parente", auto: "Charger à la demande", all: "Charger intégralement", off: "Désactivé" },
         hint: {
@@ -3401,6 +3403,8 @@ sklm: {
         },
         search: "Rechercher par nom ou description", selectMatches: "Sélectionner tous les résultats", selectedOnly: "Sélection uniquement",
         selected: "Sélection : {{count}}", unavailable: "Indisponible dans ce catalogue",
+        selected_one: "Sélection : {{count}}",
+        selected_other: "Sélection : {{count}}",
         catalogError: "Impossible de charger ce catalogue. Votre sélection est conservée.", includeAll: "Inclure les nouveautés",
         pages: "Pages de résultats", previous: "Précédent", next: "Suivant", page: "{{page}} / {{total}}", done: "Terminé",
       },

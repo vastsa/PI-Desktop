@@ -3386,6 +3386,8 @@ sklm: {
         label: "扩展", configure: "配置", title: "配置扩展",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "加载方式",
         summaryItem: "{{category}} {{mode}}", tabCount: "{{name}}（{{count}}）",
+        tabCount_one: "{{name}}（{{count}}）",
+        tabCount_other: "{{name}}（{{count}}）",
         short: { follow: "跟随", auto: "按需", all: "全量", off: "关闭" },
         modeLabel: { follow: "跟随主会话", auto: "按需加载", all: "全量加载", off: "关闭" },
         hint: {
@@ -3396,6 +3398,8 @@ sklm: {
         },
         search: "搜索名称或描述", selectMatches: "全选匹配项", selectedOnly: "只看已选",
         selected: "已选 {{count}} 项", unavailable: "当前目录中不可用",
+        selected_one: "已选 {{count}} 项",
+        selected_other: "已选 {{count}} 项",
         catalogError: "无法加载目录，已有选择已保留。", includeAll: "自动包含新增项",
         pages: "结果分页", previous: "上一页", next: "下一页", page: "{{page}} / {{total}}", done: "完成",
       },

@@ -3391,6 +3391,8 @@ sklm: {
         label: "Erweiterungen", configure: "Konfigurieren", title: "Erweiterungen konfigurieren",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Lademodus",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",
+        tabCount_one: "{{name}} ({{count}})",
+        tabCount_other: "{{name}} ({{count}})",
         short: { follow: "Übernehmen", auto: "Bei Bedarf", all: "Vollständig", off: "Aus" },
         modeLabel: { follow: "Übergeordneter Sitzung folgen", auto: "Bei Bedarf laden", all: "Vollständig laden", off: "Aus" },
         hint: {
@@ -3401,6 +3403,8 @@ sklm: {
         },
         search: "Name oder Beschreibung suchen", selectMatches: "Alle Treffer auswählen", selectedOnly: "Nur ausgewählte",
         selected: "{{count}} ausgewählt", unavailable: "In diesem Katalog nicht verfügbar",
+        selected_one: "{{count}} ausgewählt",
+        selected_other: "{{count}} ausgewählt",
         catalogError: "Der Katalog konnte nicht geladen werden. Die Auswahl bleibt erhalten.", includeAll: "Neue automatisch einschließen",
         pages: "Ergebnisseiten", previous: "Zurück", next: "Weiter", page: "{{page}} / {{total}}", done: "Fertig",
       },
