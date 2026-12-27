@@ -7,6 +7,7 @@ import type { ComposerPluginPart } from "../../../lib/composer-smart-stop";
 import { chatNodeKind, chatNodeMonogram, localFileLabel, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { ComposerFileReference } from "./model";
 import { fileLineLabel, type FileLineRange } from "@pi-desktop/shared";
+import { scrollEditorCaretIntoView } from "./editor-scroll";
 
 export { type ComposerFileReference } from "./model";
 
@@ -290,18 +291,6 @@ export function setEditorCaret(el: HTMLElement, index: number): void {
   selection.removeAllRanges();
   selection.addRange(range);
   scrollEditorCaretIntoView(el, range);
-}
-
-/** Keep programmatically placed carets visible inside the bounded editor. */
-export function scrollEditorCaretIntoView(el: HTMLElement, range: Range): void {
-  if (el.clientHeight <= 0) return;
-  const caret = range.getBoundingClientRect();
-  const editor = el.getBoundingClientRect();
-  if (caret.top < editor.top) {
-    el.scrollTop -= editor.top - caret.top;
-  } else if (caret.bottom > editor.bottom) {
-    el.scrollTop += caret.bottom - editor.bottom;
-  }
 }
 
 /**

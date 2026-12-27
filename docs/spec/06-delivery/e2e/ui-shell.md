@@ -1849,13 +1849,20 @@ About. Repeat in English and Simplified Chinese with reduced motion.
 - Enter or paste two through seven visual lines; the textarea grows with the
   wrapped content without manual resizing.
 - Add an eighth visual line; the textarea stays at seven visible lines and
-  scrolls internally instead of growing the composer further.
+  scrolls internally instead of growing the composer further. The caret stays
+  inside the visible portion after keyboard input and paste, and remains
+  visible when a draft is restored, recalled from history, or rewritten by a
+  composer transform.
 - Delete back to one line or submit the draft; the textarea contracts to its
   one-line default.
 - With a large workspace open and the `@` file menu filtering, type sustained
   text; the caret keeps up with typing without visible stalls and the menu's
   row order is unchanged. Growth through seven lines, internal scrolling past
   the seventh, and contraction on delete or submit behave as above (D264).
+- Source and unit coverage: `apps/desktop/test/composer-scroll.test.mjs` and
+  `apps/desktop/test/editor-scroll.test.mjs` cover the
+  bounded overflow contract and both caret viewport boundaries. The full
+  Electron composer journey remains the release validation path.
 
 ## US-UI-56 Codex transcript tool activity
 - In light and dark themes, tool calls use transparent compact activity rows,

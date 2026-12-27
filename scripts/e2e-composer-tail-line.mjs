@@ -74,8 +74,22 @@ app.whenReady().then(async () => {
   try {
     await window.loadFile(path.join(__dirname, "index.html"));
     await window.webContents.debugger.attach("1.3");
-    const js = (expression) => window.webContents.executeJavaScript(expression);
-    const input = (method, params) => window.webContents.debugger.sendCommand("Input." + method, params);
+    const js = async (expression) => {
+      try {
+        return await window.webContents.executeJavaScript(expression);
+      } catch (error) {
+        console.error("EXECUTE_JAVASCRIPT_FAILED", expression, String(error));
+        throw error;
+      }
+    };
+    const input = async (method, params) => {
+      try {
+        return await window.webContents.debugger.sendCommand("Input." + method, params);
+      } catch (error) {
+        console.error("INPUT_FAILED", method, JSON.stringify(params), String(error));
+        throw error;
+      }
+    };
     const frames = () => js("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     const state = async () => {
       await frames();
@@ -126,6 +140,15 @@ app.whenReady().then(async () => {
     expect(typed.lineTops.length === 3, "three lines must paint three line boxes", typed);
     expect(typed.invisibleChars.length === 0, "the editable must hold no invisible character", typed);
     expect(typed.caret === typed.value.length, "the caret must stay at the draft end", typed);
+
+    await js("globalThis.composerTailReset('')");
+    await type("line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\nline 8");
+    const overflowed = await state();
+    expect(overflowed.scrollHeight > overflowed.clientHeight, "long drafts must overflow the bounded editor", overflowed);
+    expect(overflowed.scrollTop > 0, "typing past seven lines must scroll the editor", overflowed);
+    expect(overflowed.caretVisible, "typing past seven lines must keep the caret visible", overflowed);
+    await js("globalThis.composerTailReset('1test\\n2test\\n3test')");
+    await state();
 
     expect(await clickLine(1) === 5, "click at the end of line 1", typed);
     await press("Enter", SHIFT);

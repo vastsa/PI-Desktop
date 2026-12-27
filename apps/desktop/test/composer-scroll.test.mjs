@@ -17,7 +17,5 @@ test("the bounded composer exposes overflow scrolling", () => {
 
 test("programmatic caret placement keeps the caret inside the editor", () => {
   assert.match(editor, /selection\.addRange\(range\);\s*scrollEditorCaretIntoView\(el, range\);/);
-  assert.match(editor, /export function scrollEditorCaretIntoView\(el: HTMLElement, range: Range\): void/);
-  assert.match(editor, /if \(caret\.top < editor\.top\)[\s\S]*?el\.scrollTop -=/);
-  assert.match(editor, /else if \(caret\.bottom > editor\.bottom\)[\s\S]*?el\.scrollTop \+=/);
+  assert.match(editor, /from "\.\/editor-scroll";/);
 });

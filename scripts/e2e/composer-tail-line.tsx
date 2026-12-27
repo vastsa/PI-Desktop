@@ -21,6 +21,10 @@ type Snapshot = {
   lineTops: number[];
   /** Invisible code points present in the editable. */
   invisibleChars: string[];
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  caretVisible: boolean;
 };
 
 declare global {
@@ -129,6 +133,14 @@ function describe(value: string): Snapshot {
     caret: editorSelectionRange(element).start,
     lineTops,
     invisibleChars,
+    scrollTop: element.scrollTop,
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+    caretVisible: (() => {
+      const caretRect = selection.getRangeAt(0).getBoundingClientRect();
+      const editorRect = element.getBoundingClientRect();
+      return caretRect.top >= editorRect.top && caretRect.bottom <= editorRect.bottom;
+    })(),
   };
 }
 
