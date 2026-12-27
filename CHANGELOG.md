@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Each session can now run up to 64 subagents at once, up from 10.
+- **Retry until success** now slows down during long outages and covers
+  automatic context summaries. Network waits can resume on reconnect or
+  wake, without skipping provider deadlines. Hover or focus the retry line
+  for details; local provider logs retain the last failure when you stop.
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,

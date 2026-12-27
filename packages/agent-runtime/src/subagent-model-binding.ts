@@ -26,6 +26,7 @@ import type { ClassifiedAgentError } from "./agent-errors.js";
 import type { ProviderFetchFailure } from "./provider-transport-recovery.js";
 
 export type SubagentProviderRetryState = {
+  outage?: import("./retry-outage.js").RetryOutage;
   headers?: Record<string, string>;
   status?: number;
   failure?: ProviderFetchFailure;
@@ -82,17 +83,22 @@ export function subagentModelBinding(opts: {
             disableContinuation: true,
             fetch: providerRequestFetch(
               m.api,
-              captureProviderResponse(options?.fetch, (response, _bytes, failure) => {
+              captureProviderResponse(options?.fetch, (response, bytes, failure) => {
+                retry.outage?.capture(response, bytes, failure);
                 retry.failure = failure;
                 retry.status = response?.status;
-                retry.headers = carriesRetryDelayHeaders(
-                  response?.status,
-                )
-                  ? response?.headers
-                  : undefined;
+                retry.headers = carriesRetryDelayHeaders(response?.status) ? response?.headers : undefined;
               }),
               opts.provider.authKind,
             ),
+            onResponse: (response, requestModel) => {
+              if (retry.status === undefined) {
+                retry.outage?.capture(response);
+                retry.status = response.status;
+                retry.headers = carriesRetryDelayHeaders(response.status) ? response.headers : undefined;
+              }
+              return options?.onResponse?.(response, requestModel);
+            },
           },
           {
             ...openCodeEndpointFromProvider(opts.provider, m),
@@ -132,6 +138,7 @@ export function subagentModelBinding(opts: {
               });
         },
         {
+          outage: retry.outage,
           claim: (error, phase) => retry.claim(error, phase),
           headers: () => retry.headers,
           status: () => retry.status,

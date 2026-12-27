@@ -1,3 +1,4 @@
+import { RetryOutage } from "./retry-outage.js";
 /**
  * Subagents: bounded delegate agent loops spawned by the `Task` tool (ADR 0062).
  *
@@ -85,12 +86,9 @@ import { removeTrailingAssistantMessages } from "./system-transcript.js";
 import {
   matchesAdditionalProviderRetry,
   classifyProviderError,
-  delayWithAbort,
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
   PROVIDER_TRANSIENT_MAX_RETRIES,
   isTransientProviderRetryCode,
-  providerRateLimitDelayMs,
-  providerSetupRetryDelayMs,
 } from "./provider-retry.js";
 
 export const SUBAGENT_TOOL_NAME = "Task";
@@ -294,7 +292,13 @@ export class SubagentRun {
   private fallbackIndex = 0;
   private readonly attemptedModels = new Set<string>();
   private readonly modelFailures: NonNullable<SubagentRunResult["modelFailures"]> = [];
+  private readonly outage = new RetryOutage(() => ({
+    kind: "delegate", sessionId: this.opts.sessionId, turnId: this.opts.turnId,
+    parentToolCallId: this.opts.parentToolCallId, providerId: this.provider.id,
+    modelId: this.provider.modelId, infinite: this.opts.infiniteProviderRetry === true,
+  }));
   private readonly retryState: SubagentProviderRetryState = {
+    outage: this.outage,
     claim: (error, phase) => this.claimProviderRetry(error, phase),
   };
   private readonly runAbortController = new AbortController();
@@ -402,13 +406,7 @@ export class SubagentRun {
         model: preflightModel, contextStrategy: this.opts.contextStrategy,
         taskBrief: this.opts.task,
         retentionMode: "active_turn",
-        summaryModels: () =>
-          delegateSummaryModels(
-            this.provider,
-            preflightModel,
-            this.opts.sessionId,
-            usage => this.recordUsage(usage),
-          ),
+        ...this.summaryOptions(preflightModel),
         systemPrompt: preflightSystemPrompt,
         tools: preflightTools,
         retainTaskBriefOnDegradation: false,
@@ -447,6 +445,7 @@ export class SubagentRun {
       if (this.pendingInstructions.size) this.agent.clearSteeringQueue();
       this.pendingInstructions.clear();
       signal?.removeEventListener("abort", onAbort);
+      this.outage.stopped(this.runSignal().aborted ? "cancelled" : "terminal", caughtError);
       this.finalizeCurrentAssistant();
     }
 
@@ -468,6 +467,16 @@ export class SubagentRun {
     }
     if (!this.lastReportText.trim()) return this.result("failed", "", { code: "SUBAGENT_NO_REPORT" });
     return this.result("completed", this.lastReportText);
+  }
+
+  private summaryOptions(model: Parameters<typeof delegateSummaryModels>[1]) {
+    const { sessionId, turnId, parentToolCallId, providerRetryRules } = this.opts;
+    const provider = this.provider;
+    return {
+      summaryModels: () => delegateSummaryModels(provider, model, sessionId, usage => this.recordUsage(usage)),
+      summaryRetry: this.opts.infiniteProviderRetry
+        ? { provider, sessionId, turnId, parentToolCallId, providerRetryRules } : undefined,
+    };
   }
 
   private modelBinding() {
@@ -531,13 +540,7 @@ export class SubagentRun {
       model: this.agent.state.model, contextStrategy: this.opts.contextStrategy,
       taskBrief: this.opts.task,
       retentionMode: delegateRetentionMode(turn),
-      summaryModels: () =>
-        delegateSummaryModels(
-          this.provider,
-          this.agent.state.model,
-          this.opts.sessionId,
-          usage => this.recordUsage(usage),
-        ),
+      ...this.summaryOptions(this.agent.state.model),
       thinkingLevel: this.agent.state.thinkingLevel,
       signal: signal ?? this.runSignal(),
     });
@@ -673,19 +676,11 @@ export class SubagentRun {
     this.agent.state.messages = messages;
     this.providerRetryInProgress = true;
     try {
-      const delayMs =
-        retryError.code === "PROVIDER_RATE_LIMITED"
-          ? providerRateLimitDelayMs(
-              this.providerRateLimitRetryAttempt,
-              this.retryState.headers,
-            )
-          : providerSetupRetryDelayMs(
-              this.providerTransientRetryAttempt,
-              undefined,
-              this.retryState.headers,
-            );
-      await delayWithAbort(delayMs, this.runSignal());
-      if (this.opts.signal?.aborted) return;
+      await this.outage.wait({
+        error: retryError, phase: "stream", signal: this.runSignal(), headers: this.retryState.headers,
+        attempt: retryError.code === "PROVIDER_RATE_LIMITED" ? this.providerRateLimitRetryAttempt : this.providerTransientRetryAttempt,
+      });
+      if (this.runSignal().aborted) return;
       await this.agent.continue();
       await this.agent.waitForIdle();
     } finally {
@@ -927,9 +922,11 @@ export class SubagentRun {
           }
         }
         if (!failed && !aborted) {
+          this.outage.succeeded();
           this.providerTransientRetryAttempt = 0;
           this.providerRateLimitRetryAttempt = 0;
         }
+        if (aborted || (failed && retryAttempt === undefined)) this.outage.stopped(aborted ? "cancelled" : "terminal", classifiedError);
         const messageUsage = usageFromPi(message.usage);
         this.usage = addUsage(this.usage, messageUsage);
         // Failed attempts can only supply partial output. Only a clean

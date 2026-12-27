@@ -521,6 +521,10 @@ Card order is **Session defaults → Sessions → Execution → Retry policy →
   there is no enable switch.
   - Infinite retry is off by default. Stop still cancels the turn and the
     setting may continue API usage while enabled.
+    Show the countdown and attempt number on one line, without a denominator
+    for infinite retries. After one minute show the elapsed outage in minutes;
+    hover or keyboard focus reveals the cause and available timings. Recovery
+    clears the row without adding an alert, confirmation or transcript entry.
 - **Retry policy** card: advanced rules are initially collapsed and independent of infinite retry.
   Select a provider and enter an HTTP error status, a message keyword, or
   both (both must match). The empty list preserves the default policy.

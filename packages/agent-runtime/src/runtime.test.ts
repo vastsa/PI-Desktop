@@ -1,3 +1,4 @@
+import { activityError as retryActivityError } from "./retry-outage.js";
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +48,6 @@ import {
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
   PROVIDER_TRANSIENT_MAX_RETRIES,
 } from "./provider-retry.js";
-import { getGlobalDispatcher } from "undici";
 import { describeProviderFetchFailure } from "./provider-transport-recovery.js";
 import { resolveBatchExecutionMode } from "./tool-execution-policy.js";
 import { BatchPlanner } from "./batch-planner.js";
@@ -4786,23 +4786,18 @@ describe("DesktopAgentRuntime configuration matching", () => {
 });
 
 describe("DesktopAgentRuntime live activity", () => {
-  it("keeps retry diagnostics bounded and falls back to captured HTTP status", async () => {
-    const runtime = createRuntime({ onEvent: vi.fn() });
-    (runtime as any).providerResponseStatus = 503;
-
+  it("keeps retry diagnostics bounded and falls back to captured HTTP status", () => {
     expect(
-      (runtime as any).retryActivityError({
+      retryActivityError({
         code: "PROVIDER_ERROR",
         message: "503: upstream unavailable",
         retriable: true,
-      }),
+      }, 503),
     ).toEqual({
       code: "PROVIDER_ERROR",
       message: "503: upstream unavailable",
       providerStatus: 503,
     });
-
-    await runtime.dispose();
   });
 
   it("surfaces the transport errno while a network failure retries", async () => {
@@ -4820,7 +4815,7 @@ describe("DesktopAgentRuntime live activity", () => {
         ),
       }),
     );
-    const activityError = (runtime as any).retryActivityError(classified);
+    const activityError = retryActivityError(classified);
 
     // The retry popover renders exactly this object, so the user learns which
     // transport layer is failing instead of only that the provider is
@@ -4951,28 +4946,6 @@ describe("DesktopAgentRuntime live activity", () => {
       providerWaitMs: 112_442,
       streamMs: 2,
     });
-
-    await runtime.dispose();
-  });
-
-  it("rebuilds the shared transport only once the same origin fails twice", async () => {
-    const runtime = createRuntime({ onEvent: vi.fn() });
-    const failure = describeProviderFetchFailure(
-      Object.assign(new TypeError("fetch failed"), {
-        cause: Object.assign(new Error("read ECONNRESET"), {
-          code: "ECONNRESET",
-        }),
-      }),
-      "https://chatgpt.com/backend-api/codex/responses",
-    );
-    const before = getGlobalDispatcher();
-
-    (runtime as any).recoverProviderTransport(failure);
-    // One unanswered attempt is what a retry is for; the pool stays.
-    expect(getGlobalDispatcher()).toBe(before);
-    (runtime as any).recoverProviderTransport(failure);
-    // The second one has spent its retry on the same dead pool.
-    expect(getGlobalDispatcher()).not.toBe(before);
 
     await runtime.dispose();
   });

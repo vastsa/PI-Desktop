@@ -115,7 +115,6 @@ import type {
 import type {
   AgentActivity,
   AgentActivityAgentPhase,
-  AgentActivityError,
   AgentEventEnvelope,
   AgentStatus,
   AgentPromptAttachment,
@@ -348,18 +347,16 @@ import {
   withProviderHeaders,
   withProviderHeadersFetch,
 } from "./provider-headers.js";
+import { RetryOutage } from "./retry-outage.js";
 import {
   matchesAdditionalProviderRetry,
   captureProviderResponse,
   classifyProviderError,
   createProviderRetryStream,
-  delayWithAbort,
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
   PROVIDER_TRANSIENT_MAX_RETRIES,
   carriesRetryDelayHeaders,
   isTransientProviderRetryCode,
-  providerRateLimitDelayMs,
-  providerSetupRetryDelayMs,
   streamIdleTimeoutMs,
   withStreamIdleTimeout,
 } from "./provider-retry.js";
@@ -369,18 +366,15 @@ import {
   type ContextCalibration,
 } from "./context-calibration.js";
 
-import { rebuildNodeNetworkTransport } from "./node-proxy.js";
 import {
   rejectConflictingAliasedParams,
   requireAliasedParams,
   TOOL_PARAM_ALIASES,
 } from "./tool-param-aliases.js";
 import {
-  createProviderTransportHealth,
   explainsProviderFetchFailure,
   withProviderFetchFailure,
   type ProviderFetchFailure,
-  type ProviderTransportHealth,
 } from "./provider-transport-recovery.js";
 
 import { fileLineLabel, MAX_FILE_LINE_REFERENCES, parseFileLineRange } from "@pi-desktop/shared";
@@ -1922,13 +1916,6 @@ export class DesktopAgentRuntime {
    * `networkCategory: "unknown"` (issue #234).
    */
   private providerFetchFailure?: ProviderFetchFailure;
-  /**
-   * Consecutive-failure policy for the shared undici pool. Rebuilding the pool
-   * is a process-wide action, so the evidence stays per session and the pool is
-   * rebuilt only when the same origin keeps failing unanswered (issue #234).
-   */
-  private readonly providerTransportHealth: ProviderTransportHealth =
-    createProviderTransportHealth();
   private pendingProviderRetry?: ReturnType<typeof classifyAgentError>;
   /**
    * Classification of a hard-limit guard thrown inside the agent loop, captured
@@ -1953,6 +1940,11 @@ export class DesktopAgentRuntime {
   private providerRetryInProgress = false;
   private suppressProviderRetryRunEnd = false;
   private providerRetryAbort?: AbortController;
+  private readonly providerOutage = new RetryOutage(() => {
+    const provider = this.modelSwitch.active?.provider ?? this.provider;
+    return { kind: "session", sessionId: this.sessionId, turnId: this.turnId,
+      providerId: provider.id, modelId: provider.modelId, infinite: this.infiniteProviderRetry };
+  }, activity => this.setAgentActivity(activity));
   /* Silent-turn recovery: a turn that ends with no tool call and no visible
    * text is invisible to the user. 15 of 255 recorded sessions ended a turn
    * that way, and every one of them was followed by the user typing "继续".
@@ -2236,10 +2228,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           m,
           this.coordinator.usesCheckpoints ? "history" : "projection",
         );
-        // A new model request starts a new transport streak: the evidence that
-        // justified a rebuild does not carry into the next request (issue #234).
         this.providerFetchFailure = undefined;
-        this.providerTransportHealth.reset();
         const copilotHeaders = copilotRequestHeaders(provider, context);
         const providerHeaders = mergeProviderHeaders(
           copilotHeaders,
@@ -2263,19 +2252,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                     this.providerResponseStatus = response?.status;
                     this.providerRequestBytes = requestBytes;
                     this.providerFetchFailure = failure;
-                    if (failure) this.recoverProviderTransport(failure);
-                    // A gateway 502/503 can also state Retry-After, so keep headers
-                    // for every status whose delay is usable, not only for 429.
-                    this.providerRetryHeaders = carriesRetryDelayHeaders(
-                      response?.status,
-                    )
-                      ? response?.headers
-                      : undefined;
+                    this.providerOutage.capture(response, requestBytes, failure);
+                    this.providerRetryHeaders = carriesRetryDelayHeaders(response?.status) ? response?.headers : undefined;
                   },
                 ),
                 provider.authKind,
               ),
               onResponse: async (response, responseModel) => {
+                if (this.providerResponseStatus === undefined) {
+                  this.providerOutage.capture(response);
+                  this.providerRetryHeaders = carriesRetryDelayHeaders(response.status) ? response.headers : undefined;
+                }
                 this.providerResponseStatus = response.status;
                 await options?.onResponse?.(response, responseModel);
               },
@@ -2326,6 +2313,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
           pluginContextCanChange = readPluginContext !== undefined, lease?: string) => {
           this.providerResponseStatus = undefined;
+          this.providerRetryHeaders = undefined;
+          this.providerFetchFailure = undefined;
+          if (this.agentActivity?.phase === "retrying") {
+            this.setAgentActivity({ phase: "waiting-model", since: Date.now() });
+          }
           dispatchedTokens = estimateOutputCapInputTokens(input, m);
           if (dispatchedTokens >= contextBudgetLimitsFor(m).hardLimit) {
             this.rejectModelPreparation(
@@ -2441,16 +2433,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             headers: () => this.providerRetryHeaders,
             status: () => this.providerResponseStatus,
             failure: () => this.providerFetchFailure,
-            onRetry: ({ error, attempt, delayMs }) => {
-              this.setAgentActivity({
-                phase: "retrying",
-                since: Date.now(),
-                attempt,
-                ...(this.infiniteProviderRetry ? { infinite: true } : {}),
-                retryDelayMs: delayMs,
-                error: this.retryActivityError(error),
-              });
-            },
+            outage: this.providerOutage,
           },
         );
         return this.uniqueToolCalls(retryStream, context.messages);
@@ -6844,32 +6827,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.emit({ type: "status", status: this.getStatus() });
   }
 
-  private retryActivityError(
-    error: ReturnType<typeof classifyAgentError>,
-  ): AgentActivityError {
-    const detailStatus = isRecord(error.details)
-      ? error.details.providerStatus
-      : undefined;
-    const detailNetworkCode = isRecord(error.details)
-      ? error.details.networkCode
-      : undefined;
-    const providerStatus =
-      typeof detailStatus === "number"
-        ? detailStatus
-        : this.providerResponseStatus;
-    return {
-      code: error.code,
-      message: error.message,
-      ...(typeof providerStatus === "number" ? { providerStatus } : {}),
-      // While the turn is still retrying, the transport errno is the only thing
-      // that tells a DNS failure from a TLS failure from a dropped socket; the
-      // localized summary cannot (issue #234).
-      ...(typeof detailNetworkCode === "string"
-        ? { networkCode: detailNetworkCode }
-        : {}),
-    };
-  }
-
   private clearAgentActivity(): void {
     if (!this.agentActivity) return;
     this.agentActivity = undefined;
@@ -6957,31 +6914,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  /**
-   * Rebuild the shared provider transport once the same origin has failed
-   * repeatedly without ever answering (issue #234).
-   *
-   * A rejection that produced no response is the only transport event that says
-   * the connection itself never worked, so `createProviderTransportHealth`
-   * counts them per origin and asks for a rebuild after the second one. The
-   * rebuild swaps a dispatcher every session shares, which is safe precisely
-   * because the swap is not a teardown: undici resolves the global dispatcher per
-   * dispatch, in-flight requests keep finishing on the pool they started on, and
-   * the replaced pool is closed gracefully by its owner in `node-proxy.ts`. A
-   * process-wide throttle there bounds how often any session can spend that cost,
-   * and the capture is reported either way, so a rebuild that does not help
-   * still leaves an accurate record.
-   */
-  private recoverProviderTransport(failure: ProviderFetchFailure): void {
-    if (!this.providerTransportHealth.observeFailure(failure)) return;
-    const result = rebuildNodeNetworkTransport();
-    process.stderr.write(
-      `[agent-runtime] provider transport ${
-        result.rebuilt ? "rebuilt after" : "rebuild skipped within throttling for"
-      } a ${failure.category} failure (session=${this.sessionId} route=${result.route})\n`,
-    );
-  }
-
   private clearMutationRecovery(owner: string): void {
     this.mutationRecovery.clearOwner(owner);
   }
@@ -7005,7 +6937,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.providerRateLimitRetryAttempt = 0;
     this.providerRetryHeaders = undefined;
     this.providerFetchFailure = undefined;
-    this.providerTransportHealth.reset();
     this.activeProviderRetryAttempt = 0;
     this.providerRetryInProgress = false;
     this.suppressProviderRetryRunEnd = false;
@@ -7052,29 +6983,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.requestStartedAt = Date.now();
     this.providerRetryAbort = new AbortController();
     try {
-      const delayMs =
-        retryError.code === "PROVIDER_RATE_LIMITED"
-          ? providerRateLimitDelayMs(
-              retryAttempt || this.providerRateLimitRetryAttempt,
-              this.providerRetryHeaders,
-            )
-          : // The same 1s/2s/4s/8s schedule as a setup retry, so a fault that
-            // moves between phases keeps one predictable rhythm. A
-            // server-stated delay still wins outright.
-            providerSetupRetryDelayMs(
-              retryAttempt,
-              undefined,
-              this.providerRetryHeaders,
-            );
-      this.setAgentActivity({
-        phase: "retrying",
-        since: Date.now(),
-        attempt: retryAttempt,
-        ...(this.infiniteProviderRetry ? { infinite: true } : {}),
-        retryDelayMs: delayMs,
-        error: this.retryActivityError(retryError),
+      await this.providerOutage.wait({
+        error: retryError, phase: "stream", attempt: retryAttempt,
+        headers: this.providerRetryHeaders, signal: this.providerRetryAbort.signal,
       });
-      await delayWithAbort(delayMs, this.providerRetryAbort.signal);
+      this.providerRetryAbort.signal.throwIfAborted();
       if (this.disposed) throw new Error("runtime disposed");
       // The failed attempt has already finished. Only its lifecycle events
       // are suppressed; the retry must close the visible run normally.
@@ -7836,6 +7749,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     signal: AbortSignal,
     binding: RequestModelBinding = this.currentModelBinding(),
     budget: SummaryRequestBudget = this.summaryRequestBudget(binding),
+    reason: ContextCompactionReason = "manual",
   ): Promise<Awaited<ReturnType<typeof compact>>> {
     const usageTurnId = this.turnId;
     const requestId = randomUUID();
@@ -7866,10 +7780,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         budget,
         undefined,
         agentThinkingLevel(binding.thinkingLevel),
-        // Without a policy pi-ai returns the first failed response as-is, which
-        // made a single dropped stream or 503 discard the whole summary (#543).
-        // pi's classifier decides what is transient; the waits honour `signal`.
-        COMPACTION_SUMMARY_RETRY_POLICY,
+        this.infiniteProviderRetry && reason !== "manual" ? {
+          provider: binding.provider, sessionId: this.sessionId, turnId: usageTurnId,
+          providerRetryRules: this.providerRetryRules,
+          onWait: activity => this.setAgentActivity(activity),
+          onResume: () => this.setAgentActivity({ phase: "compacting", reason, since: Date.now() }),
+        } : COMPACTION_SUMMARY_RETRY_POLICY,
         undefined,
         signal,
       );
@@ -7893,6 +7809,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     signal: AbortSignal,
     retentionMode: CompactionRetentionMode,
     binding: RequestModelBinding = this.currentModelBinding(),
+    reason: ContextCompactionReason = "manual",
   ): Promise<CheckpointBuild> {
     this.compactionDiagnosticBudget = undefined;
     const entries = this.entriesWithCompaction();
@@ -7986,9 +7903,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     let result: Awaited<ReturnType<typeof compact>>;
     try {
       result = plan.kind === "single"
-        ? await this.generateCompaction(plan.input, signal, binding, summaryBudget)
+        ? await this.generateCompaction(plan.input, signal, binding, summaryBudget, reason)
         : await generateChunkedSummary(preparation.value, plan.chunks,
-            chunk => this.generateCompaction(chunk, signal, binding, summaryBudget));
+            chunk => this.generateCompaction(chunk, signal, binding, summaryBudget, reason));
     } catch (error) {
       return {
         ok: false,
@@ -8112,7 +8029,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.compactionAbort = new AbortController();
     let build: CheckpointBuild;
     try {
-      build = await this.buildCheckpoint(this.compactionAbort.signal, retentionMode, binding);
+      build = await this.buildCheckpoint(this.compactionAbort.signal, retentionMode, binding, reason);
     } finally {
       this.compactionAbort = undefined;
     }
@@ -8450,6 +8367,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // Only a completed response replenishes both budgets. Headers and
           // partial output must not let a repeatedly broken stream retry forever.
           if (!failed && !aborted) {
+            this.providerOutage.succeeded();
             this.providerTransientRetryAttempt = 0;
             this.providerRateLimitRetryAttempt = 0;
           }
@@ -8603,6 +8521,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             this.streamStartedAt = undefined;
             break;
           }
+          if (failed || aborted) this.providerOutage.stopped(aborted ? "cancelled" : "terminal", classifiedError);
           // Pi 1.1.0 measures from request start with a monotonic clock. Keep the
           // sidecar stopwatch for stopped and older streams that have no final message.
           const piDurationMs = event.message.durationMs;
@@ -9510,6 +9429,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.extensionRunner?.cancelPending();
     this.resolvePendingAskTools();
     this.agent.abort();
+    this.providerOutage.stopped("cancelled");
     this.providerRetryAbort?.abort();
     if (this.compactionInProgress) this.compactionAborted = true;
     this.compactionAbort?.abort();
@@ -9540,6 +9460,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (this.activeTurnSettlements.get(turnId) === settlement) {
         this.activeTurnSettlements.delete(turnId);
         if (this.turnId === turnId) {
+          this.providerOutage.stopped(this.runCancelled ? "cancelled" : "terminal");
           this.modelSwitch.settle(turnId);
           this.extensionProviderHeaders = undefined;
           this.publishModelBindings();
@@ -9637,6 +9558,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.hostCloseUnsubscribe?.();
     this.hostCloseUnsubscribe = undefined;
     this.agent.abort();
+    this.providerOutage.stopped("disposed");
     this.providerRetryAbort?.abort();
     this.cleanupActiveToolProgress();
     if (this.compactionInProgress) this.compactionAborted = true;

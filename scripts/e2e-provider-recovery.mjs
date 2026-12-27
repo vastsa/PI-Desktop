@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveElectronBinary } from "./e2e/boot.mjs";
@@ -400,6 +400,23 @@ try {
   await continueAfterFailure(await run("04-network-exhaustion", "always"));
   await run("05-cumulative-budget", "cumulative");
   const summary = verifyProviderRecovery(results);
+  const providerLog = await readFile(join(artifacts, "data", "logs", "app", "provider.log"), "utf8");
+  const retryRows = providerLog.trim().split("\n").map(line => JSON.parse(line))
+    .filter(row => row.event.startsWith("provider.retry."));
+  assert.doesNotMatch(JSON.stringify(retryRows), /local-fixture-only|127\.0\.0\.1|Test network recovery|RECOVERED_699|fixture\.txt/);
+  for (const result of results) {
+    const rows = retryRows.filter(row => row.sessionId === result.sessionId);
+    assert.equal(rows[0]?.event, "provider.retry.started", result.name);
+    assert.equal(rows.filter(row => row.event === "provider.retry.attempt").length,
+      summary.find(entry => entry.name === result.name).retries, result.name);
+    const last = rows.at(-1);
+    assert.equal(last.event, result.mode === "always" ? "provider.retry.stopped" : "provider.retry.succeeded");
+    if (result.mode === "always") {
+      assert.equal(last.code, "NETWORK_ERROR");
+      assert.equal(last.data.reason, "terminal");
+      assert.equal(last.data.attempt, 10);
+    }
+  }
   await writeFile(
     join(artifacts, "verified-summary.json"),
     JSON.stringify(summary, null, 2),

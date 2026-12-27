@@ -1,5 +1,5 @@
 import { createServer, type ServerResponse } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { AgentEventEnvelope } from "@pi-desktop/shared";
 import { Type } from "typebox";
@@ -7,6 +7,7 @@ import { SubagentRun, type SubagentRunOptions } from "./subagent.js";
 import { genericModelConfig } from "./model-capabilities.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
 import { PROVIDER_RATE_LIMIT_MAX_RETRIES, PROVIDER_TRANSIENT_MAX_RETRIES } from "./provider-retry.js";
+import { retryDiagnostics } from "./retry-outage.js";
 
 type Request = { model: string; messages: Array<{ role: string; content: unknown; tool_call_id?: string; tool_calls?: Array<{ id: string }> }>; reasoning_effort?: string };
 const cleanups: Array<() => Promise<void>> = [];
@@ -188,8 +189,22 @@ describe("subagent model fallback over real transport", () => {
 
   it.each([429, 503])("exhausts HTTP %i retries separately for two models before the third succeeds", async (status) => {
     const f = await fixture({ failureStatus: { primary: status, secondary: status } });
+    // A zero server hint can no longer shorten local backoff. Advance only
+    // scheduled retry waits, leaving real HTTP and the full model chain intact.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const advance = (event: unknown) => {
+      if (event && typeof event === "object" && "event" in event && event.event === "attempt" &&
+          "delayMs" in event && typeof event.delayMs === "number") {
+        const delay = event.delayMs;
+        queueMicrotask(() => vi.advanceTimersByTime(delay));
+      }
+    };
+    retryDiagnostics.subscribe(advance);
     const result = await f.run({
       fallbackModels: chain.slice(1).map((id) => ({ key: `${id}/${id}`, provider: f.provider(id) })),
+    }).finally(() => {
+      retryDiagnostics.unsubscribe(advance);
+      vi.useRealTimers();
     });
     const retries = status === 429 ? PROVIDER_RATE_LIMIT_MAX_RETRIES : PROVIDER_TRANSIENT_MAX_RETRIES;
     expect(result.status).toBe("completed");

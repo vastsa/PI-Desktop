@@ -1,3 +1,4 @@
+import { logProviderRetry } from "./provider-retry-log";
 import type { SessionSkillScopes } from "./session-skill-scopes";
 import { userSkillsForSkillFailure } from "./skill-failure-catalog";
 import { IPC, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
@@ -223,8 +224,8 @@ export function createSidecarRuntime({
     }
   };
   const wireSidecar = (s: AgentSidecar) => {
-
   s.onNotification((method, params) => {
+    if (method === "agent.providerRetry") return runtimeState.sidecar === s ? logProviderRetry(logger, params) : undefined;
     if (method === "native.agent.event") {
       // Native AgentSession already persisted the event to its canonical Pi
       // JSONL. It owns neither the Desktop outbox nor Host queue/turn state.
@@ -285,9 +286,7 @@ export function createSidecarRuntime({
             data: {
               toolName: started?.toolName ?? "unknown",
               outcome: event.isError ? "error" : "success",
-              durationMs: started
-                ? Math.max(0, envelope.ts - started.startedAt)
-                : undefined,
+              durationMs: started ? Math.max(0, envelope.ts - started.startedAt) : undefined,
               result,
             },
           },

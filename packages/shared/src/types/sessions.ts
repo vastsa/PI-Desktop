@@ -246,7 +246,13 @@ export type AgentActivity =
   | { phase: "recovering"; since: number }
   | {
       phase: "retrying";
+      /** Start of the current backoff, in Unix milliseconds. */
       since: number;
+      /** Start of this outage, in Unix milliseconds, across successive backoffs. */
+      outageSince?: number;
+      /** Duration of the most recent failed request, excluding backoff. */
+      lastAttemptMs?: number;
+      /** Outage-wide retry number if infinite, otherwise the error class's retry number. */
       attempt: number;
       /** The retry budget is unbounded for this active turn. */
       infinite?: boolean;

@@ -13,6 +13,7 @@
 
 import { accountModelResult, nativeCostStatus, requestUsageIdentity, type UsageObserver } from "./request-usage.js";
 import { requestThinkingLevel } from "./thinking-level.js";
+import { LocalRequestError } from "@earendil-works/pi-ai";
 import type {
   Api,
   Context,
@@ -168,8 +169,28 @@ export function withCompactionRequestHeaders(
         return keyed === base ? replacement : keyed;
       };
     }
+    // Adapters can flatten onPayload exceptions into provider error text.
+    // Preserve local provenance so an observer failure cannot replay a request.
+    const onPayload = requestOptions.onPayload;
+    let localFailure: LocalRequestError | undefined;
+    if (onPayload) {
+      requestOptions.onPayload = async (payload, requestModel) => {
+        try {
+          return await onPayload(payload, requestModel);
+        } catch (cause) {
+          localFailure = new LocalRequestError("request-preparation", { cause });
+          throw localFailure;
+        }
+      };
+    }
     const result = await models.completeSimple(model, context, requestOptions);
-    return onUsage ? accountModelResult(result, identity, onUsage) : result;
+    if (localFailure) throw localFailure;
+    if (!onUsage) return result;
+    try {
+      return accountModelResult(result, identity, onUsage);
+    } catch (cause) {
+      throw new LocalRequestError("request-preparation", { cause });
+    }
   };
   return new Proxy(models, {
     get: (target, property, receiver) =>

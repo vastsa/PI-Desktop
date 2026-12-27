@@ -46,6 +46,7 @@ import {
 } from "./compaction-summary-input.js";
 import { prepareCompaction } from "./pi-runtime-compaction-plan.js";
 import { generateSummaryWithUsage } from "./pi-runtime-compaction-summary.js";
+import type { AutomaticSummaryRetry } from "./compaction-summary-retry.js";
 import { createSummaryRequestBudget } from "./compaction-summary-budget.js";
 import { planCompactionSummary } from "./compaction-summary-plan.js";
 import { createCompactionSummaryMessage, type CompactionSummaryMessage } from "./pi-runtime-messages.js";
@@ -151,6 +152,7 @@ export async function prepareDelegateTurnContext(input: {
   retentionMode: DelegateRetentionMode;
   /** Built lazily: a boundary below the limit never pays for a registry. */
   summaryModels: () => Models;
+  summaryRetry?: AutomaticSummaryRetry;
   thinkingLevel?: ThinkingLevel;
   signal: AbortSignal;
   /** False when `Agent.prompt(taskBrief)` will append the task after preflight. */
@@ -272,6 +274,7 @@ async function compactDelegateContext(
     model: Model<Api>;
     retentionMode: DelegateRetentionMode;
     summaryModels: () => Models;
+    summaryRetry?: AutomaticSummaryRetry;
     thinkingLevel?: ThinkingLevel;
     signal: AbortSignal;
   },
@@ -336,7 +339,7 @@ async function compactDelegateContext(
       undefined,
       runningSummary,
       input.thinkingLevel,
-      COMPACTION_SUMMARY_RETRY_POLICY,
+      input.summaryRetry ?? COMPACTION_SUMMARY_RETRY_POLICY,
       undefined,
       input.signal,
     );
