@@ -190,10 +190,14 @@ truncated tool calls retain their existing behavior.
    hashing/copying and the existing safe path fallback. An image whose header
    reports a longest edge above 8000 px (D675) also takes the path fallback
    A `pi-desktop://session/<id>` link in the draft is resolved in the same step
-   into a bounded excerpt attachment: the same project only, the current
-   conversation dropped before any read, and the runtime quotes it to the model
-   as one `<session_reference name="…" session="…">` block ahead of the user's
-   own words
+   into a bounded excerpt attachment. Same-project resolution is unchanged.
+   Only targets explicitly submitted in the local desktop Composer can cross
+   registered local groups (including a standalone session UUID). Admission
+   intersects native Composer input with submitted text before command
+   expansion; an in-memory target list follows its own queued
+   or promoted turn, never a restored queue row. Self-links are dropped before
+   reading. The runtime quotes the excerpt as one `<session_reference name="…" session="…">` block after the user's
+   own words. Unavailable explicit targets are reported only to the model.
    A validated File Manager `lineRange` travels as file attachment metadata.
    Inclusive line numbers are positive 32-bit signed integers and each range
    spans at most 4,000 lines, matching the Host Read line budget. Unsupported

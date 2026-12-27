@@ -5178,7 +5178,7 @@ Conversation overflow                    Composer draft (unsent)
 |---|---|
 | Reference attached | The body link renders as a chat-icon chip named with the catalog's reference label and the referenced conversation's current title; the message shows no second block for it |
 | Reference skipped | Nothing is attached; the body link still renders as that chip |
-| Another project | Skipped the same way: that transcript is not this turn's context |
+| Another local project | An explicitly submitted link uses the same chip and bounded excerpt without another confirmation. The chip alone does not prove that an excerpt was attached. |
 | Self-reference | Dropped before any read, so the conversation itself is never a reference |
 | Empty referenced conversation | The resolver attaches nothing and the message keeps the link |
 | Chip activated | The referenced conversation becomes the active session |
@@ -5206,13 +5206,12 @@ Conversation overflow                    Composer draft (unsent)
 - The draft shows a pasted link as that chip, and the submitted text still
   carries the link: prose is never rewritten on the wire, and the attached
   excerpt is additive.
-- Boundary: both chats must have a nonempty project path. Different local roots must
-  be registered in the same current Host project group (ADR 0249); directory
-  ancestry alone is insufficient. The current conversation is dropped before
-  any read, and a link to another project, an
-  unknown id, or a `remote:` identifier stays plaintext rather than becoming a
-  reference. A paste cannot make the app read a transcript its reader could not
-  open.
+- Boundary: both chats must have a nonempty project path. Different local roots
+  require the same current Host group (ADR 0249) or an explicit Composer target
+  in another registered local group. An ordinary desktop user may also submit a
+  standalone conversation UUID. No additional prompt or new chip is required.
+  Internal messages cannot grant cross-project access. Self, missing, ambiguous
+  roots and remote targets cannot create cross-project excerpts.
 - User-message chips retain the draft's compact atomic outline, badge, label
   scale and 4px side margins, without the editing control. File and session
   markers are separated from adjoining words on send so they remain distinct.

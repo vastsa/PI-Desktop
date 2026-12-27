@@ -4,6 +4,7 @@ import {
   serializeInlineComposerFileReferences,
 } from "@pi-desktop/shared";
 import { useAppStore, type AppState } from "../../../../stores/app-store";
+import { captureReferenceInput } from "../../../../lib/composer-reference-input";
 import { api } from "../../../../lib/api";
 import { runExtensionCommand, runPaletteCommand } from "../../../../lib/commands";
 import { resolveComposerCommand } from "../../../../hooks/use-composer-autocomplete";
@@ -173,6 +174,7 @@ export function useComposerSubmit({
                 ...baseSnapshot.fileReferences.filter((ref) => ref.kind !== "task"),
               ],
             };
+            captureReferenceInput(draft.ref.current, taskSnapshot);
             const staged = taskSnapshot.fileReferences.some(ref => !ref.plugin && isDraftAttachmentPath(ref.path));
             const sendTask = async () => {
               const accepted = await sendPrompt(
@@ -245,6 +247,7 @@ export function useComposerSubmit({
       showToast(t("errors.MODEL_NOT_CONFIGURED"), { variant: "error" });
       return;
     }
+    captureReferenceInput(draft.ref.current, submittedDraft);
     draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
     const accepted = await submitWithLatestDraftRestore(
       submittedDraftKey,

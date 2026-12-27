@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { formatSessionLink, parseSessionLinks } = await import("@pi-desktop/shared");
-const { formatSessionExcerpt, resolveSessionReferences } = await import(
+const { formatSessionExcerpt, resolveSessionReferences, markComposerReferences, withReferenceStatus } = await import(
   "../electron/main/session-references.ts"
 );
 
@@ -33,12 +33,99 @@ function fakeHost(sessions, groups = []) {
     async call(method, params) {
       if (method === "project.groups.list") return { groups };
       calls.push([method, params]);
-      return { session: sessions[params?.id] };
+      const session = sessions[params.id];
+      if (method === "session.getMetadata") return { session: session && { id: params.id, projectPath: session.projectPath } };
+      assert.equal(method, "session.get");
+      return { session: session && { id: params.id, ...session } };
     },
   };
 }
 
 const silentLogger = { app() {} };
+
+test("only explicit local targets cross groups; references cannot chain or survive JSON", async () => {
+  const id = "acf45b8e-c537-45f5-a447-456613651fde";
+  const link = formatSessionLink(id);
+  const host = fakeHost({
+    [id]: { id, projectPath: "/other", messages: [{ content: formatSessionLink("nested") }] },
+    remote: { id: "remote", projectPath: "remote-project:x", messages: [{ content: "private" }] },
+    nested: { id: "nested", projectPath: "/other", messages: [{ content: "private" }] },
+  }, [PROJECT, "/other"].map(path => ({ roots: [{ path }] })));
+  const resolve = request => resolveSessionReferences({ host, logger: silentLogger, projectPath: PROJECT, ...request });
+  for (const composerInputTargets of [undefined, ["different"], { id }]) {
+    const rewritten = { sessionId: "current", content: link, composerInputTargets };
+    markComposerReferences(rewritten);
+    assert.deepEqual(await resolve(rewritten), []);
+  }
+  for (const content of [id, "读取会话 " + id, "Read " + link, link + " " + link]) {
+    const request = { sessionId: "current", content, composerInputTargets: [id] };
+    markComposerReferences(request);
+    const result = await resolve(request);
+    assert.deepEqual(result.map(a => a.ref), [id]);
+    assert.equal(withReferenceStatus(content, request, result), content);
+    assert.deepEqual(await resolve(JSON.parse(JSON.stringify(request))), []);
+  }
+  assert.ok(!host.calls.some(([, params]) => params.id === "nested"));
+  for (const content of ["requestId=" + id, id.slice(0, 8), "> " + link, "~~~js\n" + link + "\n~~~", "/mcp:test " + link, formatSessionLink("remote")]) {
+    const request = { sessionId: "current", content, composerInputTargets: [id, "remote"] };
+    markComposerReferences(request);
+    assert.deepEqual(await resolve(request), []);
+  }
+  const missing = { sessionId: "current", content: formatSessionLink("absent"), composerInputTargets: ["absent"] };
+  markComposerReferences(missing);
+  assert.match(withReferenceStatus(missing.content, missing, await resolve(missing)), /session_reference_unavailable/);
+});
+
+test("a trusted paste or contiguous typing supplies only its own submission's targets", async () => {
+  const { recordReferenceInput, captureReferenceInput, referenceInputFor, forgetReferenceInput } =
+    await import("../src/lib/composer-reference-input.ts");
+  const editor = {};
+  const id = "acf45b8e-c537-45f5-a447-456613651fde";
+  const link = formatSessionLink(id);
+  const paste = isTrusted => recordReferenceInput(editor, { isTrusted, clipboardData: { getData: () => link } }, 0);
+  const submit = () => {
+    const snapshot = { text: link, fileReferences: [] };
+    captureReferenceInput(editor, snapshot);
+    assert.deepEqual(referenceInputFor({ ...snapshot }), {});
+    return referenceInputFor(snapshot);
+  };
+  paste(false);
+  assert.deepEqual(submit(), {});
+  paste(true);
+  forgetReferenceInput(editor);
+  assert.deepEqual(submit(), {});
+  paste(true);
+  assert.deepEqual(submit(), { composerInputTargets: [id] });
+  assert.deepEqual(submit(), {});
+  for (const scenario of ["chip", "removed", "plugin", "replaced"]) {
+    paste(true);
+    const draft = {
+      text: scenario === "removed" ? "unrelated" : "Read X",
+      fileReferences: [{ token: "X", kind: "session", path: scenario === "replaced" ? "other" : id,
+        ...(scenario === "plugin" ? { plugin: { send: link } } : {}) }],
+    };
+    captureReferenceInput(editor, draft);
+    assert.deepEqual(referenceInputFor(draft), scenario === "chip" ? { composerInputTargets: [id] } : {});
+  }
+  for (const value of [link, id]) {
+    for (const [index, data] of [...value].entries()) {
+      recordReferenceInput(editor, { isTrusted: true, inputType: "insertText", data }, index + 1);
+    }
+    assert.deepEqual(submit(), { composerInputTargets: [id] });
+    recordReferenceInput(editor, { isTrusted: true, clipboardData: { getData: () => value } }, 0);
+    assert.deepEqual(submit(), { composerInputTargets: [id] });
+  }
+});
+
+test("a reference changing project between metadata and transcript reads is discarded", async () => {
+  const host = { async call(method) {
+    return { session: { id: "changed", projectPath: method === "session.getMetadata" ? PROJECT : "/elsewhere",
+      messages: [{ content: "must not be attached" }] } };
+  } };
+  assert.deepEqual(await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", projectPath: PROJECT, content: formatSessionLink("changed"),
+  }), []);
+});
 
 test("two sessions without a project do not share an excerpt", async () => {
   const host = fakeHost({ source: { messages: [{ content: "private" }] } });
@@ -163,12 +250,11 @@ test("session links resolve against their own project only", async () => {
   assert.match(attachments[0].text, /user: check the lockfile/);
   assert.match(attachments[0].text, /assistant: two advisories/);
   assert.deepEqual(
-    host.calls.map(([, params]) => params.id),
-    ["same-project", "other-project"],
-    "each link is read through the host with a bounded window",
+    host.calls.map(([method, params]) => [method, params.id]),
+    [["session.getMetadata", "same-project"], ["session.get", "same-project"], ["session.getMetadata", "other-project"]],
+    "an untrusted cross-project link never reads the transcript",
   );
-  assert.equal(host.calls[0][1].id, "same-project");
-  assert.ok(host.calls[0][1].messageLimit > 0 && host.calls[0][1].contentLimit > 0);
+  assert.ok(host.calls[1][1].messageLimit > 0 && host.calls[1][1].contentLimit > 0);
   assert.deepEqual(parseSessionLinks(content), ["same-project", "other-project"]);
 });
 

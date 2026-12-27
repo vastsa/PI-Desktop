@@ -48,6 +48,15 @@ export function parseSessionLinks(text: string): string[] {
   return found;
 }
 
+/** Only explicit prose links or a standalone conversation UUID can cross projects. */
+export function explicitSessionTargets(content: string): string[] {
+  const text = content.trim();
+  if (text.startsWith("/")) return [];
+  const prose = text.split(/\x60{3}|~{3}/, 1)[0].replace(/^[ \t]*>.*$/gm, "").replace(/\x60[^\x60]*\x60/g, " ");
+  const bare = /^(?:(?:读取|查看|引用|请读取|read|open)\s*)?(?:(?:会话|对话|session)\s*(?:id)?\s*[:：]?\s*)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[。.]?$/i.exec(text);
+  return bare ? [bare[1]] : parseSessionLinks(prose);
+}
+
 /** Whether one token is a session link, used by renderer mention parsing. */
 export function isSessionLinkToken(token: string): boolean {
   return parseSessionLinks(token).length > 0;

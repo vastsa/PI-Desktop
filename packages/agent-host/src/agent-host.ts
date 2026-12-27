@@ -20,6 +20,8 @@ import { ApprovalBroker, type ApprovalPort } from "./approvals.js";
 import { racpError } from "./errors.js";
 import { EventHub, type SubscribeParams, type SubscribeResult, type SubscriptionSink } from "./event-log.js";
 import {
+  COMPOSER_REFERENCES,
+  type ComposerReferences,
   TRUSTED_MODE_ORIGIN,
   TRUSTED_BACKGROUND_CONTINUATION,
   type TrustedBackgroundContinuation,
@@ -89,7 +91,7 @@ type TranscriptMessageReservationRecord = {
   release: () => void;
 };
 
-export type StartTurnParams = {
+export type StartTurnParams = ComposerReferences & {
   /** In-process only; a Host-started mode run continuation never queues. */
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
@@ -182,6 +184,8 @@ export class AgentHost {
   private readonly snapshotItems: number;
   private readonly hasPendingTranscriptMessage?: AgentHostOptions["hasPendingTranscriptMessage"];
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
+  // Never serialize permission into the queue or restore it from a persisted row.
+  private readonly composerReferences = new WeakMap<TurnRecord, readonly string[]>();
   private readonly states = new Map<string, SessionState>();
   private readonly pendingQueueAttachments = new Set<string>();
   private readonly turnIndex = new Map<string, string>();
@@ -824,6 +828,8 @@ export class AgentHost {
         this.releaseAdmissionReservation(state.id, messageIdReservation.messageId);
       }
       turn = this.ensureTurn(state, record.id);
+      const targets = params[COMPOSER_REFERENCES];
+      if (targets?.length) this.composerReferences.set(turn, targets);
       turn.status = "queued";
       turn.admission = "queue";
       turn.queuePosition = position;
@@ -858,6 +864,7 @@ export class AgentHost {
         userMessageId = params.input.userMessageId;
       }
       const started = await this.runtime.prompt({
+        ...(params[COMPOSER_REFERENCES] ? { [COMPOSER_REFERENCES]: params[COMPOSER_REFERENCES] } : {}),
         ...(modeOrigin ? { [TRUSTED_MODE_ORIGIN]: modeOrigin } : {}),
         ...(backgroundContinuation ? { [TRUSTED_BACKGROUND_CONTINUATION]: backgroundContinuation } : {}),
         sessionId: state.id,
@@ -1437,6 +1444,7 @@ export class AgentHost {
           const started = await this.runtime.prompt({
             sessionId,
             content: record.content,
+            ...(this.composerReferences.has(turn) ? { [COMPOSER_REFERENCES]: this.composerReferences.get(turn) } : {}),
             ...(record.priority !== undefined && turn.priorityPrincipal?.pairedDevice === true && !record.startGoal && !record.sessionMessageId ? { immediateSend: true } : {}),
             startGoal: record.startGoal === true,
             ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
@@ -1516,7 +1524,7 @@ export class AgentHost {
     const steer = this.runtime.steer?.bind(this.runtime);
     if (!steer) return;
     for (let attempt = 0; attempt < PROMOTED_DELIVERY_ATTEMPTS; attempt += 1) {
-      const head = await this.withAdmission(state.id, async () => {
+      const delivery = await this.withAdmission(state.id, async () => {
         const record = this.queue.peek(state.id);
         // Receipt ledger inputs are immutable until their atomic Host claim;
         // never steer a preview into a turn that may still own a previous value.
@@ -1553,9 +1561,10 @@ export class AgentHost {
         turn.deliveryObserved = false;
         turn.deliveryFinished = false;
         turn.deliveryTurnId = this.resolveTurnId(state, runtimeTurnId);
-        return record;
+        return { head: record, targets: this.composerReferences.get(turn) };
       });
-      if (!head) return;
+      if (!delivery) return;
+      const { head, targets } = delivery;
       let accepted = false;
       let refused = false;
       let transportFailed = false;
@@ -1565,6 +1574,7 @@ export class AgentHost {
           turnId: runtimeTurnId,
           deliveryId: head.steeringMessageId!,
           content: head.content,
+          ...(targets ? { [COMPOSER_REFERENCES]: targets } : {}),
           ...(head.userMessageId ? { userMessageId: head.userMessageId } : {}),
           ...(head.voiceOrigin ? { voiceOrigin: head.voiceOrigin } : {}),
           ...(head.attachments ? { attachments: head.attachments } : {}),

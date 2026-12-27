@@ -1229,24 +1229,27 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   message keeps the link text visible and shows a chat-icon chip labelled with
   the catalog's reference label and A's title; activating the chip opens A. The
   answer uses A's content, and the follow-up still reads the same reference
-  without the link being written again. C's link and A's own link attach
-  nothing: the message keeps its plaintext and the model receives no excerpt
-  from them, because the resolver drops a self-reference before any read and
-  discards an excerpt whose conversation belongs to another project.
+  without the link being written again. C's explicitly pasted link attaches a
+  bounded excerpt without a second prompt. Repeat with C's standalone UUID,
+  a queued draft and Send now. A's own link attaches nothing. Replaying the
+  same cross-project content from a tool, automation or restored queue row
+  must not attach C. A link in C's text must not fetch a third conversation.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
 - **Multi-root regression**: Create A before promoting another member folder
   to primary, then create B under the new primary. Sending A’s link in B still
   includes the excerpt. Detach A’s folder and send the link in a fresh chat
-  under B’s folder; the new request must contain no excerpt from A.
+  under B’s folder; only an explicit user target may now cross groups, and
+  only if A still belongs to a registered local project.
   Repeat with mixed Windows separators in the Host root records before
   detachment. Two chats without a project must never exchange excerpts.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream
 - **Milestone**: M2
-- **Status**: Draft — the resolver and the chip are covered at source level by
+- **Status**: Offline Host coverage: `node scripts/e2e-session-references.mjs`.
+  The resolver and the chip are also covered at source level by
   `apps/desktop/test/session-references.test.mjs` and
   `apps/desktop/test/session-reference-ui.test.mjs`
 

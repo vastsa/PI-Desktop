@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { COMPOSER_FILE_DRAG_TYPE, FILE_LINES_CLIPBOARD_TYPE, MAX_FILE_LINE_REFERENCES, browserElementFileName, parseFileLineReference, parseSessionLinks, sessionLinkSpans, type BrowserElementAttachment, type FileLineReference } from "@pi-desktop/shared";
+import { forgetReferenceInput } from "../../../../lib/composer-reference-input";
 import { materializeDraftSession, useAppStore } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import {
@@ -262,10 +263,15 @@ export function useComposerAttachments({
   const copied = useRef<ReturnType<typeof copyChipSelection>>(null);
   useEffect(() => {
     copied.current = null;
-    return useAppStore.subscribe((state, previous) => {
+    const editor = draft.ref.current;
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
       if (state.workspace?.path !== previous.workspace?.path || state.activeProjectPath !== previous.activeProjectPath ||
           state.activeSessionId !== previous.activeSessionId) copied.current = null;
     });
+    return () => {
+      forgetReferenceInput(editor);
+      unsubscribe();
+    };
   }, [draftKey]);
 
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {

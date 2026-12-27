@@ -22,6 +22,7 @@ const { IPC } = await import("@pi-desktop/shared");
  */
 function fixture({ sessionPermissionMode, queueEntries = [] }) {
   const prompts = [];
+  const dispatched = Promise.withResolvers();
   const pushed = [];
   const host = {
     async call(method, params) {
@@ -58,11 +59,12 @@ function fixture({ sessionPermissionMode, queueEntries = [] }) {
     log: () => undefined,
     async invoke(channel, [request]) {
       prompts.push({ channel, request });
+      dispatched.resolve();
       const turnId = `runtime-${prompts.length}`;
       return { accepted: true, turnId };
     },
   });
-  return { bridge, prompts, pushed, setBusy: (value) => { busy = value; } };
+  return { bridge, prompts, pushed, dispatched: dispatched.promise, setBusy: (value) => { busy = value; } };
 }
 
 async function callStart(bridge, principal, effective) {
@@ -175,6 +177,32 @@ test("a queued remote turn keeps its ceiling in the durable queue record", async
   assert.equal(queued.turn.status, "queued");
   assert.equal(pushed.at(-1)?.permissionCeiling, "ask");
   assert.equal(prompts.length, 0, "nothing runs while the session is busy");
+});
+
+test("explicit targets survive direct, queued and promoted dispatch but not serialization", async () => {
+  const { markComposerReferences } = await import("../electron/main/session-references.ts");
+  const { COMPOSER_REFERENCES } = await import("@pi-desktop/agent-host");
+  for (const route of ["direct", "queued", "steer"]) {
+    for (const user of [true, false]) {
+      const { bridge, prompts, pushed, setBusy, dispatched } = fixture({ sessionPermissionMode: "ask" });
+      if (route === "steer") await callStart(bridge, DESKTOP_PRINCIPAL);
+      if (route === "queued") setBusy(true);
+      const draft = { sessionId: "s1", content: "pi-desktop://session/other", composerInputTargets: ["other"], immediateSend: route === "steer" };
+      if (user) markComposerReferences(draft);
+      await bridge.queue.push(draft);
+      if (route === "queued") {
+        assert.equal(prompts.length, 0);
+        assert.equal(pushed[0][COMPOSER_REFERENCES], undefined);
+        setBusy(false);
+        bridge.agentHost.kick("s1");
+        await dispatched;
+      }
+      const { channel, request } = prompts.at(-1);
+      assert.equal(channel, route === "steer" ? IPC.invoke.agentSteer : IPC.invoke.agentPrompt);
+      assert.deepEqual(request[COMPOSER_REFERENCES], user ? ["other"] : undefined);
+      assert.equal(JSON.parse(JSON.stringify(request))[COMPOSER_REFERENCES], undefined);
+    }
+  }
 });
 
 test("only a promoted draft opens a prompt with the internal quiet-window marker", async () => {
