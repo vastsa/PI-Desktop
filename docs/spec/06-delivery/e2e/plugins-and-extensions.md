@@ -1457,6 +1457,27 @@ window; opening a normal panel afterward must still work.
   unit-covered (`apps/desktop/test/bundled-plugins.test.mjs`); the plugin-side
   journey is Draft (run only in a capable environment when this surface changes)
 
+## E2E-1179: File Manager workbench
+
+- **Preconditions**: Load the shipped File Manager in an isolated profile with
+  nested project files and a session containing several hundred artifacts.
+- **Steps**:
+  1. Filter an expanded folder, then search for a file in a collapsed folder.
+     Select multiple files, copy their paths and open them together.
+  2. Cancel an inline rename, then create and rename a file. Use Quick Open,
+     reorder tabs, reopen a closed file and edit an optional preview tab.
+  3. Select text in the draft, switch to session artifacts, use End to reach
+     the last item, change layouts, refresh, and return to Files.
+- **Expected**: The filter keeps matching ancestors; project search reaches
+  unopened folders. Only confirmed edits change disk. A modified preview is
+  pinned. The selected snapshot survives refresh and layout changes without
+  mounting every row. Returning preserves the draft and its selection.
+- **Specs linked**: `04-ux/08-component-spec.md` §5.2.2, ADR 0241.
+- **Acceptance**: G (plugins), Quality
+- **Milestone**: M6+
+- **Status**: Automated with the pinned upstream `verify-workflow.cjs` and
+  `verify-tab-navigation.cjs` against Desktop's bundle; see `UPSTREAM.md`.
+
 ## E2E-PLUGIN-file-manager-markdown-and-workbook-previews
 
 - **Steps**: In the bundled File Manager, open a project Markdown file with a

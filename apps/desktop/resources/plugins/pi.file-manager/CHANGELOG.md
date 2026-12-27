@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.17.0-pi.1
+
+- Rebuild from upstream `v0.17.0` (`5fbfd67`) with the existing Desktop
+  file-location, primary-root, filename validation and Git deadline fixes.
+- Keep directory opens on the newest listing when a watch refresh supersedes
+  a pending read. Deferred Git badges remain scoped to the selected folder.
+
+## 0.17.0
+
+- Reuse bounded, watched filename metadata after a complete search. Fall back to scanning when invalidated, unsupported or over budget. Return directory rows before slow Git decorations and reconcile visible folders with bounded concurrency.
+- Keep matching ancestors when filtering, edit names inline, navigate with arrows and F2, and Ctrl/Shift-select local files to copy paths or open together. Support Ctrl/Cmd+P, recently closed files, navigation history, reordering and optional preview tabs. Dirty tabs remain pinned.
+- Window long artifact lists and trees, preserve the selected snapshot on layout changes and reconcile retained pages. Animate folder and toolbar state without delaying actions; honor reduced motion.
+
 ## 0.16.0-pi.2
 
 - Fix project folder switching in existing sessions after another folder

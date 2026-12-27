@@ -180,10 +180,30 @@ test("a session on the previous primary can browse and switch project folders", 
         assert.deepEqual(listing.entries.map((entry) => entry.path), [file]);
       };
 
-      await assertListing(primary, "primary.txt");
+      // Use the first cold listing: a warm Git snapshot needs no ticket.
+      const deferred = await plugin.onPanelInvoke("fm.list", {
+        path: "", expectedRoot: primary, workspacePath: root.path, paged: true, deferGit: true,
+      });
+      assert.equal(deferred.ok, true, deferred.message);
+      assert.deepEqual(deferred.entries.map(entry => entry.path), ["primary.txt"]);
+      assert.ok(deferred.gitTicket);
+      const search = async expectedRoot => {
+        const page = await plugin.onPanelInvoke("fm.search", {
+          query: ".txt", expectedRoot, workspacePath: root.path,
+        });
+        assert.equal(page.ok, true, page.message);
+        assert.equal(page.done, true);
+        return page.matches.map(match => match.path);
+      };
+      assert.deepEqual(await search(primary), ["primary.txt"]);
       const switched = await select(previous);
       assert.equal(switched.ok, true, switched.message);
       await assertListing(previous, "previous.txt");
+      assert.deepEqual(await search(previous), ["previous.txt"]);
+      const staleBadges = await plugin.onPanelInvoke("fm.listGit", {
+        path: "", workspacePath: root.path, expectedRoot: previous, ticket: deferred.gitTicket,
+      });
+      assert.equal(staleBadges.code, "WORKSPACE_CHANGED", "a badge ticket cannot cross roots");
       const git = { workspacePath: root.path, projectId, rootPath: previous };
       const sync = await plugin.onPanelInvoke("fm.git.syncInfo", git);
       assert.equal(sync.ok, true, sync.message);
