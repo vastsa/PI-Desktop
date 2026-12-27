@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { channel } from "node:diagnostics_channel";
+import { classifyAgentError } from "./agent-errors.js";
 
 const MAX_RETRIES = 2;
-const MAX_TIMER_MS = 2_147_483_647;
+const MAX_RETRY_WAIT_MS = 30_000;
+const MAX_ERROR_BYTES = 16 * 1024;
 const PRE_DELIVERY_CODES = new Set([
   "EAI_AGAIN", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT",
 ]);
@@ -127,6 +129,44 @@ async function authorizeRetry(check: () => Promise<void>, signal: AbortSignal): 
   }
 }
 
+// Inspect only a bounded copy. The adapter still owns the original error body.
+async function inspectRateLimit(response: Response, signal: AbortSignal): Promise<"retry" | "terminal" | "unknown"> {
+  if (!response.body) return "retry";
+  if (Number(response.headers.get("content-length")) > MAX_ERROR_BYTES) return "unknown";
+  const reader = response.clone().body!.getReader();
+  let expired = false;
+  const cancel = () => {
+    expired = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  const timer = setTimeout(cancel, 1000);
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (expired) return "unknown";
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_ERROR_BYTES) {
+        cancel();
+        return "unknown";
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    const classified = classifyAgentError({ status: 429, errorMessage: text + decoder.decode() });
+    return classified.retriable ? "retry" : "terminal";
+  } catch {
+    return "unknown";
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+}
+
 function canRetryRateLimit(response: Response): boolean {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   return response.status === 429 && !response.redirected && !response.bodyUsed && !response.body?.locked &&
@@ -141,7 +181,7 @@ export function pluginAgentRetryFetch(
   signal: AbortSignal,
   beforeRetry: () => Promise<void>,
   onRetry: () => void,
-  onFailure?: (status: number) => void,
+  onFailure?: (status: number, terminal?: boolean) => void,
 ): typeof fetch {
   return async (input, init) => {
     // A provider using npm Undici can pass its own Request class rather than
@@ -173,14 +213,23 @@ export function pluginAgentRetryFetch(
         discard(response);
         requestSignal.throwIfAborted();
       }
-      if (response && (attempt >= MAX_RETRIES || body === false || !canRetryRateLimit(response))) {
+      const rateLimit = response && canRetryRateLimit(response) ? await inspectRateLimit(response, requestSignal) : undefined;
+      if (requestSignal.aborted) {
+        discard(response);
+        requestSignal.throwIfAborted();
+      }
+      if (response && rateLimit === "terminal") {
+        onFailure?.(429, true);
+        return response;
+      }
+      if (response && (attempt >= MAX_RETRIES || body === false || rateLimit !== "retry")) {
         if (!response.ok) onFailure?.(response.status);
         return response;
       }
       const backoff = 1000 * 2 ** attempt;
-      const delay = Math.max(backoff, response ? retryAfterMs(response.headers) : 0) + Math.floor(Math.random() * backoff / 10);
-      if (delay > MAX_TIMER_MS && response) {
-        // Never shorten a promised wait to fit the timer's representable range.
+      const delay = Math.max(backoff + Math.floor(Math.random() * backoff / 10), response ? retryAfterMs(response.headers) : 0);
+      if (delay > MAX_RETRY_WAIT_MS && response) {
+        // Do not shorten Retry-After or consume the run deadline waiting for it.
         onFailure?.(response.status);
         return response;
       }

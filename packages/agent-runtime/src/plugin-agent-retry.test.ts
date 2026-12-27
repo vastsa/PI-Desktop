@@ -30,6 +30,47 @@ afterEach(() => {
 });
 
 describe("plugin agent model fetch retry", () => {
+  it.each(["insufficient_quota", "Insufficient Balance", "credit balance is too low", "Arrearage", 1308])(
+    "returns terminal quota responses intact without retrying (%s)", async code => {
+      const { request, base, beforeRetry } = setup();
+      const detail = JSON.stringify({ error: { code, message: "private" } });
+      const response = new Response(detail, { status: 429 });
+      base.mockResolvedValueOnce(response).mockResolvedValue(new Response("unexpected"));
+      expect(await request(endpoint, payload)).toBe(response);
+      expect(await response.text()).toBe(detail);
+      expect(beforeRetry).not.toHaveBeenCalled();
+      expect(base).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("returns a long Retry-After rather than waiting out the run deadline", async () => {
+    fakeTime();
+    const { request, base, beforeRetry } = setup();
+    const response = new Response(null, { status: 429, headers: { "retry-after": "31" } });
+    base.mockResolvedValueOnce(response).mockResolvedValue(new Response("unexpected"));
+    const result = request(endpoint, payload);
+    await vi.advanceTimersByTimeAsync(32000);
+    expect(await result).toBe(response);
+    expect(beforeRetry).not.toHaveBeenCalled();
+  });
+
+  it("does not retry an oversized or stalled 429 body and preserves the original stream", async () => {
+    fakeTime();
+    const { request, base, onRetry } = setup();
+    const large = "x".repeat(16 * 1024 + 1);
+    const oversized = new Response(large, { status: 429 });
+    const stalled = new Response(new ReadableStream(), { status: 429 });
+    base.mockResolvedValueOnce(oversized).mockResolvedValueOnce(stalled);
+    expect(await request(endpoint, payload)).toBe(oversized);
+    expect(await oversized.text()).toBe(large);
+    const result = request(endpoint, payload);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toBe(stalled);
+    expect(stalled.bodyUsed).toBe(false);
+    await stalled.body?.cancel();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
   it("honors Retry-After seconds when longer than the initial backoff", async () => {
     fakeTime();
     const { request, base } = setup();
@@ -97,14 +138,14 @@ describe("plugin agent model fetch retry", () => {
   it("honors an HTTP date and cancels the discarded response body", async () => {
     fakeTime();
     const { request, base } = setup();
-    const cancel = vi.fn();
-    base.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), {
+    const limited = new Response("busy", {
       status: 429, headers: { "retry-after": "Thu, 01 Jan 2026 00:00:05 GMT" },
-    })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    });
+    base.mockResolvedValueOnce(limited).mockResolvedValueOnce(new Response(null, { status: 204 }));
     const result = request(endpoint, payload);
     await vi.advanceTimersByTimeAsync(4999);
     expect(base).toHaveBeenCalledOnce();
-    expect(cancel).toHaveBeenCalledOnce();
+    expect(limited.bodyUsed).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect((await result).status).toBe(204);
   });

@@ -1,6 +1,6 @@
 import { resolveRunSystem } from "./plugin-run-context";
 import { record, reject } from "./plugin-run-input";
-import { runPluginAgent, type RuntimeProviderConfig } from "@pi-desktop/agent-runtime";
+import { PluginAgentHostCheckError, runPluginAgent, type RuntimeProviderConfig } from "@pi-desktop/agent-runtime";
 import type { PluginRunResult } from "@pi-desktop/plugin-sdk";
 import { OAUTH_AUTH_KIND, type AppSettings } from "@pi-desktop/shared";
 import { parsePluginModelKey } from "./plugin-agent-complete";
@@ -147,8 +147,12 @@ export function createPluginRunService(
         assertLive();
         try {
           await duringSetup(signal, host.call("pluginAgent.check", identity));
-        } catch {
-          reject("DENIED");
+        } catch (error) {
+          signal.throwIfAborted();
+          if (record(error) && (error.errorCode === "PERMISSION_DENIED" || error.code === "DENIED" || error.code === "PERMISSION_DENIED")) {
+            reject("DENIED");
+          }
+          throw new PluginAgentHostCheckError();
         }
         assertLive();
       };

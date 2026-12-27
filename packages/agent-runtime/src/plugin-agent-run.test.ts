@@ -2,7 +2,7 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from "nod
 import { zstdDecompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { genericModelConfig } from "./model-capabilities.js";
-import { runPluginAgent, type PluginAgentRunInput, type PluginAgentTool } from "./plugin-agent-run.js";
+import { PluginAgentHostCheckError, runPluginAgent, type PluginAgentRunInput, type PluginAgentTool } from "./plugin-agent-run.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
 
 type Captured = {
@@ -551,6 +551,18 @@ describe("headless plugin agent over loopback", () => {
       .map(message => message.tool_call_id)).toEqual(["call_1", "call_4", "call_7"]);
   });
 
+  it("distinguishes a host fence failure from an external tool using the same error code", async () => {
+    handler = (_request, res) => chat(res, [query("term")]);
+    for (const trusted of [true, false]) {
+      const result = await runPluginAgent(input({ tools: [lookup(async () => {
+        if (trusted) throw new PluginAgentHostCheckError();
+        throw { code: "HOST_CHECK_FAILED" };
+      })] }));
+      expect(result).toMatchObject({ stopReason: "failed", error: { stage: "tool", retryable: false,
+        code: trusted ? "HOST_CHECK_FAILED" : "TOOL_OUTCOME_UNKNOWN" } });
+    }
+  });
+
   it("never turns an external lookalike error into a model tool result", async () => {
     const execute = vi.fn(async () => { throw { recoverableCode: "FILE_NOT_FOUND", message: "private external failure" }; });
     handler = (_request, res) => chat(res, [query("first", "first"), query("second", "second")]);
@@ -638,6 +650,36 @@ describe("headless plugin agent over loopback", () => {
     expect(await runPluginAgent(input({ dispatched, maxTokens: 1 }))).toMatchObject({ stopReason: "max_tokens", turns: 0 });
     expect(requests).toHaveLength(2);
     expect(dispatched.mock.calls).toEqual([[1]]);
+  });
+
+  it("reports long Retry-After as rate limiting rather than a run timeout", async () => {
+    handler = (_request, res) => {
+      res.writeHead(429, { "retry-after": "180", "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Too many requests" } }));
+    };
+    const result = await runPluginAgent(input());
+    expect(result).toMatchObject({ stopReason: "failed", error: { code: "MODEL_RATE_LIMITED", retryable: true } });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("does not retry or expose terminal 429 quota errors even if the adapter drops the code", async () => {
+    handler = (_request, res) => {
+      res.writeHead(429, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: 1308, message: "private provider detail" } }));
+    };
+    const result = await runPluginAgent(input());
+    expect(result).toMatchObject({ stopReason: "failed", error: { code: "MODEL_RESPONSE_ERROR", retryable: false } });
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain("private");
+  });
+
+  it.each(["turn", "retry"])("fails closed on a non-permission host check before %s", async phase => {
+    handler = (_request, res) => { res.writeHead(429); res.end(); };
+    const check = async () => { throw new Error("private host failure"); };
+    const result = await runPluginAgent(input(phase === "turn" ? { beforeTurn: check } : { beforeRetry: check }));
+    expect(result).toMatchObject({ stopReason: "failed", error: { code: "HOST_CHECK_FAILED", retryable: false } });
+    expect(requests).toHaveLength(phase === "turn" ? 0 : 1);
+    expect(JSON.stringify(result)).not.toContain("private");
   });
 
   it("stops before a retry if the host revokes permission", async () => {

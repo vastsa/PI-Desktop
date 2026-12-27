@@ -100,6 +100,26 @@ test("save failure preserves the paid result, never repeats inference and still 
   assert.doesNotMatch(JSON.stringify(audit), /document|private|storage details/);
 });
 
+for (const errorCode of ["PERMISSION_DENIED", "HOST_RPC_TIMEOUT", "INTERNAL"]) {
+  test(`host checks preserve explicit denial versus transport failure: ${errorCode}`, async () => {
+    const { start } = fixture();
+    const failure = Object.assign(new Error("private host detail"), { code: 1003, errorCode });
+    const host = { call: async method => {
+      if (method === "pluginAgent.check") throw failure;
+      return { token: "ok" };
+    } };
+    const service = createPluginRunService({ getHost: () => host, dataDir: "profile",
+      resolveSessionModel: async () => ({ binding: { id: "test", modelId: "model", supportedThinkingLevels: [] } }),
+    }, assert.fail, async request => {
+      for (const check of [request.beforeTurn, request.beforeRetry]) {
+        await assert.rejects(check(), { code: errorCode === "PERMISSION_DENIED" ? "DENIED" : "HOST_CHECK_FAILED" });
+      }
+      return answer;
+    });
+    assert.equal((await start({}, service)).stopReason, "completed");
+  });
+}
+
 test("file recovery distinguishes oversized reads from exhausted grants and uncertain writes", async () => {
   const { start } = fixture();
   let failure;

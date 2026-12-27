@@ -22,6 +22,11 @@ import { requestThinkingLevel } from "./thinking-level.js";
 
 export type { PluginAgentUsage } from "./plugin-agent-usage.js";
 
+/** Only trusted host callbacks can mark a failed check before tool dispatch. */
+export class PluginAgentHostCheckError extends Error {
+  readonly code = "HOST_CHECK_FAILED";
+}
+
 export type PluginAgentTool = {
   name: string;
   description: string;
@@ -202,7 +207,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
           queued = await abortable(signal, () => beforeTurn(pendingFollowUp ? { text, turn: turns } : undefined));
         } catch (error) {
           if (signal.aborted) return finish("failed");
-          return isPluginAgentDenied(error) ? fail("PERMISSION_DENIED", "validation") : finish("failed");
+          return fail(isPluginAgentDenied(error) ? "PERMISSION_DENIED" : "HOST_CHECK_FAILED", "validation");
         }
         signal.throwIfAborted();
         if (!Array.isArray(queued)) return finish("failed");
@@ -229,17 +234,21 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       const turnUsage = trackPluginAgentTurnUsage(model.api);
       const wireBatch = model.api === "openai-completions" ? trackPluginChatToolBatch(allowed) : undefined;
       let modelStatus: number | undefined;
-      let retryDenied = false;
+      let terminalRateLimit = false;
+      let retryFailure: "PERMISSION_DENIED" | "HOST_CHECK_FAILED" | undefined;
       const fetch = adapterAcceptsCustomFetch(model.api)
         ? pluginAgentRetryFetch(providerRequestFetch(model.api, undefined, provider.authKind), signal, async () => {
             try {
               await beforeRetry?.();
             } catch (error) {
               // The provider SDK may flatten the exception from the host fence.
-              retryDenied = isPluginAgentDenied(error);
+              retryFailure = isPluginAgentDenied(error) ? "PERMISSION_DENIED" : "HOST_CHECK_FAILED";
               throw error;
             }
-          }, () => { retryCount++; }, status => { modelStatus = status; })
+          }, () => { retryCount++; }, (status, terminal) => {
+            modelStatus = status;
+            terminalRateLimit = terminal === true;
+          })
         : undefined;
       const options = withProviderHeaders({
         ...cache, signal, maxRetries: 0,
@@ -279,8 +288,8 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       turnUsage.addTo(usage);
       if (signal.aborted) return finish("failed");
       if (!reply || reply.stopReason === "error" || reply.stopReason === "aborted") {
-        if (retryDenied) return fail("PERMISSION_DENIED", "model");
-        return finish("failed", { ...pluginAgentModelError(reply, modelStatus), ...(turns ? { turn: turns } : {}) });
+        if (retryFailure) return fail(retryFailure, "model");
+        return finish("failed", { ...pluginAgentModelError(reply, modelStatus, terminalRateLimit), ...(turns ? { turn: turns } : {}) });
       }
       const visible = assistantContent(reply.content).text;
       if (visible) text = visible;
@@ -333,6 +342,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
           } catch (error) {
             if (signal.aborted) return started ? toolFailure(call.name) : finish("failed");
             if (isPluginAgentDenied(error)) return fail("PERMISSION_DENIED", "tool", call.name);
+            if (error instanceof PluginAgentHostCheckError) return fail(error.code, "tool", call.name);
             if (!started) return fail("TOOL_EXECUTION_FAILED", "tool", call.name);
             failure = recoverablePluginToolError(call.name, error);
             if (!failure) return toolFailure(call.name);

@@ -1432,7 +1432,11 @@ non-unique edit match) can be returned to the model as tool errors. Authorized
 siblings still execute in order. Three consecutive identical failures stop
 the run. Undeclared tools, repeated call IDs, revocation and ambiguous writes
 are terminal. The host may retry a replayable model request at most twice on
-rate limiting or confirmed transient connection failures before delivery.
+transient rate limiting or confirmed connection failures before delivery.
+Known billing or quota exhaustion is not retryable. A Retry-After delay over
+30 seconds returns the original response instead of waiting or retrying early.
+A failed host authorization check blocks dispatch; only explicit denial is
+reported as a permission error.
 It never retries a partially consumed response or replays tools.
 
 See [E2E coverage](../06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
