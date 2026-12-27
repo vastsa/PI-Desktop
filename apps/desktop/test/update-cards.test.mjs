@@ -232,8 +232,12 @@ test("About previews one bilingual stack without consuming the stable launch", (
     const replay = content.updateCardRequestTarget(entry.id, language);
     assert.equal(replay.upcoming, newest.upcoming);
     assert.deepEqual(replay.copy.cards.map((card) => card.id), [
-      "tasks", "experts", "ptc", "model", "usage", "context", "compression", "files", "pick", "mobile", "schedule",
+      "tasks", "find", "experts", "budget", "schedule",
     ]);
+    assert.deepEqual(replay.copy.cards.map(({ credit }) => credit.label), [
+      "PR #3009", "PR #3210", "PR #3009", "PR #3184", "PR #3023",
+    ]);
+    assert.deepEqual(replay.copy.cards.at(-1).action.target, { kind: "page", page: "scheduled" });
     assert.equal(content.nextUpdateCardRelease([stable], [], language).id, entry.id);
     assert.equal(content.nextUpdateCardRelease([stable], [entry.id], language), null);
   }

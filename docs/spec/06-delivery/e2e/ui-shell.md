@@ -1560,17 +1560,15 @@ Status: Automated (unit / component / Electron E2E):
 ## US-UI-24b Release update cards and modal cooperation
 
 On 0.25.2 beta, open Settings → About and check that 0.25.2 is upcoming.
-Open its single 11-card stack, step back and forward, close at 11/11 and
-reopen at 1/11. Verify no stable seen id was saved. Repeat in English and
-Simplified Chinese with reduced motion. On stable, expect no upcoming badge
-and one automatic display even if the beta preview was opened.
-- In normal motion, verify Plan selection, expert submenu avatars and versions,
-  the selected draft chip and its hover card, the PTC explanation, queued model,
-  open compression choices, picked HTML attachment and scheduled chat. Check
-  that each holds the result, with no menu outside the stage or focus change.
-  Usage shows speed, cache rate and estimated cost together; changes, artifacts
-  and mobile comparisons are also static. Revisit a card to restart it. In
-  reduced motion, expect only the final states. No draft or settings change.
+Open the beta preview and verify no stable seen id was saved. On stable,
+expect no upcoming badge and one automatic display even after the preview.
+Walk the five cards forward and back, close at 5/5, and reopen at 1/5 from
+About. Repeat in English and Simplified Chinese with reduced motion.
+- Check Plan selection under +, chat find moving from 2/2 to 1/2, expert
+  selection and profile, one model shrinking from 256K to 128K while the
+  other stays at 256K, and the daily report replacing Auto. Revisit a card
+  to restart it. Reduced motion shows settled results without typing or
+  menus in transit. No example takes focus, changes a draft or saves a setting.
 - With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
   English and Simplified Chinese. Check the usage total (6,420), 14 days,
   Codex style, joined status and example Chrome profile. Examples are inert:
