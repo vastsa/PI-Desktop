@@ -289,6 +289,19 @@ export function setEditorCaret(el: HTMLElement, index: number): void {
   range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
+  scrollEditorCaretIntoView(el, range);
+}
+
+/** Keep programmatically placed carets visible inside the bounded editor. */
+export function scrollEditorCaretIntoView(el: HTMLElement, range: Range): void {
+  if (el.clientHeight <= 0) return;
+  const caret = range.getBoundingClientRect();
+  const editor = el.getBoundingClientRect();
+  if (caret.top < editor.top) {
+    el.scrollTop -= editor.top - caret.top;
+  } else if (caret.bottom > editor.bottom) {
+    el.scrollTop += caret.bottom - editor.bottom;
+  }
 }
 
 /**
