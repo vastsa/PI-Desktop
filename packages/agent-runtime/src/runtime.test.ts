@@ -12135,13 +12135,16 @@ describe("DesktopAgentRuntime subagents", () => {
       } as ProjectInstructions,
     });
 
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("explore", { agent: explorer.name, task: "Inspect the workspace." });
+    await taskTool(runtime).execute("review", { agent: pinned.name, task: "Review the diff." });
+    const [defaultRun, pinnedRun] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
     // No pin means the session's own provider; a pin means exactly that model.
-    expect((runtime as any).subagentProvider(explorer).modelId).toBe("local-model");
-    expect((runtime as any).subagentProvider(pinned).modelId).toBe("remote-model");
+    expect(defaultRun.provider.modelId).toBe("local-model");
+    expect(pinnedRun.provider.modelId).toBe("remote-model");
 
-    const readOnly = ((runtime as any).subagentGuidance(explorer.tools) as string[]).join(
-      "\n\n",
-    );
+    const readOnly = defaultRun.systemPrompt;
     expect(readOnly).toContain("prefer Read, Grep, and Glob");
     expect(readOnly).toContain(
       "Read accepts only an existing regular text file, never a directory",
@@ -12150,9 +12153,7 @@ describe("DesktopAgentRuntime subagents", () => {
     expect(readOnly).not.toContain("use Edit for one small unique replacement");
     expect(readOnly).toContain("Use project rules.");
 
-    const withShell = ((runtime as any).subagentGuidance(pinned.tools) as string[]).join(
-      "\n\n",
-    );
+    const withShell = pinnedRun.systemPrompt;
     expect(withShell).toContain("bash");
     expect(withShell).toContain("/scratch/session-1");
 
@@ -13609,6 +13610,46 @@ describe("DesktopAgentRuntime subagents", () => {
         agentName: "explorer",
       };
     }
+
+    it("resumes a follow delegate after local activation without an empty search catalog", async () => {
+      const worker: SubagentDefinition = {
+        ...explorer, source: "user", tools: ["Read"], extensionLoading: { plugins: { mode: "follow" } },
+      };
+      const name = "plugin_notes_find";
+      const runtime = createRuntime({
+        subagents: [worker], pluginTools: [{ name, pluginId: "notes", description: "Find notes", parameters: {} }],
+      });
+      subagentRuns.calls.length = 0;
+      subagentRuns.instances.length = 0;
+      subagentRuns.deferred = true;
+      const runs: import("./subagent.js").SubagentRunOptions[] = subagentRuns.calls;
+      try {
+        const started = await startTask(runtime, "follow-1", { agent: worker.name, task: "Find the notes." });
+        const first = runs[0];
+        const search = first.tools.find(tool => tool.name === "ToolSearch")!;
+        expect([...first.activeToolNames!()]).toEqual(["Read", "ToolSearch"]);
+        expect(first.systemPrompt).toContain(`- ${name}: Find notes`);
+        first.onEvent(delegateEnvelope("follow-1", {
+          type: "tool_start", toolCallId: "search-1", toolName: search.name, args: { query: name },
+        }));
+        const result = await search.execute("search-1", { query: name });
+        first.onEvent(delegateEnvelope("follow-1", { type: "tool_end", toolCallId: "search-1", result, isError: false }));
+        subagentRuns.resolveRun?.({ agentName: worker.name, status: "completed", report: "Done", turns: 1, toolCalls: 1 });
+        const id = (started.details as { delegationId: string }).delegationId;
+        const { delegations } = runtime as unknown as { delegations: Map<string, { status: string }> };
+        await vi.waitFor(() => expect(delegations.get(id)?.status).toBe("completed"));
+
+        const resumed = await startTask(runtime, "follow-2", { agent: worker.name, task: "Continue.", resume: id });
+        expect(resumed.details).toMatchObject({ resumedFrom: id });
+        const second = runs[1];
+        expect(second.tools.map(tool => tool.name)).toEqual(["Read", name]);
+        expect(second.systemPrompt).toContain(name);
+        expect(second.systemPrompt).not.toMatch(/ToolSearch|On-demand tools/);
+      } finally {
+        subagentRuns.deferred = false;
+        await runtime.dispose();
+      }
+    });
 
     it("resumes both settled delegates with their own isolated history", async () => {
       const runtime = createRuntime({ subagents: [explorer] });

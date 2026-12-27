@@ -21,7 +21,7 @@ import {
 } from "./types.js";
 import { parseExtensionLoading, type SubagentExtensionLoading } from "./subagent-extension-loading.js";
 
-export type { SubagentExtensionLoading } from "./subagent-extension-loading.js";
+export { isSubagentExtensionSelected, type SubagentExtensionLoading } from "./subagent-extension-loading.js";
 
 /**
  * Where a definition came from. User-owned global documents shadow builtins by

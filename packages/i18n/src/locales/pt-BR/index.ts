@@ -3368,7 +3368,7 @@ export const ptBR = {
         selected: "Seleção: {{count}}", unavailable: "Indisponível neste catálogo",
         selected_one: "Seleção: {{count}}",
         selected_other: "Seleção: {{count}}",
-        catalogError: "Não foi possível carregar o catálogo. Sua seleção é mantida.", includeAll: "Incluir novos itens",
+        catalogError: "Não foi possível carregar o catálogo. Sua seleção é mantida.", includeAll: "Incluir novos automaticamente",
         pages: "Páginas de resultados", previous: "Anterior", next: "Próxima", page: "{{page}} / {{total}}", done: "Concluir",
       },
       toolsHint: "Ative a herança opcional ou conceda ferramentas aqui. Ferramentas que alteram arquivos ainda precisam ser concedidas explicitamente ou herdadas.",

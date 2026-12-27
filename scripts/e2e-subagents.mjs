@@ -266,7 +266,7 @@ try {
   );
   const extensionLoading = {
     skills: { mode: "auto", include: ["manual"] },
-    mcp: { mode: "off" },
+    mcp: { mode: "off", exclude: ["archived"] },
     plugins: { mode: "all", include: ["sample.plugin"] },
   };
   const configured = await call("agents.update", { id: "worker", extensionLoading });
@@ -274,7 +274,8 @@ try {
   check(
     "custom extension settings survive an editor update and read",
     !configured.error && reread.result?.subagent?.extensionLoading?.skills?.include?.[0] === "manual"
-      && reread.result.subagent.extensionLoading.mcp?.mode === "off",
+      && reread.result.subagent.extensionLoading.mcp?.mode === "off"
+      && reread.result.subagent.extensionLoading.mcp.exclude?.[0] === "archived",
     JSON.stringify(configured.error ?? reread.result?.subagent?.extensionLoading),
   );
   const activeWithInherited = await call("agents.active", { projectPath: projectA });
@@ -329,9 +330,18 @@ try {
   check(
     "only the configured worker reaches the runtime with extension restrictions",
     policy?.plugins?.include?.[0] === "sample.plugin" && policy.plugins.mode === "all"
-      && policy.mcp?.mode === "off" && policy.skills?.mode === "auto"
+      && policy.mcp?.mode === "off" && policy.mcp.exclude?.[0] === "archived" && policy.skills?.mode === "auto"
       && merged.definitions.every((d) => d.name === "worker" || d.extensionLoading === undefined),
     JSON.stringify(policy),
+  );
+  const cleared = await call("agents.update", { id: "worker", extensionLoading: {} });
+  const afterClear = await call("agents.read", { id: "worker" });
+  check(
+    "clearing overrides omits the field from the RPC record and saved document",
+    !cleared.error && afterClear.result?.subagent?.id === "worker"
+      && !Object.hasOwn(afterClear.result.subagent, "extensionLoading")
+      && !/^extensionLoading:/m.test(readFileSync(join(agentsDir, "worker.md"), "utf8")),
+    JSON.stringify(cleared.error ?? afterClear.result?.subagent),
   );
   // A switched-off builtin leaves the delegation catalog and stays available as
   // a builtin row, which is where Settings keeps its switch (ADR 0270).

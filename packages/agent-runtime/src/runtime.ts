@@ -62,7 +62,7 @@ import type { DelegationRetryGate } from "./delegation-retry.js";
 import { composeDelegateBrief, delegationUserPrompt, literalDelegationUserPrompt, readDelegationUserPrompt, validateUserRequest, type DelegationUserPrompt } from "./delegation-brief.js";
 import { DelegationInbox, MAX_DELEGATE_INSTRUCTION_CHARS, type QueuedInstruction } from "./delegation-instructions.js";
 import { approveRoleModelChange } from "./delegation-model-approval.js";
-import { canResumeDelegation, delegationModelSelection, delegationPolicyHash, matchesDelegationModel, scopedWriteMetadata, selectDelegationTools, thinkingForDelegationModel, type DelegationModelSelection, type DelegationPolicy } from "./delegation-policy.js";
+import { canResumeDelegation, delegationModelSelection, delegationPolicyHash, matchesDelegationModel, scopedWriteMetadata, thinkingForDelegationModel, type DelegationModelSelection, type DelegationPolicy } from "./delegation-policy.js";
 import { parseWriteScope, sameWriteScope } from "./delegation-scope.js";
 import {
   Agent,
@@ -168,7 +168,6 @@ import {
   normalizeSubagentName,
   proposalKindForMode,
   SUBAGENT_THINKING_LEVELS,
-  resolveSubagentToolNames,
   splitInlineContent,
   subagentModelKey,
   subagentToolsLabel,
@@ -278,7 +277,6 @@ import {
   supportsMidConversationSystemMessages,
 } from "./output-cap.js";
 import {
-  composeSubagentSystemPrompt,
   SubagentRun,
   SUBAGENT_LIST_TOOL_NAME,
   SUBAGENT_SEND_TOOL_NAME,
@@ -316,19 +314,17 @@ import { matchesCacheWarmingInstructions } from "./cache-warming-instructions.js
 import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
 import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
 import { ExpertFinishGate, type RuntimeExpertConfig } from "./expert-finish-gate.js";
-import { appendExpertCompactionReminder, assembleExpertSubagentTools, createRuntimeExpertFinishGate, evaluateExpertToolCommitGate, expertRoleSkillGuidance, extractLatestAssistantText, filterNonExpertToolNames, isPlanSafeToolDef, mergeMainExpertPluginTools, runExpertDeliveryLoop } from "./expert-runtime-bridge.js";
+import { appendExpertCompactionReminder, assembleExpertSubagentTools, createRuntimeExpertFinishGate, evaluateExpertToolCommitGate, extractLatestAssistantText, isPlanSafeToolDef, mergeMainExpertPluginTools, runExpertDeliveryLoop } from "./expert-runtime-bridge.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
 import { projectMemoryPrompt } from "./project-memory-prompt.js";
 import {
-  pluginSkillsPrompt,
   pluginSkillsPromptSections,
   SKILL_TOOL_NAME,
   type PluginSkillDef,
 } from "./plugin-skills-prompt.js";
 import { pluginSkillsDigest } from "./plugin-skills.js";
 import {
-  delegateToolActivation, loadDelegateSkillGuidance, restrictDelegateSkill, selectSubagentExtensions,
-  trustedToolOrigins, type ExtensionToolOrigin,
+  delegateToolPolicy, prepareDelegateRun, selectDelegateTools, trustedToolOrigins, type ExtensionToolOrigin,
 } from "./subagent-extensions.js";
 import {
   openCodeEndpointFromProvider,
@@ -5059,49 +5055,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   /**
-   * Session facts a delegate needs and cannot discover: the shell dialect, the
-   * scratch directory, and the project's own instruction chain. The parent's
-   * collaboration rules are deliberately left out — a delegate has no user to
-   * talk to, and its report format is set by `composeSubagentSystemPrompt`.
-   */
-  private subagentGuidance(toolNames: readonly string[], instructions = this.projectInstructions ?? null, scoped = false, skillsGuidance?: string | null): string[] {
-    const tools = new Set(toolNames);
-    const blocks: string[] = [];
-    if (skillsGuidance !== undefined) {
-      if (tools.has("Read")) blocks.push("Read an existing regular file using offset and limit; never pass a directory.");
-      if (tools.has("Grep")) blocks.push("Scope Grep to a file or directory; limit results with headLimit.");
-      if (tools.has("Glob")) blocks.push("Scope Glob to a directory and limit the number of matches.");
-      if (tools.has("Edit")) blocks.push("Use Edit for a small unique replacement. Refresh stale anchors before retrying.");
-      if (tools.has("Write")) blocks.push("Use Write for new files or intentional whole-file rewrites only.");
-    } else if (tools.has("Read") || tools.has("Grep") || tools.has("Glob")) {
-      blocks.push(
-        "Searching and reading: prefer Read, Grep, and Glob over shell text utilities. Read accepts only an existing regular text file, never a directory. If a file name is uncertain or a directory must be listed, use Glob when it is available; otherwise use a bounded available search or listing tool instead of guessing a file name or reading the directory. Scope every call — Grep takes a file-or-directory `path` plus `include`, `outputMode`, and `headLimit`; Glob takes a directory `path` and `limit`; Read takes `offset` and `limit` and always reports `totalLines`; use Grep to locate content in large files before reading a targeted range. Use `outputMode: \"filesWithMatches\"` or `\"count\"` when contents are not needed. Grep uses the system's `rg` when installed and an in-process searcher otherwise — call Grep rather than shelling out to `rg`. Your context is finite too: an unscoped search over the whole workspace costs the tokens you need to finish.",
-      );
-    }
-    if (skillsGuidance === undefined && (tools.has("Edit") || tools.has("Write"))) {
-      blocks.push(
-        "Editing: use Edit for one small unique replacement and Write for a coherent whole-file rewrite. Treat a failed edit as stale content — Read the file once, regenerate the change, and if it fails again report the exact mismatch instead of looping. Never write a file the task did not ask you to change; another agent may be working in the same tree.",
-      );
-    }
-    if (tools.has("Bash")) {
-      blocks.push(commandShellGuidance(this.commandShell, this.scratchDir));
-    }
-    if (!scoped && this.scratchDir && (tools.has("Bash") || tools.has("Write"))) {
-      blocks.push(
-        `Write temporary and intermediate files into the session scratch directory \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}) using absolute paths, never into the workspace.`,
-      );
-    }
-    if (skillsGuidance) blocks.push(skillsGuidance);
-    if (skillsGuidance === undefined && tools.has(SKILL_TOOL_NAME)) {
-      const skillsPrompt = pluginSkillsPrompt(this.pluginSkills.filter((skill) => !skill.id.startsWith("expert:")));
-      if (skillsPrompt) blocks.push(skillsPrompt);
-    }
-    const projectPrompt = projectInstructionsPrompt(instructions ?? undefined);
-    if (projectPrompt) blocks.push(projectPrompt);
-    return blocks;
-  }
-
-  /**
    * A `Task` call that never reached a delegate. pi ignores an `isError` field
    * on a tool result — only a thrown error or `afterToolCall` marks one — so
    * the failure is registered the same way host tool failures are, and throwing
@@ -5452,54 +5405,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }
         const writeScope = resume ? prior?.writeScope : parsedScope.kind === "scoped" ? parsedScope.entries : undefined;
         const roleHash = delegationPolicyHash(definition);
-        const selectTools = () => {
-          const parentNames = filterNonExpertToolNames([...this.toolCatalog.keys()], this.expert);
-          const allowed = (name: string) => this.isToolAllowedInMode(name);
-          const nativeNames = new Set<string>();
-          const origins: ExtensionToolOrigin[] = [];
-          if (definition.source === "user" && definition.extensionLoading) {
-            for (const [name, tool] of this.toolCatalog) {
-              if (this.builtinTools.has(tool) || tool === this.catalogSkill) nativeNames.add(name);
-              const source = this.delegateOrigins.get(tool);
-              if (source) origins.push(source);
-            }
-          }
-          const extensions = selectSubagentExtensions({
-            definition, availableNames: parentNames.filter(allowed),
-            legacy: resolveSubagentToolNames(definition, parentNames).filter(allowed),
-            nativeNames, origins, skills: this.pluginSkills,
-            parentDeferred: this.deferredToolNames, parentActive: this.activeDeferredToolNames,
-          });
-          return { ...selectDelegationTools({
-            names: extensions.names, catalog: this.toolCatalog, builtins: this.builtinTools, writeScope,
-            scopedWritesSupported: !this.remoteWorkspace,
-          }), extensions };
-        };
-        const { tools, withheld, extensions } = selectTools();
-        const extensionSkills = extensions.skills === undefined ? undefined
-          : tools.some(tool => tool.name === SKILL_TOOL_NAME) ? extensions.skills : [];
-        const extensionPolicySignature = (selected: typeof extensions) => [
-          selected.skills?.map(skill => skill.id), [...selected.selected], [...selected.deferred.keys()],
-        ];
-        const baseToolNames = tools.map((tool) => tool.name);
-        const hasExtensionPolicy = extensionSkills !== undefined;
-        const initialExtensionPolicy = hasExtensionPolicy ? delegationPolicyHash(extensionPolicySignature(extensions)) : undefined;
-        // The custom picker does not offer expert-private tools or skills.
-        const delegateTools = hasExtensionPolicy ? tools : assembleExpertSubagentTools({
+        const selectTools = () => selectDelegateTools({
+          definition, catalog: this.toolCatalog, builtins: this.builtinTools, catalogSkill: this.catalogSkill,
+          origins: this.delegateOrigins, expert: this.expert, allowed: name => this.isToolAllowedInMode(name),
+          skills: this.pluginSkills, parentDeferred: this.deferredToolNames, parentActive: this.activeDeferredToolNames,
+          writeScope, scopedWritesSupported: !this.remoteWorkspace,
+        });
+        const selection = selectTools();
+        const { tools, withheld, extensions, extensionPolicy } = selection;
+        const { delegateTools, toolHash, toolNames: declaredToolNames } = delegateToolPolicy(selection, this.builtinTools, () => assembleExpertSubagentTools({
           expert: this.expert, roleName: definition.name, sessionId: this.sessionId,
           host: this.host, baseTools: tools, skillTool: this.skillTool,
           turnId: this.turnId, mode: this.mode, contractMode: !this.isEffectiveAgentLevel(), execTool: this.execPluginToolDef,
-        }).delegateTools;
-        const hasDeferred = delegateTools.some(tool => extensions.deferred.has(tool.name));
-        const declaredToolNames = delegateTools.map(tool => tool.name);
-        if (hasDeferred) declaredToolNames.push(TOOL_SEARCH_NAME);
+        }).delegateTools);
         const policy: DelegationPolicy = {
           mode: launchMode, roleHash,
           workspaceHash: delegationPolicyHash([this.projectPath, this.workspaceRoot, this.remoteWorkspace]),
-          toolHash: delegationPolicyHash([
-            ...delegateTools.map((tool) => [tool.name, this.builtinTools.has(tool), tool.parameters]),
-            ...(initialExtensionPolicy ? [initialExtensionPolicy] : []),
-          ]),
+          toolHash,
           toolNames: declaredToolNames,
           ...(writeScope ? { writeScope } : {}),
         };
@@ -5610,12 +5532,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const launchError = () => {
           if (cancelled()) return parentEnded;
           const current = this.subagents.find((role) => role.name === definition.name);
-          const { tools: currentTools, extensions: currentExtensions } = selectTools();
+          const { tools: currentTools, extensionPolicy: currentExtensionPolicy } = selectTools();
           if (this.mode !== launchMode || this.modeState.closingOut || !this.isToolAllowedInMode(SUBAGENT_TOOL_NAME) || !current ||
               delegationPolicyHash([this.projectPath, this.workspaceRoot, this.remoteWorkspace]) !== policy.workspaceHash ||
               delegationPolicyHash(current) !== roleHash || currentTools.length !== tools.length ||
-              (initialExtensionPolicy !== undefined && delegationPolicyHash(extensionPolicySignature(currentExtensions)) !== initialExtensionPolicy) ||
-              currentTools.some((tool, index) => tool !== tools[index])) {
+              currentExtensionPolicy !== extensionPolicy || currentTools.some((tool, index) => tool !== tools[index])) {
             return `The ${definition.name} role or its tool policy changed. No work was started.`;
           }
           if (resume) {
@@ -5722,49 +5643,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         };
         let subagentRun: SubagentRun;
         try {
-          const roleSkillNote = extensionSkills === undefined ? expertRoleSkillGuidance(this.expert, definition.name) : undefined;
-          let skillsGuidance = extensionSkills === undefined ? undefined : pluginSkillsPrompt(extensionSkills) ?? null;
-          const activation = delegateToolActivation(delegateTools, extensions.deferred, initialMessages);
-          const delegatePrompt = (instructions: ProjectInstructions | null | undefined) => composeSubagentSystemPrompt({
-            definition,
-            guidance: [
-              ...(activation.guidance ? [activation.guidance] : []),
-              ...this.subagentGuidance(baseToolNames, instructions, writeScope !== undefined, skillsGuidance),
-              ...(roleSkillNote ? [roleSkillNote] : []),
-            ],
-            toolNames: hasDeferred ? [...activation.names()] : declaredToolNames,
-            writeScope,
+          const applyInstructions = (instructions: ProjectInstructions | undefined) => subagentRun.setSystemPrompt(delegatePrompt(instructions));
+          const canUseTool = (name: string) => !this.disposed && this.mode === launchMode && this.isToolAllowedInMode(name);
+          const { prompt: delegatePrompt, ...runTools } = prepareDelegateRun({
+            definition, baseTools: tools, delegateTools, extensions, expert: this.expert, initialMessages, writeScope,
+            origins: this.delegateOrigins, getCatalogTool: name => this.toolCatalog.get(name), canUseTool,
+            isSkillAvailable: id => canUseTool(SKILL_TOOL_NAME) && this.catalogSkill !== undefined &&
+              this.toolCatalog.get(SKILL_TOOL_NAME) === this.catalogSkill && this.pluginSkills.some(skill => skill.id === id),
+            currentInstructions: () => this.projectInstructions, legacySkills: () => this.pluginSkills,
+            shellGuidance: () => commandShellGuidance(this.commandShell, this.scratchDir),
+            scratchGuidance: !writeScope && this.scratchDir
+              ? `Write temporary and intermediate files into the session scratch directory \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}) using absolute paths, never into the workspace.` : undefined,
+            scopeTools: tools => this.scopeDelegateTools(tools, definition, delegationId, worktreeKey, applyInstructions, writeScope),
+            releaseToolCall: id => { this.failedHostToolCalls.delete(id); },
           });
-          const applyInstructions = (instructions: ProjectInstructions | undefined) => {
-            subagentRun.setSystemPrompt(delegatePrompt(instructions));
-          };
           const builtinToolNames = new Set(tools.filter((tool) => this.builtinTools.has(tool)).map((tool) => tool.name));
-          const restrictedTools = delegateTools.map(tool => {
-            if (extensionSkills && tool.name === SKILL_TOOL_NAME) {
-              return restrictDelegateSkill(tool, extensionSkills, id => !this.disposed && this.mode === launchMode &&
-                this.isToolAllowedInMode(SKILL_TOOL_NAME) && this.catalogSkill !== undefined &&
-                this.toolCatalog.get(SKILL_TOOL_NAME) === this.catalogSkill &&
-                this.pluginSkills.some(skill => skill.id === id));
-            }
-            if (!extensions.selected.has(tool.name)) return tool;
-            return { ...tool, execute: async (...args: Parameters<AgentTool["execute"]>) => {
-              // Registration or mode changes may outlive an already spawned
-              // delegate. A stale declaration cannot dispatch a replacement.
-              const current = this.toolCatalog.get(tool.name);
-              const registration = this.delegateOrigins.get(tool)?.registration;
-              if (this.disposed || this.mode !== launchMode || !this.isToolAllowedInMode(tool.name) || !current ||
-                  !registration || this.delegateOrigins.get(current)?.registration !== registration) {
-                throw new Error("Extension tool registration changed. Start a new delegation.");
-              }
-              if (extensions.deferred.has(tool.name) && !activation.names().has(tool.name)) {
-                throw new Error("Activate the tool with ToolSearch before using it.");
-              }
-              return tool.execute(...args);
-            } };
-          });
-          if (activation.search) restrictedTools.push(activation.search);
-          const scopedTools = this.scopeDelegateTools(restrictedTools, definition, delegationId, worktreeKey, applyInstructions, writeScope);
-          const eagerSkillTool = extensions.eagerSkills ? scopedTools.find(tool => tool.name === SKILL_TOOL_NAME) : undefined;
           subagentRun = new SubagentRun({
             definition,
             sessionId: this.sessionId, contextStrategy: this.coordinator.id,
@@ -5802,20 +5695,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 parentToolCallId: toolCallId, agentName: definition.name,
               });
             },
-            systemPrompt: delegatePrompt(this.projectInstructions),
-            tools: scopedTools,
-            ...(hasDeferred ? { activeToolNames: activation.names } : {}),
-            ...(eagerSkillTool && extensionSkills?.length ? { prepareSystemPrompt: async (runSignal: AbortSignal) => {
-              skillsGuidance = await loadDelegateSkillGuidance({
-                skills: extensionSkills, signal: runSignal,
-                load: async id => {
-                  const callId = randomUUID();
-                  try { return await eagerSkillTool.execute(callId, { id }, runSignal); }
-                  finally { this.failedHostToolCalls.delete(callId); }
-                },
-              }) ?? null;
-              return delegatePrompt(this.projectInstructions);
-            } } : {}),
+            systemPrompt: delegatePrompt(),
+            ...runTools,
             beforeToolCall: async (context) => {
               await this.preparePathToolCall(context, applyInstructions, builtinToolNames);
               await this.registerBatchCall(context, builtinToolNames, worktreeKey);

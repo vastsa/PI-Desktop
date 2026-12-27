@@ -3404,7 +3404,7 @@ sklm: {
         selected: "Selección: {{count}}", unavailable: "No disponible en este catálogo",
         selected_one: "Selección: {{count}}",
         selected_other: "Selección: {{count}}",
-        catalogError: "No se pudo cargar el catálogo. Se conserva tu selección.", includeAll: "Incluir novedades",
+        catalogError: "No se pudo cargar el catálogo. Se conserva tu selección.", includeAll: "Añadir nuevos automáticamente",
         pages: "Páginas de resultados", previous: "Anterior", next: "Siguiente", page: "{{page}} / {{total}}", done: "Listo",
       },
       "toolsHint": "La herencia es opt-in, o concede herramientas aquí. Las que mutan siguen necesitando un permiso explícito o heredar.",

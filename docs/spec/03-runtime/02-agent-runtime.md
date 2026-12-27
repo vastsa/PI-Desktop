@@ -1203,12 +1203,22 @@ the launch.
 
 Custom subagents can override extension loading independently of the built-in
 file and shell tool selection (ADR 0353). The optional `extensionLoading` map
-has keys `skills`, `mcp` and `plugins`. Each configured entry has a `mode` and
-an optional `include` list of skill IDs, server IDs or plugin IDs. Omission of
-a category uses the editor's existing inheritance default (public catalog
-when inherited, otherwise off). Omission of its list means all eligible
-sources; an empty list selects none. IDs cannot grant access to sources
-unavailable to the session. Builtin definitions and definitions without
+has keys `skills`, `mcp` and `plugins`. Each entry specifies a `mode` and at most
+one list of stable skill, server or plugin IDs. A fixed `include` list selects
+only those IDs (`[]` selects none). An `exclude` list selects all eligible
+sources except those IDs, including future additions. Neither list means
+dynamic selection of all eligible sources, the initial editor selection.
+Turning automatic inclusion on records the unchecked IDs across the whole
+catalog; turning it off freezes the current selection. Neither action changes
+existing checkboxes. Search, pagination and bulk selection do not change the switch.
+
+The editor saves new categories as `follow` when inheriting, otherwise `off`.
+For existing definitions, omitted categories retain legacy inheritance:
+selected public skills load on demand and public MCP and plugin tools are
+declared up front when inheriting; otherwise the category is off.
+Selection never grants access to unavailable sources. On update, omitting
+`extensionLoading` preserves it; `{}` clears it. Empty maps are absent from
+saved documents and returned records. Built-ins and definitions without
 overrides keep their original behavior.
 
 For a configured user definition, native tools are limited to its explicit
@@ -1219,7 +1229,13 @@ MCP servers use their registered IDs. Tool names do not establish ownership.
 The three categories are independent: selecting a plugin does not also select
 its skills. A write scope can further reduce the grant.
 
-- `off` excludes the category. `follow` follows the session's declaration policy.
+- `off` excludes the category without discarding its selection.
+- For `skills`, `follow` is equivalent to `auto`: list selected descriptions and
+  load the body only on request.
+- For `mcp` servers and `plugins`, `follow` snapshots the parent's deferred and
+  active tools at launch. Selected non-deferred and already active tools are
+  declared immediately. Only remaining deferred tools need discovery; omit
+  the directory and `ToolSearch` if none remain at launch or resume.
 - `auto` advertises skill descriptions or tool summaries and loads the selected
   instructions or tool schemas on demand. Tool activation is local to the delegate.
 - `all` loads selected skill instructions or tool definitions up front.

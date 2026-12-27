@@ -7,6 +7,7 @@ import {
   MAX_SUBAGENT_MAX_TOKENS,
   SUBAGENT_ASSIGNABLE_TOOLS,
   SUBAGENT_INHERIT_DENY_TOOLS,
+  isSubagentExtensionSelected,
   mergeSubagentDefinitions,
   normalizeSubagentName,
   parseSubagentDefinition,
@@ -53,6 +54,20 @@ describe("parseSubagentDefinition", () => {
     expect(off).toMatchObject({ ok: true, definition: { extensionLoading: { mcp: { mode: "off" } } } });
   });
 
+  it("preserves deselected sources while admitting new IDs only for dynamic rules", () => {
+    const parsed = parse(extensionDocument('extensionLoading: {"skills":{"mode":"auto","exclude":["B","C"]}}\r\n'));
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const rule = parsed.definition.extensionLoading?.skills;
+    if (!rule) throw new Error("Missing skill policy");
+    const ids = ["A", "B", "C", "D"];
+    expect(ids.filter(id => isSubagentExtensionSelected(rule, id))).toEqual(["A", "D"]);
+    expect(ids.filter(id => isSubagentExtensionSelected({ include: ["A"] }, id))).toEqual(["A"]);
+    expect(ids.filter(id => isSubagentExtensionSelected({ include: [] }, id))).toEqual([]);
+    expect(ids.every(id => isSubagentExtensionSelected({}, id))).toBe(true);
+    expect(ids.filter(id => isSubagentExtensionSelected({ exclude: new Set(["B", "C"]) }, id))).toEqual(["A", "D"]);
+    expect(ids.filter(id => isSubagentExtensionSelected({ include: new Set<string>() }, id))).toEqual([]);
+  });
+
   it("keeps the legacy path for missing and cleared overrides and ignores builtin fields", () => {
     const legacy = parse(extensionDocument(""));
     if (!legacy.ok) throw new Error(legacy.errors.join("; "));
@@ -71,6 +86,9 @@ describe("parseSubagentDefinition", () => {
     '{"skills":["all",[]]}',
     '{"skills":{"mode":"none"}}',
     '{"skills":{"mode":"off","include":null}}',
+    '{"skills":{"mode":"auto","include":[],"exclude":[]}}',
+    '{"mcp":{"mode":"follow","exclude":null}}',
+    '{"plugins":{"mode":"all","exclude":[" "]}}',
     '{"skills":{"mode":{"all":null}}}',
     '{"mcp":{"mode":"off","include":[""]}}',
     '{"plugins":{"mode":"all","include":[1]}}',

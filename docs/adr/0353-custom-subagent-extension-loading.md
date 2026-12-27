@@ -22,6 +22,12 @@ the plugin owner alongside a registration, just as it forwards an MCP server ID.
 Keep deferred discovery and activation local to the delegate rather than giving
 it the parent's ToolSearch instance. Existing authorization remains mandatory.
 
+Store a fixed selection as included IDs and a selection that admits future
+sources as excluded IDs. A single allowlist cannot distinguish a deliberate
+omission from a source added later. Reject conflicting lists rather than
+guessing which one should grant access. Clearing the map restores legacy
+behavior; omitting it on update preserves the saved policy.
+
 Do not reuse system rows from a configured worker's transcript. Rebuild one
 baseline at launch and after compaction from the effective prompt and active
 tools. Keep task history, successful eligible activation records, and workspace

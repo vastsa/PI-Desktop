@@ -1,11 +1,18 @@
+import { randomUUID } from "node:crypto";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import {
-  isSubagentAssignableTool, SUBAGENT_ASSIGNABLE_TOOLS, SUBAGENT_INHERIT_DENY_TOOLS,
+  isSubagentAssignableTool, isSubagentExtensionSelected, resolveSubagentToolNames, SUBAGENT_ASSIGNABLE_TOOLS, SUBAGENT_INHERIT_DENY_TOOLS,
   type SubagentDefinition, type SubagentExtensionLoading, type TrustedExtensionLoadReport, type TrustedExtensionSpec,
 } from "@pi-desktop/shared";
 import { Type } from "typebox";
-import { SKILL_TOOL_NAME } from "./plugin-skills-prompt.js";
+import { delegationPolicyHash, selectDelegationTools } from "./delegation-policy.js";
+import type { RuntimeExpertConfig } from "./expert-finish-gate.js";
+import { expertRoleSkillGuidance, filterNonExpertToolNames } from "./expert-runtime-bridge.js";
+import { pluginSkillsPrompt, SKILL_TOOL_NAME } from "./plugin-skills-prompt.js";
 import type { PluginSkillDef } from "./plugin-skills.js";
+import type { ProjectInstructions } from "./project-instructions.js";
+import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
+import { composeSubagentSystemPrompt } from "./subagent.js";
 
 const SKILL = SKILL_TOOL_NAME;
 const SEARCH = "ToolSearch";
@@ -40,7 +47,7 @@ export function trustedToolOrigins(
 
 function admits(rule: Rule | undefined, id: string, inherited: boolean): boolean {
   if (!rule) return inherited;
-  return rule.mode !== "off" && (!rule.include || rule.include.includes(id));
+  return rule.mode !== "off" && isSubagentExtensionSelected(rule, id);
 }
 
 export function selectSubagentExtensions(options: {
@@ -95,6 +102,65 @@ export function selectSubagentExtensions(options: {
   return { names: [...names], skills, eagerSkills: loading.skills?.mode === "all", deferred, selected };
 }
 
+type ExtensionSelection = ReturnType<typeof selectSubagentExtensions>;
+
+export function selectDelegateTools(options: {
+  definition: SubagentDefinition;
+  catalog: ReadonlyMap<string, AgentTool>;
+  builtins: WeakSet<AgentTool>;
+  catalogSkill?: AgentTool;
+  origins: WeakMap<AgentTool, ExtensionToolOrigin>;
+  expert?: RuntimeExpertConfig;
+  allowed: (name: string) => boolean;
+  skills: readonly PluginSkillDef[];
+  parentDeferred: ReadonlySet<string>;
+  parentActive: ReadonlySet<string>;
+  writeScope?: string[];
+  scopedWritesSupported: boolean;
+}) {
+  const { definition, catalog, builtins, allowed, expert } = options;
+  const parentNames = filterNonExpertToolNames([...catalog.keys()], expert);
+  const nativeNames = new Set<string>();
+  const origins: ExtensionToolOrigin[] = [];
+  if (definition.source === "user" && definition.extensionLoading) {
+    for (const [name, tool] of catalog) {
+      if (builtins.has(tool) || tool === options.catalogSkill) nativeNames.add(name);
+      const source = options.origins.get(tool);
+      if (source) origins.push(source);
+    }
+  }
+  const extensions = selectSubagentExtensions({
+    definition, availableNames: parentNames.filter(allowed),
+    legacy: resolveSubagentToolNames(definition, parentNames).filter(allowed),
+    nativeNames, origins, skills: options.skills, parentDeferred: options.parentDeferred, parentActive: options.parentActive,
+  });
+  // Hash admission, not transient activation inherited from the parent or
+  // restored from a child tool result.
+  const extensionPolicy = extensions.skills === undefined ? undefined : delegationPolicyHash([
+    extensions.skills.map(skill => skill.id), [...extensions.selected], [...extensions.deferred.keys()],
+  ]);
+  return { ...selectDelegationTools({ ...options, names: extensions.names }), extensions, extensionPolicy };
+}
+
+export function delegateToolPolicy(
+  selection: ReturnType<typeof selectDelegateTools>,
+  builtins: WeakSet<AgentTool>,
+  legacyTools: () => AgentTool[],
+) {
+  const { tools, extensions, extensionPolicy } = selection;
+  // The custom picker does not offer expert-private tools or skills.
+  const delegateTools = extensionPolicy === undefined ? legacyTools() : tools;
+  const toolNames = delegateTools.map(tool => tool.name);
+  // This is the persisted grant, including potential discovery, not the
+  // first model request's active tools. Keep it stable across activation.
+  if (delegateTools.some(tool => extensions.deferred.has(tool.name))) toolNames.push(SEARCH);
+  const toolHash = delegationPolicyHash([
+    ...delegateTools.map(tool => [tool.name, builtins.has(tool), tool.parameters]),
+    ...(extensionPolicy ? [extensionPolicy] : []),
+  ]);
+  return { delegateTools, toolNames, toolHash };
+}
+
 /** One catalog per delegate, never the parent's ToolSearch closure. */
 export function delegateToolActivation(
   tools: readonly AgentTool[],
@@ -121,8 +187,8 @@ export function delegateToolActivation(
     }
   }
   const names = () => new Set(tools.filter(tool => !eligible.has(tool.name) || active.has(tool.name)).map(tool => tool.name));
-  if (!catalog.length) return { names, search: undefined, guidance: undefined };
   const pending = catalog.filter(tool => !active.has(tool.name));
+  if (!pending.length) return { names, search: undefined, guidance: undefined };
   const preview = pending.slice(0, MAX_CATALOG_TOOLS).map(tool =>
     `- ${tool.name}: ${tool.description.replace(/\s+/gu, " ").slice(0, 140)}`,
   );
@@ -191,4 +257,116 @@ export async function loadDelegateSkillGuidance(options: {
     sections.push([`## ${skill.id} — ${skill.name}`, skill.description, text || "Skill could not be loaded."].filter(Boolean).join("\n"));
   }
   return ["# Skills (preloaded)", ...sections].join("\n\n");
+}
+
+function delegateGuidance(options: {
+  baseToolNames: readonly string[];
+  instructions: ProjectInstructions | null;
+  legacySkills: () => readonly PluginSkillDef[];
+  skillsGuidance: string | null | undefined;
+  shellGuidance: () => string;
+  scratchGuidance?: string;
+}): string[] {
+  const { skillsGuidance } = options;
+  const tools = new Set(options.baseToolNames);
+  const blocks: string[] = [];
+  if (skillsGuidance !== undefined) {
+    if (tools.has("Read")) blocks.push("Read an existing regular file using offset and limit; never pass a directory.");
+    if (tools.has("Grep")) blocks.push("Scope Grep to a file or directory; limit results with headLimit.");
+    if (tools.has("Glob")) blocks.push("Scope Glob to a directory and limit the number of matches.");
+    if (tools.has("Edit")) blocks.push("Use Edit for a small unique replacement. Refresh stale anchors before retrying.");
+    if (tools.has("Write")) blocks.push("Use Write for new files or intentional whole-file rewrites only.");
+  } else {
+    if (tools.has("Read") || tools.has("Grep") || tools.has("Glob")) {
+      blocks.push(
+        "Searching and reading: prefer Read, Grep, and Glob over shell text utilities. Read accepts only an existing regular text file, never a directory. If a file name is uncertain or a directory must be listed, use Glob when it is available; otherwise use a bounded available search or listing tool instead of guessing a file name or reading the directory. Scope every call — Grep takes a file-or-directory `path` plus `include`, `outputMode`, and `headLimit`; Glob takes a directory `path` and `limit`; Read takes `offset` and `limit` and always reports `totalLines`; use Grep to locate content in large files before reading a targeted range. Use `outputMode: \"filesWithMatches\"` or `\"count\"` when contents are not needed. Grep uses the system's `rg` when installed and an in-process searcher otherwise — call Grep rather than shelling out to `rg`. Your context is finite too: an unscoped search over the whole workspace costs the tokens you need to finish.",
+      );
+    }
+    if (tools.has("Edit") || tools.has("Write")) {
+      blocks.push(
+        "Editing: use Edit for one small unique replacement and Write for a coherent whole-file rewrite. Treat a failed edit as stale content — Read the file once, regenerate the change, and if it fails again report the exact mismatch instead of looping. Never write a file the task did not ask you to change; another agent may be working in the same tree.",
+      );
+    }
+  }
+  if (tools.has("Bash")) blocks.push(options.shellGuidance());
+  if (options.scratchGuidance && (tools.has("Bash") || tools.has("Write"))) blocks.push(options.scratchGuidance);
+  const skillPrompt = skillsGuidance === undefined && tools.has(SKILL)
+    ? pluginSkillsPrompt(options.legacySkills().filter(skill => !skill.id.startsWith("expert:"))) : skillsGuidance;
+  if (skillPrompt) blocks.push(skillPrompt);
+  const projectPrompt = projectInstructionsPrompt(options.instructions ?? undefined);
+  if (projectPrompt) blocks.push(projectPrompt);
+  return blocks;
+}
+
+/** Build the delegate-local tool declarations and prompt before the run starts. */
+export function prepareDelegateRun(options: {
+  definition: SubagentDefinition;
+  baseTools: readonly AgentTool[];
+  delegateTools: readonly AgentTool[];
+  extensions: ExtensionSelection;
+  expert?: RuntimeExpertConfig;
+  initialMessages?: readonly AgentMessage[];
+  writeScope?: string[];
+  origins: WeakMap<AgentTool, ExtensionToolOrigin>;
+  getCatalogTool: (name: string) => AgentTool | undefined;
+  canUseTool: (name: string) => boolean;
+  isSkillAvailable: (id: string) => boolean;
+  currentInstructions: () => ProjectInstructions | undefined;
+  legacySkills: () => readonly PluginSkillDef[];
+  shellGuidance: () => string;
+  scratchGuidance?: string;
+  scopeTools: (tools: AgentTool[]) => AgentTool[];
+  releaseToolCall: (id: string) => void;
+}) {
+  const { definition, delegateTools, extensions, writeScope } = options;
+  const baseToolNames = options.baseTools.map(tool => tool.name);
+  const skills = extensions.skills === undefined ? undefined : baseToolNames.includes(SKILL) ? extensions.skills : [];
+  const roleSkillNote = skills === undefined ? expertRoleSkillGuidance(options.expert, definition.name) : undefined;
+  let skillsGuidance = skills === undefined ? undefined : pluginSkillsPrompt(skills) ?? null;
+  const activation = delegateToolActivation(delegateTools, extensions.deferred, options.initialMessages);
+  const prompt = (instructions: ProjectInstructions | null = options.currentInstructions() ?? null) => composeSubagentSystemPrompt({
+    definition,
+    guidance: [
+      ...(activation.guidance ? [activation.guidance] : []),
+      ...delegateGuidance({ ...options, baseToolNames, instructions, skillsGuidance }),
+      ...(roleSkillNote ? [roleSkillNote] : []),
+    ],
+    toolNames: activation.search ? [...activation.names()] : delegateTools.map(tool => tool.name),
+    writeScope,
+  });
+  const restrictedTools = delegateTools.map(tool => {
+    if (skills && tool.name === SKILL) return restrictDelegateSkill(tool, skills, options.isSkillAvailable);
+    if (!extensions.selected.has(tool.name)) return tool;
+    return { ...tool, execute: async (...args: Parameters<AgentTool["execute"]>) => {
+      // An already spawned delegate cannot dispatch a replacement registration.
+      const current = options.getCatalogTool(tool.name);
+      const registration = options.origins.get(tool)?.registration;
+      if (!options.canUseTool(tool.name) || !current || !registration || options.origins.get(current)?.registration !== registration) {
+        throw new Error("Extension tool registration changed. Start a new delegation.");
+      }
+      if (extensions.deferred.has(tool.name) && !activation.names().has(tool.name)) {
+        throw new Error("Activate the tool with ToolSearch before using it.");
+      }
+      return tool.execute(...args);
+    } };
+  });
+  if (activation.search) restrictedTools.push(activation.search);
+  const tools = options.scopeTools(restrictedTools);
+  const eagerSkillTool = extensions.eagerSkills ? tools.find(tool => tool.name === SKILL) : undefined;
+  const prepareSystemPrompt = eagerSkillTool && skills?.length ? async (signal: AbortSignal) => {
+    skillsGuidance = await loadDelegateSkillGuidance({
+      skills, signal,
+      load: async id => {
+        const callId = randomUUID();
+        try { return await eagerSkillTool.execute(callId, { id }, signal); }
+        finally { options.releaseToolCall(callId); }
+      },
+    }) ?? null;
+    return prompt();
+  } : undefined;
+  return {
+    prompt, tools,
+    ...(activation.search ? { activeToolNames: activation.names } : {}),
+    ...(prepareSystemPrompt ? { prepareSystemPrompt } : {}),
+  };
 }

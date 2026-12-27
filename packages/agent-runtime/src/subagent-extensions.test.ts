@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SubagentDefinition } from "@pi-desktop/shared";
 import { Type } from "typebox";
 import { delegateToolActivation, restrictDelegateSkill, selectSubagentExtensions } from "./subagent-extensions.js";
@@ -39,6 +40,23 @@ describe("custom subagent extension policies", () => {
     });
     expect(choice.names).toEqual(["Read", "arbitrary"]);
     expect(choice.skills).toEqual([]);
+  });
+
+  it.each(["parent", "history"])("does not expose ToolSearch when all deferred tools are active from %s", source => {
+    const tool = {
+      name: "plugin_demo_a", label: "Demo", description: "Lookup", parameters: Type.Object({}),
+      execute: async () => ({ content: [], details: {} }),
+    };
+    const history: AgentMessage[] = source === "history" ? [{
+      role: "toolResult", toolName: "ToolSearch", toolCallId: "activate", timestamp: 0,
+      isError: false, content: [], details: { addedToolNames: [tool.name, "unselected"] },
+    }] : [];
+    const activation = delegateToolActivation([tool], new Map([[tool.name, {
+      id: "demo.plugin", initiallyActive: source === "parent",
+    }]]), history);
+    expect(activation.search).toBeUndefined();
+    expect(activation.guidance).toBeUndefined();
+    expect([...activation.names()]).toEqual([tool.name]);
   });
 
   it("searches beyond the initial preview without reactivating the same four names", async () => {
@@ -91,6 +109,33 @@ describe("custom subagent extension policies", () => {
     expect(selected.names).toEqual(["Read", "Skill"]);
     expect(selected.skills).toEqual(skills);
     expect(selected.deferred.size).toBe(0);
+  });
+
+  it.each([
+    ["fixed include", { include: ["initial"] }, false, false],
+    ["dynamic exclude", { exclude: ["excluded"] }, false, true],
+    ["dynamic all", {}, true, true],
+  ] as const)("applies %s to plugin, MCP and skill IDs including newly discovered IDs", (_label, selection, expectExcluded, expectNew) => {
+    const rule = { mode: "auto" as const, ...("include" in selection ? { include: [...selection.include] }
+      : "exclude" in selection ? { exclude: [...selection.exclude] } : {}) };
+    const ids = ["initial", "excluded", "new"];
+    function discover(discovered: readonly string[]) {
+      return selectSubagentExtensions({
+        definition: { ...definition, extensionLoading: { skills: rule, plugins: rule, mcp: rule } },
+        legacy: ["Read"], nativeNames: new Set(["Read", "Skill"]),
+        availableNames: ["Read", "Skill", ...discovered.flatMap(id => [`plugin_${id}`, `mcp_${id}`])],
+        origins: discovered.flatMap(id => [{ name: `plugin_${id}`, pluginId: id }, { name: `mcp_${id}`, mcpServerId: id }]),
+        skills: discovered.map(id => ({ id, name: id })), parentDeferred: new Set(), parentActive: new Set(),
+      });
+    }
+    for (const [discovered, accepted] of [
+      [ids.slice(0, 2), ["initial", ...(expectExcluded ? ["excluded"] : [])]],
+      [ids, ["initial", ...(expectExcluded ? ["excluded"] : []), ...(expectNew ? ["new"] : [])]],
+    ]) {
+      const actual = discover(discovered);
+      expect(actual.skills?.map(skill => skill.id)).toEqual(accepted);
+      expect(actual.names).toEqual(["Read", "Skill", ...accepted.flatMap(id => [`plugin_${id}`, `mcp_${id}`])]);
+    }
   });
 
   it("retains existing defaults for builtins and for unspecified categories", () => {

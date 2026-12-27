@@ -819,27 +819,32 @@ window; opening a normal panel afterward must still work.
 - **Status**: Renderer user path automated in `apps/desktop/test/subagent-conversation-user-path.test.mjs`;
   full work-panel tab lifecycle remains a manual scenario.
 
-## Custom subagent extension selection
+## E2E-SUBAGENT-custom-extension-selection
 
-1. Open a user subagent in Settings with more than 100 skills available.
-   Verify that the editor shows a summary rather than the entire catalog.
-   In the picker, compare a long skill description, a server with no description,
-   a short plugin page and empty results. At normal scale the rows are 48 px,
-   with native checkboxes and a single ellipsized description below the name.
-   Hover reveals the full text. The dialog and footer stay put when filtering
-   or switching categories; on short screens scroll the results independently.
-2. Search for a multi-page subset, select matching entries, change pages and
-   inspect selected entries only. Switch to MCP and Plugin and choose different
-   loading modes. Cancel and check that the outer draft is unchanged.
-3. Repeat, accept, save, reopen and check all three selections. Verify that
-   a document without overrides still uses its previous tool policy.
-4. In Agent and PTC, inspect both messages and tool schemas for unique markers
-   before and after ToolSearch (`scripts/e2e-subagent-models.mjs`). Mix eager,
-   deferred and disabled sources. Check the parent and an independent delegate
-   for activation leaks. Compare bare inheritance with explicit native grants;
-   unselected plugin, MCP, skill and host helper markers must be absent.
-5. Verify all shipped workers retain their original tools and read-only rows.
-   The registry round trip is covered by `scripts/e2e-subagents.mjs`.
+- **Preconditions**: A user subagent, an unchanged legacy definition, more than
+  100 skills and multiple MCP servers and plugins with unique test markers.
+- **Steps**:
+  1. Create a worker. Check the summary and initial selection, then search
+     across pages, select matches and filter to selected items. Switch tabs
+     with arrow keys. Retry one failed catalog. Cancel and reopen the picker.
+  2. Deselect two existing entries per category, toggle automatic inclusion,
+     change loading modes, save and restart. Add a source with the switch on,
+     then freeze the selection and add another. Clear overrides via RPC.
+  3. In Agent and PTC, compare messages and tool schemas before and after
+     discovery for inherited and explicit native tools, with eager, deferred
+     and disabled sources. Compare the parent, a sibling and shipped workers.
+- **Expected**: Initially all entries are selected. Cancel leaves the outer draft
+  unchanged. Only new sources follow the switch; exclusions survive restart.
+  Clearing removes the field. No unselected markers or unrelated helpers enter
+  the delegate request; activation stays local. Legacy and built-in behavior is unchanged.
+  Eight 48 px rows, native checkboxes, single-line descriptions with hover text
+  and a stable footer fit normal screens; short screens scroll the results.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, `docs/adr/0353-custom-subagent-extension-loading.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Selection, registry and model requests automated in
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs`, `scripts/e2e-subagents.mjs`
+  and `scripts/e2e-subagent-models.mjs`; layout and restart remain manual.
 
 ## E2E-119: Parallel subagents report back without entering the parent's context
 

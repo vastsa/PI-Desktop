@@ -364,7 +364,9 @@ impl UserSubagentRegistry {
             fallback_models: model_fallbacks::normalize(
                 input.fallback_models.as_deref().unwrap_or(&[]),
             )?,
-            extension_loading: input.extension_loading,
+            extension_loading: input
+                .extension_loading
+                .and_then(extension_loading::normalize),
             thinking_level: normalize_thinking(input.thinking_level.as_deref()),
             max_tokens: input
                 .max_tokens
@@ -444,7 +446,7 @@ impl UserSubagentRegistry {
             next.fallback_models = model_fallbacks::normalize(&values)?;
         }
         if let Some(loading) = input.extension_loading {
-            next.extension_loading = Some(loading);
+            next.extension_loading = extension_loading::normalize(loading);
         }
         next.thinking_level = match input.thinking_level {
             Some(value) if value.trim().is_empty() => None,
@@ -614,10 +616,29 @@ mod tests {
             assert_loading(&edited, &expected);
             let input = serde_json::from_value(json!({ "extensionLoading": {} })).unwrap();
             let cleared = registry.update("worker", input).unwrap().unwrap();
-            assert_loading(&cleared, &json!({}));
+            let assert_cleared = |record: &UserSubagentRecord| {
+                assert!(record.extension_loading.is_none());
+                assert!(serde_json::to_value(record)
+                    .unwrap()
+                    .get("extensionLoading")
+                    .is_none());
+                assert!(!fs::read_to_string(&record.path)
+                    .unwrap()
+                    .contains("extensionLoading:"));
+            };
+            assert_cleared(&cleared);
             let (reopened, body) = registry.read("worker").unwrap().unwrap();
-            assert_loading(&reopened, &json!({}));
+            assert_cleared(&reopened);
             assert_eq!(body, "Review the change.");
+            let input = serde_json::from_value(json!({
+                "name": "empty", "description": "No overrides.", "extensionLoading": {}
+            }))
+            .unwrap();
+            assert_cleared(&registry.create(input).unwrap());
+            let exclusions = json!({"plugins": {"mode": "follow", "exclude": ["demo.foo"]}});
+            let input = serde_json::from_value(json!({ "extensionLoading": exclusions })).unwrap();
+            registry.update("worker", input).unwrap().unwrap();
+            assert_loading(&registry.read("worker").unwrap().unwrap().0, &exclusions);
         });
     }
 
@@ -635,6 +656,9 @@ mod tests {
             r#"{"mcp":{"mode":"bogus"}}"#,
             r#"{"mcp":{"mode":{"all":null}}}"#,
             r#"{"plugins":{"mode":"off","include":null}}"#,
+            r#"{"plugins":{"mode":"all","exclude":null}}"#,
+            r#"{"mcp":{"mode":"auto","include":[],"exclude":[]}}"#,
+            r#"{"skills":{"mode":"follow","exclude":[" "]}}"#,
             r#"{"plugins":{"mode":"off","include":[""]}}"#,
         ] {
             let input = format!(r#"{{"extensionLoading":{invalid}}}"#);
@@ -651,6 +675,15 @@ mod tests {
 
         fs::write(&path, "---\ndescription: Review.\n---\nReview the change.").unwrap();
         let legacy = parse_record(&path, &state).unwrap();
+        fs::write(
+            &path,
+            "---\ndescription: Review.\nextensionLoading: {}\n---\nReview the change.",
+        )
+        .unwrap();
+        assert!(parse_record(&path, &state)
+            .unwrap()
+            .extension_loading
+            .is_none());
         assert!(legacy.extension_loading.is_none());
         assert!(serde_json::to_value(&legacy)
             .unwrap()

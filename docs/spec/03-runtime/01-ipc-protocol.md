@@ -1764,7 +1764,7 @@ User-owned MCP configuration is stored as one JSON file per id under
 Enablement is not written to those files; host-core stores it in the
 application-local `<data>/agent-capabilities/mcp.json` state file.
 
-- `mcp.list({ level, projectPath? })` → `{ servers: McpServerRecord[]; statuses: McpServerStatus[] }`
+- `mcp.list({ level, projectPath?, catalogOnly?: boolean })` → `{ servers: McpServerRecord[]; statuses: McpServerStatus[] }`
 - `mcp.active({ projectPath? })` → the effective runtime list
 - `mcp.upsert(server)` — creates or replaces the file at the requested level
 - `McpServerInput.timeoutSeconds` accepts an integer from 1 through 600.
@@ -1780,7 +1780,9 @@ project records from the global set by id or case-insensitive label before it
 filters disabled records, so a disabled project record still shadows a global
 one. The desktop-only `mcp/test` IPC action forces one connection test and
 returns its status to the MCP editor.
-The desktop's `mcp.list` IPC response probes previously ready remote connections
+With `catalogOnly: true`, Electron returns the server records and cached project
+statuses without refreshing connections or probing OAuth state. This flag is
+not forwarded to Host Core. Otherwise the desktop's `mcp.list` IPC response probes previously ready remote connections
 before reporting their status. If a server no longer responds, its row reports
 `failed` instead of retaining a stale `ready` status; Test connection retries it. A failed settings probe does not interrupt an in-flight tool call; Test connection closes the old client before retrying.
 Each user stdio MCP child starts with the resolved workspace path of the

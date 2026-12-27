@@ -1,23 +1,23 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import type { SubagentExtensionLoading } from "@pi-desktop/shared";
+import { isSubagentExtensionSelected, type SubagentExtensionLoading } from "@pi-desktop/shared";
 import { useAppStore } from "../../stores/app-store";
-import { Button, Checkbox, Input, SegmentedControl } from "../ui";
+import { Button, Checkbox, Input, SegmentedControl, SettingsToggle } from "../ui";
 import { matchesCapabilitySearch } from "./AgentCapabilityLayout";
 import { SettingsMenuSelect } from "./SettingsMenuSelect";
 import {
   SUBAGENT_EXTENSION_CATEGORIES,
   SUBAGENT_EXTENSION_MODES,
   defaultSubagentExtensionMode,
-  loadSubagentExtensionCatalog,
+  useSubagentExtensionCatalog,
   type ExtensionCatalogEntry,
+  type ExtensionCatalogResult,
   type ExtensionCategory,
   type ExtensionRule,
 } from "./subagent-extension-settings";
 
 const PAGE_SIZE = 8;
 const EMPTY_ITEMS: ExtensionCatalogEntry[] = [];
-type CatalogResult = { items: ExtensionCatalogEntry[] } | { error: true };
 
 type LoadingModeProps = { inheritTools: boolean; editing: boolean };
 
@@ -37,23 +37,32 @@ export function SubagentExtensionSummary({ inheritTools, editing, value }: Loadi
 function SubagentExtensionCategory({ rule, setRule, result, retry }: {
   rule: ExtensionRule;
   setRule: (value: ExtensionRule) => void;
-  result: CatalogResult | undefined;
+  result: ExtensionCatalogResult | undefined;
   retry: () => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [requestedPage, setPage] = useState(1);
+  // During this edit, retain historical IDs across both representations even
+  // if they aren't present in the current catalog.
+  const [rememberedIds, setRememberedIds] = useState<ReadonlySet<string>>(() => new Set());
   const items = result && "items" in result ? result.items : EMPTY_ITEMS;
   const catalogReady = result !== undefined && "items" in result;
   const off = rule.mode === "off";
-  const catalogIds = useMemo(() => items.map(({ id }) => id), [items]);
-  const selected = useMemo(() => new Set(rule.include ?? catalogIds), [rule.include, catalogIds]);
-  const unavailable = useMemo(() => {
-    if (!catalogReady || !rule.include) return [];
-    const available = new Set(catalogIds);
-    return [...selected].filter((id) => !available.has(id));
-  }, [catalogReady, rule.include, catalogIds, selected]);
+  const canEditSelection = catalogReady && !off;
+  const autoInclude = rule.include === undefined;
+  const autoIncludeLabel = t("extensions.subagents.extensionLoading.includeAll");
+  const catalogIds = useMemo(() => new Set(items.map(({ id }) => id)), [items]);
+  const policyIds = useMemo(() => new Set([...rememberedIds, ...(rule.include ?? []), ...(rule.exclude ?? [])]),
+    [rememberedIds, rule.include, rule.exclude]);
+  const knownIds = useMemo(() => new Set([...catalogIds, ...policyIds]), [catalogIds, policyIds]);
+  const selected = useMemo(() => {
+    const selection = { include: rule.include && new Set(rule.include), exclude: new Set(rule.exclude) };
+    return new Set([...knownIds].filter((id) => isSubagentExtensionSelected(selection, id)));
+  }, [knownIds, rule.include, rule.exclude]);
+  const unavailable = useMemo(() => catalogReady ? [...selected].filter((id) => !catalogIds.has(id)) : [],
+    [catalogIds, catalogReady, selected]);
   const matching = useMemo(() => items.filter(({ id, name, description }) => (
     matchesCapabilitySearch(query, name, description, id)
   )), [items, query]);
@@ -70,13 +79,28 @@ function SubagentExtensionCategory({ rule, setRule, result, retry }: {
   const page = Math.min(requestedPage, totalPages);
 
   function toggle(ids: readonly string[], checked: boolean) {
-    const next = new Set(selected);
+    if (!canEditSelection) return;
+    if (ids.some((id) => !catalogIds.has(id))) setRememberedIds(policyIds);
+    const next = new Set(autoInclude ? rule.exclude : rule.include);
     for (const id of ids) {
-      if (checked) next.add(id);
+      if (checked !== autoInclude) next.add(id);
       else next.delete(id);
     }
-    setRule({ ...rule, include: [...next] });
+    setRule(autoInclude
+      ? (next.size ? { mode: rule.mode, exclude: [...next] } : { mode: rule.mode })
+      : { mode: rule.mode, include: [...next] });
     setPage(page);
+  }
+
+  function toggleAutoInclude() {
+    if (!canEditSelection) return;
+    setRememberedIds(policyIds);
+    if (autoInclude) {
+      setRule({ mode: rule.mode, include: [...selected] });
+    } else {
+      const exclude = [...knownIds].filter((id) => !selected.has(id));
+      setRule(exclude.length ? { mode: rule.mode, exclude } : { mode: rule.mode });
+    }
   }
 
   return (
@@ -103,7 +127,7 @@ function SubagentExtensionCategory({ rule, setRule, result, retry }: {
           label={t("extensions.subagents.extensionLoading.selectMatches")}
           checked={allMatchingSelected}
           indeterminate={!allMatchingSelected && matchedSelections > 0}
-          disabled={off || !matchingSelectionScope.length}
+          disabled={!canEditSelection || !matchingSelectionScope.length}
           onChange={(event) => toggle(matchingSelectionScope.map(({ id }) => id), event.target.checked)}
         />
         <Checkbox
@@ -111,11 +135,10 @@ function SubagentExtensionCategory({ rule, setRule, result, retry }: {
           checked={onlySelected}
           onChange={(event) => { setOnlySelected(event.target.checked); setPage(1); }}
         />
-        {rule.include !== undefined && !off ? (
-          <Button size="sm" variant="ghost" title={t("extensions.subagents.extensionLoading.includeAll")} onClick={() => setRule({ mode: rule.mode })}>
-            {t("extensions.subagents.extensionLoading.includeAll")}
-          </Button>
-        ) : null}
+        <div className="ext-subagent-extension-auto-include">
+          <span className="ext-subagent-extension-muted" title={autoIncludeLabel}>{autoIncludeLabel}</span>
+          <SettingsToggle checked={autoInclude} label={autoIncludeLabel} disabled={!canEditSelection} onChange={toggleAutoInclude} />
+        </div>
       </div>
       <div className="ext-subagent-extension-results" key={JSON.stringify([query, onlySelected, page])}>
         {!result ? (
@@ -131,7 +154,7 @@ function SubagentExtensionCategory({ rule, setRule, result, retry }: {
               <li key={id} title={description ? [name, description].join("\n") : name}>
                 <Checkbox
                   checked={selected.has(id)}
-                  disabled={off}
+                  disabled={!canEditSelection}
                   label={<>
                     <span className="ext-subagent-extension-item-name">{name}</span>
                     {description ? <span className="ext-subagent-extension-muted">{description}</span> : null}
@@ -146,7 +169,7 @@ function SubagentExtensionCategory({ rule, setRule, result, retry }: {
         )}
       </div>
       <div className="ext-subagent-extension-controls ext-subagent-extension-pagination">
-        {catalogReady || rule.include !== undefined ? (
+        {!off && (catalogReady || rule.include !== undefined) ? (
           <span className="ext-subagent-extension-muted" aria-live="polite">
             {t("extensions.subagents.extensionLoading.selected", { count: selected.size })}
           </span>
@@ -175,56 +198,70 @@ export function SubagentExtensionsPage({ inheritTools, editing, value, onCancel,
   const id = useId();
   const [category, setCategory] = useState<ExtensionCategory>("skills");
   const [draft, setDraft] = useState(value);
-  const [revision, setRevision] = useState(0);
-  const [catalog, setCatalog] = useState<{
-    projectPath: string | null;
-    sessionId?: string;
-    revision: number;
-    results: Partial<Record<ExtensionCategory, CatalogResult>>;
-  }>({ projectPath, sessionId, revision, results: {} });
+  const catalogs = {
+    skills: useSubagentExtensionCatalog("skills", projectPath, sessionId),
+    mcp: useSubagentExtensionCatalog("mcp", projectPath, sessionId),
+    plugins: useSubagentExtensionCatalog("plugins", projectPath, sessionId),
+  };
+  const tabsRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let active = true;
-    for (const kind of SUBAGENT_EXTENSION_CATEGORIES) {
-      const update = (result: CatalogResult) => {
-        if (!active) return;
-        setCatalog((current) => ({ projectPath, sessionId, revision, results: {
-          ...(current.projectPath === projectPath && current.sessionId === sessionId && current.revision === revision ? current.results : {}),
-          [kind]: result,
-        } }));
-      };
-      void loadSubagentExtensionCatalog(kind, projectPath, sessionId).then((items) => update({ items }), () => update({ error: true }));
+  // SegmentedControl does not expose per-tab tabIndex. Keep roving focus
+  // local to this tablist instead of changing other Settings controls.
+  useLayoutEffect(() => {
+    tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]').forEach((tab) => {
+      tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
+    });
+  }, [category]);
+
+  function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const tabs = Array.from(tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+    const current = tabs.findIndex((tab) => tab === event.target);
+    if (current < 0) return;
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+    let next: number;
+    switch (event.key) {
+      case "Home": next = 0; break;
+      case "End": next = tabs.length - 1; break;
+      case "ArrowLeft": next = (current + (rtl ? 1 : -1) + tabs.length) % tabs.length; break;
+      case "ArrowRight": next = (current + (rtl ? -1 : 1) + tabs.length) % tabs.length; break;
+      default: return;
     }
-    return () => { active = false; };
-  }, [projectPath, sessionId, revision]);
+    const button = tabs[next];
+    const nextCategory = SUBAGENT_EXTENSION_CATEGORIES[next];
+    if (!button || !nextCategory) return;
+    event.preventDefault();
+    setCategory(nextCategory);
+    button.focus();
+  }
 
-  const results = catalog.projectPath === projectPath && catalog.sessionId === sessionId && catalog.revision === revision ? catalog.results : {};
   const tab = (kind: ExtensionCategory) => `${id}-${kind}-tab`;
   const panel = (kind: ExtensionCategory) => `${id}-${kind}-panel`;
 
   return (
     <>
       <div className="ext-sheet-body ext-subagent-extensions-page">
-        <SegmentedControl
-          role="tablist"
-          label={t("extensions.subagents.extensionLoading.label")}
-          value={category}
-          onChange={setCategory}
-          options={SUBAGENT_EXTENSION_CATEGORIES.map((kind) => {
-            const result = results[kind];
-            const name = t(`extensions.subagents.extensionLoading.${kind}`);
-            return { value: kind, id: tab(kind), controls: panel(kind), label: result && "items" in result
-              ? t("extensions.subagents.extensionLoading.tabCount", { name, count: result.items.length })
-              : name };
-          })}
-        />
+        <div className="ext-subagent-extension-tabs" ref={tabsRef} onKeyDown={navigateTabs}>
+          <SegmentedControl
+            role="tablist"
+            label={t("extensions.subagents.extensionLoading.label")}
+            value={category}
+            onChange={setCategory}
+            options={SUBAGENT_EXTENSION_CATEGORIES.map((kind) => {
+              const { result } = catalogs[kind];
+              const name = t(`extensions.subagents.extensionLoading.${kind}`);
+              return { value: kind, id: tab(kind), controls: panel(kind), label: result && "items" in result
+                ? t("extensions.subagents.extensionLoading.tabCount", { name, count: result.items.length })
+                : name };
+            })}
+          />
+        </div>
         {SUBAGENT_EXTENSION_CATEGORIES.map((kind) => (
           <div key={kind} id={panel(kind)} aria-labelledby={tab(kind)} role="tabpanel" hidden={category !== kind}>
             <SubagentExtensionCategory
               rule={draft?.[kind] ?? { mode: defaultSubagentExtensionMode(kind, inheritTools, editing) }}
               setRule={(next) => setDraft((previous) => ({ ...previous, [kind]: next }))}
-              result={results[kind]}
-              retry={() => setRevision((current) => current + 1)}
+              {...catalogs[kind]}
             />
           </div>
         ))}

@@ -27,6 +27,8 @@ pub struct ExtensionRule {
     mode: ExtensionMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     include: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exclude: Option<Vec<String>>,
 }
 
 impl TryFrom<serde_json::Map<String, serde_json::Value>> for ExtensionRule {
@@ -38,28 +40,46 @@ impl TryFrom<serde_json::Map<String, serde_json::Value>> for ExtensionRule {
         #[serde(deny_unknown_fields)]
         struct Fields {
             mode: String,
-            #[serde(default, deserialize_with = "deserialize_include")]
+            #[serde(default, deserialize_with = "deserialize_ids")]
             include: Option<Vec<String>>,
+            #[serde(default, deserialize_with = "deserialize_ids")]
+            exclude: Option<Vec<String>>,
         }
-        let Fields { mode, include } = serde_json::from_value(serde_json::Value::Object(value))?;
+        let Fields {
+            mode,
+            include,
+            exclude,
+        } = serde_json::from_value(serde_json::Value::Object(value))?;
+        if include.is_some() && exclude.is_some() {
+            return Err(de::Error::custom(
+                "include and exclude are mutually exclusive",
+            ));
+        }
         let mode = serde_json::from_value(serde_json::Value::String(mode))?;
-        Ok(Self { mode, include })
+        Ok(Self {
+            mode,
+            include,
+            exclude,
+        })
     }
 }
 
-fn deserialize_include<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Vec<String>>, D::Error>
+fn deserialize_ids<'de, D>(deserializer: D) -> std::result::Result<Option<Vec<String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
     let ids = Vec::<String>::deserialize(deserializer)?;
     if ids.iter().any(|id| id.trim().is_empty()) {
         return Err(de::Error::custom(
-            "include must contain non-empty catalog IDs",
+            "extension selection must contain non-empty catalog IDs",
         ));
     }
     Ok(Some(ids))
+}
+
+/// Preserve a present empty map until update can distinguish clear from omission.
+pub(super) fn normalize(loading: SubagentExtensionLoading) -> Option<SubagentExtensionLoading> {
+    (!loading.is_empty()).then_some(loading)
 }
 
 pub(super) fn deserialize_present<'de, D>(
@@ -86,7 +106,8 @@ pub(super) fn parse(raw: &str) -> Result<Option<SubagentExtensionLoading>> {
                     serde_json::from_str::<SubagentExtensionLoading>(value)
                         .context("SUBAGENT_INVALID: invalid `extensionLoading`")
                 })
-                .transpose();
+                .transpose()
+                .map(|loading| loading.and_then(normalize));
         }
         if let Some((key, value)) = line.split_once(':') {
             if !key.starts_with(char::is_whitespace)

@@ -466,6 +466,15 @@ try {
         });
       }
     }
+    const dynamic = `extension-loading-${mode}-auto-include`;
+    await run(dynamic, { agent: "worker" }, "parent", [], dynamic, {
+      inheritCatalog: true, mode, expectedAttempts: ["parent", "parent"],
+      extensionLoading: {
+        skills: { mode: "auto", exclude: [unselectedSkill.id] },
+        mcp: { mode: "auto", exclude: [unselectedExtensions[0].mcpServerId] },
+        plugins: { mode: "all", exclude: [unselectedExtensions[1].pluginId] },
+      },
+    });
     const id = `extension-loading-${mode}-mcp-only`;
     await run(id, { agent: "worker" }, "parent", [], id, {
       inheritCatalog: true, mode, expectedAttempts: ["parent", "parent"],

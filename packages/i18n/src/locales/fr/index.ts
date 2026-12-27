@@ -3405,7 +3405,7 @@ sklm: {
         selected: "Sélection : {{count}}", unavailable: "Indisponible dans ce catalogue",
         selected_one: "Sélection : {{count}}",
         selected_other: "Sélection : {{count}}",
-        catalogError: "Impossible de charger ce catalogue. Votre sélection est conservée.", includeAll: "Inclure les nouveautés",
+        catalogError: "Impossible de charger ce catalogue. Votre sélection est conservée.", includeAll: "Inclure automatiquement les nouveautés",
         pages: "Pages de résultats", previous: "Précédent", next: "Suivant", page: "{{page}} / {{total}}", done: "Terminé",
       },
       "toolsHint": "L’héritage est opt-in, ou accordez des outils ici. Les outils mutateurs exigent encore une attribution explicite ou l’héritage.",

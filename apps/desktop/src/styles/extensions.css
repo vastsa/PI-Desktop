@@ -1595,10 +1595,15 @@
   flex: none;
 }
 
-.ext-subagent-extension-category > .ext-subagent-extension-controls > .btn {
-  display: block;
+.ext-subagent-extension-auto-include {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   margin-inline-start: auto;
+}
+
+.ext-subagent-extension-auto-include > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1618,7 +1623,7 @@
   padding-block: 8px 10px;
 }
 
-.ext-subagent-extensions-page > .settings-segment {
+.ext-subagent-extension-tabs {
   align-self: start;
   flex: none;
 }

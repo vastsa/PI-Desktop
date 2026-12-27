@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import { isActiveInProject, type SubagentExtensionLoading } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 
@@ -7,6 +8,7 @@ export const SUBAGENT_EXTENSION_MODES = ["follow", "auto", "all", "off"] as cons
 export type ExtensionCategory = keyof SubagentExtensionLoading;
 export type ExtensionRule = NonNullable<SubagentExtensionLoading[ExtensionCategory]>;
 export type ExtensionCatalogEntry = { id: string; name: string; description?: string };
+export type ExtensionCatalogResult = { items: ExtensionCatalogEntry[] } | { error: true };
 
 type ExtensionDraft = { inheritTools: boolean; extensionLoading?: SubagentExtensionLoading };
 
@@ -31,6 +33,27 @@ export function subagentExtensionLoadingForSave(
     result[category] ??= { mode: defaultSubagentExtensionMode(category, draft.inheritTools, false) };
   }
   return result;
+}
+
+export function useSubagentExtensionCatalog(category: ExtensionCategory, projectPath: string | null, sessionId?: string) {
+  const [revision, setRevision] = useState(0);
+  const request = useMemo(() => ({ category, projectPath, sessionId, revision }), [category, projectPath, sessionId, revision]);
+  const [settled, setSettled] = useState<{ request: typeof request; result: ExtensionCatalogResult }>();
+
+  useEffect(() => {
+    let active = true;
+    const update = (result: ExtensionCatalogResult) => {
+      if (active) setSettled({ request, result });
+    };
+    void loadSubagentExtensionCatalog(request.category, request.projectPath, request.sessionId)
+      .then((items) => update({ items }), () => update({ error: true }));
+    return () => { active = false; };
+  }, [request]);
+
+  return {
+    result: settled?.request === request ? settled.result : undefined,
+    retry: () => setRevision((current) => current + 1),
+  };
 }
 
 type ScopedCatalogEntry = ExtensionCatalogEntry & { enabled: boolean };
