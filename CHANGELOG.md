@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed plugin agent runs stopping on correctable tool errors, losing track of
+  queued follow-ups, or reporting a settled answer as cancelled during save.
+  Runs now report sanitized failures and bound retries for safe model requests.
+
 - Each session can now run up to 64 subagents at once, up from 10.
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.

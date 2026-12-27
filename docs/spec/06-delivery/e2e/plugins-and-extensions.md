@@ -2445,6 +2445,14 @@ window; opening a normal panel afterward must still work.
      Continue a persistent session with its original plugin and `agentId`;
      reject other ownership. Verify `Delegate` emits an event only for an
      allowed target and does not launch another agent.
+  8. Read a missing file, write once, attempt an unmatched edit and an invalid
+     search, then read the original content. Check sanitized tool results,
+     recovery count and no replay. Mix valid and invalid arguments, repeat
+     identical failures three times and try a denied batch. Check bounded
+     retries on 429, no replay after streaming, and no retry after cancellation.
+     Exhaust the budget before dispatching a queued send and compare its ID
+     with the undelivered list. Stop during save and cleanup; a settled answer
+     must survive both, with save uncertainty reported separately.
 - **Specs linked**: `07-plugins/03-plugin-api.md`,
   `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
 - **Acceptance**: G (plugin agent tools), F (persistence), Security

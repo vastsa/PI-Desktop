@@ -1378,6 +1378,13 @@ A foreground start (omitted or `false` `background`) resolves to
 **Controls.** Pass `{ action: "stop" | "pause" | "resume" | "status", runId }`
 or `{ action: "send", runId, messages }` for a run owned by the caller.
 `send` queues user text only and does not mutate an active model request.
+Its `acceptedMessageIds` correspond to the submitted messages in order. Acceptance
+is not dispatch: if a run ends before the next model dispatch, the result
+reports `pendingMessageCount` and `undeliveredMessageIds`. Undispatched follow-ups
+are not saved. Sends after the last available dispatch and sends or pauses
+during finalization are rejected. Stopping during save may interrupt confirmation
+(`SAVE_UNKNOWN`), but cannot overwrite a settled execution outcome. Cleanup
+cannot change it either.
 Pause is cooperative at the next model/tool boundary. Status includes `runId`,
 optional `agentId` and `sessionId`, `state` (`queued`, `running`, `paused`,
 `stopping`, `finished`), and optional final `result`. The last 32 finished
@@ -1415,6 +1422,18 @@ provider conversation state. Opt-outs are honored and hits are not guaranteed.
 model `turns`, `toolCalls`, and aggregate provider `usage`. Optional cache
 counters include explicit zero; `usage.incomplete` flags missing reports.
 A saved run can also report `sessionId` and `saveError`.
+
+Failures may include `error` with a sanitized `code`, `stage`, `retryable` and
+optional `toolName` and `turn`. This is diagnostic information, not permission
+to replay an entire run. Optional `recoveredToolErrors` and `retryCount` count
+recoverable tool errors and model request retries. Invalid arguments and
+known local file errors (missing input, invalid pattern, oversized read or
+non-unique edit match) can be returned to the model as tool errors. Authorized
+siblings still execute in order. Three consecutive identical failures stop
+the run. Undeclared tools, repeated call IDs, revocation and ambiguous writes
+are terminal. The host may retry a replayable model request at most twice on
+rate limiting or confirmed transient connection failures before delivery.
+It never retries a partially consumed response or replays tools.
 
 See [E2E coverage](../06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
 

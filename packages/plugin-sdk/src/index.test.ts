@@ -54,6 +54,7 @@ it("exposes the headless run contract without changing one-shot completion", () 
   expectTypeOf<PluginRunInput["onEvent"]>().toEqualTypeOf<((event: PluginRunEvent) => void) | undefined>();
   expectTypeOf<PluginRunEvent["type"]>().toEqualTypeOf<"text" | "turn" | "tool" | "state" | "delegate">();
   expectTypeOf<PluginRunControl["action"]>().toEqualTypeOf<"stop" | "pause" | "resume" | "status" | "send">();
+  expectTypeOf<PluginRunStatus["acceptedMessageIds"]>().toEqualTypeOf<string[] | undefined>();
   expectTypeOf<PluginRunStatus["state"]>().toEqualTypeOf<"queued" | "running" | "paused" | "stopping" | "finished">();
   expectTypeOf<Pick<PluginToolExecContext, "agentId" | "runId" | "projectId">>()
     .toEqualTypeOf<{ agentId?: string; runId?: string; projectId?: string }>();
@@ -61,6 +62,17 @@ it("exposes the headless run contract without changing one-shot completion", () 
     runId: string;
     sessionId?: string;
     saveError?: string;
+    error?: {
+      code: string;
+      stage: "setup" | "context" | "model" | "validation" | "tool" | "finalize";
+      retryable: boolean;
+      toolName?: string;
+      turn?: number;
+    };
+    recoveredToolErrors?: number;
+    retryCount?: number;
+    pendingMessageCount?: number;
+    undeliveredMessageIds?: string[];
     text: string;
     stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
     turns: number;
