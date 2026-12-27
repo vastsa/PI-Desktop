@@ -122,3 +122,14 @@ test("a stored width below the regular minimum is restored to it on load", () =>
   installStorage();
   assert.equal(loadWorkPanelWidth(), workPanelResize.WORK_PANEL_DEFAULT_WIDTH);
 });
+
+
+test("edits persist per resource; compact trials never overwrite either preference", () => {
+  const storage = installStorage({ [STORAGE_KEY]: '{"width":520}' });
+  const get = createStore({ workPanelEditor: { ref: "demo/edit", trial: false } });
+  get().setWorkPanelWidth(840);
+  get().workPanelEditor.trial = true;
+  get().setWorkPanelWidth(360);
+  assert.equal(storage.get(`${STORAGE_KEY}.edit:demo/edit`), "840");
+  assert.equal(loadWorkPanelWidth(), 520);
+});

@@ -403,6 +403,8 @@ export function createHostRuntime({
               const result = await tool.execute(q.args, {
                 sessionId: q.sessionId,
                 turnId: q.turnId,
+                ...(backgroundSubagent && q.backgroundDelegationId ? { agentId: q.backgroundDelegationId } : {}),
+                ...(typeof q.toolCallId === "string" && q.toolCallId.trim() ? { toolCallId: q.toolCallId } : {}),
                 mode: sessionMode === "ptc" ? "agent" : sessionMode,
                 modelKey,
                 thinkingLevel,

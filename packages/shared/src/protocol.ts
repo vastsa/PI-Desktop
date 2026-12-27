@@ -574,6 +574,7 @@ export const IPC = {
      * which session's panel takes the view.
      */
     pluginViewReveal: "pi-desktop/plugin/view/event/reveal",
+    pluginViewLayout: "pi-desktop/plugin/view/event/layout",
     /**
      * Ask the renderer to probe an empty composer, show a suggestion group,
      * or clear what it shows. The renderer answers probes and offers over

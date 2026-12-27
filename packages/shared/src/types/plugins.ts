@@ -143,6 +143,8 @@ export type PluginViewMeta = {
   acceptsTranscriptSelection?: boolean;
   /** `"sidebar"` views are full pages opened from the sidebar, not work panel tabs. */
   placement: PluginViewPlacement;
+  layout?: "focus";
+  sidebarEntry?: boolean;
   /** One live instance for the app, per project, or per conversation. */
   scope: PluginViewScope;
 };

@@ -1,12 +1,19 @@
-import { sidebarViews } from "@pi-desktop/shared";
+import type { AppState } from "../../stores/app-state";
+import { isRemoteSession } from "../../lib/remote-session-safety";
+import { pluginWorkPanelTab } from "../../lib/work-panel-tabs";
 import { useTranslation } from "react-i18next";
 import { IconPlug } from "../../components/icons";
 import { cx } from "../../components/ui";
 import { pluginViewIcon, pluginViewInitial } from "../../lib/plugin-view-icons";
 import { useAppStore } from "../../stores/app-store";
 
+function canOpenDock(state: AppState) {
+  return Boolean(state.activeSessionId && !state.activeSessionId.startsWith("remote:") &&
+    !isRemoteSession(state.sessions.find((session) => session.id === state.activeSessionId)));
+}
+
 /**
- * Primary-nav rows for `placement: "sidebar"` views, listed after the built-in
+ * Primary-nav rows for sidebar pages and optional dock shortcuts, after built-in
  * destinations as their peers, in the host's view order. A row opens the view
  * as the center page; a second activation of the open page returns to where
  * the user came from, like the marketplace row. A long list scrolls inside its
@@ -21,7 +28,8 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
   const setPage = useAppStore((s) => s.setPage);
   const navBack = useAppStore((s) => s.navBack);
   const canNavBack = useAppStore((s) => s.canNavBack);
-  const entries = sidebarViews(views);
+  const canDock = useAppStore(canOpenDock);
+  const entries = views.filter((view) => view.placement === "sidebar" || (canDock && view.sidebarEntry));
   if (!entries.length) return null;
 
   return (
@@ -41,6 +49,11 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
             title={`${view.title} · ${view.pluginName}`}
             onClick={() => {
               onBeforeNavigate?.();
+              if (view.placement === "workPanel") {
+                setPage("chat");
+                useAppStore.getState().openWorkPanelTab(pluginWorkPanelTab(view.pluginId, view.viewId));
+                return;
+              }
               if (active) {
                 if (canNavBack()) navBack();
                 else setPage("chat");
@@ -68,5 +81,6 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
 
 /** Whether any sidebar plugin page is available. */
 export function useHasSidebarPluginEntries(): boolean {
-  return useAppStore((s) => sidebarViews(s.pluginViews).length > 0);
+  return useAppStore((s) => s.pluginViews.some((view) =>
+    view.placement === "sidebar" || (view.sidebarEntry && canOpenDock(s))));
 }

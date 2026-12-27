@@ -48,6 +48,7 @@ import {
 } from "../plugin-mcp";
 import { McpOAuthManager } from "../mcp-oauth";
 import { PluginPanelHost } from "../plugin-panel-host";
+import { pairedPanel, viewLayoutRequest, visibleWorkPanelSender } from "../plugin-view-layout";
 import { PluginViewHost } from "../plugin-view-host";
 import { SESSION_SCOPED_EVENTS, sessionEventScopeFilter } from "../plugin-session-scope";
 import { BrowserPane } from "../browser-view";
@@ -163,6 +164,42 @@ export function createPluginServices({
   const browserElementPicks = createBrowserPanelPicker(() => browserHost, fileManagerComposerContext, resolveBuiltinPluginsDir(), getMainWindow, dataDir);
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
+      if (channel === "view.designContext") {
+        const { session } = visibleWorkPanelSender(fileManagerComposerContext, pluginId, context?.senderId);
+        if (!session.sessionId || !plugins.getLoaded(pluginId)?.permissions.has("composer.suggest")) throw new Error("PERMISSION_DENIED: composer.suggest");
+        const text = typeof payload?.text === "string" ? payload.text.trim() : "";
+        if (!text || text.length > 200 || /[\r\n]/.test(text)) throw new Error("INVALID_ARGUMENT: expected a short context reference");
+        return composerSuggestion.offer({ pluginId, sessionId: session.sessionId, text, ttlMs: 30000 });
+      }
+      if (channel === "view.setLayout") {
+        const loaded = plugins.getLoaded(pluginId);
+        const pair = pairedPanel(loaded);
+        const sender = context?.senderId;
+        const mode = payload?.mode;
+        const panel = pair && pluginViews.panelForSender(pluginId, pair.view.id, sender);
+        if (pair && panel) {
+          if (payload?.width !== undefined) throw new Error("PERMISSION_DENIED: detached resize");
+          const session = pluginSession.snapshot();
+          if (mode === "redock" && (!session || !pluginActiveInProject(pluginId, session.projectPath))) {
+            throw new Error("PERMISSION_DENIED: no active local session");
+          }
+          panel(mode);
+          if (mode === "redock") sendToRenderer(IPC.event.pluginViewReveal,
+            { pluginId, viewId: pair.view.id, sessionId: session!.sessionId });
+          return;
+        }
+        const event = viewLayoutRequest(fileManagerComposerContext, pluginId, sender, mode, payload?.width);
+        if (mode === "detach" && loaded && pair) {
+          pluginViews.openPairedPanel({ pluginId, title: loaded.manifest.name,
+            width: pair.ui.width ?? 1024, height: pair.ui.height ?? 760, resizable: pair.ui.resizable,
+            locale: getUpdaterLocale(), theme: getPluginPanelTheme(), htmlPath: join(loaded.path, pair.view.entry),
+          }, pair.view.id);
+          return;
+        }
+        pluginViews.markEditor(sender, mode === "edit" || mode === "trial");
+        sendToRenderer(IPC.event.pluginViewLayout, event);
+        return;
+      }
       if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, {
         ...fileManagerComposerContext,
         publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
@@ -592,7 +629,7 @@ export function createPluginServices({
       }
     }
     try {
-      pluginViews.broadcast(event, payload, scopeFilter);
+      pluginViews.broadcast(event, payload, scopeFilter, SESSION_SCOPED_EVENTS.has(event));
     } catch (error) {
       logger.app("plugin", "warn", `${event} view broadcast failed`, {
         sessionId,
@@ -649,6 +686,20 @@ export function createPluginServices({
     });
   });
   pluginPanels.addSenderResolver((senderId) => pluginViews.pluginIdForSender(senderId));
+  pluginPanels.paired = {
+    open(request) {
+      const loaded = plugins.getLoaded(request.pluginId);
+      const pair = pairedPanel(loaded);
+      if (!loaded || !pair) return false;
+      pluginViews.openPairedPanel({ ...request, netDomains: loaded.manifest.net?.domains?.map(String),
+        netAnyHost: loaded.permissions.has("net.anyHost") }, pair.view.id);
+      return true;
+    },
+    close: id => pluginViews.closePairedPanel(id),
+  };
+  pluginViews.onPanelDetached = ref => sendToRenderer(IPC.event.pluginViewLayout, { ref, mode: "detach" });
+  pluginViews.onEditorVisible = ref => sendToRenderer(IPC.event.pluginViewLayout,
+    { ref, mode: "edit", resume: true, sessionId: pluginSession.snapshot()?.sessionId });
   const browserBackingHost = new BrowserBackingHost();
   const browserHost = new BrowserHost({
     createPane: (onState, onOpenUrl) => new BrowserPane(onState, onOpenUrl, browserBackingHost),

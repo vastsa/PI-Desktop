@@ -56,6 +56,7 @@ import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
 import { usePluginPageGuard } from "../plugin-pages/use-plugin-page-guard";
+import { useWorkPanelFocus } from "./useWorkPanelFocus";
 import { runLiveVoiceShortcut } from "../voice/live/live-voice-shortcuts";
 
 const MODIFIER_ONLY_KEYS = new Set([
@@ -257,6 +258,15 @@ export function useAppShellRuntime() {
   const [workPanelMaximized, setWorkPanelMaximized] = useState(false);
   const [workPanelExiting, setWorkPanelExiting] = useState(false);
   workPanelMaximizedRef.current = workPanelMaximized;
+  const toggleLayout = useWorkPanelFocus({
+    sessionId: activeSessionId, open: workPanelOpen, maximized: workPanelMaximized,
+    collapsed: sidebarCollapsed, autoCollapsed: autoCollapsedSidebarRef.current,
+    sidebarWidth: sidebarPreferredWidthRef.current, panelWidth: workPanelWidth,
+    yieldedWidth: workPanelYieldedWidth,
+  }, {
+    setCollapsed: setSidebarCollapsed, setWidth: setSidebarWidth, setMaximized: setWorkPanelMaximized,
+    preferred: sidebarPreferredWidthRef, auto: autoCollapsedSidebarRef,
+  });
   useLayoutEffect(() => {
     setContextWorkPanelMaximized(workPanelMaximized);
   }, [workPanelMaximized]);
@@ -310,8 +320,8 @@ export function useAppShellRuntime() {
   // well, so the user can read a wide plugin view or preview. Transient: it is
   // never persisted and it ends with the panel.
   const toggleWorkPanelMaximize = useCallback(() => {
-    setWorkPanelMaximized((current) => !current);
-  }, []);
+    toggleLayout(workPanelMaximizedRef.current);
+  }, [toggleLayout]);
 
   const togglePresentedWorkPanel = useCallback(() => {
     const store = useAppStore.getState();

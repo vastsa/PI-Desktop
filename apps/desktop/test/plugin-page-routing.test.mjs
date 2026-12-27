@@ -35,9 +35,11 @@ let entryHandler = null;
   ts.forEachChild(node, visit);
 })(entriesSource);
 assert.ok(entryHandler?.includes("openPluginPage(view.ref)"), "identify the sidebar entry handler");
-const clickEntry = new Function("state", "view",
+const { pluginWorkPanelTab } = await import("../src/lib/work-panel-tabs.ts");
+const clickEntry = new Function("state", "view", "pluginWorkPanelTab",
   `const { canNavBack, navBack, setPage, openPluginPage } = state;
    const onBeforeNavigate = undefined;
+   const useAppStore = { getState: () => state };
    const active = state.page === "pluginView" && state.pluginViewRef === view.ref;
    return (${entryHandler})();`);
 
@@ -64,6 +66,17 @@ function harness({ views = [view(BOARD), view(NOTES)] } = {}) {
     setViews: (next) => { state = { ...state, pluginViews: next }; },
   };
 }
+
+test("a dock shortcut returns to chat and opens the same work panel tab", () => {
+  const h = harness();
+  h.actions.setPage("plugins");
+  const tabs = [];
+  clickEntry({ ...h.get(), openWorkPanelTab: (tab) => tabs.push(tab) },
+    view(BOARD, { placement: "workPanel", sidebarEntry: true }), pluginWorkPanelTab);
+  assert.equal(h.get().page, "chat");
+  assert.deepEqual(tabs, [pluginWorkPanelTab("acme.tools", "board")]);
+  assert.equal(h.get().pluginViewRef, null);
+});
 
 test("a sidebar entry opens its page and a second click returns to the conversation", () => {
   const h = harness();

@@ -29,6 +29,7 @@ export { PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE };
 import { readDeclaredAccess, widenedFsScope } from "./plugin-dev-approval";
 export { widenedFsScope, readDevPluginDeclaration } from "./plugin-dev-approval";
 import { getModuleDirectory } from "./module-path";
+import { runtimeThemes } from "./plugin-runtime-themes";
 import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
   SESSION_WRITE_GRANTS,
@@ -107,6 +108,7 @@ import {
   PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS,
   PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS,
   type PluginSkillContrib,
+  type PluginThemePreviewInput,
   type PluginThemeVariableContrib,
   type PluginToolExecContext,
 } from "@pi-desktop/plugin-sdk";
@@ -398,6 +400,9 @@ export type PluginHostServices = {
    * plugin panel can switch the shell theme without opening Settings.
    */
   setThemePreference?: (theme: string) => Promise<void>;
+  previewTheme?: (owner: string, input: PluginThemePreviewInput, approvedAssets: string[]) => Promise<Record<string, unknown>>;
+  trialTheme?: (theme: string) => Promise<{ confirmed: boolean }>;
+  releaseThemePreview?: (owner: string) => void;
   /**
    * Broadcast that this plugin's contributed themes changed (runtime upsert /
    * remove). Host should notify the renderer and refresh panel appearance.
@@ -629,6 +634,8 @@ const HOST_API_ALLOWLIST = new Set([
   "app.getAppearance",
   "app.getCapabilities",
   "app.setTheme",
+  "themes.preview",
+  "themes.trial",
   "themes.upsert",
   "themes.remove",
   "themes.list",
@@ -3280,8 +3287,10 @@ export class PluginRuntime {
                       name,
                       args: toolArgs,
                       sessionId,
-                      ...(ctx?.background ? { runId: ctx.runId, agentId: ctx.agentId, projectId: ctx.projectId } : {}),
+                      ...(ctx?.background ? { runId: ctx.runId, projectId: ctx.projectId } : {}),
                       turnId: ctx?.turnId,
+                      agentId: ctx?.agentId,
+                      toolCallId: ctx?.toolCallId,
                       mode: ctx?.mode,
                       modelKey: ctx?.modelKey,
                       thinkingLevel: ctx?.thinkingLevel,
@@ -3867,6 +3876,7 @@ export class PluginRuntime {
   }
 
   private clearContributions(pluginId: string): void {
+    this.services.releaseThemePreview?.(pluginId);
     for (const [id, cmd] of this.commands) {
       if (cmd.pluginId === pluginId) this.commands.delete(id);
     }
@@ -5853,70 +5863,19 @@ export class PluginRuntime {
         },
       },
       themes: {
-        upsert: async (input: {
-          id: string;
-          label: string;
-          base: "light" | "dark";
-          css: string;
-        }) => {
-          this.assertPermission(loaded, "ui.theme");
-          const themeId = String(input?.id ?? "").trim();
-          if (!THEME_LOCAL_ID_PATTERN.test(themeId)) {
-            throw apiError(
-              "INVALID_ARGUMENT",
-              `theme id must match [a-zA-Z][a-zA-Z0-9_-]{0,63}: ${themeId}`,
-            );
-          }
-          const base = input?.base === "light" ? "light" : "dark";
-          const label = String(input?.label ?? "").trim() || themeId;
-          const rawCss = String(input?.css ?? "");
-          const sanitized = sanitizeThemeCss(rawCss, THEME_CSS_MAX_BYTES, (target) =>
-            this.externalThemeAsset(loaded, target),
-          );
-          if (!sanitized.ok) {
-            throw apiError("INVALID_ARGUMENT", sanitized.error);
-          }
-          const id = pluginThemeId(pluginId, themeId);
-          const previous = this.themes.get(id);
-          this.themes.set(id, {
-            id,
-            pluginId,
-            themeId,
-            label,
-            base,
-            css: sanitized.css,
-            ...(previous?.windowBackground ? { windowBackground: previous.windowBackground } : {}),
-            ...(previous?.windowCornerRadius !== undefined
-              ? { windowCornerRadius: previous.windowCornerRadius }
-              : {}),
-          });
-          this.services.onPluginThemesChanged?.(pluginId);
-          this.services.audit?.({
-            pluginId,
-            api: "themes.upsert",
-            ok: true,
-            themeId,
-            ts: Date.now(),
-          });
-        },
-        remove: async (themeId: string) => {
-          this.assertPermission(loaded, "ui.theme");
-          const local = String(themeId ?? "").trim();
-          const id = local.startsWith("plugin:") ? local : pluginThemeId(pluginId, local);
-          const existing = this.themes.get(id);
-          if (!existing || existing.pluginId !== pluginId) {
-            throw apiError("NOT_FOUND", `theme not found: ${local}`);
-          }
-          this.themes.delete(id);
-          this.services.onPluginThemesChanged?.(pluginId);
-          this.services.audit?.({
-            pluginId,
-            api: "themes.remove",
-            ok: true,
-            themeId: existing.themeId,
-            ts: Date.now(),
-          });
-        },
+        ...runtimeThemes({
+          pluginId, themes: this.themes, services: () => this.services,
+          localId: THEME_LOCAL_ID_PATTERN, error: apiError,
+          authorize: () => this.assertPermission(loaded, "ui.theme"),
+          asset: target => this.externalThemeAsset(loaded, target),
+          previewAsset: target => {
+            const file = resolveAbsoluteThemeAssetPath(target);
+            if (!file) return null;
+            const rel = relative(realpathSync(this.pluginDataDir(pluginId)), file);
+            if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return null;
+            return this.externalThemeAsset(loaded, file);
+          },
+        }),
         list: async () => {
           this.assertPermission(loaded, "ui.theme");
           return this.getThemes()

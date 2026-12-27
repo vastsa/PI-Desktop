@@ -284,6 +284,8 @@ export function registerPluginUiIpc({
           icon: view.icon,
           ...(view.acceptsTranscriptSelection === true ? { acceptsTranscriptSelection: true } : {}),
           placement: view.placement === "sidebar" ? "sidebar" : "workPanel",
+          ...(view.placement !== "sidebar" && view.layout === "focus" ? { layout: "focus" } : {}),
+          ...(view.placement !== "sidebar" && view.sidebarEntry === true ? { sidebarEntry: true } : {}),
           scope: pluginViewScope(view),
           order: Number.isFinite(view.order) ? Number(view.order) : index,
         });
