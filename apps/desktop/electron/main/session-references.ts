@@ -29,10 +29,10 @@ export function composerReferences(input: object): ComposerReferences {
 }
 
 /** A navigation chip alone is not evidence that the model received a transcript. */
-export function withReferenceStatus(content: string, request: { content: string }, attachments: MessageAttachment[]): string {
+export function withReferenceStatus(content: string, request: { sessionId: string; content: string }, attachments: MessageAttachment[]): string {
   // A restored queue row can explain a missing excerpt, never authorize one.
   const targets = composerReferences(request)[COMPOSER_REFERENCES] ?? explicitSessionTargets(request.content);
-  const missing = targets.filter(id => !attachments.some(item => item.ref === id));
+  const missing = targets.filter(id => id !== request.sessionId && !attachments.some(item => item.ref === id));
   return missing.length
     ? content + "\n\n<session_reference_unavailable> No excerpt was attached for: " + missing.join(", ") + ". </session_reference_unavailable>"
     : content;
@@ -140,7 +140,9 @@ export async function resolveSessionReferences({
   content: string;
 }): Promise<MessageAttachment[]> {
   const links = parseSessionLinks(content);
-  const ids = (links.length ? links : explicit).filter((id) => id !== sessionId);
+  // Preserve the original order unless examples crowded explicit prose out of the window.
+  const candidates = explicit.every(id => links.includes(id)) ? links : [...new Set([...explicit, ...links])];
+  const ids = candidates.filter(id => id !== sessionId).slice(0, MAX_SESSION_LINKS_PER_MESSAGE);
   if (!ids.length) return [];
   const attachments: MessageAttachment[] = [];
   const current = normalizeProjectPath(projectPath);

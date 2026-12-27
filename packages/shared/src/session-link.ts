@@ -52,9 +52,25 @@ export function parseSessionLinks(text: string): string[] {
 export function explicitSessionTargets(content: string): string[] {
   const text = content.trim();
   if (text.startsWith("/")) return [];
-  const prose = text.split(/\x60{3}|~{3}/, 1)[0].replace(/^[ \t]*>.*$/gm, "").replace(/\x60[^\x60]*\x60/g, " ");
   const bare = /^(?:(?:读取|查看|引用|请读取|read|open)\s*)?(?:(?:会话|对话|session)\s*(?:id)?\s*[:：]?\s*)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[。.]?$/i.exec(text);
-  return bare ? [bare[1]] : parseSessionLinks(prose);
+  if (bare) return [bare[1].toLowerCase()];
+  if (!text.includes(SESSION_LINK_SCHEME + "://")) return [];
+
+  // Resume prose only after a matching fence. An unfinished example stays excluded.
+  let fence = "";
+  const prose = text.split(/\r\n?|\n/).filter(line => {
+    const marker = /^[ \t]*(\x60{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      return false;
+    }
+    if (marker && !(marker[1].startsWith("\x60") && marker[2].includes("\x60"))) {
+      fence = marker[1];
+      return false;
+    }
+    return !/^[ \t]*>/.test(line);
+  });
+  return parseSessionLinks(prose.join("\n").replace(/\x60[^\x60]*\x60/g, " "));
 }
 
 /** Whether one token is a session link, used by renderer mention parsing. */

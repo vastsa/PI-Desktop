@@ -76,6 +76,39 @@ test("only explicit local targets cross groups; references cannot chain or survi
   assert.match(withReferenceStatus(missing.content, missing, await resolve(missing)), /session_reference_unavailable/);
 });
 
+test("prose targets after examples keep priority within the four-reference budget", async () => {
+  const { referenceInputFor } = await import("../src/lib/composer-reference-input.ts");
+  const sample = ["a", "b", "c", "d"].map(formatSessionLink).join(" ");
+  const wanted = ["first", "second", "third", "fourth"];
+  const host = fakeHost(Object.fromEntries(wanted.map(id => [id, {
+    id, projectPath: "/other", messages: [{ content: id }],
+  }])), [PROJECT, "/other"].map(path => ({ roots: [{ path }] })));
+  for (const prefix of ["> " + sample, "```log\n" + sample + "\n```"]) {
+    const content = prefix + "\nRead " + [...wanted, "first", "extra"].map(formatSessionLink).join(" ");
+    const request = { sessionId: "current", content, ...referenceInputFor({ text: content, fileReferences: [] }) };
+    markComposerReferences(request);
+    const result = await resolveSessionReferences({ host, logger: silentLogger, projectPath: PROJECT, ...request });
+    assert.deepEqual(result.map(item => item.ref), wanted);
+    assert.equal(withReferenceStatus(content, request, result), content);
+  }
+});
+
+test("self references never read or report missing context, even beside a missing target", async () => {
+  const sessionId = "acf45b8e-c537-45f5-a447-456613651fde";
+  const host = fakeHost({});
+  for (const content of [formatSessionLink(sessionId), sessionId, sessionId.toUpperCase()]) {
+    const request = { sessionId, content, composerInputTargets: [sessionId] };
+    markComposerReferences(request);
+    assert.deepEqual(await resolveSessionReferences({ host, logger: silentLogger, projectPath: PROJECT, ...request }), []);
+    assert.equal(withReferenceStatus(content, request, []), content);
+  }
+  assert.deepEqual(host.calls, []);
+  const content = [sessionId, "missing"].map(formatSessionLink).join(" ");
+  const status = withReferenceStatus(content, { sessionId, content }, []).slice(content.length);
+  assert.match(status, /missing/);
+  assert.ok(!status.includes(sessionId));
+});
+
 test("resubmitting a restored draft resolves its current targets without new input events", async () => {
   const { referenceInputFor } = await import("../src/lib/composer-reference-input.ts");
   const { submitWithLatestDraftRestore } = await import("../src/features/chat/composer/hooks/submit-with-latest-draft-restore.mjs");

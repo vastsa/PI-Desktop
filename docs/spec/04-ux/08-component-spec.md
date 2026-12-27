@@ -5209,7 +5209,10 @@ Conversation overflow                    Composer draft (unsent)
 - Boundary: both chats must have a nonempty project path. Different local roots
   require the same current Host group (ADR 0249) or an explicit Composer target
   in another registered local group. An ordinary desktop user may also submit a
-  standalone conversation UUID. No additional prompt or new chip is required.
+  standalone conversation UUID (case-insensitive). Explicit prose links after
+  fenced code remain eligible even when examples fill the link limit.
+  Self-links do not trigger a missing-excerpt warning. No additional prompt
+  or new chip is required.
   Resubmitting a failed, cached or edited draft uses its current references,
   not a record of keystrokes. Restoring a queue automatically does not renew
   cross-project access; the model is told when the excerpt is unavailable.

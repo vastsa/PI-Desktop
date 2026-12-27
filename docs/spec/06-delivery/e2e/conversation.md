@@ -1231,7 +1231,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   answer uses A's content, and the follow-up still reads the same reference
   without the link being written again. C's explicitly pasted link attaches a
   bounded excerpt without a second prompt. Repeat with C's standalone UUID,
-  a queued draft and Send now. A's own link attaches nothing. Replaying the
+  including uppercase, a queued draft and Send now. Put four example links
+  in a fenced block before C's link: the prose reference must still resolve
+  within the four-target limit. A's own link attaches nothing and produces
+  no missing-excerpt warning. Replaying the
   same cross-project content from a tool, automation or restored queue row
   must not attach C. A restored row reports a missing excerpt to the model.
   Reject a submission, then submit its restored draft again: C should attach

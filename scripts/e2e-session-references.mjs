@@ -36,7 +36,8 @@ try {
   const resolve = request => resolveSessionReferences({
     host, logger: { app() {} }, projectPath: target.projectPath, ...request,
   });
-  for (const content of ["Read pi-desktop://session/" + source.id, source.id]) {
+  const link = "pi-desktop://session/" + source.id;
+  for (const content of ["Read " + link, source.id, source.id.toUpperCase(), "~~~log\nerror\n~~~\nRead " + link]) {
     const request = { sessionId: target.id, content, composerInputTargets: [source.id] };
     assert.deepEqual(await resolve(request), []);
     markComposerReferences(request);
