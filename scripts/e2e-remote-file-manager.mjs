@@ -134,7 +134,11 @@ app.whenReady().then(async()=>{
   page.on("pageerror", error => errors.push(String(error)));
   const remoteStatus = page.getByRole("status").filter({ hasText: "Remote · read-only: directory browsing and text/image previews" });
   await remoteStatus.waitFor();
+  // Explorer filters the loaded tree; workspace search lives on a separate tab.
+  await page.getByRole("textbox", { name: "Filter files" }).waitFor();
+  await page.locator('[role="tab"][data-view="search"]').click();
   assert.equal(await page.getByRole("textbox", { name: "Search files" }).isDisabled(), true);
+  await page.locator('[role="tab"][data-view="files"]').click();
   await page.locator('[role="treeitem"][data-path="docs"]').click();
   await page.locator('[role="treeitem"][data-path="docs/guide.md"]').click();
   await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("REMOTE CONTENT"));
@@ -145,7 +149,7 @@ app.whenReady().then(async()=>{
   assert.equal(await readFile(join(remotePath, "docs/guide.md"), "utf8"), "REMOTE CONTENT\n");
   assert.equal((await page.locator(".cm-content").textContent()).includes("MUST NOT EDIT"), false);
   await page.locator('[data-path="docs/guide.md"]').click({ button: "right" });
-  assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Copy relative path", "Copy absolute path"]);
+  assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Open", "Copy relative path", "Copy absolute path"]);
   await page.keyboard.press("Escape");
   assert.equal(await page.locator('[data-path=".env"]').count(), 0);
   checks.push("remote nested navigation, real text, credentials hidden, editor/save/menu read-only");
@@ -197,7 +201,8 @@ app.whenReady().then(async()=>{
   workspace = localPath;
   await remoteStatus.waitFor({ state: "hidden" });
   const released = held; held = undefined; released.resolve();
-  await page.evaluate(() => window.pluginBridge.invoke("workspace.get"));
+  // A conversation open collapses the tree. Reopen it before the local control click.
+  await page.locator('[role="tab"][data-view="files"][aria-selected="false"]').click();
   await page.locator('[data-path="local.txt"]').click();
   await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("LOCAL CONTROL"));
   assert(!invocations.some(call => call.workspace === localPath && call.channel === "fm.read" && call.payload?.path === "nested/deep.txt"), "stale ancestor chain must not dispatch a read in the new workspace");
