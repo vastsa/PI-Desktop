@@ -17,10 +17,11 @@ export function verifyProviderRecovery(cases) {
     const tools = result.detail.session.messages.filter((m) => m.role === "tool");
     assert.equal(result.requests.length, expectedCounts[index], result.name);
     assert.equal(result.retryShot, true, `${result.name}: retry countdown visible`);
-    assert.equal(
-      events.filter((e) => e.type === "agent_end").length,
-      1,
-      `${result.name}: one terminal lifecycle`,
+    // Main settles a failed turn on error, not on a second agent_end.
+    assert.deepEqual(
+      events.filter((e) => e.type === "agent_end" || e.type === "error").map(e => e.type),
+      [index === 3 ? "error" : "agent_end"],
+      `${result.name}: exactly one terminal lifecycle event`,
     );
     if (index !== 3) {
       assert.equal(errors.length, 0);

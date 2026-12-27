@@ -12,6 +12,6 @@ See [PLAN.md](PLAN.md) for scope and acceptance IDs. Mark items only after check
 - [x] Updated runtime, error, IPC, logging, UX and E2E specs, ADR 0206, user guidance and changelog. `pnpm docs:check` passed.
 - [x] Reproduced overdue timers after sleep and missing delegate transport recovery as two failing tests. Both passed after sharing per-caller transport health and re-arming expired network waits on wake.
 - [x] Reviewed the runtime, sidecar, renderer and contracts. Agent runtime: 2,914 passed, 1 skipped. Shared and i18n suites, runtime build and bundle, desktop typecheck, lint, architecture and whitespace checks passed.
-- [ ] Refresh the branch and run candidate E2E; record tested revisions and PR delivery in the PR description.
+- [x] Refreshed the branch and exercised the isolated Windows build. Sidecar checks passed for concurrent recovery, rule changes, idle timeouts and compaction. The Electron fixture now checks exactly one `error` on exhaustion or `agent_end` on success, matching the desktop contract. All five scenarios passed, including Continue, eleven real Reads and redacted provider logs. The PR description records the final candidate and base revisions.
 
 Environment: the shared install was incompatible (different root manifest, lockfile and patched pi-ai). A frozen offline install reused the local package store; no changes to the primary install.

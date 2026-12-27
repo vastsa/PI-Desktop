@@ -276,7 +276,7 @@ async function run(name, mode, style = "chat_completions") {
       }
       const events = await evaluate("window.__events699");
       return events.some(
-        (e) => e.sessionId === session.id && e.event?.type === "agent_end",
+        (e) => e.sessionId === session.id && (e.event?.type === "agent_end" || e.event?.type === "error"),
       );
     },
     `${name} terminal lifecycle`,
