@@ -1945,10 +1945,11 @@ window; opening a normal panel afterward must still work.
   15. With the two custom accounts sharing one vendor key, start a delegation on
       that shared model key, let it settle, then `Task.resume` the chain.
 - **Expected**:
-  - Step 1 guides the parent to select the right specialist first, prefer its
-    existing context even for small follow-ups, and start fresh for independent
-    work. The receipt points to `TaskSend` while running. A single or batched
-    `TaskReport` points to `Task.resume` with the matching `delegationId` and
+  - Step 1 guides the parent to select the right specialist first, continue
+    that specialist's work even for small follow-ups without another mention,
+    and start fresh for independent work. The receipt points to `TaskSend`
+    while running. A single or batched `TaskReport` points to `Task.resume`
+    with the matching `delegationId` and
     keeps the untrusted-data warning before the report payload.
   - Step 2 resumes from the chain: the new run answers with the earlier
     conclusion's exact file and line, and its rows contain no fresh full read of
@@ -2021,6 +2022,20 @@ window; opening a normal panel afterward must still work.
   `apps/desktop/test/assistant-turns.test.mjs`); the desktop journey needs a
   capable environment. Required suites: `test:e2e`, `test:e2e:subagents`,
   `test:e2e:transcript`.
+- **Optional live model probe**: `node scripts/e2e-subagent-reuse-live.mjs`
+  (setup in `scripts/README.md`) runs a proposal, an independent review, a
+  minor revision, a recheck and an unrelated review. The model generates all
+  tool calls. The revision does not name a specialist; the recheck names the
+  reviewer. Repeat with `--swap-mentions` to name only the fixer instead.
+  Neither follow-up supplies a delegation ID. Check the scheduler's
+  `resumedFrom` and `delegateSessionId` against the original specialist, not
+  just the assistant's claim. The unrelated review must start fresh. Record
+  model-specific misses separately from deterministic resume contract checks
+  and incomplete runs. Use loopback by default. Only with explicit third-party
+  inference authorization, `--kilo-free` selects an anonymous free model for
+  the same synthetic exercise. Run `--explicit` and `--protocol` separately
+  to distinguish a natural-language request for continuity from an explicit
+  instruction to use `Task.resume`.
 
 ## E2E-SUBAGENT-context-overflow-compacts-before-failing
 

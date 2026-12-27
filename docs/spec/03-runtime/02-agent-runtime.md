@@ -1188,12 +1188,17 @@ transient and never restored into durable UI messages or transcript records.
 The session Agent can hand separable pieces of work to delegates that run in
 their own context, in the background, and report back automatically.
 
-**Continuity.** For new work the parent defaults to direct execution. When
-delegating, it chooses the right specialist first. For related follow-ups,
-even small ones, it should prefer that specialist's existing context over a
-fresh start or doing the work itself. Use a fresh context for independent
-work. This is model guidance, not scheduler routing: omitting `Task.resume`
-still starts a new chain. No extra model decision or confirmation is required.
+**Continuity.** Choose the right specialist first. When the user asks to
+revise, extend or recheck that specialist's work, continue it even if the
+user does not name the specialist again. Match the work and role rather than
+the most recent report: revisions go to the original author and rechecks to
+the original reviewer. Send updates to a running delegate with `TaskSend`;
+for an eligible settled delegate use `Task` with its `agent`, `resume` ID
+and the new `task`. The size threshold for new delegations does not apply to
+follow-ups. Handle simple standalone work directly and start fresh when
+independent context is required. This is model guidance, not scheduler
+routing: omitting `Task.resume` still starts a new chain. No extra model
+decision or confirmation is required.
 
 **Catalog.** Definitions are Markdown documents from two sources: the five
 builtins shipped inline in `agent-runtime` (`explorer`, `code-reviewer`,

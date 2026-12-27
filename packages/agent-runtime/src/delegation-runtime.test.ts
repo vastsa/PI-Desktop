@@ -179,18 +179,23 @@ const privateRole: SubagentDefinition = {
 };
 
 describe("Task delegation on the real child loop", () => {
-  it("guides the parent to choose the specialist first and reuse its context even for small follow-ups", async () => {
+  it("guides the parent to continue a specialist's work without another explicit mention", async () => {
     const fixture = await modelServer((request, response) => reply(response, request.model, "Done."));
     const { runtime } = session(fixture.provider("parent"), () => undefined);
     await runtime.prompt("Review the latest change.");
     const request = fixture.requests[0];
     const system = request.messages.filter(message => message.role === "system").map(message => message.content).join("\n");
     expect(system).toContain("Choose the best-suited specialist first");
-    expect(system).toMatch(/prefer reusing.*even for small follow-ups/i);
+    expect(system).toMatch(/even if the user does not name (?:the specialist|them) again/i);
+    expect(system).toMatch(/revisions.*original author.*rechecks.*original reviewer/i);
+    expect(system).toMatch(/small (?:change|follow-up).*Task.*resume/i);
+    expect(system).toMatch(/standalone work.*directly/i);
     expect(system).toContain("independent context");
     const tools = new Map(request.tools?.map(tool => [tool.function.name, tool.function]));
     const task = tools.get("Task");
     expect(task?.description).toMatch(/resume.*settled.*TaskSend.*TaskList once/);
+    expect(task?.description).toMatch(/role and work match.*not simply the last/i);
+    expect(task?.description).toMatch(/size threshold does not apply to follow-ups/i);
     expect(task?.parameters.properties.resume.description).toContain("delegationId");
     expect(task?.parameters.properties.task.description).toContain("what changed");
     expect(tools.get("TaskSend")?.description).toMatch(/running Task.*instead of starting/i);

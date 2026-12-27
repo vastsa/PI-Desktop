@@ -2164,8 +2164,8 @@ export class DesktopAgentRuntime {
       ...(this.subagents.length
         ? [
             `## Delegation
-Choose the best-suited specialist first. For related work, prefer reusing that specialist's context over starting fresh or doing it yourself, even for small follow-ups. Start fresh when independent context is needed.
-For new work, default to doing it yourself. Delegate only bounded, independent tasks with a clear benefit over direct execution.
+Choose the best-suited specialist first. Continue delegated work with that specialist even if the user does not name them again: send revisions to the original author and rechecks to the original reviewer. Even for a small follow-up, call Task with the same agent, the new instructions in task, and the matching report's delegationId in resume if eligible. Use TaskSend if still running.
+For standalone work, act directly unless a bounded delegation clearly helps. Start fresh when independent context is needed.
 No recursive delegation, duplicate work, or agent debates.
 If the user names an expert, use that exact role. Copy only the user's exact relevant words into Task.userRequest; put your additions in Task.task. Do not substitute a role or add conflicting instructions. If the role is unavailable or the relevant text is unclear, tell the user or ask for clarification.
 Allow at most one optional review pass unless the user requests more. Fix and retest concrete, in-scope defects without restarting broad reviews.
@@ -5307,8 +5307,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       label: "Task",
       description: [
         "Start or resume one background subagent and return immediately. Agent mode delivers its final report automatically after this turn ends.",
-        "For related work, prefer `resume` with a settled delegate in the right role. Omit `model`, `thinkingLevel`, and `scope` to keep its original restrictions. Use TaskSend instead if it is still running. If you lack the ID, check TaskList once.",
-        "Start a new delegation only for substantial, separable work that saves context or enables parallelism: independent exploration, a large multi-file implementation with a complete spec (fixer), an independent review of a non-trivial change (code-reviewer), or a wide search (explorer, test-runner). Handle small standalone tasks yourself.",
+        "For follow-ups, use `resume` with the settled delegate whose role and work match, not simply the last one to report. Omit `model`, `thinkingLevel`, and `scope` to keep its original restrictions. Use TaskSend instead if it is still running. If you lack the ID, check TaskList once.",
+        "For new work, delegate substantial, separable tasks that save context or enable parallelism, such as independent exploration, implementation, review, or testing. This size threshold does not apply to follow-ups.",
         "Do not delegate anything that needs the user — a subagent cannot ask a question or propose a plan on your behalf.",
         ...(this.availableSubagentModelKeys().length
           ? [
