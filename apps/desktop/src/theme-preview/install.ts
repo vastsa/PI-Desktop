@@ -1,9 +1,9 @@
-import { sanitizeThemeCss } from "@pi-desktop/plugin-sdk";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { catalog, resolveComponent, resolveScene, scenes, type Request, type Scene } from "./catalog";
 import { bounds, enableSimulation, identify, inspect, target } from "./dom";
+import { sanitizePreviewCss } from "./preview-css";
 
 declare global {
   interface Window {
@@ -69,12 +69,8 @@ export function installPreview(container: HTMLElement) {
     if (id !== undefined && !item) return { version, component: null, bounds: [] };
     const initial = action === "render";
     if (input.css !== undefined || initial) {
-      const urls = new Set(input.approvedAssets);
       const css = input.css || ":root{}";
-      const checked = sanitizeThemeCss(css, 524288, url =>
-        url.startsWith("plugin-asset://") && urls.has(url) ? url : null);
-      if (!checked.ok) throw new TypeError(checked.error);
-      theme.replaceSync(checked.css);
+      theme.replaceSync(sanitizePreviewCss(css, input.approvedAssets));
       enableSimulation(theme);
     }
     // A rejected stylesheet must leave the previous interaction frame intact.

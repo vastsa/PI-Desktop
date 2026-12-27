@@ -137,6 +137,7 @@ import {
 import { pluginChildEnv } from "./child-process-env";
 import {
   readThemeAssetBytes,
+  canPreviewThemeAsset,
   resolveAbsoluteThemeAssetPath,
   resolvePackageThemeAssetPath,
   themeAssetGroupWithinBudget,
@@ -1633,11 +1634,12 @@ export class PluginRuntime {
    * The upsert is a message, not a file write, so a theme can pick up a new image
    * without the plugin reloading.
    */
-  private externalThemeAsset(loaded: LoadedPlugin, target: string): string | null {
+  private externalThemeAsset(loaded: LoadedPlugin, target: string, purpose: "upsert" | "preview"): string | null {
     const key = normalizeThemeAssetPath(target);
     if (!key || !isExternalThemeAssetPath(key)) return null;
     const absolute = resolveAbsoluteThemeAssetPath(key);
     if (!absolute) return null;
+    if (purpose === "preview" && !canPreviewThemeAsset(absolute, [loaded.path, this.pluginDataDir(loaded.manifest.id)])) return null;
     let stats: Stats;
     try {
       stats = statSync(absolute);
@@ -5867,14 +5869,8 @@ export class PluginRuntime {
           pluginId, themes: this.themes, services: () => this.services,
           localId: THEME_LOCAL_ID_PATTERN, error: apiError,
           authorize: () => this.assertPermission(loaded, "ui.theme"),
-          asset: target => this.externalThemeAsset(loaded, target),
-          previewAsset: target => {
-            const file = resolveAbsoluteThemeAssetPath(target);
-            if (!file) return null;
-            const rel = relative(realpathSync(this.pluginDataDir(pluginId)), file);
-            if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return null;
-            return this.externalThemeAsset(loaded, file);
-          },
+          asset: target => this.externalThemeAsset(loaded, target, "upsert"),
+          previewAsset: target => this.externalThemeAsset(loaded, target, "preview"),
         }),
         list: async () => {
           this.assertPermission(loaded, "ui.theme");

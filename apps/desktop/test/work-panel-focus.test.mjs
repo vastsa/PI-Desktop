@@ -99,6 +99,40 @@ test("switching to another tab or session restores the shell without overriding 
   }
 });
 
+test("a late layout request releases the editor without stealing the selected tab", () => {
+  for (const mode of ["exit", "split", "focus"]) {
+    const h = harness();
+    h.enter();
+    h.send("edit");
+    h.state.activateWorkPanelTab(other.id);
+    h.render();
+    h.send(mode, "stale");
+    assert.equal(h.state.workPanelEditor.ref, tool.resource);
+    h.send(mode);
+    h.render();
+    assert.equal(h.state.workPanelEditor, undefined);
+    assert.equal(h.state.workPanelTabs.some(tab => tab.id === tool.id), mode !== "exit");
+    assert.equal(h.state.activeWorkPanelTabId, other.id);
+    assert.deepEqual([h.layout.collapsed, h.layout.maximized, h.state.workPanelOpen, h.state.workPanelWidth],
+      [false, false, true, 580]);
+  }
+});
+
+test("the regular tab's new width survives a delayed editor exit", () => {
+  const h = harness();
+  h.enter();
+  h.send("edit");
+  h.render();
+  h.state.activateWorkPanelTab(other.id);
+  h.render();
+  h.state.setWorkPanelWidth(610);
+  h.render();
+  h.send("exit");
+  h.render();
+  assert.equal(h.state.workPanelWidth, 610);
+  assert.equal(h.state.workPanelYieldedWidth, null);
+});
+
 test("unloading an active view preserves a manually collapsed sidebar and existing dock", () => {
   const h = harness(true, true);
   h.enter();

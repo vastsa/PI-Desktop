@@ -67,6 +67,39 @@ function harness({ views = [view(BOARD), view(NOTES)] } = {}) {
   };
 }
 
+test("only a visible selected dock shortcut is current in the sidebar", async () => {
+  const tab = pluginWorkPanelTab("acme.tools", "board");
+  const state = { ...harness().get(), sessions: [], workPanelOpen: true, workPanelTabs: [tab],
+    activeWorkPanelTabId: tab.id, pluginViews: [view(BOARD, { placement: "workPanel", sidebarEntry: true })] };
+  const deps = {
+    "react/jsx-runtime": await import("react/jsx-runtime"),
+    "react-i18next": { useTranslation: () => ({ t: key => key }) },
+    "../../stores/app-store": { useAppStore: select => select(state) },
+    "../../lib/remote-session-safety": { isRemoteSession: () => false },
+    "../../lib/plugin-view-icons": { pluginViewIcon: () => null, pluginViewInitial: () => "B" },
+    "../../components/ui": { cx: (...classes) => classes.filter(Boolean).join(" ") },
+  };
+  const { outputText } = ts.transpileModule(entriesSource.text, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
+  } });
+  const entries = {};
+  new Function("require", "exports", outputText)(id => deps[id], entries);
+  const check = active => {
+    const button = entries.SidebarPluginEntries({}).props.children[0];
+    assert.equal(button.props["aria-current"], active ? "page" : undefined);
+    assert.equal(button.props.className.includes("active"), active);
+  };
+  check(true);
+  state.activeWorkPanelTabId = "other";
+  check(false);
+  state.activeWorkPanelTabId = tab.id;
+  state.workPanelOpen = false;
+  check(false);
+  state.workPanelOpen = true;
+  state.page = "plugins";
+  check(false);
+});
+
 test("a dock shortcut returns to chat and opens the same work panel tab", () => {
   const h = harness();
   h.actions.setPage("plugins");

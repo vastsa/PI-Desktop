@@ -592,6 +592,13 @@ window; opening a normal panel afterward must still work.
 - **Acceptance**: G (theme contribution) + Security
 - **Status**: Unit-covered (`plugin-themes.test.mjs`, `theme-css` SDK tests, host-core package-relative asset/install tests). `test:e2e:window-controls` selects an authorized test plugin theme with `cornerRadius: 0` and returns to a built-in theme, verifying the native shape follows both choices. The broader asset visual scenario remains Draft.
 
+## E2E-PLUGIN-theme-editor-layout-and-keyboard
+
+- **Preconditions**: A local chat has a theme editor shortcut and another work-panel tab.
+- **Steps**: Open the editor from the sidebar. Focus a sample button and press Space in interaction mode, then try Space-drag in design mode. Switch tabs, resize the panel and deliver a pending split or exit request from the editor.
+- **Expected**: Only the visible editor shortcut is current. Space activates the button in interaction mode and pans with a drag in design mode. The delayed request releases editing without changing the selected tab or overwriting its new width. Reopening the editor uses its own width preference.
+- **Specs linked**: `07-plugins/README.md` (layout and session ownership).
+
 ## E2E-PLUGIN-interactive-theme-canvas
 
 - **Preconditions**: Open a live theme canvas with the sample conversation in interaction mode.

@@ -58,6 +58,11 @@ export function useWorkPanelFocus(layout: Omit<WorkspaceLayout, "tabId">, contro
       const present = tabs.some(tab => tab.resource === editor.ref) || Object.entries(contexts).some(
         ([id, context]) => id !== current.sessionId && context.tabs.some(tab => tab.resource === editor.ref));
       if (present && views.some(view => view.ref === editor.ref && view.layout === "focus")) {
+        // Keep an explicit resize on a different tab when the editor later exits.
+        if (current.tabId !== before.tabId && previous.current.tabId === current.tabId &&
+          previous.current.panelWidth !== current.panelWidth) {
+          before.saved = { ...before.saved, panelWidth: current.panelWidth, yieldedWidth: null };
+        }
         previous.current = current;
         return;
       }
@@ -79,10 +84,24 @@ export function useWorkPanelFocus(layout: Omit<WorkspaceLayout, "tabId">, contro
     const event = payload as { sessionId?: string; ref?: string; mode?: string; resume?: boolean; width?: number };
     const state = useAppStore.getState();
     if (event?.mode === "detach" && event.ref) return removeDetachedTabs(event.ref);
-    const tab = focusedWorkPanelTab(state);
     const owner = active.current;
-    if (!owner || !tab || !event?.ref || tab.id !== owner.tabId || event.ref !== tab.resource ||
-      event.sessionId !== state.activeSessionId || (!editing.current && event.sessionId !== owner.saved.sessionId)) return;
+    if (!owner || !event?.ref || event.sessionId !== state.activeSessionId || !state.activeSessionId) return;
+    const tab = focusedWorkPanelTab(state);
+    // A request from the visible editor can arrive after the user selects another tab.
+    // Never close, maximize or reselect the destination on behalf of the old owner.
+    if (editing.current?.ref === event.ref && tab?.id !== owner.tabId &&
+      event.sessionId === owner.saved.sessionId && (event.mode === "exit" || event.mode === "split" || event.mode === "focus")) {
+      const editor = state.workPanelTabs.find(item => item.id === owner.tabId && item.resource === event.ref);
+      if (!editor) return;
+      editing.current = null;
+      active.current = null;
+      useAppStore.setState({ workPanelEditor: undefined });
+      if (event.mode === "exit") state.closeWorkPanelTab(editor.id);
+      apply(owner.saved, "restore");
+      return;
+    }
+    if (!tab || tab.id !== owner.tabId || event.ref !== tab.resource ||
+      (!editing.current && event.sessionId !== owner.saved.sessionId)) return;
     if (event.mode === "edit" || event.mode === "trial") {
       const trial = event.mode === "trial";
       const prior = editing.current;

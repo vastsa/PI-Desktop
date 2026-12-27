@@ -2,6 +2,7 @@ import { sanitizeThemeCss, THEME_CSS_MAX_BYTES } from '@pi-desktop/plugin-sdk';
 import { subscribeRendererPalette } from '../lib/renderer-palette';
 import { enableSimulation } from './dom';
 import { liveDom, type Publish } from './live-dom';
+import { createLiveInput } from './live-input';
 
 // This entry runs only under the host's read-only canvas scheme. The embedding
 // page gets structured observations, never a preload, document or native handle.
@@ -24,10 +25,7 @@ export async function installLiveFrame(container: HTMLElement) {
   const { mountLiveApp } = await import('./live-app');
   const app = await mountLiveApp(container);
   const dom = liveDom(container, theme, emit, signal);
-  let design = true;
-  let temporary = false;
-  let space = false;
-  let pan = false;
+  const input = createLiveInput();
   let timer = 0;
   let lastCss = '';
   // AppShell reapplies its built-in palette on fixture resets. Keep the canvas
@@ -70,33 +68,30 @@ export async function installLiveFrame(container: HTMLElement) {
       interrupt();
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); return; }
     }
-    if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable=true],.cm-editor')) return;
-    if (e.code === 'Space') space = true;
-    else if (e.key === 'Shift') temporary = true;
-    else if (e.key === 'Escape' && design) dom.select(null);
-    else if (e.ctrlKey && ['0', '1'].includes(e.key)) emit('scale', e.key);
-    else return;
+    const text = e.target instanceof Element && !!e.target.closest('input,textarea,[contenteditable=true],.cm-editor');
+    const action = input.keyDown(e, text);
+    if (!action) return;
+    if (action === 'escape') dom.select(null);
+    else if (action === 'scale') emit('scale', e.key);
     e.preventDefault(); e.stopImmediatePropagation();
   }, capture);
-  window.addEventListener('keyup', e => {
-    if (e.code === 'Space') space = false;
-    if (e.key === 'Shift') temporary = false;
-  }, capture);
-  window.addEventListener('blur', () => { temporary = space = pan = false; }, capture);
+  window.addEventListener('keyup', e => input.keyUp(e), capture);
+  window.addEventListener('blur', () => input.blur(), capture);
   window.addEventListener('pointerdown', e => {
-    if (space || e.button === 1) {
-      pan = true; container.setPointerCapture(e.pointerId);
+    const action = input.pointerDown(e.button);
+    if (action === 'pan') {
+      container.setPointerCapture(e.pointerId);
       e.preventDefault(); e.stopImmediatePropagation();
-    } else if (design !== temporary && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); }
+    } else if (action === 'block' && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, capture);
   window.addEventListener('pointermove', e => {
-    if (pan) emit('pan', { x: e.movementX, y: e.movementY });
-    else if (design !== temporary) dom.point(e, false);
+    if (input.panning) emit('pan', { x: e.movementX, y: e.movementY });
+    else if (input.interceptsPointer) dom.point(e, false);
   }, capture);
-  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { pan = false; }, capture);
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => input.pointerUp(), capture);
   window.addEventListener('click', e => {
     if (e.target instanceof Element && e.target.closest('a,input[type=file]')) e.preventDefault();
-    if (design !== temporary && e.isTrusted) {
+    if (input.interceptsPointer && e.isTrusted) {
       e.preventDefault(); e.stopImmediatePropagation(); dom.point(e, true);
     } else changed();
   }, capture);
@@ -119,7 +114,7 @@ export async function installLiveFrame(container: HTMLElement) {
           metric('css', start); break;
         }
         case 'follow': following = data === true; break;
-        case 'mode': design = data !== 'interact'; emit('hover', null); break;
+        case 'mode': input.setMode(data === 'interact' ? 'interact' : 'design'); emit('hover', null); break;
         case 'locate': case 'ai':
           if (typeof data?.id === 'string') void dom.locate(data.id, data.key, action === 'ai');
           if (action === 'ai') metric('ai', start);

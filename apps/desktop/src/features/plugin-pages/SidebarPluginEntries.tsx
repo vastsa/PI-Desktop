@@ -24,6 +24,9 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
   const views = useAppStore((s) => s.pluginViews);
   const page = useAppStore((s) => s.page);
   const pluginViewRef = useAppStore((s) => s.pluginViewRef);
+  const dockRef = useAppStore((s) => s.page === "chat" && s.workPanelOpen
+    ? s.workPanelTabs.find((tab) => tab.id === s.activeWorkPanelTabId && tab.kind === "plugin")?.resource
+    : undefined);
   const openPluginPage = useAppStore((s) => s.openPluginPage);
   const setPage = useAppStore((s) => s.setPage);
   const navBack = useAppStore((s) => s.navBack);
@@ -36,7 +39,8 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
     <div className="sidebar-plugin-entries" role="group" aria-label={t("nav.pluginEntries")}>
       {entries.map((view) => {
         const Icon = pluginViewIcon(view.icon);
-        const active = page === "pluginView" && pluginViewRef === view.ref;
+        const active = view.placement === "workPanel" ? dockRef === view.ref
+          : page === "pluginView" && pluginViewRef === view.ref;
         return (
           <button
             key={view.ref}

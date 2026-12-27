@@ -42,7 +42,12 @@ The `ui.theme` preview capabilities include `liveCanvas: { version: 1, url }`
 on supporting hosts. The host enables `pi-theme-canvas://studio/index.html?themeCanvas=1`
 in the author's partition. The editor embeds this page in a sandboxed iframe,
 not a screenshot overlay. Design mode picks targets; interaction mode operates
-the simulated app. Viewport dimensions affect layout; zoom affects presentation.
+the simulated app. Space-drag pans in design mode; interaction mode leaves Space
+activation to the focused control. Viewport dimensions affect layout; zoom affects presentation.
+The standalone preview uses the SDK's 256 KiB UTF-8 CSS limit. Because screenshots
+return pixels to the plugin, preview assets must resolve inside the plugin's
+installation or data directory. Registering an external image for display does
+not grant permission to capture it.
 The frame uses synthetic data, not a live session, workspace or agent runtime.
 The model picker, slash skills, agent and file mentions, session change list
 and usage inspector use local examples. Selecting an example never starts a
@@ -68,7 +73,11 @@ requests, main resolves the visible sender and current local session, checks
 `ui.view`, project activation and the declared focus view instance, and rejects
 stale or foreign senders. Only `edit` accepts a finite positive width. The shell
 owns sizing and remembers manual editor widths separately from temporary trial
-layout. A layout request alone neither registers nor selects a theme.
+layout. Resizing another tab updates the regular panel preference, not the editor
+width. A delayed `exit`, `split` or `focus` from the same session's editor releases
+its layout without selecting it over the user's new tab. A dock shortcut is current
+only while its plugin tab is selected in the open chat work panel. A layout
+request alone neither registers nor selects a theme.
 
 Detachment requires `ui.panel` and `ui.view`, a non-widget panel and a unique
 matching global focus work-panel view with the same entry. `redock` returns the
