@@ -378,17 +378,25 @@ the main session and its builtin subagents skip only the ten-retry ceiling for
 `NETWORK_ERROR`, `TIMEOUT`, `STREAM_FAILED`, retryable `PROVIDER_ERROR`
 (including 5xx gateway failures), and `PROVIDER_RATE_LIMITED`. The same backoff,
 `Retry-After` precedence, visible retry status, and abort/Stop path remain in
-force. Non-retryable errors, context recovery, compaction, tool execution, and
-one-shot completions are unchanged. The setting can keep billing requests alive
+force. Non-retryable errors, context recovery, compaction, and tool execution
+keep their existing behavior. The setting can keep billing requests alive
 indefinitely until the user stops the turn.
-Settings reads expose an explicit boolean for this flag: absent or disabled
-values normalize to `false`. Read-modify-write operations on unrelated settings
-must remain valid without enabling retries; non-boolean writes stay invalid.
-Each retry is abortable and reports its current backoff through the normalized
-status event. The `retrying` activity carries the classified error code, the
-bounded/redacted provider message, and the HTTP status when known. The main
-session, builtin subagents, and plugin one-shot completions use the same
-codes, budget size, and precedence.
+
+`providerRetryRules` supplements the default policy without changing its
+budgets, pacing or cancellation. An absent or empty list enables no additional
+retries. Each of up to 32 rules selects an exact provider ID and at least one
+of an HTTP error status (integer 400–599) and a literal, case-insensitive
+substring of the provider error message. Both conditions must match if given;
+any matching rule suffices. Provider IDs and keywords are trimmed and limited
+to 256 and 200 UTF-16 code units respectively. Invalid lists are rejected on
+write and treated as empty on read. Rules cannot retry local failures or aborts.
+Changing rules applies to the next turn, including on a reused runtime.
+
+`infiniteProviderRetry` remains an independent boolean, normalized to `false`
+when absent. A custom rule does not by itself enable infinite retries.
+Main-session and subagent retries are abortable and report their backoff through
+the normalized status event. The `retrying` activity carries the classified
+error code, bounded/redacted provider message, and HTTP status when known.
 
 When the retry budget is exhausted, the final assistant error and lifecycle
 `error` are emitted once. Provider failures carry bounded diagnostics in
@@ -1220,7 +1228,7 @@ Execution requires an agent-level mode or stage:
   whose tools are all unavailable each return a tool error explaining the
   failure rather than throwing), starts the delegate **in the background**, and
   returns immediately with a `delegationId`. Starting fails with a tool error
-  when the session already runs `MAX_SUBAGENT_CONCURRENCY` (10) delegates.
+  when the session already runs `MAX_SUBAGENT_CONCURRENCY` (64) delegates.
 
   The `Task` tool accepts an optional `model` parameter
   (`"provider/modelId"`) that overrides the delegate's model for that run.
@@ -2155,7 +2163,7 @@ merging to the user, and how to resolve a merge conflict).
 | same session | single turn serial |
 | different sessions | limited parallel |
 | tools | sequential by default |
-| `Task` calls in one assistant message | parallel; 10 running delegates per session (ADR 0089) |
+| `Task` calls in one assistant message | parallel; 64 running delegates per session across batches (ADR 0089) |
 
 Tool concurrency uses pi's ordered preparation and source-order result contract.
 Read/Glob/Grep remain parallel; Write/Edit join only after the local Host

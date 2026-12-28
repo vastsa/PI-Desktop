@@ -166,7 +166,7 @@ window.lanSettingsProbe = async () => {
   click(toggle());
   await wait(() => toggle().getAttribute("aria-checked") === "true" && button(lanEn.addDevice), "listener started");
   check(!field() && !alert() && q(".lan-address-url").textContent === view.origin, "connection status shows copyable address");
-  check(section().textContent.includes(lanEn.addressHint), "the running listener explains direct access");
+  check(!section().textContent.includes(lanEn.addressHint), "the running listener relies on the address bar instead of redundant prose");
   click(button(lanEn.copy));
   await wait(() => button(lanEn.copied), "clipboard feedback");
 

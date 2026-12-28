@@ -823,7 +823,7 @@
 
 .composer-model-option-meta {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   /* Pinned to the row's trailing edge: the provider, the capability icons and
      the window are what a row shows on the right. The provider name gives way
@@ -831,6 +831,11 @@
   margin-left: auto;
   align-items: center;
   gap: 4px;
+}
+
+.composer-model-option-meta.has-provider {
+  flex: 0 99 auto;
+  max-width: 38%;
 }
 
 /* The provider trailing a row is supporting text on a shared line: it yields
@@ -853,9 +858,11 @@
 }
 
 .composer-model-option-ctx {
+  flex: 0 0 auto;
   color: var(--ds-text-faint);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .composer-model-row {
@@ -884,8 +891,8 @@
 .model-context-scrub {
   position: relative;
   flex: none;
-  margin-right: 26px;
-  padding: 3px 5px;
+  margin-right: 24px;
+  padding: 2px 4px;
   border-radius: var(--radius-xs);
   cursor: grab;
   touch-action: none;
@@ -937,13 +944,6 @@
   grid-area: 1 / 1;
 }
 
-.model-context-scrub-frame {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
 .model-context-scrub-rest,
 .model-context-scrub-hover,
 .model-context-hud-live,
@@ -979,15 +979,9 @@
   text-align: right;
 }
 
-.model-context-value-sep,
-.model-context-total-slash,
-.model-context-total-ceiling {
+.model-context-value-sep {
   color: var(--ds-text-faint);
 }
-
-.model-context-total-icon { flex: none; }
-
-.model-context-total-ceiling { text-decoration: line-through; }
 
 .model-context-track {
   position: absolute;

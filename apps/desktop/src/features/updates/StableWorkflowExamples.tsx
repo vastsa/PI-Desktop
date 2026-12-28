@@ -1,407 +1,72 @@
-import type { ReactNode } from "react";
-import { ArrowRight, CalendarClock, History, MousePointer2, Scan } from "lucide-react";
-import {
-  IconBot,
-  IconBranch,
-  IconChat,
-  IconCheck,
-  IconChevronDown,
-  IconChevronRight,
-  IconClock,
-  IconCode,
-  IconFolderOpen,
-  IconGlobe,
-  IconDownload,
-  IconFileText,
-  IconMonitor,
-  IconSmartphone,
-  IconSquare,
-} from "../../components/icons";
-import { ModeIcon } from "../chat/composer/ComposerModeIcon";
+import { useRef } from "react";
+import { useTranslation } from "react-i18next";
+import type { ModelInfo, ProviderPublic } from "@pi-desktop/shared";
+import { ChatFindBar } from "../../components/ChatFind";
+import { SettingsMenuExample } from "../../components/settings/SettingsMenuSelect";
+import { ComposerModelList } from "../chat/composer/ComposerModelList";
 import "../../styles/stable-workflow-examples.css";
 
-export type StableWorkflowExampleKind =
-  | "mobile"
-  | "files"
-  | "pick"
-  | "model"
-  | "context"
-  | "schedule";
+type Frame = { zh: boolean; step: number };
 
-/**
- * Example copy is fixed per preview, so it lives beside the markup instead of
- * reusing the app's i18n catalog: the examples are illustrations, not product
- * strings a translator should maintain.
- */
-const COPY = {
-  en: {
-    desktop: "Desktop",
-    webui: "WebUI",
-    dailyReport: "Daily report",
-    updateReady: "Today’s update is ready.",
-    openItemsOnly: "Show only open items.",
-    sessionArtifacts: "Session artifacts",
-    turnOne: "Turn 1",
-    turnTwo: "Turn 2",
-    artifactName: "report.pdf",
-    artifactSizeOld: "184 KB",
-    artifactSizeNew: "206 KB",
-    saveAs: "Save as",
-    pickedUrl: "example.com",
-    studioBrand: "Studio.",
-    viewWork: "View work",
-    composerPlaceholder: "Message…",
-    selectionFile: "selection.html",
-    roundCorners: "Round the corners of this button",
-    organizingFiles: "Organizing project files",
-    currentRequest: "Current request",
-    nextRequest: "Next request",
-    modelPrefix: "Model ",
-    agent: "Agent",
-    modelSwitchQueued: "Queued",
-    modelSwitchQueuedHint:
-      "Applies to the next model request. The current request and its retries keep their model.",
-    branchName: "main",
-    commits: "Commits",
-    changes: "Changes",
-    changedFile: "Navigation.tsx",
-    addedLines: "+24",
-    removedLines: "−6",
-    subagents: "Subagents",
-    checkNavigation: "Check navigation",
-    daily: "Daily",
-    conversation: "Conversation",
-    reuseConversation: "Reuse one conversation",
-    targetConversation: "Target conversation",
-    auto: "Auto",
-  },
-  zh: {
-    desktop: "Desktop",
-    webui: "WebUI",
-    dailyReport: "项目日报",
-    updateReady: "已整理今天的进度。",
-    openItemsOnly: "只列出还没完成的事项。",
-    sessionArtifacts: "会话产物",
-    turnOne: "第 1 轮",
-    turnTwo: "第 2 轮",
-    artifactName: "report.pdf",
-    artifactSizeOld: "184 KB",
-    artifactSizeNew: "206 KB",
-    saveAs: "另存为",
-    pickedUrl: "example.com",
-    studioBrand: "Studio.",
-    viewWork: "查看作品",
-    composerPlaceholder: "输入消息…",
-    selectionFile: "界面选择.html",
-    roundCorners: "把按钮改成圆角",
-    organizingFiles: "正在整理项目文件",
-    currentRequest: "当前请求",
-    nextRequest: "下一次请求",
-    modelPrefix: "模型 ",
-    agent: "Agent",
-    modelSwitchQueued: "已排队",
-    modelSwitchQueuedHint:
-      "将在下一次模型请求生效。当前请求及其重试继续使用原模型。",
-    branchName: "main",
-    commits: "提交历史",
-    changes: "会话改动",
-    changedFile: "Navigation.tsx",
-    addedLines: "+24",
-    removedLines: "−6",
-    subagents: "子代理",
-    checkNavigation: "检查导航",
-    daily: "每天",
-    conversation: "对话",
-    reuseConversation: "复用同一会话",
-    targetConversation: "目标会话",
-    auto: "自动",
-  },
-} as const;
-
-type Tone = "rule" | "faint" | "bar";
-
-function Gap() {
-  return <span className="stable-workflow-gap" />;
+function FindExample({ zh, step }: Frame) {
+  const word = zh ? "周报" : "report";
+  const text = word.slice(0, step);
+  const index = step > word.length ? 0 : 1;
+  const messages = zh ? ["周报什么时候发？", "周五下午三点发周报。"]
+    : ["When is the weekly report due?", "The weekly report goes out Friday at 3."];
+  return <div className="stable-find">
+    <ChatFindBar text={text} index={index} count={text ? messages.length : 0} />
+    {messages.map((message, position) => {
+      const hit = text && position === index ? message.indexOf(text) : -1;
+      return <div key={message} className={position === 0 ? "stable-question" : "stable-answer"}>
+        {hit < 0 ? message : <>{message.slice(0, hit)}<mark className="search-hit">{text}</mark>{message.slice(hit + text.length)}</>}
+      </div>;
+    })}
+  </div>;
 }
 
-function Proof({ children }: { children: ReactNode }) {
-  return <strong className="stable-workflow-proof proof">{children}</strong>;
+const models: ModelInfo[] = ["Atlas", "Atlas Mini"].map(modelId => ({
+  modelId, displayName: modelId, providerId: "demo", source: "user", capabilities: [], contextWindow: 256_000,
+}));
+const ignore = () => {};
+
+function BudgetExample({ step }: Pick<Frame, "step">) {
+  const { t } = useTranslation();
+  const provider: ProviderPublic = {
+    id: "demo", name: "Studio", vendorKey: "demo", type: "custom", protocol: "openai-completions",
+    enabled: true, authKind: "none", hasSecret: false, supportsReasoning: false,
+    supportedThinkingLevels: [], createdAt: "", updatedAt: "",
+    models: models.map(({ modelId }, index) => ({
+      id: modelId, contextWindow: 256_000, contextWindowPercent: index === 0 ? 100 - step * 25 : 100,
+      maxTokens: 8192, thinkingLevels: [], defaultThinkingLevel: null,
+    })),
+  };
+  return <div className="stable-budget composer-model-menu is-open"><div className="composer-menu-root">
+    <ComposerModelList t={t} query="" setQuery={ignore} modelSearchRef={useRef(null)} modelListRef={useRef(null)}
+      modelGroups={[{ provider, providerDisplayName: provider.name, models }]} modelHighlight={-1}
+      setModelHighlight={ignore} selectedProviderId={provider.id} selectedModelId={models[0].modelId}
+      selectModel={ignore} recentEntries={[]} sections={[]} activeSection={null} sectionStep={0}
+      selectSection={ignore} showSectionRail={false} searching={false} paneRows={models.length}
+      scrub={{ live: {}, used: 12000, commit: async () => false }} />
+  </div></div>;
 }
 
-function Line({
-  children,
-  on = false,
-  tone,
-}: {
-  children: ReactNode;
-  on?: boolean;
-  tone?: Tone;
-}) {
-  const classes = ["stable-workflow-line", tone ? `is-${tone}` : "", on ? "is-chosen" : ""]
-    .filter(Boolean)
-    .join(" ");
-  return <div className={classes}>{children}</div>;
+function ScheduleExample({ zh, step }: Frame) {
+  const { t } = useTranslation();
+  const report = zh ? "项目日报" : "Daily report";
+  const options = [{ id: "auto", label: t("scheduled.targetSessionAuto") }, { id: "daily", label: report }];
+  return <div className="stable-schedule">
+    <div className="stable-schedule-title"><strong>{report}</strong>09:00</div>
+    <div>{t("scheduled.sessionModeReuse")}</div>
+    <div className="stable-schedule-target">{t("scheduled.targetSession")}</div>
+    <SettingsMenuExample value={step === 2 ? "daily" : "auto"} options={options} open={step === 1} />
+  </div>;
 }
 
-function Box({ children, className }: { children: ReactNode; className?: string }) {
-  const classes = ["stable-workflow-box", className].filter(Boolean).join(" ");
-  return <div className={classes}>{children}</div>;
-}
-
-function MobileView({ c, engaged, done }: ViewProps) {
-  return (
-    <div className="stable-workflow-pair">
-      <Box>
-        <Line>
-          <IconMonitor />
-          {c.desktop}
-        </Line>
-        <Line tone="rule">{c.dailyReport}</Line>
-        <p>{c.updateReady}</p>
-      </Box>
-      <ArrowRight className="stable-workflow-pair-arrow" aria-hidden />
-      <Box className={`stable-workflow-phone${engaged ? " is-lit" : ""}`}>
-        <Line>
-          <IconSmartphone />
-          {c.webui}
-        </Line>
-        <Line tone="rule">{c.dailyReport}</Line>
-        <p>{c.updateReady}</p>
-        {done ? (
-          <p className="is-chosen">
-            <Proof>{c.openItemsOnly}</Proof>
-          </p>
-        ) : null}
-      </Box>
-    </div>
-  );
-}
-
-function FilesView({ c, engaged, done }: ViewProps) {
-  return (
-    <Box>
-      <Line tone="rule">
-        <IconFolderOpen />
-        {c.sessionArtifacts}
-        <Gap />
-        <History />
-      </Line>
-      {[2, 1].map((turn) => (
-        <section className="stable-workflow-turn" key={turn}>
-          <Line tone="faint">
-            {turn === 1 ? <Proof>{c.turnOne}</Proof> : c.turnTwo}
-            <Gap />
-            {turn === 1 ? "09:14" : "09:32"}
-          </Line>
-          <Line on={engaged && turn === 1}>
-            <IconFileText />
-            {c.artifactName}
-            <Gap />
-            {turn === 1 && done ? (
-              <>
-                <IconDownload />
-                {c.saveAs}
-              </>
-            ) : turn === 1 ? (
-              c.artifactSizeOld
-            ) : (
-              c.artifactSizeNew
-            )}
-          </Line>
-        </section>
-      ))}
-    </Box>
-  );
-}
-
-function PickView({ c, mid, engaged, done }: ViewProps) {
-  return (
-    <>
-      <Box>
-        <Line tone="rule">
-          <IconGlobe />
-          {c.pickedUrl}
-          <Gap />
-          <span className="stable-workflow-chip">
-            <Scan />
-          </span>
-        </Line>
-        <div className="stable-workflow-site">
-          <b>{c.studioBrand}</b>
-          <Gap />
-          <span className={engaged ? "is-picked" : undefined}>{c.viewWork}</span>
-          {mid ? <MousePointer2 className="stable-workflow-pointer" aria-hidden /> : null}
-        </div>
-      </Box>
-      <Box>
-        <Line>
-          {done ? (
-            <span className="stable-workflow-chip">
-              <IconCode />
-              11_24_09_32_<Proof>{c.selectionFile}</Proof>
-            </span>
-          ) : (
-            c.composerPlaceholder
-          )}
-        </Line>
-        {done ? <Line>{c.roundCorners}</Line> : null}
-      </Box>
-    </>
-  );
-}
-
-function ModelView({ c, mid, engaged, done }: ViewProps) {
-  return (
-    <Box>
-      <Line tone="rule">
-        <IconBot />
-        {c.organizingFiles}
-        <Gap />
-        <IconSquare />
-      </Line>
-      <Line>
-        <IconCheck />
-        {c.currentRequest}
-        <Gap />
-        {c.modelPrefix}A
-      </Line>
-      <Line on={done}>
-        <ArrowRight />
-        {c.nextRequest}
-        <Gap />
-        {done ? (
-          <Proof>{c.modelPrefix}B</Proof>
-        ) : (
-          "…"
-        )}
-      </Line>
-      <Line tone="bar">
-        <ModeIcon mode="agent" />
-        {c.agent}
-        <Gap />
-        {mid ? (
-          <span
-            role="status"
-            className="composer-model-thinking-level"
-            title={c.modelSwitchQueuedHint}
-          >
-            {c.modelSwitchQueued}
-          </span>
-        ) : null}
-        <span className="stable-workflow-chip">
-          {c.modelPrefix}
-          {engaged ? "B" : "A"}
-          <IconChevronDown />
-        </span>
-      </Line>
-    </Box>
-  );
-}
-
-function ContextView({ c, mid, done }: ViewProps) {
-  return (
-    <Box>
-      <Line tone="rule">
-        <IconBranch />
-        {c.branchName}
-        <Gap />
-        <History />
-        {c.commits}
-      </Line>
-      <Line tone="faint">{c.changes}</Line>
-      <Line on={mid}>
-        <IconCode />
-        {c.changedFile}
-        <Gap />
-        <span className="stable-workflow-green">{c.addedLines}</span>
-        {c.removedLines}
-      </Line>
-      <Line tone="faint">{c.subagents}</Line>
-      <Line on={done}>
-        <IconBot />
-        <Proof>{c.checkNavigation}</Proof>
-        <Gap />
-        {done ? <IconCheck /> : <IconClock />}
-        <IconChevronRight />
-      </Line>
-    </Box>
-  );
-}
-
-function ScheduleView({ c, mid, done }: ViewProps) {
-  return (
-    <Box>
-      <Line tone="rule">
-        <CalendarClock />
-        {c.dailyReport}
-        <Gap />
-        {c.daily} 09:00
-      </Line>
-      <Line>
-        {c.conversation}
-        <Gap />
-        {c.reuseConversation}
-        <IconChevronDown />
-      </Line>
-      <Line tone="faint">{c.targetConversation}</Line>
-      <Line on={done}>
-        <IconChat />
-        {done ? <Proof>{c.dailyReport}</Proof> : c.auto}
-        <Gap />
-        <IconChevronDown />
-      </Line>
-      {mid ? (
-        <Line on>
-          <IconChat />
-          {c.dailyReport}
-          <Gap />
-          <IconCheck />
-        </Line>
-      ) : null}
-    </Box>
-  );
-}
-
-type Copy = (typeof COPY)["en"] | (typeof COPY)["zh"];
-
-type ViewProps = {
-  c: Copy;
-  mid: boolean;
-  engaged: boolean;
-  done: boolean;
-};
-
-const VIEWS: Record<StableWorkflowExampleKind, (props: ViewProps) => ReactNode> = {
-  mobile: MobileView,
-  files: FilesView,
-  pick: PickView,
-  model: ModelView,
-  context: ContextView,
-  schedule: ScheduleView,
-};
-
-/**
- * Fixed-view previews for the six release-note cards whose story fits one
- * frame. `step` is supplied by the stage: 0 is the starting state, 1 the
- * intermediate state where a card has one, and 2 the final (and
- * reduced-motion) state. Muted cards render `step = 2`.
- */
-export function StableWorkflowExamples({
-  kind,
-  zh,
-  step,
-}: {
-  kind: StableWorkflowExampleKind;
-  zh: boolean;
-  step: number;
-}) {
-  const c = zh ? COPY.zh : COPY.en;
-  const stage = step >= 2 ? 2 : step >= 1 ? 1 : 0;
-  const View = VIEWS[kind];
-
-  return (
-    <div className="stable-workflow" data-kind={kind} data-step={stage}>
-      <View c={c} mid={stage === 1} engaged={stage > 0} done={stage === 2} />
-    </div>
-  );
+export function StableWorkflowExamples({ kind, zh, step }: Frame & { kind: "find" | "budget" | "schedule" }) {
+  switch (kind) {
+    case "find": return <FindExample zh={zh} step={step} />;
+    case "budget": return <BudgetExample step={step} />;
+    case "schedule": return <ScheduleExample zh={zh} step={step} />;
+  }
 }

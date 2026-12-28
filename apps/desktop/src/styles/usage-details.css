@@ -171,18 +171,47 @@
 .context-inspector-summary-row[data-compaction-due] { color: var(--ds-warning); }
 .context-capacity-track span { background: var(--ds-text-secondary); border-radius: inherit; }
 .context-inspector-popover > * { flex-shrink: 0; }
-.context-inspector-kpis + .context-inspector-kpis { margin-top: 8px; }
+.context-inspector-kpis + .context-inspector-kpis { margin-top: 6px; }
 .context-inspector-kpis.context-inspector-cost > div {
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 0 4px;
-  background: transparent;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-tile);
+  padding: 7px 10px;
 }
-.context-inspector-cost strong { font-size: var(--text-sm); }
-.context-inspector-cost span { white-space: normal; }
-.context-inspector-popover .context-inspector-summary + .context-inspector-summary { margin-top: 0; }
-.context-statistics { margin-top: 16px; }
+.context-inspector-cost strong { font-size: var(--text-md); }
+.context-inspector-cost span { white-space: nowrap; }
+.context-timing-bar {
+  display: flex;
+  height: 4px;
+  gap: 2px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+}
+.context-timing-bar > span { min-width: 2px; border-radius: var(--radius-full); }
+.context-timing-bar [data-tone="network"] { background: var(--usage-input); }
+.context-timing-bar [data-tone="model"] { background: var(--usage-output); }
+.context-timing-bar [data-tone="tool"] { background: var(--usage-hit); }
+.context-timing-bar [data-tone="other"] { background: var(--ds-tile-hover); }
+.context-inspector-popover .context-inspector-summary {
+  border-top: 1px solid var(--ds-border-subtle);
+  padding-top: 8px;
+}
+.context-inspector-popover .context-inspector-summary + .context-inspector-summary {
+  margin-top: 6px;
+  border-top: 0;
+  padding-top: 0;
+}
+.context-statistics {
+  margin-top: 10px;
+  border-top: 1px solid var(--ds-border-subtle);
+  padding-top: 8px;
+}
+.context-statistics .usage-details-heading {
+  min-height: 32px;
+  padding: 6px 0 4px;
+}
 .context-statistics .settings-segment { display: flex; width: 100%; }
 .context-statistics .settings-segment-item { flex: 1; white-space: normal; }
 .context-statistics .usage-group { margin-top: 6px; }

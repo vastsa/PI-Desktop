@@ -580,6 +580,16 @@ impl Database {
     pub fn get_project_memory(&self, path: &str) -> Result<ProjectMemoryRecord> {
         let key = canonical_project_path(path)
             .ok_or_else(|| anyhow!("project path must not be blank"))?;
+        self.project_memory_by_registered_path(&key)
+    }
+
+    /// Read an already verified registry key without resolving the directory again.
+    pub(crate) fn project_memory_by_registered_path(
+        &self,
+        path: &str,
+    ) -> Result<ProjectMemoryRecord> {
+        let key = normalize_project_path(path)
+            .ok_or_else(|| anyhow!("project path must not be blank"))?;
         let value = self.kv_get(PROJECT_MEMORY_NAMESPACE, &key)?;
         let content = value
             .as_ref()

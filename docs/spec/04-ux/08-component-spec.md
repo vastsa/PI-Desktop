@@ -972,10 +972,13 @@ Subagents are a live list of deduplicated delegations in the loaded transcript,
 not lifecycle polls, the agent catalog or sibling sessions. The list grows to
 five and a half rows, then scrolls in place, without an All action. A running
 avatar has a rotating ring (static with reduced motion); terminal avatars
-distinguish outcomes. Each row shows the model, elapsed time, cumulative tokens
-and average output tokens per elapsed second when recorded. Resumed work
-contributes to the same row; missing measurements are not estimated. Each row
-opens that delegate's transcript in the Work panel.
+distinguish outcomes. Each row shows the model and the latest Task result's
+effective thinking level. Long model names truncate before the level, and the
+tooltip retains both. As in the delegate transcript, `off`, `omit` and unknown
+or missing levels have no suffix. Elapsed time, cumulative tokens and average
+output tokens per elapsed second cover the whole resumed chain when recorded;
+missing measurements are not estimated. Each row opens that delegate's
+transcript in the Work panel.
 
 Session Orchestrator's collaboration group shows all returned sessions in place,
 running first and in provider order within each status tier. It shows a count
@@ -2286,6 +2289,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   decode to the same text. Ordinary prose escapes and image access rules are
   unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
+  Inline images with local `file:///` or `file://localhost/` URLs use that
+  channel too. The renderer converts the URL to a path before sanitization
+  and never loads the file URL directly.
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
   referenced file's name) before the file actions.
@@ -3666,9 +3672,11 @@ reasoning-level control.
 
 ### 11.3a Session TodoDock
 
-- The Composer stack places TodoDock above Plan/Goal approval surfaces when the
-  active session has a non-empty host-owned checklist. An empty checklist does
-  not reserve layout space.
+- The Composer stack places the shared TaskDock above the Goal bar and any
+  mode-run or approval surface. Goal and TaskDock expand and collapse
+  independently. Starting or pausing Goal does not reset the dock's tab,
+  disclosure or completed-item filter. An empty checklist does not reserve
+  layout space.
 - The header keeps progress and current `in_progress` content left-aligned, and
   places an independent expand/collapse button at the right edge. Only that
   button toggles the list; the text area is not interactive. Its arrow points
@@ -4409,13 +4417,12 @@ there is no separate top-bar model selector.
   vendor accounts remain distinguishable without appending the label to a
   model row.
 - Adjustable model rows expose the host context budget as a trailing scrub:
-  a persistent icon and divider prefix stay fixed while the value cell swaps
-  between the total context and, on hover, focus, or active adjustment, the
-  percentage with the effective window. At rest an uncapped model reads
-  `100%|1.05M`; a capped model reads `900K/1.05M` with the original ceiling
-  struck through. Hover/focus reads `100%|1.05M` or `75%|750K`. K labels stay
-  whole and M labels keep two decimals. The value cell holds the widest case
-  and its digits never reflow the model row. Horizontal drag moves 2.2 px per
+  at rest it displays only the effective budget (`1.05M`, or `750K` with the
+  capped surface tint and bottom 2px progress track once reduced). On hover,
+  focus, or active adjustment, the same compact fixed-width cell swaps
+  in-place to the percentage (`100%` or `75%`) with zero row reflow, while
+  the top HUD shows `75% · 750K / 1.05M` during adjustment. K labels stay
+  whole and M labels keep two decimals. Horizontal drag moves 2.2 px per
   1% and paints an active row highlight; pointer commits coalesce per
   animation frame and flush on release, cancel, pointer-capture loss, or
   window blur. A rejected save restores the durable value and allows the

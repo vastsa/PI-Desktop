@@ -195,10 +195,6 @@ export function MarketplacePanel({
                             </span>
                             <span className="plugins-card-meta">
                               <span className="plugins-card-author">{item.author}</span>
-                              <span className="plugins-dot" aria-hidden>
-                                ·
-                              </span>
-                              <span>v{item.latestVersion}</span>
                               {item.downloads != null ? (
                                 <>
                                   <span className="plugins-dot" aria-hidden>
@@ -209,16 +205,16 @@ export function MarketplacePanel({
                                   </span>
                                 </>
                               ) : null}
-                              <span className="plugins-dot" aria-hidden>
-                                ·
-                              </span>
-                              <span>
-                                {installed
-                                  ? t("plugins.installedVersion", { version: installed.version })
-                                  : t("plugins.updatedOn", {
-                                      date: formatDate(item.updatedAt, locale),
-                                    })}
-                              </span>
+                              {upgradable ? (
+                                <>
+                                  <span className="plugins-dot" aria-hidden>
+                                    ·
+                                  </span>
+                                  <span>
+                                    {t("plugins.installedVersion", { version: installed.version })}
+                                  </span>
+                                </>
+                              ) : null}
                             </span>
                           </span>
                         </span>

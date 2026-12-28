@@ -2256,13 +2256,11 @@ journeys cover successful reads, saves and directory browsing.
   4. Prompt a turn that starts three delegates and then calls `TaskWait` with
      `mode: "any"`, `minCompleted: 1`; confirm it returns as soon as the first
      settles and that the still-running delegates keep running.
-  5. Prompt a turn that starts a delegate and then ends the turn without
-     `TaskWait`/`TaskStop`; confirm the delegate is stopped at run end and its
-     node reads `aborted`, and that the next turn's model context contains no
-     delegate rows.
-  6. Prompt ten `Task` calls in one turn and one more; confirm the eleventh
-     fails as a tool error naming the 10-delegate cap, and that `TaskStop`
-     frees a slot so an eleventh delegation can start.
+  5. Start one delegate in an otherwise idle session and end the parent turn.
+     Confirm the delegate is still running when the next turn starts.
+  6. Start 63 more `Task` calls in that session and hold all 64 delegates open.
+     Confirm the 65th call returns a tool error naming the 64-delegate cap.
+     Stop one delegate with `TaskStop` and confirm a new `Task` can start.
   7. Reload the session; confirm the delegation card, its nodes, and the
      `TaskWait` rows persist and re-render collapsed, and that `TaskWait`
      re-reads a settled delegation's report by id without re-running it.
@@ -2299,7 +2297,7 @@ journeys cover successful reads, saves and directory browsing.
   `auto` also covers explicit external paths without a duplicate authorization
   prompt while `ask` and `accept-edits` retain their approval boundaries; a
   global definition's declared scope is dropped; the per-session running cap
-  of 10 is enforced; no delegate outlives its turn; reloaded transcripts keep
+  of 64 is enforced across turns; reloaded transcripts keep
   their delegation topology.
 - **Specs linked**: `03-runtime/02-agent-runtime.md` §5f/§5f.1/§7.1,
   `03-runtime/03-tools-and-permissions.md` §10.2,

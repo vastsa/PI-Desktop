@@ -19,6 +19,7 @@ A plugin can contribute one or more of these capabilities:
 | Agent tool | A function the Agent can call | `contributes.agentTools`, `pi.agent.registerTool` |
 | OAuth provider | A provider row with host-owned sign-in and encrypted credentials | `contributes.providers`, `provider.oauth`, `onProviderOAuth` |
 | One-shot completion | A host-owned completion against the user's models | `pi.models.list`, `pi.session.getLlmContext`, `pi.agent.complete` |
+| Headless agent run | A bounded background model-and-tool task with explicit context | `pi.agent.run`, `agent.run` permission |
 | Skill | Instructions loaded by the Agent on demand | `contributes.skills`, `agent.prompt.inject` permission |
 | Theme | Design-token overrides | `contributes.themes`, `ui.theme` permission |
 | MCP server | Tools discovered from a local or remote MCP server | `contributes.mcpServers`, an MCP permission |
@@ -1195,6 +1196,52 @@ service, Composer transform, or selected-session snapshot does not grant a
 transcript read. Handle `TIMEOUT`, `RATE_LIMITED`, and classified provider
 failures rather than retrying indefinitely.
 
+### Headless agent runs
+
+Declare `agent.run` in the manifest; an existing `agent.complete` grant does
+not authorize it. Use a ready model's opaque key, for example one returned by
+`pi.models.list()` with `models.list`.
+
+```js
+const result = await pi.agent.run({
+  modelKey: model.key,
+  system: "Summarize the supplied text in three bullet points.",
+  messages: [{ role: "user", content: documentText }],
+  cacheKey: "document-summary", // Optional workflow group, not conversation state.
+});
+if (result.stopReason === "completed") await pi.ui.showToast(result.text);
+```
+
+Runs do not inherit a chat, project instructions, memory, skills, or extension
+context. They use no tools unless you name them in `tools`. The eligible tools
+are `Read`, `Glob`, `Grep`, `Write`, and `Edit` in a scratch directory; your
+plugin's own manifest-declared low-risk tools with `agent.run.tools` and
+`agent.tool.register`; and declared MCP tools with `agent.run.mcp` and the
+transport grant. Tools requiring interactive approval are refused. A
+background tool callback can only call `pi.plugin.getSettings`.
+
+Use `background: true` to get a run ID without waiting for completion;
+`status`, `pause`, `resume`, `send`, and `stop` act on that ID. `onEvent`
+reports progress. A granted `Delegate` tool emits a request for an allowed
+`scope.targets` entry; handle it outside the tool callback. It does not run
+another agent. Explicit project access requires `agent.run.project`; edits
+also need `agent.run.project.write`. Persistent runs require `agent.run.session`
+and `agentId`, plus `session.import` if visible in chats. Headless runs never
+activate `onModelContext`.
+
+The default budgets are 8 model turns and 120 seconds; `maxTurns` accepts
+integers 1–32 and `timeoutMs` accepts integers 1–300,000. Inspect `stopReason`,
+`turns`, `toolCalls`, and provider-reported `usage`; optional cache counters
+may be zero or absent, and `usage.incomplete` indicates missing reports. Keep
+fixed instructions and tools before changing task data. Omitting `cacheKey`
+still uses a stable default group; reuse never implies shared context or
+guarantees a cache hit.
+
+No chat is created by default. With `session.import`, set `keepTemporaryChat`
+to `true` to save a temporary chat and use the returned `sessionId` on success.
+Handle `saveError` separately from the outcome; retrying the run may repeat
+external tool effects. See the [API contract](./spec/07-plugins/03-plugin-api.md#agent-run-requires-agent-run).
+
 ### Local session context cards
 
 For a task list owned by your plugin, declare just `"permissions": ["ui.contextCards"]`
@@ -1765,7 +1812,7 @@ Undeclared or ungranted API calls fail with `PERMISSION_DENIED`.
 |---|---|
 | Low | `ui.panel`, `ui.view`, `ui.theme`, `ui.settings`, `ui.window.appearance`, `notify` |
 | Medium | `ui.microphone`, `clipboard.read`, `clipboard.write`, `fs.read`, `composer.transform`, `composer.suggest`, `models.list`, `session.read.own`, `session.update.own`, `usage.read`, `shell.openExternal`, `background.service`, `bus.publish`, `bus.subscribe`, `audio.playback.background`, `keyboard.globalShortcut` |
-| High | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
+| High | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.run`, `agent.run.mcp`, `agent.run.session`, `agent.run.project`, `agent.run.project.write`, `agent.run.tools`, `agent.run.delegate`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
 
 `keyboard.globalShortcut` and `net.websocket` are implemented. `pi.audio.*`
 exists and is callable, and its methods keep their permission gate, but this

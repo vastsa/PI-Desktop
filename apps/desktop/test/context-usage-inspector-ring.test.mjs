@@ -167,7 +167,7 @@ window.ringProbe = async () => {
   const popover = document.querySelector(".context-inspector-popover");
   check(Boolean(popover), "popover did not open on click");
   const popoverText = popover.textContent ?? "";
-  check(popoverText.includes("Context window"), "popover missing Context window section");
+  check(popoverText.includes("100K") && popoverText.includes("75K"), "popover missing context window ratio");
   check(!/auto[- ]?compact|threshold|until compaction|压缩阈值|距离压缩/i.test(popoverText),
     "popover must not display compaction threshold or remaining-until-compaction: " + popoverText);
   check(!document.querySelector(".context-capacity-track [data-threshold]"), "must not render threshold tick marks");

@@ -45,6 +45,7 @@ pub struct AppState {
     pub permissions: PermissionManager,
     pub plans: PlanManager,
     pub plugins: PluginManager,
+    pub(crate) plugin_agent_runs: crate::plugin_agent::Runs,
     /// MCP servers the user configured directly, without a plugin around them.
     pub mcp_servers: McpServerRegistry,
     /// Skill documents the user wrote or imported directly.
@@ -133,6 +134,10 @@ impl AppState {
 
     pub fn open(data_dir: &std::path::Path) -> Result<Self> {
         let db = Database::open_in_dir(data_dir)?;
+        crate::plugin_agent::recover_pending_saves(&db)?;
+        if let Err(error) = crate::plugin_agent::sweep_workspaces(data_dir) {
+            tracing::warn!(%error, "plugin agent workspace startup cleanup failed");
+        }
         crate::scheduled::automation::recover(&db)?;
         // Replies that were still streaming when the previous process ended
         // are promoted into their transcripts before any client can read them
@@ -203,6 +208,7 @@ impl AppState {
             permissions: PermissionManager::default(),
             plans: PlanManager,
             plugins,
+            plugin_agent_runs: crate::plugin_agent::Runs::default(),
             mcp_servers,
             user_skills,
             user_subagents,
@@ -471,8 +477,13 @@ impl AppState {
         self.pending_tool_aborts.remove(&key);
     }
 
+    pub(crate) fn prune_plugin_agent_runs(&mut self) {
+        self.plugin_agent_runs.prune(&self.plugins);
+    }
+
     pub fn shutdown(&mut self) {
         self.shutting_down = true;
+        self.plugin_agent_runs.clear();
         for sender in self.active_bash_cancellations.values() {
             let _ = sender.send(true);
         }

@@ -480,8 +480,12 @@
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
   color: var(--ds-text-secondary);
   font-size: var(--text-sm);
-  line-height: var(--leading-none);
-  vertical-align: middle;
+  line-height: var(--leading-normal);
+  /* Pin inline-flex baseline to the chip's bottom edge so icon and monogram
+     chips share one baseline, then center the 21px chip on the optical
+     midpoint of surrounding text across every font scale. */
+  vertical-align: calc(0.38 * var(--text-base) - 10.5px);
+  contain: layout;
   white-space: nowrap;
   -webkit-user-select: all;
   user-select: all;

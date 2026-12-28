@@ -4335,7 +4335,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
      `![](/etc/passwd)`. Confirm the workspace image renders inline and the
-     outside-root path does not load file bytes.
+     outside-root path does not load file bytes. Repeat with a local
+     `file:///` URL for the workspace image, including a percent-encoded
+     space in its name. Check that the viewer and side panel open the same
+     file and that `file://server/share/pixel.png` stays unloaded.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
   5. Right-click the inline workspace image; choose Copy image, then
@@ -4703,6 +4706,18 @@ and promoted input, the durable echo and the next outbound request separately.
 - **Status**: Draft. Existing regression suites cover surrounding behavior;
   the rendered steering journey has not been run
   (do not run E2E locally unless explicitly requested).
+
+## E2E-SESSION-find-in-chat
+
+Open a conversation with a repeated term. Press Cmd/Ctrl+F from the composer.
+Verify the field floats below the fixed titlebar at the conversation's right
+edge, remains clickable as the pane resizes and does not shift messages.
+Enter the term and verify the newest matching message is highlighted. Cycle
+with Enter and Shift+Enter, load an older page and verify the count updates.
+Escape restores composer focus without sending a message. Reopen find, click
+in the transcript or composer and verify Escape still closes find and clears
+its highlight. An IME dismissal must leave find open. Switching sessions
+clears the query. Cmd/Ctrl+K still opens global search.
 
 ## E2E-SESSION-content-search-and-message-navigation
 

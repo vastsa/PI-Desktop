@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { en } from "../../../../packages/i18n/src/locales/en";
-import { IPC, type ContextCardGroup, type UiMessage } from "@pi-desktop/shared";
+import { IPC, type ContextCardGroup, type SessionTodoSnapshot, type UiMessage } from "@pi-desktop/shared";
 import { Composer } from "../../src/components/Composer";
 import { ConversationTopbar } from "../../src/components/ConversationTopbar";
 import { ConversationWidthHandles } from "../../src/components/ConversationWidthHandles";
@@ -15,6 +15,8 @@ import { currentReviewFocusRequest } from "../../src/lib/review-focus-request";
 import { useAppStore } from "../../src/stores/app-store";
 import { setContextWorkPanelMaximized } from "../../src/features/chat/context/context-pane";
 import { setEditorCaret } from "../../src/features/chat/composer/editor";
+import { applySessionGoal } from "../../src/features/goals/goals-store";
+import { applyModeRun } from "../../src/features/modes/modes-store";
 
 const demo = "demo-session", empty = "empty-session";
 const when = "2026-10-12T10:12:00Z";
@@ -23,7 +25,7 @@ const talk: UiMessage[] = [
   { id: "prompt", role: "user", content: "Can you review the search index changes?", createdAt: when },
   { id: "reply", role: "assistant", content: "The search index now keeps the original file paths. I checked how the reader handles moved files and added a regression test for the new behavior.", createdAt: when },
 ];
-const task: UiMessage = { id: "task-1", role: "tool", toolCallId: "call-1", toolName: "Task", toolStatus: "success", toolArgs: { agent: "reviewer", task: "Check index ordering" }, toolResult: { details: { agent: "reviewer", delegationId: "worker-1", status: "completed", modelId: "fixture/review", startedAt: started, completedAt: started + 84_000 } }, createdAt: when, content: "" };
+const task: UiMessage = { id: "task-1", role: "tool", toolCallId: "call-1", toolName: "Task", toolStatus: "success", toolArgs: { agent: "reviewer", task: "Check index ordering" }, toolResult: { details: { agent: "reviewer", delegationId: "worker-1", status: "completed", modelId: "fixture/review", thinkingLevel: "high", startedAt: started, completedAt: started + 84_000 } }, createdAt: when, content: "" };
 const failedTask: UiMessage = { id: "task-2", role: "tool", toolCallId: "call-2", toolName: "Task", toolStatus: "error", toolArgs: { agent: "test-runner", task: "Run the search index tests" }, toolResult: { details: { agent: "test-runner", delegationId: "worker-2", status: "failed", modelId: "fixture/tests", startedAt: started, completedAt: started + 5_000 } }, createdAt: when, content: "" };
 const delegateReply: UiMessage = { id: "delegate-reply", parentToolCallId: "call-1", agentName: "reviewer", role: "assistant", content: "Checked the ordering regression.", createdAt: when,
   usage: { inputTokens: 12_000, outputTokens: 420, totalTokens: 0 } };
@@ -32,7 +34,7 @@ const demoMessages = [talk[0], task, failedTask, delegateReply, talk[1]];
 function runningTasks(count: number, now: number): UiMessage[] {
   return Array.from({ length: count }, (_, n) => ({ id: `extra-${n}`, role: "tool", toolCallId: `extra-call-${n}`, toolName: "Task", toolStatus: "success",
     toolArgs: { agent: `worker-${n}`, task: `Extra task ${n}` }, createdAt: when, content: "",
-    toolResult: { details: { agent: `worker-${n}`, delegationId: `extra-${n}`, status: "running", modelId: "fixture/live", startedAt: now - 65_000 } } }));
+    toolResult: { details: { agent: `worker-${n}`, delegationId: `extra-${n}`, status: "running", modelId: "fixture/live-with-a-very-long-model-identifier", thinkingLevel: "medium", startedAt: now - 65_000 } } }));
 }
 const git = { branch: "feature/search-index", head: "92c874a0".repeat(5) };
 const hunks = [{ header: "@@ -1 +1 @@", lines: [{ type: "add", text: "preserveOriginalPath()" }] }];
@@ -283,6 +285,8 @@ async function delegatePhase() {
   const text = reviewer.textContent ?? "";
   check(reviewer.dataset.status === "completed" && ["reviewer", "fixture/review", "1m 24s", "12.4K tokens", "5 tokens/s"].every(label => text.includes(label)),
     `Every row shows model, elapsed time, cumulative tokens and speed: ${text}`);
+  check(text.includes("high") && reviewer.title.includes("high") && !failed.textContent?.includes("high"),
+    "A recorded thinking level appears alongside its own model and in the tooltip");
   check(!reviewer.querySelector(".session-context-delegate-status") && reviewer.querySelector(".subagent-avatar-badge"), "Completion reads from the avatar badge");
   const list = delegateList()!, row = reviewer.getBoundingClientRect().height;
   check(Math.abs(list.clientHeight - 2 * row) < 1 && list.scrollHeight === list.clientHeight, "Two delegates take exactly their own height");
@@ -291,6 +295,9 @@ async function delegatePhase() {
   await until(() => delegateRows().length === 9, "Every delegate of the session is listed");
   check(Math.abs(list.clientHeight - 5.5 * row) < 1 && list.scrollHeight > list.clientHeight, "The list grows to five and a half rows, then scrolls in place");
   const running = delegateRows()[0];
+  const level = running.querySelector<HTMLElement>(".session-context-delegate-thinking");
+  check(level?.innerText.includes("medium") && level.clientWidth > 0 && level.getBoundingClientRect().right <= running.getBoundingClientRect().right,
+    "A long model name leaves room for the running delegate's thinking level");
   const ring = getComputedStyle(running.querySelector(".subagent-avatar")!, "::before");
   check(running.dataset.status === "running" && ring.borderTopColor !== "rgba(0, 0, 0, 0)" && ring.animationName === "none",
     "Reduced motion keeps a closed running ring without spinning");
@@ -690,4 +697,37 @@ async function composerSubmit() {
   flushSync(() => useAppStore.setState({ providers: [] }));
   await tick();
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, externalPanel, widePanel, maximizeSwitch, composerSubmit, ownership, autoReveal, switchClose } });
+function goalDock() {
+  const session = { sessionId: demo, createdAt: when, updatedAt: when, revision: 1, maxTurns: null, maxTokens: null, tokensUsed: 0 };
+  const objective = "Verify the search index";
+  const snapshot: SessionTodoSnapshot = { sessionId: demo, revision: 1, updatedAt: started, todos: [
+    { content: "Build the index", status: "completed", priority: "high" },
+    { content: "Check ordering", status: "in_progress", priority: "high" },
+  ] };
+  flushSync(() => useAppStore.getState().applyTodosChanged(snapshot));
+  press(first(".dock-toggle"));
+  press(first(".dock-filter-btn"));
+  flushSync(() => {
+    applySessionGoal(demo, { ...session, objective, status: "active", acceptance: null, acceptanceRevision: 0,
+      turnsUsed: 0, elapsedMs: 0, nextDueAt: null, lastRunId: "goal-run", lastNote: null });
+    applyModeRun(demo, { ...session, id: "goal-run", modeId: "goal", input: objective, stageId: "execute",
+      state: "running", snapshotHash: "fixture", roundsCompleted: 0, artifactPaths: {} });
+  });
+  const dock = first('[data-testid="task-dock"]'), goal = first('[data-testid="goal-bar"]');
+  check(dock && goal?.dataset.runState === "running" && dock.getBoundingClientRect().bottom <= goal.getBoundingClientRect().top,
+    "TaskDock stays above the running Goal in the real Composer");
+  check(first(".dock-toggle")?.getAttribute("aria-expanded") === "true" && !dock.textContent?.includes("Build the index"),
+    "Starting Goal preserves the open checklist and its completed-item filter");
+  press(first(".goal-bar [aria-expanded]"));
+  press(first(".dock-toggle"));
+  check(first(".goal-bar-details") && first(".dock-toggle")?.getAttribute("aria-expanded") === "false", "Collapsing TaskDock leaves Goal open");
+  press(first(".dock-toggle"));
+  press(first(".dock-filter-btn"));
+  check(dock.textContent?.includes("Build the index") && first(".goal-bar-details"), "TaskDock expands and restores completed items independently");
+  flushSync(() => useAppStore.getState().applyTodosChanged({ ...snapshot, revision: 2, todos: [] }));
+  check(!first('[data-testid="task-dock"]') && first(".goal-bar-details"), "An empty dock disappears without closing Goal");
+  press(first(".goal-bar [aria-expanded]"));
+  flushSync(() => useAppStore.getState().applyTodosChanged({ ...snapshot, revision: 3 }));
+  check(first(".dock-todo-panel") && !first(".goal-bar-details"), "New tasks appear above the collapsed Goal");
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, externalPanel, widePanel, maximizeSwitch, composerSubmit, ownership, autoReveal, switchClose, goalDock } });

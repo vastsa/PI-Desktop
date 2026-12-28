@@ -2,7 +2,6 @@ import { MIN_ADJUSTABLE_CONTEXT_WINDOW, type LiveContextWindowEntry } from "@pi-
 import type { TFunction } from "i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconGauge } from "../../../components/icons";
 import { autoCompactLine, formatContextBudget, type modelContextCapacity } from "../../../lib/context-usage";
 
 export type ContextScrubOptions = {
@@ -168,36 +167,18 @@ export function ModelContextScrub({ t, capacity, options, providerId, modelId }:
         change(target);
       }}
     >
-      <span className="model-context-scrub-frame">
-        <IconGauge size={11} className="model-context-total-icon" aria-hidden="true" />
-        <span className="model-context-value-sep" aria-hidden="true">|</span>
-        <span className="model-context-scrub-value">
-          <span className="model-context-scrub-rest">
-            {capped ? <>
-              <span className="model-context-value-window" style={windowStyle}>{windowValue}</span>
-              <span className="model-context-total-slash" aria-hidden="true">/</span>
-              <s className="model-context-total-ceiling">{ceilingValue}</s>
-            </> : <>
-              <span className="model-context-value-percent">{percent}%</span>
-              <span className="model-context-value-sep" aria-hidden="true">|</span>
-              <span className="model-context-value-window" style={windowStyle}>{ceilingValue}</span>
-            </>}
-          </span>
-          <span className="model-context-scrub-hover">
-            <span className="model-context-value-percent">{percent}%</span>
-            <span className="model-context-value-sep" aria-hidden="true">|</span>
-            <span className="model-context-value-window" style={windowStyle}>{windowValue}</span>
-          </span>
-          <span className="model-context-scrub-rest model-context-scrub-ghost" aria-hidden="true">
-            <span className="model-context-value-window" style={windowStyle}>{windowSlot}</span>
-            <span className="model-context-total-slash">/</span>
-            <s className="model-context-total-ceiling">{ceilingValue}</s>
-          </span>
-          <span className="model-context-scrub-hover model-context-scrub-ghost" aria-hidden="true">
-            <span className="model-context-value-percent">100%</span>
-            <span className="model-context-value-sep">|</span>
-            <span className="model-context-value-window" style={windowStyle}>{windowSlot}</span>
-          </span>
+      <span className="model-context-scrub-value">
+        <span className="model-context-scrub-rest">
+          <span className="model-context-value-window" style={windowStyle}>{windowValue}</span>
+        </span>
+        <span className="model-context-scrub-hover">
+          <span className="model-context-value-percent">{percent}%</span>
+        </span>
+        <span className="model-context-scrub-rest model-context-scrub-ghost" aria-hidden="true">
+          <span className="model-context-value-window" style={windowStyle}>{windowSlot}</span>
+        </span>
+        <span className="model-context-scrub-hover model-context-scrub-ghost" aria-hidden="true">
+          <span className="model-context-value-percent">100%</span>
         </span>
       </span>
     </span>

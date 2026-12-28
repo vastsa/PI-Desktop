@@ -140,6 +140,23 @@ function runWithUserGesture(token, callback) {
   }
 }
 
+const runListeners = new Map();
+async function runAgent(input) {
+  if (input?.onEvent === undefined) return call("agent.run", [input ?? {}]);
+  const { onEvent, ...request } = input;
+  if (typeof onEvent !== "function") throw new TypeError("onEvent must be a function");
+  const key = String(nextCallId++);
+  runListeners.set(key, onEvent);
+  try {
+    const result = await call("agent.run", [request, key]);
+    if (!request.background || result.state === "finished") runListeners.delete(key);
+    return result;
+  } catch (error) {
+    runListeners.delete(key);
+    throw error;
+  }
+}
+
 /** Proxy a host API call to the broker and await its verdict. */
 function call(api, args = []) {
   const invocation = invocationContext.getStore();
@@ -446,6 +463,7 @@ function buildApi() {
         tools.delete(name);
         await call("agent.unregisterTool", [name]);
       },
+      run: runAgent,
       complete: (input) => call("agent.complete", [input ?? {}]),
     },
     models: {
@@ -809,6 +827,7 @@ async function handleParentCall(method, payload, invocationId, callId, gestureTo
       try {
         const result = await invocationContext.run(invocation, () => execute(payload?.args, {
           sessionId: payload?.sessionId,
+          ...(payload?.runId ? { runId: payload.runId, agentId: payload.agentId, projectId: payload.projectId } : {}),
           turnId: payload?.turnId,
           mode: payload?.mode,
           modelKey: payload?.modelKey,
@@ -1009,6 +1028,12 @@ onHostMessage((message) => {
   if (message.t === "pong") {
     missedPings = 0;
     lastPongAt = Date.now();
+    return;
+  }
+  if (message.t === "run-event") {
+    const listener = runListeners.get(message.key);
+    if (message.event?.state === "finished") runListeners.delete(message.key);
+    if (listener) void Promise.resolve().then(() => listener(message.event)).catch(() => log("warn", "Agent run listener failed"));
     return;
   }
   if (message.t === "res") {

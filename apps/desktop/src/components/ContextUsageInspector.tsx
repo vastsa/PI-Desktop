@@ -344,26 +344,24 @@ export function ContextUsageInspector({
           {display.percent}%
         </strong>
       </div>
-      <div className="context-inspector-window">
-        <span>{t("chat.usageContextWindow")}</span>
+      <div className="context-capacity-track" aria-hidden="true">
+        <span style={{ width: `${Math.min(context.usedPercent, 100)}%` }} />
+        {threshold && <i data-threshold={threshold} style={{ left: `${100 * threshold / contextWindow}%` }} />}
+      </div>
+      <div className="context-inspector-window" aria-label={t("chat.usageContextWindow")}>
         <strong>
           {t("chat.usageContextTokens", {
             used: formatCompactTokenCount(context.usedTokens),
             window: `${contextWindowEstimated ? "≈ " : ""}${formatCompactTokenCount(contextWindow)}${contextWindowPercent ? ` (${contextWindowPercent}%)` : ""}`,
           })}
         </strong>
-        <span className="context-inspector-window-percent">
-          {context.usedPercent}%
-        </span>
+        {ceilingContextWindow ? (
+          <span className="context-inspector-ceiling">
+            {t("chat.contextCeiling")} {formatCompactTokenCount(ceilingContextWindow)}
+          </span>
+        ) : null}
       </div>
-      <div className="context-capacity-track" aria-hidden="true">
-        <span style={{ width: `${Math.min(context.usedPercent, 100)}%` }} />
-        {threshold && <i data-threshold={threshold} style={{ left: `${100 * threshold / contextWindow}%` }} />}
-      </div>
-      {ceilingContextWindow && <div className="context-inspector-summary-row">
-        <span>{t("chat.contextCeiling")}</span><strong>{formatCompactTokenCount(ceilingContextWindow)}</strong>
-      </div>}
-      {threshold && <div className="context-inspector-summary-row" data-compaction-due={context.usedTokens >= threshold || undefined}>
+      {threshold && <div className="context-inspector-summary-row context-inspector-compact-row" data-compaction-due={context.usedTokens >= threshold || undefined}>
         <span>{t(context.usedTokens >= threshold ? "chat.contextCompactNext" : "chat.contextCompactAt")}</span>
         <strong>{formatCompactTokenCount(threshold)}</strong>
       </div>}
@@ -402,6 +400,22 @@ export function ContextUsageInspector({
           className="context-inspector-summary"
           aria-busy={sessionTiming.historyStatus === "loading"}
         >
+          {timingCovered && timingBreakdown ? (
+            <div className="context-timing-bar" aria-hidden="true">
+              {(timingBreakdown.networkRequestPercent ?? 0) > 0 ? (
+                <span data-tone="network" style={{ flexGrow: timingBreakdown.networkRequestPercent }} />
+              ) : null}
+              {(timingBreakdown.modelResponsePercent ?? 0) > 0 ? (
+                <span data-tone="model" style={{ flexGrow: timingBreakdown.modelResponsePercent }} />
+              ) : null}
+              {(timingBreakdown.toolCallPercent ?? 0) > 0 ? (
+                <span data-tone="tool" style={{ flexGrow: timingBreakdown.toolCallPercent }} />
+              ) : null}
+              {(timingBreakdown.otherPercent ?? 0) > 0 ? (
+                <span data-tone="other" style={{ flexGrow: timingBreakdown.otherPercent }} />
+              ) : null}
+            </div>
+          ) : null}
           <div className="context-inspector-summary-row">
             <strong>{t("chat.usageSessionTime")}</strong>
             <span className="context-inspector-summary-values">

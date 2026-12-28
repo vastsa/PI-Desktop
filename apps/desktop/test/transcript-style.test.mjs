@@ -586,7 +586,10 @@ test("assistant context inspector keeps a compact summary and retry action wired
   assert.match(inspectorSource, /chat\.usageToolCalls/);
   assert.match(inspectorSource, /networkRequestPercent/);
   assert.match(inspectorSource, /toolCallPercent/);
-  assert.match(inspectorSource, /context-inspector-window-percent/);
+  assert.match(inspectorSource, /context-capacity-track[\s\S]*?Math\.min\(context\.usedPercent, 100\)/);
+  assert.match(inspectorSource, /context-inspector-window" aria-label=\{t\("chat\.usageContextWindow"\)\}/);
+  assert.match(inspectorSource, /context-inspector-ceiling/);
+  assert.doesNotMatch(inspectorSource, /context-inspector-window-percent/);
   assert.match(inspectorSource, /chat\.usageContextLeft/);
   assert.match(inspectorSource, /chat\.usageThroughput/);
   assert.match(inspectorSource, /contextOccupancyTokens\(turnUsage\)/);
@@ -604,9 +607,11 @@ test("assistant context inspector keeps a compact summary and retry action wired
   assert.match(stylesSource, /\.context-inspector-ring-value/);
   assert.match(stylesSource, /\.context-inspector-summary/);
   assert.match(stylesSource, /\.context-inspector-summary-values/);
+  assert.match(stylesSource, /\.context-inspector-popover \.context-inspector-summary\s*\{[^}]*border-top: 1px solid var\(--ds-border-subtle\)/);
+  assert.match(stylesSource, /\.context-inspector-summary \+ \.context-inspector-summary\s*\{[^}]*border-top: 0;/);
   assert.doesNotMatch(
     stylesSource,
-    /\.context-inspector-(window|kpis|summary|compaction)[^{]*\{[^}]*border-top:/,
+    /\.context-inspector-(window|kpis|summary-|compaction)[^{]*\{[^}]*border-top:/,
   );
   assert.doesNotMatch(inspectorSource, /context-inspector-source-badge/);
   assert.doesNotMatch(inspectorSource, /context-inspector-tool-meta/);

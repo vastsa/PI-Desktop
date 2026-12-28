@@ -3,10 +3,16 @@ import type { ChangelogEntry } from "./changelog.js";
 export const frEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Invoquez des Session Experts versionnés depuis les extensions activées : leur avatar et leurs détails apparaissent à côté du sélecteur de permissions, et le choix est verrouillé dès le premier message envoyé.",
       "Agent et PTC sont les modes de base, tandis que Plan et Goal partagent un seul emplacement de tâche exclusif ; saisissez /plan ou /goal, ou utilisez le menu +, pour épingler une puce de tâche au début d'un brouillon conservé en mémoire jusqu'à l'envoi.",
+      "Votre historique est conservé. Les modes personnalisés sont retirés et les plans et objectifs inachevés de la version précédente sont archivés sans être repris.",
+      "Utilisez Cmd+F sur Mac ou Ctrl+F sous Windows et Linux pour chercher dans les messages chargés de la conversation. Entrée et Maj+Entrée permettent de parcourir les résultats.",
+      "Dans le sélecteur de modèles, faites glisser la taille du contexte pour réduire la limite de chaque modèle réglable jusqu’à 128K. Double-cliquez pour la réinitialiser.",
+      "Envoyez les rapports périodiques à une conversation existante dont l’espace de travail et le mode correspondent.",
+      "Dans les paramètres, recherchez les services d’IA configurés par nom, compte, URL ou identifiant de modèle.",
+      "Sur votre téléphone, ouvrez le contexte de session dans la WebUI du réseau local pour consulter la branche, les fichiers modifiés et l’avancement des tâches.",
     ],
   },
   {

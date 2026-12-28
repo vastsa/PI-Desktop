@@ -525,11 +525,14 @@ wording (`STREAM_TERMINATION_PATTERN`, including `TypeError: terminated` and
 `Premature close`), then fall back to terminal `PROVIDER_ERROR` before generic
 `/stream/i`. `SyntaxError` JSON parse failures keep their existing retryable
 classification, and missing local provider credentials map to terminal
-`PROVIDER_UNAUTHORIZED`. The persisted
-`infiniteProviderRetry` setting is false by default; when true it removes only
-the retry-count ceiling for the admitted transient/network classes (including
-429). Backoff, `Retry-After`, cancellation, and terminal classification remain
-unchanged, and the setting may continue API usage until the user stops the turn.
+`PROVIDER_UNAUTHORIZED`. The classifications above describe the default
+policy. Optional `providerRetryRules` may additionally admit an otherwise
+terminal provider response (for example, a gateway's 402 credit error) for a
+specific provider. They never override a local failure or cancellation.
+`infiniteProviderRetry` is false by default; when true it removes only the
+retry-count ceiling for admitted session failures, including rule matches.
+Backoff, `Retry-After` and cancellation are unchanged. API usage may continue
+until the user stops the turn.
 
 A `NETWORK_ERROR` carries the failing transport layer as bounded `details`:
 `networkCategory` (`dns`, `tls`, `timeout`, `refused`, `unreachable`, `reset`,

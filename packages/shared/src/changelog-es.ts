@@ -3,10 +3,16 @@ import type { ChangelogEntry } from "./changelog.js";
 export const esEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Invoca Session Experts versionados desde los plugins activados: su avatar y sus detalles aparecen junto al selector de permisos y la elección queda fijada al enviar el primer mensaje.",
       "Agent y PTC son los modos base, mientras que Plan y Goal comparten un único espacio de tarea exclusivo; escribe /plan o /goal, o usa el menú +, para fijar una ficha de tarea al inicio de un borrador que permanece en memoria hasta enviarlo.",
+      "Se conserva el historial de chats. Se retiran los modos personalizados y los planes y objetivos pendientes de la versión anterior se archivan sin reanudarse.",
+      "Pulsa Cmd+F en Mac o Ctrl+F en Windows y Linux para buscar en los mensajes cargados del chat actual. Usa Enter y Mayús+Enter para recorrer los resultados.",
+      "Arrastra el tamaño del contexto en el selector de modelos para reducir el límite de cada modelo ajustable hasta 128K. Haz doble clic para restablecerlo.",
+      "Envía los informes periódicos a una conversación existente con el mismo espacio de trabajo y modo.",
+      "Busca servicios de IA configurados por nombre, cuenta, URL o ID de modelo en Ajustes.",
+      "Abre el contexto de la sesión en la WebUI de la red local para ver la rama, los archivos modificados y el progreso de las tareas desde el móvil.",
     ],
   },
   {

@@ -124,21 +124,17 @@ function useExpertCamera(step: number | undefined) {
 }
 
 export function StableComposerExample({ topic, zh, step }: {
-  topic: "tasks" | "experts" | "ptc";
+  topic: "tasks" | "experts";
   zh: boolean;
   step: number;
 }) {
   const { t } = useTranslation();
   const tasks = topic === "tasks";
   const experts = topic === "experts";
-  const ptc = topic === "ptc";
   const camera = useExpertCamera(experts ? step : undefined);
   const plusOpen = tasks ? step === 1 : experts && (step === 1 || step === 2);
-  const modeOpen = ptc && step === 1;
-  const mode = ptc && step >= 2 ? "ptc" : "agent";
   const prompt = tasks ? (zh ? "帮我安排下个版本的发布步骤。" : "Plan the next release.")
-    : experts ? (zh ? "发布之前，帮我核对一下版本清单。" : "Check the release checklist before we ship.")
-      : (zh ? "读完三份周报，汇总本周的变化。" : "Read three reports and summarize the changes.");
+    : (zh ? "发布之前，帮我核对一下版本清单。" : "Check the release checklist before we ship.");
   return <div className="stable-composer" {...camera}>
     <div className="composer-shell">
       <div className="composer-input-wrap"><div className="composer-input">
@@ -154,16 +150,12 @@ export function StableComposerExample({ topic, zh, step }: {
             </div>}
           </div>
           <div className="composer-mode">
-            <span className={`icon-btn mode-chip composer-mode-chip ${modeOpen ? "active" : ""}`} data-mode={mode}>
-              <span className="composer-mode-chip-face" key={mode}>
-                <ModeIcon mode={mode} /><span className="composer-mode-chip-label text-sm">{t(mode === "ptc" ? "settings.modePtc" : "settings.modeAgent")}</span>
+            <span className="icon-btn mode-chip composer-mode-chip" data-mode="agent">
+              <span className="composer-mode-chip-face">
+                <ModeIcon mode="agent" /><span className="composer-mode-chip-label text-sm">{t("settings.modeAgent")}</span>
               </span>
               <IconChevronDown size={12} />
             </span>
-            {modeOpen && <div className="composer-mode-menu is-open">
-              <div className="composer-plus-item active"><span className="flex-1">{t("settings.modeAgent")}</span><IconCheck size={13} /></div>
-              <div className="composer-plus-item">{t("settings.modePtc")}</div>
-            </div>}
           </div>
           <span className="icon-btn mode-chip"><IconShield size={14} /><span className="text-sm">{t("chat.permissionAsk")}</span><IconChevronDown size={12} /></span>
           {experts && step >= 3 && <DraftExpert profile={step === 4} zh={zh} />}
@@ -174,6 +166,5 @@ export function StableComposerExample({ topic, zh, step }: {
         </div>
       </div>
     </div>
-    {ptc && step === 3 && <div className="stable-ptc-tip">{t("settings.modePtcDesc")}</div>}
   </div>;
 }
