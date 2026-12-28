@@ -3,7 +3,8 @@
 - Status: Superseded in part by
   [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md)
   (within-turn subagent lifetime, `TaskWait`, and shared Bash wait controls
-  replaced; proactive prompt guidance, builtin `explorer`/`fixer`, permission
+  replaced; the proactive triggers in §2 are superseded by user-directed
+  delegation per runtime spec §5f; builtin `explorer`/`fixer`, permission
   scope, and the per-session cap in §5 remain in effect; resumable delegations
   amended by ADR 0279)
 - Date: 2026-08-16
@@ -65,8 +66,8 @@ error until a running delegate settles or is stopped.
 - Delegation becomes background orchestration: the parent implements while
   `explorer` searches and `code-reviewer` reviews, then converges with
   `TaskWait`.
-- Positive prompt triggers plus a lifecycle vocabulary are what make delegation
-  proactive rather than permitted-but-unused.
+- The original positive triggers have been superseded. Lifecycle guidance
+  explains how to coordinate delegates without prescribing when to use them.
 - A write-capable delegate is bounded by its definition's `permission` scope
   while host-core stays the authority, and old transcripts keep rendering
   through the existing delegate presentation.

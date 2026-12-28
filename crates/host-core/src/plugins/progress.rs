@@ -447,7 +447,8 @@ mod tests {
 
     #[test]
     fn an_old_guard_cannot_remove_the_next_install() {
-        let owner = 1;
+        // The parallel cancellation test uses owner 0 and probes 1 as unarmed.
+        let owner = 2;
         let id = "demo.hello";
         let old = arm_active_cancel(owner, id, &CancelToken::default());
         let token = CancelToken::default();

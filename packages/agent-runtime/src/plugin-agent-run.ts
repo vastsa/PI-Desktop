@@ -22,7 +22,7 @@ export type PluginAgentTool = {
   description: string;
   parameters: Record<string, unknown>;
   /** Host-owned callback that rechecks authorization and coordinates cancellation. */
-  execute: (args: Record<string, unknown>) => Promise<string>;
+  execute: (args: Record<string, unknown>, toolCallId: string) => Promise<string>;
 };
 
 export type PluginAgentRunEvent = { type: "text" | "tool" | "turn"; text?: string; name?: string; turn?: number };
@@ -286,7 +286,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
             signal.throwIfAborted();
             executedCallIds.add(call.id);
             toolCalls++;
-            return execute(args);
+            return execute(args, call.id);
           });
         } catch (error) {
           return finish(callbackFailure(error));
