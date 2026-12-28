@@ -261,8 +261,9 @@ Light-surface polish (D148):
 ### 4.5 Sidebar task status semantics
 
 Compact task rows reserve one `12px` leading status slot. State is never
-communicated by color alone, and each status consumes an existing semantic
-token rather than introducing a decorative palette:
+communicated by color alone, and each status consumes a semantic token rather
+than introducing a decorative palette. `--ds-blue` is reserved for a question
+that is waiting for the user:
 
 | State | Semantic color | Shape / motion | Meaning |
 |---|---|---|---|
@@ -278,7 +279,7 @@ questions, not the open conversation: it stays after the user switches away,
 covers the open conversation and one with live subagents too, and clears when
 the last question is answered, cancelled, or ends with its turn. Its title and
 accessible name say "Waiting for your answer", so the state does not depend on
-color. A project header's run badge still counts such a session as running. A
+color. Unlike the other marks it takes the pointer, so hovering shows the title. A project header's run badge still counts such a session as running. A
 session whose main turn has ended still shows the in-progress dot while it owns
 live running subagents (delegates), with the same orange fill, title, and
 accessible name; a pending permission still outranks it, background Bash

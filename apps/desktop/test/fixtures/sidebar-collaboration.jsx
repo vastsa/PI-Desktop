@@ -133,6 +133,8 @@ async function flat() {
   const mark = () => $(".thread-item-status", parentRow());
   set({ runningSessions: { parent: true }, pendingAsks: { parent: [{ requestId: "ask" }] } });
   check(mark().matches(".asking") && mark().title === "Waiting for your answer", "A background question must replace the working dot");
+  const dot = mark().getBoundingClientRect();
+  check(document.elementFromPoint(dot.x + dot.width / 2, dot.y + dot.height / 2) === mark(), "Hovering the question dot must reach its label");
   set({ pendingAsks: {} });
   check(mark().matches(".running"), "Answering the question must restore the working dot");
   set({ runningSessions: {} });

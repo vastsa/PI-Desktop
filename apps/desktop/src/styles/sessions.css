@@ -355,6 +355,11 @@
   animation: sidebar-status-ping 1.4s cubic-bezier(0, 0, 0.2, 1) 2;
 }
 
+/* The one mark that asks the user to act, so its label must show on hover. */
+.thread-item-status.asking {
+  pointer-events: auto;
+}
+
 .thread-item-status.asking::before {
   width: 7px;
   height: 7px;
