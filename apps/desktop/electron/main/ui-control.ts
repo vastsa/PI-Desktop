@@ -28,8 +28,10 @@ function uiControlError(code: string, message: string): Error {
  * Wraps the native New Task delivery callback for `ui/newTask`.
  *
  * The operation takes no arguments and only accepts an authenticated plugin
- * call. It reuses the menu command path verbatim, so the renderer keeps
- * ownership of blank-task reuse, project draft handling, and composer focus.
+ * call that began directly from trusted UI input. Background calls stay
+ * focus-neutral and are refused. It reuses the menu command path verbatim, so
+ * the renderer keeps ownership of blank-task reuse, project draft handling,
+ * and composer focus.
  */
 export function createUiControlInvoker(deliverNewTask: () => Promise<boolean>): UiNewTaskInvoker {
   return async (input) => {
@@ -38,6 +40,9 @@ export function createUiControlInvoker(deliverNewTask: () => Promise<boolean>): 
     }
     if ((input.args?.length ?? 0) > 0) {
       throw uiControlError("INVALID_PARAMS", "ui/newTask takes no arguments");
+    }
+    if (input.userGesture !== true) {
+      throw uiControlError("PERMISSION_DENIED", "ui/newTask requires a trusted user gesture");
     }
     if (!(await deliverNewTask())) {
       throw uiControlError("HOST_UNAVAILABLE", "ui/newTask could not reach the main window");

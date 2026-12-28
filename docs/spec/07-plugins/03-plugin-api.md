@@ -1738,12 +1738,14 @@ with `(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`;
 the resolved `pi.desktop.invoke` promise is the UI receipt.
 
 The catalog also includes the plugin-only write operation `ui/newTask`. It
-takes no arguments, accepts only an authenticated plugin call, and returns
-`{ ok: true }` after restoring and focusing the main window and delivering the
-native New Task menu command to the renderer. The renderer's existing handler
-owns blank-task reuse, project draft handling, and composer focus; the operation
-never creates a session or sends a message. A host that does not wire the
-native command does not register the operation.
+takes no arguments, accepts only an authenticated plugin call started directly
+from trusted UI input, and returns `{ ok: true }` after restoring and focusing
+the main window and delivering the native New Task menu command to the
+renderer. A call made from the background without a trusted user gesture is
+refused with `PERMISSION_DENIED` and stays focus-neutral. The renderer's
+existing handler owns blank-task reuse, project draft handling, and composer
+focus; the operation never creates a session or sends a message. A host that
+does not wire the native command does not register the operation.
 
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's

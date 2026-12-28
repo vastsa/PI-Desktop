@@ -14,6 +14,7 @@ const {
   createMcpControlController,
   mcpControlRendererEvent,
 } = await import("../electron/main/mcp-control.ts");
+const { createUiControlInvoker } = await import("../electron/main/ui-control.ts");
 
 const fixtureChannels = {
   appGetVersion: "pi-desktop/app/getVersion",
@@ -21,7 +22,7 @@ const fixtureChannels = {
   sessionCreate: "pi-desktop/session/create",
 };
 
-const pluginCaller = { source: "plugin", pluginContext: { pluginId: "demo.pet" } };
+const pluginCaller = { source: "plugin", pluginContext: { pluginId: "demo.pet" }, userGesture: true };
 
 async function post(url, token, body, headers = {}) {
   const response = await fetch(url, {
@@ -78,6 +79,7 @@ test("ui/newTask routes an authorized plugin to the native New Task command with
   assert.equal(deliveries.length, 2);
   assert.deepEqual(deliveries[0].args, []);
   assert.equal(deliveries[0].source, "plugin");
+  assert.equal(deliveries[0].userGesture, true);
   assert.deepEqual(deliveries[0].pluginContext, { pluginId: "demo.pet" });
   assert.equal(deliveries[1].operation, "ui/newTask");
   assert.deepEqual(ipcCalls, [], "ui/newTask never invokes an arbitrary IPC channel");
@@ -129,6 +131,35 @@ test("ui/newTask rejects arbitrary arguments and non-plugin callers before deliv
 
   assert.deepEqual(deliveries, [], "refused calls never reach the native command");
   assert.deepEqual(completions, []);
+});
+
+test("ui/newTask requires a trusted gesture from the plugin call", async () => {
+  const deliveries = [];
+  const invoker = createUiControlInvoker(async () => {
+    deliveries.push(true);
+    return true;
+  });
+  const controller = createMcpControlController({
+    channels: fixtureChannels,
+    invoke: async () => ({ ok: true }),
+    invokeUiNewTask: invoker,
+  });
+
+  for (const input of [
+    { operation: "ui/newTask", args: [], source: "plugin", pluginContext: { pluginId: "demo.pet" } },
+    { operation: "ui/newTask", args: [], source: "plugin", pluginContext: { pluginId: "demo.pet" }, userGesture: false },
+  ]) {
+    await assert.rejects(
+      () => controller.invoke(input),
+      (error) => error.code === "PERMISSION_DENIED",
+      JSON.stringify(input),
+    );
+  }
+  await assert.rejects(
+    () => invoker({ operation: "ui/newTask", args: [], source: "plugin", pluginContext: { pluginId: "demo.pet" } }),
+    (error) => error.code === "PERMISSION_DENIED",
+  );
+  assert.deepEqual(deliveries, [], "a call without a trusted gesture never reaches the native command");
 });
 
 test("ui/newTask is absent unless the host wires it and stays off the external MCP surface", async (t) => {

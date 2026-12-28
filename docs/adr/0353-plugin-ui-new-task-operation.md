@@ -17,7 +17,9 @@ can be reached by generic callers.
 
 The reviewed `desktop.control` catalog gains the plugin-only write operation
 `ui/newTask`. It takes no arguments, requires a trusted plugin context and
-`desktop.control`, and is excluded from the external MCP catalog. On success it
+`desktop.control`, must be started directly from a trusted user gesture, and is
+excluded from the external MCP catalog. A call without that gesture is refused
+with `PERMISSION_DENIED` and stays focus-neutral. On success it
 returns `{ ok: true }` after restoring and focusing the main window and
 delivering the existing native `newTask` application-menu command to the
 renderer. The renderer's current `newTask` handler keeps ownership of

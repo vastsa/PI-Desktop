@@ -4625,10 +4625,12 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
 
 A `desktop.control` plugin reaches the native New Task command without arbitrary
 IPC. `pi.desktop.listOperations()` lists `ui/newTask` (write, plugin-only);
-invoking it with `args: []` restores and focuses the main window, delivers the
-native `newTask` menu event, and returns `{ ok: true }`. Repeated clicks deliver
-again; arguments, non-plugin callers, a missing permission, and the external
-MCP catalog are refused or absent. The renderer's existing `newTask` handler
+invoking it with `args: []` from trusted UI input restores and focuses the main
+window, delivers the native `newTask` menu event, and returns `{ ok: true }`.
+Repeated clicks deliver again; a background call without a trusted user gesture
+is refused with `PERMISSION_DENIED` and stays focus-neutral; arguments,
+non-plugin callers, a missing permission, and the external MCP catalog are
+refused or absent. The renderer's existing `newTask` handler
 owns blank-task reuse, project drafts, and composer focus, with no
 `session/create` or message send.
 Coverage: `apps/desktop/test/ui-new-task-control.test.mjs`,
