@@ -9,6 +9,7 @@ mod launcher_triggers;
 mod model_context;
 mod provider_catalog;
 mod ui_slots;
+mod view_layout;
 
 pub(super) use super::safe_join;
 pub(super) use contribution_ids::is_contrib_id;
@@ -483,13 +484,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             {
                 bail!("PLUGIN_INVALID: view {id} placement must be workPanel or sidebar");
             }
-            if placement.and_then(Value::as_str) == Some("sidebar")
-                && accepts_selection.and_then(Value::as_bool) == Some(true)
-            {
-                bail!(
-                    "PLUGIN_INVALID: view {id} cannot accept transcript selection in the sidebar"
-                );
-            }
+            view_layout::validate(obj, id)?;
             if obj.get("scope").is_some_and(|value| {
                 !matches!(
                     value.as_str(),

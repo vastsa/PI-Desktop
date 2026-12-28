@@ -141,8 +141,13 @@ export type PluginViewMeta = {
   icon?: string;
   order: number;
   acceptsTranscriptSelection?: boolean;
+  /** Optional sibling work-panel view for this sidebar shortcut in a local chat. */
+  dockTarget?: string;
   /** `"sidebar"` views are full pages opened from the sidebar, not work panel tabs. */
   placement: PluginViewPlacement;
+  /** Initial work-panel presentation. */
+  layout?: "focus" | "wideSplit" | "split";
+  sidebarEntry?: boolean;
   /** One live instance for the app, per project, or per conversation. */
   scope: PluginViewScope;
 };

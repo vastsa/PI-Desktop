@@ -124,9 +124,9 @@ export function createPluginRunService(
         }
         assertLive();
       };
-      const tools = [...external.map(tool => ({ ...tool, execute: async (args: Record<string, unknown>) => {
+      const tools = [...external.map(tool => ({ ...tool, execute: async (args: Record<string, unknown>, toolCallId: string) => {
         await authorize();
-        return tool.execute(args);
+        return tool.execute(args, toolCallId);
       } })), ...fileNames.map(name => fileTool(name, Boolean(grant.projectPath), async args => {
         await request.boundary();
         assertLive();

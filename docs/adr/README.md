@@ -477,3 +477,10 @@ git history.
 | stateful-sharded-pr-review | [Stateful incremental and sharded automated PR reviews](stateful-sharded-pr-review.md) | Accepted |
 | global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |
 | session-experts-and-task-slots | [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](session-experts-and-task-slots.md) | Accepted (#3008) |
+| theme-authoring-preview | [Isolated theme authoring and time-limited trials](theme-authoring-preview.md) | Proposed |
+| plugin-composer-reference | [Append references in the live composer](plugin-composer-reference.md) | Proposed |
+| plugin-panel-capture | [Capture a plugin surface](plugin-panel-capture.md) | Proposed |
+| plugin-project-roots | [Process-local project directory grants](plugin-project-roots.md) | Proposed |
+| plugin-submitted-references | [Reference receipts and tool attribution](plugin-submitted-references.md) | Proposed |
+| plugin-view-placement | [Move live views between windows](plugin-view-placement.md) | Proposed |
+| plugin-wide-split | [Transient wide split for editors](plugin-wide-split.md) | Proposed |
