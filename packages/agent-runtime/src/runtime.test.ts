@@ -19,6 +19,7 @@ import { applyMessageUpdate, deltaStreamPayloadFits, formatSessionMessage, type 
 import { restoreAssistantProviderReplay } from "./assistant-provider-replay.js";
 import { estimateContextTokens as estimateTranscriptTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { buildSessionContext } from "./session-context.js";
+import { BUILTIN_SUBAGENT_DOCUMENTS, loadSubagentDefinitions } from "./subagent-definitions.js";
 import { textFromContent } from "./pi-runtime-messages.js";
 import { estimateContextTokens as estimateAgentContextTokens, estimateTokens } from "./pi-runtime-estimates.js";
 import {
@@ -2397,6 +2398,8 @@ describe("custom system prompt files (issue #542)", () => {
     expect(prompt).toContain(persona);
     expect(prompt).not.toContain("You are PI-Desktop");
     // Operational rules from the default prompt must survive the replacement.
+    expect(prompt).toContain("Do not proactively search or read other conversations");
+    expect(prompt).toContain("explicit user permission for that conversation");
     expect(prompt).toContain("Complete the requested work and relevant checks");
     expect(prompt).toContain("end this turn without another tool call");
     expect(prompt).toContain("Never poll, including alternating BashList, BashOutput, TaskList");
@@ -11595,6 +11598,38 @@ describe("DesktopAgentRuntime subagents", () => {
       (tool: any) => tool.name === "Task",
     );
   }
+
+  it.each(["Delegate single-file lookups.", "Do not use subagents."])(
+    "leaves delegation policy to the user: %s",
+    async (content) => {
+      const { definitions, diagnostics } = await loadSubagentDefinitions(null);
+      expect(diagnostics).toEqual([]);
+      expect(definitions).toHaveLength(BUILTIN_SUBAGENT_DOCUMENTS.length);
+      const runtime = createRuntime({
+        subagents: definitions,
+        projectInstructions: { entries: [{ source: "AGENTS.md", content }] },
+      });
+      try {
+        const prompt = runtime["agent"].state.systemPrompt;
+        expect(prompt).toContain(content);
+        expect(prompt).toContain("whether and how to delegate");
+        expect(prompt).toContain("No recursive delegation");
+        expect(prompt).not.toMatch(/Do the work yourself by default|at most one optional review/i);
+        const description = taskTool(runtime).description;
+        for (const role of definitions) {
+          expect(description).toContain(role.description);
+        }
+        expect(description).not.toMatch(
+          /prefer doing the work yourself|only delegate when|does not warrant delegation|do not delegate what/i,
+        );
+        expect(description).not.toMatch(
+          /sweep over many files|output is long|multi-file change|spans several files|visual work should run in its own context/i,
+        );
+      } finally {
+        await runtime.dispose();
+      }
+    },
+  );
 
   it("offers Task as a core Agent-mode tool that advertises every definition", async () => {
     const runtime = createRuntime({ subagents: [explorer, pinned] });

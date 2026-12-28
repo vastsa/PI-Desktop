@@ -9,6 +9,7 @@ import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
 import type { SessionSkillScopes } from "../runtime/session-skill-scopes";
+import { markComposerReferences } from "../session-references";
 import { registerAgentIpc } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
@@ -242,12 +243,16 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     // session is owned by a paired remote host is served over RACP-WS; every
     // other call (and every internal invoke, which never reaches this wrapper)
     // runs the existing local handler byte-for-byte unchanged.
-    ipcMain.handle(channel, async (_event, ...args) =>
+    ipcMain.handle(channel, async (event, ...args) =>
       wrap(async () => {
         const router = getBackendRouter?.();
         if (router) {
           const outcome = await router.route(channel, args);
           if (outcome !== ROUTE_LOCAL) return outcome.value;
+        }
+        if ((channel === IPC.invoke.agentPrompt || channel === IPC.invoke.agentSteer || channel === IPC.invoke.agentQueuePush) &&
+            event.sender === getMainWindow()?.webContents && event.senderFrame === event.sender.mainFrame) {
+          markComposerReferences(args[0]);
         }
         return handler(...args);
       }),

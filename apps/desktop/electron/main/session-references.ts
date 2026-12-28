@@ -7,9 +7,36 @@
  * what this conversation may not pull, and attaches a bounded excerpt that
  * travels with the message from then on.
  */
-import { normalizeProjectPath, parseSessionLinks, type MessageAttachment, type ProjectGroupRecord } from "@pi-desktop/shared";
+import { COMPOSER_REFERENCES, type ComposerReferences } from "@pi-desktop/agent-host";
+import { explicitSessionTargets, MAX_SESSION_LINKS_PER_MESSAGE, normalizeProjectPath, parseSessionLinks, type MessageAttachment, type ProjectGroupRecord } from "@pi-desktop/shared";
 import type { HostProcess } from "./host-process";
 import type { Logger } from "./logger";
+
+// Capture only the renderer's submitted text, before Skill/MCP expansion. Never
+// interpret a serialized field as permission to read another local project.
+export function markComposerReferences(input: unknown): void {
+  if (!input || typeof input !== "object" || !("content" in input) || typeof input.content !== "string") return;
+  if (("voiceOrigin" in input && input.voiceOrigin) || ("sessionMessageId" in input && input.sessionMessageId)) return;
+  if (!("composerInputTargets" in input) || !Array.isArray(input.composerInputTargets)) return;
+  const evidence = new Set(input.composerInputTargets.slice(0, MAX_SESSION_LINKS_PER_MESSAGE));
+  const confirmed = explicitSessionTargets(input.content).filter(id => evidence.has(id));
+  if (confirmed.length) (input as ComposerReferences)[COMPOSER_REFERENCES] = Object.freeze(confirmed);
+}
+
+export function composerReferences(input: object): ComposerReferences {
+  const ids = (input as ComposerReferences)[COMPOSER_REFERENCES];
+  return ids ? { [COMPOSER_REFERENCES]: ids } : {};
+}
+
+/** A navigation chip alone is not evidence that the model received a transcript. */
+export function withReferenceStatus(content: string, request: { sessionId: string; content: string }, attachments: MessageAttachment[]): string {
+  // A restored queue row can explain a missing excerpt, never authorize one.
+  const targets = composerReferences(request)[COMPOSER_REFERENCES] ?? explicitSessionTargets(request.content);
+  const missing = targets.filter(id => id !== request.sessionId && !attachments.some(item => item.ref === id));
+  return missing.length
+    ? content + "\n\n<session_reference_unavailable> No excerpt was attached for: " + missing.join(", ") + ". </session_reference_unavailable>"
+    : content;
+}
 
 /** Newest messages read from the referenced conversation. */
 export const SESSION_REFERENCE_MESSAGE_LIMIT = 40;
@@ -96,8 +123,7 @@ async function localGroupIndex(host: HostProcess): Promise<Map<string, ProjectGr
 
 /**
  * Resolves every session link in one prompt into an attachment record. Skipped
- * references stay plain text in the message: the current conversation is never
- * referenced, and another project's transcript is not this turn's context.
+ * references stay plain text. Only a specific Composer target may cross groups.
  */
 export async function resolveSessionReferences({
   host,
@@ -105,14 +131,18 @@ export async function resolveSessionReferences({
   sessionId,
   projectPath,
   content,
-}: {
+  [COMPOSER_REFERENCES]: explicit = [],
+}: ComposerReferences & {
   host: HostProcess;
   logger: Pick<Logger, "app">;
   sessionId: string;
   projectPath?: string;
   content: string;
 }): Promise<MessageAttachment[]> {
-  const ids = parseSessionLinks(content).filter((id) => id !== sessionId);
+  const links = parseSessionLinks(content);
+  // Preserve the original order unless examples crowded explicit prose out of the window.
+  const candidates = explicit.every(id => links.includes(id)) ? links : [...new Set([...explicit, ...links])];
+  const ids = candidates.filter(id => id !== sessionId).slice(0, MAX_SESSION_LINKS_PER_MESSAGE);
   if (!ids.length) return [];
   const attachments: MessageAttachment[] = [];
   const current = normalizeProjectPath(projectPath);
@@ -120,35 +150,42 @@ export async function resolveSessionReferences({
   let groupIndex: Promise<Map<string, ProjectGroupRecord>> | undefined;
   for (const id of ids) {
     try {
-      const result = await host.call<{ session?: ReferencedSession }>("session.get", {
-        id,
-        messageLimit: SESSION_REFERENCE_MESSAGE_LIMIT,
-        contentLimit: SESSION_REFERENCE_CONTENT_LIMIT,
-      });
-      const referenced = result.session;
-      if (!referenced) {
+      // Do not even fetch transcript text before checking the target's scope.
+      const { session: summary } = await host.call<{ session?: ReferencedSession }>("session.getMetadata", { id });
+      if (!summary || summary.id !== id) {
         logger.app("session", "warn", "session reference not found", {
           sessionId,
           data: id,
         });
         continue;
       }
-      const source = normalizeProjectPath(referenced.projectPath);
-      let sameProject = current !== "" && current === source;
+      const source = normalizeProjectPath(summary.projectPath);
+      let allowed = current !== "" && current === source;
       if (
-        !sameProject && current && source &&
+        !allowed && current && source &&
         !current.startsWith("remote-project:") && !source.startsWith("remote-project:")
       ) {
         groupIndex ??= localGroupIndex(host);
         const index = await groupIndex;
         const currentGroup = index.get(current);
-        sameProject = currentGroup !== undefined && currentGroup === index.get(source);
+        const sourceGroup = index.get(source);
+        allowed = currentGroup !== undefined && sourceGroup !== undefined &&
+          (currentGroup === sourceGroup || explicit.includes(id));
       }
-      if (!sameProject) {
+      if (!allowed) {
         logger.app("session", "warn", "session reference outside this project was skipped", {
           sessionId,
           data: id,
         });
+        continue;
+      }
+      const { session: referenced } = await host.call<{ session?: ReferencedSession }>("session.get", {
+        id,
+        messageLimit: SESSION_REFERENCE_MESSAGE_LIMIT,
+        contentLimit: SESSION_REFERENCE_CONTENT_LIMIT,
+      });
+      if (referenced?.id !== id || normalizeProjectPath(referenced.projectPath) !== source) {
+        logger.app("session", "warn", "session reference changed during resolution", { sessionId, data: id });
         continue;
       }
       const text = formatSessionExcerpt(referenced);
