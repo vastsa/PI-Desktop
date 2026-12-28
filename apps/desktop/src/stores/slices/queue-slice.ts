@@ -7,6 +7,7 @@ import type {
   UiMessage,
   QueuedTurnSummary,
 } from "@pi-desktop/shared";
+import { referenceInputFor } from "../../lib/composer-reference-input";
 import { api } from "../../lib/api";
 import { isDraftAttachmentPath } from "../../lib/composer-draft-cache";
 import { expertsApi } from "../../features/experts/experts-api";
@@ -210,6 +211,7 @@ export function createQueueSlice({
       const attachments = promptAttachmentsFromDraft(queuedDraft.fileReferences);
       return api
         .queuePrompt({
+          ...referenceInputFor(draft),
           sessionId,
           content,
           startGoal,
@@ -419,6 +421,7 @@ export function createQueueSlice({
       runtime.insertOptimisticUserMessage(sessionId, message);
       try {
         const receipt = await api.steer({
+          ...referenceInputFor(sessionId.startsWith("remote:") ? undefined : draft),
           sessionId, expectedTurnId, content, messageId: message.id,
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
@@ -632,6 +635,7 @@ export function createQueueSlice({
             return false;
           }
           await api.prompt({
+            ...referenceInputFor(isRemoteSession(current) ? undefined : draft),
             sessionId,
             content,
             startGoal,
