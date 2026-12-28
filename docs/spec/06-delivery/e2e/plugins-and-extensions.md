@@ -833,6 +833,56 @@ window; opening a normal panel afterward must still work.
 - **Status**: Renderer user path automated in `apps/desktop/test/subagent-conversation-user-path.test.mjs`;
   full work-panel tab lifecycle remains a manual scenario.
 
+## E2E-SUBAGENT-custom-extension-selection
+
+- **Preconditions**: A user subagent, an unchanged legacy definition, more than
+  100 skills and multiple MCP servers and plugins with unique test markers.
+- **Steps**:
+  1. Create a worker. Check the summary and initial selection, then search
+     across pages, select matches and filter to selected items. Switch tabs
+     with arrow keys. Retry one failed catalog. Cancel and reopen the picker.
+  2. Deselect two existing entries per category, toggle automatic inclusion,
+     change loading modes, save and restart. Add a source with the switch on,
+     then freeze the selection and add another. Clear overrides via RPC.
+  3. In Agent and PTC, compare messages and tool schemas before and after
+     discovery for inherited and explicit native tools, with eager, deferred
+     and disabled sources. Compare the parent, a sibling and shipped workers.
+- **Expected**: Initially all entries are selected. Cancel leaves the outer draft
+  unchanged. Only new sources follow the switch; exclusions survive restart.
+  Clearing removes the field. No unselected markers or unrelated helpers enter
+  the delegate request; activation stays local. Legacy and built-in behavior is unchanged.
+  Eight 48 px rows, native checkboxes, single-line descriptions with hover text
+  and a stable footer fit normal screens; short screens scroll the results.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, `docs/adr/0353-custom-subagent-extension-loading.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Selection, registry and model requests automated in
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs`, `scripts/e2e-subagents.mjs`
+  and `scripts/e2e-subagent-models.mjs`; layout and restart remain manual.
+
+## E2E-SUBAGENT-private-skill-import
+
+- **Preconditions**: Two custom roles, a local Markdown file and a folder
+  containing `SKILL.md` and a reference file. Use distinct body markers.
+- **Steps**:
+  1. Under Extensions → Skill, import a file. Cancel, reopen and verify no change.
+     After a failed save, discard one preview, import it again and verify that
+     only the replacement is submitted. Discarding the last preview on a
+     legacy role must not create an extension override.
+  2. Import the folder with automatic inclusion off. Save the owner and reopen.
+     Remove the source folder. Run the owner and the other role in Agent and PTC.
+  3. Compare the parent and delegate requests before and after a Skill call.
+     Deselect the import, save and verify a subsequent lookup is denied.
+- **Expected**: Only the owner can select and load the copied guide. References
+  resolve against its local copy. No new public listing or parent declaration
+  appears. Disabled, stale and mismatched delegations cannot read the body.
+- **Specs linked**: `03-runtime/01-ipc-protocol.md`, `03-runtime/02-agent-runtime.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Automated in `scripts/e2e-subagents.mjs`, `scripts/e2e-subagent-models.mjs`,
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs` and
+  `apps/desktop/test/subagent-private-skill.test.mjs`; native picker selection is manual.
+
 ## E2E-119: Parallel subagents report back without entering the parent's context
 
 - **Preconditions**: A project-bound Agent session with the user home containing

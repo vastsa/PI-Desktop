@@ -268,6 +268,8 @@ async function loadGlobalSubagents(
 export type UserSubagentDocument = {
   /** Registry id, used as the fallback name when the frontmatter omits one. */
   id: string;
+  /** Only the Host registry supplies ownership, not the editable document. */
+  privateSkills?: SubagentDefinition["privateSkills"];
   /** Raw document text, frontmatter included. */
   document: string;
   /** Absolute path, so a diagnostic and the UI can point at the same file. */
@@ -301,8 +303,15 @@ function loadUserSubagents(documents: readonly UserSubagentDocument[]): {
       ...(entry.filePath ? { filePath: entry.filePath } : {}),
     });
     for (const warning of parsed.warnings) diagnostics.push(`${label}: ${warning}`);
-    if (parsed.ok) definitions.push(parsed.definition);
-    else diagnostics.push(`${label}: ${parsed.errors.join("; ")}`);
+    if (!parsed.ok) {
+      diagnostics.push(`${label}: ${parsed.errors.join("; ")}`);
+      continue;
+    }
+    const role = parsed.definition;
+    if (role.name === entry.id && entry.privateSkills?.length && role.extensionLoading?.skills) {
+      role.privateSkills = entry.privateSkills;
+    }
+    definitions.push(role);
   }
   return { definitions, diagnostics };
 }
