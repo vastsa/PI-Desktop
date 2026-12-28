@@ -53,6 +53,8 @@ export type TrustedBackgroundContinuation =
     };
 
 export type TurnStartRequest = {
+  /** A queued turn already has a public identity before the runtime opens it. */
+  publicTurnId?: string;
   /** A promoted row opening its own turn shares the steering quiet window. */
   immediateSend?: boolean;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
@@ -107,6 +109,7 @@ export interface RuntimePort {
   /** Runtime-side busy state the event stream cannot see, e.g. a manual
    * compaction; a busy session queues instead of starting. */
   isBusy?(sessionId: string): boolean;
+  requestSnapshot?(sessionId: string, turnId: string): import("@pi-desktop/shared").RacpRequestSnapshot | undefined;
   isWaitingForResults?(sessionId: string): boolean;
 }
 

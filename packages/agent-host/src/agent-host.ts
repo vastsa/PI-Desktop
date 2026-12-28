@@ -697,6 +697,18 @@ export class AgentHost {
     this.hub.ack(subscriptionId, sequence);
   }
 
+  startBackgroundContinuation(principal: Principal, sessionId: string, continuation: TrustedBackgroundContinuation, batchKey?: string) {
+    return this.startTurn(principal, {
+      [TRUSTED_BACKGROUND_CONTINUATION]: continuation,
+      sessionId, admission: "reject_if_busy",
+      input: { text: "Background job result ready" },
+      context: {
+        requestId: `background-continuation-${continuation.id}`,
+        ...(batchKey ? { idempotencyKey: `task-report-${batchKey}` } : {}),
+      },
+    });
+  }
+
   startTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
     return this.admitTurn(principal, params, false);
   }
@@ -751,8 +763,12 @@ export class AgentHost {
     state.permissionMode = summary.permissionMode;
     const inputHash = hashInput(params.input);
     const idempotencyKey = params.idempotencyKey ?? params.context.idempotencyKey;
+    // An external idempotency key cannot stand in for a trusted delivery.
+    const admissionKey = params[TRUSTED_BACKGROUND_CONTINUATION]
+      ? JSON.stringify(["continuation", principal.subject, state.id, idempotencyKey])
+      : `${principal.subject}|${idempotencyKey}`;
     if (idempotencyKey) {
-      const remembered = this.idempotency.get(`${principal.subject}|${idempotencyKey}`);
+      const remembered = this.idempotency.get(admissionKey);
       if (remembered) {
         if (remembered.inputHash !== inputHash) {
           throw racpError("IDEMPOTENCY_CONFLICT", "the idempotency key was reused with different input");
@@ -831,6 +847,7 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      turn.queuedPairedDevice = principal.pairedDevice === true;
       if (action.sendNow === true) {
         const promotion = await this.queue.promoteTurn(state.id, turn, principal, "new-draft");
         if (promotion === "promoted") {
@@ -879,11 +896,13 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
-      state.activeTurnId = turn.id;
-      state.status = "running";
+      if (!isTerminal(turn.status)) {
+        state.activeTurnId = turn.id;
+        state.status = "running";
+      }
       if (userMessageId) messageIdReservation?.retainForTurn(turn.id);
     }
-    if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
+    if (idempotencyKey) this.rememberIdempotency(admissionKey, {
       turnId: turn.id,
       inputHash,
       sessionId: state.id,
@@ -896,6 +915,24 @@ export class AgentHost {
       cursor: this.hub.stream(state.id).cursor(),
       ...(promotionDegraded ? { promotion: "degraded" as const } : {}),
     };
+  }
+
+  get supportsRequestStatus() { return !!this.runtime.requestSnapshot; }
+
+  getRequest(sessionId: string, requestId: string): import("@pi-desktop/shared").RacpRequestSnapshot {
+    if (!this.runtime.requestSnapshot) throw racpError("CAPABILITY_UNAVAILABLE", "Request status unavailable");
+    const snapshot = this.runtime.requestSnapshot(sessionId, requestId);
+    if (snapshot) return snapshot;
+    const state = this.stateForTurn(requestId);
+    if (state.id !== sessionId) throw racpError("NOT_FOUND", "Request not found");
+    const turn = state.turns.get(requestId)!;
+    if (turn.deliveredIntoTurnId) {
+      const target = this.runtime.requestSnapshot(sessionId, turn.deliveredIntoTurnId);
+      if (target) return { ...target, requestId, deliveredIntoTurnId: turn.deliveredIntoTurnId };
+      throw racpError("NOT_FOUND", "Delivery target no longer retained");
+    }
+    if (turn.status === "completed") throw racpError("NOT_FOUND", "Request no longer retained");
+    return { sessionId, requestId, status: turn.status };
   }
 
   getTurn(turnId: string): RacpTurn {
@@ -1436,6 +1473,7 @@ export class AgentHost {
         try {
           const started = await this.runtime.prompt({
             sessionId,
+            publicTurnId: turn.id,
             content: record.content,
             ...(record.priority !== undefined && turn.priorityPrincipal?.pairedDevice === true && !record.startGoal && !record.sessionMessageId ? { immediateSend: true } : {}),
             startGoal: record.startGoal === true,
@@ -1446,11 +1484,15 @@ export class AgentHost {
             effectivePermissionMode: record.effectivePermissionMode,
             ...(record.permissionCeiling ? { permissionCeiling: record.permissionCeiling } : {}),
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
-            principal: { subject: record.principalSubject, roles: ["controller"] },
+            principal: {
+              subject: record.principalSubject, roles: ["controller"],
+              ...(turn.queuedPairedDevice && !record.permissionCeiling ? { pairedDevice: true } : {}),
+            },
           });
           turn.runtimeTurnId = started.turnId;
           turn.permissionCeiling = record.permissionCeiling;
           this.runtimeAliases.set(started.turnId, turn.id);
+          if (isTerminal(turn.status)) continue;
           if (!isActive(turn.status)) turn.status = "running";
           turn.queuePosition = undefined;
           turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();

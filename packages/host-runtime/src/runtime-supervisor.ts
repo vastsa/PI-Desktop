@@ -37,6 +37,8 @@ export type RuntimeSupervisorOptions = {
   start: Record<SupervisedKind, () => Promise<void>>;
   /** Runs after a successful start inside the same attempt; a failure counts as a failed restart. */
   afterRestart?: (kind: SupervisedKind) => Promise<void> | void;
+  /** A second exit can join this same loop while afterRestart is pending. */
+  isReady?: (kind: SupervisedKind) => boolean;
   /**
    * True when an error means the child can never come back on its own (a data
    * directory newer than the build, an unsupported glibc). The loop stops on
@@ -120,6 +122,8 @@ export class RuntimeSupervisor {
       try {
         await this.options.start[kind]();
         await this.options.afterRestart?.(kind);
+        if (this.shuttingDown()) return;
+        if (this.options.isReady && !this.options.isReady(kind)) throw new Error(kind + " exited during recovery");
         this.emit({ kind, phase: "restarted", attempt });
         return;
       } catch (error) {

@@ -1101,3 +1101,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   only; Desktop uses its ordinary attachment display and permission policy.
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
+
+### Headless automatic delivery
+
+Run `pnpm test:e2e:headless-continuation` with built workspace packages,
+the bundled sidecar and host-core. Use a temporary profile and a loopback
+scripted provider. Verify two consecutive real Bash yields from one user
+message, exact outputs in tool context, execution while disconnected and
+request lookup after reconnect. Repeat across a sidecar exit and a replacement
+that takes longer than the normal snapshot retry window to configure. The
+original request must still be waiting before the replacement is ready.
+Kill host-core during a wait and check that the
+request is interrupted even when the replacement returns an empty list. Check device
+revocation before claim. Separately hold an explorer task while a promoted
+turn runs, then verify TaskReport delivery before the ordinary queue drains.
+Inject an Agent Host ingestion failure separately on the assistant message
+and the deferred terminal event. Verify that the first reply is persisted,
+both the turn and request complete, and the next queued input runs once.

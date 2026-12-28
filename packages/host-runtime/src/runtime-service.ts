@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import type { RuntimePort, TurnStartRequest, TurnSteerRequest } from "@pi-desktop/agent-host";
+import { deliverContinuation } from "./continuations/delivery.js";
+import { recordPromptReceipt } from "./continuations/subagent-handoff.js";
+import type { HeadlessRequests } from "./continuations/headless-requests.js";
+import { TRUSTED_BACKGROUND_CONTINUATION, type RuntimePort, type TurnStartRequest, type TurnSteerRequest } from "@pi-desktop/agent-host";
 import {
   ErrorCodes,
   compactionRecordId,
@@ -52,6 +55,8 @@ export type TurnEndedInfo = {
   errorCode?: string;
   /** Whether host-core acknowledged the durable end of this turn. */
   settled: boolean;
+  /** Only the physical attempt ended. The report coordinator still owns retry or rejection. */
+  reportNotDispatched?: boolean;
 };
 
 export type RuntimeLogger = (
@@ -64,6 +69,8 @@ export type RuntimeServiceOptions = {
   getHost: () => RuntimeHostLink | null;
   getSidecar: () => RuntimeSidecarLink | null;
   launch: LaunchResolver;
+  requests?: HeadlessRequests;
+  authorizeContinuation?: (subject: string) => Promise<boolean>;
   log: RuntimeLogger;
   now?: () => number;
   /**
@@ -78,7 +85,7 @@ export type RuntimeServiceOptions = {
   checkpointIntervalMs?: number;
 };
 
-type FinishTurnOptions = { turnId: string; recoverInflight?: boolean };
+type FinishTurnOptions = { turnId: string; recoverInflight?: boolean; reportNotDispatched?: boolean };
 
 // Only the latest row ID is needed for turn admission. Checkpoints and
 // session configuration are outside the host's message content cap.
@@ -320,9 +327,45 @@ export class RuntimeService implements RuntimePort {
     const launch = await this.options.launch.resolve(sessionId, session, settings ?? {});
     sidecar.setProjectInstructionRoot(sessionId, launch.projectPath);
 
+    const origin = request[TRUSTED_BACKGROUND_CONTINUATION];
+    if (origin && !await this.options.authorizeContinuation?.(request.principal.subject)) {
+      throw typedError("Continuation authority revoked", ErrorCodes.PERMISSION_DENIED);
+    }
     const { turnId, sessionMessage } = await this.claimTurn(
       sessionId, launch.providerId, launch.modelId, dispatchId, request.permissionCeiling,
     );
+
+    const backgroundJobContinuationEnabled = !!this.options.requests && settings?.backgroundJobContinuationEnabled !== false;
+    let reportNotDispatched = false;
+    try {
+      const requestId = this.options.requests?.bind(sessionId, turnId, request);
+      if (origin) {
+        if (!requestId || dispatchId || (origin.kind !== "subagent" && !backgroundJobContinuationEnabled)) {
+          throw typedError("Continuation unavailable", ErrorCodes.PERMISSION_DENIED);
+        }
+        reportNotDispatched = origin.kind === "subagent";
+        const backgroundCompletion = await deliverContinuation(origin, sessionId, turnId, host, sidecar,
+          () => this.options.getHost() === host && this.options.getSidecar() === sidecar &&
+            !this.disposed && this.isTurnDispatchable(sessionId, turnId),
+          event => this.emit(event), requestId);
+        reportNotDispatched = false;
+        const result = await this.dispatchCompletion(sidecar, sessionId, turnId, {
+          ...launch.sidecarParams, turnId, content: "", attachments: [], backgroundCompletion,
+          backgroundJobContinuationEnabled,
+        });
+        if (origin.kind === "subagent") {
+          reportNotDispatched = result.accepted === false;
+          recordPromptReceipt(origin, turnId, result);
+        }
+        if (!result.accepted || result.turnId !== turnId) throw new Error("Unconfirmed background prompt");
+        return { turnId };
+      }
+    } catch (error) {
+      const rejected = origin?.kind === "subagent" &&
+        (error as { data?: { promptAccepted?: boolean } })?.data?.promptAccepted === false;
+      await this.finishTurn(sessionId, "error", errorCodeOf(error), { turnId, reportNotDispatched: reportNotDispatched || rejected });
+      throw error;
+    }
 
     let content = sessionMessage?.content ?? request.content;
     let command: string | undefined;
@@ -366,6 +409,7 @@ export class RuntimeService implements RuntimePort {
         // Rust. The runtime must not replace it with a provider-local UUID.
         turnId,
         content,
+        backgroundJobContinuationEnabled,
         ...(request.immediateSend ? { immediateSend: true } : {}),
         ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
         attachments: [],
@@ -382,6 +426,25 @@ export class RuntimeService implements RuntimePort {
       modelId: launch.modelId,
     });
     return { turnId };
+  }
+
+  private async dispatchCompletion(sidecar: RuntimeSidecarLink, sessionId: string, turnId: string, params: unknown) {
+    let started = false;
+    const off = this.onEvent(envelope => {
+      if (envelope.sessionId === sessionId && envelope.turnId === turnId && !envelope.parentToolCallId &&
+          (envelope.event.type === "agent_start" || envelope.event.type === "turn_start")) started = true;
+    });
+    try {
+      return await sidecar.call<{ accepted: boolean; turnId: string }>("agent.prompt", params);
+    } catch (error) {
+      // A native start from this generation proves acceptance even if the
+      // transport lost the reply. A transcript row alone never does.
+      if (started && this.options.getSidecar() === sidecar) return { accepted: true, turnId };
+      if ((error as { data?: { promptAccepted?: boolean } })?.data?.promptAccepted !== false) {
+        this.options.requests?.unconfirmed(sessionId, turnId);
+      }
+      throw error;
+    } finally { off(); }
   }
 
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
@@ -519,7 +582,11 @@ export class RuntimeService implements RuntimePort {
     return result?.status ?? { sessionId, isRunning: false, pendingToolConfirmations: 0 };
   }
 
+  get requestSnapshot() { return this.options.requests?.snapshot; }
+  isWaitingForResults(sessionId: string) { return this.options.requests?.waiting(sessionId) ?? false; }
+
   isBusy(sessionId: string): boolean {
+    if (this.options.requests?.settling(sessionId)) return true;
     const id = sessionId.trim();
     if (!id) return false;
     if (this.activeTurns.has(id)) return true;
@@ -537,6 +604,13 @@ export class RuntimeService implements RuntimePort {
   // -------------------------------------------------------------------------
   // Turn ownership
   // -------------------------------------------------------------------------
+
+  /** Hold the same session lock while recovering a delegate's durable row. */
+  acquireSessionOperation(sessionId: string): Promise<() => void> {
+    return new Promise((resolve, reject) => {
+      void this.withSessionOperation(sessionId, () => new Promise<void>(release => resolve(release))).catch(reject);
+    });
+  }
 
   /** Serialize turn admission and abort per session. */
   async withSessionOperation<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
@@ -644,13 +718,17 @@ export class RuntimeService implements RuntimePort {
       this.pendingAbortReasons.delete(key);
       return Promise.resolve();
     }
-    const reason = this.pendingAbortReasons.get(key) ?? status;
+    let reason = this.pendingAbortReasons.get(key) ?? status;
     const turnUsage = this.events.takeTurnUsage(id);
     const recoverInflight = options.recoverInflight === true;
     let settled = false;
 
     const run = async (): Promise<void> => {
       try {
+        if (!await this.events.finishPersistence(id, turnId) && reason === "completed") {
+          reason = "error";
+          errorCode = "TRANSCRIPT_WRITE_FAILED";
+        }
         const host = this.options.getHost();
         if (host) {
           try {
@@ -662,7 +740,7 @@ export class RuntimeService implements RuntimePort {
               ...(turnUsage ? { usage: turnUsage } : {}),
               ...(recoverInflight ? { recoverInflight: true } : {}),
             });
-            settled = true;
+            settled = result.ok === true;
             if (result.recovered) {
               this.emit({ sessionId: id, turnId, ts: this.now(), event: { type: "message_end", message: result.recovered } });
             }
@@ -679,7 +757,10 @@ export class RuntimeService implements RuntimePort {
       if (this.turnFinalizations.get(key) !== record) return;
       this.turnFinalizations.delete(key);
       this.pendingAbortReasons.delete(key);
-      const info: TurnEndedInfo = { sessionId: id, turnId, reason, ...(errorCode ? { errorCode } : {}), settled };
+      const info: TurnEndedInfo = {
+        sessionId: id, turnId, reason, ...(errorCode ? { errorCode } : {}), settled,
+        ...(options.reportNotDispatched ? { reportNotDispatched: true } : {}),
+      };
       for (const listener of this.turnEndListeners) {
         try {
           listener(info);

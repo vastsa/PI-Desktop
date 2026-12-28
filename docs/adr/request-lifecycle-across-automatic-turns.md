@@ -36,3 +36,25 @@ No database migration is required. Only an explicitly rejected admission can
 move a saved TaskReport to a retry, without adding a second tool result. Live
 ownership is process-local: cold history restores grouping, not authority to
 restart a worker or replay a notification.
+
+## Headless host
+
+Under ADR 0284, host-runtime owns result scheduling, receipt tracking,
+trusted tool rows and request lifecycle state. Electron Main keeps presentation
+and IPC. The headless adapter retains the admitting principal, checks live
+device authority again, and uses the normal AgentHost admission and Rust claim.
+Only this process can supply the continuation capability. The public queued
+turn ID aliases the durable source ID without rewriting history. A queued
+turn retains the authenticated pairing flag in memory only. Restored queue
+records cannot grant paired-device privileges.
+
+When a TaskReport fails before dispatch or the sidecar explicitly rejects
+it, only the physical attempt ends. The report coordinator owns retries and
+final rejection. While the supervisor is replacing a sidecar, keep the FIFO
+fence for surviving Bash requests until configuration succeeds or restart
+fails permanently.
+
+A connection is an observer. Losing the sidecar can preserve waiting Bash
+work owned by the surviving host-core. Lost delegate execution or host-core
+ownership interrupts the affected requests. A matching native start can
+confirm a lost prompt response. An uncertain dispatch cannot authorize replay.

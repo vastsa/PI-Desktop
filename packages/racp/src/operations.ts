@@ -298,6 +298,12 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
       context: input.context,
     });
   });
+  handlers.set("request/get", async (context, params) => {
+    const input = check(Type.Object({
+      sessionId: Type.String({ minLength: 1 }), requestId: Type.String({ minLength: 1 }),
+    }, { additionalProperties: false }), params);
+    return { request: context.agentHost.getRequest(input.sessionId, input.requestId) };
+  });
   handlers.set("turn/get", async (context, params) => ({ turn: context.agentHost.getTurn(check(TurnIdParams, params).turnId) }));
   handlers.set("turn/stop", async (context, params) => ({
     turn: await context.agentHost.stopTurn(context.principal, check(TurnIdParams, params).turnId),

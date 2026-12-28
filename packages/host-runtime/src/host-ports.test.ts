@@ -9,6 +9,13 @@ import {
 } from "./host-ports.js";
 
 describe("host ports", () => {
+  it("reports unavailable history during a restart instead of an empty transcript", async () => {
+    const port = createHostSessionPort(() => null);
+    await expect(port.history("s1", { limit: 2 })).rejects.toMatchObject({
+      code: "AGENT_UNAVAILABLE", retriable: true,
+    });
+  });
+
   it("maps a host session record to the Agent Host summary without leaking the absolute path", () => {
     const summary = toSessionSummary({
       id: "s1",

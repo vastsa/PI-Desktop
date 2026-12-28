@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { TRUSTED_BACKGROUND_CONTINUATION } from "@pi-desktop/agent-host";
+import { createSubagentContinuationCoordinator } from "./continuations/subagent-continuations.js";
+import { createHeadlessRequests } from "./continuations/headless-requests.js";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentEventEnvelope, UiMessage } from "@pi-desktop/shared";
 
 import type { LaunchResolver } from "./launch-resolver.js";
@@ -24,6 +27,8 @@ class FakeHost implements RuntimeHostLink {
     this.calls.push({ method, params });
     if (this.beforeCall) await this.beforeCall(method);
     switch (method) {
+      case "backgroundContinuations.claim":
+        return { job: { id: params.id }, stdout: "output" } as T;
       case "settings.get":
         return {} as T;
       case "session.get":
@@ -40,6 +45,7 @@ class FakeHost implements RuntimeHostLink {
           ...(params.permissionCeiling && !this.ignoreCeiling ? { permissionCeiling: params.permissionCeiling } : {}),
         } as T;
       case "session.appendMessage": {
+        if (params.retryFromTurnId) return { rebound: true } as T;
         if (this.failAppend) throw Object.assign(new Error("disk full"), { errorCode: "INTERNAL" });
         const list = this.messages.get(String(params.sessionId)) ?? [];
         list.push(params.message as UiMessage);
@@ -459,6 +465,126 @@ describe("RuntimeService prompt lifecycle", () => {
     const id = "6f1c1e2a-3b4d-4c5e-8f6a-7b8c9d0e1f2a";
     await service.prompt({ sessionId: "s1", content: "x", userMessageId: id, effectivePermissionMode: "ask", principal: owner });
     expect(host.messages.get("s1")?.[0]?.id).toBe(id);
+  });
+
+  it.each(["append", "busy", "unknown"])("TaskReport retry authority after %s failure", async failure => {
+    const host = new FakeHost(), sidecar = new FakeSidecar();
+    const delegates = new Set(["source"]);
+    const requests = createHeadlessRequests({
+      read: async () => ({ bash: new Set(), delegates }), busy: () => false, kick: vi.fn(), log: vi.fn(),
+    });
+    const input = { sessionId: "s1", content: "input", effectivePermissionMode: "ask" as const, principal: owner };
+    requests.bind("s1", "source", input);
+    await requests.finish({ sessionId: "s1", turnId: "source", reason: "completed", settled: true });
+    const service = new RuntimeService({
+      getHost: () => host, getSidecar: () => sidecar, launch, requests, log: vi.fn(),
+      authorizeContinuation: async () => true,
+    });
+    let settled: Promise<unknown> | undefined;
+    service.onTurnEnded(info => { settled = requests.finish(info); });
+    const calls: string[] = [];
+    const call = sidecar.call.bind(sidecar);
+    let rejected = false;
+    sidecar.call = async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
+      calls.push(method);
+      switch (method) {
+        case "agent.listPendingSubagentDeliveries":
+          return { sessions: delegates.size ? [{ sessionId: "s1", ids: ["job"] }] : [] } as T;
+        case "agent.claimSubagentDeliveries":
+          return { deliveries: [{ delegationId: "job", originTurnId: "source", report: "done", status: "completed" }] } as T;
+        case "agent.requeueSubagentDeliveries":
+          return { ok: true } as T;
+        case "agent.ackSubagentDeliveries":
+          delegates.clear();
+          return { ok: true, acknowledged: ["job"] } as T;
+        case "agent.getStatus":
+          return { status: { isRunning: false } } as T;
+        case "agent.prompt":
+          if (failure !== "append" && !rejected) {
+            rejected = true;
+            if (failure === "unknown") throw new Error("lost");
+            throw Object.assign(new Error("busy"), { code: -32000, data: { promptAccepted: false, errorCode: "AGENT_BUSY" } });
+          }
+      }
+      return call<T>(method, params);
+    };
+    const reports = createSubagentContinuationCoordinator({
+      getHost: () => host, getSidecar: () => sidecar, log: vi.fn(), isQuitting: () => false, debounceMs: 1,
+      start: (id, origin) => service.prompt({
+        ...input, principal: requests.principal(id, origin), [TRUSTED_BACKGROUND_CONTINUATION]: origin,
+      }),
+      onDeliveryFailed: requests.failed,
+    });
+    const count = (method: string) => calls.filter(name => name === method).length;
+    host.failAppend = failure === "append";
+    vi.useFakeTimers();
+    try {
+      reports.wake();
+      await vi.advanceTimersByTimeAsync(20);
+      await settled;
+      if (failure === "unknown") {
+        expect(requests.snapshot("s1", "source")?.status).toBe("interrupted");
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(count("agent.prompt")).toBe(1);
+        expect(count("agent.requeueSubagentDeliveries")).toBe(0);
+        return;
+      }
+      expect(requests.snapshot("s1", "source")?.status).toBe("waiting_background");
+      expect(count("agent.requeueSubagentDeliveries")).toBe(1);
+      host.failAppend = false;
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(count("agent.prompt")).toBe(failure === "append" ? 1 : 2);
+      expect(count("agent.ackSubagentDeliveries")).toBe(1);
+      expect(requests.snapshot("s1", "source")?.activeTurnId).toBe("turn-2");
+      await service.finishTurn("s1", "completed", undefined, { turnId: "turn-2" });
+      await settled;
+      expect(requests.snapshot("s1", "source")?.status).toBe("completed");
+    } finally { reports.dispose(); requests.dispose(); vi.useRealTimers(); await service.dispose(); }
+  });
+
+  it.each([true, false])("lost continuation RPC response with native start = %s", async started => {
+    const host = new FakeHost(), sidecar = new FakeSidecar();
+    const requests = createHeadlessRequests({
+      read: async () => ({ bash: new Set(["source"]), delegates: new Set() }),
+      busy: () => false, kick: vi.fn(), log: vi.fn(),
+    });
+    const input = { sessionId: "s1", content: "input", effectivePermissionMode: "ask" as const, principal: owner };
+    requests.bind("s1", "source", input);
+    await requests.finish({ sessionId: "s1", turnId: "source", reason: "completed", settled: true });
+    const service = new RuntimeService({
+      getHost: () => host, getSidecar: () => sidecar, launch, requests, log: vi.fn(),
+      authorizeContinuation: async () => true,
+    });
+    service.attachSidecar(sidecar);
+    const prompt = vi.spyOn(sidecar, "call").mockImplementationOnce(async () => {
+      if (started) sidecar.notify?.("agent.event", {
+        sessionId: "s1", turnId: "turn-1", ts: 1, event: { type: "agent_start" },
+      });
+      throw new Error("reply lost");
+    });
+    try {
+      const result = service.prompt({ ...input, [TRUSTED_BACKGROUND_CONTINUATION]: { host, sourceTurnId: "source", id: "job" } });
+      if (started) await expect(result).resolves.toEqual({ turnId: "turn-1" });
+      else {
+        await expect(result).rejects.toThrow("reply lost");
+        expect(requests.snapshot("s1", "source")?.status).toBe("interrupted");
+      }
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(host.messages.get("s1")).toEqual([expect.objectContaining({ role: "tool", toolName: "BashOutput" })]);
+    } finally { requests.dispose(); await service.dispose(); }
+  });
+
+  it("waits for transcript writes and fails closed when a final message cannot be saved", async () => {
+    const { host, sidecar, service, ended } = build();
+    await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
+    host.failAppend = true;
+    const envelope = { sessionId: "s1", turnId: "turn-1", ts: 1 };
+    sidecar.notify?.("agent.event", { ...envelope, event: { type: "message_end", message: {
+      id: "final", role: "assistant", content: "done", status: "complete", createdAt: new Date().toISOString(),
+    } } });
+    sidecar.notify?.("agent.event", { ...envelope, event: { type: "agent_end", messageIds: ["final"] } });
+    await settle();
+    expect(ended).toEqual([expect.objectContaining({ reason: "error", errorCode: "TRANSCRIPT_WRITE_FAILED" })]);
   });
 
   it("refuses a second prompt while the turn runs and settles the turn on agent_end", async () => {

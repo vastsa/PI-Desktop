@@ -200,6 +200,9 @@ jobs:
       - name: Run background completion Host/process E2E
         run: pnpm test:e2e:background-continuation
 
+      - name: Run headless continuation Host/process E2E
+        run: pnpm test:e2e:headless-continuation
+
       - name: Run async scheduling and report delivery Electron E2E
         env:
           PI_SCRATCH_DIR: ${{ runner.temp }}
