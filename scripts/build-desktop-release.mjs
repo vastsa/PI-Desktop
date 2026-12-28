@@ -47,6 +47,10 @@ function runBuilder(args) {
 }
 
 if (target === "win") {
+  // pnpm run dist:win -- --x64 forwards the separator. Leaving it in place
+  // makes electron-builder ignore the architecture and piDistribution flags.
+  if (forwardedArgs[0] === "--") forwardedArgs.shift();
+
   await runBuilder([
     "--win",
     "nsis",
