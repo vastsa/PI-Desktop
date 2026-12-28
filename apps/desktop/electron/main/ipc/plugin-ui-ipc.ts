@@ -284,6 +284,10 @@ export function registerPluginUiIpc({
           icon: view.icon,
           ...(view.acceptsTranscriptSelection === true ? { acceptsTranscriptSelection: true } : {}),
           placement: view.placement === "sidebar" ? "sidebar" : "workPanel",
+          ...(view.placement !== "sidebar" && view.layout ? { layout: view.layout } : {}),
+          ...(view.placement !== "sidebar" && view.sidebarEntry === true ? { sidebarEntry: true } : {}),
+          ...(view.placement === "sidebar" && typeof view.dockTarget === "string"
+            ? { dockTarget: view.dockTarget } : {}),
           scope: pluginViewScope(view),
           order: Number.isFinite(view.order) ? Number(view.order) : index,
         });
@@ -433,6 +437,8 @@ export function registerPluginUiIpc({
         locale: getUpdaterLocale(),
         theme: getPluginPanelTheme(),
         htmlPath,
+        detachedTitle: !isBrowserView && view.placement !== "sidebar" && loaded.permissions.has("ui.panel")
+          ? resolvePluginLocalizedString(view.title, getUpdaterLocale(), view.id) : undefined,
         composerFileLines: pluginViewKey(pluginId, viewId) === FILE_LINES_VIEW_KEY && canUseFileLineView(loaded),
         netDomains: loaded.manifest.net?.domains?.map((domain) => String(domain)),
         netAnyHost: loaded.permissions.has("net.anyHost"),

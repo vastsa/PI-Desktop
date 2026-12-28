@@ -128,6 +128,16 @@ describe("headless plugin agent over loopback", () => {
     };
   }
 
+  it("forwards the provider call ID separately from each tool's validated arguments", async () => {
+    handler = (_request, res) => requests.length === 1
+      ? chat(res, [query("first", "call_a"), query("second", "call_b")])
+      : chat(res, "done");
+    const execute = vi.fn(async () => "ok");
+    const result = await runPluginAgent(input({ tools: [lookup(execute)] }));
+    expect(result.stopReason).toBe("completed");
+    expect(execute.mock.calls).toEqual([[{ q: "first" }, "call_a"], [{ q: "second" }, "call_b"]]);
+  });
+
   it("replays only each concurrent run's explicit prefix, model calls, and tool output", async () => {
     handler = ({ body }, res) => {
       const messages = body.messages ?? [];
@@ -310,7 +320,7 @@ describe("headless plugin agent over loopback", () => {
     const result = await runPluginAgent(input({ maxTokens: 128, tools: [lookup(execute)] }));
     expect(result).toMatchObject({ stopReason: "max_tokens", turns: 2, toolCalls: 1,
       usage: { inputTokens: 100, outputTokens: 8, cacheReadTokens: 14, cacheWriteTokens: 6 } });
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "term" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "term" }, "call_1");
     const caps = requests.map(({ body }) => body.max_tokens ?? body.max_completion_tokens ?? Infinity);
     expect(caps[0]).toBeLessThan(128);
     expect(caps[1]).toBeLessThan(64);
@@ -480,7 +490,7 @@ describe("headless plugin agent over loopback", () => {
     ] : "recovered");
     const result = await runPluginAgent(input({ provider: provider({ apiStyle: "anthropic_messages" }), tools: [read(execute)], onEvent }));
     expect(result).toMatchObject({ stopReason: "completed", text: "recovered", turns: 2, toolCalls: 2, recoveredToolErrors: 2 });
-    expect(execute.mock.calls).toEqual([[{ q: "missing" }], [{ q: "ok" }]]);
+    expect(execute.mock.calls).toEqual([[{ q: "missing" }, "missing_file"], [{ q: "ok" }, "valid"]]);
     expect(onEvent.mock.calls.map(([event]) => event.type)).toEqual(["turn", "tool", "tool", "turn", "text"]);
     const content = requests[1]?.body.messages?.at(-1)?.content;
     expect(content).toEqual([
@@ -570,7 +580,7 @@ describe("headless plugin agent over loopback", () => {
     expect(result).toMatchObject({ stopReason: "failed", turns: 1, toolCalls: 1,
       error: { code: "TOOL_OUTCOME_UNKNOWN", stage: "tool", retryable: false, toolName: "lookup", turn: 1 } });
     expect(result.recoveredToolErrors).toBeUndefined();
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" }, "first");
     expect(JSON.stringify(result)).not.toContain("private external failure");
   });
 
@@ -715,7 +725,7 @@ describe("headless plugin agent over loopback", () => {
     expect(await running).toMatchObject({ stopReason: "timeout", turns: 1, toolCalls: 1,
       error: { code: "TOOL_OUTCOME_UNKNOWN", stage: "tool", retryable: false, toolName: "lookup", turn: 1 } });
     toolResult.reject(new Error("late tool failure"));
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" }, "call_1");
     expect(requests).toHaveLength(2);
   });
 });

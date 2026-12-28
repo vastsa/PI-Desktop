@@ -260,12 +260,15 @@ describe("plugin agent model fetch retry", () => {
   });
 
   it("does not replay after an HTTP redirect was sent and the next address refused the connection", async () => {
+    const unused = createServer();
+    await new Promise<void>(resolve => unused.listen(0, "127.0.0.1", resolve));
+    const closedAddress = unused.address();
+    if (!closedAddress || typeof closedAddress === "string") throw new Error("Missing closed listener");
+    await new Promise<void>(resolve => unused.close(() => resolve()));
     const received = vi.fn();
     const server = createServer((req, res) => {
       received(req.method);
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Missing listener");
-      res.writeHead(307, { location: `http://127.0.0.2:${address.port}/` });
+      res.writeHead(307, { location: `http://127.0.0.1:${closedAddress.port}/` });
       res.end();
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));

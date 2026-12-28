@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 
@@ -32,8 +32,9 @@ const runRoot = realpathSync(
 );
 const dataDir = join(runRoot, "data");
 const homeDir = join(runRoot, "home");
-const P = join(runRoot, "alpha");
-const Q = join(runRoot, "beta");
+// Project paths in view URLs use forward slashes, including on Windows.
+const P = join(runRoot, "alpha").split(sep).join("/");
+const Q = join(runRoot, "beta").split(sep).join("/");
 const PLUGIN = "demo.view-scope";
 const BOARD = `${PLUGIN}/board`;
 const PROJECT_BOARD = `${PLUGIN}/project-board`;
