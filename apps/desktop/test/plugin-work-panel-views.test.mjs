@@ -179,7 +179,8 @@ test("a docked view is as isolated as a detached panel window", () => {
   assert.match(viewHostSource, /applyPluginEgressPolicy\(ses, \{/);
   // Same persisted partition: a plugin's storage is one thing regardless of
   // where its page is shown.
-  assert.match(panelHostSource, /export function pluginSessionPartition/);
+  assert.match(panelHostSource, /export \{ pluginSessionPartition \} from "\.\/plugin-partition"/);
+  assert.match(read("electron/main/plugin-partition.ts"), /export function pluginSessionPartition/);
   assert.match(viewHostSource, /session\.fromPartition\(pluginSessionPartition\(/);
   assert.match(viewHostSource, /sandbox: true/);
   assert.match(viewHostSource, /contextIsolation: true/);

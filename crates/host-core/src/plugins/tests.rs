@@ -1229,6 +1229,140 @@ fn view_contributions_validate_placement_and_scope() {
 }
 
 #[test]
+fn view_contributions_validate_layout_and_sidebar_entry() {
+    let dir = tempdir().unwrap();
+    let write_view = |name: &str, extra: Value| {
+        let root = dir.path().join(name);
+        let mut view = json!({ "id": "a", "title": "A", "entry": "views/a.html" });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": [view] }), json!(["ui.view"])),
+            &[("views/a.html", "<html></html>")],
+        );
+        root
+    };
+
+    for layout in ["focus", "wideSplit", "split"] {
+        let default = write_view(&format!("layout-{layout}"), json!({ "layout": layout }));
+        assert!(PluginManager::read_manifest(&default).is_ok());
+        let work_panel = write_view(
+            &format!("work-panel-{layout}"),
+            json!({ "placement": "workPanel", "layout": layout, "sidebarEntry": true }),
+        );
+        assert!(PluginManager::read_manifest(&work_panel).is_ok());
+        let sidebar_layout = write_view(
+            &format!("sidebar-layout-{layout}"),
+            json!({ "placement": "sidebar", "layout": layout }),
+        );
+        assert!(read_manifest_err(&sidebar_layout).contains("require workPanel placement"));
+    }
+
+    for (name, value) in [
+        ("bad-layout", json!("wide")),
+        ("typed-layout", json!(true)),
+        ("number-layout", json!(1)),
+        ("null-layout", json!(null)),
+        ("object-layout", json!({})),
+    ] {
+        let root = write_view(name, json!({ "layout": value }));
+        assert!(read_manifest_err(&root).contains("layout must be one of: focus, wideSplit, split"));
+    }
+    let bad_sidebar_entry = write_view("bad-sidebar-entry", json!({ "sidebarEntry": 1 }));
+    assert!(read_manifest_err(&bad_sidebar_entry).contains("sidebarEntry must be a boolean"));
+    let sidebar_entry = write_view(
+        "sidebar-entry",
+        json!({ "placement": "sidebar", "sidebarEntry": false }),
+    );
+    assert!(read_manifest_err(&sidebar_entry).contains("require workPanel placement"));
+}
+
+#[test]
+fn view_dock_target_is_sidebar_only_and_a_local_view_id() {
+    let dir = tempdir().unwrap();
+    let write_views = |name: &str, views: Value| {
+        let root = dir.path().join(name);
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": views }), json!(["ui.view"])),
+            &[
+                ("views/a.html", "<html></html>"),
+                ("views/side.html", "<html></html>"),
+            ],
+        );
+        root
+    };
+    let sidebar = |extra: Value| {
+        let mut view = json!({
+            "id": "side",
+            "title": "Side",
+            "entry": "views/side.html",
+            "placement": "sidebar"
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        view
+    };
+    let work = json!({ "id": "main", "title": "Main", "entry": "views/a.html" });
+
+    for (name, extra) in [
+        ("dock-ok", json!({ "dockTarget": "main" })),
+        // The host resolves the target against available views at runtime.
+        ("dock-missing", json!({ "dockTarget": "notDeclared" })),
+    ] {
+        let root = write_views(name, json!([work.clone(), sidebar(extra)]));
+        assert!(PluginManager::read_manifest(&root).is_ok());
+    }
+
+    let work_panel = write_views(
+        "dock-work-panel",
+        json!([
+            work.clone(),
+            sidebar(json!({ "placement": "workPanel", "dockTarget": "main" }))
+        ]),
+    );
+    assert!(read_manifest_err(&work_panel).contains("dockTarget is only supported in the sidebar"));
+    let default_placement = write_views(
+        "dock-default",
+        json!([
+            work.clone(),
+            {
+                "id": "side",
+                "title": "Side",
+                "entry": "views/side.html",
+                "dockTarget": "main"
+            }
+        ]),
+    );
+    assert!(read_manifest_err(&default_placement)
+        .contains("dockTarget is only supported in the sidebar"));
+    for (name, value) in [
+        ("dock-empty", json!("")),
+        ("dock-bad", json!("1bad")),
+        ("dock-slash", json!("other/view")),
+        ("dock-cross", json!("pi.other/view")),
+        ("dock-null", json!(null)),
+        ("dock-number", json!(7)),
+    ] {
+        let root = write_views(
+            name,
+            json!([work.clone(), sidebar(json!({ "dockTarget": value }))]),
+        );
+        assert!(
+            read_manifest_err(&root).contains("dockTarget must be a valid view id of this plugin")
+        );
+    }
+    let self_target = write_views(
+        "dock-self",
+        json!([work.clone(), sidebar(json!({ "dockTarget": "side" }))]),
+    );
+    assert!(read_manifest_err(&self_target).contains("dockTarget cannot point to itself"));
+}
+
+#[test]
 fn bundled_plugins_refresh_from_disk_but_keep_user_state() {
     let ship = tempdir().unwrap();
     let plugin_manifest = |version: &str| {

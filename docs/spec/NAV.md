@@ -82,6 +82,10 @@
   - [e2e/conversation.md](06-delivery/e2e/conversation.md)
   - [e2e/tools-and-workspace.md](06-delivery/e2e/tools-and-workspace.md)
   - [e2e/plugins-and-extensions.md](06-delivery/e2e/plugins-and-extensions.md)
+  - [e2e/plugin-composer-reference.md](06-delivery/e2e/plugin-composer-reference.md)
+  - [e2e/plugin-panel-capture.md](06-delivery/e2e/plugin-panel-capture.md)
+  - [e2e/plugin-project-roots.md](06-delivery/e2e/plugin-project-roots.md)
+  - [e2e/plugin-view-placement.md](06-delivery/e2e/plugin-view-placement.md)
   - [e2e/plans-goals-automation.md](06-delivery/e2e/plans-goals-automation.md)
   - [e2e/ui-shell.md](06-delivery/e2e/ui-shell.md)
   - [e2e/live-and-remote.md](06-delivery/e2e/live-and-remote.md)
@@ -111,6 +115,11 @@
 - [17-plugin-glossary.md](07-plugins/17-plugin-glossary.md)
 - [18-plugin-launcher.md](07-plugins/18-plugin-launcher.md)
 - [19-session-experts.md](07-plugins/19-session-experts.md)
+- [plugin-theme-trial.md](07-plugins/plugin-theme-trial.md)
+- [plugin-composer-reference.md](07-plugins/plugin-composer-reference.md)
+- [plugin-panel-capture.md](07-plugins/plugin-panel-capture.md)
+- [plugin-project-roots.md](07-plugins/plugin-project-roots.md)
+- [plugin-view-placement.md](07-plugins/plugin-view-placement.md)
 
 ## 8. Meta
 - [README.md](08-meta/README.md)

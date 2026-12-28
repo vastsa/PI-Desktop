@@ -98,6 +98,13 @@ export function isBackgroundSubagentTurnActive(
   return active?.turnId === turnId && (expertRole === undefined || active.agentName === expertRole);
 }
 
+/** Never derive a plugin caller's role from model-controlled tool arguments. */
+export function activeDelegationRole(runtime: RuntimeState, sessionId?: string, turnId?: string, delegationId?: string) {
+  if (!runtime.sidecar || !sessionId || !turnId || !delegationId) return undefined;
+  const entry = activeByRuntime.get(runtime)?.get(sessionId)?.get(delegationId);
+  return entry?.turnId === turnId ? entry.agentName : undefined;
+}
+
 /**
  * True when the latest trusted `subagent.statusChanged` snapshot for `sessionId`
  * still contains a `status: "running"` delegation — including one already
