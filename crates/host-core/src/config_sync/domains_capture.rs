@@ -246,7 +246,7 @@ fn capture_subagents(
 ) -> Result<(Vec<PortableEntity>, ResourceMap)> {
     let mut result = Vec::new();
     let mut resources = BTreeMap::new();
-    for record in st.user_subagents.list()? {
+    for mut record in st.user_subagents.list()? {
         let bytes = st
             .user_subagents
             .read(&record.id)?
@@ -254,6 +254,7 @@ fn capture_subagents(
             .ok_or_else(|| anyhow::anyhow!("subagent disappeared while capturing"))?;
         let resource_id = object_id(key, &bytes);
         resources.entry(resource_id.clone()).or_insert(bytes);
+        record.redact_private_skills();
         let mut payload = serde_json::to_value(&record)?;
         strip_keys(
             &mut payload,

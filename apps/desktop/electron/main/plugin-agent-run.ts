@@ -1,6 +1,6 @@
 import { resolveRunSystem } from "./plugin-run-context";
 import { record, reject } from "./plugin-run-input";
-import { runPluginAgent, type RuntimeProviderConfig } from "@pi-desktop/agent-runtime";
+import { PluginAgentHostCheckError, runPluginAgent, type RuntimeProviderConfig } from "@pi-desktop/agent-runtime";
 import type { PluginRunResult } from "@pi-desktop/plugin-sdk";
 import { OAUTH_AUTH_KIND, type AppSettings } from "@pi-desktop/shared";
 import { parsePluginModelKey } from "./plugin-agent-complete";
@@ -30,6 +30,30 @@ function fileTool(name: string, project: boolean, execute: BackgroundTool["execu
   };
 }
 
+// Only the built-in file RPC can attest to a failure before a write. A generic
+// LIMIT_EXCEEDED can also be the run-wide call cap: fail closed on unknown causes.
+function fileFailure(name: string, error: unknown): never {
+  if (!record(error)) throw error;
+  if (error.errorCode === "PERMISSION_DENIED") reject("DENIED");
+  const message = record(error.rpc) ? error.rpc.message : error.message;
+  if (name !== "Write" && name !== "Edit" && error.errorCode === "NOT_FOUND") {
+    throw { recoverableCode: "FILE_NOT_FOUND" };
+  }
+  if (error.errorCode === "INVALID_PARAMS") {
+    if (name === "Edit" && message === "INVALID_PARAMS: invalid old_string (must match exactly once)") {
+      throw { recoverableCode: "EDIT_NO_MATCH" };
+    }
+    if ((name === "Grep" || name === "Glob") &&
+        ["INVALID_PARAMS: invalid pattern", "INVALID_PARAMS: invalid regex pattern", "INVALID_PARAMS: invalid glob pattern"].includes(String(message))) {
+      throw { recoverableCode: "INVALID_PATTERN" };
+    }
+  }
+  if (name === "Read" && error.errorCode === "LIMIT_EXCEEDED" && message === "LIMIT_EXCEEDED: file exceeds the tool byte limit") {
+    throw { recoverableCode: "RESULT_TOO_LARGE" };
+  }
+  throw error;
+}
+
 /** A host RPC may settle after revocation. Never start work with a late grant. */
 function duringSetup<T>(signal: AbortSignal, pending: Promise<T>, late?: (value: T) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -57,7 +81,7 @@ export function createPluginRunService(
     const { pluginId, runId, input, signal, check, cleanupFailed, external, fileNames, toolNames } = request;
     const host = getHost();
     const parsed = parsePluginModelKey(input.modelKey);
-    if (!host || !parsed) throw new Error("Plugin model unavailable");
+    if (!host || !parsed) reject("MODEL_UNAVAILABLE");
     const assertLive = () => {
       check();
       if (host !== getHost()) throw new Error("Host restarted");
@@ -66,10 +90,10 @@ export function createPluginRunService(
     assertLive();
     // Resolve only the binding. Regular launch also reads skills and project instructions.
     const { binding } = await duringSetup(signal, resolveSessionModel(runId,
-      { ...parsed, thinkingLevel: input.thinkingLevel ?? "off", fastMode: false }, settings, parsed));
+      { ...parsed, thinkingLevel: input.thinkingLevel ?? "off", fastMode: false }, settings, parsed)).catch(() => reject("MODEL_UNAVAILABLE"));
     assertLive();
     if (binding.extensionAgentKey || binding.id !== parsed.providerId || binding.modelId !== parsed.modelId) {
-      throw new Error("Unexpected model binding");
+      reject("MODEL_UNAVAILABLE");
     }
     const provider: RuntimeProviderConfig = {
       ...binding, supportedThinkingLevels: [...binding.supportedThinkingLevels],
@@ -113,20 +137,28 @@ export function createPluginRunService(
           throw error;
         }
       };
-      const system = await duringSetup(signal, resolveRunSystem(input, grant.projectPath, host, assertLive, readInstructions, identity));
+      const system = await duringSetup(signal, resolveRunSystem(input, grant.projectPath, host, assertLive, readInstructions, identity))
+        .catch(error => {
+          if (record(error) && (error.code === "DENIED" || error.errorCode === "PERMISSION_DENIED")) reject("DENIED");
+          reject("CONTEXT_UNAVAILABLE");
+        });
       const authorize = async () => {
         await request.boundary();
         assertLive();
         try {
           await duringSetup(signal, host.call("pluginAgent.check", identity));
-        } catch {
-          reject("DENIED");
+        } catch (error) {
+          signal.throwIfAborted();
+          if (record(error) && (error.errorCode === "PERMISSION_DENIED" || error.code === "DENIED" || error.code === "PERMISSION_DENIED")) {
+            reject("DENIED");
+          }
+          throw new PluginAgentHostCheckError();
         }
         assertLive();
       };
-      const tools = [...external.map(tool => ({ ...tool, execute: async (args: Record<string, unknown>) => {
+      const tools = [...external.map(tool => ({ ...tool, execute: async (args: Record<string, unknown>, toolCallId: string) => {
         await authorize();
-        return tool.execute(args);
+        return tool.execute(args, toolCallId);
       } })), ...fileNames.map(name => fileTool(name, Boolean(grant.projectPath), async args => {
         await request.boundary();
         assertLive();
@@ -136,26 +168,30 @@ export function createPluginRunService(
           assertLive();
           return response.text;
         } catch (error) {
-          if (record(error) && error.errorCode === "PERMISSION_DENIED") reject("DENIED");
-          throw error;
+          assertLive();
+          fileFailure(name, error);
         }
       }))];
       const submitted = [...input.messages];
-      let recordedTurn: number | undefined;
+      let staged: typeof submitted = [];
       const result: PluginRunResult = { runId, ...await run({
         pluginId, agentId, projectId: grant.projectId, profile: dataDir, modelId: binding.modelId, provider,
         messages: [...(grant.messages ?? []), ...submitted], system, cacheKey: input.cacheKey,
         maxTurns: input.maxTurns ?? 8, signal, tools, maxTokens: input.maxTokens,
         thinkingLevel: input.thinkingLevel, attachments: input.attachments,
-        onEvent: request.emit, hasPending: request.hasPending,
+        onEvent: request.emit, hasPending: request.hasPending, beforeRetry: authorize,
+        dispatched: turn => {
+          request.dispatched(turn);
+          submitted.push(...staged);
+          staged = [];
+        },
         beforeTurn: async completedReply => {
           await authorize();
           const texts = await request.beforeTurn();
           if (texts.length && completedReply?.text) {
-            submitted.push({ role: "assistant", content: completedReply.text });
-            recordedTurn = completedReply.turn;
+            staged.push({ role: "assistant", content: completedReply.text });
           }
-          for (const content of texts) submitted.push({ role: "user", content });
+          for (const content of texts) staged.push({ role: "user", content });
           return texts;
         },
       }) };
@@ -166,7 +202,7 @@ export function createPluginRunService(
           assertLive();
           dispatched = true;
           const { sessionId } = await duringSetup(signal, host.call<{ sessionId: string }>("pluginAgent.save", {
-            ...identity, messages: submitted, text: recordedTurn === result.turns ? "" : result.text,
+            ...identity, messages: submitted, text: result.text,
             toolNames: [...new Set(toolNames)], stopReason: result.stopReason,
           }));
           result.sessionId = sessionId;
@@ -180,6 +216,7 @@ export function createPluginRunService(
       }
       return result;
     } finally {
+      request.cleaning();
       await release(identity);
     }
   };

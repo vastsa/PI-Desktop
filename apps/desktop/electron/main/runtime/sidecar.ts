@@ -1,6 +1,7 @@
 import type { SessionSkillScopes } from "./session-skill-scopes";
+import { readPrivateSubagentSkill } from "./subagent-private-skills";
 import { userSkillsForSkillFailure } from "./skill-failure-catalog";
-import { IPC, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
+import { IPC, SUBAGENT_SKILL_PREFIX, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
 import {
   findSubagentProviderSource,
   modelConfigWithBinding,
@@ -719,7 +720,8 @@ export function createSidecarRuntime({
   // Plugin skills (D174): the model loads a declared skill document by id.
   // Served in main because the plugin runtime — and the plugin directories —
   // live here, not in host-core.
-  s.setLocalTool("Skill", async ({ args, sessionId, expertRole }) => {
+  s.setLocalTool("Skill", async (input) => {
+    const { args, sessionId, expertRole } = input;
     const id = String((args as { id?: unknown })?.id ?? "").trim();
     if (!id) {
       return {
@@ -728,6 +730,7 @@ export function createSidecarRuntime({
         content: "Skill: `id` is required. Use an id from the Skills section.",
       };
     }
+    if (id.startsWith(SUBAGENT_SKILL_PREFIX)) return readPrivateSubagentSkill(runtimeState, s, input, id);
     const projectPath = sessionProjects.get(sessionId) ?? null;
     try {
       await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);

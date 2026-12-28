@@ -22,3 +22,19 @@ test("launch and mention catalogs isolate private roles, even when empty", async
 test("a removed mode cannot substitute global roles", async () => {
   await assert.rejects(currentModeBundle({ refresh: async () => {}, definition: async () => undefined }, "gone"), /gone.*not available/);
 });
+
+test("the session catalog carries user extension overrides and preserves builtin identity", async () => {
+  const extensionLoading = { skills: { mode: "follow" }, plugins: { mode: "auto", include: [] } };
+  const user = { ...global, extensionLoading };
+  const loadGlobals = async () => ({ definitions: [user, other], builtins: [other], diagnostics: [] });
+
+  const defaultCatalog = await sessionSubagents(undefined, loadGlobals, "agent");
+  assert.deepEqual(defaultCatalog.definitions, [user, other]);
+
+  const bundle = { subagents: [], includeGlobalSubagents: true, disabledSkills: [] };
+  const bundledCatalog = await sessionSubagents(bundle, loadGlobals, "work");
+  assert.deepEqual(bundledCatalog.definitions, [
+    { ...user, catalogMode: "work" }, { ...other, catalogMode: "work" },
+  ]);
+  assert.deepEqual(bundledCatalog.builtins, [other]);
+});
