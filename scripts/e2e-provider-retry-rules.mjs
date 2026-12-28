@@ -39,6 +39,8 @@ try {
     ["removed rule", [], false],
   ]) {
     requests = 0;
+    const records = [];
+    sidecar.onProviderRetry = record => records.push(record);
     sidecar.allowProviderRetries = retry;
     sidecar.expectedProviderError = (error) => !retry && error?.code === "PROVIDER_ERROR" &&
       error.details?.providerStatus === 402 && /insufficient credits/i.test(error.message);
@@ -51,6 +53,12 @@ try {
         supportsReasoning: false, supportedThinkingLevels: ["off"] },
     }, `Check gateway: ${scenario}`);
     assert.equal(requests, retry ? 2 : 1, scenario);
+    assert.deepEqual(records.map(r => r.event), retry ? ["started", "attempt", "succeeded"] : []);
+    if (retry) {
+      assert.equal(records[1].providerStatus, 402);
+      assert.ok(records.every(r => r.requestId === records[0].requestId && r.turnId === records[0].turnId));
+      assert.doesNotMatch(JSON.stringify(records), /Insufficient credits|fixture-only|Check gateway|127\.0\.0\.1/i);
+    }
     assert.equal(events.some(({ event }) => event.type === "status" && event.status.activity?.phase === "retrying"), retry);
     assert.equal(events.some(({ event }) => event.type === "message_end" && event.message.content === "Recovered"), retry);
     assert.equal(events.filter(({ event }) => event.type === "error").length, retry ? 0 : 1);

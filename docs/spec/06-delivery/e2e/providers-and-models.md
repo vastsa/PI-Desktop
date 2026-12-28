@@ -1648,10 +1648,22 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   14. After a recovered tool response, keep the next response failing. Verify
       it receives ten fresh retries and terminates once with `retryAttempt: 10`.
       Restore the fixture, click Continue, and verify completion in the UI.
+  15. With infinite retry on, advance a fixture clock through one hour and
+      one day across setup and stream failures. Resume ten network waiters
+      while one healthy session continues. Race Stop and a duplicate wake.
+      Confirm single dispatch, no repeated tools and no changes to affinity.
+  16. Return a rule-matched 402 with `Retry-After: 120`. Check the minimum
+      despite wake hints. Alternate a socket reset, a 503 and a reset and
+      verify no transport rebuild. Verify two consecutive resets qualify.
+  17. Interrupt an automatic summary, then recover the failed chunk. Verify
+      one checkpoint commit, bounded manual behavior and immediate Stop.
+      Inspect provider logs on recovery and cancellation, including the last
+      error code, counts and no raw content. Hover or focus the compact row
+      after a minute and confirm elapsed time survives the next backoff.
 - **Expected**:
   - `terminated` is classified as `STREAM_FAILED`, and an upstream gateway
     `502`/`503`/`504` as retryable `PROVIDER_ERROR`.
-  - Non-429 transient failures share one bounded budget of ten retries after
+  - By default, non-429 transient failures share one budget of ten retries after
     the initial attempt, for eleven provider attempts total, shared by request
     setup and stream delivery. Each retry waits for an abortable bounded
     backoff, removes the entire failed assistant suffix from model context,
@@ -1661,9 +1673,9 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
     mixed-phase fixture spends one counter across both phases and makes eleven
     attempts in total, not one retry per phase. A complete successful response
     replenishes both retry budgets for the next tool round. Headers and partial
-    output do not. Observed waits without a
-    `Retry-After` header are 1, 2, 4, then 8 seconds for every later retry,
-    identical in both phases.
+    output do not. Without a `Retry-After` header, bounded non-429 retries
+    wait 1, 2, 4, then 8 seconds in both phases. In unattended mode the
+    schedule slows to 15, 30 and 60 seconds at 1, 5 and 15 minutes.
   - Only the failed request is replayed: the session, its transcript, and any
     completed tool call are untouched across every retry.
   - The recovered turn emits one terminal lifecycle and keeps the same visible
@@ -1674,8 +1686,8 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
     `PROVIDER_ERROR`. Both carry `retryAttempt: 10`. Available details include
     phase, stream timing, and provider status, without credentials or an
     unrestricted provider body.
-  - The 503 fixture waits for the server's `Retry-After` instead of the client
-    backoff. Non-429 server and fallback waits are capped at 8 seconds.
+  - The 503 fixture waits at least the server's `Retry-After` and the local
+    backoff. Only the bounded non-429 local schedule caps at 8 seconds.
   - A pre-stream 400/422 with the `(no body)` marker gets one silent repair
     request with `max_tokens`, `max_completion_tokens`, and `max_output_tokens`
     removed. The caller's payload rewrite remains active, the repair consumes no
@@ -1692,13 +1704,12 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
     not started and the result is `aborted`.
   - A mid-stream HTTP 429 is covered by E2E-149's separate ten-retry path; the
     two budgets do not draw from each other.
-  - Authentication, model-selection, context, and descriptive
+  - By default, authentication, model-selection, context and descriptive
     malformed-request failures do not enter either provider replay path. The
-    opaque empty-body 400/422 case and the explicit output-ceiling case are
-    the bounded repair exceptions described above. Infinite mode changes no
-    classification and only removes the retry
-    ceiling for admitted network/transient failures; it remains abortable and
-    is visibly marked with an unbounded retry indicator.
+    opaque empty-body and output-ceiling repairs stay bounded. Infinite mode
+    does not change classification or scoped rule matching. It removes the
+    ceiling and slows prolonged retries. The countdown has no denominator;
+    after a minute it includes the outage duration. Stop stays available.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/08-error-codes.md`,
   `08-meta/decisions-log.md` (D186, D259, D378), ADR 0050, ADR 0128, ADR 0206
@@ -1708,6 +1719,8 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   `provider-recovery-flow.test.ts` through real agent loops. Desktop socket
   failure, partial-stream recovery, Responses recovery, exhaustion, Continue,
   and eleven-tool-round recovery run in `scripts/e2e-provider-recovery.mjs`.
+  `node scripts/e2e-provider-retry-concurrent.mjs` covers simultaneous socket
+  recovery, a cancelled rate limit and a healthy stream in one sidecar.
   Existing classification coverage: `agent-errors.test.ts`,
   `provider-retry.test.ts`, `runtime.test.ts`, `subagent.test.ts`.
   Other scenario variants remain Draft.
@@ -1761,9 +1774,9 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
     reuses its visible assistant message id. The transcript has one assistant
     bubble and one terminal lifecycle; bounded retry diagnostics retain the
     phase, delay, and attempt number.
-  - Delay precedence is `retry-after-ms`, `retry-after` seconds, HTTP-date,
-    then exponential backoff with positive jitter. Server and fallback waits
-    are capped at 30 seconds and the wait is abortable.
+  - Valid `retry-after-ms`, `Retry-After` seconds or HTTP dates set the
+    minimum delay, even beyond the bounded local cap of 30 seconds. A wake
+    never advances a rate limit. The wait remains abortable.
   - Exhaustion emits one terminal `PROVIDER_RATE_LIMITED` assistant error and
     lifecycle event with `retryAttempt: 10` and `providerStatus: 429`; no
     eleventh retry occurs after the eleven provider attempts. The structured

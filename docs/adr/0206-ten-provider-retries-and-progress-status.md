@@ -32,14 +32,20 @@ made a per-turn budget the wrong scope.
    rotate accounts on a credit error, but retrying every authentication error
    across all providers would waste requests. Empty rules preserve defaults;
    matching a rule never grants a separate retry budget.
-3. Delays are unchanged apart from the 8-second cap on the non-429 schedule
-   after the first four waits, and provider headers, the 30-second 429 cap,
-   abortability, failed-request-only replay, and terminal diagnostics stay as
-   ADR 0091 and ADR 0128 define them.
+3. Bounded task retries keep their local caps. In unattended mode a shared
+   outage clock slows retries after 1, 5 and 15 minutes rather than giving up.
+   Respect server delays as floors even on a custom-rule failure: a short
+   client cap can otherwise amplify an upstream outage. Only pending network
+   waits can be expedited on reconnect. A successful HTTP response breaks
+   the unanswered-fetch streak, not the outage. Only completion ends both.
+   Automatic summaries retain successful chunks across transient failures;
+   manual operations and local quality/storage safeguards stay separate.
 4. The active-turn status renders a whole-second countdown from `retryDelayMs`
    and `since` plus the shared budget, for example
    `Retrying in 0s · attempt 9/10`, as a compact row that never creates
    intermediate transcript errors.
+   Log the last failure on Stop: a task that never exhausts its budget
+   would otherwise lose the only diagnostic when cancelled.
 
 ## Consequences
 

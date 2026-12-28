@@ -1,11 +1,6 @@
 import { createAsyncContinuationServices } from "./runtime/subagent-continuations";
-import {
-  app,
-  BrowserWindow,
-  ipcMain,
-  powerMonitor,
-  session,
-} from "electron";
+import { app, BrowserWindow, ipcMain, net, powerMonitor, session } from "electron";
+import { observeNetworkRestoration } from "./runtime/network-restoration";
 import { join } from "node:path";
 import {
   createDefaultLocalAppDeps,
@@ -1176,6 +1171,10 @@ app.on("browser-window-created", (_event, window) => {
 });
 void app.whenReady().then(() => {
   foregroundCacheWarming.observePowerMonitor(powerMonitor);
+  app.once("will-quit", observeNetworkRestoration({
+    net, powerMonitor, logger,
+    getSidecar: () => mainState.quitting ? null : getSidecar(),
+  }));
   installLiveMicrophonePermissionHandlers({
     targetSession: session.defaultSession,
     getMainWindow,

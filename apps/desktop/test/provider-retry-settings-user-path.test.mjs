@@ -58,6 +58,9 @@ const button = name => [...document.querySelectorAll("button")].find(el => el.te
 async function click(name) {
   const target = button(name);
   check(target && !target.disabled, "Missing or disabled: " + name);
+  // The menu closes when its anchor is outside the viewport. A real click
+  // scrolls the control into view; HTMLElement.click() alone does not.
+  target.scrollIntoView({ block: "center" });
   flushSync(() => target.click());
   await frame();
 }

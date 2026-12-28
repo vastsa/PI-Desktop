@@ -1,4 +1,7 @@
+import { retryDiagnostics } from "./retry-outage.js";
+import { networkRestored } from "./retry-wait.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getGlobalDispatcher } from "undici";
 import { Type } from "typebox";
 import type { AgentEventEnvelope } from "@pi-desktop/shared";
 import { DesktopAgentRuntime } from "./runtime.js";
@@ -17,10 +20,10 @@ const provider: RuntimeProviderConfig = {
 };
 
 type Failure = "network" | "rate-limit" | "stream";
-type Step = Failure | "tool" | "success" | "stall";
+type Step = Failure | "tool" | "success" | "stall" | "gateway" | "credits";
 
 /** Real provider adapter and agent loop; replace only fetch and the host edge. */
-function fixture(steps: Step[], retryAfterMs = 1) {
+function fixture(steps: Step[], retryAfterMs = 1, infiniteProviderRetry = false) {
   let requests = 0;
   let reads = 0;
   let abortedRequests = 0;
@@ -43,6 +46,10 @@ function fixture(steps: Step[], retryAfterMs = 1) {
       });
     }
     if (step === "network") throw new TypeError("fetch failed");
+    if (step === "gateway") return new Response("Gateway unavailable", { status: 503 });
+    if (step === "credits") return new Response("Insufficient credits", {
+      status: 402, headers: { "retry-after": "120" },
+    });
     if (step === "rate-limit")
       return new Response("Rate limited", {
         status: 429,
@@ -87,6 +94,7 @@ function fixture(steps: Step[], retryAfterMs = 1) {
   });
   vi.stubGlobal("fetch", fetch);
   const runtime = new DesktopAgentRuntime({
+    infiniteProviderRetry,
     sessionId: "fixture-session",
     mode: "agent",
     provider,
@@ -111,6 +119,7 @@ function fixture(steps: Step[], retryAfterMs = 1) {
     onEvent: (event) => events.push(event),
   });
   const subagent = new SubagentRun({
+    infiniteProviderRetry,
     definition: {
       name: "fixture",
       description: "Read fixture",
@@ -338,4 +347,103 @@ describe("provider recovery through real agent loops (#699)", () => {
       await f.runtime.dispose();
     }
   });
+});
+
+it("does not rebuild the pool for rejected fetches separated by a gateway response", async () => {
+  vi.useFakeTimers();
+  const f = fixture(["network", "gateway", "network", "success"]);
+  const before = getGlobalDispatcher();
+  try {
+    await settle(f.runtime.prompt("Recover across mixed failures."));
+    expect(f.requests()).toBe(4);
+    expect(getGlobalDispatcher() === before).toBe(true);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it.each(["session", "delegate"])("%s rebuilds only after two consecutive unanswered fetches", async owner => {
+  vi.useFakeTimers();
+  // Separate the scenarios by more than the process-wide rebuild throttle.
+  vi.setSystemTime(Date.parse(owner === "session" ? "2090-01-01" : "2090-01-02"));
+  const f = fixture(["network", "network", "success"], 1, true);
+  const before = getGlobalDispatcher();
+  const actions: unknown[] = [];
+  const observe = (row: unknown) => {
+    if (row && typeof row === "object" && "event" in row && row.event === "recovery") actions.push(row);
+  };
+  retryDiagnostics.subscribe(observe);
+  try {
+    const run = owner === "session" ? f.runtime.prompt("Recover.") : f.subagent.run();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(f.requests()).toBe(1);
+    expect(getGlobalDispatcher() === before).toBe(true);
+    await settle<unknown>(run);
+    expect(f.requests()).toBe(3);
+    expect(getGlobalDispatcher() === before).toBe(false);
+    expect(actions).toMatchObject([{ kind: owner, action: "rebuilt" }]);
+  } finally {
+    retryDiagnostics.unsubscribe(observe);
+    await f.runtime.dispose();
+  }
+});
+
+it("honors a 120s deadline on a rule-matched 402 without replaying the preceding tool", async () => {
+  vi.useFakeTimers();
+  const f = fixture(["tool", "credits", "success"]);
+  f.runtime.setProviderRetryRules([{ providerId: provider.id, statusCode: 402 }]);
+  f.runtime.setInfiniteProviderRetry(true);
+  try {
+    const run = f.runtime.prompt("Read and report.");
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(f.requests()).toBe(2);
+    await settle(run);
+    expect(f.requests()).toBe(3);
+    expect(f.reads()).toBe(1);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+for (const owner of ["session", "delegate"]) {
+  it(`${owner} keeps one outage across setup and stream errors, then resets after the tool`, async () => {
+    vi.useFakeTimers();
+    const f = fixture(["gateway", "stream", "tool", "gateway", "success"], 1, true);
+    const log: unknown[] = [];
+    const observe = (entry: unknown) => { log.push(entry); };
+    retryDiagnostics.subscribe(observe);
+    try {
+      if (owner === "session") await settle(f.runtime.prompt("Read and report."));
+      else expect((await settle(f.subagent.run())).status).toBe("completed");
+      expect(log).toMatchObject([
+        { event: "started", kind: owner },
+        { event: "attempt", attempt: 1, localMs: 1000, providerStatus: 503, phase: "request" },
+        { event: "attempt", attempt: 2, localMs: 2000, providerStatus: 200, phase: "stream" },
+        { event: "succeeded", attempt: 2 },
+        { event: "started" }, { event: "attempt", attempt: 1, localMs: 1000 }, { event: "succeeded" },
+      ]);
+      expect(f.reads()).toBe(1);
+    } finally {
+      retryDiagnostics.unsubscribe(observe);
+      await f.runtime.dispose();
+    }
+  });
+}
+
+it("continues the original request after an hour offline and sends once after duplicate wakeups", async () => {
+  vi.useFakeTimers();
+  const f = fixture([...Array<Step>(91).fill("network"), "success"], 1, true);
+  try {
+    const run = f.runtime.prompt("Report once online.");
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(f.requests()).toBe(91);
+    networkRestored("online");
+    networkRestored("resume");
+    await settle(run, 6);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(f.requests()).toBe(92);
+    expect(f.events.filter(({ event }) => event.type === "message_end" && event.message.status === "complete")).toHaveLength(1);
+  } finally {
+    await f.runtime.dispose();
+  }
 });

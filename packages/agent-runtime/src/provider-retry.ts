@@ -77,14 +77,9 @@ export function isTransientProviderRetryCode(code: string): boolean {
   return TRANSIENT_RETRY_CODES.has(code);
 }
 
-/**
- * Statuses whose response headers can carry a usable retry delay. Gateway 5xx
- * and 408/409 responses often ship `Retry-After`, so keeping their headers lets
- * a transient retry honor server pacing instead of guessing a backoff.
- */
+/** Scoped #3067 rules can admit any HTTP error. Capture does not grant a retry. */
 export function carriesRetryDelayHeaders(status: number | undefined): boolean {
-  if (status === undefined) return false;
-  return status === 429 || status === 408 || status === 409 || status >= 500;
+  return status !== undefined && status >= 400 && status <= 599;
 }
 
 /** OpenAI-style SDK clients summarize an unreadable failure as "<status> status code (no body)". */
@@ -247,6 +242,8 @@ export type ProviderRetryController = {
   /** Cause captured for the attempt that just failed, when the fetch rejected. */
   failure?: () => ProviderFetchFailure | undefined;
   localFailure?: () => Error | undefined;
+  /** Task requests share one outage across setup and stream retries. */
+  outage?: import("./retry-outage.js").RetryOutage;
   onRetry?: (input: {
     error: ClassifiedAgentError;
     phase: ProviderRetryPhase;
@@ -297,37 +294,22 @@ function headerValue(
   return entry?.[1];
 }
 
-function boundedServerDelay(
-  value: number,
-  maxDelayMs = PROVIDER_RATE_LIMIT_MAX_DELAY_MS,
-): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(maxDelayMs, Math.max(0, Math.ceil(value)));
-}
-
-/**
- * Read the server's requested delay in OpenCode's order of precedence:
- * provider milliseconds, `Retry-After` seconds, then `Retry-After` HTTP-date.
- * Returns undefined when no usable header is present.
- */
-function serverRetryDelayMs(
+/** Strict numeric hints or HTTP dates only. Avoid parseFloat prefixes and Date.parse's numeric fallbacks. */
+export function serverRetryDelayMs(
   headers: Readonly<Record<string, string>> | undefined,
   maxDelayMs: number,
   now: number,
 ): number | undefined {
-  const retryAfterMs = headerValue(headers, "retry-after-ms")?.trim();
-  if (retryAfterMs) {
-    const parsed = Number.parseFloat(retryAfterMs);
-    if (!Number.isNaN(parsed)) return boundedServerDelay(parsed, maxDelayMs);
-  }
-  const retryAfter = headerValue(headers, "retry-after")?.trim();
-  if (retryAfter) {
-    const seconds = Number.parseFloat(retryAfter);
-    if (!Number.isNaN(seconds)) {
-      return boundedServerDelay(seconds * 1_000, maxDelayMs);
+  for (const name of ["retry-after-ms", "retry-after"]) {
+    const value = headerValue(headers, name)?.trim();
+    if (!value) continue;
+    const delay = /^\d+(?:\.\d+)?$/.test(value)
+      ? Math.ceil(Number(value) * (name === "retry-after" ? 1000 : 1))
+      : name === "retry-after" && /^[a-z]{3,9}[, ]/i.test(value) && /\d\d:\d\d:\d\d/.test(value)
+        ? Date.parse(value) - now : NaN;
+    if (Number.isSafeInteger(delay) && delay <= Number.MAX_SAFE_INTEGER - now) {
+      return Math.min(maxDelayMs, Math.max(0, delay));
     }
-    const dateMs = Date.parse(retryAfter) - now;
-    if (!Number.isNaN(dateMs)) return boundedServerDelay(dateMs, maxDelayMs);
   }
   return undefined;
 }
@@ -562,9 +544,6 @@ export function createProviderRetryStream(
   createStream: StreamFactory,
   controller: ProviderRetryController,
 ): AssistantMessageEventStream {
-  // Keep the context in the signature: it prevents callers from accidentally
-  // building a retry stream around a different request than the provider call.
-  void context;
   const outer = createAssistantMessageEventStream();
   const sleep = controller.sleep ?? delayWithAbort;
 
@@ -582,6 +561,7 @@ export function createProviderRetryStream(
         : outputCeiling !== undefined
           ? withClampedOutputLimit(options, outputCeiling)
           : withoutDerivedOutputLimit(options);
+      controller.outage?.beginAttempt(context.messages.length);
       const opened = createStream({
         ...requestOptions,
         maxRetries: 0,
@@ -598,6 +578,9 @@ export function createProviderRetryStream(
         const localFailure = controller.localFailure?.();
         if (localFailure) throw localFailure;
         if (event.type === "start") sawStart = true;
+        if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_start") {
+          controller.outage?.observedOutput();
+        }
         if (
           !sawStart &&
           event.type === "error" &&
@@ -663,6 +646,10 @@ export function createProviderRetryStream(
       // The failed event has already ended this inner stream. Awaiting its
       // result keeps providers with deferred cleanup from overlapping retries.
       await inner.result();
+      if (controller.outage) {
+        await controller.outage.wait({ ...retry, phase: "request", headers: controller.headers(), signal: options.signal });
+        continue;
+      }
       const delayMs =
         retry.error.code === "PROVIDER_RATE_LIMITED"
           ? providerRateLimitDelayMs(

@@ -55,6 +55,17 @@ of 128K or less stay unchanged. The usage ring updates immediately; reducing
 the window can trigger automatic compaction before the next request, not in
 the middle of a response. Check the ring details for the effective window.
 
+## Keep a running task going through an outage
+
+In **Settings → Agent Behavior**, enable **Retry until success** before
+starting the task. Keep the app running. Eligible failures, including those
+while automatically summarizing context, retry less often during long
+outages. A provider can require a longer wait. **Retry policy** adds
+provider-specific exceptions; it does not enable unlimited retries by itself.
+Requests may incur charges until you press Stop. Hover or focus the countdown
+for the last error. After stopping, open the logs folder from **About** and
+look for `provider.retry.stopped` in `app/provider.log`.
+
 ## Working with the docs
 
 The documentation is English-first at the source-of-truth level. The [中文入口](/zh-CN/)

@@ -1,3 +1,5 @@
+import { retryDiagnostics } from "./retry-outage.js";
+import { networkRestored } from "./retry-wait.js";
 import { parseMcpServerIds, parseMcpToolNames } from "./mcp-tool-selection.js";
 /**
  * Node pi agent sidecar.
@@ -34,11 +36,7 @@ import { matchesExpectedTurnId } from "./turn-target.js";
 import { applyNodeNetworkProxy } from "./node-proxy.js";
 import { applyAdditiveDefaultCaCertificates } from "./system-ca.js";
 import { NATIVE_PI_SESSION_PREFIX } from "./native-pi-session-id.js";
-import {
-  parseModeLaunchParams,
-  parseModePromptTurn,
-  parseModeTurnNotice,
-} from "./modes/mode-params.js";
+import { parseModeLaunchParams, parseModePromptTurn, parseModeTurnNotice } from "./modes/mode-params.js";
 import {
   acceptsCodemodePreference,
   isCommandShellOption,
@@ -416,24 +414,24 @@ async function runtimeFor(
   return runtime;
 }
 
-// Host notifications (permissions.request never reaches us — main forwards
-// it to the renderer directly; re-emitting it here would duplicate the
-// permission dialog delivery).
+// Private sidecar notification: never enters the transcript or renderer event stream.
+retryDiagnostics.subscribe(record => {
+  try { notify("agent.providerRetry", record); }
+  catch { /* A failed diagnostics sink must not interrupt model work. */ }
+});
 
 async function handle(method: string, params: any, admission?: ReportAdmission): Promise<unknown> {
   const schedulerDispatch = await dispatchSubagentSchedulerRpc(method, params ?? {}, subagentScheduler);
   if (schedulerDispatch.handled) return schedulerDispatch.result;
   switch (method) {
+    case "agent.networkRestored":
+      if (params?.reason === "online" || params?.reason === "resume") networkRestored(params.reason);
+      return { ok: true };
     case "sidecar.configure": {
       // Main owns host-core; sidecar only keeps config metadata.
       if (params && typeof params === "object" && "networkProxy" in params) {
-        applyNodeNetworkProxy(
-          normalizeNetworkProxy(params.networkProxy),
-          process.env,
-          typeof params.systemProxyRelayUrl === "string"
-            ? params.systemProxyRelayUrl
-            : undefined,
-        );
+        const relay = typeof params.systemProxyRelayUrl === "string" ? params.systemProxyRelayUrl : undefined;
+        applyNodeNetworkProxy(normalizeNetworkProxy(params.networkProxy), process.env, relay);
       }
       return { ok: true, mode: "host-proxy" };
     }

@@ -208,10 +208,9 @@ truncated tool calls retain their existing behavior.
    row. Restoring the reference preserves its path and range metadata.
 7. snapshot the effective shell ID and dialect for the turn
 8. start pi turn with the resolved session configuration and effective
-   thinking level; HTTP 429 setup and stream failures use the runtime-owned
-   silent ten-retry budget, while other transient transport/provider failures
-   share a runtime-owned bounded ten-retry budget across the setup and stream
-   phases (D127, D186, D245, D258, D378)
+   thinking level. By default, rate limits and other admitted failures have
+   separate ten-retry budgets shared across setup and stream phases. See
+   §5d for unattended recovery (D127, D186, D245, D258, D378).
 9. stream normalized answer and thinking events to UI
 10. on tool calls, delegate to Rust host bridge with the durable `sessionId`;
     host resolves the session-bound workspace root
@@ -227,7 +226,7 @@ While an active turn has no new transcript row, the runtime emits a normalized
 handoff, `waiting-model` while a provider request waits for its first assistant
 event, `preparing` after a tool batch and before the next request,
 `compacting` during a context checkpoint, `recovering` during a silent-turn
-re-run, `retrying` during a bounded provider backoff, and `waiting-subagents`
+re-run, `retrying` during provider backoff, and `waiting-subagents`
 while the parent waits for delegated work (including each running target's
 latest coarse child action). The renderer keeps the phase scoped to the session
 and clears it when assistant or tool activity starts, or when the turn
@@ -246,7 +245,7 @@ throughput-limit HTTP 429s use one response-recovery policy. pi-ai's nested
 adapter retry is disabled for this path so the runtime can share one budget
 across both phases.
 
-`PROVIDER_RATE_LIMITED` receives at most ten retries after the initial
+By default `PROVIDER_RATE_LIMITED` receives at most ten retries after the initial
 attempt, for eleven provider attempts total. A setup 429 is retried inside the
 provider stream adapter. A mid-stream 429 removes the failed assistant from
 the next model context and calls `continue()` in the same turn. Both phases
@@ -270,12 +269,12 @@ content in one bubble. End events are emitted once by the final successful or
 exhausted attempt. An abort during the wait cancels the timer and prevents the
 next provider request.
 
-The delay follows the OpenCode-style order `retry-after-ms`, `retry-after`
-seconds, `retry-after` HTTP-date, then exponential backoff. The fallback starts
-at 2 seconds and grows exponentially with up to 25% positive jitter; every
-server or calculated value is capped at 30 seconds. The runtime captures the
-failed response status and headers from fetch because pi-ai's ordinary response
-callback only covers an established response.
+Bounded rate-limit waits start at 2 seconds and grow exponentially with up
+to 25% positive jitter; the **local** delay caps at 30 seconds. Capture HTTP
+error hints at fetch, including 4xx responses admitted by a scoped rule.
+For task retries use the greater of the local delay and the first valid
+`retry-after-ms`, `Retry-After` seconds or HTTP date. Ignore invalid or
+expired hints. A long server deadline must not overflow a platform timer.
 
 The main turn's idle watchdog measures each active provider attempt separately;
 retry backoff is outside that clock. Its default is 180 seconds with no provider
@@ -357,30 +356,33 @@ the transient retry budget or add backoff, and the caller's `onPayload` rewrite
 remains active. A second failure of the same kind is terminal, and an abort
 before the repair starts prevents the repair request.
 
-The non-429 delay honors the server first: `retry-after-ms`, `retry-after`
-seconds, then `retry-after` HTTP-date, capped at 8 seconds. Captured headers are
-retained for every status that can carry a usable delay (429, 408, 409, and
-5xx), not for 429 alone. Without a usable header the wait is a plain doubling
-schedule of 1, 2, 4, then remains at the 8-second cap for later retries. The
-schedule is identical in the request and stream phases so a fault that moves
-between them keeps one predictable rhythm. It is deterministic — no jitter —
-because it paces one failed request rather than a synchronized rate-limit burst.
-A server-stated delay wins outright, including one shorter than the scheduled
-wait.
+Bounded non-429 retries wait 1, 2, 4, then 8 seconds locally. For **Retry
+until success**, one outage clock starts at the first admitted failure and
+spans setup and stream failures, even when the error class changes. Wait
+1/2/4/8 seconds (then 8) in minute one, 15 seconds from minute one, 30 from
+minute five, and 60 from minute fifteen, subject to the server floor above.
+A complete response including a tool call resets the clock. Never infer
+completion from a partial response or from restored connectivity.
+
+The desktop sends an internal `agent.networkRestored` hint on an observed
+offline-to-online transition or online resume. Only pending network waits
+may advance, staggered over 0–5 seconds, never before a server deadline.
+Keep the normal timer as fallback. Stop cancels the wait and a race between
+Stop, the timer and a hint cannot send twice. Leave active requests, proxy
+settings, model, thinking level, conversation identity and cache keys alone.
 
 Only the failed request is replayed. The session, its transcript, and its tool
 state are untouched: the failed assistant is removed from the next model context
 and the same visible message id is reused, so a retry never restarts the turn or
 re-runs a completed tool call.
 
-The application setting `infiniteProviderRetry` is off by default. When enabled,
-the main session and its builtin subagents skip only the ten-retry ceiling for
-`NETWORK_ERROR`, `TIMEOUT`, `STREAM_FAILED`, retryable `PROVIDER_ERROR`
-(including 5xx gateway failures), and `PROVIDER_RATE_LIMITED`. The same backoff,
-`Retry-After` precedence, visible retry status, and abort/Stop path remain in
-force. Non-retryable errors, context recovery, compaction, and tool execution
-keep their existing behavior. The setting can keep billing requests alive
-indefinitely until the user stops the turn.
+`infiniteProviderRetry` defaults to off. It removes both retry-count and
+elapsed-time cutoffs for eligible main-session and delegate failures. For
+automatic model summaries retry only the failed provider operation, keeping
+completed chunks and correction limits. Budget, quality, storage and local
+errors are not network failures. Manual compaction and independent one-shots
+keep their own policies. This is not cross-restart task replay. Continued
+attempts can incur usage until the user stops the task.
 
 `providerRetryRules` supplements the default policy without changing its
 budgets, pacing or cancellation. An absent or empty list enables no additional
@@ -394,9 +396,10 @@ Changing rules applies to the next turn, including on a reused runtime.
 
 `infiniteProviderRetry` remains an independent boolean, normalized to `false`
 when absent. A custom rule does not by itself enable infinite retries.
-Main-session and subagent retries are abortable and report their backoff through
-the normalized status event. The `retrying` activity carries the classified
-error code, bounded/redacted provider message, and HTTP status when known.
+Main-session and subagent retries are abortable. Main requests and automatic
+session summaries publish `retrying` with the classified cause, bounded error
+message and HTTP status when known. Delegates keep their parent wait surface;
+their retry diagnostics carry the parent tool call ID.
 
 When the retry budget is exhausted, the final assistant error and lifecycle
 `error` are emitted once. Provider failures carry bounded diagnostics in
@@ -412,10 +415,11 @@ enter the event or log. The active-turn status shows the remaining backoff and
 the retry budget as `Retrying in 0s · attempt 9/10` in English.
 
 Each retry builds a new request, stream, and `AbortController`; the one piece of
-state a retry shares is the process-wide undici dispatcher. When the same origin
-fails twice in a row without any response and no fresh attempt reaches it, the
-transport is rebuilt once (throttled to one rebuild every 30 seconds, never for
-`dns`) before the next attempt, so the retry does not replay into a pool whose
+state a retry shares is the process-wide undici dispatcher. Track unanswered
+fetches separately per task caller. Any HTTP response, even a 503, breaks
+the streak. Two consecutive failures for the same origin can rebuild the
+transport (at most once per 30 seconds across all callers, never for DNS or
+certificate verification errors) before the next attempt, so it avoids a pool whose
 connection is already dead. The rebuild installs the replacement before closing
 the previous dispatcher and closes it gracefully, and it reproduces the
 configured route, so another session's in-flight request finishes on the pool it
@@ -807,9 +811,10 @@ own `streamSimple` clamp agrees. Superseded instruction snapshots are never
 charged against the output budget.
 
 The incoming user prompt participates in budgeting before the first provider
-request. The automatic summary request retries transient provider failures
-under a bounded pi-ai retry policy (3 retries, 2s/4s/8s backoff, cancelled by
-Stop); deterministic failures such as quota or auth return at once. The
+request. By default, summaries use the bounded pi-ai policy (3 retries,
+2s/4s/8s backoff, cancelled by Stop). During automatic compaction in an
+unattended turn, the task policy in §5d owns provider recovery instead;
+never stack both retry loops. Manual summaries remain bounded. The
 preflight guard sizes the prompt pi actually serializes — tool results already
 capped — rather than the raw messages, with the CJK correction the output-cap
 estimator carries (Han, kana, and Hangul run ~1 token per character, not the
@@ -1339,7 +1344,7 @@ provider/model, its declared tools, and the same host connection. A pinned or
 explicitly selected delegation model uses the exact provider/model binding
 saved in Settings for its effective thinking capability; Pi catalog supplies
 the baseline only. It runs under
-the same bounded provider retry policy as the parent. A delegate has no turn
+the same provider retry policy as the parent. A delegate has no turn
 limit: it ends when it finishes, fails, or is cancelled. A turn-scoped Stop
 does not cancel background delegates. A document that
 still declares `maxTurns` loads normally and the key is ignored like any other

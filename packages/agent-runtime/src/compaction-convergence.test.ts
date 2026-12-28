@@ -77,6 +77,7 @@ async function fixture(options: {
   contextWindow?: number;
   maxTokens?: number;
   contextStrategy?: string;
+  retryPaymentRequired?: boolean;
 }) {
   const turnBodies: Body[] = [];
   const summaryBodies: Body[] = [];
@@ -122,6 +123,9 @@ async function fixture(options: {
   const runtimeOptions: ConstructorParameters<typeof DesktopAgentRuntime>[0] = {
     sessionId: "convergence", mode: "agent", provider, history: options.history ?? [],
     thinkingLevel: options.thinkingLevel ?? "off",
+    ...(options.retryPaymentRequired ? {
+      infiniteProviderRetry: true, providerRetryRules: [{ providerId: provider.id, statusCode: 402 }],
+    } : {}),
     ...(options.compaction ? { compaction: options.compaction } : {}),
     ...(options.contextStrategy ? { contextStrategy: options.contextStrategy } : {}),
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
@@ -166,6 +170,36 @@ function toolLoop(rounds: number) {
 }
 
 describe("compaction convergence across generations (#3099)", () => {
+  it("recovers only the automatic summary after a completed tool and saves one checkpoint", async () => {
+    const f = await fixture({
+      retryPaymentRequired: true,
+      turn: toolLoop(1),
+      summary: index => index === 1
+        ? { kind: "status", status: 402, message: "payment required" }
+        : { kind: "text", text: summaryText("recovered") },
+    });
+    await f.prompt("Finish the read.");
+    expect(f.timeline).toEqual(["turn", "tool", "summary", "summary", "checkpoint", "turn"]);
+    expect(summaryPrompt(f.summaryBodies[1]!)).toBe(summaryPrompt(f.summaryBodies[0]!));
+    expect(f.checkpoints[0]!.summary).toContain("recovered");
+    expect(f.errors()).toEqual([]);
+    expect(f.events.some(({ event }) => event.type === "status" && event.status.activity?.phase === "retrying"
+      && event.status.activity.error?.providerStatus === 402)).toBe(true);
+  });
+
+  it("does not apply automatic payment recovery to manual compaction", async () => {
+    const f = await fixture({
+      retryPaymentRequired: true,
+      turn: toolLoop(0),
+      summary: index => index === 1
+        ? { kind: "status", status: 402, message: "payment required" }
+        : { kind: "text", text: summaryText("unexpected") },
+    });
+    await f.prompt("Read this.");
+    await expect(f.runtime.compactManually()).rejects.toThrow(/compaction failed/);
+    expect(f.timeline).toEqual(["turn", "summary"]);
+  });
+
   it("compacts several times in one long turn, each checkpoint bounded and smaller than the context it replaced", async () => {
     const f = await fixture({ turn: toolLoop(3) });
     await f.prompt("Work through the rounds.");

@@ -94,6 +94,39 @@ test("a non-tail live turn renders running and open until its rows settle", asyn
   }
 });
 
+test("the live retry row counts down separately from the outage and clears on recovery", async (t) => {
+  const ssr = await slotSsr(t);
+  const { ChatTranscript } = await ssr.load("/src/features/chat/transcript/ChatTranscript.tsx");
+  const { useAppStore } = await ssr.load("/src/stores/app-store.ts");
+  const sessionId = "retry";
+  const now = Date.parse("2026-10-29T00:15:00Z");
+  t.mock.method(Date, "now", () => now);
+  const messages = [{ id: "ask", role: "user", content: "Inspect", createdAt: "2026-10-29T00:00:00Z" }];
+  const render = (activity) => {
+    Object.assign(useAppStore.getInitialState(), { agentStatuses: { [sessionId]: { sessionId, activity, isRunning: true } } });
+    return ssr.render(createElement(ChatTranscript, { sessionId, isRunning: true, messages }));
+  };
+  const retry = { phase: "retrying", attempt: 3, since: now, retryDelayMs: 8000 };
+  const legacy = render(retry);
+  assert.match(legacy, /Retrying in 8s · attempt 3\/10/);
+  assert.doesNotMatch(legacy, /role="tooltip"|working-elapsed/);
+  const infinite = { ...retry, infinite: true, outageSince: now - 59_999 };
+  assert.match(render(infinite), />Retrying in 8s · attempt 3<\/span>/);
+  assert.match(render({ ...infinite, outageSince: now - 60_000 }), /attempt 3 · 1 min elapsed/);
+  const waiting = render({
+    ...infinite, attempt: 37, outageSince: now - 840_000, since: now - 18_000, retryDelayMs: 60_000,
+    lastAttemptMs: 350, error: { code: "PROVIDER_RATE_LIMITED", providerStatus: 429, message: "Slow down" },
+  });
+  assert.match(waiting, />Retrying in 42s · attempt 37 · 14 min elapsed<\/span>/);
+  assert.doesNotMatch(waiting, /working-elapsed|∞/);
+  const description = waiting.match(/tabindex="0" aria-describedby="([^"]+)"/i)?.[1];
+  assert.ok(description && waiting.includes(`id="${description}"`));
+  assert.match(waiting, /role="tooltip"[\s\S]*rate-limiting requests[\s\S]*PROVIDER_RATE_LIMITED · HTTP 429[\s\S]*Elapsed: 14m · Last attempt: 350 ms[\s\S]*Slow down/);
+  const recovered = render({ phase: "waiting-model", since: now });
+  assert.doesNotMatch(recovered, /role="tooltip"|Retrying|Slow down/);
+  assert.match(recovered, /working-elapsed/);
+});
+
 test("a single untimed wait follows the latest accepted steering, not a newer optimistic message", async (t) => {
   const ssr = await slotSsr(t);
   const { ChatTranscript } = await ssr.load("/src/features/chat/transcript/ChatTranscript.tsx");

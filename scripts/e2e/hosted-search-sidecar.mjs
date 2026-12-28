@@ -111,6 +111,12 @@ export class OfflineSidecar {
       else pending.resolve(frame.result);
       return;
     }
+    if (frame.method === "agent.providerRetry") {
+      assert.ok(this.allowProviderRetries, "unexpected retry diagnostic");
+      assert.equal(typeof frame.params?.sessionId, "string");
+      this.onProviderRetry?.(frame.params);
+      return;
+    }
     if (frame.method === "agent.modelBindings") {
       // Bindings are metadata, not a turn event used by these assertions.
       assert.equal(typeof frame.params?.sessionId, "string");

@@ -152,6 +152,15 @@ record.
 - host/agent spawn, handshake, and unexpected exit;
 - session create/delete;
 - prompt accepted/aborted;
+- model task retries in `logs/app/provider.log`: `provider.retry.started`,
+  `.attempt` for each scheduled retry, `.recovery` for transport rebuild,
+  throttle or expedited waits, and `.succeeded` or `.stopped` with cumulative
+  elapsed time, retry count and last failure. Correlate by logical request,
+  session, turn and parent tool call where known. Only bounded identifiers,
+  error and HTTP codes, network route, phase, sizes, timings, observed header
+  and output flags and recovery actions are allowed. Never write provider
+  prose, addresses, prompt, thinking, tool contents or response headers in
+  these events. They are local diagnostics, not transcript messages;
 - failed context compaction: one `session.compaction.failed` record and one
   `session.compaction.request_shape` record per summary request. The failure
   record carries only provider/model identifiers, closed-vocabulary failure
@@ -236,7 +245,7 @@ There is no remote telemetry pipeline or cloud crash analytics in the MVP.
 
 ## 9. Retention
 
-- app/host/agent category logs: rotate each category file at 5 MB and keep two
+- app/host/agent category logs: rotate each category file at 5 MiB and keep two
   rotated files beside it (`<category>.1.log`, `<category>.2.log`);
 - audit log (SQLite): retained with the database and pruned according to the
   host retention policy;

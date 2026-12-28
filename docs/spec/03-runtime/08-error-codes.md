@@ -502,11 +502,11 @@ abortable and reset after a complete successful model response, including a
 tool-call response, in both the main session and builtin subagents. Headers,
 partial output, and phase changes do not replenish them. Terminal exhaustion
 reports `retryAttempt: 10` from the applicable budget even after retry activity
-cleanup. The 429 path honors `retry-after-ms`, `retry-after` seconds, and
-HTTP-date headers before client backoff and caps a wait at 30 seconds; the
-non-429 path applies the same precedence with an 8-second cap and otherwise
-waits 1, 2, 4, then remains at 8 seconds for later retries. Only the failed
-request is replayed; the session and its tool state are untouched. A
+cleanup. For sessions and delegates, valid provider delay hints are minimum
+waits, even when a custom rule admits the HTTP failure. See [provider
+recovery](02-agent-runtime.md#5d-bounded-provider-recovery-and-diagnostics-d186-d245-d259-d378-adr-0091-adr-0128-adr-0206)
+for the bounded and unattended schedules. Only the failed request is
+replayed; the session and its tool state are untouched. A
 non-retryable `PROVIDER_ERROR` from a malformed 400/422 request, a deterministic
 adapter option/mapping validation error, or a non-network JavaScript runtime
 error (`TypeError`, `RangeError`, `ReferenceError`, `URIError`, `EvalError`)
@@ -529,10 +529,10 @@ classification, and missing local provider credentials map to terminal
 policy. Optional `providerRetryRules` may additionally admit an otherwise
 terminal provider response (for example, a gateway's 402 credit error) for a
 specific provider. They never override a local failure or cancellation.
-`infiniteProviderRetry` is false by default; when true it removes only the
-retry-count ceiling for admitted session failures, including rule matches.
-Backoff, `Retry-After` and cancellation are unchanged. API usage may continue
-until the user stops the turn.
+`infiniteProviderRetry` is false by default; when true it removes the
+retry-count ceiling for eligible session errors, including rule matches.
+Long outages slow down without requiring interaction. Stop remains available;
+API usage may continue until the user stops the turn.
 
 A `NETWORK_ERROR` carries the failing transport layer as bounded `details`:
 `networkCategory` (`dns`, `tls`, `timeout`, `refused`, `unreachable`, `reset`,

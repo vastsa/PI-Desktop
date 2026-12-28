@@ -125,12 +125,16 @@ export function runActivityLabel(
       return t("chat.compactingContext");
     case "recovering":
       return t("chat.recoveringTurn");
-    case "retrying":
-      return t("chat.retryingModel", {
+    case "retrying": {
+      const label = t(activity.infinite ? "chat.retryingModelInfinite" : "chat.retryingModel", {
         delaySeconds: retryDelaySeconds(activity, now),
         attempt: activity.attempt,
-        maxAttempts: activity.infinite ? "∞" : PROVIDER_RETRY_MAX_RETRIES,
+        maxAttempts: PROVIDER_RETRY_MAX_RETRIES,
       });
+      const minutes = activity.outageSince === undefined
+        ? 0 : Math.floor((now - activity.outageSince) / 60_000);
+      return minutes > 0 ? `${label} · ${t("chat.retryElapsedMinutes", { minutes })}` : label;
+    }
     case "waiting-subagents":
       return waitingSubagentsLabel(activity, t);
     case "expert-checking":
@@ -498,6 +502,20 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
   );
   const label = runActivityLabel(activity, t as Translate, now);
   const retryError = activity.phase === "retrying" ? activity.error : undefined;
+  const retryTiming: string[] = [];
+  if (activity.phase === "retrying" && retryError) {
+    if (activity.outageSince !== undefined) {
+      retryTiming.push(t("chat.retryElapsed", {
+        duration: formatToolDuration((now - activity.outageSince) / 1000),
+      }));
+    }
+    if (activity.lastAttemptMs !== undefined) {
+      const ms = activity.lastAttemptMs;
+      retryTiming.push(t("chat.retryLastAttempt", {
+        duration: ms < 1000 ? `${Math.round(ms)} ms` : formatToolDuration(ms / 1000),
+      }));
+    }
+  }
 
   // The plate hangs off the tail row inside `.thread-scroll`, whose
   // `overflow: auto` clips it, and the conversation bar paints over the same
@@ -603,6 +621,7 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
           </span>
         </span>
         <span className="run-activity-error-message selectable">
+          {retryTiming.length > 0 && <>{retryTiming.join(" · ")}<br /></>}
           {retryError.message}
         </span>
       </span>
@@ -625,7 +644,7 @@ export function RunActivityIndicator({ activity }: { activity: AgentActivity }) 
         <span />
       </span>
       {labelContent}
-      {activity.phase !== "steering-pending" && (
+      {activity.phase !== "steering-pending" && activity.phase !== "retrying" && (
         <span className="working-elapsed" aria-hidden="true">{elapsed}</span>
       )}
     </div>

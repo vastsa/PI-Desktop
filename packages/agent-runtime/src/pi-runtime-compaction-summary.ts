@@ -14,6 +14,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { addSummaryUsage } from "./compaction-summary-input.js";
+import { completeAutomaticSummary, type AutomaticSummaryRetry } from "./compaction-summary-retry.js";
 import {
   estimateSummaryTokens,
   rejectSummaryText,
@@ -132,13 +133,15 @@ function correctionNote(kind: SummaryRejection, target: number): string {
   return `\n\nYour previous attempt at this summary was rejected because ${REJECTION_TEXT[kind]}. Write the complete summary again in at most ${target} tokens, keeping only what the next step needs.`;
 }
 
+type SummaryRetry = RetryPolicy | AutomaticSummaryRetry;
+
 type SummaryRequestOptions = {
   previousSummary?: string;
   customInstructions?: string;
   errorLabel?: string;
   thinkingLevel?: RuntimeThinkingLevel;
   signal?: AbortSignal;
-  retry?: RetryPolicy;
+  retry?: SummaryRetry;
   callbacks?: RetryCallbacks;
   /** Overrides the new/update prompt; receives the target token count. */
   prompt?: (target: number) => string;
@@ -176,14 +179,18 @@ async function sendSummaryRequest(
   let response: AssistantMessage;
   const errorLabel = options.errorLabel ?? "Summarization";
   try {
-    response = await retryAssistantCall(
-      () => models.completeSimple(model, context, requestOptions),
-      options.retry,
-      options.signal,
-      options.callbacks,
-    );
+    // Exactly one retry owner. The bounded pi policy remains unchanged for
+    // manual compaction and for sessions without unattended recovery.
+    response = options.retry && "provider" in options.retry
+      ? await completeAutomaticSummary(models, model, context, requestOptions, options.retry)
+      : await retryAssistantCall(
+          () => models.completeSimple(model, context, requestOptions),
+          options.retry,
+          options.signal,
+          options.callbacks,
+        );
   } catch (error) {
-    if (options.signal?.aborted) {
+    if (options.signal?.aborted || (options.retry && "provider" in options.retry && error instanceof Error && error.name === "AbortError")) {
       return {
         ok: false,
         error: new CompactionError(
@@ -301,7 +308,7 @@ export async function generateSummaryWithUsage(
   customInstructions: string | undefined,
   previousSummary: string | undefined,
   thinkingLevel: RuntimeThinkingLevel | undefined,
-  retry: RetryPolicy | undefined,
+  retry: SummaryRetry | undefined,
   callbacks: RetryCallbacks | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Result<{ text: string; usage: Usage }>> {
@@ -324,7 +331,7 @@ export async function compact(
   budget: SummaryRequestBudget,
   customInstructions: string | undefined,
   thinkingLevel: RuntimeThinkingLevel | undefined,
-  retry: RetryPolicy | undefined,
+  retry: SummaryRetry | undefined,
   callbacks: RetryCallbacks | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Result<CompactResult>> {

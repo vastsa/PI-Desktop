@@ -790,8 +790,9 @@ describe("bounded transient provider retry", () => {
     expect(carriesRetryDelayHeaders(409)).toBe(true);
     expect(carriesRetryDelayHeaders(502)).toBe(true);
     expect(carriesRetryDelayHeaders(503)).toBe(true);
-    expect(carriesRetryDelayHeaders(400)).toBe(false);
-    expect(carriesRetryDelayHeaders(401)).toBe(false);
+    // A scoped rule can admit any 4xx, without changing default eligibility.
+    for (const status of [400, 401, 402, 499]) expect(carriesRetryDelayHeaders(status)).toBe(true);
+    expect(carriesRetryDelayHeaders(200)).toBe(false);
     expect(carriesRetryDelayHeaders(undefined)).toBe(false);
   });
 

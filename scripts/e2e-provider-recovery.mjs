@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveElectronBinary } from "./e2e/boot.mjs";
@@ -215,6 +215,10 @@ async function screenshot(name) {
   await writeFile(join(artifacts, `${name}.png`), Buffer.from(shot.data, "base64"));
 }
 const bodyText = () => evaluate("document.body.innerText");
+const transcriptText = (sessionId) => evaluate(`(() => {
+  const pane = document.querySelector('.chat-surface:not(.session-switching) [data-session-pane][data-visible="true"]');
+  return pane?.dataset.sessionPane === ${JSON.stringify(sessionId)} ? pane.innerText : "";
+})()`);
 async function run(name, mode, style = "chat_completions") {
   scenario = { name, mode, style, count: 0, requests: [] };
   const provider = await ipc("providersCreate", {
@@ -245,7 +249,7 @@ async function run(name, mode, style = "chat_completions") {
     `window.__events699 = []; window.__off699?.(); window.__off699 = window.piDesktop.on(window.piDesktop.channels.event.agentMessage, e => window.__events699.push(e));`,
   );
   await waitFor(
-    () => evaluate('Boolean(document.querySelector(".composer-input"))'),
+    () => evaluate('Boolean(document.querySelector(".chat-surface:not(.session-switching) .composer-input"))'),
     "composer",
   );
   await evaluate(
@@ -263,7 +267,7 @@ async function run(name, mode, style = "chat_completions") {
   const statuses = [];
   await waitFor(
     async () => {
-      const text = await bodyText();
+      const text = await transcriptText(session.id);
       if (scenario.breakStream && text.includes("PARTIAL_699")) {
         await screenshot(`${name}-partial`);
         scenario.breakStream();
@@ -276,7 +280,7 @@ async function run(name, mode, style = "chat_completions") {
       }
       const events = await evaluate("window.__events699");
       return events.some(
-        (e) => e.sessionId === session.id && e.event?.type === "agent_end",
+        (e) => e.sessionId === session.id && (e.event?.type === "agent_end" || e.event?.type === "error"),
       );
     },
     `${name} terminal lifecycle`,
@@ -293,9 +297,15 @@ async function run(name, mode, style = "chat_completions") {
   // Windows may occlude the test window during a long outage. Bring the
   // rendered surface forward before checking the final user-visible state.
   await send("Page.bringToFront");
+  // A Continue in the preceding scenario can leave its completed transcript
+  // selected on activation. Inspect the persisted result in the target pane;
+  // every scenario uses the same success marker, so body text is ambiguous.
+  if (!await transcriptText(session.id)) {
+    await evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)})`);
+  }
   await screenshot(`${name}-settled`);
   await waitFor(async () => {
-    const text = await bodyText();
+    const text = await transcriptText(session.id);
     return mode === "always"
       ? text.includes("NETWORK_ERROR")
       : text.includes("RECOVERED_699");
@@ -303,7 +313,7 @@ async function run(name, mode, style = "chat_completions") {
   await screenshot(`${name}-final`);
   const detail = await ipc("sessionGet", { id: session.id });
   const events = await evaluate("window.__events699");
-  const text = await bodyText();
+  const text = await transcriptText(session.id);
   const record = {
     name,
     mode,
@@ -346,14 +356,14 @@ async function continueAfterFailure(record) {
     return (
       events.some(
         (e) => e.sessionId === record.sessionId && e.event?.type === "agent_end",
-      ) && (await bodyText()).includes("RECOVERED_699")
+      ) && (await transcriptText(record.sessionId)).includes("RECOVERED_699")
     );
   }, "Continue completes after provider recovery");
   await screenshot(`${record.name}-continued`);
   record.continuation = {
     requests: scenario.count - record.requests.length,
     events: await evaluate("window.__events699"),
-    text: await bodyText(),
+    text: await transcriptText(record.sessionId),
   };
   assert.equal(record.continuation.requests, 1);
   assert(!record.continuation.events.some((e) => e.event?.type === "error"));
@@ -400,6 +410,23 @@ try {
   await continueAfterFailure(await run("04-network-exhaustion", "always"));
   await run("05-cumulative-budget", "cumulative");
   const summary = verifyProviderRecovery(results);
+  const providerLog = await readFile(join(artifacts, "data", "logs", "app", "provider.log"), "utf8");
+  const retryRows = providerLog.trim().split("\n").map(line => JSON.parse(line))
+    .filter(row => row.event.startsWith("provider.retry."));
+  assert.doesNotMatch(JSON.stringify(retryRows), /local-fixture-only|127\.0\.0\.1|Test network recovery|RECOVERED_699|fixture\.txt/);
+  for (const result of results) {
+    const rows = retryRows.filter(row => row.sessionId === result.sessionId);
+    assert.equal(rows[0]?.event, "provider.retry.started", result.name);
+    assert.equal(rows.filter(row => row.event === "provider.retry.attempt").length,
+      summary.find(entry => entry.name === result.name).retries, result.name);
+    const last = rows.at(-1);
+    assert.equal(last.event, result.mode === "always" ? "provider.retry.stopped" : "provider.retry.succeeded");
+    if (result.mode === "always") {
+      assert.equal(last.code, "NETWORK_ERROR");
+      assert.equal(last.data.reason, "terminal");
+      assert.equal(last.data.attempt, 10);
+    }
+  }
   await writeFile(
     join(artifacts, "verified-summary.json"),
     JSON.stringify(summary, null, 2),
