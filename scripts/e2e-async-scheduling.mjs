@@ -506,7 +506,9 @@ async function runDesktop() {
   );
   await until(async () => workers.size === 2 && statusRequests >= 2 && (await status())?.isRunning === false,
     "parent turn ended with two running delegates");
-  // Persistence can lag the idle status; wait for both exact observations before delivery.
+  // isRunning can flip false before persistenceOutbox finishes appending the tool rows,
+  // so wait until both observations are visible. If extra model requests surface while
+  // waiting, return the current rows so the assertion below can fail promptly.
   const checks = await until(async () => {
     const rows = (await sessionDetail()).messages.filter(message => message.role === "tool" && message.toolName === "TaskList");
     return rows.length >= 2 || statusRequests > 2 ? rows : null;
