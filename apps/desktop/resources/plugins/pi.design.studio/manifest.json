@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "pi.design.studio",
   "name": "设计工坊",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "在无限画板并排编辑 HTML、设计组件与交互原型，并将选区引用到原生会话。",
   "author": "PI-Desktop",
   "safetyNotes": "工程使用插件本地数据目录、当前工作区或经原生选择器授权的文件夹。插件进程通过 Node 文件 API 读写专属工程、版本和素材，检查授权及链接。仅追加引用，不发送草稿；工具只访问用户本轮授权的对象。导入脚本在设计时禁用。",

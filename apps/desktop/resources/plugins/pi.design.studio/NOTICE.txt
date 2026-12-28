@@ -1,4 +1,4 @@
-pi-desktop-plugin-design-studio 0.2.1 — Third-party notices
+pi-desktop-plugin-design-studio 0.2.2 — Third-party notices
 
 ===========================================================================
 
