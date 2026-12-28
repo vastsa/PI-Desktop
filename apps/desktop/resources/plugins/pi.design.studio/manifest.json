@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 1,
+  "id": "pi.design.studio",
+  "name": "设计工坊",
+  "version": "0.2.2",
+  "description": "在无限画板并排编辑 HTML、设计组件与交互原型，并将选区引用到原生会话。",
+  "author": "PI-Desktop",
+  "safetyNotes": "工程使用插件本地数据目录、当前工作区或经原生选择器授权的文件夹。插件进程通过 Node 文件 API 读写专属工程、版本和素材，检查授权及链接。仅追加引用，不发送草稿；工具只访问用户本轮授权的对象。导入脚本在设计时禁用。",
+  "i18n": {
+    "en": {
+      "name": "Design Studio",
+      "description": "Design HTML artboards, components and prototypes, offline or together with a session expert."
+    },
+    "zh-CN": {
+      "name": "设计工坊"
+    }
+  },
+  "main": "main.js",
+  "ui": {
+    "panel": "views/presentation.html",
+    "title": {
+      "en": "Design Studio",
+      "zh-CN": "设计工坊"
+    },
+    "width": 1360,
+    "height": 880
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "studio",
+        "title": {
+          "en": "Design Studio",
+          "zh-CN": "设计工坊"
+        },
+        "icon": "palette",
+        "entry": "views/index.html",
+        "wideSplit": true,
+        "order": 6
+      },
+      {
+        "id": "library",
+        "title": {
+          "en": "Design Studio",
+          "zh-CN": "设计工坊"
+        },
+        "icon": "palette",
+        "entry": "views/start.html",
+        "placement": "sidebar",
+        "dockTarget": "studio",
+        "order": 6
+      }
+    ],
+    "commands": [
+      {
+        "id": "designStudio.open",
+        "title": "设计工坊：打开",
+        "category": "Design",
+        "keywords": [
+          "design",
+          "studio",
+          "画板",
+          "设计工坊"
+        ]
+      }
+    ],
+    "experts": [
+      {
+        "id": "designer",
+        "label": "设计工坊",
+        "description": "按引用设计 HTML 画布、组件与交互原型，保留原稿，按需审查并交付。",
+        "latest": "1",
+        "versions": {
+          "1": {
+            "promptFile": "expert/prompt.md",
+            "baseModes": {
+              "allowed": [
+                "agent"
+              ],
+              "preferred": "agent"
+            },
+            "subagents": {
+              "inheritGlobal": false,
+              "local": [
+                {
+                  "name": "ui",
+                  "description": "UI：局部视觉调整、多画布布局与改版副本。",
+                  "prompt": "先用 design_query 核对分配的引用、设计规范与基线。按需加载 ds-layout。只写分配的画布或元素，整页改版保留原稿。返回变更 ID、版本和视觉验证情况。",
+                  "builtinTools": [
+                    "plugin_pi_design_studio_design_query",
+                    "plugin_pi_design_studio_design_render",
+                    "plugin_pi_design_studio_design_edit",
+                    "plugin_pi_design_studio_design_frames",
+                    "plugin_pi_design_studio_design_redesign"
+                  ]
+                },
+                {
+                  "name": "ux",
+                  "description": "UX：用户路径、流程入口与原型跳转。",
+                  "prompt": "先读设计规范和引用内的 prototype。按需加载 ds-flow。只补缺失的路径，返回起点、触发元素、落点和未验证分支。",
+                  "builtinTools": [
+                    "plugin_pi_design_studio_design_query",
+                    "plugin_pi_design_studio_design_render",
+                    "plugin_pi_design_studio_design_prototype"
+                  ]
+                },
+                {
+                  "name": "component",
+                  "description": "组件：定位可复用实例，按明确要求提取组件。",
+                  "prompt": "先读设计规范与 components，按需加载 ds-components。优先复用，仅在明确要求下提取。返回组件、实例 ID 和保留的原件。",
+                  "builtinTools": [
+                    "plugin_pi_design_studio_design_query",
+                    "plugin_pi_design_studio_design_render",
+                    "plugin_pi_design_studio_design_component"
+                  ]
+                },
+                {
+                  "name": "system",
+                  "description": "设计系统：项目规范、品牌变量和命名冲突。",
+                  "prompt": "先读 design 和 tokens，按需加载 ds-system。区分项目约定和你的建议；只提交明确获准的增量，返回变量名和规范差异。",
+                  "builtinTools": [
+                    "plugin_pi_design_studio_design_query",
+                    "plugin_pi_design_studio_design_system"
+                  ]
+                },
+                {
+                  "name": "review",
+                  "description": "审查：只读检查可访问性、一致性和交付风险。",
+                  "prompt": "用设计规范核对目标，按需加载 ds-review。只读；按影响列出可定位证据、复现方式和建议，标出无法验证的项目。",
+                  "builtinTools": [
+                    "plugin_pi_design_studio_design_query",
+                    "plugin_pi_design_studio_design_render"
+                  ]
+                }
+              ]
+            },
+            "skills": [
+              "expert/skills/layout.md",
+              "expert/skills/flow.md",
+              "expert/skills/components.md",
+              "expert/skills/system.md",
+              "expert/skills/review.md"
+            ],
+            "roles": {
+              "main": {
+                "skills": [
+                  "expert/skills/layout.md",
+                  "expert/skills/flow.md",
+                  "expert/skills/components.md",
+                  "expert/skills/system.md",
+                  "expert/skills/review.md"
+                ]
+              },
+              "ui": {
+                "skills": [
+                  "expert/skills/layout.md"
+                ]
+              },
+              "ux": {
+                "skills": [
+                  "expert/skills/flow.md"
+                ]
+              },
+              "component": {
+                "skills": [
+                  "expert/skills/components.md"
+                ]
+              },
+              "system": {
+                "skills": [
+                  "expert/skills/system.md"
+                ]
+              },
+              "review": {
+                "skills": [
+                  "expert/skills/review.md"
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "permissions": [
+    "ui.view",
+    "ui.panel",
+    "agent.expert",
+    "agent.tool.register",
+    "session.observe",
+    "renderer.extension",
+    "fs.read",
+    "fs.write"
+  ],
+  "fs": {
+    "read": {
+      "root": "userSelected"
+    },
+    "write": {
+      "root": "userSelected"
+    }
+  },
+  "renderer": "composer.mjs",
+  "rendererActions": [
+    "plugin.call",
+    "composer.replaceDraft"
+  ],
+  "rendererCallMethods": [
+    "design.items"
+  ],
+  "engines": {
+    "piDesktop": ">=0.25.0-beta.5"
+  },
+  "activationEvents": [
+    "onStartup",
+    "onCommand:designStudio.open"
+  ]
+}

@@ -48,6 +48,9 @@ function standbyInvokeKey(
 export const pluginViewTransport = {
   invoke: (channel: string, payload?: Record<string, unknown>, userGesture = false) => {
     const gesture = userGesture === true;
+    if (channel === "composer.appendReference" && (waiting || !gesture)) {
+      return Promise.reject(new Error("A live view click is required"));
+    }
     if (waiting && activated) {
       const key = standbyInvokeKey(channel, payload, gesture);
       if (key === null) {
@@ -67,3 +70,16 @@ export const pluginViewTransport = {
   send: (channel: string, payload?: Record<string, unknown>, userGesture = false) => waiting ? undefined
     : ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {}, userGesture === true),
 };
+
+/** A placement request must not be queued or replayed by standby activation. */
+export function viewPlacementBridge(embedded: boolean, hasGesture: () => boolean) {
+  if (!embedded) return {};
+  return {
+    setViewDetached(detached: boolean): Promise<void> {
+      if (waiting || !hasGesture() || typeof detached !== "boolean") {
+        return Promise.reject(new Error("Expected an active view, user gesture and boolean placement"));
+      }
+      return ipcRenderer.invoke("pi-plugin-view-set-detached", detached);
+    },
+  };
+}

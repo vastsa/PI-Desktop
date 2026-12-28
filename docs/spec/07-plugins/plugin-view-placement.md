@@ -1,0 +1,7 @@
+# Live work-panel placement
+
+Declare `ui.view` and `ui.panel` permissions, a `contributes.views` work-panel entry, and optionally a different HTML file in `ui.panel`. Open the former via `pi.ui.revealView({ viewId: "studio" })` in an active session. `pi.ui.openPanel({ title })` opens or focuses the independent panel; it does not detach a view. `pi.ui.closePanel()` affects only that panel.
+
+The view starts docked. In its HTML, feature-detect `window.pluginBridge.setViewDetached`. Call it directly from a trusted click or key handler, before awaiting any other work. `setViewDetached(true)` moves the live page to a resizable native window; `setViewDetached(false)` returns it. Both return `Promise<void>`. Subscribe with `window.pluginBridge.on("view:placement", ({ detached }) => { ... })` and dispose the returned unsubscribe callback. Closing the native shell also emits `{ detached: false }`. Moving does not reload the page, change its view shape, or emit a location request. Existing `piViewOpen` and `view:open` delivery is unchanged.
+
+Main accepts only the requesting live main frame. Hidden docked pages, standby pages, sidebar pages, the browser guest, missing grants, non-booleans and a second concurrent detached view from the same plugin are rejected. A moved page is excluded from hidden-page eviction. Returning it while another tab or a blocking overlay is active keeps it cached until the renderer permits attachment. Ordinary cache eviction and plugin/context teardown still apply after return. Teardown destroys the shell and page together.

@@ -52,6 +52,7 @@ import { requestToggleSessionContext, setContextWorkPanelMaximized } from "../ch
 import { useAppStore } from "../../stores/app-store";
 import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
+import { useDockLayout } from "./useDockLayout";
 import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
@@ -84,8 +85,6 @@ export function useAppShellRuntime() {
   const settings = useAppStore((s) => s.settings);
   usePluginPageGuard();
   const workPanelOpen = useAppStore((s) => s.workPanelOpen);
-  const workPanelWidth = useAppStore((s) => s.workPanelWidth);
-  const workPanelYieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
   const pluginThemes = useAppStore((s) => s.pluginThemes);
   const refreshPluginThemes = useAppStore((s) => s.refreshPluginThemes);
   const plugins = useAppStore((s) => s.plugins);
@@ -124,13 +123,14 @@ export function useAppShellRuntime() {
   }, [ready, activeSessionId, workPanelOpen]);
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [shellWidth, setShellWidth] = useState(0);
+  const { sidebarCollapsed, setSidebarCollapsed, workPanelMaximized, setWorkPanelMaximized,
+    autoCollapsedSidebarRef, workPanelWidth, workPanelYieldedWidth, setYielded, commitWidth } = useDockLayout(shellWidth);
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
   const { sidebarEntering, sidebarExiting, handleSidebarAnimationEnd } = useSidebarTransition(
     sidebarCollapsed,
     ready,
   );
-  const [shellWidth, setShellWidth] = useState(0);
   const appShellRef = useRef<HTMLDivElement>(null);
   const sidebarCollapsedRef = useRef(sidebarCollapsed);
   const sidebarWidthRef = useRef(sidebarWidth);
@@ -145,7 +145,6 @@ export function useAppShellRuntime() {
   const workPanelYieldedWidthRef = useRef(workPanelYieldedWidth);
   const workPanelOpenRef = useRef(workPanelVisible);
   const workPanelMaximizedRef = useRef(false);
-  const autoCollapsedSidebarRef = useRef(false);
   sidebarCollapsedRef.current = sidebarCollapsed;
   sidebarWidthRef.current = sidebarWidth;
   shellWidthRef.current = shellWidth;
@@ -217,11 +216,7 @@ export function useAppShellRuntime() {
         sidebarWidth: preferredWidth,
         currentPanelWidth,
       });
-      useAppStore
-        .getState()
-        .setWorkPanelYieldedWidth(
-          nextPanelWidth < currentPanelWidth ? nextPanelWidth : null,
-        );
+      setYielded(nextPanelWidth < currentPanelWidth ? nextPanelWidth : null);
     }
     autoCollapsedSidebarRef.current = false;
     setSidebarWidth(preferredWidth);
@@ -250,11 +245,10 @@ export function useAppShellRuntime() {
   // finished collapsing, whichever path collapsed it.
   useEffect(() => {
     if (sidebarCollapsed && !sidebarExiting) {
-      useAppStore.getState().setWorkPanelYieldedWidth(null);
+      setYielded(null);
     }
   }, [sidebarCollapsed, sidebarExiting]);
   const [presentedWorkPanelOpen, setPresentedWorkPanelOpen] = useState(false);
-  const [workPanelMaximized, setWorkPanelMaximized] = useState(false);
   const [workPanelExiting, setWorkPanelExiting] = useState(false);
   workPanelMaximizedRef.current = workPanelMaximized;
   useLayoutEffect(() => {
@@ -1188,6 +1182,7 @@ export function useAppShellRuntime() {
     appShellRef,
     shellWidth,
     requestedWorkPanelWidth,
+    commitWidth,
     runMenuCommand,
     handleSidebarAnimationEnd,
     presentedWorkPanelOpen,

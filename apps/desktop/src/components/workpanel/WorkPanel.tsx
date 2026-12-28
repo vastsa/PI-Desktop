@@ -60,7 +60,6 @@ import {
   clampWorkPanelWidth,
   workPanelGestureMinimum,
   workPanelLayout,
-  workPanelRequestedWidth,
   workPanelResetWidth,
   workPanelWidthBounds,
 } from "../../lib/work-panel-resize";
@@ -177,6 +176,8 @@ function LocalWorkPanel({
   exiting = false,
   onExitAnimationEnd,
   containerWidth = 0,
+  requestedWidth: width,
+  onCommitWidth: setWidth,
   sidebarCollapsed = false,
   sidebarExiting = false,
   sidebarWidth = 0,
@@ -195,6 +196,8 @@ function LocalWorkPanel({
   onExitAnimationEnd?: () => void;
   /** Current renderer shell width used for the three-column budget. */
   containerWidth?: number;
+  requestedWidth: number;
+  onCommitWidth: (width: number) => void;
   /** Sidebar state is part of the shared shell budget. */
   sidebarCollapsed?: boolean;
   /** Keep the dock in the budget while `sidebar-out` still occupies flex space. */
@@ -221,8 +224,6 @@ function LocalWorkPanel({
   // Sidebar views are full pages of their own, never work panel tabs: they
   // are not offered here, and a stored tab naming one no longer resolves.
   const pluginViews = workPanelViews(useAppStore((s) => s.pluginViews));
-  const width = useAppStore((s) => s.workPanelWidth);
-  const yieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
   const activateTab = useAppStore((s) => s.activateWorkPanelTab);
   const reorderTabs = useAppStore((s) => s.reorderWorkPanelTabs);
   const closeTab = useAppStore((s) => s.closeWorkPanelTab);
@@ -231,7 +232,6 @@ function LocalWorkPanel({
   const closeAllTabs = useAppStore((s) => s.closeAllWorkPanelTabs);
   const openNewWorkPanelTab = useAppStore((s) => s.openNewWorkPanelTab);
   const replaceWorkPanelTab = useAppStore((s) => s.replaceWorkPanelTab);
-  const setWidth = useAppStore((s) => s.setWorkPanelWidth);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const tools = workPanelTools(t, pluginViews);
   const tabSignature = JSON.stringify(
@@ -278,17 +278,8 @@ function LocalWorkPanel({
       : (panelDragWidth ?? width) +
         (sidebarOccupiesBudget ? sidebarWidth : 0) +
         MAIN_PANE_MIN_WIDTH;
-  // A drag preview is an explicit width; otherwise the panel asks for its
-  // preferred width, or the width it lent to a manually reopened sidebar.
-  const requestedPanelWidth =
-    panelDragWidth ??
-    workPanelRequestedWidth({
-      containerWidth: budgetWidth,
-      sidebarWidth,
-      sidebarCollapsed: !sidebarOccupiesBudget,
-      preferredWidth: width,
-      yieldedWidth,
-    });
+  // The shell owns preferences, temporary editor splits and sidebar loans.
+  const requestedPanelWidth = panelDragWidth ?? width;
   const layout = workPanelLayout({
     containerWidth: budgetWidth,
     sidebarWidth,

@@ -18,6 +18,7 @@ import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, t
 import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
 import { walkWorkspaceGlob } from "./plugin-fs-glob";
+import { PluginProjectRoots, pickPluginDirectory } from "./plugin-project-roots";
 import {
   childExitHex,
   childExitLabel,
@@ -880,6 +881,7 @@ export type LoadedPlugin = {
   legacyFs: string[];
   /** Directory the user picked for this plugin's `userSelected` root, if any. */
   userRoot?: string;
+  projectRoots: PluginProjectRoots;
   /** Timestamps of recent deletes, backing the rate brake. */
   deletes: number[];
   /** Memory-only grants created by a real panel drop gesture. */
@@ -2118,8 +2120,9 @@ export class PluginRuntime {
 
   broadcastEvent(event: string, args: unknown[] = [], filter?: (pluginId: string) => boolean): void {
     for (const loaded of this.loaded.values()) {
+      if (event === "workspace:changed" || event === "session:activated") loaded.projectRoots.refresh(this.services);
       if (filter && !filter(loaded.manifest.id)) continue;
-      if ((event === "session:turnStarted" || event === "session:userMessagePersisted") &&
+      if (["session:turnStarted", "session:userMessagePersisted", "session:referencesSubmitted"].includes(event) &&
           (!filter || loaded.disposing || !loaded.permissions.has("session.observe"))) continue;
       try {
         loaded.child?.postMessage({ t: "event", event, args });
@@ -2304,6 +2307,7 @@ export class PluginRuntime {
       legacyFs: access.legacy,
       deletes: [],
       dropGrants: new Map(),
+      projectRoots: new PluginProjectRoots(),
       child,
       mcpClients: [],
       pending: new Map(),
@@ -2683,6 +2687,7 @@ export class PluginRuntime {
     if (artifactChannels.includes(channel)) return this.dispatchHostCall(loaded, channel, [payload]);
     const api = this.hostApi(loaded);
     switch (channel) {
+      case "fs.projectRoot": throw apiError("PERMISSION_DENIED", "Plugin process only");
       case "ui.showToast":
         await api.ui.showToast(String(payload?.message ?? ""), payload?.level as any);
         return { ok: true };
@@ -2991,6 +2996,15 @@ export class PluginRuntime {
       this.assertPermission(loaded, permission);
     });
     switch (api) {
+      case "fs.projectRoot": {
+        const verify = () => {
+          if (this.disposed || loaded.disposing || this.loaded.get(pluginId) !== loaded) throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
+          this.assertPermission(loaded, "fs.read");
+          this.assertPermission(loaded, "fs.write");
+        };
+        return loaded.projectRoots.invoke(args, loaded, this.services, verify,
+          path => this.isProtectedPath(path) || isDeniedFsPath(path), this.inFlightTool(pluginId)?.sessionId);
+      }
       case "commands.register": {
         const descriptor = (args[0] ?? {}) as {
           id?: string;
@@ -3280,7 +3294,7 @@ export class PluginRuntime {
                       name,
                       args: toolArgs,
                       sessionId,
-                      ...(ctx?.background ? { runId: ctx.runId, agentId: ctx.agentId, projectId: ctx.projectId } : {}),
+                      ...(ctx?.background ? { runId: ctx.runId, agentId: ctx.agentId, projectId: ctx.projectId } : ctx?.agentId ? { agentId: ctx.agentId } : {}),
                       turnId: ctx?.turnId,
                       mode: ctx?.mode,
                       modelKey: ctx?.modelKey,
@@ -6676,29 +6690,15 @@ export class PluginRuntime {
         },
         requestDirectory: async () => {
           this.assertPermission(loaded, "fs.read");
-          const picker = this.services.pickDirectory;
-          if (!picker) throw apiError("UNSUPPORTED", "no directory picker is available");
-          const picked = await picker({ pluginId, pluginName: loaded.manifest.name });
+          const picked = await pickPluginDirectory(this.services, loaded.manifest);
           if (!picked) {
-            this.services.audit?.({
-              pluginId,
-              api: "fs.requestDirectory",
-              ok: false,
-              errorCode: "CANCELLED",
-              ts: Date.now(),
-            });
+            this.services.audit?.({ pluginId, api: "fs.requestDirectory", ok: false, errorCode: "CANCELLED", ts: Date.now() });
             return null;
           }
           // Replaces any earlier pick: one root at a time keeps what the plugin
           // can reach the same thing the user last pointed at.
           loaded.userRoot = resolve(picked);
-          this.services.audit?.({
-            pluginId,
-            api: "fs.requestDirectory",
-            ok: true,
-            ts: Date.now(),
-            path: loaded.userRoot,
-          });
+          this.services.audit?.({ pluginId, api: "fs.requestDirectory", ok: true, ts: Date.now(), path: loaded.userRoot });
           return { path: loaded.userRoot, name: basename(loaded.userRoot) };
         },
       },

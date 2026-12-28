@@ -490,6 +490,27 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
                     "PLUGIN_INVALID: view {id} cannot accept transcript selection in the sidebar"
                 );
             }
+            let wide_split = obj.get("wideSplit");
+            if wide_split.is_some_and(|value| !value.is_boolean()) {
+                bail!("PLUGIN_INVALID: view {id} wideSplit must be a boolean");
+            }
+            if wide_split.is_some() && placement.and_then(Value::as_str) == Some("sidebar") {
+                bail!("PLUGIN_INVALID: view {id} wideSplit is only supported in the work panel");
+            }
+            let dock_target = obj.get("dockTarget");
+            if dock_target.is_some() && placement.and_then(Value::as_str) != Some("sidebar") {
+                bail!("PLUGIN_INVALID: view {id} dockTarget is only supported in the sidebar");
+            }
+            if let Some(target) = dock_target {
+                if !target.as_str().is_some_and(is_contrib_id) {
+                    bail!(
+                        "PLUGIN_INVALID: view {id} dockTarget must be a valid view id of this plugin"
+                    );
+                }
+                if target.as_str() == Some(id) {
+                    bail!("PLUGIN_INVALID: view {id} dockTarget cannot point to itself");
+                }
+            }
             if obj.get("scope").is_some_and(|value| {
                 !matches!(
                     value.as_str(),

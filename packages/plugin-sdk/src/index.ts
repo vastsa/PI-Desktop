@@ -856,6 +856,22 @@ export type PluginViewContrib = {
    */
   placement?: PluginViewPlacement;
   /**
+   * Work panel views only. When true, the host opens the view in the widest
+   * split that keeps the chat visible and collapses the left sidebar. It does
+   * not force full screen, is not persisted across opens, and the user can
+   * still adjust the split afterwards.
+   */
+  wideSplit?: boolean;
+  /**
+   * Sidebar views only. Names another view of the same plugin (a plugin-local
+   * view id, never a cross-plugin id) to open in the work panel instead. When
+   * a local session is active, the sidebar entry opens that work panel view;
+   * without a session the entry keeps its normal sidebar page. The host
+   * resolves the target against the plugin's available work panel views and
+   * falls back to the normal entry when it cannot be opened.
+   */
+  dockTarget?: string;
+  /**
    * How many live instances of the view exist, and so which context one
    * instance serves. `"global"` (default) keeps one page for the whole app;
    * `"project"` keeps one page per project, so switching between
@@ -1368,6 +1384,7 @@ type PluginObservedSessionEvents = {
   "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
   "session:turnStarted": PluginSessionTurnStarted;
   "session:userMessagePersisted": PluginSessionUserMessagePersisted;
+  "session:referencesSubmitted": PluginSessionUserMessagePersisted & { references: readonly string[] };
 };
 
 export type PluginHostApi = {
@@ -1548,11 +1565,10 @@ export type PluginHostApi = {
      */
     list: (pathFromRoot: string, options?: PluginFsReadOptions) => Promise<PluginFsEntry[]>;
     remove: (pathFromRoot: string) => Promise<void>;
-    /**
-     * Ask the user to point at a directory, which becomes the root for this
-     * run's `userSelected` rules. Nothing is remembered across restarts —
-     * the grant lives exactly as long as the process.
-     */
+    /** Process-only, independent grants. Both fs modes must declare userSelected. */
+    projectRoot: (input: { kind: "workspace" | "choose" | "check" | "release"; id?: string }) =>
+      Promise<{ id: string; path: string } | null>;
+    /** Pick this run's shared userSelected root; nothing survives restart. */
     requestDirectory: () => Promise<{ path: string; name: string } | null>;
   };
   agent: {
@@ -2527,6 +2543,26 @@ export function validateContributions(
     }
     if (view.placement !== undefined && !(PLUGIN_VIEW_PLACEMENTS as readonly unknown[]).includes(view.placement)) {
       return `view "${view.id}" placement must be one of: ${PLUGIN_VIEW_PLACEMENTS.join(", ")}`;
+    }
+    if (view.wideSplit !== undefined && typeof view.wideSplit !== "boolean") {
+      return `view "${view.id}" wideSplit must be a boolean`;
+    }
+    if (view.wideSplit !== undefined && view.placement === "sidebar") {
+      return `view "${view.id}" wideSplit is only supported in the work panel`;
+    }
+    if (view.dockTarget !== undefined) {
+      if (view.placement !== "sidebar") {
+        return `view "${view.id}" dockTarget is only supported in the sidebar`;
+      }
+      if (
+        typeof view.dockTarget !== "string" ||
+        !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(view.dockTarget)
+      ) {
+        return `view "${view.id}" dockTarget must be a valid view id of this plugin`;
+      }
+      if (view.dockTarget === view.id) {
+        return `view "${view.id}" dockTarget cannot point to itself`;
+      }
     }
     if (view.scope !== undefined && !(PLUGIN_VIEW_SCOPES as readonly unknown[]).includes(view.scope)) {
       return `view "${view.id}" scope must be one of: ${PLUGIN_VIEW_SCOPES.join(", ")}`;

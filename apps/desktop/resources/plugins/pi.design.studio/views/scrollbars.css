@@ -1,0 +1,30 @@
+/* Native scrolling in the editor chrome only; don't inject rules into the
+   sandbox, source documents, or exported pages. Respect forced colors. */
+@media (forced-colors: none) {
+  #root ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  #root ::-webkit-scrollbar-track,
+  #root ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  /* Chromium can keep a transparent thumb cached when only the pseudo
+     selector changes. Change the owning element's paint value instead. */
+  #root * {
+    --ds-scroll-thumb: transparent;
+  }
+  #root :is(:hover, :focus-within, [data-scrolling]) {
+    --ds-scroll-thumb: color-mix(in oklab, var(--text) 30%, transparent);
+  }
+  #root ::-webkit-scrollbar-thumb {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--ds-scroll-thumb);
+    background-clip: content-box;
+  }
+  #root ::-webkit-scrollbar-thumb:hover,
+  #root ::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in oklab, var(--text) 52%, transparent);
+  }
+}

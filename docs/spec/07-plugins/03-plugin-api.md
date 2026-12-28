@@ -1986,6 +1986,16 @@ Delivered today:
   `pi.app.getCapabilities()` may be absent; on supporting hosts
   `sessionUserMessagePersisted` is true for callers granted `session.observe`.
   `session:turnEnded` is unchanged.
+- `session:referencesSubmitted` — separate optional process event after the
+  eligible persisted user message, with the same IDs plus `references`.
+  Only the active owning renderer plugin holding `renderer.extension` and
+  `session.observe` receives its own distinct `kind:uuid-v4` IDs from
+  `[[pi-ref:plugin.id:kind:uuid-v4]]` in the original submission. No free
+  text or attachments. Use lowercase ASCII; at most 128 IDs per owner and
+  64 owners. Treat these as untrusted lookup keys, **never** as authority.
+  Bind a plugin-issued grant to session, turn, revision, scope and expiry.
+  For delegated plugin tool calls `ctx.agentId` is the role name recorded
+  by the live sidecar, not a field supplied in tool arguments.
 - `session:turnEnded` — payload is
   `{ sessionId: string; turnId: string; reason: "completed" | "aborted" | "error" }`,
   sent once per host turn at the end of its teardown, after the durable
