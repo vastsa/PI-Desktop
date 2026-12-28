@@ -47,6 +47,9 @@ export const MODE_CONTINUATION_CONTENT =
 /** Give a temporarily unavailable Agent Host one chance to accept manual Resume. */
 const MANUAL_RESUME_RETRY_MS = 250;
 
+/** Refused continuations kept until their empty turn settles; the oldest go first. */
+const REFUSED_CONTINUATIONS_KEPT = 32;
+
 const continuationOrigins = new WeakMap<object, Exclude<ModeTurnOrigin, "user">>();
 
 export function modeContinuationRequest<T extends object>(request: T, origin: Exclude<ModeTurnOrigin, "user">): T {
@@ -95,11 +98,25 @@ export function createModeRunCoordinator(deps: {
   /** Durable turn id → the run it holds a claim on. */
   const turnRuns = new Map<string, { sessionId: string; runId: string; returnTo: string }>();
   const pendingContinuations = new Set<string>();
+  /** Continuations this coordinator refused, until their empty turn settles. */
+  const refusedContinuations = new Set<string>();
 
   function host(): HostCaller {
     const current = deps.getHost();
     if (!current) throw Object.assign(new Error("host unavailable"), { errorCode: "HOST_UNAVAILABLE" });
     return current;
+  }
+
+  /**
+   * The turn of a refused continuation ends at once. That settlement is not a
+   * lost turn: healing it would ask the run for the same refusal again.
+   */
+  function refuseContinuation(turnId: string): void {
+    for (const oldest of refusedContinuations) {
+      if (refusedContinuations.size < REFUSED_CONTINUATIONS_KEPT) break;
+      refusedContinuations.delete(oldest);
+    }
+    refusedContinuations.add(turnId);
   }
 
   function scheduleContinuation(sessionId: string, origin: Exclude<ModeTurnOrigin, "user">): void {
@@ -205,7 +222,10 @@ export function createModeRunCoordinator(deps: {
         run.modeId !== sessionMode &&
         !(run.modeId === "goal" && isAgentLikeMode(sessionMode) && (input.origin !== "user" || goalTaskActive))
       ) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
+        if (input.origin !== "user") {
+          refuseContinuation(input.turnId);
+          throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
+        }
         return undefined;
       } else {
         claim = await hostCaller.call<ModeClaimResult>("modes.claimTurn", {
@@ -217,6 +237,7 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
+        if (input.origin !== "user") refuseContinuation(input.turnId);
         if (legacyPtc || input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
         return undefined;
       }
@@ -316,6 +337,7 @@ export function createModeRunCoordinator(deps: {
     async settleTurn(sessionId: string, turnId: string, end: ModeTurnEnd): Promise<void> {
       const entry = turnRuns.get(turnId);
       if (!entry || entry.sessionId !== sessionId) {
+        if (refusedContinuations.delete(turnId)) return;
         const { run } = await this.get(sessionId);
         if (run && run.state === "running" && !run.activeTurnId) {
           const stillWaiting =

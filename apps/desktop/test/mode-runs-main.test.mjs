@@ -259,6 +259,39 @@ test("an unclaimed turn settles nothing", async () => {
   assert.equal(calls.some(call => call.method === "modes.settleTurn"), false);
 });
 
+test("the settlement of a refused continuation is not healed into the same refusal", async () => {
+  // A spent budget: the run is running and idle, and the Host refuses every
+  // turn it did not start.
+  const idle = run({ activeTurnId: null });
+  const claim = { claimed: false, run: idle, enteredStage: false, definition: staged };
+  const refused = fixture({ open: idle, claim });
+  await assert.rejects(
+    refused.coordinator.prepareTurn({ sessionId: "s1", turnId: "c1", sessionMode: "feature", content: "Continue", origin: "host" }),
+    { errorCode: "MODE_CLAIM_REJECTED" },
+  );
+  // agent-ipc answers a refused claim with finishTurn(..., "aborted") for that turn.
+  await refused.coordinator.settleTurn("s1", "c1", { reason: "aborted", errorCode: "MODE_CLAIM_REJECTED" });
+  await tick();
+  assert.deepEqual(refused.continuations, [], "the run still refuses; asking again cannot change that");
+
+  // A run of another mode than the session is refused the same way.
+  const other = fixture({ open: idle, claim });
+  await assert.rejects(
+    other.coordinator.prepareTurn({ sessionId: "s1", turnId: "c2", sessionMode: "plan", content: "Continue", origin: "host" }),
+    { errorCode: "MODE_RUN_ACTIVE" },
+  );
+  await other.coordinator.settleTurn("s1", "c2", { reason: "aborted", errorCode: "MODE_RUN_ACTIVE" });
+  await tick();
+  assert.deepEqual(other.continuations, []);
+});
+
+test("a turn the coordinator never refused still heals an idle run", async () => {
+  const { coordinator, continuations } = fixture({ open: run({ activeTurnId: null }) });
+  await coordinator.settleTurn("s1", "lost", { reason: "aborted" });
+  await tick();
+  assert.deepEqual(continuations, [{ sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT }]);
+});
+
 test("a goal run the Host resumed is continued from the host", async () => {
   const { coordinator, calls, continuations } = fixture();
   await coordinator.continueResumedGoal("s1", { goal: null, continue: true });
