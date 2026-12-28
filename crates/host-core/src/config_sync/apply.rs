@@ -326,14 +326,16 @@ fn apply_entity(
     if entity.domain == domains::DOMAIN_SUBAGENTS {
         let mut input: crate::user_subagents::UserSubagentInput =
             serde_json::from_value(entity.payload.clone())?;
-        if !entity.deleted {
-            input.body = Some(required_resource(bundle, entity)?);
-        }
         let id = input.id.clone().unwrap_or_default();
         if entity.deleted {
             st.user_subagents.remove(&id)?;
-        } else if st.user_subagents.update(&id, input.clone())?.is_none() {
-            st.user_subagents.create(input)?;
+        } else {
+            input.body = Some(required_resource(bundle, entity)?);
+            st.user_subagents
+                .prepare_config_sync_input(&id, &mut input)?;
+            if st.user_subagents.update(&id, input.clone())?.is_none() {
+                st.user_subagents.create(input)?;
+            }
         }
         return Ok(());
     }

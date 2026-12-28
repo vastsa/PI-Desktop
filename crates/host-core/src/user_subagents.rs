@@ -1,14 +1,21 @@
 mod extension_loading;
 mod model_fallbacks;
+#[cfg(test)]
+mod private_skill_tests;
+mod private_skills;
+mod save;
+
+pub(crate) use private_skills::SourceKind;
 
 use crate::activation::ActivationScope;
 use crate::agent_capabilities::{
     capability_dir, file_timestamp, parse_front_matter, slugify, sorted_files, CapabilityLevel,
     CapabilityState,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use chrono::Utc;
 use extension_loading::SubagentExtensionLoading;
+use private_skills::{Binding, PrivateSkill, PrivateSkills};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -76,6 +83,10 @@ pub struct UserSubagentRecord {
     pub size_bytes: u64,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) private_skills: Vec<PrivateSkill>,
+    #[serde(skip)]
+    binding: Option<Binding>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -93,6 +104,7 @@ pub struct UserSubagentInput {
     pub thinking_level: Option<String>,
     pub max_tokens: Option<u32>,
     pub enabled: Option<bool>,
+    pub private_skill_imports: Option<Vec<String>>,
     /// Kept for protocol compatibility; subagents are global-only now.
     #[allow(dead_code)]
     pub scope: Option<ActivationScope>,
@@ -101,6 +113,7 @@ pub struct UserSubagentInput {
 pub struct UserSubagentRegistry {
     state: CapabilityState,
     builtins: CapabilityState,
+    private_skills: PrivateSkills,
 }
 
 fn normalize_name(value: &str) -> String {
@@ -173,7 +186,7 @@ fn normalize_model(value: Option<&str>) -> Result<Option<String>> {
     let Some((provider, model)) = trimmed.split_once('/') else {
         bail!("SUBAGENT_INVALID: `model` must be written as provider/model");
     };
-    if provider.is_empty() || model.is_empty() {
+    if provider.is_empty() || model.is_empty() || trimmed.contains(['\r', '\n']) {
         bail!("SUBAGENT_INVALID: `model` must be written as provider/model");
     }
     Ok(Some(trimmed.to_string()))
@@ -181,10 +194,14 @@ fn normalize_model(value: Option<&str>) -> Result<Option<String>> {
 
 fn parse_record(path: &Path, state: &CapabilityState) -> Option<UserSubagentRecord> {
     let raw = fs::read_to_string(path).ok()?;
+    parse_document(path, &raw, state)
+}
+
+fn parse_document(path: &Path, raw: &str, state: &CapabilityState) -> Option<UserSubagentRecord> {
     if raw.len() > MAX_SUBAGENT_BYTES {
         return None;
     }
-    let (front, body) = parse_front_matter(&raw);
+    let (front, body) = parse_front_matter(raw);
     if body.trim().is_empty() {
         return None;
     }
@@ -212,6 +229,9 @@ fn parse_record(path: &Path, state: &CapabilityState) -> Option<UserSubagentReco
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|value| *value > 0)
         .map(|value| value.min(MAX_TOKENS_CEILING));
+    let binding = front
+        .get("privateskillbinding")
+        .and_then(|raw| Binding::parse(raw, &name));
     Some(UserSubagentRecord {
         id: name.clone(),
         name,
@@ -224,14 +244,19 @@ fn parse_record(path: &Path, state: &CapabilityState) -> Option<UserSubagentReco
             .get("model")
             .cloned()
             .filter(|value| !value.is_empty()),
-        fallback_models: model_fallbacks::parse(&raw).ok()?,
-        extension_loading: extension_loading::parse(&raw).ok()?,
+        fallback_models: model_fallbacks::parse(raw).ok()?,
+        extension_loading: extension_loading::parse(raw).ok()?,
         thinking_level: normalize_thinking(front.get("thinkinglevel").map(String::as_str)),
         max_tokens,
         path: path.to_string_lossy().to_string(),
         size_bytes: raw.len() as u64,
         created_at: updated_at.clone(),
         updated_at,
+        private_skills: binding
+            .as_ref()
+            .map(|binding| binding.skills.clone())
+            .unwrap_or_default(),
+        binding,
     })
 }
 
@@ -260,6 +285,12 @@ fn render_document(record: &UserSubagentRecord, body: &str) -> Result<String> {
         let json = serde_json::to_string(loading)?;
         output.push_str(&format!("extensionLoading: {json}\n"));
     }
+    if let Some(binding) = &record.binding {
+        output.push_str(&format!(
+            "privateSkillBinding: {}\n",
+            serde_json::to_string(binding)?
+        ));
+    }
     if let Some(level) = &record.thinking_level {
         output.push_str(&format!("thinkingLevel: {level}\n"));
     }
@@ -281,17 +312,24 @@ impl UserSubagentRegistry {
         Self {
             state: CapabilityState::new(data_dir, SUBAGENT_KIND),
             builtins: CapabilityState::new(data_dir, SUBAGENT_BUILTIN_KIND),
+            private_skills: PrivateSkills::new(data_dir),
         }
     }
 
     fn scan(&mut self) -> Result<Vec<UserSubagentRecord>> {
         let directory = capability_dir(CapabilityLevel::Global, None, "subagents")?;
+        if let Err(error) = self.private_skills.recover_deletions(&directory) {
+            eprintln!("Private skill recovery deferred: {error}");
+        }
         let mut records = Vec::new();
         let mut seen = HashSet::new();
         for path in sorted_files(&directory, "md") {
-            let Some(record) = parse_record(&path, &self.state) else {
+            let Some(mut record) = parse_record(&path, &self.state) else {
                 continue;
             };
+            if !self.validate_private_binding(&mut record, &directory, &path)? {
+                continue;
+            }
             if seen.insert(record.id.clone()) {
                 records.push(record);
             }
@@ -376,28 +414,21 @@ impl UserSubagentRegistry {
             size_bytes: 0,
             created_at: Utc::now().to_rfc3339(),
             updated_at: Utc::now().to_rfc3339(),
+            private_skills: Vec::new(),
+            binding: None,
         };
         let directory = capability_dir(CapabilityLevel::Global, None, "subagents")?;
         fs::create_dir_all(&directory)?;
         let path = directory.join(format!("{}.md", record.id));
         let default_body = default_body(&record.name);
         let body = input.body.as_deref().unwrap_or(default_body.as_str());
-        let document = render_document(&record, body)?;
-        if document.len() > MAX_SUBAGENT_BYTES {
-            bail!("SUBAGENT_INVALID: document exceeds {MAX_SUBAGENT_BYTES} bytes");
-        }
-        fs::write(&path, &document).with_context(|| format!("write {}", path.display()))?;
-        if !record.enabled {
-            self.state.set_enabled(
-                SUBAGENT_KIND,
-                CapabilityLevel::Global,
-                &record.id,
-                None,
-                false,
-            )?;
-        }
-        self.find(&record.id)?
-            .ok_or_else(|| anyhow::anyhow!("SUBAGENT_INVALID: created subagent was not found"))
+        self.save_definition(
+            record,
+            &path,
+            body,
+            None,
+            input.private_skill_imports.as_deref().unwrap_or(&[]),
+        )
     }
 
     pub fn update(
@@ -430,6 +461,7 @@ impl UserSubagentRegistry {
             bail!("SUBAGENT_INVALID: grant at least one known tool");
         }
         let raw = fs::read_to_string(&current.path)?;
+        self.check_private_edit(&current, &raw)?;
         let (_, old_body) = parse_front_matter(&raw);
         let body = input.body.unwrap_or(old_body);
         let mut next = current.clone();
@@ -440,7 +472,7 @@ impl UserSubagentRegistry {
         next.model = match input.model {
             Some(value) if value.trim().is_empty() => None,
             Some(value) => normalize_model(Some(value.as_str()))?,
-            None => current.model,
+            None => current.model.clone(),
         };
         if let Some(values) = input.fallback_models {
             next.fallback_models = model_fallbacks::normalize(&values)?;
@@ -451,7 +483,7 @@ impl UserSubagentRegistry {
         next.thinking_level = match input.thinking_level {
             Some(value) if value.trim().is_empty() => None,
             Some(value) => normalize_thinking(Some(value.as_str())),
-            None => current.thinking_level,
+            None => current.thinking_level.clone(),
         };
         next.max_tokens = match input.max_tokens {
             Some(0) => None,
@@ -466,24 +498,15 @@ impl UserSubagentRegistry {
                 .to_string_lossy()
                 .to_string();
         }
-        let document = render_document(&next, &body)?;
-        if document.len() > MAX_SUBAGENT_BYTES {
-            bail!("SUBAGENT_INVALID: document exceeds {MAX_SUBAGENT_BYTES} bytes");
-        }
-        fs::write(&next.path, &document)?;
-        if next.path != current.path {
-            fs::remove_file(&current.path).ok();
-        }
-        if next.enabled != current.enabled {
-            self.state.set_enabled(
-                SUBAGENT_KIND,
-                CapabilityLevel::Global,
-                &next.id,
-                None,
-                next.enabled,
-            )?;
-        }
-        self.find(&next.id)
+        let path = std::path::PathBuf::from(&next.path);
+        self.save_definition(
+            next,
+            &path,
+            &body,
+            Some((&current, &raw)),
+            input.private_skill_imports.as_deref().unwrap_or(&[]),
+        )
+        .map(Some)
     }
 
     pub fn read(&mut self, id: &str) -> Result<Option<(UserSubagentRecord, String)>> {
@@ -502,7 +525,13 @@ impl UserSubagentRegistry {
         let Some(record) = self.find(id)? else {
             return Ok(false);
         };
-        fs::remove_file(&record.path).ok();
+        self.check_private_edit(&record, &fs::read_to_string(&record.path)?)?;
+        if let Some(binding) = &record.binding {
+            self.private_skills
+                .remove(binding, Path::new(&record.path))?;
+        } else {
+            fs::remove_file(&record.path)?;
+        }
         let _ = self.scan()?;
         Ok(true)
     }
@@ -788,6 +817,8 @@ mod tests {
             size_bytes: 0,
             created_at: String::new(),
             updated_at: String::new(),
+            private_skills: Vec::new(),
+            binding: None,
         };
         assert!(!render_document(&record, "Review it")
             .unwrap()
@@ -813,6 +844,8 @@ mod tests {
             size_bytes: 0,
             created_at: String::new(),
             updated_at: String::new(),
+            private_skills: Vec::new(),
+            binding: None,
         };
         let document = render_document(&record, "Review it").unwrap();
         assert!(document.contains("maxTokens: 16000\n"));

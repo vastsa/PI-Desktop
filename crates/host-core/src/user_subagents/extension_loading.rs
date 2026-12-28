@@ -82,6 +82,62 @@ pub(super) fn normalize(loading: SubagentExtensionLoading) -> Option<SubagentExt
     (!loading.is_empty()).then_some(loading)
 }
 
+pub(super) fn allows_private_skill(loading: Option<&SubagentExtensionLoading>, id: &str) -> bool {
+    loading
+        .and_then(|rules| rules.get(&ExtensionCategory::Skills))
+        .is_some_and(|rule| {
+            rule.mode != ExtensionMode::Off
+                && rule
+                    .include
+                    .as_ref()
+                    .is_none_or(|ids| ids.iter().any(|value| value == id))
+                && rule
+                    .exclude
+                    .as_ref()
+                    .is_none_or(|ids| !ids.iter().any(|value| value == id))
+        })
+}
+
+pub(super) fn strip_private_skill_ids(loading: &mut SubagentExtensionLoading) {
+    if let Some(rule) = loading.get_mut(&ExtensionCategory::Skills) {
+        for ids in [&mut rule.include, &mut rule.exclude].into_iter().flatten() {
+            ids.retain(|id| !id.starts_with("subagent:"));
+        }
+    }
+}
+
+/// Merge only the device's own private decisions into a portable public rule.
+/// In particular, a dynamic public rule cannot grant a previously off/denied ID.
+pub(super) fn merge_local_private_selection<'a>(
+    incoming: &mut SubagentExtensionLoading,
+    local: Option<&SubagentExtensionLoading>,
+    ids: impl Iterator<Item = &'a str>,
+    legacy_inherit: bool,
+) {
+    let (allowed, denied): (Vec<_>, Vec<_>) = ids.partition(|id| allows_private_skill(local, id));
+    if let Some(rule) = incoming.get_mut(&ExtensionCategory::Skills) {
+        if let Some(include) = &mut rule.include {
+            include.extend(allowed.into_iter().map(str::to_owned));
+        } else if !denied.is_empty() {
+            rule.exclude
+                .get_or_insert_with(Vec::new)
+                .extend(denied.into_iter().map(str::to_owned));
+        }
+    } else if !allowed.is_empty() {
+        // The portable side returned to legacy public loading. Keep a local
+        // override only if it is needed to preserve a private grant.
+        incoming.insert(
+            ExtensionCategory::Skills,
+            ExtensionRule {
+                mode: ExtensionMode::Follow,
+                include: (!legacy_inherit)
+                    .then(|| allowed.into_iter().map(str::to_owned).collect()),
+                exclude: legacy_inherit.then(|| denied.into_iter().map(str::to_owned).collect()),
+            },
+        );
+    }
+}
+
 pub(super) fn deserialize_present<'de, D>(
     deserializer: D,
 ) -> std::result::Result<Option<SubagentExtensionLoading>, D::Error>

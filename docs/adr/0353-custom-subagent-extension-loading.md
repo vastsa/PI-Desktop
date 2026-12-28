@@ -34,6 +34,15 @@ tools. Keep task history, successful eligible activation records, and workspace
 rules, not the parent's memory or extension instructions. A role, scope, or
 source mismatch must not silently transfer the old conversation.
 
+A role can also own a local skill package. Publishing it to the session and
+filtering it later would expose the name to the parent and to other workers
+that include future skills. Instead, preview native selections in Host Core
+and bind them only on a successful role save. Use opaque IDs, not paths or
+names, to distinguish an imported guide from a public one. Keep the package
+outside shared skill discovery and supply metadata only to its owner.
+Electron verifies the active delegation and Host checks current ownership
+and selection for each load. No new sidecar-to-Host RPC is exposed.
+
 ## Consequences
 
 The editor can work with paginated metadata without starting tools. Explicit
