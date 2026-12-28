@@ -14,6 +14,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -44,7 +45,7 @@ if (!hostBin) {
 
 // HOME alone does not isolate Windows known folders. Pin Host's actual
 // capability root, then prove it is in use before any mutating registry RPC.
-const scratch = process.env.PI_SCRATCH_DIR || tmpdir();
+const scratch = realpathSync(process.env.PI_SCRATCH_DIR || tmpdir());
 const dataDir = mkdtempSync(join(scratch, "pi-subagent-data-"));
 const homeDir = mkdtempSync(join(scratch, "pi-subagent-home-"));
 const projectA = mkdtempSync(join(scratch, "pi-project-a-"));

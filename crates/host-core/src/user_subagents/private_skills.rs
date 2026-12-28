@@ -99,8 +99,10 @@ pub(super) struct PrivateSkills {
 
 impl PrivateSkills {
     pub(super) fn new(data_dir: &Path) -> Self {
+        let base = crate::workspace::simple_canonicalize(data_dir)
+            .unwrap_or_else(|_| data_dir.to_path_buf());
         Self {
-            root: data_dir.join("subagent-private-skills"),
+            root: base.join("subagent-private-skills"),
             pending: VecDeque::new(),
         }
     }
