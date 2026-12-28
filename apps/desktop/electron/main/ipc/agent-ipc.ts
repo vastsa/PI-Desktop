@@ -43,7 +43,7 @@ export type AgentIpcDependencies = {
   activeTurns: Map<string, string>;
   completionNoticeTurns: Set<string>;
   recordTurnStart: (sessionId: string, turnId: string) => void;
-  observePersistedUserMessage?: (input: PluginSessionUserMessagePersisted) => void;
+  observePersistedUserMessage?: (input: PluginSessionUserMessagePersisted, content?: string) => void;
   scheduledRunsBySession?: ScheduledRunsBySession;
   /** Whether the named turn can still start or steer host work. */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
@@ -791,7 +791,7 @@ export function registerAgentIpc({
     if (insertedUserMessageId && !sessionMessage && !truncateFromMessageId && truncateBefore === undefined &&
         !scheduledRunsBySession?.has(req.sessionId) && !isAutomationRequest(req)) {
       try {
-        observePersistedUserMessage?.({ sessionId: req.sessionId, turnId: durableTurnId, messageId: insertedUserMessageId });
+        observePersistedUserMessage?.({ sessionId: req.sessionId, turnId: durableTurnId, messageId: insertedUserMessageId }, req.content);
       } catch (error) {
         logger.app("plugin", "warn", "persisted user message observation failed", {
           sessionId: req.sessionId, data: String(error),
