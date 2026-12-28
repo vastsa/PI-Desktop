@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isModeRunOpen } from "@pi-desktop/shared";
 import type { BackgroundTaskOutput, BackgroundTaskSummary } from "../lib/api";
 import { requestSubagentStop, useStops } from "../lib/subagent-stops";
 import { isSubagentRunning } from "../lib/subagent-live";
@@ -13,23 +12,10 @@ import { useAppStore } from "../stores/app-store";
 import { useBackgroundTasks } from "../features/chat/background-tasks/useBackgroundTasks";
 import { useLiveSubagents } from "../features/chat/subagents/live-subagents-store";
 import { useSessionTodosRecovery } from "../features/chat/todos/useSessionTodosRecovery";
-import { useModesStore } from "../features/modes/modes-store";
 
 const FOLLOW_THRESHOLD_PX = 24;
 
-/**
- * While a builtin Goal run is open, its status bar is the session's progress
- * surface, so the dock is hidden.
- */
 export function TaskDock({ sessionId }: { sessionId: string }) {
-  const goalRunOpen = useModesStore((state) => {
-    const run = state.runs[sessionId];
-    return Boolean(run && run.modeId === "goal" && isModeRunOpen(run.state));
-  });
-  return goalRunOpen ? null : <TaskDockPanel sessionId={sessionId} />;
-}
-
-function TaskDockPanel({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation();
   const snapshot = useAppStore((state) => state.sessionTodos[sessionId]);
   const sessionRunning = useAppStore((state) => state.runningSessions[sessionId] ?? false);

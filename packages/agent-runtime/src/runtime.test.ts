@@ -135,7 +135,6 @@ vi.mock("./subagent.js", async (importOriginal) => {
 import {
   DEFAULT_SUBAGENT_IDLE_TIMEOUT_SECONDS,
   MAX_RESUMABLE_CHAINS_PER_AGENT,
-  MAX_SUBAGENT_CONCURRENCY,
 } from "@pi-desktop/shared";
 import type {
   AgentEventEnvelope,
@@ -8085,9 +8084,10 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     await runtime.dispose();
   });
 
-  it("retries one transient stream failure without duplicating the assistant bubble", async () => {
+  it.each(["terminated", "402: payment required"])("retries %s without duplicating the assistant bubble", async (errorMessage) => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
+    runtime.setProviderRetryRules([{ providerId: provider.id, statusCode: 402 }]);
     const agent = (runtime as any).agent;
     const handleAgentEvent = (runtime as any).handleAgentEvent.bind(runtime);
     const failedMessage = {
@@ -8105,7 +8105,7 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
       stopReason: "error",
-      errorMessage: "terminated",
+      errorMessage,
       timestamp: 2,
     };
     const toolUseMessage = {
@@ -8309,6 +8309,43 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES + 2; attempt += 1) {
       expect(claim(rateLimited, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
     }
+    await runtime.dispose();
+  });
+
+  it("refreshes scoped retry rules on reuse and preserves the configured ceilings", async () => {
+    const runtime = createRuntime({ onEvent: vi.fn() });
+    const rules = [{ providerId: provider.id, statusCode: 401 }];
+    runtime.setInfiniteProviderRetry(true);
+    const claim = runtime["claimProviderRetry"].bind(runtime);
+    const unauthorized = classifyAgentError("401: invalid api key");
+    expect(unauthorized).toMatchObject({ code: "PROVIDER_UNAUTHORIZED", retriable: false });
+
+    runtime.setProviderRetryRules([{ providerId: "other", statusCode: 401 }]);
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    runtime.setProviderRetryRules(rules);
+    runtime.setInfiniteProviderRetry(false);
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
+    }
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    expect(claim(classifyAgentError("502: gateway"), "request")).toBeUndefined();
+    expect(claim(classifyAgentError("429: too many requests"), "request")).toBe(1);
+    expect(runtime["providerErrorWithDiagnostics"](unauthorized, "request").details)
+      .toMatchObject({ retryAttempt: PROVIDER_TRANSIENT_MAX_RETRIES });
+
+    runtime["resetRunRecoveryState"]();
+    runtime.setInfiniteProviderRetry(true);
+    for (let attempt = 1; attempt <= PROVIDER_TRANSIENT_MAX_RETRIES + 2; attempt += 1) {
+      expect(claim(unauthorized, "stream")).toBe(attempt);
+    }
+    const localFailure = {
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    };
+    expect(claim(localFailure, "request")).toBeUndefined();
+    expect(claim({ ...unauthorized, code: "TURN_ABORTED" }, "request")).toBeUndefined();
+    runtime.setProviderRetryRules(undefined);
+    expect(claim(unauthorized, "request")).toBeUndefined();
     await runtime.dispose();
   });
 
@@ -12701,34 +12738,35 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
-  it("caps running delegates per session at MAX_SUBAGENT_CONCURRENCY", async () => {
+  it("allows 64 running delegates per session and reuses a slot after TaskStop", async () => {
     const runtime = createRuntime({ subagents: [explorer] });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
     subagentRuns.resolveRun = undefined;
     const tool = taskTool(runtime);
-    const MAX = MAX_SUBAGENT_CONCURRENCY;
+    const maxRunning = 64;
 
     const ids: string[] = [];
-    for (let index = 0; index < MAX; index += 1) {
+    for (let index = 0; index < maxRunning; index += 1) {
       const result = await tool.execute(`task-${index}`, {
         agent: "explorer",
         task: "Find it.",
       });
-      ids.push((result.details as any).delegationId as string);
+      expect(result.details.delegationId, `Task ${index + 1}`).toEqual(expect.any(String));
+      ids.push(result.details.delegationId);
     }
     const over = await tool.execute("task-over", {
       agent: "explorer",
       task: "Find it.",
     });
     expect(over.content[0].text).toContain(
-      `${MAX} subagents are already running`,
+      `${maxRunning} subagents are already running`,
     );
     await expect(
       (runtime as any).agent.afterToolCall({ toolCall: { id: "task-over" } }),
     ).resolves.toEqual({ isError: true });
-    expect((runtime as any).runningDelegations()).toHaveLength(MAX);
+    expect((runtime as any).runningDelegations()).toHaveLength(maxRunning);
 
     // Freeing one slot (via stop) makes room again.
     const stop = (runtime as any).agent.state.tools.find(
@@ -12736,13 +12774,13 @@ describe("DesktopAgentRuntime subagents", () => {
     );
     await stop.execute("stop-1", { delegationIds: [ids[0]] });
     await vi.waitFor(() => {
-      expect((runtime as any).runningDelegations()).toHaveLength(MAX - 1);
+      expect((runtime as any).runningDelegations()).toHaveLength(maxRunning - 1);
     });
     const again = await tool.execute("task-again", {
       agent: "explorer",
       task: "Find it.",
     });
-    expect((again.details as any).delegationId).toBeDefined();
+    expect(again.details.delegationId).toEqual(expect.any(String));
     subagentRuns.deferred = false;
 
     await runtime.dispose();

@@ -108,20 +108,20 @@ test("stable previews show choices, selection and result without a live session"
     assert.match(card, /experts.cardDraftHint/);
     assert.match(card, /settings.modeAgent/);
     assert.doesNotMatch(card, /settings.modePtc/);
-    assert.match(await frame("ptc", 1), /composer-mode-menu/);
-    assert.match(await frame("ptc", 3), /settings.modePtcDesc/);
-    const choices = await frame("compression", 1);
-    assert.match(choices, /settings.contextPi.*settings.contextCodex.*Brief · Studio Notes/);
-    assert.match(await frame("compression", 2), /Brief · Studio Notes/);
-    const usage = await frame("usage", 2);
-    assert.match(usage, /6,420/);
-    assert.match(usage, /80%/);
-    assert.match(usage, /chat.usageReasoning/);
-    assert.match(usage, /chat.usageCostEstimatedHelp/);
-    assert.match(usage, /turn-usage-capsule/);
-    assert.match(await frame("model", 1), /Queued/);
-    assert.match(await frame("pick", 2), /selection.html/);
-    assert.match(await frame("schedule", 1), /Daily report/);
+    for (const [zh, word] of [[true, "周报"], [false, "report"]]) {
+      assert.doesNotMatch(await frame("find", 0, zh), /<mark|autofocus/i);
+      assert.match(await frame("find", 1, zh), /role="status">2\/2/);
+      const previous = await frame("find", word.length + 1, zh);
+      assert.ok(previous.includes(`value="${word}"`));
+      assert.match(previous, /role="status">1\/2/);
+      assert.ok(previous.includes(`>${word}</mark>`));
+    }
+    assert.match(await frame("budget", 0), /aria-valuenow="100".*256K/);
+    assert.match(await frame("budget", 1), /aria-valuenow="75".*192K/);
+    assert.match(await frame("budget", 2), /aria-valuenow="50".*128K.*Atlas Mini.*aria-valuenow="100".*256K/);
+    assert.match(await frame("schedule", 0), /scheduled.targetSessionAuto/);
+    assert.match(await frame("schedule", 1), /settings-menu-select-menu.*Daily report/);
+    assert.match(await frame("schedule", 2), /settings-menu-select-trigger.*Daily report/);
   }, "0.25.2");
 });
 

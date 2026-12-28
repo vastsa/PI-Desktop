@@ -787,7 +787,8 @@ Host execution baseline:
   output queued when the process exits or is stopped. UTF-8 characters split
   across pipe reads remain intact. Shutdown signals do not acquire output locks.
 - **Todo, Subagents, and Background tasks share one flat 3-tab TaskDock** in
-  the Composer, above the Plan/Ask decision surfaces and the input. The dock
+  the Composer, above the Goal and mode-run bars, Plan/Ask decision surfaces
+  and the input. An open Goal run does not hide or reset the dock. The dock
   has a single header carrying progress summary, aggregated running count, the
   inline tab list (`Todo`, `Subagents`, `Tasks`), and the disclosure control;
   collapsing hides the panels (`hidden={collapsed}`) while keeping the tabs

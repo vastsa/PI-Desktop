@@ -53,6 +53,23 @@ export function serviceRowTitle(
   return { name, account, label: account ? `${name} · ${account}` : name };
 }
 
+export function filterServices(
+  providers: ProviderPublic[],
+  search: string,
+  accountFor: (providerId: string) => AccountEntry | null,
+  t: Translate,
+): ProviderPublic[] {
+  const query = search.trim().toLowerCase();
+  if (!query) return providers;
+  const matches = (value?: string) => value?.toLowerCase().includes(query);
+  return providers.filter((provider) =>
+    matches(provider.name) ||
+    matches(serviceRowTitle(provider, accountFor(provider.id), t).label) ||
+    matches(provider.baseUrl) ||
+    provider.models.some((model) => matches(model.id)),
+  );
+}
+
 export type ServiceRowBadge = {
   key: "default" | "no-secret" | "signed-out" | "disabled" | "plugin" | "subscription";
   label: string;

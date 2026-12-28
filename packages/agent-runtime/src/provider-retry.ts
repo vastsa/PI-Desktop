@@ -9,9 +9,10 @@ import {
   type Model,
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
-import { PROVIDER_RETRY_MAX_RETRIES } from "@pi-desktop/shared";
+import { matchesProviderRetryRule, PROVIDER_RETRY_MAX_RETRIES, type ProviderRetryRule } from "@pi-desktop/shared";
 import {
   classifyAgentError,
+  CLIENT_REQUEST_FAILURE,
   type ClassifiedAgentError,
 } from "./agent-errors.js";
 import { jsRuntimeErrorName } from "./client-request-errors.js";
@@ -41,6 +42,21 @@ export const PROVIDER_SETUP_MAX_RETRY_DELAY_MS = 8_000;
  * per phase.
  */
 export const PROVIDER_TRANSIENT_MAX_RETRIES = PROVIDER_RETRY_MAX_RETRIES;
+
+/** Only supplement provider failures; never re-arm client errors or context recovery. */
+export function matchesAdditionalProviderRetry(
+  error: ClassifiedAgentError,
+  rules: readonly ProviderRetryRule[] | undefined,
+  providerId: string,
+  responseStatus?: number,
+): boolean {
+  if (!rules?.length || error[CLIENT_REQUEST_FAILURE] || error.details?.origin === "local" ||
+      error.details?.origin === "host" || error.code === "TURN_ABORTED" ||
+      error.code === "CONTEXT_TOO_LARGE" || error.code === "INTERNAL") return false;
+  const status = responseStatus !== undefined && responseStatus >= 400
+    ? responseStatus : error.details?.providerStatus;
+  return matchesProviderRetryRule(rules, providerId, typeof status === "number" ? status : undefined, error.message);
+}
 
 export type ProviderRetryPhase = "request" | "stream";
 

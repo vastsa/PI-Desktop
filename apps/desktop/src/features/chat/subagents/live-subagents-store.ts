@@ -258,7 +258,7 @@ export function useLiveSubagentRun(sessionId: string | null | undefined, delegat
 /**
  * App-root bootstrap: subscribe once, seed the background Bash count used by
  * "Stop all", and load the active session's live subagent snapshot on cache
- * miss even when TaskDock is not mounted (Goal runs, local tools hidden).
+ * miss even when TaskDock is not mounted (local tools hidden).
  */
 export function useLiveSubagentsBootstrap(sessionId: string | null | undefined): void {
   useEffect(() => {

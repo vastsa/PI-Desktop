@@ -3,6 +3,8 @@ import {
   SESSION_THINKING_LEVELS,
   defaultCommandShellForPlatform,
   isCommandShellId,
+  isValidProviderRetryRules,
+  normalizeProviderRetryRules,
   normalizeSidebarModulePreferences,
   sidebarModulesWriteError,
   validateNetworkProxy,
@@ -212,10 +214,11 @@ export function createProviderCatalogRuntime({
   ): T & { defaultCommandShell: CommandShellId } => {
     const value = (
       settings && typeof settings === "object" ? settings : {}
-    ) as T & { defaultCommandShell?: unknown; transcriptDisplayMode?: unknown };
+    ) as T & { defaultCommandShell?: unknown; transcriptDisplayMode?: unknown; providerRetryRules?: unknown };
     return {
       ...withoutRetiredSettings(value),
       backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled !== false,
+      providerRetryRules: normalizeProviderRetryRules(value.providerRetryRules),
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
@@ -252,6 +255,7 @@ export function createProviderCatalogRuntime({
     rejectRetiredSettings(settings);
     const value = settings as T & {
       defaultCommandShell?: unknown;
+      providerRetryRules?: unknown;
       infiniteProviderRetry?: unknown;
       backgroundJobContinuationEnabled?: unknown;
       keepAwakeWhileRunning?: unknown;
@@ -286,6 +290,14 @@ export function createProviderCatalogRuntime({
       typeof value.codeFontFamily !== "string"
     ) {
       throw Object.assign(new Error("codeFontFamily is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "providerRetryRules") &&
+      !isValidProviderRetryRules(value.providerRetryRules)
+    ) {
+      throw Object.assign(new Error("providerRetryRules is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
     }

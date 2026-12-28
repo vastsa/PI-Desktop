@@ -13,6 +13,7 @@ import {
 } from "@pi-desktop/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { openChatFind } from "../../components/ChatFind";
 import { installRendererApi } from "../../capture/renderer-api";
 import { StartupAnimation } from "../../components/StartupAnimation";
 import { StartupSplash } from "../../components/StartupSplash";
@@ -451,8 +452,6 @@ export function useAppShellRuntime() {
             store.setSettingsTab(DEFAULT_SETTINGS_TAB);
             break;
           case "openSearch":
-            setSearchOpen(true);
-            break;
           case "openCommandPalette":
             setSearchOpen(true);
             break;
@@ -943,6 +942,7 @@ export function useAppShellRuntime() {
       ) {
         return;
       }
+      if (shortcut.id === "findInChat") return openChatFind(e);
       if (shortcut.id === "voiceToggle" || shortcut.id === "voiceCancel") {
         if (runLiveVoiceShortcut(shortcut.id)) e.preventDefault();
         return;
@@ -963,8 +963,6 @@ export function useAppShellRuntime() {
             void runMenuCommand(id);
             break;
           case "openSearch":
-            setSearchOpen(true);
-            break;
           case "openCommandPalette":
             setSearchOpen(true);
             break;

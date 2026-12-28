@@ -20,6 +20,7 @@ import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { useAppStore } from "./src/stores/app-store";
 import "./src/styles/tokens.css";
 import "./src/styles/base.css";
+import "./src/styles/chat-shell.css";
 import "./src/styles/ui-kit.css";
 
 await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
@@ -73,6 +74,108 @@ const key = key => flushSync(() => input().dispatchEvent(new KeyboardEvent("keyd
   key, bubbles: true, cancelable: true,
 })));
 const query = text => flushSync(() => useSessionSearchState.getState().setQuery(text));
+import { SessionPane } from "./src/components/SessionPane";
+import { openChatFind } from "./src/components/ChatFind";
+import { KEYBOARD_SHORTCUTS, keybindingMatchesEvent } from "@pi-desktop/shared";
+import "./src/styles/chrome.css";
+
+async function probeChatFind() {
+  const binding = KEYBOARD_SHORTCUTS.find(item => item.id === "findInChat").defaultBinding;
+  const handle = event => {
+    if (keybindingMatchesEvent(binding, event, "darwin")) openChatFind(event);
+  };
+  window.addEventListener("keydown", handle);
+  const messages = [
+    { id: "first", role: "user", content: "Find Needle", createdAt: sessions[0].updatedAt },
+    { id: "last", role: "assistant", content: "**needle** here", createdAt: sessions[1].updatedAt },
+  ];
+  useAppStore.setState({ activeSessionId: "s0", messages });
+  document.documentElement.dataset.platform = "darwin";
+  const render = visible => flushSync(() => root.render(<section className="main-pane">
+    <header className="conversation-topbar" />
+    <div className="chat-surface">
+      <SessionPane sessionId="s0" visible={visible} /><textarea />
+    </div>
+  </section>));
+  render(true);
+  await until(() => document.querySelector('[data-message-id="last"]'), "chat did not render");
+  const composer = document.querySelector("textarea");
+  composer.focus();
+  const press = (key, options = {}) => flushSync(() => document.activeElement.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options })));
+  const field = () => document.querySelector('.chat-find input');
+  const type = text => flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field(), text);
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const count = () => document.querySelector('.chat-find [role="status"]').textContent;
+  const hit = () => [...(CSS.highlights.get("transcript-search") ?? [])][0]?.toString();
+  const thread = document.querySelector('.thread-wrap');
+  const before = thread.getBoundingClientRect();
+  press("f", { metaKey: true });
+  check(field() && document.activeElement === field(), "find focus");
+  const surface = field().closest('.chat-find');
+  check(surface.querySelectorAll('button').length === 1, 'empty find showed navigation');
+  const focusedBorder = getComputedStyle(surface).borderColor;
+  check(getComputedStyle(field()).boxShadow === 'none', 'find input gained a second focus ring');
+  field().blur();
+  check(getComputedStyle(surface).borderColor === focusedBorder, 'find border changed on focus');
+  field().focus();
+  check(getComputedStyle(field()).boxShadow === 'none', 'find ring returned on refocus');
+  const after = thread.getBoundingClientRect();
+  check(before.top === after.top && before.height === after.height, "find displaced transcript");
+  const pane = document.querySelector('.main-pane');
+  pane.style.width = '600px';
+  const bar = field().closest('.chat-find').getBoundingClientRect();
+  const bounds = pane.getBoundingClientRect();
+  check(bar.left >= bounds.left && bar.right < bounds.right && bounds.right - bar.right < 32,
+    'find did not follow the conversation edge');
+  const box = field().getBoundingClientRect();
+  const toolbar = document.querySelector('.conversation-topbar').getBoundingClientRect();
+  check(toolbar.height > 0 && box.top >= toolbar.bottom, 'find hidden behind titlebar: ' + box.top + '/' + toolbar.bottom);
+  check(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === field(), 'find not clickable');
+  type("NEEDLE");
+  check(surface.querySelector('[aria-label="Next matching message"]'), 'missing match navigation');
+  check(count() === "2/2" && hit() === "needle", "first highlight: " + count() + hit());
+  press("Enter", { isComposing: true });
+  check(count() === "2/2", "IME advanced find");
+  press("Enter");
+  check(count() === "1/2" && hit() === "Needle", "wrapped highlight");
+  press("Enter", { shiftKey: true });
+  check(count() === "2/2", "reverse navigation");
+  press("f", { metaKey: true });
+  check(field().selectionEnd - field().selectionStart === 6, "repeat find selection");
+  type("missing");
+  check(count() === "0/0" && !hit(), "stale highlight");
+  press("Escape");
+  check(!field() && document.activeElement === composer, "restore composer focus");
+  press("f", { metaKey: true });
+  type("needle");
+  field().blur();
+  const modal = document.createElement('dialog');
+  document.body.append(modal);
+  modal.showModal();
+  press("Escape");
+  check(field() && hit(), "modal dismissal closed find");
+  modal.close();
+  modal.remove();
+  press("Escape", { isComposing: true });
+  check(field() && hit(), "IME dismissal closed find");
+  press("Escape");
+  check(!field() && !hit(), "Escape outside the field did not close find");
+  press("f", { metaKey: true });
+  type("needle");
+  composer.focus();
+  press("Escape");
+  check(!field() && document.activeElement === composer, "Escape from composer did not close find");
+  press("f", { metaKey: true });
+  type("needle");
+  render(false);
+  render(true);
+  check(!field() && !hit(), "retained pane leaked find state");
+  window.removeEventListener("keydown", handle);
+}
+
 window.probe = async () => {
   show(false);
   query("needle");
@@ -139,11 +242,13 @@ window.probe = async () => {
   finishNew();
   await frame();
   check(closes === 1, "late command closed a new dialog");
+  show(false);
+  await probeChatFind();
   flushSync(() => root.unmount());
 };
 `;
 
-test("global search drops closed work and stale navigation across remounts", {
+test("global search lifecycle and inline conversation find stay independent", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "search-dialog-lifecycle-"));

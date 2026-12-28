@@ -62,6 +62,37 @@ Hosted search, Responses request options, subscription OAuth, transcript
 projection, native compaction, and the Gemini 3+ `thoughtSignature` fallback
 retain their Desktop contracts.
 
+## Desktop patch additions
+
+After the 1.11.0 adoption, `patches/@earendil-works__pi-ai@1.11.0.patch` adds
+Google tool JSON Schema required-only `$ref` loop relaxation (#3175):
+
+- `dist/api/google-shared.js` and `dist/api/google-shared.d.ts`: add and export
+  `relaxRequiredRefLoops(schema)`, called in `convertTools` for
+  `parametersJsonSchema` after `rewriteConstAsEnum`. Uses two-phase iterative
+  relaxation (`relaxStructuralCyclesPass` for pure-structural `$ref` cycles
+  before `relaxMandatoryCyclesPass` for the full mandatory graph), a
+  `structuralOnly` pre-check in `hasMandatoryCycle`, a superset
+  `collectDefinedPropertyNames` filter for `required` owners, shared iterative
+  post-order DAG owner/container memoization (where `collectPropertyContainers`
+  follows same-instance branch combinators `$ref`, `allOf`, `anyOf`, `oneOf`,
+  `then`, `else`, `dependentSchemas`, and object-form `dependencies` with lazy per-property
+  indexing on shared multi-container lists), witness-based `nullableRevDeps` and caller
+  `propContainersRevDeps` invalidation with `lastCleanRefIdx` preference on
+  Phase 2 mandatory cycles (such as `contains` chains), and JSON Schema null-acceptance semantics (including RFC 6901 §6 whole-fragment decoding,
+  literal and referenced boolean schemas, and definitive-false overrides) so
+  caller schemas, already-safe recursive schemas, and non-Google providers stay
+  unchanged.
+- `dist/api/google-interactions.js`: wraps `parameters` in `buildRequest` with
+  `relaxRequiredRefLoops`.
+
+`scripts/check-pi-patches.mjs` checks the `relaxRequiredRefLoops` marker and
+`dist/api/google-shared.d.ts` declaration diff. Coverage lives in
+`packages/agent-runtime/src/google-tool-schema-ref-loops.test.ts`,
+`packages/agent-runtime/src/google-tool-schema-ref-loops-wire.test.ts`, and
+`packages/agent-runtime/src/google-tool-schema-ref-loops-scale.test.ts`. Drop
+these hunks when upstream `pi-ai` ships equivalent handling.
+
 ## Validation
 
 Validation ran in the dedicated request worktree based on

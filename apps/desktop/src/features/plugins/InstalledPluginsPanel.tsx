@@ -123,7 +123,7 @@ export function InstalledPluginsPanel({
                               )}
                             </span>
                             <div className="plugins-row-title">
-                              <span className="plugins-row-name">{plugin.name}</span>
+                              <span className="plugins-row-name" title={plugin.id}>{plugin.name}</span>
                               {showsVerifiedBadge(plugin.marketplace) ? (
                                 <span
                                   className="plugins-verified"
@@ -143,10 +143,6 @@ export function InstalledPluginsPanel({
                           </div>
                           <div className="plugins-row-copy">
                             <div className="plugins-row-meta">
-                              <span className="plugins-row-id">{plugin.id}</span>
-                              <span className="plugins-dot" aria-hidden>
-                                ·
-                              </span>
                               <span>v{plugin.version}</span>
                               <RatingChip
                                 summary={reviewSummaries[plugin.id]}

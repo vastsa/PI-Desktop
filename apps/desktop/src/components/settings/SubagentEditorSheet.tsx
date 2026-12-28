@@ -417,9 +417,9 @@ function ModelField({
         <Field
           label={t("extensions.subagents.model")}
           hint={
-            modelChoices.length > 0
-              ? t("extensions.subagents.modelHint")
-              : t("extensions.subagents.modelPickEmpty")
+            modelChoices.length === 0
+              ? t("extensions.subagents.modelPickEmpty")
+              : undefined
           }
         >
           {modelChoices.length === 0 ? (
@@ -444,10 +444,7 @@ function ModelField({
             />
           )}
         </Field>
-        <Field
-          label={t("extensions.subagents.thinking")}
-          hint={t("extensions.subagents.thinkingHint")}
-        >
+        <Field label={t("extensions.subagents.thinking")}>
           <SettingsMenuSelect
             fullWidth
             label={t("extensions.subagents.thinking")}

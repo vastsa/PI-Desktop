@@ -200,6 +200,7 @@
 .session-context-delegate-time { color: var(--ds-text-secondary); font-size: var(--text-xs); }
 .session-context-delegate-meta { color: var(--ds-text-muted); font-size: var(--text-xs); }
 .session-context-delegate-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-2xs); }
+.session-context-delegate-thinking { flex: none; white-space: nowrap; }
 .session-context-inline-aside { display: flex; align-items: center; gap: 4px; }
 .session-context-inline-list { --context-roster-row-height: 3em; }
 .session-context-inline-list[data-row-style="collaboration"] { --context-roster-row-height: 3.75em; }

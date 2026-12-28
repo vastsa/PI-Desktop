@@ -169,6 +169,30 @@ test("file URL links survive sanitization only as references for main-process re
   }
 });
 
+test("inline file URL images survive sanitization as local references (issue #1784)", () => {
+  for (const [url, path] of [
+    ["file:///C:/scratch/chart%201.png", "C:/scratch/chart 1.png"],
+    ["file:///tmp/%E6%9E%B6%E6%9E%84.png", "/tmp/架构.png"],
+    ["file://localhost/tmp/100%25.png", "/tmp/100%.png"],
+  ]) {
+    const markup = renderSanitizedMarkdown("![chart](" + url + ")");
+    assert.ok(markup.includes('src="' + encodeURIComponent(path) + '"'), markup);
+  }
+  for (const url of [
+    "file://server/share/chart.png",
+    "file:///%2Fserver/share/chart.png",
+    "file:///tmp/..//server/share/chart.png",
+    "file:///%5Cserver/share/chart.png",
+    "file:///tmp/chart%00.png",
+    "file:relative.png",
+    "file:///tmp/chart.png?x=1",
+    "file:///tmp/chart.png#fragment",
+    "file:///tmp/%ZZ.png",
+  ]) {
+    assert.doesNotMatch(renderSanitizedMarkdown("![chart](" + url + ")"), /src=/, url);
+  }
+});
+
 test("Markdown link normalization leaves web, relative, automatic, and unsafe links alone", () => {
   const httpMarkup = renderSanitizedMarkdown("[web](https://example.com/a%20b)");
   assert.match(httpMarkup, /href="https:\/\/example\.com\/a%20b"/);

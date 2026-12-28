@@ -102,6 +102,10 @@ test(
       );
       assert.match(sidecarSource, /import\(["']\.\/chunks\/native-pi-session-/);
       assert.match(sidecarSource, /import\(["']\.\/chunks\/runner-/);
+      const oneShotChunk = sidecarSource.match(/import\(["']\.\/(chunks\/one-shot-complete-[^"']+\.js)["']\)/);
+      assert.ok(oneShotChunk, "Codemode one-shot retries load only when requested");
+      const oneShot = await import(pathToFileURL(join(bundleDir, oneShotChunk[1])).href);
+      assert.equal(typeof oneShot.completeOneShot, "function");
       const genUiChunk = sidecarSource.match(
         /import\(["']\.\/(chunks\/gen-ui-fragment-check-[^"']+\.js)["']\)/,
       );

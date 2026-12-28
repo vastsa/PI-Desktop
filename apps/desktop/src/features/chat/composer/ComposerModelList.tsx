@@ -59,39 +59,47 @@ function ModelRow({ t, provider, model, index, highlighted, active, showProvider
           <span className={`composer-model-label ${alias ? "is-alias" : ""}`}>
             {alias || optionDisplayName}
           </span>
-          <span className="composer-model-option-meta">
-            {showProvider ? (
+          {showProvider ? (
+            <span className="composer-model-option-meta has-provider">
               <span className="composer-model-option-provider">{providerDisplayName(provider)}</span>
-            ) : (
-              <>
-                {composerModelBadges(model, provider).map((badge) => {
-                  const badgeLabel = t(
-                    badge === "reasoning" ? "chat.modelBadgeReasoning" : "chat.modelBadgeVision",
-                  );
-                  return (
-                    <span
-                      key={badge}
-                      className="composer-model-option-badge"
-                      title={badgeLabel}
-                      aria-label={badgeLabel}
-                      role="img"
-                    >
-                      {badge === "reasoning" ? (
-                        <IconSparkles size={12} aria-hidden="true" />
-                      ) : (
-                        <IconEye size={12} aria-hidden="true" />
-                      )}
-                    </span>
-                  );
-                })}
-                {!scrub && model.contextWindow ? (
-                  <span className="composer-model-option-ctx">{formatContextBudget(model.contextWindow)}</span>
-                ) : null}
-              </>
-            )}
-            {capacity && !adjustable && <span className="composer-model-option-ctx"
-              title={capacity.adjustable ? undefined : t("chat.contextLocked")}>{formatContextBudget(capacity.effectiveWindow)}</span>}
-          </span>
+            </span>
+          ) : (
+            <span className="composer-model-option-meta">
+              {composerModelBadges(model, provider).map((badge) => {
+                const badgeLabel = t(
+                  badge === "reasoning" ? "chat.modelBadgeReasoning" : "chat.modelBadgeVision",
+                );
+                return (
+                  <span
+                    key={badge}
+                    className="composer-model-option-badge"
+                    title={badgeLabel}
+                    aria-label={badgeLabel}
+                    role="img"
+                  >
+                    {badge === "reasoning" ? (
+                      <IconSparkles size={12} aria-hidden="true" />
+                    ) : (
+                      <IconEye size={12} aria-hidden="true" />
+                    )}
+                  </span>
+                );
+              })}
+              {!scrub && model.contextWindow ? (
+                <span className="composer-model-option-ctx">{formatContextBudget(model.contextWindow)}</span>
+              ) : null}
+              {capacity && !adjustable ? (
+                <span className="composer-model-option-ctx" title={t("chat.contextLocked")}>
+                  {formatContextBudget(capacity.effectiveWindow)}
+                </span>
+              ) : null}
+            </span>
+          )}
+          {showProvider && capacity && !adjustable ? (
+            <span className="composer-model-option-ctx" title={t("chat.contextLocked")}>
+              {formatContextBudget(capacity.effectiveWindow)}
+            </span>
+          ) : null}
         </span>
         <span className="composer-model-check-slot" aria-hidden="true">
           {active ? <IconCheck size={13} className="composer-model-check" /> : null}
@@ -142,6 +150,11 @@ export function ComposerModelList({
     selectedProviderId === provider.id && sameComposerModelId(selectedModelId ?? "", model.modelId);
   const flatCount = recentEntries.length + modelGroups.reduce((sum, group) => sum + group.models.length, 0);
   const railIndex = sections.findIndex((section) => section.id === activeSection);
+  const recentLabelCounts = new Map<string, number>();
+  for (const { provider, model } of recentEntries) {
+    const key = composerModelDisplayName(provider, model.modelId).trim().toLowerCase();
+    recentLabelCounts.set(key, (recentLabelCounts.get(key) ?? 0) + 1);
+  }
   let flatIndex = recentEntries.length;
   return <>
     <label className="composer-model-search">
@@ -238,7 +251,8 @@ export function ComposerModelList({
                   t={t} provider={provider} model={model} index={index}
                   highlighted={modelHighlight === index}
                   active={isActive(provider, model)}
-                  showProvider selectModel={selectModel} scrub={scrub}
+                  showProvider={(recentLabelCounts.get(composerModelDisplayName(provider, model.modelId).trim().toLowerCase()) ?? 0) > 1}
+                  selectModel={selectModel} scrub={scrub}
                 />
               ))}
             </div>
