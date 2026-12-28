@@ -1,3 +1,5 @@
+import { APP_VERSION } from "@pi-desktop/shared";
+import { stableCards } from "./content/stable-0252";
 import beta5En from "./content/beta5-en";
 import beta5ZhCN from "./content/beta5-zh-CN";
 import en from "./content/en";
@@ -105,7 +107,12 @@ export type UpdateCardRelease = {
  * version so each stack is decided once. Older entries stay listed (and
  * re-openable) until they fall out of `UPDATE_CARD_LIST_LIMIT`.
  */
+export function stableRelease(version: string): UpdateCardRelease {
+  return { id: "0.25.2", upcoming: version.startsWith("0.25.2-") };
+}
+
 export const RELEASE_UPDATE_CARDS: readonly UpdateCardRelease[] = [
+  stableRelease(APP_VERSION),
   { id: "0.25.0-beta.5" },
   { id: "0.25.0-beta.3" },
 ];
@@ -115,6 +122,10 @@ export const RELEASE_UPDATE_CARDS: readonly UpdateCardRelease[] = [
  * baseline; a locale without an entry falls back to it.
  */
 const CONTENT: Record<string, Record<string, UpdateCardLocaleCopy>> = {
+  "0.25.2": {
+    en: { cards: stableCards(false), preview: en.preview },
+    "zh-CN": { cards: stableCards(true), preview: zhCN.preview },
+  },
   "0.25.0-beta.5": {
     en: { cards: beta5En, preview: en.preview },
     "zh-CN": { cards: beta5ZhCN, preview: zhCN.preview },
@@ -196,7 +207,7 @@ export function nextUpdateCardRelease(
   language: string | undefined,
 ): ResolvedUpdateCards | null {
   for (const release of releases) {
-    if (shownIds.includes(release.id)) continue;
+    if (release.upcoming || shownIds.includes(release.id)) continue;
     const resolved = resolveUpdateCards(release, language);
     if (resolved) return resolved;
   }
@@ -211,5 +222,6 @@ export function updateCardRequestTarget(
   requested: string | null,
   language: string | undefined,
 ): ResolvedUpdateCards | null {
-  return requested ? resolveUpdateCards({ id: requested }, language) : null;
+  const release = RELEASE_UPDATE_CARDS.find(({ id }) => id === requested);
+  return resolveUpdateCards(release ?? null, language);
 }

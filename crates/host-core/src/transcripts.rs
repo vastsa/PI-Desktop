@@ -32,6 +32,7 @@ pub(crate) mod binary_storage;
 #[cfg(test)]
 mod binary_storage_tests;
 pub(crate) mod context_restore;
+pub(crate) mod cut;
 pub mod layout;
 pub(crate) mod restore;
 #[cfg(test)]
@@ -270,8 +271,6 @@ pub fn message_ownership(
     session_id: &str,
     message_id: &str,
 ) -> Result<MessageOwnership> {
-    use std::io::{Seek, SeekFrom};
-
     #[derive(Deserialize)]
     struct ParentMeta {
         #[serde(rename = "parentToolCallId")]
@@ -1342,6 +1341,25 @@ pub fn read_transcript_with_compactions(
 /// Return every valid compaction checkpoint in append order.
 pub fn read_compactions(data_dir: &Path, session_id: &str) -> Result<Vec<CompactionRecord>> {
     Ok(read_transcript_with_compactions(data_dir, session_id)?.compactions)
+}
+
+/// Fingerprint the exact JSONL representation of a plugin-owned text chat.
+/// Any other writer (including a compaction or a non-message event) changes
+/// the seal and prevents the broker from rewriting the conversation.
+pub(crate) fn plugin_agent_seal(
+    session_id: &str,
+    created_at: &str,
+    records: &[MessageRecord],
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(header_line(session_id, created_at)?.as_bytes());
+    digest.update(b"\n");
+    for record in records {
+        digest.update(tagged("message", record)?.as_bytes());
+        digest.update(b"\n");
+    }
+    Ok(hex::encode(digest.finalize()))
 }
 
 /// Atomically replace the live transcript (compaction, rewrite, import): write

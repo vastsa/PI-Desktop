@@ -10,6 +10,11 @@ type SubagentStatusEntry = {
 
 type ActiveDelegations = Map<string, { turnId: string; agentName: string }>;
 const activeByRuntime = new WeakMap<RuntimeState, Map<string, ActiveDelegations>>();
+// Sessions with at least one `status: "running"` delegation in the latest
+// snapshot, including one already stopping (`stopRequested: true`). This only
+// feeds the completion-notification decision; tool authorization keeps reading
+// the narrower `activeByRuntime` registry below.
+const runningForNotificationByRuntime = new WeakMap<RuntimeState, Set<string>>();
 
 function registryFor(runtimeState: RuntimeState): Map<string, ActiveDelegations> {
   let registry = activeByRuntime.get(runtimeState);
@@ -18,6 +23,15 @@ function registryFor(runtimeState: RuntimeState): Map<string, ActiveDelegations>
     activeByRuntime.set(runtimeState, registry);
   }
   return registry;
+}
+
+function notificationRunningFor(runtimeState: RuntimeState): Set<string> {
+  let running = runningForNotificationByRuntime.get(runtimeState);
+  if (!running) {
+    running = new Set();
+    runningForNotificationByRuntime.set(runtimeState, running);
+  }
+  return running;
 }
 
 /**
@@ -34,11 +48,12 @@ export function recordActiveBackgroundSubagents(
   if (!sessionId) return;
   const registry = registryFor(runtimeState);
   const running: ActiveDelegations = new Map();
+  let anyRunning = false;
   if (Array.isArray(payload.subagents)) {
     for (const entry of payload.subagents as SubagentStatusEntry[]) {
+      if (!entry || entry.status !== "running") continue;
+      anyRunning = true;
       if (
-        entry &&
-        entry.status === "running" &&
         entry.stopRequested !== true &&
         typeof entry.delegationId === "string" && entry.delegationId.trim() &&
         typeof entry.agentName === "string" && entry.agentName.trim() &&
@@ -48,6 +63,11 @@ export function recordActiveBackgroundSubagents(
         running.set(entry.delegationId, { turnId: entry.taskTurnId, agentName: entry.agentName });
       }
     }
+  }
+  if (anyRunning) {
+    notificationRunningFor(runtimeState).add(sessionId);
+  } else {
+    runningForNotificationByRuntime.get(runtimeState)?.delete(sessionId);
   }
   if (running.size > 0) {
     registry.set(sessionId, running);
@@ -59,6 +79,7 @@ export function recordActiveBackgroundSubagents(
 /** Clear all tracked background subagents (e.g. on sidecar exit or restart). */
 export function clearActiveBackgroundSubagents(runtimeState: RuntimeState): void {
   activeByRuntime.get(runtimeState)?.clear();
+  runningForNotificationByRuntime.get(runtimeState)?.clear();
 }
 
 /**
@@ -75,4 +96,20 @@ export function isBackgroundSubagentTurnActive(
   if (!runtimeState.sidecar || !sessionId || !turnId || !delegationId) return false;
   const active = activeByRuntime.get(runtimeState)?.get(sessionId)?.get(delegationId);
   return active?.turnId === turnId && (expertRole === undefined || active.agentName === expertRole);
+}
+
+/**
+ * True when the latest trusted `subagent.statusChanged` snapshot for `sessionId`
+ * still contains a `status: "running"` delegation — including one already
+ * stopping (`stopRequested: true`) until it actually settles. Feeds the
+ * completion-notification decision only; it never grants tool authorization.
+ * Read-only, and cleared on sidecar exit or restart.
+ */
+export function hasActiveBackgroundSubagents(
+  runtimeState: RuntimeState,
+  sessionId: string | null | undefined,
+): boolean {
+  const id = typeof sessionId === "string" ? sessionId.trim() : "";
+  if (!id) return false;
+  return runningForNotificationByRuntime.get(runtimeState)?.has(id) === true;
 }

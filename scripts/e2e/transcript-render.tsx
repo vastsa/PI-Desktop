@@ -3,6 +3,7 @@ import { transcriptEditProbe } from "./transcript-edit";
 import { turnProcessProbe } from "./turn-process";
 import { transcriptAutoCollapseProbe } from "./transcript-auto-collapse";
 import { transcriptStatusProbe } from "./transcript-status";
+import { requestSegmentsProbe } from "./request-segments";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useState } from "react";
@@ -53,10 +54,12 @@ async function markdownLinkInteractionProbe(
   i18n: ReturnType<typeof createInstance>,
 ) {
   const destination = "https://github.com/vastsa/PI-Desktop/issues/1106";
+  const path = "/project/scratch/4aaf0000-0000-4000-9000-000000000000/batches59.meta.before.json";
   const initialState = useAppStore.getState();
   const openedUrls: string[] = [];
   const host = document.createElement("div");
-  host.style.cssText = "position:fixed;top:24px;left:24px";
+  host.className = "prose-chat";
+  host.style.cssText = "position:fixed;top:24px;left:24px;width:320px";
   document.body.append(host);
   const renderErrors: unknown[] = [];
   const root = createRoot(host, {
@@ -74,7 +77,13 @@ async function markdownLinkInteractionProbe(
       root.render(
         <I18nextProvider i18n={i18n}>
           <Markdown
-            source="[#1106](([github.com](https://github.com/vastsa/PI-Desktop/issues/1106)))"
+            source={[
+              `[#1106](([github.com](${destination})))`,
+              "",
+              `- Backup: \`${path}\` (restore if needed).`,
+              `- Explicit: [\`https://example.test/label\`](${destination})`,
+              "- Session: `pi-desktop://session/6f1d2c3b-4a59-4e7f-8a90-b1c2d3e4f506`",
+            ].join("\n")}
           />
         </I18nextProvider>,
       ),
@@ -87,6 +96,21 @@ async function markdownLinkInteractionProbe(
       `wrapped Markdown destination rendered the wrong href: ${anchor.getAttribute("href")}`,
     );
 
+    const linkedCode = host.querySelector("li a code");
+    const prefix = host.querySelector("li")?.firstChild;
+    assert(linkedCode && prefix, "file link lost its inline-code label or prefix");
+    const lines = linkedCode.getClientRects();
+    const prefixRange = document.createRange();
+    prefixRange.selectNodeContents(prefix);
+    assert(lines.length > 1, "long file label did not wrap");
+    assert(
+      lines[0].top < prefixRange.getBoundingClientRect().bottom,
+      "long file label left a blank gap after the list prefix",
+    );
+    assert(!linkedCode.closest("button"), "file link contains a second preview action");
+    assert(linkedCode.closest("a")?.getAttribute("href") === path, "file preview target changed");
+    assert(host.querySelector("li:last-child .chat-code-link"), "session preview action is missing");
+
     let clickWasPrevented = false;
     flushSync(() => {
       clickWasPrevented = !anchor.dispatchEvent(
@@ -98,6 +122,11 @@ async function markdownLinkInteractionProbe(
       openedUrls[0] === destination,
       `plain link click opened ${openedUrls[0] ?? "nothing"}`,
     );
+
+    const explicitLabel = host.querySelector<HTMLElement>(`li a[href="${destination}"] code`);
+    assert(explicitLabel, "explicit link lost its code label");
+    explicitLabel.click();
+    assert(openedUrls.length === 2 && openedUrls[1] === destination, "code label opened a second target");
 
     let contextMenuWasPrevented = false;
     flushSync(() => {
@@ -755,6 +784,7 @@ globalThis.transcriptRenderProbe = async () => {
     const contextMenuSubmenu = await contextMenuSubmenuInteractionProbe();
     const turnProcess = await turnProcessProbe();
     const autoCollapse = await transcriptAutoCollapseProbe();
+    const requestSegments = await requestSegmentsProbe(i18n);
     return {
       ok: bidi.ok && statusLifecycle.ok && markdownLinks.ok && contextMenuSubmenu.ok && turnProcess.ok,
       bidi,
@@ -770,6 +800,7 @@ globalThis.transcriptRenderProbe = async () => {
       outputTruncationVisible: true,
       turnProcess,
       autoCollapse,
+      requestSegments,
       messageEditing: await transcriptEditProbe(),
       textUpdateDurationMs,
     };

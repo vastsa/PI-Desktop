@@ -467,7 +467,7 @@ test("only the app's main window may relay a plugin.call", () => {
   const source = readFileSync(new URL("../electron/main/ipc/plugin-ipc.ts", import.meta.url), "utf8");
   assert.match(
     source,
-    /registrar\.handleWithEvent\(\s*IPC\.invoke\.pluginRendererCall,[\s\S]*?registrar\.assertMainWindowSender\(event\);[\s\S]*?plugins\.callRenderer\(pluginId, method, args\)/,
+    /registrar\.handleWithEvent\(\s*IPC\.invoke\.pluginRendererCall,[\s\S]*?registrar\.assertMainWindowSender\(event\);[\s\S]*?plugins\.callRenderer\(pluginId, method, args, userGesture === true\)/,
   );
   assert.doesNotMatch(source, /handle\(IPC\.invoke\.pluginRendererCall/);
 });

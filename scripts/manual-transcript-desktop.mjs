@@ -114,10 +114,8 @@ try {
     await writeFile(join(directory, "interaction.json"), JSON.stringify(interaction, null, 2));
   }
   if (process.argv.includes("--smoke") || process.argv.includes("--interaction-smoke")) {
+    // Only historical sessions are open. A spurious prompt will trip the exit deadline.
     await evaluate(`window.piDesktop.invoke('pi-desktop/app/quit')`);
-    await waitFor(() => evaluate(`Boolean(document.querySelector('.lifecycle-confirmation-actions button:last-child'))`),
-      5000, "normal quit confirmation");
-    await evaluate(`document.querySelector('.lifecycle-confirmation-actions button:last-child').click(); true`);
   }
 } catch (error) {
   console.error(error);

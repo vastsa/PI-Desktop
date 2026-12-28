@@ -163,7 +163,7 @@ test("a finished row the container still shows raises no live count", async () =
   });
 });
 
-test("an open Goal run hides the container; the checklist returns once the run ends", async () => {
+test("Goal runs keep the dock visible only while it has content", async () => {
   await withDockRender(({ render }) => {
     const running = task("t-running", "running");
     const fixture = {
@@ -171,10 +171,13 @@ test("an open Goal run hides the container; the checklist returns once the run e
       sessionTasks: [running],
       todos: [{ content: "ship the dock fix", status: "in_progress", priority: "high" }],
     };
-    assert.equal(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "running" } }), "");
-    assert.equal(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "paused" } }), "");
-    assert.match(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "finished" } }), /ship the dock fix/);
-    // Only the builtin Goal takes the dock's place.
+    for (const state of ["running", "waiting", "paused", "budget_exhausted", "finished"]) {
+      const run = { id: "run-1", modeId: "goal", state };
+      const html = render({ ...fixture, run });
+      assert.match(html, /ship the dock fix/, state);
+      assert.match(html, /pnpm dev t-running/, state);
+      assert.equal(render({ tasks: [], sessionTasks: [], run }), "", state);
+    }
     assert.match(render({ ...fixture, run: { id: "run-2", modeId: "review", state: "running" } }), /ship the dock fix/);
   });
 });

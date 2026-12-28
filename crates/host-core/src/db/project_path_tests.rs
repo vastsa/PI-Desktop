@@ -160,10 +160,7 @@ fn historical_group_case_alias_keeps_its_context_and_remains_addressable() {
     db.set_project_group_instructions(&group.id, "Preserve group instructions")
         .unwrap();
     let canonical = canonical_project_path(folder.to_str().unwrap()).unwrap();
-    let restored = db
-        .stored_project_group_for_path(&canonical)
-        .unwrap()
-        .unwrap();
+    let restored = db.primary_group_for_path(&canonical).unwrap().unwrap();
     assert_eq!(restored.id, group.id);
     assert_eq!(restored.primary_path, canonical);
     assert_eq!(
@@ -236,4 +233,106 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
         .execute_batch("DROP TRIGGER reject_merge")
         .unwrap();
     assert_eq!(db.list_projects().unwrap().len(), 1);
+}
+
+#[test]
+fn extended_length_prefixes_name_the_same_folder() {
+    // `canonicalize` returns the extended-length form on Windows, and an older
+    // spelling can reach the database from the picker or a stored record. Both
+    // must name the folder its plain spelling names, including UNC shares.
+    for (raw, plain) in [
+        (r"\\?\C:\Work\Alpha", "C:/Work/Alpha"),
+        (r"\\?\c:\Work\Alpha", "c:/Work/Alpha"),
+        (r"\\?\UNC\server\share\Alpha", "//server/share/Alpha"),
+        (r"\\?\unc\server\share\Alpha", "//server/share/Alpha"),
+        (r"\\server\share\Alpha", "//server/share/Alpha"),
+        (r"C:\Work\Alpha\", "C:/Work/Alpha"),
+    ] {
+        assert_eq!(super::normalize_project_path(raw).unwrap(), plain, "{raw}");
+    }
+}
+
+#[test]
+fn project_path_keys_keep_case_and_unify_extended_spellings() {
+    let stored = "C:/Work/Alpha";
+    // One folder written with a Windows extended-length or UNC prefix shares a
+    // key with its plain spelling.
+    assert_eq!(super::project_path_key(r"\\?\C:\Work\Alpha"), stored);
+    assert_eq!(
+        super::project_path_key(r"\\?\UNC\server\share\project"),
+        super::project_path_key(r"\\server\share\project")
+    );
+    assert_eq!(super::project_path_key("C:/Work/Alpha/"), stored);
+    // Case is decided by the filesystem, never by the key: two directories that
+    // differ only in case keep distinct keys, so neither claims the other's
+    // chats and neither loses its identity when a volume goes offline.
+    assert_ne!(
+        super::project_path_key(stored),
+        super::project_path_key("c:/work/alpha")
+    );
+}
+
+#[test]
+fn project_path_key_returns_the_on_disk_spelling_of_a_resolved_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Alpha");
+    std::fs::create_dir(&folder).unwrap();
+    let canonical = super::canonical_project_path(folder.to_str().unwrap()).unwrap();
+    // Every platform keeps a resolved folder's spelling, so distinct existing
+    // directories can never become one owner.
+    assert_eq!(super::project_path_key(&canonical), canonical);
+}
+
+#[test]
+fn detached_folder_that_acquires_data_stays_visible_and_refuses_takeover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mk = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        super::canonical_project_path(folder.to_str().unwrap()).unwrap()
+    };
+    let (b, c, x, owner) = (mk("b"), mk("c"), mk("x"), mk("owner"));
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+
+    db.create_project_group("Owner", std::slice::from_ref(&owner))
+        .unwrap();
+    let group_b = db
+        .create_project_group("B", &[b.clone(), x.clone(), owner.clone()])
+        .unwrap();
+    let group_c = db
+        .create_project_group("C", std::slice::from_ref(&c))
+        .unwrap();
+
+    // Detaching empty `x` suppresses it while empty; dropping `owner` (still
+    // owned by Owner) must not pollute B's detached_paths.
+    let updated_b = db
+        .update_project_group(&group_b.id, "B", std::slice::from_ref(&b), None)
+        .unwrap();
+    assert!(updated_b.detached_paths.contains(&x));
+    assert!(!updated_b.detached_paths.contains(&owner));
+
+    // Once `x` acquires a session, it must reappear as its own standalone
+    // project and refuse to be absorbed as another group's additional root.
+    let session = crate::sessions::create_session_with_options(
+        &db,
+        crate::sessions::SessionCreateOptions {
+            project_path: Some(x.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let listed = db.list_project_groups().unwrap();
+    assert!(listed
+        .iter()
+        .any(|group| group.legacy && group.primary_path == x));
+
+    let err = db
+        .update_project_group(&group_c.id, "C", &[c.clone(), x.clone()], None)
+        .unwrap_err();
+    let conflict = err
+        .downcast_ref::<super::ProjectFolderOwnerConflict>()
+        .expect("must refuse with INDEPENDENT_OWNER");
+    assert_eq!(conflict.reason, "INDEPENDENT_OWNER");
+    assert_eq!(conflict.owner_name, "x");
+    assert!(db.project_session_ids(&x).unwrap().contains(&session.id));
 }

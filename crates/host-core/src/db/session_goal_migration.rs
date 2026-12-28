@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS session_goal_state (
   tokens_used  INTEGER NOT NULL DEFAULT 0 CHECK (tokens_used >= 0),
   elapsed_ms   INTEGER NOT NULL DEFAULT 0 CHECK (elapsed_ms >= 0),
   next_due_at  INTEGER,
+  due_id TEXT,
   last_run_id  TEXT REFERENCES mode_runs(id) ON DELETE SET NULL,
   -- Usage counts of the run named by last_run_id at its last checkpoint.
   run_base_turns INTEGER NOT NULL DEFAULT 0 CHECK (run_base_turns >= 0),
@@ -76,6 +77,33 @@ const RUN_BASE_COLUMNS: &[(&str, &str)] = &[
         "INTEGER NOT NULL DEFAULT 1 CHECK (acceptance_revision > 0)",
     ),
 ];
+
+/// Schema 46: every timed Goal checkpoint has independent durable identity.
+pub(super) fn migrate_v45_to_v46(conn: &Connection, path: &Path) -> Result<()> {
+    let backup = create_migration_backup(conn, path, 45)?;
+    let tx = conn.unchecked_transaction()?;
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_goal_state') WHERE name = 'due_id')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        tx.execute("ALTER TABLE session_goal_state ADD COLUMN due_id TEXT", [])?;
+    }
+    tx.execute(
+        "UPDATE session_goal_state SET due_id = lower(hex(randomblob(16)))
+         WHERE next_due_at IS NOT NULL AND due_id IS NULL",
+        [],
+    )?;
+    tx.pragma_update(None, "user_version", 46)?;
+    tx.commit().with_context(|| {
+        format!(
+            "commit schema v45 to v46 goal deadline identity migration; backup {} remains",
+            backup.display()
+        )
+    })?;
+    Ok(())
+}
 
 fn add_missing_run_base_columns(tx: &Transaction<'_>) -> Result<()> {
     for (name, definition) in RUN_BASE_COLUMNS {
@@ -156,6 +184,80 @@ mod tests {
                  PRAGMA user_version=36;",
             )
             .unwrap();
+    }
+
+    #[test]
+    fn schema_45_backfills_only_timed_goals_and_preserves_their_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.sqlite");
+        let db = Database::open(&path).unwrap();
+        db.conn().execute_batch(
+            "INSERT INTO sessions(id,title,mode,created_at,updated_at)
+               VALUES ('timed','Timed','goal',1,1), ('timed-2','Second','goal',1,1),
+                      ('paused','Paused','goal',1,1), ('untimed','Untimed','goal',1,1);
+             INSERT INTO session_goal_state(session_id,objective,status,revision,next_due_at,created_at,updated_at)
+               VALUES ('timed','Keep this','active',7,1,1,1),
+                      ('timed-2','Second timed','active',7,1,1,1),
+                      ('paused','Paused with deadline','paused',8,1,1,1),
+                      ('untimed','Keep this too','paused',8,NULL,1,1);
+             ALTER TABLE session_goal_state DROP COLUMN due_id;
+             PRAGMA user_version=45;",
+        ).unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
+        assert!(migration_backup_path(&path, 45).exists());
+        let read_due = |conn: &Connection| {
+            conn.query_row(
+                "SELECT objective, revision, next_due_at, due_id FROM session_goal_state WHERE session_id = 'timed'",
+                [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?,
+                              row.get::<_, i64>(2)?, row.get::<_, String>(3)?)),
+            ).unwrap()
+        };
+        let timed = read_due(db.conn());
+        assert_eq!((&*timed.0, timed.1, timed.2), ("Keep this", 7, 1));
+        assert!(!timed.3.is_empty());
+        let second_id: String = db
+            .conn()
+            .query_row(
+                "SELECT due_id FROM session_goal_state WHERE session_id = 'timed-2'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(timed.3, second_id);
+        let due = crate::session_goals::list_due_goals(&db, 1, 50).unwrap();
+        assert_eq!(due.len(), 2, "paused and untimed rows are never admitted");
+        assert!(due
+            .iter()
+            .all(|goal| goal.status == crate::session_goals::GoalStatus::Active));
+        let untimed: Option<String> = db
+            .conn()
+            .query_row(
+                "SELECT due_id FROM session_goal_state WHERE session_id = 'untimed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(untimed, None);
+        let backup = Connection::open(migration_backup_path(&path, 45)).unwrap();
+        assert_eq!(version(&backup), 45);
+        drop(db);
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(read_due(reopened.conn()), timed);
+        // The backup is a real pre-migration database and remains restorable.
+        let restored_dir = tempfile::tempdir().unwrap();
+        let restored_path = restored_dir.path().join("pi.sqlite");
+        drop(backup);
+        std::fs::copy(migration_backup_path(&path, 45), &restored_path).unwrap();
+        let restored = Database::open(&restored_path).unwrap();
+        let restored_due = read_due(restored.conn());
+        assert_eq!(
+            (&*restored_due.0, restored_due.1, restored_due.2),
+            ("Keep this", 7, 1)
+        );
+        assert!(!restored_due.3.is_empty());
+        assert!(migration_backup_path(&restored_path, 45).exists());
     }
 
     #[test]
@@ -361,7 +463,8 @@ mod tests {
     }
 
     /// A v37 database may be stamped without run-base and acceptance revision
-    /// columns. Reopening adds them in place and preserves its Goal row.
+    /// columns. Reopening adds them in place, preserves its Goal row, and then
+    /// continues into the shared-root schema.
     #[test]
     fn schema_37_without_run_base_or_acceptance_columns_is_repaired_in_place() {
         let dir = tempfile::tempdir().unwrap();
@@ -405,7 +508,7 @@ mod tests {
         drop(conn);
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(version(db.conn()), crate::db::SCHEMA_VERSION);
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for column in [
             "run_base_turns",
             "run_base_tokens",
@@ -438,6 +541,6 @@ mod tests {
         // A second open with all columns present is a no-op.
         drop(db);
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(version(reopened.conn()), crate::db::SCHEMA_VERSION);
+        assert_eq!(version(reopened.conn()), SCHEMA_VERSION);
     }
 }

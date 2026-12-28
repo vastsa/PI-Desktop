@@ -185,6 +185,8 @@ import {
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
+  isValidProviderRetryRules,
+  normalizeProviderRetryRules,
   normalizeSidebarModulePreferences,
   DEFAULT_FONT_SCALE,
   TYPOGRAPHY_AXES_VERSION,
@@ -496,8 +498,8 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
-    infiniteProviderRetry:
-      (settings as { infiniteProviderRetry?: unknown }).infiniteProviderRetry === true,
+    providerRetryRules: normalizeProviderRetryRules(settings.providerRetryRules),
+    infiniteProviderRetry: settings.infiniteProviderRetry === true,
     jevEnabled: (settings as { jevEnabled?: unknown }).jevEnabled === true,
     codemodeEnabled: (settings as { codemodeEnabled?: unknown }).codemodeEnabled === true,
     defaultCommandShell: isCommandShellId(
@@ -588,7 +590,6 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     codeFontFamily?: unknown;
     replyFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
-    infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
     codemodeEnabled?: unknown;
     sidebarRunningIndicators?: unknown;
@@ -671,12 +672,10 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     }
   }
   if (
-    Object.prototype.hasOwnProperty.call(value, "infiniteProviderRetry") &&
-    typeof value.infiniteProviderRetry !== "boolean"
+    Object.prototype.hasOwnProperty.call(value, "providerRetryRules") &&
+    !isValidProviderRetryRules(value.providerRetryRules)
   ) {
-    throw Object.assign(new Error("infiniteProviderRetry is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
+    throw Object.assign(new Error("providerRetryRules is invalid"), { errorCode: "INVALID_PARAMS" });
   }
   if (
     Object.prototype.hasOwnProperty.call(value, "jevEnabled") &&
@@ -720,6 +719,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     }
   }
   for (const key of [
+    "infiniteProviderRetry",
     "sessionContextDefaultOpen",
     "sidebarRunningIndicators",
     "sidebarRunningBadge",
@@ -882,7 +882,7 @@ export const api = {
     bootId?: string;
   }) => invoke<{ ok: boolean }>(IPC.invoke.pluginSessionActive, input),
   listSessions: () =>
-    invoke<{ sessions: SessionSummary[]; runningSessionIds?: string[] }>(IPC.invoke.sessionList).then((result) => ({
+    invoke<{ sessions: SessionSummary[]; runningSessionIds?: string[]; requestTurnIds?: Record<string, string[]> }>(IPC.invoke.sessionList).then((result) => ({
       ...result,
       sessions: result.sessions.map(normalizeSession),
     })),
@@ -1061,6 +1061,16 @@ export const api = {
       }
     });
   },
+  onProviderContextChanged: (
+    listener: (payload: { providerId: string; modelId: string; contextWindow: number; baseUrl?: string; probeStartedAt?: number }) => void,
+  ) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.providerContextChanged, (payload) => {
+      if (payload && typeof payload === "object") {
+        listener(payload as { providerId: string; modelId: string; contextWindow: number; baseUrl?: string; probeStartedAt?: number });
+      }
+    });
+  },
   onBackgroundTasksChanged: (listener: (payload: { version?: number }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.backgroundTasksChanged, (payload) =>
@@ -1112,10 +1122,9 @@ export const api = {
   createProvider: (input: ProviderCreateInput) =>
     invoke<{ provider: ProviderPublic }>(IPC.invoke.providersCreate, input),
   updateProvider: (input: ProviderUpdateInput) =>
-    invoke<{ provider: ProviderPublic | null }>(
-      IPC.invoke.providersUpdate,
-      input,
-    ),
+    invoke<{ provider: ProviderPublic | null }>(IPC.invoke.providersUpdate, input),
+  setModelContextPercent: (input: { providerId: string; modelId: string; percent: number }) =>
+    invoke<{ provider: ProviderPublic }>(IPC.invoke.providersSetModelContextPercent, input),
   deleteProvider: (id: string) => invoke(IPC.invoke.providersDelete, id),
   /**
    * Set or clear one provider's API key. The only write a plugin-declared row
@@ -1355,7 +1364,7 @@ export const api = {
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
   steer: (req: AgentSteerRequest) =>
-    invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
+    invoke<AgentPromptResponse & { messageId?: string }>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentPrompt, req),
   speechStatus: () => invoke<SpeechStatus>(IPC.invoke.speechGetStatus),
@@ -1418,8 +1427,14 @@ export const api = {
   listPlugins: () =>
     invoke<{ plugins: PluginSummary[] }>(IPC.invoke.pluginList),
   /** One renderer slot component asking its own plugin for one JSON answer. */
-  pluginRendererCall: (pluginId: string, method: string, args?: unknown) =>
-    invoke(IPC.invoke.pluginRendererCall, pluginId, method, args),
+  pluginRendererCall: (pluginId: string, method: string, args?: unknown, userGesture?: boolean) =>
+    invoke(
+      IPC.invoke.pluginRendererCall,
+      pluginId,
+      method,
+      args,
+      ...(userGesture === true ? [true] : []),
+    ),
   /**
    * Picking a folder only reports what it declares; the load happens in
    * `confirmLoadDevPlugin` once the user has seen that.

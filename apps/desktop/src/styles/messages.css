@@ -1499,6 +1499,10 @@
   color: var(--ds-accent);
 }
 
+.context-inspector[data-level="caution"] {
+  color: var(--ds-caution);
+}
+
 .context-inspector[data-level="warning"] {
   color: var(--ds-warning);
 }
@@ -1563,10 +1567,12 @@
 
 .context-inspector-ring-value {
   color: currentColor;
+  min-width: 4ch;
   font-size: var(--text-xs);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-compact);
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -1583,7 +1589,7 @@
   border: 1px solid var(--ds-border-default);
   border-radius: var(--radius-md-plus);
   background: var(--ds-bg-elevated-opaque);
-  padding: 16px;
+  padding: 14px;
   color: var(--ds-text-primary);
   box-shadow: var(--ds-shadow-dialog);
   font-size: var(--text-xs);
@@ -1627,45 +1633,53 @@
 .context-inspector-heading-percent {
   flex: 0 0 auto;
   color: currentColor;
+  min-width: 4ch;
   font-size: var(--text-lg);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-none);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
-/* Sections inside the popover are set apart by space alone (D297). */
-.context-inspector-window,
+/* Sections inside the popover are separated by quiet spacing and subtle rhythm. */
 .context-inspector-kpis,
 .context-inspector-summary,
 .context-inspector-compaction {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .context-inspector-window {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  color: var(--ds-text-secondary);
-  font-size: var(--text-xs);
+  gap: 10px;
+  margin-top: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-.context-inspector-window > span:first-child {
-  color: var(--ds-text-muted);
-  font-size: var(--text-2xs);
-}
-
 .context-inspector-window strong {
-  margin-left: auto;
-  color: var(--ds-text-primary);
+  color: var(--ds-text-secondary);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 
-.context-inspector-window-percent {
-  color: var(--ds-text-muted);
+.context-inspector-ceiling {
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
   white-space: nowrap;
+}
+
+.context-inspector-compact-row {
+  margin-top: 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+}
+
+.context-inspector-compact-row strong {
+  color: var(--ds-text-secondary);
+  font-weight: var(--font-weight-medium);
 }
 
 .context-inspector-kpis {
@@ -2067,9 +2081,9 @@
   white-space: nowrap;
 }
 
-/* A user-message image is a chip like any other attachment; its preview card
-   appears on hover or focus and is rendered outside the message row. */
-.message-attachment-image-chip {
+/* Only the trailing list needs a flex wrapper. In prose the preview anchor
+   stays inline so the chip's own vertical-align applies to the text line. */
+.message-attachments .message-attachment-image-chip {
   display: inline-flex;
   min-width: 0;
   align-items: center;
@@ -2650,6 +2664,7 @@
   background: var(--ds-warning);
 }
 
+.subagent-topology-node.outcome-unconfirmed .subagent-topology-status-icon,
 .subagent-topology-node.outcome-timed-out .subagent-topology-status-icon {
   background: var(--ds-warning);
 }
@@ -2740,6 +2755,14 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   white-space: nowrap;
+}
+
+.subagent-issue-notice {
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .subagent-topology-node-summary {

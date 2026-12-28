@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { open as openFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -140,6 +141,7 @@ import {
 } from "./plugin-theme-assets.js";
 import { desktopDataDir } from "./data-paths";
 import { McpServerClient, type McpServerClientOptions } from "./plugin-mcp";
+import { PluginRuns, type PluginRunService } from "./plugin-runs";
 import { PluginToolInvocations, type PluginToolInvocation } from "./plugin-tool-invocations";
 import { pluginWorkspaceForCall, pluginWorkspacePath } from "./plugin-workspace-context";
 import { McpCallRegistry } from "./mcp-call-registry";
@@ -194,6 +196,7 @@ export type RegisteredPluginTool = {
   name: string;
   description: string;
   risk?: string;
+  mcpPermission?: "mcp.server.local" | "mcp.server.remote";
   schema?: unknown;
   /**
    * Action names that may run in Plan or Goal mode. Omitted or empty
@@ -202,7 +205,7 @@ export type RegisteredPluginTool = {
   planSafeActions?: readonly string[];
   execute: (
     args: unknown,
-    ctx?: Omit<PluginToolExecContext, "log">,
+    ctx?: Omit<PluginToolExecContext, "log"> & { background?: boolean; beforeDispatch?: () => void },
   ) => Promise<unknown>;
 };
 
@@ -294,6 +297,8 @@ export type PluginPanelBridgeContext = {
   senderId?: number;
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
+  /** Set by the host when the calling bridge call began inside a trusted user gesture. */
+  userGesture?: boolean;
 };
 
 /** Transport to one plugin host process (ADR 0008). */
@@ -528,6 +533,7 @@ export type PluginHostServices = {
   onPluginUnload?: (pluginId: string) => void;
   listModels?: () => Promise<PluginModelInfo[]>;
   getSessionContext?: (sessionId: string, stripToolName?: string) => Promise<PluginLlmContext>;
+  runAgent?: PluginRunService;
   complete?: (input: PluginCompleteInput & {
     sessionId?: string;
     stripToolName?: string;
@@ -714,6 +720,7 @@ const HOST_API_ALLOWLIST = new Set([
   "session.truncateFrom",
   "usage.listTurns",
   "agent.complete",
+  "agent.run",
   "providers.oauth.prompt",
   "providers.oauth.notify",
   "keyboard.registerGlobalShortcut",
@@ -1428,8 +1435,13 @@ export class PluginRuntime {
   private serviceStates = new Map<string, PluginServiceStatus>();
   private busSubscriptions = new Map<string, BusSubscription>();
   private busRate = new Map<string, { windowStart: number; count: number }>();
+  private readonly runs = new PluginRuns();
   private readonly toolInvocations = new PluginToolInvocations();
   private readonly rendererCalls = new RendererCallRelay();
+  /** Gesture tokens issued for one in-flight plugin UI call, keyed by plugin id. */
+  private readonly activeGestureTokens = new Map<string, Set<string>>();
+  /** Whether the current child host-API call runs inside a trusted UI gesture. */
+  private readonly userGestureContext = new AsyncLocalStorage<boolean>();
   private completeRate = new Map<string, { windowStart: number; count: number }>();
   /**
    * File accesses the user allowed for the rest of the run, keyed
@@ -1713,16 +1725,35 @@ export class PluginRuntime {
    * The `plugin.call` relay: a renderer slot component asks its own plugin
    * for one JSON answer (`docs/plugin-plan/render/plugin-call/`).
    */
-  async callRenderer(pluginId: string, method: string, args: unknown): Promise<unknown> {
+  async callRenderer(
+    pluginId: string,
+    method: string,
+    args: unknown,
+    userGesture = false,
+  ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
-    return this.rendererCalls.call(
-      pluginId,
-      loaded?.child ? loaded : undefined,
-      method,
-      args,
-      (plugin, payload, timeoutMs) =>
-        this.sendToChild(plugin, { t: "call", method: "renderer.call", payload }, timeoutMs),
-    );
+    const gestureToken = this.beginUserGesture(pluginId, userGesture === true);
+    try {
+      return await this.rendererCalls.call(
+        pluginId,
+        loaded?.child ? loaded : undefined,
+        method,
+        args,
+        (plugin, payload, timeoutMs) =>
+          this.sendToChild(
+            plugin,
+            {
+              t: "call",
+              method: "renderer.call",
+              payload,
+              ...(gestureToken ? { userGestureToken: gestureToken } : {}),
+            },
+            timeoutMs,
+          ),
+      );
+    } finally {
+      this.endUserGesture(pluginId, gestureToken);
+    }
   }
 
   /** User-facing transform actions from loaded plugins with explicit consent. */
@@ -2381,6 +2412,7 @@ export class PluginRuntime {
     }
     if (loaded) {
       loaded.disposing = true;
+      this.runs.cancel(loaded);
       this.toolInvocations.cancelOwner(loaded, "Plugin unloaded");
       if (ownsSlot) await this.stopServices(loaded);
     }
@@ -2492,6 +2524,7 @@ export class PluginRuntime {
     // stopping must already be covered by the guard in `handleChildExit`.
     for (const loaded of loadedPlugins) {
       loaded.disposing = true;
+      this.runs.cancel(loaded);
       this.toolInvocations.cancelOwner(loaded, "Application shutting down");
     }
     this.disposeWatchers();
@@ -2594,7 +2627,40 @@ export class PluginRuntime {
     payload?: Record<string, unknown>,
     context?: PluginPanelBridgeContext,
   ): Promise<unknown> {
-    return this.toolInvocations.withoutContext(() => this.invokePanelWithoutToolContext(pluginId, channel, payload, context));
+    const gestureToken = this.beginUserGesture(pluginId, context?.userGesture === true);
+    try {
+      return await this.toolInvocations.withoutContext(() =>
+        this.invokePanelWithoutToolContext(pluginId, channel, payload, context, gestureToken),
+      );
+    } finally {
+      this.endUserGesture(pluginId, gestureToken);
+    }
+  }
+
+  private beginUserGesture(pluginId: string, userGesture: boolean): string | undefined {
+    if (!userGesture) return undefined;
+    const token = randomUUID();
+    let tokens = this.activeGestureTokens.get(pluginId);
+    if (!tokens) {
+      tokens = new Set();
+      this.activeGestureTokens.set(pluginId, tokens);
+    }
+    tokens.add(token);
+    return token;
+  }
+
+  private endUserGesture(pluginId: string, token: string | undefined): void {
+    if (!token) return;
+    const tokens = this.activeGestureTokens.get(pluginId);
+    if (!tokens) return;
+    tokens.delete(token);
+    if (tokens.size === 0) this.activeGestureTokens.delete(pluginId);
+  }
+
+  private acceptUserGestureToken(pluginId: string, invocationId: unknown, token: unknown): boolean {
+    if (invocationId !== undefined) return false;
+    if (typeof token !== "string" || !token) return false;
+    return this.activeGestureTokens.get(pluginId)?.has(token) === true;
   }
 
   private async invokePanelWithoutToolContext(
@@ -2602,11 +2668,17 @@ export class PluginRuntime {
     channel: string,
     payload?: Record<string, unknown>,
     context?: PluginPanelBridgeContext,
+    gestureToken?: string,
   ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
     if (!loaded) throw apiError("NOT_FOUND", `plugin not loaded: ${pluginId}`);
     const forwardToPanel = () => this.sendToChild(loaded,
-      { t: "call", method: "panel.invoke", payload: { channel, payload: payload ?? {} } }, PLUGIN_PANEL_TIMEOUT_MS);
+      {
+        t: "call",
+        method: "panel.invoke",
+        payload: { channel, payload: payload ?? {} },
+        ...(gestureToken ? { userGestureToken: gestureToken } : {}),
+      }, PLUGIN_PANEL_TIMEOUT_MS);
     if (PANEL_SKILL_CHANNELS.has(channel)) return forwardToPanel();
     if (artifactChannels.includes(channel)) return this.dispatchHostCall(loaded, channel, [payload]);
     const api = this.hostApi(loaded);
@@ -2868,29 +2940,39 @@ export class PluginRuntime {
       return;
     }
     if (message.t === "call") {
-      void this.toolInvocations.run(loaded, message.invocationId, async () => {
-        if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
-        if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
-        if (typeof message.api === "string" && message.api.startsWith("experts.state.")) {
-          if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
-          return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
-        }
-        return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
-      })
-        .then((value) =>
-          loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
-        )
-        .catch((error: PluginApiError) =>
-          loaded.child?.postMessage({
-            t: "res",
-            id: message.id,
-            ok: false,
-            error: {
-              code: pluginCallErrorCode(error),
-              message: error?.message ?? String(error),
-            },
-          }),
-        );
+      const userGesture = this.acceptUserGestureToken(
+        loaded.manifest.id,
+        message.invocationId,
+        message.userGestureToken,
+      );
+      void this.userGestureContext.run(userGesture, () =>
+        this.toolInvocations.run(loaded, message.invocationId, async () => {
+          if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
+          if (this.toolInvocations.current(loaded)?.background && message.api !== "plugin.getSettings") {
+            throw apiError("PERMISSION_DENIED", "Host interactions are unavailable inside background tools");
+          }
+          if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
+          if (typeof message.api === "string" && message.api.startsWith("experts.state.")) {
+            if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
+            return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
+          }
+          return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
+        })
+          .then((value) =>
+            loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
+          )
+          .catch((error: PluginApiError) =>
+            loaded.child?.postMessage({
+              t: "res",
+              id: message.id,
+              ok: false,
+              error: {
+                code: pluginCallErrorCode(error),
+                message: error?.message ?? String(error),
+              },
+            }),
+          ),
+      );
     }
   }
 
@@ -3134,6 +3216,9 @@ export class PluginRuntime {
         };
         const name = String(descriptor.name ?? "");
         if (!name) throw apiError("INVALID_ARGUMENT", "tool.name is required");
+        if (descriptor.risk !== undefined && !["low", "medium", "high"].includes(descriptor.risk)) {
+          throw apiError("INVALID_ARGUMENT", "Invalid plugin tool risk");
+        }
         const fullName = pluginToolName(pluginId, name);
         const planSafeActions = normalizePlanSafeActions(
           descriptor.planSafeActions,
@@ -3181,6 +3266,7 @@ export class PluginRuntime {
               sessionId,
               toolName: name,
               turnId: ctx?.turnId,
+              background: ctx?.background,
               signal: ctx?.signal,
             });
             try {
@@ -3194,6 +3280,7 @@ export class PluginRuntime {
                       name,
                       args: toolArgs,
                       sessionId,
+                      ...(ctx?.background ? { runId: ctx.runId, agentId: ctx.agentId, projectId: ctx.projectId } : {}),
                       turnId: ctx?.turnId,
                       mode: ctx?.mode,
                       modelKey: ctx?.modelKey,
@@ -3515,6 +3602,21 @@ export class PluginRuntime {
         }
         return this.services.usage.listTurns(loaded.manifest.id, input);
       }
+      case "agent.run": {
+        this.assertPermission(loaded, "agent.run");
+        if (this.inFlightTool(pluginId)) throw apiError("PERMISSION_DENIED", "Nested runs are unavailable");
+        if (!this.services.runAgent) throw apiError("UNSUPPORTED", "agent.run unavailable");
+        return this.runs.start(loaded, pluginId, args[0], this.services.runAgent, {
+          active: () => !this.disposed && !loaded.disposing && this.loaded.get(pluginId) === loaded,
+          scoped: path => this.services.pluginActiveInProject?.(pluginId, path) === true,
+          declaredLow: name => loaded.manifest.contributes?.agentTools?.some(t => t.name === name && t.risk === "low") === true,
+          emit: typeof args[1] === "string" && args[1].length <= 32
+            ? event => loaded.child?.postMessage({ t: "run-event", key: args[1], event }) : undefined,
+          granted: permission => loaded.permissions.has(permission),
+          lookup: name => this.tools.get(name),
+          audit: entry => this.services.audit?.(entry),
+        });
+      }
       case "agent.complete": {
         return this.runAgentComplete(loaded, (args[0] ?? {}) as PluginCompleteInput);
       }
@@ -3540,6 +3642,7 @@ export class PluginRuntime {
   }
 
   private handleChildExit(loaded: LoadedPlugin, code: number): void {
+    this.runs.cancel(loaded);
     this.toolInvocations.cancelOwner(loaded, "Plugin host process exited");
     if (loaded.disposing) return;
     if (this.loaded.get(loaded.manifest.id) !== loaded) return;
@@ -4281,10 +4384,11 @@ export class PluginRuntime {
               tool.description ?? `${server.label ?? server.id} tool "${tool.name}" (MCP)`,
             // Remote code the desktop cannot inspect; never silently auto-approved.
             risk: "medium",
+            mcpPermission: permission,
             schema: tool.inputSchema,
             execute: async (toolArgs, ctx) => this.mcpCalls.run(
               ctx?.sessionId,
-              (signal) => client.callTool(tool.name, toolArgs, signal),
+              (signal) => client.callTool(tool.name, toolArgs, signal, ctx?.beforeDispatch),
               ctx?.signal,
             ),
           },
@@ -5715,6 +5819,7 @@ export class PluginRuntime {
           sessionUserMessagePersisted: loaded.permissions.has("session.observe"),
           composerSuggestionCandidates: true,
           composerSessionSuggestions: true,
+          sessionOpenActivatesWindow: true,
         }),
         getAppearance: async () =>
           this.services.getAppearance?.() ?? {
@@ -6092,11 +6197,16 @@ export class PluginRuntime {
           }
           try {
             const invocation = this.inFlightTool(pluginId);
+            const userGesture =
+              operation === "session/open" &&
+              invocation === undefined &&
+              this.userGestureContext.getStore() === true;
             const result = await this.services.desktopControl.invoke({
               operation,
               args,
               confirm: input.confirm === true,
               source: "plugin",
+              ...(userGesture ? { userGesture: true } : {}),
               pluginContext: {
                 pluginId,
                 ...(invocation?.sessionId ? { sessionId: invocation.sessionId } : {}),

@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DesktopAgentRuntime } from "./runtime.js";
 
-import { readArchivedSessionHistory as restoreSessionHistory, readArchivedTaskRows } from "./session-history-archive.js";
+import {
+  readArchivedChainRows,
+  readArchivedSessionHistory as restoreSessionHistory,
+  readArchivedTaskIndex,
+  readArchivedTaskRows,
+  readArchivedUserPrompts,
+} from "./session-history-archive.js";
 
 const createdAt = "2026-10-08T00:00:00Z";
 const row = (id: string, role: UiMessage["role"] = "assistant", content = id): UiMessage => ({
@@ -189,5 +195,147 @@ describe("cold session history restoration", () => {
     await expect(restoreSessionHistory(historyHost([older, last]), "session-1", {
       attachmentContext, currentPrompt: last.content, hostStartedTurn: true,
     })).resolves.toEqual({ history: [older, last] });
+  });
+
+  it("drops redundant JSON-serialized content on archived child tool rows while preserving plain-text and non-equivalent rows", async () => {
+    const structured = { content: [{ type: "text", text: "x".repeat(4096) }], details: { ok: true } };
+    const reorderedJson = JSON.stringify({ details: { ok: true }, content: [{ text: "x".repeat(4096), type: "text" }] });
+    const redundantRow: UiMessage = {
+      ...row("child-redundant", "tool", JSON.stringify(structured)),
+      toolCallId: "child-1",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const reorderedRow: UiMessage = {
+      ...row("child-reordered", "tool", reorderedJson),
+      toolCallId: "child-2",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const plainTextRow: UiMessage = {
+      ...row("child-plain", "tool", "plain text summary"),
+      toolCallId: "child-3",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const nonEquivalentRow: UiMessage = {
+      ...row("child-diff", "tool", JSON.stringify({ content: [{ type: "text", text: "different" }] })),
+      toolCallId: "child-4",
+      toolName: "Bash",
+      parentToolCallId: "task-call-1",
+      agentName: "worker",
+      toolResult: structured,
+    };
+    const topLevelTaskRow: UiMessage = {
+      ...row("top-task", "tool", JSON.stringify(structured)),
+      toolCallId: "task-call-1",
+      toolName: "Task",
+      toolResult: structured,
+    };
+
+    const host = historyHost([topLevelTaskRow, redundantRow, reorderedRow, plainTextRow, nonEquivalentRow]);
+    const restored = await readArchivedTaskRows(host, "session-1");
+    const byId = new Map(restored.map((message) => [message.id, message]));
+
+    expect(byId.get("child-redundant")?.content).toBe("");
+    expect(byId.get("child-redundant")?.toolResult).toEqual(structured);
+    expect(byId.get("child-reordered")?.content).toBe("");
+    expect(byId.get("child-reordered")?.toolResult).toEqual(structured);
+    expect(byId.get("child-plain")?.content).toBe("plain text summary");
+    expect(byId.get("child-diff")?.content).toBe(nonEquivalentRow.content);
+    expect(byId.get("top-task")?.content).toBe(topLevelTaskRow.content);
+    // Original persisted row objects are not mutated.
+    expect(redundantRow.content).toBe(JSON.stringify(structured));
+  });
+
+  it("reads lightweight task index without retaining child toolResult bodies", async () => {
+    const bigBody = "x".repeat(8_192);
+    const readResult = { content: [{ type: "text", text: `line1\nline2\n${bigBody}` }] };
+    const bashResult = { content: [{ type: "text", text: bigBody }] };
+    const taskRow: UiMessage = {
+      ...row("task-1", "tool", ""),
+      toolCallId: "call-1",
+      toolName: "Task",
+      toolArgs: { agent: "fixer", task: "Inspect parser" },
+      toolResult: { details: { delegationId: "del-1", status: "completed" } },
+    };
+    const readRow: UiMessage = {
+      ...row("child-read", "tool", JSON.stringify(readResult)),
+      toolCallId: "read-1",
+      toolName: "Read",
+      parentToolCallId: "call-1",
+      agentName: "fixer",
+      toolArgs: { path: "src/parser.ts" },
+      toolResult: readResult,
+    };
+    const bashRow: UiMessage = {
+      ...row("child-bash", "tool", JSON.stringify(bashResult)),
+      toolCallId: "bash-1",
+      toolName: "Bash",
+      parentToolCallId: "call-1",
+      agentName: "fixer",
+      toolResult: bashResult,
+    };
+    const host = historyHost([row("u-1", "user", "hi"), taskRow, readRow, bashRow]);
+    const index = await readArchivedTaskIndex(host, "session-1");
+
+    expect(index.rows.map((m) => m.id)).toEqual(["task-1", "child-read"]);
+    const projectedRead = index.rows.find((m) => m.id === "child-read");
+    expect(projectedRead?.toolResult).toBeUndefined();
+    expect(projectedRead?.content).toBe("");
+    expect(index.readSummaries.get("child-read")).toEqual({ target: "src/parser.ts", lineCount: 3 });
+    // Persisted host rows remain immutable.
+    expect(readRow.toolResult).toBe(readResult);
+  });
+
+  it("reads only the selected chain rows and top-level user prompts on demand", async () => {
+    const chainABody = { content: [{ type: "text", text: "chain-a-output" }] };
+    const chainBBody = { content: [{ type: "text", text: "chain-b-huge-output" }] };
+    const rows: UiMessage[] = [
+      row("u-1", "user", "keep this exact quote"),
+      { ...row("u-child", "user", "child prompt"), parentToolCallId: "call-a", agentName: "fixer" },
+      {
+        ...row("child-a", "tool", JSON.stringify(chainABody)),
+        toolCallId: "bash-a",
+        toolName: "Bash",
+        parentToolCallId: "call-a",
+        agentName: "fixer",
+        toolResult: chainABody,
+      },
+      {
+        ...row("child-a-plain", "tool", "plain fallback text"),
+        toolCallId: "bash-a2",
+        toolName: "Bash",
+        parentToolCallId: "call-a",
+        agentName: "fixer",
+        toolResult: chainABody,
+      },
+      {
+        ...row("child-b", "tool", JSON.stringify(chainBBody)),
+        toolCallId: "bash-b",
+        toolName: "Bash",
+        parentToolCallId: "call-b",
+        agentName: "explorer",
+        toolResult: chainBBody,
+      },
+    ];
+    const host = historyHost(rows);
+    const chainARows = await readArchivedChainRows(host, "session-1", {
+      toolCallIds: ["call-a"],
+      agentName: "fixer",
+      originalTask: "Fix A",
+    });
+    expect(chainARows.map((m) => m.id)).toEqual(["u-child", "child-a", "child-a-plain"]);
+    expect(chainARows.find((m) => m.id === "child-a")?.content).toBe("");
+    expect(chainARows.find((m) => m.id === "child-a-plain")?.content).toBe("plain fallback text");
+
+    const userPrompts = await readArchivedUserPrompts(host, "session-1");
+    expect(userPrompts.map((m) => m.id)).toEqual(["u-1"]);
   });
 });

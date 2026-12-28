@@ -104,6 +104,16 @@ export async function drive({ control, renderer, check, project }) {
       return window.__labE2E.click(root, lab, button);
     }, { turnIndex, lab, button });
 
+  // A folded process or activity group does not mount its tool rows.
+  const revealProcess = (index) => until((index) => {
+    const turn = window.__labE2E.turn(index);
+    if (!turn?.querySelector(".tool-activity-header")) return false;
+    const collapsed = turn.querySelector('.tool-activity-header[aria-expanded="false"]');
+    if (!collapsed) return true;
+    collapsed.click();
+    return false;
+  }, index, `reveal tool rows in turn ${index}`);
+
   await control.tool("pi_project_open", { path: project });
   const created = await control.tool("pi_session_create", { title: "ui slots lab", projectPath: project, mode: "agent" });
   const sessionId = created?.session?.id ?? created?.id;
@@ -120,6 +130,7 @@ export async function drive({ control, renderer, check, project }) {
   // --- one turn fills every transcript slot -------------------------------
   await prompt(sessionId, "lab: probe ok");
   await until(() => Boolean(window.__labE2E.one(window.__labE2E.turn(0), "entryExtra")), null, "entryExtra under the reply");
+  await revealProcess(0);
 
   const layout = await page(() => {
     const e2e = window.__labE2E;
@@ -357,6 +368,7 @@ export async function drive({ control, renderer, check, project }) {
 
   // --- toolCard failure, fallback and cadence -------------------------------
   await prompt(sessionId, "lab: probe fail");
+  await revealProcess(1);
   const failed = await until(
     () => {
       const card = window.__labE2E.one(window.__labE2E.turn(1), "toolCard");
@@ -368,6 +380,7 @@ export async function drive({ control, renderer, check, project }) {
   check("a failed call reaches the card as toolError", failed.status === "error" && failed.error.includes("lab_probe failed on request: fail"), JSON.stringify(failed));
 
   await prompt(sessionId, "lab: probe crash");
+  await revealProcess(2);
   const crashRow = (await control.messages(sessionId)).findLast((message) => message.role === "tool" && message.toolName === PROBE_TOOL);
   const fallback = await until(
     (id) => {
@@ -395,7 +408,10 @@ export async function drive({ control, renderer, check, project }) {
     window.__labE2E.slow = { seen, stop: () => observer.disconnect() };
     return true;
   });
-  await prompt(sessionId, "lab: probe slow");
+  await control.tool("pi_agent_prompt", { sessionId, content: "lab: probe slow" });
+  await revealProcess(3);
+  await control.waitForTurn(sessionId);
+  await revealProcess(3);
   const statuses = await until(
     () => {
       const { seen, stop } = window.__labE2E.slow;

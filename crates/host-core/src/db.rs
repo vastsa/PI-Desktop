@@ -7,9 +7,10 @@ pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
 // v43 shipped as a stable release while Epoch 2 entered at v41 on the
-// development branch, so v44 upgrades existing v43 databases to Epoch 2.
+// development branch, so v44 upgrades existing v43 databases to Epoch 2 and
+// v45 records that shared project roots may exist (ADR 0249).
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 44;
+pub const SCHEMA_VERSION: i64 = 46;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -29,6 +30,7 @@ mod model;
 mod model_discovery_migration;
 mod plugin_providers_migration;
 mod project_groups;
+mod project_ownership;
 mod project_path_migration;
 mod ptc_migration;
 mod repositories;
@@ -40,6 +42,7 @@ mod session_fast_mode_migration;
 mod session_goal_migration;
 mod session_mode_migration;
 mod session_title_source_migration;
+mod shared_root_migration;
 mod tool_image_storage_migration;
 mod turn_permission_ceiling_migration;
 mod turn_steering_migration;
@@ -55,12 +58,14 @@ pub(crate) use migrations::{
 pub(crate) use mode_runs_migration::MODE_RUNS_SCHEMA;
 pub(crate) use model::PlanWorkRow;
 pub use model::{Database, ProjectMemoryEntryRecord, ProjectMemoryRecord, ProjectRecord};
+pub(crate) use project_groups::ProjectPrimaryConflict;
 pub use project_groups::{
     ProjectGroupContextRecord, ProjectGroupRecord, ProjectGroupRoot, RemoteWorkspace,
     REMOTE_PROJECT_PREFIX,
 };
+pub(crate) use project_ownership::ProjectFolderOwnerConflict;
 pub(crate) use repositories::{
-    canonical_project_path, normalize_project_path, project_display_name,
+    canonical_project_path, normalize_project_path, project_display_name, project_path_key,
     strip_obsolete_plan_approval_permission_mode, upsert_project_row, MAX_PROJECT_MEMORY_BYTES,
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };

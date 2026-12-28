@@ -366,6 +366,7 @@ export class RuntimeService implements RuntimePort {
         // Rust. The runtime must not replace it with a provider-local UUID.
         turnId,
         content,
+        ...(request.immediateSend ? { immediateSend: true } : {}),
         ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
         attachments: [],
         userMessageId: userMessage.id,

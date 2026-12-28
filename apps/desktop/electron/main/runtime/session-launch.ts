@@ -27,10 +27,12 @@ import {
   isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   JEV_API_KEY_SECRET_REF,
   type McpServerRecord,
   type Mode,
   type ModeDefinition,
+  type LiveContextWindowMetadata,
   type ModelBinding,
   type ModelInfo,
   modelWireIdsEqual,
@@ -54,9 +56,10 @@ import { createUserSkillResolver } from "./user-skill-resolver";
 import { createSessionSkillScopes } from "./session-skill-scopes";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { RuntimeState } from "./context";
+import { probeModelList } from "../model-discovery";
 import type { RuntimeProvider } from "./provider-catalog";
 import { prepareExpertForTurnLaunch, type ExpertServices, type ExpertSidecarPayload } from "../experts/index";
-import { normalizeBaseMode, type SessionExpertBinding } from "@pi-desktop/shared";
+import { normalizeBaseMode, normalizeProviderRetryRules, type SessionExpertBinding } from "@pi-desktop/shared";
 
 const ErrorCodes = {
   ...SharedErrorCodes,
@@ -95,6 +98,12 @@ export type SessionLaunchRuntimeDependencies = {
     capabilities: ReturnType<typeof capabilitiesFromModelConfig>;
   };
   normalizeThinkingLevel: (value: unknown) => SessionThinkingLevel;
+  onLiveContextWindow?: (
+    providerId: string,
+    modelId: string,
+    contextWindow: number,
+    metadata?: LiveContextWindowMetadata,
+  ) => void;
 };
 
 export function createSessionLaunchRuntime({
@@ -113,6 +122,7 @@ export function createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
+  onLiveContextWindow,
 }: SessionLaunchRuntimeDependencies) {
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
@@ -259,7 +269,46 @@ export function createSessionLaunchRuntime({
     return root;
   }
 
-  async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
+  async function discoveredContextWindow(
+    provider: RuntimeProvider,
+    modelId: string,
+    /**
+     * The stored provider credential, already resolved by the caller. Host
+     * `providers.list` exposes `hasSecret`, not the key itself, so an
+     * authenticated local engine would otherwise answer 401 with
+     * `Bearer unused` and the launch would keep the stale published window.
+     */
+    credential?: { apiKey?: string },
+  ): Promise<number | undefined> {
+    const baseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
+    if (isLocalEngineBaseUrl(baseUrl)) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1_500);
+        try {
+          const probeStartedAt = Date.now();
+          const probe = await probeModelList({
+            baseUrl,
+            apiKey: credential?.apiKey ?? provider.apiKey ?? "unused",
+            headers: provider.headers,
+            discoveryStyle: "openai_models",
+            signal: controller.signal,
+          });
+          const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
+          if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) {
+            onLiveContextWindow?.(provider.id, modelId, live, {
+              baseUrl,
+              probeStartedAt,
+            });
+            return live;
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Fall back to the cached discovery below.
+      }
+    }
     try {
       const { models } = await runtimeState.host!.call<{
         models: (Pick<ModelInfo, "modelId" | "discoveryState"> & { reportedContextWindow?: number })[];
@@ -471,9 +520,16 @@ export function createSessionLaunchRuntime({
       providers: providers.providers,
       getSecret: async (id: string) =>
         (await runtimeState.host!.call<{ value?: string }>("providers.getSecret", { id })).value,
-      resolveVendorBinding: (pinned, pinnedModelId) =>
-        vendorOAuth.bindingFor(pinned.id, pinnedModelId),
+      resolveVendorBinding: async (pinned, pinnedModelId) => {
+        const vendor = await vendorOAuth.bindingFor(pinned.id, pinnedModelId);
+        const row = providers.providers.find(candidate => candidate.id === pinned.id);
+        if (!vendor || !row || !bindingForModel(row, pinnedModelId)?.contextWindowPercent) return vendor;
+        return { ...vendor, modelConfig: effectiveSubagentModelConfig(row, pinnedModelId, vendor.modelConfig).modelConfig };
+      },
       resolveModel: async (pinned, pinnedModelId) => {
+        if (pinned.id === provider.id && modelWireIdsEqual(pinnedModelId, modelId)) {
+          return { modelConfig, capabilities: thinkingCapabilities };
+        }
         const catalogModelConfig = catalogModelConfigFor(modelsDevCatalog, {
           providerId: pinned.id,
           vendorKey: pinned.vendorKey,
@@ -481,15 +537,9 @@ export function createSessionLaunchRuntime({
           apiStyle: pinned.apiStyle,
           modelId: pinnedModelId,
         });
-        const configuredProvider = providers.providers.find(
-          (candidate) => candidate.id === pinned.id,
-        );
+        const configuredProvider = providers.providers.find(candidate => candidate.id === pinned.id);
         return configuredProvider
-          ? effectiveSubagentModelConfig(
-              configuredProvider,
-              pinnedModelId,
-              catalogModelConfig,
-            )
+          ? effectiveSubagentModelConfig(configuredProvider, pinnedModelId, catalogModelConfig)
           : {
               modelConfig: catalogModelConfig,
               capabilities: capabilitiesFromModelConfig(catalogModelConfig),
@@ -552,13 +602,9 @@ export function createSessionLaunchRuntime({
             modelId: binding.id,
           });
         }
-        const effective = effectiveSubagentModelConfig(
-          row,
-          binding.id,
-          catalogModelConfig,
-        );
-        const mc = effective.modelConfig;
-        const caps = effective.capabilities;
+        const { modelConfig: mc, capabilities: caps } = row.id === provider.id && modelWireIdsEqual(binding.id, modelId)
+          ? { modelConfig, capabilities: thinkingCapabilities }
+          : effectiveSubagentModelConfig(row, binding.id, catalogModelConfig);
         subagentBindings.providers[key] = {
           id: row.id,
           name: row.name,
@@ -569,8 +615,7 @@ export function createSessionLaunchRuntime({
           ...(row.authKind ? { authKind: row.authKind } : {}),
           ...(row.apiStyle ? { apiStyle: row.apiStyle } : {}),
           ...optionalProviderHeaders(row.headers),
-          supportsReasoning: caps.supportsReasoning,
-          supportedThinkingLevels: [...caps.supportedThinkingLevels],
+          supportsReasoning: caps.supportsReasoning, supportedThinkingLevels: [...caps.supportedThinkingLevels],
           ...(mc ? { modelConfig: mc } : {}),
         };
         subagentModelKeys.push(key);
@@ -670,10 +715,10 @@ export function createSessionLaunchRuntime({
         ...(planTaskActive ? { planTaskActive: true } : {}),
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
+        providerRetryRules: normalizeProviderRetryRules(settings.providerRetryRules),
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
         backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== false && mode === "agent",
-        // The session `/fast` switch only reaches a model the user allowed it
-        // for in model settings (ADR 0334).
+        // Honor `/fast` only for models allowed in settings (ADR 0334).
         fastMode: session.fastMode === true && storedModel?.fastModeAllowed === true,
         ...(jevApiKey ? { jevApiKey } : {}),
         // A disabled feature is absent from the prompt rather than advertised

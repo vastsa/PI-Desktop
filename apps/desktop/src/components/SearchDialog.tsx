@@ -1,5 +1,5 @@
 import { OverlayBackdrop } from "./ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
 import { listableSessions } from "../lib/session-origin";
@@ -71,6 +71,12 @@ function highlightMatch(text: string, query: string) {
 }
 
 export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // The query lives in useSessionSearchState. Only subscribe to session
+  // updates and build the result list while the dialog is on screen.
+  return open ? <OpenSearchDialog onClose={onClose} /> : null;
+}
+
+function OpenSearchDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const sessions = useAppStore((s) => s.sessions);
   const sessionMeta = useAppStore((s) => s.sessionMeta);
@@ -91,11 +97,13 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const query = useSessionSearchState((state) => state.query);
   const setQuery = useSessionSearchState((state) => state.setQuery);
-  const search = useSessionSearch(open, query);
+  const search = useSessionSearch(true, query);
   const selectionRequest = useRef(0);
-  useEffect(() => {
-    selectionRequest.current += 1;
-  }, [open, query]);
+  useLayoutEffect(() => {
+    // Invalidate outstanding selections before a new query or a reopened
+    // dialog can receive a late navigation from this instance.
+    return () => { selectionRequest.current += 1; };
+  }, [query]);
   const [active, setActive] = useState(0);
   const [commandResult, setCommandResult] = useState<{
     query: string;
@@ -104,17 +112,15 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   const commandHits = commandResult.query === query ? commandResult.hits : [];
 
   useEffect(() => {
-    if (!open) return;
     setActive(0);
     setCommandResult((result) => ({ ...result, hits: [] }));
     // Catch sessions renamed/created since the last store refresh.
     void refreshSessions().catch(() => undefined);
-  }, [open, refreshSessions]);
+  }, [refreshSessions]);
 
   // Surface command-palette commands inside global search so a single
   // surface covers sessions, pages, settings, and commands.
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     const handle = window.setTimeout(() => {
       void api
@@ -130,7 +136,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [query, open]);
+  }, [query]);
 
   const projectNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -240,13 +246,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   }, [optionCount]);
 
   useEffect(() => {
-    if (!open) return;
     document
       .getElementById(`global-search-option-${active}`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
-
-  if (!open) return null;
+  }, [active]);
 
   const run = async (row: SearchRow | null, messageId?: string) => {
     const request = ++selectionRequest.current;
@@ -268,8 +271,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
           sessionId: row.session.id, messageId: targetId, query: query.trim(),
         });
       } else await newSession();
+      if (request !== selectionRequest.current) return;
       onClose();
       requestAnimationFrame(() => {
+        if (document.querySelector(".search-dialog")) return;
         document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus({ preventScroll: true });
       });
     } catch (error) {
@@ -291,9 +296,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   };
 
   const runCommand = async (command: CommandItem) => {
+    const request = ++selectionRequest.current;
     try {
       await runPaletteCommand(command.id);
-      onClose();
+      if (request === selectionRequest.current) onClose();
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), {
         variant: "error",

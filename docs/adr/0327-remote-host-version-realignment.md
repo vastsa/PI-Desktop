@@ -43,11 +43,14 @@ in the RACP handshake.
 
 ## Consequences
 
-- A desktop release drags its paired Hosts forward on first use without the user
-  re-adding them, while operators that must pin a release can keep using direct URL
-  pairing.
-- Realignment restarts the remote process and briefly disconnects other clients of
-  that Host, and only a version or capability mismatch triggers it.
+- Multi-device amendment: an active Host takes precedence over release alignment.
+  A private `pairing.issue` request lets the existing credential writer enroll
+  additional devices. Hosts advertising pairing protocol 1 negotiate compatibility
+  through the existing RACP handshake even across Desktop releases.
+- A failed live pairing leaves the running process intact. This trades automatic
+  replacement of legacy processes for uninterrupted sessions. Upgrade them when
+  idle. Before switching an idle installation, check SQLite compatibility with
+  the verified target runtime.
 - Record compatibility is additive with no database migration and no RACP change,
   and a release that is not published yet still fails with the upgrade message.
 

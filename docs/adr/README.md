@@ -26,12 +26,17 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| plugin-headless-agent-run | [Host-owned headless plugin agent runs](plugin-headless-agent-run.md) | Accepted |
+| idle-quit | [Skip explicit quit confirmation when idle](idle-quit.md) | Proposed |
+| compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282 and 0302) |
 | remove-answer-revisions | [Remove answer versions and confirm destructive resends](remove-answer-revisions.md) | Accepted (supersedes 0060, 0216) |
 | frozen-plugin-session-context | [Freeze scoped plugin data outside system instructions](frozen-plugin-session-context.md) | Accepted |
 | session-artifacts | [Session-owned file versions and managed command outputs](session-artifacts.md) | Accepted |
 | public-webui-reverse-proxy | [Password access behind a local HTTPS reverse proxy](public-webui-reverse-proxy.md) | Accepted |
 | async-background-task-and-subagent-scheduling | [Decoupled asynchronous background Bash tasks and cross-turn subagents](async-background-task-and-subagent-scheduling.md) | Accepted |
+| request-lifecycle-across-automatic-turns | [Request boundaries across automatic turns](request-lifecycle-across-automatic-turns.md) | Accepted |
 | desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
+| model-context-percent | [Keep context preferences separate from model ceilings](model-context-percent.md) | Accepted |
 | lan-webui-code-pairing | [A one-time code pairs a LAN WebUI device directly](lan-webui-code-pairing.md) | Accepted |
 | lan-webui-project-access | [Device confirmation grants access to all local LAN WebUI projects](lan-webui-project-access.md) | Superseded |
 | lan-webui-session-model-selection | [Paired LAN WebUI devices can select a session model](lan-webui-session-model-selection.md) | Accepted |
@@ -39,12 +44,15 @@ git history.
 | lan-webui-tool-approvals | [A trusted LAN device can decide its own pending tool requests](lan-webui-tool-approvals.md) | Accepted |
 | lan-webui-permission-parity | [Apply Desktop tool permissions to paired LAN turns](lan-webui-permission-parity.md) | Accepted |
 | lan-webui-attachments | [Send LAN browser attachments with the chat turn](lan-webui-attachments.md) | Accepted |
+| manual-goal-admission | [Recover a manual Goal resume after unavailable admission](manual-goal-admission.md) | Accepted |
 | turn-permission-ceiling | [Host-core enforces the remote permission ceiling per turn](turn-permission-ceiling.md) | Accepted |
 | codemode-sandbox-boundary | [Codemode sandbox execution boundary](codemode-sandbox-boundary.md) | Accepted |
+| scheduled-goal-resume | [Validate a scheduled Goal resumption in Host Core](scheduled-goal-resume.md) | Accepted |
 | ptc-mode | [PTC as a built-in execution mode](ptc-mode.md) | Accepted |
 | mode-definitions | [User-definable modes as staged workflows](mode-definitions.md) | Proposed |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
-| steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Accepted |
+| steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Superseded |
+| cooperative-steering | [Steering invalidates pending work, not running tools](cooperative-steering.md) | Accepted |
 | bundled-file-manager-ssh-agent | [Bundled File Manager uses the desktop SSH agent](bundled-file-manager-ssh-agent.md) | Accepted |
 | windows-ssh-askpass | [Windows native SSH askpass](windows-ssh-askpass.md) | Accepted (amends ADR 0293) |
 | file-manager-line-references | [File Manager line references](file-manager-line-references.md) | Implemented candidate |
@@ -386,7 +394,7 @@ git history.
 | 0299 | [Subagent context budget and delegate compaction](0299-subagent-context-budget.md) | Accepted for implementation (amends ADR 0064; extends ADR 0062 / ADR 0279) |
 | 0300 | [Host-owned encrypted portable configuration sync](0300-host-owned-encrypted-portable-configuration-sync.md) | Partially superseded by S3-only configuration backup/sync |
 | 0301 | [Explicit append-only WebDAV compatibility mode](0301-explicit-append-only-webdav-compatibility-mode.md) | Superseded by S3-only configuration backup/sync |
-| 0302 | [A failed compaction keeps the recent window, and an oversized summary is chunked](0302-compaction-fallback-recent-window-and-chunked-summary.md) | Chunking retained; recovery superseded by [global context strategies](global-context-strategies.md) |
+| 0302 | [A failed compaction keeps the recent window, and an oversized summary is chunked](0302-compaction-fallback-recent-window-and-chunked-summary.md) | Chunk reserve amended by [bounded summaries](compaction-summary-convergence.md); recovery superseded by [global context strategies](global-context-strategies.md) |
 | 0303 | [A skill package carries resources far above the document cap](0303-skill-package-resource-limits.md) | Accepted for implementation (amends ADR 0300) |
 | 0304 | [Trust the network endpoints the user enters themselves](0304-user-supplied-endpoint-trust.md) | Accepted for implementation (amends ADR 0243 / 0245 / 0247; follows ADR 0142 / 0257 / 0300) |
 | 0305 | [Keep scheduled-task execution settings task-owned](0305-scheduled-task-execution-settings.md) | Accepted for implementation (amends scheduled-desktop-automations) |

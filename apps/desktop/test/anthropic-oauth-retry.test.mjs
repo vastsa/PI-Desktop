@@ -144,7 +144,8 @@ test("token requests identify the client instead of inheriting a browser User-Ag
     assert.equal((await signIn()).kind, "done");
     await oauth.resolveAuth(seed());
     assert.deepEqual(requests.map(req => req.body.grant_type), ["authorization_code", "refresh_token"]);
-    for (const req of requests) assert.match(req.headers["user-agent"], /^pi\/1\.10\.0 \(/);
+    // pi-ai 1.11 would otherwise append its `pi-ai` client token to third-party requests.
+    for (const req of requests) assert.match(req.headers["user-agent"], /^pi\/1\.11\.0 \([^)]*\)$/);
   });
 });
 

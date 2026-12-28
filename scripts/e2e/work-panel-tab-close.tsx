@@ -266,8 +266,14 @@ async function runTabContextMenuUserPath(): Promise<TabContextMenuPathResult> {
   await rendered();
   assert(tabIds().length === 0, "Close All Tabs left resources open");
   assert(useAppStore.getState().activeWorkPanelTabId === null, "Close All Tabs retained an active tab");
-  assert(useAppStore.getState().workPanelOpen, "Close All Tabs collapsed the work panel");
-  assert(host.querySelector('[data-testid="work-panel-empty"]'), "Close All Tabs did not show the New launcher");
+  assert(!useAppStore.getState().workPanelOpen, "Close All Tabs kept the work panel open");
+  assert(
+    useAppStore.getState().workPanelContexts["tab-close-a"]?.open === false,
+    "Close All Tabs left the session panel context open",
+  );
+  flushSync(() => useAppStore.getState().openWorkPanel());
+  await rendered();
+  assert(host.querySelector('[data-testid="work-panel-empty"]'), "Reopening did not show the New launcher");
 
   return {
     stage: "context-menu-user-path",

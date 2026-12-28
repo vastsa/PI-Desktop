@@ -151,7 +151,8 @@ recency only breaks ties between equally relevant matches.
   Close behavior never creates or destroys the tray — D216 owns it, so the icon is resident under
   either choice. The choice is persisted, revisitable in Settings → General, and applied by both
   the close button and the close shortcut. Explicit quit (Cmd+Q, application-menu Quit, tray Quit)
-  is a separate themed confirmation step (D363): a tray-hidden main window is restored first;
+  exits directly when idle (D363). When work is active or uncertain, restore a hidden window
+  and ask once.
   Escape, backdrop click, or Cancel leaves the app running, while Confirm runs the ordered shutdown.
   A D230 window-close Quit does not ask again. Automated boot, supervision, and capture probes skip
   the dialog, as does the restart that installs an already-downloaded update — its installer is
@@ -649,13 +650,14 @@ no eligible rows the sidebar does not request the collaboration list.
 - Right-clicking a tab or invoking the context-menu key on the focused tab opens
   Close Tab, Close Other Tabs, and Close All Tabs. Close Other Tabs activates the
   targeted tab and closes every other tab; it is disabled for a single tab.
-  Close All Tabs closes Browser resources and leaves the panel open on New.
+  Close All Tabs closes Browser resources and collapses the panel; reopening
+  it shows New.
 - Activating a tool that is already open activates its existing resource instead
   of replacing it, so Browser keeps its URL and Files its selection (D173).
 - Every resource can be closed from its tab. Closing the active resource selects
-  the right neighbor, then the left; closing the final tab keeps the panel open
-  on the New launcher. The viewport-fixed panel toggle hides the panel without
-  deleting tabs.
+  the right neighbor, then the left; closing the final tab collapses the panel,
+  and an explicit reopen shows the New launcher. The viewport-fixed panel toggle
+  hides the panel without deleting tabs.
 - On every platform, opening and collapsing the visible panel change only the
   internal flex allocation; native window bounds remain unchanged. The inner
   divider updates the renderer-owned panel target from 244px upward, capped by
@@ -1037,10 +1039,11 @@ of their own targets.
   with Saving tooltips and a Saving label on Send now; edit/remove leave both
   the queue and composer draft unchanged.
 - Send now promotes its row in click order and asks the Host to deliver it as
-  steering input into the active turn. Local foreground shell and read calls
-  receive cancellation; background delegates keep running. The input joins at
+  steering input into the active turn. Started operations and background
+  delegates keep running. The input joins at
   the next model-request boundary after the current tool batch settles.
-  An idle Send now dispatches immediately. If promotion races the Host's first
+  An idle Send now starts its turn and echoes its input immediately; its first
+  model request still waits for the shared two-second quiet window in §3.5. If promotion races the Host's first
   active-turn event or steering is temporarily refused, the Host retries at the
   next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
@@ -1049,11 +1052,11 @@ of their own targets.
   Check before resending.
   Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
-  message has already started and direct the user to Stop. With the composer
-  empty, the steering shortcut in §3.5 promotes the first waiting row the same
-  way, so Send now never requires the pointer.
-- Without Send now, the next FIFO row starts automatically after the active
-  turn completes, fails, or is aborted. A terminal event can arrive before
+  message has already started and direct the user to Stop. Only an explicit
+  Send now action on a row promotes that existing entry.
+- Without Send now, the next FIFO row waits for the full request, including
+  pending background reports and their automatic continuations. A definitive
+  failure does not pause subsequent rows. A terminal event can arrive before
   persistence releases the session; finalization must wake the queue again
   after releasing ownership. No additional send or session switch is required.
 - Abort remains immediate and never clears the queue. Queued prompts survive
@@ -1064,22 +1067,25 @@ of their own targets.
 
 - `Alt+Enter` submits the visible draft to the current turn immediately. On
   macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
-  precedence over an open autocomplete menu. An idle composer sends normally.
-- With an empty composer the same shortcut sends the first waiting follow-up
-  now, exactly as that row's Send now action does, so a prompt queued during the
-  turn is not stranded above the composer. Rows still awaiting Host admission
-  and already promoted rows are skipped. A visible draft always takes
-  precedence over the queue, and a blocked composer promotes nothing. Like the
-  row action, this does not depend on the session's steering capability: where
-  steering is unavailable the Host keeps the promoted row queued, so the
-  shortcut sends the next queued follow-up as soon as the turn ends.
+  precedence over an open autocomplete menu. An idle composer with no queued
+  rows sends normally.
+- With an empty composer the shortcut does nothing, regardless of the queue.
+  A non-empty draft takes priority over ordinary waiting rows. With no active
+  foreground turn, run the ordinary send checks first (slash-command dispatch
+  and model readiness), then admit and promote the draft as Send now; a new
+  foreground turn may start without canceling background work or waiting for
+  those rows. When no work or queue is pending, send normally without a delay.
+- Immediate drafts and promoted rows share a two-second trailing quiet window
+  in their target turn. Echo each input independently. Show only one waiting
+  hint for the newest accepted input. Ordinary sends neither join nor extend
+  the window.
 - `Shift+Enter` and `Alt+Shift+Enter` insert a newline. An Enter confirming an
   IME candidate (`isComposing` or key code 229) never sends or steers.
 - Steering appears as a user message in the current transcript, clears the
   draft immediately, and reaches the next model request after current operations
-  settle. It creates no FIFO row. Local foreground shell and read calls receive
-  cancellation; background commands and delegates continue. Other operations
-  settle normally. Show a waiting status while a tool remains active.
+  settle. It creates no FIFO row. Show the pending tool or next request while
+  waiting, distinguish skipped calls from failures, and do not present a local
+  echo or an accepted correction as a model acknowledgement.
 - Submission captures the session and current turn identity. If that target
   ends, rejects input, or is awaiting approval, the draft is restored in its
   own session and a concise error is shown. New text typed after submission
@@ -1672,7 +1678,9 @@ Project drag/drop follows these patterns:
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
   Source coordinates come from the actual link destination, independent of its
-  displayed label. Positioned files activate source mode and reveal the requested
+  displayed label. Inline code in a Markdown link label wraps with the surrounding
+  prose and never creates a second preview action. Standalone code references
+  keep their preview action. Positioned files activate source mode and reveal the requested
   line/column in File Manager without changing ordinary Markdown preview preferences.
   Repeated clicks reveal the position again and retain unsaved document drafts.
   Plugin read refusals remain visible and do not trigger a host read workaround.
@@ -1818,7 +1826,10 @@ Project drag/drop follows these patterns:
   action before retrying. Requests remain single-flight after their hold ends.
 - The first upward scroll **gesture** (wheel / trackpad / touch / scrollbar /
   keyboard) pauses auto-scroll and shows the "↓ Scroll to bottom" button;
-  queued stream or resize follow work must not reverse that movement
+  queued stream or resize follow work must not reverse that movement. An upward
+  wheel keeps its intent across rendered frames, not only a fixed time, so a
+  scroll event a busy main thread delivers late still pauses follow (#3132).
+  Ctrl+wheel, horizontal wheel and nested-scroller input carry no such intent
 - Programmatic follow scrolling and layout-driven clamps never release follow:
   a scroll event with no preceding user input (for example a scrollTop clamp
   when the composer collapses after send or an indicator row unmounts) is
@@ -2166,5 +2177,14 @@ output, preserving whitespace and wrapping long lines within the dock. The
 command is visible as soon as the row expands, even when output is empty.
 
 ## Background completion continuation
+
+Visible user and system rows and installed checkpoint dividers close the
+current display segment permanently. Join an automatic reply only to an
+adjacent open segment with a trusted source. An absent checkpoint anchor
+waits for its page. Within a request, copy and rendering use local parts;
+the final segment owns actions and the request-wide operation ledger. A
+settled Bash snapshot updates its matching launch card by source turn and
+job ID, without mutating the original protocol result. A late usage record
+belongs to its actual model call, not to the most recent user row.
 
 Agent behavior → Execution offers a default-off “Continue after background jobs” switch. Enabling it permits the assistant to arrange follow-up using the current permission mode, without separate per-job approval. The task dock labels running intents “Continue when finished” and finished intents “Waiting to resume”. Pending rows survive reload and expose “Cancel continuation”; they cannot be dismissed while still pending. Cancellation withdraws only continuation, leaving the process and log accessible. Other states distinguish started, received, cancelled and failed. Completion never switches the active conversation or steals focus.

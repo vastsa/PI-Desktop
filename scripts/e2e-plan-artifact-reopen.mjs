@@ -6,6 +6,7 @@
  * UI through CDP. No provider, replacement plugin, mocked IPC, or injected open
  * event. --extended also checks pending approval, drafts in both documents,
  * missing-file recovery, special filenames, and A -> B -> A without replay.
+ * --automatic-only verifies the first pending plan opens without a card click.
  * Pending fixtures use the existing gated Main probe after startup, so the
  * Host's process-epoch interruption rule is preserved; no pending plan is approved.
  * Requires built Desktop/shared JS, host-core, Electron and Node 22 WebSocket.
@@ -39,7 +40,8 @@ const PENDING_TEXT = "PENDING_PLAN_CONTENT_f672";
 const SPECIAL_TEXT = "SPECIAL_FILENAME_CONTENT_1de9";
 const specialPath = process.platform === "win32" ? "中文 空格 #&.txt" : "中文 空格 #?&.txt";
 const pendingMarkdown = `# Pending artifact review\n\n${PENDING_TEXT}\n`;
-const extendedChecks = [
+const automaticOnly = process.argv.includes("--automatic-only");
+const extendedChecks = automaticOnly ? ["pending-plan-automatically-opens-first-document"] : [
   "missing-file-error-then-fresh-plan-click-recovers",
   "special-filename-shows-exact-document",
   "other-document-dirty-draft-survives-plan-click",
@@ -48,7 +50,7 @@ const extendedChecks = [
   "pending-approval-open-plan-reopens-closed-document",
 ];
 const markdown = `# Artifact reopen regression\n\n${PLAN_TEXT}\n\n- Keep the actual plan visible.\n`;
-const extended = process.argv.includes("--extended");
+const extended = automaticOnly || process.argv.includes("--extended");
 const results = [];
 const clients = [];
 const evidence = [];
@@ -364,9 +366,15 @@ async function drive(cdpPort, inspectorPort) {
   await shell.evaluate(() => window.__PI_DESKTOP__.skipStartupOverlays());
   await shell.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await shell.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await selectSession(sessionIds.A);
-  await until(revealArtifact, "real PlanHistoryCard artifact");
-  await clickArtifact();
+  let automaticProposal;
+  if (automaticOnly) {
+    await selectSession(sessionIds.C);
+    automaticProposal = await seedPendingPlan();
+  } else {
+    await selectSession(sessionIds.A);
+    await until(revealArtifact, "real PlanHistoryCard artifact");
+    await clickArtifact();
+  }
   const pluginCandidates = new Map();
   plugin = await until(async () => {
     const candidates = (await targets()).filter((target) => target.type === "page" && target.url.includes("pi.file-manager") && target.url.includes("/views/index.html"));
@@ -381,6 +389,15 @@ async function drive(cdpPort, inspectorPort) {
     return null;
   }, "visible bundled File Manager native page", 30_000);
   assert(plugin.target.url.includes("/resources/plugins/pi.file-manager/"), `Expected bundled plugin, got ${plugin.target.url}`);
+  if (automaticOnly) {
+    await regression("pending-plan-automatically-opens-first-document", async () => {
+      await until(async () => {
+        const state = await pluginState();
+        return state.activePath === automaticProposal.artifact.relativePath && state.text.includes(PENDING_TEXT);
+      }, "pending plan automatically shows its first document without an opener click");
+    });
+    return;
+  }
   await until(() => planVisible(), "initial plan document text", 30_000);
   results.push({ name: "initial card click displays actual plan text", ok: true });
   await capture("initial-open");
@@ -469,6 +486,10 @@ async function drive(cdpPort, inspectorPort) {
       const path = proposal.artifact.relativePath;
       const opener = '.plan-approval-bar[data-status="pending"] [data-testid="plan-open-artifact"]';
       await until(() => shell.evaluate((selector) => Boolean(document.querySelector(selector)), opener), "real pending PlanApprovalBar opener");
+      await until(async () => {
+        const state = await pluginState();
+        return state.activePath === path && state.text.includes(PENDING_TEXT);
+      }, "pending plan automatically shows its document before any opener click");
       // Auto-display can already show this path before the first manual command
       // arrives. Observe the real bridge before closing, so a late first click
       // cannot reopen the document during the close step.
@@ -561,7 +582,7 @@ try {
   await cleanup();
 }
 const missingChecks = extended ? extendedChecks.filter((name) => !results.some((result) => result.name === name)) : [];
-const report = { ok: !failure && results.length >= 3 && missingChecks.length === 0 && results.every((result) => result.ok), failure: failure ?? null,
+const report = { ok: !failure && results.length >= (automaticOnly ? 1 : 3) && missingChecks.length === 0 && results.every((result) => result.ok), failure: failure ?? null,
   results, runRoot, extended, extendedSkipped: missingChecks.length > 0, missingChecks };
 await writeFile(join(runRoot, "result.json"), JSON.stringify(report, null, 2));
 console.log(`PLAN_ARTIFACT_REOPEN ${JSON.stringify(report)}`);

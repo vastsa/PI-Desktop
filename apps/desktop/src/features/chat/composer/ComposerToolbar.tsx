@@ -19,6 +19,7 @@ import { useExpertsStore } from "../../experts/experts-store";
 import { modeErrorMessage } from "../../modes/mode-run-model";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
+import { composerContextUsage, resolveContextCapacity } from "../../../lib/context-usage";
 import { ComposerControlSlots } from "./ComposerControlSlots";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -27,6 +28,7 @@ import {
   IconStop,
   IconUndo2,
 } from "../../../components/icons";
+import { isSubagentRunning } from "../../../lib/subagent-live";
 import type { ComposerTaskKind } from "./task-chip";
 import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
@@ -141,6 +143,11 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
+  const live = useAppStore(state => state.liveContextWindows);
+  const capped = useAppStore(state => resolveContextCapacity(providerId, modelId, state.providerModels, state.providers, live)?.capped ?? false);
+  const strategy = useAppStore(state => state.settings?.contextStrategy);
+  const enabled = useAppStore(state => state.settings?.contextCompaction?.enabled);
+  const commit = useAppStore(state => state.setModelContextPercent);
   const toolbar = (
     <div className="composer-toolbar">
       <div className="composer-left">
@@ -237,6 +244,7 @@ export function ComposerToolbar({
         {contextUsage ? <ContextUsageInspector {...contextUsage} /> : null}
         <ModelSwitchIndicator sessionId={workSessionId} />
         <ComposerModelPicker
+          contextScrub={{ capped, strategy, enabled, live, commit, used: contextUsage ? composerContextUsage(contextUsage).usedTokens : 0 }}
           t={t}
           controller={modelMenu}
           modelLabel={modelLabel}
@@ -371,7 +379,7 @@ function StopAllButton({
   showToast: AppState["showToast"];
 }) {
   const liveSubagents = useLiveSubagentsPassive(sessionId);
-  const runningSubagents = liveSubagents.filter((item) => item.status === "running").length;
+  const runningSubagents = liveSubagents.filter(isSubagentRunning).length;
   const runningBash = useLiveSubagentsStore((state) =>
     sessionId ? (state.runningBashBySession[sessionId] ?? 0) : 0,
   );

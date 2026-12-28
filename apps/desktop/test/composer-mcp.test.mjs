@@ -91,13 +91,14 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, o
     })),
     acquireSessionOperation: async () => () => { released = true; },
     finishTurn: async () => { assert.fail("no turn failure expected"); },
-    emitAgentEvent() {}, setNotificationViewingSessionId() {},
+    emitAgentEvent() {}, setNotificationViewingSessionId: options.onViewing ?? (() => {}),
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: commandService,
     turnSkillSources: options.turnSkillSources ?? { published: () => [], current: async () => [] },
     loadComposerTemplatesCached: async () => [],
   });
   return { calls, sidecarCalls, released: () => released,
+    dispatch: request => handlers.get(IPC.invoke.agentPrompt)(request),
     prompt: (content, extra = {}) => handlers.get(IPC.invoke.agentPrompt)({ sessionId: "target", content, ...extra }),
     steer: (content, extra = {}) => handlers.get(IPC.invoke.agentSteer)({ sessionId: "target", content, expectedTurnId: "turn-1", ...extra }),
   };
@@ -320,6 +321,16 @@ test("trusted queue prompt releases its reservation when transcript validation f
   }), failure);
   assert.deepEqual(released, [clientMessageId]);
   assert.equal(fixture.sidecarCalls.some((call) => call.method === "agent.prompt"), false);
+});
+
+test("internal queue dispatch cannot clear the focused renderer's notification context", async () => {
+  const viewed = [];
+  const fixture = promptFixture(service([], []), "/repo", undefined, { onViewing: value => viewed.push(value) });
+  const { markInternalPrompt } = await import("../electron/main/runtime/user-message-provenance.ts");
+  const request = { sessionId: "target", content: "queued" };
+  markInternalPrompt(request);
+  await fixture.dispatch(request);
+  assert.deepEqual(viewed, []);
 });
 
 test("steer failures identify whether the runtime RPC may have accepted input", async () => {

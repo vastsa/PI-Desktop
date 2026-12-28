@@ -441,6 +441,7 @@ const MarkdownBlockContext = createContext({
 });
 
 const MarkdownBaseDirContext = createContext("");
+const MarkdownLinkLabelContext = createContext(false);
 
 /**
  * File references inside one rendered markdown tree share a single menu.
@@ -540,20 +541,16 @@ function InlineCode({
   const baseDir = useContext(MarkdownBaseDirContext);
   const openFileRef = useOpenChatFileRef();
   const openFileMenu = useContext(MarkdownFileMenuContext);
+  const inLinkLabel = useContext(MarkdownLinkLabelContext);
   const text = typeof children === "string" ? children : null;
   const target =
-    text && !className && !text.includes("\n")
+    !inLinkLabel && text && !className && !text.includes("\n")
       ? resolvePreviewTarget(text, root, baseDir)
       : null;
   const fileTitle = usePreviewTitle("file");
   const urlTitle = usePreviewTitle("url");
-  if (!target || !localToolsAllowed) {
-    return (
-      <code className={className} {...rest}>
-        {children}
-      </code>
-    );
-  }
+  const code = <code className={className} {...rest}>{children}</code>;
+  if (!target || !localToolsAllowed) return code;
   return (
     <button
       type="button"
@@ -580,9 +577,7 @@ function InlineCode({
           : undefined
       }
     >
-      <code className={className} {...rest}>
-        {children}
-      </code>
+      {code}
     </button>
   );
 }
@@ -702,7 +697,9 @@ function Anchor({
         target="_blank"
         rel="noopener noreferrer"
       >
-        {children}
+        <MarkdownLinkLabelContext.Provider value={Boolean(href)}>
+          {children}
+        </MarkdownLinkLabelContext.Provider>
       </a>
       <ContextMenu state={contextMenu} onClose={closeContextMenu} />
     </>

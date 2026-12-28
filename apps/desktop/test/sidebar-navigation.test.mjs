@@ -169,6 +169,13 @@ test("sidebar shows a bounded Recent session list before retained projects", () 
   assert.doesNotMatch(sidebarSource, /data-sidebar-project-group="temporary"/);
 });
 
+test("project names yield to session actions on hover, focus and while the menu stays open", () => {
+  assert.doesNotMatch(rowSource, /data-project-label/);
+  assert.match(globalStyles, /\.thread-item:hover \.thread-item-project,\s*\.thread-item:focus-within \.thread-item-project,\s*\.thread-item-meta\.is-menu-open \.thread-item-project\s*\{\s*opacity:\s*0;\s*visibility:\s*hidden;/);
+  assert.match(globalStyles, /@media \(hover: none\)\s*\{[^@]*\.thread-item-meta \.thread-item-project\s*\{\s*opacity:\s*0;\s*visibility:\s*hidden;/);
+  assert.match(globalStyles, /\.sidebar\[data-window-blur="true"\] \.thread-item:hover:not\(:has\(\.thread-item-meta\.is-menu-open\)\) \.thread-item-project\s*\{\s*opacity:\s*1;\s*visibility:\s*visible;/);
+});
+
 test("Recent project labels keep their width ahead of long session titles", () => {
   const recentRows = sidebarSource.match(
     /renderSessionRows\(visibleRecentSessions, \{[^}]*\}\)/,
@@ -177,9 +184,10 @@ test("Recent project labels keep their width ahead of long session titles", () =
   assert.match(sidebarSource, /recentProject=\{Boolean\(options\.recent && normalizedProjectPath\)\}/);
   assert.match(rowSource, /recentProject \? "recent-project-session"/);
   assert.match(rowSource, /className="thread-item-project" title=\{recentProject \? owningProject : undefined\}/);
+  assert.match(globalStyles, /\.thread-item-meta\s*\{[^}]*flex:\s*0 0 auto;/s);
   assert.match(
     globalStyles,
-    /\.thread-item\.recent-project-session \.thread-item-project\s*\{[^}]*flex:\s*0 0 auto;/,
+    /\.thread-item-meta:has\(\.thread-item-project\)\s*\{\s*grid-template-columns:\s*minmax\(24px, auto\);\s*max-width:\s*40%;\s*\}/,
   );
   assert.match(
     sidebarSource,

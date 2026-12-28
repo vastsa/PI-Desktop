@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
-import { ErrorCodes } from "@pi-desktop/shared";
+import {
+  isBusyProjectDeleteError,
+  localizeProjectDeleteError,
+} from "../lib/project-group-errors";
 import { useAppStore } from "../stores/app-store";
 import { OverlayBackdrop, Button, TooltipButton } from "./ui";
 import { IconCircleAlert, IconClose, IconStop, IconTrash } from "./icons";
@@ -22,7 +25,6 @@ export function ProjectDeleteDialog({
     name: string;
     path: string;
     sessionCount: number;
-    paths?: readonly string[];
     deleteGroup?: boolean;
   };
   /**
@@ -88,29 +90,29 @@ export function ProjectDeleteDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      // A live turn still owns its session's tools and transcript, so the host
-      // refuses the bulk delete until every attached session is idle. Stopping
-      // the listed sessions is the step the confirm button names; a turn that
-      // starts after this loop still makes the host refuse with CONFLICT below,
-      // which is why the refusal path stays reachable.
-      for (const sessionId of runningSessionIds) {
-        await abortSession(sessionId);
+      const remove = () =>
+        deleteProject(
+          project.path,
+          project.deleteGroup ? { deleteGroup: true } : undefined,
+        );
+      // Ask the host before stopping anything. A refusal that names a project
+      // owner or a shared folder is a conflict the user has to resolve, and
+      // stopping their turns would not change it. Only the busy refusal — the one
+      // that reports running work and nothing else — is answered by stopping the
+      // listed sessions, the step the confirm button names, and asking again; a
+      // turn that starts afterwards still makes that second attempt refuse.
+      try {
+        await remove();
+      } catch (error) {
+        if (!isBusyProjectDeleteError(error)) throw error;
+        for (const sessionId of runningSessionIds) {
+          await abortSession(sessionId);
+        }
+        await remove();
       }
-      await deleteProject(
-        project.path,
-        project.deleteGroup || project.paths
-          ? { paths: project.paths, deleteGroup: project.deleteGroup }
-          : undefined,
-      );
       await onDeleted();
     } catch (error) {
-      // The host refuses the delete while a task of this project is running;
-      // show the same localized explanation the menu guard used to show.
-      if ((error as { errorCode?: unknown } | null)?.errorCode === ErrorCodes.CONFLICT) {
-        onError(new Error(t("project.deleteRunningBlocked")));
-        return;
-      }
-      onError(error);
+      onError(localizeProjectDeleteError(error, t));
     } finally {
       busyRef.current = false;
       setBusy(false);

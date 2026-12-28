@@ -40,6 +40,11 @@ export type McpControlInvokeInput = {
   confirm?: boolean;
   /** Internal origin used to keep plugin background work from stealing focus. */
   source?: "mcp" | "plugin";
+  /**
+   * Supplied only by PluginRuntime when the call came from a trusted user
+   * gesture in the plugin's own UI; never copied from plugin/MCP arguments.
+   */
+  userGesture?: boolean;
   /** Supplied only by PluginRuntime, never copied from plugin/MCP arguments. */
   pluginContext?: { pluginId: string; sessionId?: string; turnId?: string; invocationId?: string };
   signal?: AbortSignal;
@@ -466,7 +471,7 @@ export const MCP_CONTROL_BLOCKED_CHANNEL_KEYS = [
   "menuRendererReady",
   "traySetSessionPreferences",
   "providersCreate",
-  "providersUpdate",
+  "providersUpdate", "providersSetModelContextPercent",
   "providersDelete",
   "providersTest",
   // A key check spends a credential the control surface must not hold.
@@ -775,6 +780,7 @@ export function createMcpControlController(options: {
     result: unknown,
     args: readonly unknown[],
     source?: McpControlInvocationSource,
+    userGesture?: boolean,
   ) => void | Promise<void>;
 }): McpControlController {
   const operations = [...createMcpControlOperations(options.channels),
@@ -825,7 +831,7 @@ export function createMcpControlController(options: {
         : operation.channel === "internal:ui"
           ? await options.invokeUiNewTask!({ ...input, args: sanitized })
           : await options.invoke(operation.channel, sanitized);
-      await options.onOperationComplete?.(operation, result, sanitized, input.source);
+      await options.onOperationComplete?.(operation, result, sanitized, input.source, input.userGesture === true);
       return result;
     },
   };

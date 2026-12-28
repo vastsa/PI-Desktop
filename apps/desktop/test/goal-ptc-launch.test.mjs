@@ -14,16 +14,20 @@ test("session launch forwards normalized baseMode into sidecarParams so Goal+PTC
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
   try {
-    const launchBundle = join(temp, "session-launch.mjs");
+    const launchDir = join(temp, "launch");
     const modeStateBundle = join(temp, "mode-state.mjs");
     await Promise.all([
+      // Split output keeps the Electron certificate-retry chunk lazy: the entry
+      // chunk never imports `electron`, so plain Node can load the production
+      // launch code without an app runtime.
       build({
         entryPoints: [join(root, "apps/desktop/electron/main/runtime/session-launch.ts")],
-        outfile: launchBundle,
+        outdir: launchDir,
         bundle: true,
         platform: "node",
         format: "esm",
         packages: "external",
+        splitting: true,
         nodePaths: [join(root, "apps/desktop/node_modules")],
       }),
       build({
@@ -37,7 +41,7 @@ test("session launch forwards normalized baseMode into sidecarParams so Goal+PTC
       }),
     ]);
 
-    const { createSessionLaunchRuntime } = await import(pathToFileURL(launchBundle).href);
+    const { createSessionLaunchRuntime } = await import(pathToFileURL(join(launchDir, "session-launch.js")).href);
     const { RuntimeModeState } = await import(pathToFileURL(modeStateBundle).href);
 
     const provider = {

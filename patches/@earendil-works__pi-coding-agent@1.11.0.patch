@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f888c2afc1 100644
+index 71fa089c7be44a49308a6c1174fb0f601d43ef5d..10d902b70ae0dd9b5bcbf4229bef7d0dc89c7abe 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
 @@ -79,10 +79,10 @@ function withoutDeletedHeaders(headers) {
@@ -15,7 +15,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
      }
      return tokens;
  }
-@@ -490,7 +490,7 @@ export class AgentSession {
+@@ -520,7 +520,7 @@ export class AgentSession {
      _exceedsCompactionThreshold(model, projection) {
          if (model.contextWindow <= 0)
              return false;
@@ -24,7 +24,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
      }
      async _compactBeforeNextAssistantResponse(context) {
          const projection = this.sessionManager.buildSessionProjection();
-@@ -662,7 +662,7 @@ export class AgentSession {
+@@ -692,7 +692,7 @@ export class AgentSession {
                      entryId = manager.appendContextEdit(draft.targetId, draft.replacement);
                      break;
                  case "compaction": {
@@ -33,7 +33,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
                      entryId = manager.appendCompaction(draft.summary, draft.firstKeptEntryId, tokensBefore, draft.details, true, draft.usage);
                      break;
                  }
-@@ -2396,7 +2396,7 @@ export class AgentSession {
+@@ -2430,7 +2430,7 @@ export class AgentSession {
              }
              const settings = this.settingsManager.getCompactionSettings(model);
              const pathEntries = this.sessionManager.getBranch();
@@ -42,7 +42,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
              if (!preparation) {
                  // Check why we can't compact
                  const lastEntry = pathEntries[pathEntries.length - 1];
-@@ -2453,7 +2453,7 @@ export class AgentSession {
+@@ -2487,7 +2487,7 @@ export class AgentSession {
              this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension, usage);
              const newEntries = this.sessionManager.getEntries();
              this._refreshFinalizedContext();
@@ -51,7 +51,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
              // Get the saved compaction entry for the extension event
              const savedCompactionEntry = newEntries.find((e) => e.type === "compaction" && e.summary === summary);
              if (this._extensionRunner && savedCompactionEntry) {
-@@ -2636,11 +2636,11 @@ export class AgentSession {
+@@ -2670,11 +2670,11 @@ export class AgentSession {
          const hasContextEdits = projection.entries.some((entry) => entry.sourceEntry.type === "context_edit");
          const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
          if (hasContextEdits) {
@@ -65,7 +65,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
              // Without provider usage, estimate.tokens is the pure message-size estimate.
              // Only usage-backed estimates need the stale pre-compaction check.
              if (estimate.lastUsageIndex !== null) {
-@@ -2686,7 +2686,7 @@ export class AgentSession {
+@@ -2720,7 +2720,7 @@ export class AgentSession {
                  return false;
              }
              const pathEntries = this.sessionManager.getBranch();
@@ -74,7 +74,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
              if (!preparation) {
                  return false;
              }
-@@ -2742,7 +2742,7 @@ export class AgentSession {
+@@ -2776,7 +2776,7 @@ export class AgentSession {
              this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension, usage);
              const newEntries = this.sessionManager.getEntries();
              this._refreshFinalizedContext();
@@ -83,7 +83,7 @@ index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f8
              // Get the saved compaction entry for the extension event
              const savedCompactionEntry = newEntries.find((e) => e.type === "compaction" && e.summary === summary);
              if (this._extensionRunner && savedCompactionEntry) {
-@@ -3680,7 +3680,7 @@ export class AgentSession {
+@@ -3714,7 +3714,7 @@ export class AgentSession {
              if (!hasPostCompactionUsage)
                  return { tokens: null, contextWindow, percent: null };
          }
@@ -229,7 +229,7 @@ index 4c2a2703b8573db5ea1975276fef5bdea5a4990a..ba84715c1565bb2145d7ee9b76160803
   * Generate summaries for compaction using prepared data.
   * Returns CompactionResult - SessionManager adds uuid/parentUuid when saving.
 diff --git a/dist/core/compaction/compaction.js b/dist/core/compaction/compaction.js
-index 495f1adb782e9e428af28019852f18d63568082f..d82e3eba71319719d092b309dcc78b06990d89ae 100644
+index 495f1adb782e9e428af28019852f18d63568082f..dca5ba3834142af8df2edad236ee915246c81b74 100644
 --- a/dist/core/compaction/compaction.js
 +++ b/dist/core/compaction/compaction.js
 @@ -4,8 +4,10 @@
@@ -385,7 +385,110 @@ index 495f1adb782e9e428af28019852f18d63568082f..d82e3eba71319719d092b309dcc78b06
          if (messageTokens === 0)
              continue;
          accumulatedTokens += messageTokens;
-@@ -555,7 +524,7 @@ function findProjectedTurnStartIndex(entries, entryIndex, startIndex) {
+@@ -379,26 +348,26 @@ export function findCutPoint(entries, startIndex, endIndex, keepRecentTokens) {
+ // ============================================================================
+ // Summarization
+ // ============================================================================
+-const SUMMARIZATION_PROMPT = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+-
+-Use this EXACT format:
++// PI-Desktop (issue #3099): each checkpoint is rewritten as a bounded handoff.
++// A preserve-everything update prompt made every summary carry the whole
++// previous one forward, so summaries grew every generation.
++const SUMMARIZATION_FORMAT = `Use this EXACT format:
+ 
+ ## Goal
+-[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
++[What the user is trying to accomplish now. Several items only if the session covers different tasks.]
+ 
+ ## Constraints & Preferences
+-- [Any constraints, preferences, or requirements mentioned by user]
+-- [Or "(none)" if none were mentioned]
++- [Every user constraint, preference, or requirement still in force]
+ 
+ ## Progress
+ ### Done
+-- [x] [Completed tasks/changes]
++- [x] [One line per outcome]
+ 
+ ### In Progress
+ - [ ] [Current work]
+ 
+ ### Blocked
+-- [Issues preventing progress, if any]
++- [Open blockers only]
+ 
+ ## Key Decisions
+ - **[Decision]**: [Brief rationale]
+@@ -407,47 +376,30 @@ Use this EXACT format:
+ 1. [Ordered list of what should happen next]
+ 
+ ## Critical Context
+-- [Any data, examples, or references needed to continue]
+-- [Or "(none)" if not applicable]
+-
+-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
+-const UPDATE_SUMMARIZATION_INSTRUCTIONS = `Update the existing structured summary with new information. RULES:
+-- PRESERVE all existing information from the previous summary
+-- ADD new progress, decisions, and context from the new messages
+-- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
+-- UPDATE "Next Steps" based on what was accomplished
+-- PRESERVE exact file paths, function names, and error messages
+-- If something is no longer relevant, you may remove it
+-
+-Use this EXACT format:
+-
+-## Goal
+-[Preserve existing goals, add new ones if the task expanded]
+-
+-## Constraints & Preferences
+-- [Preserve existing, add new ones discovered]
+-
+-## Progress
+-### Done
+-- [x] [Include previously done items AND newly completed items]
+-
+-### In Progress
+-- [ ] [Current work - update based on progress]
+-
+-### Blocked
+-- [Current blockers - remove if resolved]
++- [Data, examples, or references needed to continue]`;
++const SUMMARIZATION_HANDOFF_RULES = `Write a handoff, not a log:
++- Record outcomes and the current state, not the sequence of attempts. Completed work is one line per result.
++- Keep every user constraint and preference that still applies, and every unfinished task.
++- Preserve exact file paths, function names, commands, and error messages the next step needs.
++- Drop resolved errors, answered questions, abandoned approaches, superseded plans, and raw tool output.
++- Do not list the files read or modified; they are appended separately.
++- Write "(none)" under any section that has nothing to say.
++- Aim for about 4096 tokens in total.`;
++const SUMMARIZATION_PROMPT = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+ 
+-## Key Decisions
+-- **[Decision]**: [Brief rationale] (preserve all previous, add new)
++${SUMMARIZATION_HANDOFF_RULES}
+ 
+-## Next Steps
+-1. [Update based on current state]
++${SUMMARIZATION_FORMAT}`;
++const UPDATE_SUMMARIZATION_INSTRUCTIONS = `Rewrite the checkpoint from scratch as one current handoff; the previous summary is reference material, not text to preserve:
++- The new messages and the user's latest direction take precedence over the previous summary.
++- Carry forward only what still matters: active goals, constraints and preferences still in force, unfinished work, decisions that still constrain the next step, and context needed to continue.
++- Merge duplicates. Move finished work to Done as a single outcome line.
++- Do not reproduce the <previous-summary> tags, file lists, or any other wrapper text.
+ 
+-## Critical Context
+-- [Preserve important context, add new if needed]
++${SUMMARIZATION_HANDOFF_RULES}
+ 
+-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
+-const UPDATE_SUMMARIZATION_PROMPT = `The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
++${SUMMARIZATION_FORMAT}`;
++const UPDATE_SUMMARIZATION_PROMPT = `The messages above are NEW conversation messages. The <previous-summary> tags hold the checkpoint written before them. Create a structured context checkpoint summary that another LLM will use to continue the work.
+ 
+ ${UPDATE_SUMMARIZATION_INSTRUCTIONS}`;
+ /**
+@@ -555,7 +507,7 @@ function findProjectedTurnStartIndex(entries, entryIndex, startIndex) {
      }
      return -1;
  }
@@ -394,7 +497,7 @@ index 495f1adb782e9e428af28019852f18d63568082f..d82e3eba71319719d092b309dcc78b06
      const cutPoints = [];
      for (let i = startIndex; i < endIndex; i++) {
          const entry = entries[i];
-@@ -569,7 +538,7 @@ function findProjectedCutPoint(entries, startIndex, endIndex, keepRecentTokens)
+@@ -569,7 +521,7 @@ function findProjectedCutPoint(entries, startIndex, endIndex, keepRecentTokens)
      let exceededBudget = false;
      let cutIndex = cutPoints[0];
      for (let i = endIndex - 1; i >= startIndex; i--) {
@@ -403,7 +506,7 @@ index 495f1adb782e9e428af28019852f18d63568082f..d82e3eba71319719d092b309dcc78b06
          if (messageTokens === 0)
              continue;
          accumulatedTokens += messageTokens;
-@@ -609,7 +578,7 @@ function findProjectedCutPoint(entries, startIndex, endIndex, keepRecentTokens)
+@@ -609,7 +561,7 @@ function findProjectedCutPoint(entries, startIndex, endIndex, keepRecentTokens)
          isSplitTurn: !startsTurn && turnStartIndex !== -1,
      };
  }
@@ -412,7 +515,7 @@ index 495f1adb782e9e428af28019852f18d63568082f..d82e3eba71319719d092b309dcc78b06
      if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
          return undefined;
      }
-@@ -627,8 +596,8 @@ export function prepareCompaction(pathEntries, settings) {
+@@ -627,8 +579,8 @@ export function prepareCompaction(pathEntries, settings) {
          boundaryStart = prevCompactionIndex + 1;
      }
      const boundaryEnd = projectedEntries.length;

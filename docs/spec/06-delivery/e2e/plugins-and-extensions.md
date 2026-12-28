@@ -1487,17 +1487,24 @@ window; opening a normal panel afterward must still work.
      own folder.
   5. Click a chat reference that resolves in the project's second folder, then
      one that resolves in its primary folder.
-  6. With the second folder selected, search the tree for the primary folder's
+  6. Promote the second folder to primary. Reopen a conversation still on the
+     original folder. In File Manager, use the folder picker to browse the
+     original folder and then the new primary again.
+  7. With the second folder selected, search the tree for the original folder's
      own file name, and try to open a `.env` and a symlink or junction inside
-     the second folder that points outside it. 7) With the second folder
-     selected, right-click the text file only that folder holds and use **Open
-     with default app**, then **Show in folder**; switch to the primary folder
-     and do the same for a file only *it* holds. 8) Back in the second folder,
-     use the same two actions on a file whose name both folders contain.
+     the second folder that points outside it.
+  8. With the second folder selected, right-click the text file only that
+     folder holds and use **Open with default app**, then **Show in folder**;
+     switch to the original folder and do the same for a file only it holds.
+  9. Back in the second folder, use both actions on a file whose name both
+     folders contain.
 - **Expected**:
   - The control lists the project's folders in group order, primary first, and
     names the one being browsed; the tree, search, and editing all work inside
     that one folder, and a single-folder project offers just its one folder.
+  - Both folders remain browsable after promotion, even when the conversation
+    still uses the original path. Stale requests and unregistered folder
+    selections cannot change the browse root.
   - Switching folders changes only what this view browses: the app's visible
     workspace, the agent's tool roots, the session's primary path, project
     instructions, and project memory are all unchanged (ADR 0263).
@@ -1519,7 +1526,8 @@ window; opening a normal panel afterward must still work.
 - **Status**: The host-side resolution and addressing are unit-covered
   (`apps/desktop/test/chat-ref-resolve.test.mjs`,
   `apps/desktop/test/transcript-file-chips.test.mjs`); the plugin-side journey
-  is Draft (run only in a capable environment when this surface changes)
+  is manual except for the primary-promotion picker round trip covered by
+  `pnpm test:e2e:file-manager-directory` (#3091).
 
 ## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update
 
@@ -1896,9 +1904,10 @@ window; opening a normal panel afterward must still work.
   complete, fail, stop, and hold a delegate open on request. Two user
   definitions, `~/.agents/subagents/scout.md` (read-only) and
   `~/.agents/subagents/fixer.md`; a workspace file `src/report.ts` whose
-  conclusion is easy to locate by file and line; and a definition model binding
-  that can be removed from the configuration. The parent catalog offers `Task`,
-  `TaskWait`, `TaskList`, and `TaskStop`.
+  conclusion is easy to locate by file and line; a definition model binding
+  that can be removed from the configuration; and two enabled custom provider
+  accounts that share one vendor key and offer the same model id. The parent
+  catalog offers `Task`, `TaskWait`, `TaskList`, and `TaskStop`.
 - **Steps**:
   1. Delegate `scout` a brief that must end by naming one conclusion with its
      file and line number, and let it settle `completed`. Note the
@@ -1932,6 +1941,8 @@ window; opening a normal panel afterward must still work.
       `completed` chain from before the restart.
   14. From a fixture session that resolves a chain but no longer holds any of its
       delegate rows, call `Task.resume` with that id.
+  15. With the two custom accounts sharing one vendor key, start a delegation on
+      that shared model key, let it settle, then `Task.resume` the chain.
 - **Expected**:
   - Step 2 resumes from the chain: the new run answers with the earlier
     conclusion's exact file and line, and its rows contain no fresh full read of
@@ -1979,6 +1990,13 @@ window; opening a normal panel afterward must still work.
   - Step 14 fails as having no recorded history, and that same id is not listed
     among the reusable ids in the error or in any later prompt: the chain leaves
     the reusable list.
+  - Step 15 resumes on the account the chain recorded. For a shared vendor key
+    in the launch catalog, neither the new Task nor the resume resolves it by
+    alias: both take the binding from the current turn's launch catalog by
+    provider id, so the resume does not fail and does not move to the other
+    account. The same setup refuses the resume once the recorded account leaves
+    the catalog, with the recorded model reported as no longer authorized or
+    available.
   - Throughout, the transcript shows the chain as one continuous multi-turn
     conversation under its newest Task card, with no "resumed" marker, and the
     resumed run's counters start at 0 so its turn, tool, and usage numbers
@@ -1992,6 +2010,7 @@ window; opening a normal panel afterward must still work.
   transcript chain grouping are unit/regression covered
   (`packages/agent-runtime/src/delegation-chain.test.ts`,
   `delegation-history.test.ts`, `runtime.test.ts`,
+  `apps/desktop/test/task-resume-model-alias.test.mjs`,
   `apps/desktop/test/assistant-turns.test.mjs`); the desktop journey needs a
   capable environment. Required suites: `test:e2e`, `test:e2e:subagents`,
   `test:e2e:transcript`.
@@ -2378,6 +2397,65 @@ window; opening a normal panel afterward must still work.
   `plugin-session-context.test.ts`, `subagent-wiring.test.mjs`); full UI
   journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-plugin-agent-run: Isolated background runs, provider cache grouping, and optional chat
+
+- **Preconditions**: Isolated Desktop profile, loopback model endpoint capturing
+  requests, and development plugins with harmless local and MCP fixtures.
+  Start an ordinary chat with an identifiable history and use no paid providers.
+- **Steps and expected results**:
+  1. Try `pi.agent.run` with only `agent.complete` granted: no provider/tool
+     call occurs. Install or update with `agent.run`; review shows a separate
+     high-risk grant. Review `agent.run.mcp` separately; a transport grant
+     alone must not enable background calls.
+  2. Run two distinct inputs concurrently with the same default group. Repeat
+     using an explicit group and after a restart. Capture unique run IDs,
+     stable system/tool/message prefixes and compatible cache routing within a
+     group, but different keys across plugins, model routes, or explicit
+     groups. Disable caching or use an unsupported route; no unsupported
+     cache field or continuation pointer is sent. No request contains Desktop
+     chat context, another run's inputs, or another run's tool results.
+  3. Omit `tools` and inspect the empty model tool catalog. Then explicitly
+     select an allowed tool and script two calls followed by final text. Verify
+     turns and call counts, stable prefixes on continuation, and usage with
+     reported zeroes, missing fields, and partial per-turn reports. These
+     checks do not establish actual provider cache hits.
+  4. Try paths outside scratch storage, tools requiring user approval, a
+     nested run from a plugin tool callback, other plugins' tools, and
+     user-configured MCP tools. All are refused. Run the plugin's own MCP
+     fixture with both required grants, then revoke permission or unload
+     during a held run. Also exercise timeout, max turns, and provider failure.
+     Verify named outcomes, no subsequent dispatch, and scratch cleanup.
+  5. Verify no project, chat, or history was added. Opt into saving without
+     `session.import` and verify no write. Enable the grant and repeat;
+     verify exactly one visible chat with the returned `sessionId`, surviving
+     restart, with no credentials, hidden reasoning, or scratch state. Force a
+     save failure and verify `saveError` does not replace the run outcome or
+     replay the model/tool work. Recheck one-shot and ordinary chat behavior.
+  6. Start background work, observe queued/running/finished status, send user
+     text, pause and resume across a model/tool boundary, then stop a second
+     run. Check plugin ownership, concurrency/start-rate/queue limits, timeout
+     while waiting, token limits, and result expiry. Truncate a tool call without
+     a caller token budget: expect `max_tokens` and no tool execution. Resume a
+     saved follow-up and check both replies in order. Cancel during a pending
+     save: expect `SAVE_UNKNOWN` without replay; confirmed saves keep their ID.
+     Uninstall one plugin and verify only its hidden chats are removed.
+  7. Try project reads, writes, an owned tool, persistence, and visible chats
+     with required grants missing, then grant only the needed capability.
+     Verify explicit project scope and read-only restrictions still apply.
+     Continue a persistent session with its original plugin and `agentId`;
+     reject other ownership. Verify `Delegate` emits an event only for an
+     allowed target and does not launch another agent.
+- **Specs linked**: `07-plugins/03-plugin-api.md`,
+  `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
+- **Acceptance**: G (plugin agent tools), F (persistence), Security
+- **Milestone**: M5
+- **Status**: Partially automated by `pnpm test:e2e:plugin-agent-run`
+  ([loopback fixture](../../../../scripts/e2e-plugin-agent-run.mjs)): process
+  bridge, cache grouping across restart, isolation, the legacy save path,
+  streamed output, event-based delegation, project documents and memory,
+  private continuation after restart, cross-agent denial, and visible project chats.
+  Remaining review/interaction steps are not implied by the fixture.
+
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable
 
 - **Preconditions**: A packaged or development build of PI-Desktop.
@@ -2673,6 +2751,40 @@ window; opening a normal panel afterward must still work.
 - **Status**: runtime-covered by
   `apps/desktop/test/plugin-desktop-control.test.mjs`; the native dialog
   journey is documented and deferred by the no-local-E2E policy
+
+## E2E-PLUGIN-session-open-activates-window: A user click on a plugin's session bar reveals the main window and opens that session once
+
+- **Preconditions**: A plugin granted `desktop.control` with a panel/widget or
+  renderer slot that calls
+  `pi.desktop.invoke({ operation: "session/open", args: [sessionId] })` from
+  its click handler. Two durable sessions exist. The main window is first
+  focused on another page, then occluded, minimized, and tray-hidden in turn.
+- **Steps**: 1) Click the plugin session entry for session A from each main
+  window state. 2) Click it while the target session is already open. 3) Open
+  session B in the background, both from a standalone timer and from a timer,
+  interval, I/O callback, or promise continuation scheduled by a click handler
+  that is still pending. Cover both the plugin panel and renderer slot paths.
+  4) Invoke `session/open` through local MCP and through a plugin agent tool.
+  5) Invoke with a missing session id, without `desktop.control`, and with a
+  failing host call. 6) Run unrelated operations (`session/create`,
+  `agent/prompt`) from the same click handler.
+- **Expected**: Every step-1 click brings the main window forward and selects
+  session A exactly once, including from another page; a hidden window is
+  recreated and its renderer awaited. Step 2 selects A once without a second
+  event. Steps 3-6 never bring the main window forward; step 5 rejects with its
+  coded error (`NOT_FOUND`, `PERMISSION_DENIED`, ...), and non-gesture
+  navigation keeps its existing background selection behavior.
+  `pi.app.getCapabilities().sessionOpenActivatesWindow` is true, and the
+  resolved `pi.desktop.invoke` promise is the UI receipt.
+- **Specs linked**: `07-plugins/03-plugin-api.md` (desktop control),
+  `03-runtime/01-ipc-protocol.md` (`session/open`)
+- **Acceptance**: D (plugins), Quality
+- **Milestone**: M6+
+- **Status**: Runtime-covered by
+  `apps/desktop/test/session-open-activation.test.mjs`,
+  `apps/desktop/test/plugin-desktop-control.test.mjs`, and
+  `apps/desktop/test/mcp-control.test.mjs`; real OS foreground acceptance on
+  Windows/macOS/Linux remains release qualification.
 
 ## E2E-PLUGIN-session-orchestrator-real-workers: Session Orchestrator creates and coordinates durable sessions
 
@@ -3971,6 +4083,24 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   failure and cancellation covered by `packages/agent-runtime/src/context-strategy.test.ts`;
   restart, rollback, read-only checkpoints and upgrade covered by
   `crates/host-core/src/rpc/context_strategy.rs`.
+
+## E2E-HOOKS-provider-payload-budget
+
+- **Preconditions:** An isolated profile, a deterministic local Responses
+  provider that replays large encrypted reasoning, and a trusted extension with
+  `before_provider_request` handlers.
+- **Steps:** Over a long session, return the payload unchanged; remove content;
+  add the same block every turn while the provider reports real usage; replace
+  the encrypted reasoning with an equal amount of text, in one handler and
+  split across two; add more text than the context limit allows. Separately,
+  send a long prompt without spaces and change one character of it.
+- **Expected:** Unchanged, smaller and slightly edited payloads and repeated
+  small additions are dispatched, and automatic compaction still runs near the
+  limit. Text that crosses the limit fails with `context-validation` before
+  dispatch, even when the serialized payload became smaller.
+- **Specs:** 07-plugins/16 §6 (issue #3073).
+- **Status:** Real Runtime/local-HTTP integration automated in
+  `packages/agent-runtime/src/context-strategy.test.ts`.
 
 ## E2E-HOOKS-cancel-and-dispose
 

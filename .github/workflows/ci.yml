@@ -191,6 +191,7 @@ jobs:
           pnpm --filter @pi-desktop/agent-runtime bundle
           node scripts/e2e-mode-definitions.mjs
           node scripts/e2e-goal-run-repairs.mjs
+          node scripts/e2e-goal-resume-cleanup.mjs
           node scripts/e2e-goal-completion.mjs
 
       - name: Run Send now queue/process E2E
@@ -199,11 +200,19 @@ jobs:
       - name: Run background completion Host/process E2E
         run: pnpm test:e2e:background-continuation
 
+      - name: Run async scheduling and report delivery Electron E2E
+        env:
+          PI_SCRATCH_DIR: ${{ runner.temp }}
+        run: xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:async-scheduling
+
       - name: Run US-UI-11 empty-slot reuse Electron E2E
         run: xvfb-run --auto-servernum node scripts/e2e-us-ui-11-reuse.mjs
 
       - name: Run plugin project enumeration Host/process E2E
         run: pnpm test:e2e:plugin-projects
+
+      - name: Run headless plugin agent Host/process E2E
+        run: pnpm test:e2e:plugin-agent-run
 
       - name: Run inline GenUI interaction and isolation E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:gen-ui
@@ -233,7 +242,7 @@ jobs:
         run: xvfb-run --auto-servernum node scripts/e2e-browser-console-read.mjs
 
       - name: Run transcript rendering and disclosure E2E
-        run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs'
+        run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs && node scripts/e2e-transcript-delayed-wheel.mjs'
 
       - name: Compare plugin slot work on million-token histories
         id: slot-history
@@ -307,6 +316,12 @@ jobs:
 
       - name: Build host-core
         run: cargo build -p host-core --locked
+
+      - name: Run compaction convergence against the bundled sidecar
+        run: pnpm test:e2e:compaction-convergence
+
+      - name: Verify context strategy budgets against the bundled sidecar
+        run: pnpm test:e2e:context-strategy-budget
 
       - name: Run Session Experts private MCP E2E
         run: pnpm test:e2e:session-experts:mcp

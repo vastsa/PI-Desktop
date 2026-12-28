@@ -91,7 +91,7 @@ type BridgeHandler = (
   pluginId: string,
   channel: string,
   payload?: Record<string, unknown>,
-  context?: { droppedPath?: string; senderId?: number },
+  context?: { droppedPath?: string; senderId?: number; userGesture?: boolean },
 ) => Promise<unknown>;
 
 /** Reports an egress attempt a panel was not allowed to make. */
@@ -236,7 +236,7 @@ export class PluginPanelHost {
 
     ipcMain.handle(
       "pi-plugin-panel-invoke",
-      async (event, rawChannel: unknown, rawPayload: unknown) => {
+      async (event, rawChannel: unknown, rawPayload: unknown, rawGesture: unknown) => {
         const invocation = resolvePanelInvocation(
           this.pluginIdForSender(event.sender.id),
           event.sender.isDestroyed(),
@@ -256,7 +256,11 @@ export class PluginPanelHost {
           channel === "fs.registerDropped"
             ? this.consumeDroppedPath(event.sender.id, payload?.path)
             : undefined;
-        return this.bridge(pluginId, channel, payload, { senderId: event.sender.id, ...(droppedPath ? { droppedPath } : {}) });
+        return this.bridge(pluginId, channel, payload, {
+          senderId: event.sender.id,
+          ...(droppedPath ? { droppedPath } : {}),
+          ...(rawGesture === true ? { userGesture: true } : {}),
+        });
       },
     );
 
@@ -272,7 +276,7 @@ export class PluginPanelHost {
     // Legacy sync bridge used by older sample panels.
     ipcMain.on(
       "pi-plugin-panel-bridge",
-      (event, rawChannel: unknown, rawPayload: unknown) => {
+      (event, rawChannel: unknown, rawPayload: unknown, rawGesture: unknown) => {
         const pluginId = this.pluginIdForSender(event.sender.id);
         if (!pluginId) {
           event.returnValue = {
@@ -290,7 +294,12 @@ export class PluginPanelHost {
         // rejects when the plugin is unloaded or times out, and a panel page
         // can call this at will, so the rejection must be observed here
         // rather than surfacing as an unhandled rejection in main.
-        this.bridge(pluginId, channel, payload).catch((error) => {
+        this.bridge(
+          pluginId,
+          channel,
+          payload,
+          rawGesture === true ? { userGesture: true } : undefined,
+        ).catch((error) => {
           this.onBridgeError?.(pluginId, channel, error);
         });
         event.returnValue = { ok: true, accepted: true };

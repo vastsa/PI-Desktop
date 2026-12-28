@@ -6,6 +6,9 @@ import { catalogs } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
 import { Sidebar } from "../../src/components/Sidebar";
 import { useAppStore } from "../../src/stores/app-store";
+import {
+  ensureLiveSubagentsSubscribed, loadLiveSubagents, useLiveSubagentsStore,
+} from "../../src/features/chat/subagents/live-subagents-store";
 import "../../src/styles/globals.css";
 
 const project = "/studio", other = "/notes";
@@ -34,15 +37,39 @@ const list = { sessions: [
 ] };
 const scoped = { id: "fixture.team", enabled: true, sessionCollaborationSidebar: true, scope: { mode: "projects", projects: [project] } };
 const ok = (data) => ({ ok: true, data });
+const subagentRow = (delegationId, sessionId, status) => ({
+  delegationId, sessionId, agentName: "explorer", status,
+  modelId: "fixture", thinkingLevel: "off", turns: 1, toolCalls: 0, startedAt: 1,
+});
+const emitListeners = new Map();
+const listenersOn = (channel) => {
+  if (!emitListeners.has(channel)) emitListeners.set(channel, new Set());
+  return emitListeners.get(channel);
+};
+const emit = (channel, payload) => { for (const listener of listenersOn(channel)) listener(payload); };
+const bashTasks = [], subagentSnapshot = [];
+let subagentsDeferred = false, subagentsReject = false, releaseSubagents, subagentsCalls = 0;
 let reads = 0, delayNext = false, rejectNext = false, finishRead;
-const listeners = new Set();
 window.piDesktop = {
   platform: document.documentElement.dataset.platform, channels: IPC,
   on(channel, listener) {
-    if (channel === IPC.event.sessionsChanged) listeners.add(listener);
-    return () => listeners.delete(listener);
+    const set = listenersOn(channel);
+    set.add(listener);
+    return () => set.delete(listener);
   },
   async invoke(channel, payload) {
+    if (channel === IPC.invoke.subagentsList) {
+      subagentsCalls++;
+      if (subagentsDeferred) {
+        subagentsDeferred = false;
+        await new Promise((resolve) => { releaseSubagents = resolve; });
+      }
+      if (subagentsReject) { subagentsReject = false; return { ok: false, error: { message: "Fixture subagent registry unavailable" } }; }
+      return ok({ subagents: structuredClone(subagentSnapshot), pendingDeliveryCount: 0 });
+    }
+    if (channel === IPC.invoke.backgroundTasksList) {
+      return ok({ tasks: structuredClone(bashTasks), version: bashTasks.length });
+    }
     if (channel === IPC.invoke.sessionCollaborationList) {
       reads++;
       if (delayNext) {
@@ -83,6 +110,7 @@ async function waitFor(predicate, msg) {
   while (!predicate()) { if (performance.now() > deadline) throw new Error(msg); await frame(); }
 }
 const set = (patch) => flushSync(() => useAppStore.setState(patch));
+const setLive = (patch) => flushSync(() => useLiveSubagentsStore.setState(patch));
 const click = (el) => { check(el, "Expected an actionable element"); flushSync(() => el.click()); };
 const opened = (id) => waitFor(() => selected() === id && useAppStore.getState().messages[0]?.content === ref(id).title,
   "Did not open the durable transcript for " + id);
@@ -91,8 +119,7 @@ function checkOrdinary(r) {
   check(r && r.querySelectorAll("button").length === 2 && main(r) && more(r), "Flat rows must only have their normal actions");
   check(marker(r).content === "none", "Ordinary row has a creator marker");
 }
-const refresh = (reason = "session.collaboration") => listeners.forEach(listener => listener({ reason }));
-
+const refresh = (reason = "session.collaboration") => emit(IPC.event.sessionsChanged, { reason });
 async function flat() {
   await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translation: catalogs.en } } });
   set({ sessions, openProjectPaths: [project, other], activeProjectPath: project, activeSessionId: null, page: "chat" });
@@ -279,7 +306,7 @@ async function interact() {
   click(count("failed")); await waitFor(picker, "Expected an open picker before unload");
   const beforeDisable = reads;
   set({ plugins: [] }); finishRead(); await settle(); refresh(); await settle();
-  check(listeners.size === 0, "Disabled collaboration left an event subscription behind");
+  check(listenersOn(IPC.event.sessionsChanged).size === 0, "Disabled collaboration left an event subscription behind");
   check(reads === beforeDisable && !creator("parent") && row("idle", projectList()), "An old reply regrouped disabled rows or disabling issued a read");
   check(!picker() && !$(".sidebar-collaboration-toggle"), "Unload left orphaned controls");
   checkOrdinary(parentRow()); checkOrdinary(row("waiting", projectList()));
@@ -321,8 +348,116 @@ async function deleteFeedback() {
   await waitFor(() => !pending(), "The row survived the successful deletion");
 }
 
+
+async function subagentActivity() {
+  set({
+    plugins: [], settings: {}, sessions, openProjectPaths: [project, other],
+    activeProjectPath: project, activeSessionId: null, page: "chat",
+    runningSessions: {}, pendingPermissions: {}, sessionOutcomes: {}, projectCollapsed: {},
+  });
+  setLive({ bySession: {}, runningBashBySession: {} });
+  flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  await waitFor(() => parentRow() && row("idle", projectList()), "Expected the ordinary fixture rows");
+  const parent = parentRow();
+  checkOrdinary(parent);
+  const statusClass = (r) => $(".thread-item-status", r)?.className ?? "";
+  const statusTitle = (r) => $(".thread-item-status", r)?.getAttribute("title") ?? "";
+  const statusAria = (r) => $(".thread-item-status", r)?.getAttribute("aria-label") ?? "";
+  const running = (r) => Boolean($(".thread-item-status.running", r));
+  const worker = (delegationId, status) => ({
+    delegationId, sessionId: "parent", agentName: "explorer", status,
+    modelId: "fixture", thinkingLevel: "off", turns: 1, toolCalls: 0, startedAt: 1,
+  });
+
+  // A running row owned by the main turn is the reference for title/aria.
+  set({ runningSessions: { idle: true } });
+  check(running(row("idle", projectList())), "A genuinely running session lost its dot");
+  const expectedTitle = statusTitle(row("idle", projectList()));
+  const expectedAria = statusAria(row("idle", projectList()));
+  set({ runningSessions: {} });
+  check(!running(parent), "The parent must start without host running state");
+
+  // The main turn ends while a background subagent keeps running.
+  setLive({ bySession: { parent: [worker("d-1", "running"), worker("d-2", "running")] } });
+  check(running(parent), "A live running subagent must keep the parent dot visible");
+  check(statusTitle(parent) === expectedTitle && statusAria(parent) === expectedAria,
+    "The subagent dot must reuse the original running title and aria label");
+  check(!$("svg", $(".thread-item-status", parent)), "The running dot must not gain an icon");
+  check(!useAppStore.getState().runningSessions.parent, "Sidebar display must not change host running state");
+  check(parent.draggable && !running(row("idle", projectList())), "Aggregate display leaked to drag or other rows");
+  checkOrdinary(parent);
+
+  // Permission stays the highest status.
+  set({ pendingPermissions: { parent: [{ requestId: "pending-parent" }] } });
+  check(statusClass(parent).includes("permission") && !running(parent),
+    "A pending permission must outrank the live subagent dot");
+  set({ pendingPermissions: {} });
+  check(running(parent), "Clearing the permission must restore the live subagent dot");
+
+  // Background Bash alone never paints the subagent dot.
+  setLive({ bySession: {}, runningBashBySession: { parent: 1 } });
+  check(!running(parent), "Running Bash must not light the subagent dot");
+  setLive({ runningBashBySession: {} });
+
+  // One worker settling keeps the dot; the last one restores the finished row.
+  set({ sessionOutcomes: { parent: "completed" } });
+  setLive({ bySession: { parent: [worker("d-1", "running"), worker("d-2", "running")] } });
+  check(running(parent), "Two running subagents must mark the parent");
+  setLive({ bySession: { parent: [worker("d-1", "running"), worker("d-2", "completed")] } });
+  check(running(parent), "The parent stays running until its last subagent ends");
+  setLive({ bySession: { parent: [worker("d-1", "completed"), worker("d-2", "failed")] } });
+  check(!running(parent) && statusClass(parent).includes("completed"),
+    "The last settling subagent must fall back to the recorded outcome");
+  set({ sessionOutcomes: {} });
+  check(!$(".thread-item-status", parent), "An idle row must not keep a stale status indicator");
+  setLive({ bySession: {}, runningBashBySession: {} });
+  set({ runningSessions: {}, pendingPermissions: {}, sessionOutcomes: {} });
+
+  // Real subscription: pushes, background Bash and hostStatus via window.piDesktop.on.
+  ensureLiveSubagentsSubscribed();
+  emit(IPC.event.subagentsChanged, { sessionId: "parent", subagents: [subagentRow("d-1", "parent", "running")] });
+  await waitFor(() => running(parent), "A pushed live subagent did not mark the parent");
+  for (const status of [
+    { ok: false, component: "host", message: "host restart" },
+    { ok: true, component: "sidecar", restarted: true },
+  ]) {
+    emit(IPC.event.hostStatus, status); await settle();
+    check(running(parent) && useLiveSubagentsStore.getState().bySession.parent?.length === 1,
+      "An unrelated host status cleared the live subagent dot");
+  }
+  bashTasks.splice(0, bashTasks.length,
+    { id: "b-1", sessionId: "parent", command: "sleep", commandShellId: "fixture", state: "running", elapsedMs: 5 });
+  emit(IPC.event.backgroundTasksChanged, { version: 1 });
+  await waitFor(() => useLiveSubagentsStore.getState().runningBashBySession.parent === 1, "Background Bash did not sync");
+  check(running(parent), "Background Bash sync dropped the live subagent dot");
+
+  // Sidecar loss clears the stale dot; a reply from the dead sidecar must not revive it.
+  subagentsDeferred = true;
+  loadLiveSubagents("parent", { force: true });
+  await waitFor(() => releaseSubagents, "Expected a pending subagent read");
+  emit(IPC.event.hostStatus, { ok: false, component: "sidecar", message: "sidecar exited" });
+  await settle();
+  check(!running(parent) && !useLiveSubagentsStore.getState().bySession.parent,
+    "Sidecar loss left a stale live subagent dot");
+  check(useLiveSubagentsStore.getState().runningBashBySession.parent === 1, "Sidecar loss cleared host-owned Bash counts");
+  releaseSubagents(); releaseSubagents = undefined;
+  await settle();
+  check(!running(parent) && !useLiveSubagentsStore.getState().bySession.parent,
+    "A reply from the dead sidecar revived a stale subagent dot");
+  check(!running(parent), "Background Bash alone must not paint the subagent dot");
+
+  emit(IPC.event.subagentsChanged, { sessionId: "parent", subagents: [subagentRow("d-2", "parent", "running")] });
+  await waitFor(() => running(parent), "The subscription stopped after sidecar loss");
+  emit(IPC.event.subagentsChanged, { sessionId: "parent", subagents: [] });
+  await waitFor(() => !running(parent), "An empty push left a stale subagent dot");
+  bashTasks.splice(0, bashTasks.length);
+  emit(IPC.event.backgroundTasksChanged, { version: 2 });
+  await waitFor(() => useLiveSubagentsStore.getState().runningBashBySession.parent === undefined, "Stale Bash count survived");
+  setLive({ bySession: {}, runningBashBySession: {} });
+}
+
 window.sidebarCollaborationProbe = {
-  flat, grouped, expanded, collapsed, singleOpened, pickerOpened, multipleOpened, interact, deleteFeedback,
+  flat, grouped, expanded, collapsed, singleOpened, pickerOpened, multipleOpened, interact, deleteFeedback, subagentActivity,
   focusMore: () => more().focus(), moreOpened,
   moreClosed: () => waitFor(() => !$('.sidebar-row-menu') && document.activeElement === more(), "Escape did not return to More"),
   onChevron: () => waitFor(() => document.activeElement === toggle(), "Tab from More must focus the disclosure"),

@@ -176,9 +176,13 @@ globalThis.launcherOverflowProbe = async (scenario) => {
       "Opening a tool failed to replace the New launcher");
     flushSync(() => element(".work-panel-tab-close").click());
     await rendered();
+    check(!useAppStore.getState().workPanelOpen, "Closing the final view left the panel open");
+    check(useAppStore.getState().workPanelContexts["launcher-overflow"]?.open === false,
+      "Closing the final view left the session panel context open");
+    flushSync(() => useAppStore.getState().openWorkPanel());
+    await rendered();
     check(host.querySelectorAll(".work-panel-launcher-row").length === rows.length,
-      "Closing the view did not restore all tools");
-    check(useAppStore.getState().workPanelOpen, "Closing the final view collapsed the panel");
+      "Reopening after closing the view did not restore all tools");
   }
   return result;
 };

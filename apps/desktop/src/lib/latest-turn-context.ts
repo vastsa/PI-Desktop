@@ -1,19 +1,24 @@
 import type {
   ContextCompactionMark,
   MessageUsage,
+  LiveContextWindowEntry,
   ModelInfo,
   ProviderPublic,
   UiMessage,
 } from "@pi-desktop/shared";
-import { DEFAULT_CONTEXT_WINDOW, resolveKnownContextWindow } from "./context-usage";
+import { DEFAULT_CONTEXT_WINDOW, resolveContextCapacity } from "./context-usage";
 import { getSessionMessageSnapshot } from "./session-transcript-updates";
 import { getTranscriptProjection } from "./transcript-projection";
-import { getAssistantTurnSummary } from "./transcript-summary";
+import { getRequestSummary } from "./transcript-summary";
 
 export type LatestTurnContextInspector = {
   usage: MessageUsage;
   turnUsage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   contextWindow: number;
+  ceilingContextWindow?: number;
+  contextWindowPercent?: number;
+  inputLimit?: number;
   contextWindowEstimated?: boolean;
   tools: UiMessage[];
   responseDurationMs?: number;
@@ -45,6 +50,7 @@ export function latestTurnContextInspector(
   providers: ProviderPublic[],
   compactions?: readonly ContextCompactionMark[],
   currentModel?: { providerId?: string; modelId?: string },
+  liveContextWindows?: Record<string, LiveContextWindowEntry>,
 ): LatestTurnContextInspector | undefined {
   const compaction = compactions?.at(-1);
   let latestUsageMessage: UiMessage | undefined;
@@ -85,18 +91,23 @@ export function latestTurnContextInspector(
         ? currentModel
         : latestUsageMessage
     : latestUsageMessage;
-  const knownContextWindow = resolveKnownContextWindow(
-    windowModel?.providerId, windowModel?.modelId, providerModels, providers,
+  const current = currentModel?.providerId && currentModel.modelId
+    ? resolveContextCapacity(currentModel.providerId, currentModel.modelId, providerModels, providers, liveContextWindows)
+    : undefined;
+  const previousModelCapacity = resolveContextCapacity(
+    windowModel?.providerId, windowModel?.modelId, providerModels, providers, liveContextWindows,
   );
+  const capacity = current && (current.capped || previousModelCapacity?.capped) ? current : previousModelCapacity;
+  const effectiveContextWindow = capacity?.effectiveWindow;
 
   const { entries } = getTranscriptProjection(messages, compactions);
-  let latestTurn: ReturnType<typeof getAssistantTurnSummary> | undefined;
+  let latestTurn: ReturnType<typeof getRequestSummary> | undefined;
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index];
     if (entry.kind !== "assistant-turn") continue;
-    const summary = getAssistantTurnSummary(entry);
-    latestTurn ??= summary;
-    if (summary.usage) {
+    const summary = getRequestSummary(entry);
+    if (summary.latestUsageMessage?.id === latestUsageMessage.id ||
+        entry.modelMessages?.some(row => row.id === latestUsageMessage.id)) {
       latestTurn = summary;
       break;
     }
@@ -104,8 +115,11 @@ export function latestTurnContextInspector(
   const result: LatestTurnContextInspector = {
     usage: latestUsage,
     turnUsage: latestTurn?.usage ?? latestUsage,
-    contextWindow: knownContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    ...(knownContextWindow === undefined ? { contextWindowEstimated: true } : {}),
+    legacyUsage: latestTurn?.legacyUsage,
+    contextWindow: effectiveContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+    inputLimit: capacity?.inputLimit,
+    ...(capacity?.capped ? { ceilingContextWindow: capacity.ceiling, contextWindowPercent: capacity.percent } : {}),
+    ...(effectiveContextWindow === undefined ? { contextWindowEstimated: true } : {}),
     tools: latestTurn?.tools ?? [],
     responseDurationMs: latestTurn?.responseDurationMs,
     responseOutputTokens: latestTurn?.responseOutputTokens,
@@ -116,7 +130,11 @@ export function latestTurnContextInspector(
   const previous = inspectors.get(owner);
   if (previous && previous.usage === result.usage &&
     sameUsage(previous.turnUsage, result.turnUsage) &&
+    previous.legacyUsage?.length === result.legacyUsage?.length &&
+    (!previous.legacyUsage || previous.legacyUsage.every((record, index) => record === result.legacyUsage?.[index])) &&
     previous.contextWindow === result.contextWindow &&
+    previous.inputLimit === result.inputLimit && previous.ceilingContextWindow === result.ceilingContextWindow &&
+    previous.contextWindowPercent === result.contextWindowPercent &&
     previous.contextWindowEstimated === result.contextWindowEstimated &&
     previous.compactedContextTokens === result.compactedContextTokens &&
     previous.responseDurationMs === result.responseDurationMs &&

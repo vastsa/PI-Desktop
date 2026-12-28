@@ -134,6 +134,9 @@ describe("subagent model fallback over real transport", () => {
       fallbackModels: chain.slice(1).map((id) => ({ key: `${id}/${id}`, provider: f.provider(id) })),
     });
     expect(result.status).toBe("completed");
+    expect(result.reportKind).toBe("final");
+    expect(result.report).toBe("Completed with retained work.");
+    expect(result.error).toBeUndefined();
     expect(result.modelId).toBe(finalModel);
     expect(f.requests.map((request) => request.model)).toEqual(attempts);
     expect(f.headers).toEqual(attempts.map((id) => `Bearer fixture-${id}`));
@@ -164,7 +167,10 @@ describe("subagent model fallback over real transport", () => {
     expect(f.requests.map((request) => request.model)).toEqual(failedModels);
     expect(result.modelFailures?.map((failure) => failure.model)).toEqual(failedModels.map((id) => `${id}/${id}`));
     expect(result.report).not.toContain("Completed with retained work.");
-    for (const id of failedModels) expect(result.report).toContain(`Model ${id}/${id} failed`);
+    expect(result.reportKind).toBe("diagnostic");
+    expect(result.report).toContain("No usable report");
+    expect(result.error?.message).toContain("configured model");
+    for (const id of failedModels) expect(result.report).not.toContain(`Model ${id}/${id} failed`);
   });
 
   it("continues through unauthorized, forbidden, and missing models", async () => {
@@ -209,7 +215,9 @@ describe("subagent model fallback over real transport", () => {
     expect(result.modelId).toBe("third");
     expect(f.requests.map((request) => request.model)).toEqual(["primary", "secondary", "third"]);
     expect(result.modelFailures?.map((failure) => failure.model)).toEqual(["primary/primary", "missing/model", "secondary/secondary", "third/third"]);
-    expect(result.report).toContain("missing/model");
+    expect(result).toMatchObject({ reportKind: "diagnostic", error: { code: "MODEL_NOT_CONFIGURED", message: expect.stringMatching(/\S/) } });
+    expect(result.modelFailures?.[1]).toMatchObject({ model: "missing/model", code: "MODEL_NOT_CONFIGURED" });
+    expect(result.report).not.toContain("missing/model");
   });
 
   it("does not call alternatives on success or when none are configured", async () => {
@@ -271,10 +279,10 @@ describe("subagent model fallback over real transport", () => {
       },
     };
     const result = await f.run({
-      initialMessages: [{ role: "user", content: "z".repeat(12_000), timestamp: 1 }],
+      initialMessages: [{ role: "user", content: "z".repeat(16_000), timestamp: 1 }],
       fallbackModels: [{ key: "secondary/secondary", provider: small }],
     });
-    // The carried context (~3 000 tokens) never reaches the 2 048-token safe
+    // The carried context (~4 500 tokens) exceeds the 3 769-token safe
     // budget of the fallback, so the fallback is skipped without a request and
     // the run reports the actionable overflow instead of the raw provider text.
     expect(result.status).toBe("failed");

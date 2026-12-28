@@ -15,7 +15,7 @@
 独占任务槽位（Plan | Goal）、多版本会话专家（Session Experts）、
 独立 MCP/Skills/Subagents、插件市场和启动器流程、会话
 导入、计划任务和下一轮输入框配置。主机线材
-协议为 v11；存储架构为 [v44](/spec/03-runtime/04-data-storage)。
+协议为 v11；存储架构为 [v46](/spec/03-runtime/04-data-storage)。
 
 ## 快速进入
 
@@ -101,7 +101,7 @@ docs/spec/
    `plan_approvals`，批准时核对磁盘上的 SHA-256（`PLAN_FILE_MODIFIED`），支持保留文件退出
    （`task.exitPlan`、`PLAN_EXITED_KEEP_FILE`），仅限 approve/reject，并且
    `PLAN_APPROVAL_TIMEOUT` 在 30 绝对分钟后过期。
-9. 协议 v11 和存储架构 v44（含 Epoch 2 升级）对正交基础模式、任务槽位、会话专家绑定/状态/确认卡片、
+9. 协议 v11 和存储架构 v45（含 Epoch 2 升级）对正交基础模式、任务槽位、会话专家绑定/状态/确认卡片、
    Plan/Goal 检查点、`plan_approvals` 执行字段、启动中断、外壳身份、主机拥有的会话协作、
    轮次队列 Steering 与会话文件版本历史具有权威性。
    v11 撤回 v10 添加的 A2A 方法域。

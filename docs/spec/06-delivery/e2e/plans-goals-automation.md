@@ -602,6 +602,26 @@ being fetched on every subsequent poll.
 - **Milestone**: M5
 - **Status**: Documented; provider/UI journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-121A: Manual Goal resume admission recovery
+
+- **Preconditions**: A paused Goal with an idle run and a previous checkpoint,
+  controlled Host/admission responses.
+- **Steps**: Click Resume. Reject the first admission with
+  `AGENT_UNAVAILABLE` and allow one retry, then repeat with both attempts
+  failing. Repeat with `MODE_CONTINUATION_SKIPPED`, `MODE_CLAIM_REJECTED`,
+  `INTERNAL`, or an uncoded transport error. Race the compensation with a
+  new claim, Goal revision or deadline, Host replacement, or application quit.
+- **Expected**: Unavailable admission alone retries once. Terminal non-busy
+  errors restore Pause only while the original idle Goal/run is unchanged.
+  A busy or newly claimed run is not replayed or paused. A refused
+  compensation preserves the original error. Resume can be tried again.
+- **Specs linked**: [Host RPC](../../03-runtime/06-host-rpc-protocol.md),
+  [manual Goal admission ADR](../../../adr/manual-goal-admission.md).
+- **Acceptance**: C (conversation & stream), F (persistence), H (diagnostics)
+- **Milestone**: M6+
+- **Status**: Automated IPC/coordinator and Host RPC regressions; packaged
+  Goal bar journey not yet automated.
+
 ## E2E-121: A user-selected Goal runs to evidence or a blocker
 
 - **Preconditions**: Idle project session, shipped Goal definition, isolated
@@ -730,7 +750,10 @@ being fetched on every subsequent poll.
 ## E2E-SCHEDULED-cancelled-quit-keeps-runner
 
 - **Scenario:** Cancelled quit and automatic runs (issue #2048, D363).
-- **Expected:** An explicit quit that the user cancels in the quit confirmation leaves the app running with no `app shutdown` lifecycle entry and no scheduled-runner stop. A task that becomes due afterwards still runs automatically, and its `nextRunAt` advances. A later quit prompts again; Confirm runs the ordered shutdown, the process exits with code 0, and the runtime log records `scheduled runner stopped` exactly once. Only the shutdown handler listens to `before-quit`; services that must survive a cancelled quit stop through `onConfirmedQuit`.
+- **Expected:** Cancel Quit during a streaming turn. The turn completes with no
+  `app shutdown` entry or scheduled-runner stop. A task that becomes due then
+  runs automatically and advances `nextRunAt`. Once idle, the next Quit exits
+  with code 0 without a prompt and logs `scheduled runner stopped` exactly once.
 - **Automation:** `pnpm test:e2e:scheduled-quit-cancel` (`scripts/e2e-scheduled-quit-cancel.mjs`) drives the built desktop, preload, real Host SQLite and agent sidecar over CDP in an isolated profile, clicking the in-app confirmation with real pointer input. Only the model is a local SSE fixture; the due instant is set through `configJson.nextRunAt` instead of waiting for the wall clock. Requires `apps/desktop/out` and a host-core debug binary.
 
 ## E2E-PLAN-HISTORY: Immutable submissions retain current status in chat
@@ -812,6 +835,21 @@ compaction injection.
   pending model settings, newer picker choices, live/background turn attribution,
   legacy grouping and fixed Latin duration symbols with localized elapsed labels. Paid live-model checks below
   remain opt-in and are not a prerequisite for this offline repair suite.
+
+### Goal deadline cleanup after dispatch (offline)
+
+With a due goal and an idle run, let Agent Host accept the continuation.
+Make `goals.setNextDue` fail with `INTERNAL` when clearing `nextDueAt`.
+Repeat with `HOST_UNAVAILABLE`. Verify that Desktop reports each failure
+without pausing the goal or scheduling a retry. While the turn is active,
+poll the still-due goal again and verify that no second turn starts.
+Edit the objective and budget after continuation acceptance but before cleanup;
+verify the original checkpoint clears, the edit survives, and a fresh Host
+and scheduler after restart cannot dispatch that checkpoint again. Repeat
+with a pause and with a replacement at the same timestamp on the same run:
+cleanup must never overwrite the newer decision. The offline Host/scheduler
+fixture is `node scripts/e2e-goal-resume-cleanup.mjs` (with the isolated
+`PI_SCRATCH_DIR` and built Host).
 
 ### Goal run controls with a live model (opt-in, paid)
 
@@ -908,9 +946,10 @@ not a claim of installed-client or live-provider acceptance.
   proxy and use Host-recorded execution, not a model verdict. Restart preserves
   terminal/waiting state; duplicate settlement cannot recharge accounting.
 - **Companion negatives**: Runtime/Host tests cover invalid/oversized reports,
-  original exit gates, stale/cross-session claims, paused/stopped runs and input
-  edits. The stdio proxy tests retain denies for start/control/update/resolve/
-  settlement and configuration methods. Saved snapshots gain reporting guidance
+  original exit gates, stale/cross-session claims, paused/stopped runs, input
+  edits, and a report-less completion after a stored blocked report. The stdio
+  proxy tests retain denies for start/control/update/resolve/settlement and
+  configuration methods. Saved snapshots gain reporting guidance
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.
@@ -925,7 +964,14 @@ card again. Both must display the plan. Extended coverage edits a draft,
 repeats the click and switches
 A-to-B-to-A without replaying the consumed command. Disk contents stay intact.
 `scripts/e2e-plan-artifact-reopen.mjs` proves document content; the existing
-plan-history fixture proves renderer routing and fallback only. Request/store
+plan-history fixture proves renderer routing and fallback only. Run
+`node scripts/e2e-plan-artifact-reopen.mjs --automatic-only` to submit a pending
+plan in a fresh session and verify its actual document appears without clicking
+an opener. `plugin-standby-user-path.test.mjs` additionally holds a real sandboxed
+view's bootstrap response: an automatic plan request arriving after document
+load but before the first `view:open` subscription must be delivered once when
+that subscription is installed. Only the latest queued request is delivered,
+and an older initial URL must not supersede it. Request/store
 and IPC contract tests additionally cover proposal restoration, late receipts,
 invalid identity metadata and absent-plugin fallback.
 
@@ -954,3 +1000,15 @@ invalid identity metadata and absent-plugin fallback.
   real production sidecar, isolated Host, and loopback-only HTTP fixture; runtime
   positive/negative parsing and desktop catalog/coordinator coverage are also
   automated.
+
+## E2E-GOAL-pause-after-due-poll
+
+1. Checkpoint two Goals with a delay. Finish their turns and let both
+   deadlines pass. Hold the first continuation after Desktop has polled both.
+2. Pause the second Goal and wait for confirmation. Release the first.
+   Verify only the first starts. The second Goal and run stay paused, the
+   deadline stays empty and another poll starts no turn.
+3. Repeat with a changed deadline on the same run and revision. A stale
+   dispatch, retry, pause or clear must leave the new deadline intact.
+4. Let a current checkpoint become due. Reject its first dispatch as busy,
+   then allow it. Verify one accepted continuation and a cleared deadline.

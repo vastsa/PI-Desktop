@@ -10,7 +10,8 @@ import { ParentHostProxy } from "./parent-host-proxy.js";
 import { visionFromModelConfig } from "./model-capabilities.js";
 import { restoreSessionHistory } from "./session-history-restore.js";
 import { IDLE_RUNTIME_SWEEP_MS, IdleRuntimes } from "./idle-runtimes.js";
-import { classifyAgentError } from "./agent-errors.js";
+import { classifyAgentError, classifiedRuntimeError } from "./agent-errors.js";
+import { ReportAdmission } from "./sidecar-report-admission.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
 import type { RuntimeExpertConfig } from "./expert-finish-gate.js";
 import {
@@ -21,16 +22,14 @@ import {
   type RuntimePromptAttachment,
   type RuntimeProviderConfig,
 } from "./runtime.js";
+import { getSidecarHealth } from "./sidecar-health.js";
 import { SubagentScheduler } from "./subagent-scheduler.js";
 import { dispatchSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
 import type { PluginSkillDef } from "./plugin-skills-prompt.js";
-import type { SessionMessageOrigin, TrustedExtensionSpec } from "@pi-desktop/shared";
+import type { ProviderRetryRule, SessionMessageOrigin, TrustedExtensionSpec } from "@pi-desktop/shared";
 import type { ProjectInstructions } from "./project-instructions.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
-import {
-  normalizeSupportedThinkingLevels,
-  normalizeThinkingLevel,
-} from "./sidecar-config.js";
+import { normalizeSupportedThinkingLevels, normalizeThinkingLevel } from "./sidecar-config.js";
 import { matchesExpectedTurnId } from "./turn-target.js";
 import { applyNodeNetworkProxy } from "./node-proxy.js";
 import { applyAdditiveDefaultCaCertificates } from "./system-ca.js";
@@ -78,9 +77,8 @@ function nativeProjectPaths(params: { projectPaths?: unknown } | undefined): str
 
 const runtimes: RuntimeMap = new Map();
 const subagentScheduler = new SubagentScheduler<DelegationRecord>({
-  onStatusChanged: (sessionId, subagents) => {
-    notify("subagent.statusChanged", { sessionId, subagents });
-  },
+  onLifecycle: event => notify("subagent.lifecycle", event),
+  onStatusChanged: (sessionId, subagents) => notify("subagent.statusChanged", { sessionId, subagents }),
   onDeliveriesReady: (sessionId) => {
     notify("subagent.deliveriesReady", { sessionId });
   },
@@ -144,6 +142,7 @@ type RuntimeParams = {
   turnId?: string;
   pluginModelContextEnabled?: boolean;
   thinkingLevel?: SessionThinkingLevel;
+  providerRetryRules?: ProviderRetryRule[];
   infiniteProviderRetry?: boolean;
   backgroundJobContinuationEnabled?: boolean;
   backgroundCompletion?: UiMessage;
@@ -182,6 +181,7 @@ type RuntimeParams = {
   contextStrategy?: string;
   attachmentsDir?: string;
   userMessageId?: string;
+  immediateSend?: boolean;
   sessionMessage?: SessionMessageOrigin;
   attachments?: RuntimePromptAttachment[];
 };
@@ -226,6 +226,7 @@ async function runtimeFor(
   params: RuntimeParams,
   currentPrompt?: string,
   modeTurn?: ModeTurnContext,
+  admission?: ReportAdmission,
 ): Promise<DesktopAgentRuntime> {
   const sessionId = String(params.sessionId);
   const { mode, modeDefinition } = parseModeLaunchParams(params);
@@ -309,12 +310,14 @@ async function runtimeFor(
       `[runtime] rebuilding ${sessionId}: runtime config mismatch (${mismatch ?? "unknown"})`,
     );
     await existing.dispose({ keepSubagents: true });
-    runtimes.delete(sessionId);
+    if (runtimes.get(sessionId) === existing) runtimes.delete(sessionId);
+    admission?.check();
   }
   if (reusable) {
     reusable.setPluginSkills(pluginSkills);
     reusable.setCompactionSettings(params.compactionSettings);
     reusable.setInfiniteProviderRetry(params.infiniteProviderRetry === true);
+    reusable.setProviderRetryRules(params.providerRetryRules);
     reusable.setBackgroundJobContinuationEnabled(params.backgroundJobContinuationEnabled === true);
     reusable.setFastMode(params.fastMode === true);
     reusable.setMode(mode, modeDefinition);
@@ -333,6 +336,7 @@ async function runtimeFor(
       supportsVision: visionFromModelConfig(params.provider.modelConfig),
     },
   });
+  admission?.check();
   const runtime = new DesktopAgentRuntime({
     host: hostProxy,
     subagentScheduler,
@@ -351,6 +355,7 @@ async function runtimeFor(
     commandShell: params.commandShell,
     thinkingLevel,
     infiniteProviderRetry: params.infiniteProviderRetry === true,
+    providerRetryRules: params.providerRetryRules,
     backgroundJobContinuationEnabled: params.backgroundJobContinuationEnabled === true,
     fastMode: params.fastMode === true,
     jevApiKey: params.jevApiKey,
@@ -411,42 +416,11 @@ async function runtimeFor(
   return runtime;
 }
 
-function classifiedRuntimeError(err: unknown) {
-  const candidate = err as {
-    code?: unknown;
-    message?: unknown;
-    retriable?: unknown;
-    details?: unknown;
-    errorCode?: unknown;
-  };
-  if (
-    typeof candidate?.code === "string" &&
-    typeof candidate.message === "string" &&
-    typeof candidate.retriable === "boolean"
-  ) {
-    return {
-      code: candidate.code,
-      message: candidate.message,
-      retriable: candidate.retriable,
-      ...(candidate.details !== undefined ? { details: candidate.details } : {}),
-    };
-  }
-  const errorCode = candidate?.errorCode;
-  if (typeof errorCode === "string") {
-    return {
-      code: errorCode,
-      message: err instanceof Error ? err.message : String(err),
-      retriable: false,
-    };
-  }
-  return classifyAgentError(err);
-}
-
 // Host notifications (permissions.request never reaches us — main forwards
 // it to the renderer directly; re-emitting it here would duplicate the
 // permission dialog delivery).
 
-async function handle(method: string, params: any): Promise<unknown> {
+async function handle(method: string, params: any, admission?: ReportAdmission): Promise<unknown> {
   const schedulerDispatch = await dispatchSubagentSchedulerRpc(method, params ?? {}, subagentScheduler);
   if (schedulerDispatch.handled) return schedulerDispatch.result;
   switch (method) {
@@ -464,7 +438,9 @@ async function handle(method: string, params: any): Promise<unknown> {
       return { ok: true, mode: "host-proxy" };
     }
     case "sidecar.health":
-      return { ok: true, runtimes: runtimes.size };
+      // Retained runtimes may be idle. Never open a service or scan session
+      // files just to decide whether quitting would interrupt work.
+      return getSidecarHealth(runtimes, subagentScheduler, nativePiServiceFactory?.().hasActiveTurn() ?? false);
     case "native.session.list": {
       const service = await getNativePiService();
       return { sessions: await service.list({ projectPaths: nativeProjectPaths(params) }) };
@@ -567,16 +543,15 @@ async function handle(method: string, params: any): Promise<unknown> {
       // Trusted run context from Electron main; a malformed one rejects the
       // prompt before any runtime is touched (ADR mode-definitions).
       const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
-      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn));
-      const userMessageId =
-        typeof params.userMessageId === "string" && params.userMessageId
-          ? params.userMessageId
-          : undefined;
+      admission?.check();
+      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn, admission));
+      const userMessageId = typeof params.userMessageId === "string" && params.userMessageId ? params.userMessageId : undefined;
       // The per-turn permission ceiling (spec §7.3) is recorded on the
       // durable turn by host-core and enforced on every `tools.execute`; the
       // runtime carries no copy of it.
       const prompt: RuntimePrompt = {
         text: content,
+        immediateSend: params.immediateSend === true,
         cacheWarmingEligible: params.cacheWarmingEligible === true,
         ...(params.backgroundCompletion ? { backgroundCompletion: params.backgroundCompletion } : {}),
         mcpServerIds: parseMcpServerIds(params.mcpServerIds),
@@ -585,6 +560,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         ...(params.sessionMessage ? { sessionMessage: params.sessionMessage as SessionMessageOrigin } : {}),
         ...(modeTurn ? { modeTurn } : {}),
       };
+      admission?.dispatch();
       void idleRuntimes.during(sessionId, () => runtime.prompt(prompt, userMessageId, turnId)).catch((err) => {
         // Rejected-prompt path (pre-flight/transport failures). Streamed
         // provider errors surface via stopReason "error" and are classified
@@ -777,8 +753,9 @@ readNdjsonLines(process.stdin, async (line) => {
   if (hostProxy.handleParentMessage(msg)) return;
 
   if (!msg.method || msg.id === undefined) return;
+  const admission = ReportAdmission.receive(msg.method, msg.params ?? {});
   try {
-    const result = await handle(msg.method, msg.params ?? {});
+    const result = await handle(msg.method, msg.params ?? {}, admission);
     respond(msg.id, result);
   } catch (err: any) {
     // Restore validation can fail before a runtime/stream exists. Preserve its
@@ -787,10 +764,14 @@ readNdjsonLines(process.stdin, async (line) => {
     respond(msg.id, undefined, {
       code: err.rpcCode ?? -32000,
       message: local?.message ?? (err instanceof Error ? err.message : String(err)),
-      data: local
-        ? { errorCode: local.code, retriable: local.retriable, details: local.details }
-        : { errorCode: err.errorCode ?? "INTERNAL" },
+      data: {
+        ...(local ? { errorCode: local.code, retriable: local.retriable, details: local.details }
+          : { errorCode: err.errorCode ?? "INTERNAL" }),
+        ...(admission && !admission.dispatched ? { promptAccepted: false } : {}),
+      },
     });
+  } finally {
+    admission?.release();
   }
 });
 

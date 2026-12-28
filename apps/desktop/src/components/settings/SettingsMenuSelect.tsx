@@ -120,66 +120,110 @@ export function SettingsMenuSelect({
               setOpen((current) => !current);
             }}
           >
-            {leading ? (
-              <span className="settings-menu-select-trigger-leading" aria-hidden="true">
-                {leading}
-              </span>
-            ) : null}
-            <span
-              className="settings-menu-select-trigger-label"
-              title={current?.label ?? value}
-            >
-              {current?.label ?? value}
-            </span>
-            <IconChevronDown size={14} aria-hidden />
+            <SettingsMenuLabel leading={leading} label={current?.label ?? value} />
           </button>
         )}
       >
-        <div className="settings-menu-select-results">
-          <ul className="settings-menu-select-list">
-            {options.map((option) => {
-              const isCurrent = option.id === value;
-              return (
-                <li key={option.id}>
-                  <button
-                    ref={(node) => {
-                      if (node) optionRefs.current.set(option.id, node);
-                      else optionRefs.current.delete(option.id);
-                    }}
-                    type="button"
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={isCurrent}
-                    disabled={option.disabled}
-                    className={cx(
-                      "settings-menu-select-option",
-                      isCurrent && "is-current",
-                      option.id === activeId && "is-active",
-                    )}
-                    onMouseEnter={() => setActiveId(option.id)}
-                    onFocus={() => setActiveId(option.id)}
-                    onClick={() => choose(option)}
-                  >
-                    <span
-                      className="settings-menu-select-option-label"
-                      title={option.label}
-                    >
-                      {option.label}
-                    </span>
-                    {isCurrent ? (
-                      <IconCheck
-                        size={14}
-                        className="settings-menu-select-check"
-                        aria-hidden
-                      />
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        <SettingsMenuOptions options={options} value={value} activeId={activeId}
+          optionRefs={optionRefs} setActiveId={setActiveId} choose={choose} />
       </AnchoredMenu>
+    </div>
+  );
+}
+
+/** The list can also be rendered in an inert, non-portaled example. */
+function SettingsMenuOptions({ options, value, activeId, optionRefs, setActiveId, choose }: {
+  options: MenuSelectOption[];
+  value: string;
+  activeId: string;
+  optionRefs?: React.RefObject<Map<string, HTMLButtonElement>>;
+  setActiveId?: (id: string) => void;
+  choose?: (option: MenuSelectOption) => void;
+}) {
+  return (
+    <div className="settings-menu-select-results">
+      <ul className="settings-menu-select-list">
+        {options.map((option) => {
+          const isCurrent = option.id === value;
+          return (
+            <li key={option.id}>
+              <button
+                ref={(node) => {
+                  if (node) optionRefs?.current.set(option.id, node);
+                  else optionRefs?.current.delete(option.id);
+                }}
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={isCurrent}
+                disabled={option.disabled}
+                className={cx(
+                  "settings-menu-select-option",
+                  isCurrent && "is-current",
+                  option.id === activeId && "is-active",
+                )}
+                onMouseEnter={() => setActiveId?.(option.id)}
+                onFocus={() => setActiveId?.(option.id)}
+                onClick={() => choose?.(option)}
+              >
+                <span
+                  className="settings-menu-select-option-label"
+                  title={option.label}
+                >
+                  {option.label}
+                </span>
+                {isCurrent ? (
+                  <IconCheck
+                    size={14}
+                    className="settings-menu-select-check"
+                    aria-hidden
+                  />
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function SettingsMenuLabel({ leading, label }: { leading?: ReactNode; label: string }) {
+  return (
+    <>
+      {leading ? (
+        <span className="settings-menu-select-trigger-leading" aria-hidden="true">
+          {leading}
+        </span>
+      ) : null}
+      <span
+        className="settings-menu-select-trigger-label"
+        title={label}
+      >
+        {label}
+      </span>
+      <IconChevronDown size={14} aria-hidden />
+    </>
+  );
+}
+
+/** Display-only select for inert previews. Never mounts AnchoredMenu or a portal. */
+export function SettingsMenuExample({ options, value, open }: {
+  options: MenuSelectOption[];
+  value: string;
+  open: boolean;
+}) {
+  const current = options.find((option) => option.id === value);
+  return (
+    <div className="settings-menu-select-anchor" inert>
+      <span className="settings-menu-select-trigger">
+        <SettingsMenuLabel label={current?.label ?? value} />
+      </span>
+      {open && (
+        <div className="settings-menu-select-menu is-open">
+          <SettingsMenuOptions options={options} value={value} activeId={value} />
+        </div>
+      )}
     </div>
   );
 }

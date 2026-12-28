@@ -1,4 +1,6 @@
-import type { UiMessage } from "@pi-desktop/shared";
+import type { SubagentLiveSummary, UiMessage } from "@pi-desktop/shared";
+import { liveSubagentOutcome } from "./subagent-live";
+import { delegationIdForMessage } from "./subagent-panel";
 import type { AssistantActivityItem } from "./assistant-turns";
 import {
   delegationLifecycleKind,
@@ -15,6 +17,7 @@ export type DelegationActivityItem = Extract<
 
 export type SubagentOutcome =
   | "running"
+  | "unconfirmed"
   | "completed"
   | "timed_out"
   | "aborted"
@@ -74,9 +77,9 @@ function ingestLifecycleStatuses(
     const status = fromStopped
       ? stoppedEntryStatus(record?.status)
       : asDelegationStatus(record?.status);
-    // Later rows win: a delegation reported running by an early TaskList is
-    // settled by the TaskWait/TaskStop that follows it.
-    if (typeof id === "string" && id && status) statuses.set(id, status);
+    // A stale running poll cannot undo a terminal result already on record.
+    if (typeof id !== "string" || !id || !status) continue;
+    if (status !== "running" || !statuses.has(id)) statuses.set(id, status);
   }
 }
 
@@ -184,13 +187,13 @@ export function delegationTimingBounds(
  * `details.stopped[]`. Those rows — which are deliberately not topology nodes —
  * are what tells a delegation card how its subagent actually finished.
  *
- * When `turnLive` is false the parent turn has ended, so any leftover
- * `running` node is reconstructed as `aborted` (the runtime aborts them at
- * run end). A `TaskStop` snapshot that still says `running` is `stopped`.
+ * Live summaries fill in unfinished snapshots across parent turns. A lost
+ * runtime is not evidence of a failure or an abort. Keep the historical
+ * abort fallback only when neither a live nor a terminal record exists.
  */
 export function collectDelegationStatuses(
   items: readonly AssistantActivityItem[],
-  options?: { turnLive?: boolean; liveDelegationIds?: ReadonlySet<string> },
+  options?: { turnLive?: boolean; liveSubagents?: ReadonlyMap<string, SubagentLiveSummary> },
 ): ReadonlyMap<string, SubagentOutcome> {
   const statuses = new Map<string, SubagentOutcome>();
   for (const item of items) {
@@ -199,10 +202,17 @@ export function collectDelegationStatuses(
     // potential delegation node, so excluding them leaves TS with `never`.
     const { message } = item;
     if (isDelegationActivityItem(item)) continue;
+    if (!delegationLifecycleKind(message.toolName)) continue;
     const payload = asRecord(toolResultPayload(message));
     if (!payload) continue;
     ingestLifecycleStatuses(statuses, payload.delegations, false);
     ingestLifecycleStatuses(statuses, payload.stopped, true);
+  }
+  // A partial history window may contain only a roster, not the original Task.
+  for (const [id, status] of statuses) {
+    if (status !== "running") continue;
+    const live = options?.liveSubagents?.get(id);
+    if (live) statuses.set(id, liveSubagentOutcome(live));
   }
   // The runtime refreshes Task itself as soon as its delegate settles. This
   // terminal snapshot outranks an older TaskList/TaskWait running snapshot,
@@ -212,24 +222,16 @@ export function collectDelegationStatuses(
     const payload = asRecord(toolResultPayload(item.message));
     const status = asDelegationStatus(payload?.status);
     const id = payload?.delegationId;
-    if (typeof id === "string" && id && status && status !== "running") {
+    if (typeof id !== "string" || !id) continue;
+    if (status && status !== "running") {
       statuses.set(id, status);
+      continue;
     }
-  }
-  if (options?.turnLive === false) {
-    const liveIds = options.liveDelegationIds;
-    for (const item of items) {
-      if (item.kind !== "tool" || !isDelegationActivityItem(item)) continue;
-      const payload = asRecord(toolResultPayload(item.message));
-      const id = payload?.delegationId;
-      if (typeof id !== "string" || !id) continue;
-      if (liveIds?.has(id)) {
-        statuses.set(id, "running");
-        continue;
-      }
-      const current = statuses.get(id);
-      if (!current || current === "running") statuses.set(id, "aborted");
-    }
+    const current = statuses.get(id);
+    if (current && current !== "running") continue;
+    const live = options?.liveSubagents?.get(id);
+    if (live) statuses.set(id, liveSubagentOutcome(live));
+    else if (options?.turnLive === false) statuses.set(id, "aborted");
   }
   return statuses;
 }
@@ -248,54 +250,60 @@ export type DelegationFailure = {
   message: string;
 };
 
-function readDelegationFailure(entry: unknown): DelegationFailure | null {
+export type DelegationResult = Partial<DelegationFailure> & Pick<SubagentLiveSummary, "report" | "reportKind">;
+
+function collectResult(results: Map<string, DelegationResult>, id: unknown, entry: unknown): void {
   const record = asRecord(entry);
-  const error = asRecord(record?.error);
-  if (!error) return null;
-  const code = typeof error.code === "string" ? error.code.trim() : "";
-  const message = typeof error.message === "string" ? error.message.trim() : "";
-  if (!code && !message) return null;
-  return { code, message };
+  if (typeof id !== "string" || !id || !record) return;
+  const error = asRecord(record.error);
+  const rawCode = error?.code ?? record.errorCode;
+  const rawMessage = error?.message ?? record.error;
+  const code = typeof rawCode === "string" ? rawCode.trim() : "";
+  const message = typeof rawMessage === "string" ? rawMessage.trim() : "";
+  const report = typeof record.report === "string" ? record.report.trim() : "";
+  const kind = record.reportKind;
+  if (!code && !message && !report) return;
+  results.set(id, {
+    ...results.get(id),
+    ...(message || (code && results.get(id)?.code !== code) ? { code, message } : {}),
+    ...(report ? { report } : {}),
+    ...(kind === "final" || kind === "partial" || kind === "diagnostic" ? { reportKind: kind } : {}),
+  });
 }
 
 /**
- * Why each settled delegation failed, keyed by delegation id.
- *
- * {@link collectDelegationStatuses} says *that* a subagent ended as `failed`,
- * `timed_out`, or `aborted`; this says why, from the same lifecycle rows and
- * with the same last-write-wins rule. A delegate that fails before emitting a
- * message row has no other carrier for its reason, which is what left a failed
- * subagent's detail panel showing steps and no explanation.
+ * Reports and failure details share the same run-scoped resolution. A refreshed
+ * Task takes precedence but need not repeat the body stored by TaskReport.
  */
-export function collectDelegationFailures(
+export function collectDelegationResults(
   items: readonly AssistantActivityItem[],
-): ReadonlyMap<string, DelegationFailure> {
-  const failures = new Map<string, DelegationFailure>();
+): ReadonlyMap<string, DelegationResult> {
+  const results = new Map<string, DelegationResult>();
   for (const item of items) {
     if (item.kind !== "tool") continue;
-    // Read the row before the guard narrows `item` away: every tool item is a
-    // potential delegation node, so excluding them leaves TS with `never`.
-    const { message } = item;
-    if (isDelegationActivityItem(item)) continue;
-    const payload = asRecord(toolResultPayload(message));
+    if (!delegationLifecycleKind(item.message.toolName)) continue;
+    const payload = asRecord(toolResultPayload(item.message));
     if (!payload) continue;
     for (const entries of [payload.delegations, payload.stopped]) {
       if (!Array.isArray(entries)) continue;
       for (const entry of entries) {
-        const record = asRecord(entry);
-        const id = record?.delegationId;
-        if (typeof id !== "string" || !id) continue;
-        const failure = readDelegationFailure(entry);
-        if (failure) failures.set(id, failure);
+        collectResult(results, asRecord(entry)?.delegationId, entry);
       }
     }
   }
   for (const item of items) {
     if (!isDelegationActivityItem(item)) continue;
-    const payload = asRecord(toolResultPayload(item.message));
-    const id = payload?.delegationId;
-    const failure = readDelegationFailure(payload);
-    if (typeof id === "string" && id && failure) failures.set(id, failure);
+    collectResult(results, delegationIdForMessage(item.message), toolResultPayload(item.message));
+  }
+  return results;
+}
+
+export function collectDelegationFailures(
+  items: readonly AssistantActivityItem[],
+): ReadonlyMap<string, DelegationFailure> {
+  const failures = new Map<string, DelegationFailure>();
+  for (const [id, { code, message }] of collectDelegationResults(items)) {
+    if (code || message) failures.set(id, { code: code ?? "", message: message ?? "" });
   }
   return failures;
 }
@@ -462,7 +470,7 @@ export function summarizeSubagentActivity(
   const outcomes = items.map((item) => subagentOutcome(item.message, statuses));
   return {
     total: outcomes.length,
-    finished: outcomes.filter((outcome) => outcome !== "running").length,
+    finished: outcomes.filter((outcome) => outcome !== "running" && outcome !== "unconfirmed").length,
     running: outcomes.filter((outcome) => outcome === "running").length,
     issues: outcomes.filter(
       (outcome) => outcome === "failed" || outcome === "denied",

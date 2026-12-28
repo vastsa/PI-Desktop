@@ -16,6 +16,8 @@ mod model_configuration;
 mod model_system;
 pub(crate) mod rounds;
 pub use model_configuration::configure_model;
+mod truncate;
+pub use truncate::truncate_from;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
 
@@ -815,46 +817,8 @@ fn truncate_display_text(text: String, limit: usize) -> (String, bool) {
     )
 }
 
-fn preview_value(value: Value, limit: usize) -> Value {
-    fn walk(value: Value, budget: &mut usize) -> Value {
-        if *budget == 0 {
-            return Value::String("[truncated for display]".into());
-        }
-        match value {
-            Value::String(text) => {
-                let (clipped, _) = truncate_display_text(text, *budget);
-                *budget = (*budget).saturating_sub(clipped.chars().count());
-                Value::String(clipped)
-            }
-            Value::Array(items) => {
-                let mut output = Vec::with_capacity(items.len().min(32));
-                for item in items {
-                    if *budget == 0 || output.len() >= 256 {
-                        output.push(Value::String("[truncated for display]".into()));
-                        break;
-                    }
-                    output.push(walk(item, budget));
-                }
-                Value::Array(output)
-            }
-            Value::Object(object) => {
-                let mut output = serde_json::Map::new();
-                for (key, item) in object {
-                    if *budget == 0 || output.len() >= 256 {
-                        output.insert("_truncated".into(), Value::Bool(true));
-                        break;
-                    }
-                    output.insert(key, walk(item, budget));
-                }
-                Value::Object(output)
-            }
-            other => other,
-        }
-    }
-
-    let mut budget = limit.max(1);
-    walk(value, &mut budget)
-}
+mod display_preview;
+use display_preview::{preview_result, preview_value};
 
 fn cap_record_block_value(value: &mut Value, budget: &mut usize) {
     let original = std::mem::take(value);
@@ -893,7 +857,12 @@ fn cap_record_blocks_for_display(record: &mut MessageRecord, limit: usize) {
             Some("tool_call") => {
                 for key in ["args", "result"] {
                     if let Some(value) = object.get_mut(key) {
-                        *value = preview_value(std::mem::take(value), limit);
+                        let preview = if key == "result" {
+                            preview_result
+                        } else {
+                            preview_value
+                        };
+                        *value = preview(std::mem::take(value), limit);
                     }
                 }
                 if let Some(text) = object.get_mut("text") {
@@ -921,7 +890,7 @@ fn record_to_ui_for_display(mut record: MessageRecord, limit: usize) -> UiMessag
         message.tool_args = Some(preview_value(args, limit));
     }
     if let Some(result) = message.tool_result.take() {
-        message.tool_result = Some(preview_value(result, limit));
+        message.tool_result = Some(preview_result(result, limit));
     }
     if let Some(error) = message.error.take() {
         message.error = Some(preview_value(error, limit));
@@ -3313,18 +3282,7 @@ pub fn append_compaction(
 }
 
 fn compaction_valid_for_records(compaction: &CompactionRecord, records: &[MessageRecord]) -> bool {
-    let Some(through_index) = records
-        .iter()
-        .position(|record| record.id == compaction.through_message_id)
-    else {
-        return false;
-    };
-    compaction.first_kept_message_id.as_ref().is_none_or(|id| {
-        records
-            .iter()
-            .position(|record| &record.id == id)
-            .is_some_and(|index| index <= through_index)
-    })
+    compaction.anchored_in(|id| records.iter().position(|record| record.id == id))
 }
 
 /// Rewrite a session's whole transcript from `messages` and reseat the index
@@ -3378,94 +3336,6 @@ fn rewrite_transcript(db: &Database, session_id: &str, messages: &[UiMessage]) -
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TruncateFromResult {
-    pub ok: bool,
-    pub kept_count: i64,
-    pub discarded_count: i64,
-    pub aborted_turn_id: Option<String>,
-}
-
-/// Cut the live transcript at a named message (or a count) under the RPC lock.
-///
-/// Regenerating from Electron used to ship the kept prefix back through
-/// `session.replaceMessages`. That JSON-RPC line is one NDJSON record, so an
-/// 80 MB transcript both exceeds the 64 MiB stdin cap and races the 130 s
-/// client deadline. This call reads, rewrites the prefix inside host-core, and
-/// drops the discarded tail without archiving old answer versions. No
-/// transcript snapshot crosses the process boundary.
-pub fn truncate_from(
-    db: &Database,
-    session_id: &str,
-    from_message_id: Option<&str>,
-    truncate_before: Option<i64>,
-) -> Result<TruncateFromResult> {
-    let Some(detail) = get_session(db, session_id)? else {
-        return Err(anyhow!("NOT_FOUND: session not found"));
-    };
-    let messages = detail.messages;
-    let cut = match from_message_id.map(str::trim).filter(|id| !id.is_empty()) {
-        Some(message_id) => messages
-            .iter()
-            .position(|message| message.id == message_id)
-            .ok_or_else(|| anyhow!("NOT_FOUND: truncateFromMessageId is not in this session"))?,
-        None => match truncate_before {
-            Some(count) if count >= 0 => (count as usize).min(messages.len()),
-            Some(_) => {
-                return Err(anyhow!(
-                    "INVALID_PARAMS: truncateBefore must be non-negative"
-                ));
-            }
-            None => {
-                return Err(anyhow!(
-                    "INVALID_PARAMS: fromMessageId or truncateBefore required"
-                ));
-            }
-        },
-    };
-    let discarded = &messages[cut..];
-    if discarded
-        .first()
-        .is_some_and(|message| message.session_message.is_some())
-    {
-        return Err(anyhow!(
-            "PERMISSION_DENIED: session messages cannot be edited or regenerated"
-        ));
-    }
-    let kept = &messages[..cut];
-
-    let aborted_turn_id = abort_running_turn(db, session_id)?;
-    rewrite_transcript(db, session_id, kept)?;
-    let _ = transcripts::remove_inflight(db.data_dir(), session_id);
-    Ok(TruncateFromResult {
-        ok: true,
-        kept_count: kept.len() as i64,
-        discarded_count: discarded.len() as i64,
-        aborted_turn_id,
-    })
-}
-
-fn abort_running_turn(db: &Database, session_id: &str) -> Result<Option<String>> {
-    let turn_id: Option<String> = db
-        .conn()
-        .prepare_cached("SELECT id FROM turns WHERE session_id = ?1 AND status = 'running'")?
-        .query_row(params![session_id], |row| row.get(0))
-        .optional()?;
-    let Some(turn_id) = turn_id else {
-        return Ok(None);
-    };
-    end_turn_settling(
-        db,
-        &turn_id,
-        "aborted",
-        Some("TURN_ABORTED"),
-        None,
-        false,
-        false,
-    )?;
-    Ok(Some(turn_id))
-}
 /// Persist the rollback state on the tool message that owns a review snapshot.
 /// The tool result remains the message-local source of truth after restart.
 pub fn update_tool_review_state(

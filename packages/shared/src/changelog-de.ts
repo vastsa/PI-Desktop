@@ -3,10 +3,16 @@ import type { ChangelogEntry } from "./changelog.js";
 export const deEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Versionierte Session Experts aus aktivierten Plugins aufrufen: Avatar und Expertendetails stehen neben der Berechtigungsauswahl, und die Wahl wird mit der ersten Nachricht gesperrt.",
       "Agent und PTC sind die Basismodi, während Plan und Goal einen gemeinsamen, exklusiven Aufgaben-Slot nutzen; /plan, /goal oder das +-Menü fixiert einen Aufgaben-Chip am Anfang eines Entwurfs, der bis zum Senden nur im Speicher bleibt.",
+      "Der Chatverlauf bleibt erhalten. Eigene Modi entfallen. Offene Pläne und Ziele der alten Version werden archiviert und nicht fortgesetzt.",
+      "Mit Cmd+F auf dem Mac oder Strg+F unter Windows und Linux durchsuchen Sie geladene Nachrichten im aktuellen Chat. Enter und Umschalt+Enter wechseln den Treffer.",
+      "Ziehen Sie die Kontextgröße in der Modellauswahl, um das Limit pro einstellbarem Modell bis auf 128K zu senken. Ein Doppelklick setzt es zurück.",
+      "Wiederkehrende Berichte lassen sich an einen vorhandenen Chat mit passendem Arbeitsbereich und Modus senden.",
+      "Suchen Sie in den Einstellungen nach eingerichteten KI-Diensten anhand von Name, Konto, URL oder Modell-ID.",
+      "Im Sitzungskontext der LAN-WebUI sehen Sie auf dem Smartphone den Branch, geänderte Dateien und den Aufgabenfortschritt.",
     ],
   },
   {

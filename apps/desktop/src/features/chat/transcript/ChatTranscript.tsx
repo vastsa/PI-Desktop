@@ -19,7 +19,7 @@ import { TranscriptHistory, TranscriptTail } from "./AssistantTurn";
 import { CompactionDisclosureProvider } from "./compaction-disclosure";
 import { collectLiveDelegationEntries } from "../../../lib/live-delegation-entries";
 import { reuseReadonlyMap } from "../../../lib/assistant-turns";
-import { liveHistoryTurnId } from "../../../lib/turn-process";
+import { activeRequestEntries, liveHistoryTurnId } from "../../../lib/turn-process";
 import { useTranscriptScroll } from "./hooks/useTranscriptScroll";
 import { useTranscriptContinuation } from "../../../hooks/use-transcript-continuation";
 import type { TranscriptSearchTarget } from "../../../lib/transcript-reading";
@@ -106,6 +106,7 @@ function TranscriptBody({
   const { copyText, selectText } = useChatTextActions();
   const showToast = useAppStore((state) => state.showToast);
   const transcriptRunning = isRunning && liveTail;
+  const sources = useAppStore(state => sessionId && transcriptRunning ? state.requestTurnIds?.[sessionId] : undefined);
   const latestTurnResult = useAppStore((state) =>
     sessionId ? state.latestTurnResults[sessionId] : undefined,
   );
@@ -194,8 +195,10 @@ function TranscriptBody({
   // The running turn is not always the tail entry: a steering message or a
   // system row can render after it, and the history list defaults every entry
   // to inactive. Row state identifies the live turn instead (#1949).
+  const activeEntries = useMemo(() => sources ? activeRequestEntries(historyEntries, tailEntry, sources) : undefined,
+    [historyEntries, tailEntry, sources]);
   const liveTurnId = useMemo(
-    () => (transcriptRunning ? liveHistoryTurnId(historyEntries, tailEntry) : undefined),
+    () => transcriptRunning ? liveHistoryTurnId(historyEntries, tailEntry) : undefined,
     [historyEntries, tailEntry, transcriptRunning],
   );
   const hasSpecializedActivity = specializedActivity !== undefined;
@@ -207,7 +210,15 @@ function TranscriptBody({
     !pendingPermission &&
     !askPending &&
     !approvalPending;
-  const showRunActivity = showStatus && hasSpecializedActivity;
+  // Only the accepted id owns the hint, never a newer optimistic row. When
+  // that id is not mounted yet, keep one unanchored lane hint at the tail;
+  // legacy events without an id use the same single fallback.
+  const pending = showStatus && specializedActivity?.phase === "steering-pending" ? specializedActivity : undefined;
+  const pendingAtTail = pending?.messageId && tailEntry?.kind === "message" &&
+    tailEntry.message.role === "user" && tailEntry.message.id === pending.messageId;
+  const pendingInHistory = pending?.messageId && !pendingAtTail && historyEntries.some((entry) =>
+    entry.kind === "message" && entry.message.role === "user" && entry.message.id === pending.messageId);
+  const showRunActivity = showStatus && hasSpecializedActivity && !pendingAtTail && !pendingInHistory;
   const showWorking =
     showStatus &&
     planningState !== "planning" &&
@@ -319,13 +330,14 @@ function TranscriptBody({
             // view, which is exactly the jitter this avoids.
             <div className="transcript-hydration-spacer" aria-hidden />
           ) : null}
-          <TranscriptHistory entries={historyEntries} isRunning={isRunning} liveDelegations={liveDelegations} liveTurnId={liveTurnId} />
+          <TranscriptHistory entries={historyEntries} isRunning={isRunning} liveDelegations={liveDelegations}
+            liveTurnId={liveTurnId} activeEntries={activeEntries} pendingSteering={pendingInHistory ? pending : undefined} />
           {tailEntry ? (
             <TranscriptTail
               entry={tailEntry}
               isRunning={isRunning}
-              isActive={transcriptRunning && tailEntry.kind === "assistant-turn"}
-              runtimeActivity={specializedActivity}
+              isActive={transcriptRunning && tailEntry.kind === "assistant-turn" && (activeEntries?.has(tailEntry.id) ?? !liveTurnId)}
+              runtimeActivity={specializedActivity?.phase !== "steering-pending" || pendingAtTail ? specializedActivity : undefined}
             />
           ) : null}
           {hasMoreAfter && !automaticContinuation ? (

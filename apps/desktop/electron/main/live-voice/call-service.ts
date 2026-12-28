@@ -123,6 +123,10 @@ export class LiveCallService {
     };
   }
 
+  hasActiveCall(): boolean {
+    return this.current !== null;
+  }
+
   hasMicrophoneReservation(owner: LiveOwner): boolean {
     const slot = this.current;
     return Boolean(

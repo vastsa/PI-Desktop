@@ -1032,7 +1032,7 @@ describe("AgentHost turns", () => {
     expect(runtime.stops).toEqual(["s1"]);
   });
 
-  it("keeps automatic job continuations behind active work and queued user input", async () => {
+  it("keeps automatic job continuations behind active work and rejects forced queue admission", async () => {
     const { host, runtime } = build({ permissionMode: "ask" });
     const origin = { id: "job", host: {} };
     const params = { [TRUSTED_BACKGROUND_CONTINUATION]: origin, sessionId: "s1", input: { text: "job result" }, context: { requestId: "completion-1" } };
@@ -1045,6 +1045,134 @@ describe("AgentHost turns", () => {
     await expect(host.enqueueTurn(owner, params)).rejects.toMatchObject({ code: "AGENT_BUSY" });
     expect(runtime.prompts).toHaveLength(1);
     expect(JSON.parse(JSON.stringify(params))[TRUSTED_BACKGROUND_CONTINUATION]).toBeUndefined();
+  });
+
+  it.each(["draft", "row"])("starts an immediate %s while ordinary FIFO waits for background results", async (source) => {
+    const { host, runtime } = build();
+    (runtime as RuntimePort).isWaitingForResults = () => true;
+    const input = (text: string) => ({ sessionId: "s1", input: { text }, context: { requestId: text } });
+    await host.enqueueTurn(owner, input("later"));
+    if (source === "draft") {
+      await host.enqueueTurn(owner, input("now"), "send-now");
+    } else {
+      const row = await host.enqueueTurn(owner, input("now"));
+      await host.prioritizeTurn(owner, row.turn.id);
+    }
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(1));
+    expect(runtime.prompts[0]).toMatchObject({ content: "now", immediateSend: true });
+    host.ingest(envelope("s1", "rt_1", { type: "agent_start" }));
+    await host.enqueueTurn(owner, input("also now"), "send-now");
+    await vi.waitFor(() => expect(runtime.steers).toHaveLength(1));
+    expect(runtime.steers[0]).toMatchObject({ content: "also now", turnId: "rt_1" });
+    expect(host.queueEntries("s1").map(row => row.content)).toContain("later");
+  });
+
+  it("does not pass immediate-send semantics for a non-paired boundary promotion", async () => {
+    const { host, runtime } = build();
+    (runtime as RuntimePort).isWaitingForResults = () => true;
+    const input = (text: string) => ({ sessionId: "s1", input: { text }, context: { requestId: text } });
+    await host.enqueueTurn(owner, input("later"));
+    const row = await host.enqueueTurn(owner, input("now"));
+    await host.prioritizeTurn(controller, row.turn.id);
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(1));
+    expect(runtime.prompts[0]).toMatchObject({ content: "now" });
+    expect(runtime.prompts[0]?.immediateSend).toBeUndefined();
+  });
+
+  it("promotes a Goal send-now draft and still runs its acceptance callback", async () => {
+    const { host, runtime } = build();
+    (runtime as RuntimePort).isWaitingForResults = () => true;
+    await host.enqueueTurn(owner, { sessionId: "s1", input: { text: "later" }, context: { requestId: "later" } });
+    const acceptedGoal = vi.fn(async () => {});
+    const result = await host.enqueueTurn(owner, {
+      sessionId: "s1", input: { text: "goal now", startGoal: true }, context: { requestId: "goal" },
+    }, { sendNow: true, onQueued: acceptedGoal });
+    expect(result.accepted).toBe(true);
+    expect(acceptedGoal).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(1));
+    expect(runtime.prompts.map(prompt => prompt.content)).toEqual(["goal now"]);
+    expect(runtime.prompts[0]).toMatchObject({ content: "goal now", startGoal: true });
+    expect(runtime.prompts[0]?.immediateSend).toBeUndefined();
+    expect(host.queueEntries("s1").map(row => [row.content, row.priority])).toEqual([["later", undefined]]);
+  });
+
+  it("reports a degraded promotion when its storage write fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const queueStore = Object.assign(new MemoryQueueStore(), {
+        async prioritize() { throw new Error("store unavailable"); },
+      });
+      const changes: string[] = [];
+      const { host, runtime } = build({ queueStore, onQueueChange: id => changes.push(id) });
+      (runtime as RuntimePort).isWaitingForResults = () => true;
+      const result = await host.enqueueTurn(owner, {
+        sessionId: "s1", input: { text: "saved" }, context: { requestId: "saved" },
+      }, "send-now");
+      expect(result).toMatchObject({ accepted: true, promotion: "degraded" });
+      expect(changes).toContain("s1");
+      expect(host.queueEntries("s1").map(row => [row.content, row.priority])).toEqual([["saved", undefined]]);
+      expect(runtime.prompts).toHaveLength(0);
+      expect(warn).toHaveBeenCalledWith("Draft saved but immediate promotion failed", {
+        sessionId: "s1", turnId: expect.any(String), reason: "store unavailable",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("continues FIFO after a failed start without marking ordinary prompts immediate", async () => {
+    const { host, runtime } = build();
+    let waiting = true;
+    (runtime as RuntimePort).isWaitingForResults = () => waiting;
+    for (const text of ["fails", "next"]) {
+      await host.enqueueTurn(owner, { sessionId: "s1", input: { text }, context: { requestId: text } });
+    }
+    runtime.failNext = true;
+    waiting = false;
+    host.kick("s1");
+    await vi.waitFor(() => expect(runtime.prompts.map(row => row.content)).toEqual(["next"]));
+    expect(runtime.prompts[0]?.immediateSend).toBeUndefined();
+  });
+
+  it("only trusted delivery passes waiting FIFO and keeps its permission policy", async () => {
+    const { host, runtime } = build({ permissionMode: "ask" });
+    let pending = true;
+    (runtime as RuntimePort).isWaitingForResults = () => pending;
+    const prompt = { sessionId: "s1", input: { text: "follow-up" }, context: { requestId: "queued" } };
+    await host.startTurn(controller, { ...prompt, admission: "queue" });
+    const delivery = { ...prompt, input: { text: "result" }, context: { requestId: "report" },
+      [TRUSTED_BACKGROUND_CONTINUATION]: { id: "job", host: {}, sourceTurnId: "initial" } };
+    await expect(host.startTurn(owner, JSON.parse(JSON.stringify(delivery)))).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts).toHaveLength(0);
+    const started = await host.startTurn(owner, delivery);
+    expect(runtime.prompts[0]?.effectivePermissionMode).toBe("ask");
+    host.ingest(envelope("s1", started.turn.id, { type: "agent_start" }));
+    pending = false;
+    host.ingest(envelope("s1", started.turn.id, { type: "agent_end", messageIds: [] }));
+    await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["result", "follow-up"]));
+  });
+
+  it("blocks background continuation behind ordinary FIFO when the session is not waiting for results", async () => {
+    const { host, runtime } = build({ permissionMode: "ask" });
+    let pending = true;
+    (runtime as RuntimePort).isWaitingForResults = () => pending;
+    await host.startTurn(controller, {
+      sessionId: "s1",
+      admission: "queue",
+      input: { text: "follow-up" },
+      context: { requestId: "queued" },
+    });
+    // Waiting ended before drain shifted the queued user input.
+    pending = false;
+    await expect(host.startTurn(owner, {
+      sessionId: "s1",
+      input: { text: "late-result" },
+      context: { requestId: "late-report" },
+      [TRUSTED_BACKGROUND_CONTINUATION]: { id: "job", host: {}, sourceTurnId: "initial" },
+    })).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts).toHaveLength(0);
+    host.kick("s1");
+    await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["follow-up"]));
   });
 
   it("passes a trusted mode origin to the runtime and never queues a mode continuation", async () => {

@@ -202,17 +202,63 @@ function boundToolResultText(text: string): string {
 }
 
 /**
- * Output allowance one summary request gets: the smaller of 80% of the request
- * headroom and the model's own output budget. pi makes the same computation
- * when it caps the summary request, so the chunk planner and the guard agree.
+ * Share of the full model context window a standalone summary request may
+ * spend on output before the bounded summary cap applies (issue #3114).
+ * Decoupled from ordinary-request `requestHeadroom` so narrowing request
+ * headroom never truncates compaction summaries on small or medium windows.
+ */
+export const COMPACTION_SUMMARY_WINDOW_OUTPUT_RATIO = 0.2;
+
+function positiveLimit(value: number | undefined): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Math.max(1, Math.round(value));
+}
+
+/**
+ * The summary output allowance before the bounded summary cap applies
+ * (compaction-summary-budget.ts, issues #3099 / #3114): capped by the model's
+ * own output limit and by 20% of the model context window when known (falling
+ * back to 80% of `requestHeadroom` only for callers that pass headroom alone).
  */
 export function compactionSummaryOutputBudget(input: {
+  contextWindow?: number;
+  hardLimit?: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
 }): number {
+  const modelMax = positiveLimit(input.modelMaxTokens) ?? DEFAULT_MAX_TOKENS;
+  const window =
+    positiveLimit(input.contextWindow) ??
+    (typeof input.hardLimit === "number" && Number.isFinite(input.hardLimit) && input.hardLimit > 0
+      ? Math.round(input.hardLimit + Math.max(0, input.requestHeadroom))
+      : undefined);
+  const windowCap =
+    window !== undefined
+      ? Math.max(1, Math.floor(window * COMPACTION_SUMMARY_WINDOW_OUTPUT_RATIO))
+      : Math.max(1, Math.floor(Math.max(0, input.requestHeadroom) * 0.8));
+  return Math.min(windowCap, modelMax);
+}
+
+/**
+ * Largest output ceiling one summary request can send: the visible summary
+ * cap plus the largest reasoning reserve, never above the summary output
+ * allowance (see compaction-summary-budget.ts, issue #3099). The input limit
+ * reserves exactly this much, so a bounded summary leaves more room for its prompt.
+ */
+export function compactionSummaryRequestOutputCeiling(input: {
+  contextWindow?: number;
+  inputLimit?: number;
+  hardLimit: number;
+  requestHeadroom: number;
+  modelMaxTokens?: number;
+  summaryCap: number;
+  reasoningReserve: number;
+}): number {
   return Math.min(
-    Math.floor(input.requestHeadroom * 0.8),
-    Math.max(1, Math.round(input.modelMaxTokens || DEFAULT_MAX_TOKENS)),
+    compactionSummaryOutputBudget(input),
+    input.summaryCap + input.reasoningReserve,
   );
 }
 
@@ -220,25 +266,37 @@ export function compactionSummaryOutputBudget(input: {
  * Tokens the summary prompt may carry inside this window. A prompt at or above
  * it cannot be sent with room for the summary itself, so the guard rejects it —
  * and the chunk planner splits the range so every chunk stays below it.
+ * `outputCeiling` is the most one summary request may ask the provider for;
+ * without it the summary output allowance is reserved. Any independent model
+ * `inputLimit` also bounds the prompt so summary requests never exceed it.
  */
 export function compactionSummaryInputLimit(input: {
+  contextWindow?: number;
+  inputLimit?: number;
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
+  outputCeiling?: number;
 }): number {
-  return Math.max(
-    1,
-    input.hardLimit +
-      input.requestHeadroom -
-      compactionSummaryOutputBudget(input) -
-      COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS,
-  );
+  const window =
+    positiveLimit(input.contextWindow) ??
+    Math.max(1, Math.round(input.hardLimit + Math.max(0, input.requestHeadroom)));
+  const byWindow =
+    window -
+    (input.outputCeiling ?? compactionSummaryOutputBudget(input)) -
+    COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS;
+  const declaredInput = positiveLimit(input.inputLimit);
+  const byInput =
+    declaredInput !== undefined
+      ? declaredInput - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS
+      : byWindow;
+  return Math.max(1, Math.min(byWindow, byInput));
 }
 
 /**
  * Room one chunk keeps for the summary its prompt carries. The first chunk
- * carries `previousSummary`; every later chunk carries a summary no larger
- * than the model's output budget. The carried text is measured with the same
+ * carries `previousSummary`; every later chunk carries a running summary no
+ * larger than `outputBudget` — the bounded summary cap. The carried text is measured with the same
  * character estimate as {@link estimateSummaryPromptTokens}. Reserving it at
  * four characters per token under-counts the guard by 12.5%, and the chunk
  * margin applies only to what remains, so the first chunk can leave the window
@@ -303,7 +361,9 @@ export function planSummaryChunks(
     ...input.messagesToSummarize,
     ...(input.isSplitTurn ? input.turnPrefixMessages : []),
   ];
-  if (range.length === 0) return undefined;
+  // Splitting history cannot make room for a carried summary that already
+  // fills the window. Never manufacture a one-token chunk in that case.
+  if (range.length === 0 || options.reserveTokens >= options.summaryInputLimit) return undefined;
   const budget = Math.max(
     1,
     Math.floor(

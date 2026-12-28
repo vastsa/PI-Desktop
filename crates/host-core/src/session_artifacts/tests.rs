@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use std::fs;
 use tokio::sync::mpsc;
+mod continuations;
 mod review;
 
 struct Fixture {
@@ -110,6 +111,10 @@ async fn internal_turn_without_a_user_round_does_not_publish_or_retain_files() {
     }), sender).await.unwrap();
     assert_eq!(response["ok"], true);
     assert!(response["content"]["review"].is_object());
+    assert_eq!(
+        response["content"]["artifactError"]["code"],
+        "ARTIFACT_UNAVAILABLE"
+    );
     assert!(!std::iter::from_fn(|| receiver.try_recv().ok())
         .any(|raw| raw.contains("sessionArtifacts.changed")));
     let current = fixture.state.lock().await;

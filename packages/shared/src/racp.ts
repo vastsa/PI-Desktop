@@ -741,8 +741,8 @@ export function racpKindForAgentEvent(
     case "error":
       return { kind: "turn.failed", durable: true };
     case "usage":
-      return { kind: "turn.activity", durable: false };
     case "turn_start":
+    case "request_idle":
     case "turn_end":
     case "subagent_usage":
     case "status":
@@ -782,8 +782,8 @@ export function racpKindForAgentEvent(
 
 /** Every local `AgentEvent.type`, for completeness tests and generators. */
 export const LOCAL_AGENT_EVENT_TYPES: readonly AgentEvent["type"][] = [
-  "agent_start",
-  "agent_end",
+  "agent_start", "agent_end",
+  "request_idle",
   "turn_start",
   "turn_end",
   "usage",
