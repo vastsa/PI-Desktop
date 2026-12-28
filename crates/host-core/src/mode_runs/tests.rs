@@ -424,9 +424,12 @@ fn budget_limits_host_claims_only() {
     assert!(!settled.continue_run);
     assert_eq!(settled.run.state, RunState::BudgetExhausted);
     assert!(!claim(&fx, &settled.run, "t2", Origin::Host).claimed);
-    let user = claim(&fx, &settled.run, "t2", Origin::User);
+    // Resume keeps the limit: no Host turn can follow, so Main is asked to start none.
+    let resumed = control_run(&fx, &settled.run, ControlAction::Resume).unwrap();
+    assert_eq!(resumed.run.state, RunState::Running);
+    assert!(!resumed.continue_run);
+    let user = claim(&fx, &resumed.run, "t2", Origin::User);
     assert!(user.claimed);
-    assert_eq!(user.run.state, RunState::Running);
 }
 
 #[test]
