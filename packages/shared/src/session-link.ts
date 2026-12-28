@@ -48,6 +48,45 @@ export function parseSessionLinks(text: string): string[] {
   return found;
 }
 
+/** Strip CommonMark backtick code spans by matching exact backtick run lengths. */
+function stripInlineCodeSpans(text: string): string {
+  if (!text.includes("`")) return text;
+  let result = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "`") {
+      result += text[i++];
+      continue;
+    }
+    let runEnd = i;
+    while (runEnd < text.length && text[runEnd] === "`") runEnd++;
+    const runLen = runEnd - i;
+    let j = runEnd;
+    let matchedEnd = -1;
+    while (j < text.length) {
+      if (text[j] !== "`") {
+        j++;
+        continue;
+      }
+      let closeEnd = j;
+      while (closeEnd < text.length && text[closeEnd] === "`") closeEnd++;
+      if (closeEnd - j === runLen) {
+        matchedEnd = closeEnd;
+        break;
+      }
+      j = closeEnd;
+    }
+    if (matchedEnd !== -1) {
+      result += " ";
+      i = matchedEnd;
+    } else {
+      result += text.slice(i, runEnd);
+      i = runEnd;
+    }
+  }
+  return result;
+}
+
 /** Only explicit prose links or a standalone conversation UUID can cross projects. */
 export function explicitSessionTargets(content: string): string[] {
   const text = content.trim();
@@ -70,7 +109,7 @@ export function explicitSessionTargets(content: string): string[] {
     }
     return !/^[ \t]*>/.test(line);
   });
-  return parseSessionLinks(prose.join("\n").replace(/\x60[^\x60]*\x60/g, " "));
+  return parseSessionLinks(stripInlineCodeSpans(prose.join("\n")));
 }
 
 /** Whether one token is a session link, used by renderer mention parsing. */

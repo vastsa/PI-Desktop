@@ -27,6 +27,14 @@ describe("session links", () => {
     expect(explicitSessionTargets(text)).toEqual(["before", "between", "after"]);
   });
 
+  it("ignores multi-backtick inline code spans and keeps unmatched backticks as prose", () => {
+    const hidden = formatSessionLink("example");
+    expect(explicitSessionTargets("`` `" + hidden + "` `` " + formatSessionLink("real"))).toEqual(["real"]);
+    expect(explicitSessionTargets("```" + hidden + "``` " + formatSessionLink("inline"))).toEqual(["inline"]);
+    expect(explicitSessionTargets("``inside `code` " + hidden + "``")).toEqual([]);
+    expect(explicitSessionTargets("unmatched ` " + formatSessionLink("kept"))).toEqual(["kept"]);
+  });
+
   it("normalizes standalone UUIDs without changing case-sensitive link tokens", () => {
     const id = "acf45b8e-c537-45f5-a447-456613651fde";
     expect(explicitSessionTargets(id.toUpperCase())).toEqual([id]);
