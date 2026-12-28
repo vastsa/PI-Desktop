@@ -1118,6 +1118,19 @@ export type PluginRunResult = {
   sessionId?: string;
   /** A save error is separate from the outcome of the run. */
   saveError?: string;
+  /** Sanitized terminal failure. Never contains raw provider or tool messages. */
+  error?: {
+    code: string;
+    stage: "setup" | "context" | "model" | "validation" | "tool" | "finalize";
+    retryable: boolean;
+    toolName?: string;
+    turn?: number;
+  };
+  recoveredToolErrors?: number;
+  retryCount?: number;
+  /** Accepted sends that never reached a model dispatch. */
+  pendingMessageCount?: number;
+  undeliveredMessageIds?: string[];
   text: string;
   stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
   turns: number;
@@ -1138,6 +1151,8 @@ export type PluginRunControl =
 
 export type PluginRunStatus = {
   runId: string;
+  /** Returned in message order by send; acceptance does not guarantee dispatch. */
+  acceptedMessageIds?: string[];
   agentId?: string;
   sessionId?: string;
   state: "queued" | "running" | "paused" | "stopping" | "finished";

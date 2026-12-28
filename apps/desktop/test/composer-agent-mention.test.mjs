@@ -11,13 +11,15 @@ const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { IPC, serializeInlineComposerFileReferences } = await import("@pi-desktop/shared");
 
 /** Drive the real prompt channel; only host, sidecar and launch are stubbed. */
-function promptFixture({ mode = "agent", projectPath = null, skills = [], templates = [], scheduledRunsBySession } = {}) {
+function promptFixture({ reference, mode = "agent", projectPath = null, skills = [], templates = [], scheduledRunsBySession } = {}) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
+    if (method === "project.groups.list") return { groups: ["/current", "/other"].map(path => ({ roots: [{ path }] })) };
+    if (reference && params?.id === reference.id && ["session.getMetadata", "session.get"].includes(method)) return { session: reference };
     if (method === "session.get") return { session: { id: "s", mode, projectPath, messages: [] } };
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};
@@ -63,12 +65,33 @@ function promptFixture({ mode = "agent", projectPath = null, skills = [], templa
       await handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content, ...extra });
       return calls.find((call) => call.method === "session.appendMessage").params.message;
     },
+    async steerRequest(request) {
+      await handlers.get(IPC.invoke.agentSteer)(request);
+    },
     async promptRequest(request) {
       await handlers.get(IPC.invoke.agentPrompt)(request);
     },
     sidecarCalls,
   };
 }
+
+test("only a local Composer submission can quote another project's session in a prompt or steer", async () => {
+  const { markComposerReferences } = await import("../electron/main/session-references.ts");
+  const id = "acf45b8e-c537-45f5-a447-456613651fde";
+  const reference = { projectPath: "/other", id, title: "Notes", messages: [{ content: "unique source marker" }] };
+  for (const steer of [false, true]) {
+    for (const submitted of [false, true]) {
+      const fixture = promptFixture({ projectPath: "/current", reference });
+      const request = { sessionId: "s", expectedTurnId: "turn-1", content: "Read pi-desktop://session/" + id, composerInputTargets: [id] };
+      if (submitted) markComposerReferences(request);
+      if (steer) await fixture.steerRequest(request);
+      else await fixture.promptRequest(request);
+      const { params } = fixture.sidecarCalls.find(c => c.method === (steer ? "agent.steer" : "agent.prompt"));
+      assert.equal(params.attachments.some(a => a.kind === "session" && a.path === id && a.text.includes("unique source marker")), submitted);
+      if (steer) assert.equal(Boolean(params.message.attachments?.some(a => a.ref === id)), submitted);
+    }
+  }
+});
 
 test("a scheduled prompt binds only its claimed run at turn admission", async () => {
   const { claimScheduledRun, peekScheduledRun } = await import("../electron/main/runtime/scheduled-runner.ts");
