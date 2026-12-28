@@ -592,6 +592,20 @@ window; opening a normal panel afterward must still work.
 - **Acceptance**: G (theme contribution) + Security
 - **Status**: Unit-covered (`plugin-themes.test.mjs`, `theme-css` SDK tests, host-core package-relative asset/install tests). `test:e2e:window-controls` selects an authorized test plugin theme with `cornerRadius: 0` and returns to a built-in theme, verifying the native shape follows both choices. The broader asset visual scenario remains Draft.
 
+## E2E-PLUGIN-theme-editor-layout-and-keyboard
+
+- **Preconditions**: A local chat has a theme editor shortcut and another work-panel tab.
+- **Steps**: Open the editor from the sidebar. Focus a sample button and press Space in interaction mode, then try Space-drag in design mode. Switch tabs, resize the panel and deliver a pending split or exit request from the editor.
+- **Expected**: Only the visible editor shortcut is current. Space activates the button in interaction mode and pans with a drag in design mode. The delayed request releases editing without changing the selected tab or overwriting its new width. Reopening the editor uses its own width preference.
+- **Specs linked**: `07-plugins/README.md` (layout and session ownership).
+
+## E2E-PLUGIN-interactive-theme-canvas
+
+- **Preconditions**: Open a live theme canvas with the sample conversation in interaction mode.
+- **Steps**: Style the chat surface with a background image, scroll and reset the sample conversation. Switch model sources, search and select a model, open mode and permission menus, insert and remove `@` and `/` references. Open the session context card, collapse and expand changes, inspect usage, then open Appearance settings and its theme menu.
+- **Expected**: The background remains visible through the transcript and beside the composer after reset. Rows fade at the composer boundary as in an installed theme. Production controls use the canvas CSS, including portaled menus. Sample models, references, file changes and usage are local to the frame. No workspace access, model execution, plugin card calls or host theme selection occurs.
+- **Specs linked**: `07-plugins/README.md` (interactive theme authoring).
+
 ## E2E-PLUGIN-runtime-theme-apis
 
 - **Preconditions**: A plugin with `ui.theme` that can drive `pi.app.setTheme` and `pi.themes.upsert` / `remove` (panel or command). Settings → Appearance shows the searchable theme picker.
@@ -1404,6 +1418,18 @@ window; opening a normal panel afterward must still work.
   save/reopen/edit/reset is covered by `plugin-settings-json-user-path.test.mjs`
   in an isolated Electron renderer with a settings IPC fixture; full desktop
   journey Draft (run only in a capable environment when this surface changes)
+
+## E2E-plugin-work-panel-focus
+
+1. Grant `ui.view` to a work panel view with `layout: "focus"` and `sidebarEntry: true`.
+   In a local conversation resize both columns, close the dock, and click the shortcut.
+2. Verify one maximized tab, a collapsed sidebar and no new center-page route.
+   Request `view.setLayout` with `mode: "split"`, reveal again, and check that
+   the same tab stays beside chat with the original widths and sidebar state.
+3. Maximize via the toolbar, then request `exit`. Verify the closed dock and
+   original sidebar. Repeat with a manually collapsed sidebar and an open dock.
+4. Switch tabs, switch sessions, and disable the plugin while focused in separate
+   runs. Verify no stale maximization or changes to a different session's tabs.
 
 ## E2E-152: A plugin contributes a work panel view
 
@@ -2495,6 +2521,15 @@ window; opening a normal panel afterward must still work.
      Continue a persistent session with its original plugin and `agentId`;
      reject other ownership. Verify `Delegate` emits an event only for an
      allowed target and does not launch another agent.
+  8. Read a missing file, write once, attempt an unmatched edit and an invalid
+     search, then read the original content. Check sanitized tool results,
+     recovery count and a single 429 retry after the write without replaying it.
+  9. Unit coverage only (not part of the loopback fixture): mix valid and invalid arguments, repeat
+     identical failures three times and try a denied batch. Check bounded
+     retries on 429, no replay after streaming, and no retry after cancellation.
+     Exhaust the budget before dispatching a queued send and compare its ID
+     with the undelivered list. Stop during save and cleanup; a settled answer
+     must survive both, with save uncertainty reported separately.
 - **Specs linked**: `07-plugins/03-plugin-api.md`,
   `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
 - **Acceptance**: G (plugin agent tools), F (persistence), Security
@@ -2503,7 +2538,9 @@ window; opening a normal panel afterward must still work.
   ([loopback fixture](../../../../scripts/e2e-plugin-agent-run.mjs)): process
   bridge, cache grouping across restart, isolation, the legacy save path,
   streamed output, event-based delegation, project documents and memory,
-  private continuation after restart, cross-agent denial, and visible project chats.
+  private continuation after restart, cross-agent denial, visible project chats,
+  file error recovery and a 429 retry after a successful write. Step 9 is covered
+  separately by the plugin agent runtime, retry and Desktop queue tests.
   Remaining review/interaction steps are not implied by the fixture.
 
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable

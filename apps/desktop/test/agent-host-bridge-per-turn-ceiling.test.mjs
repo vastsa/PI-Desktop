@@ -22,6 +22,7 @@ const { IPC } = await import("@pi-desktop/shared");
  */
 function fixture({ sessionPermissionMode, queueEntries = [] }) {
   const prompts = [];
+  const dispatched = Promise.withResolvers();
   const pushed = [];
   const host = {
     async call(method, params) {
@@ -37,6 +38,7 @@ function fixture({ sessionPermissionMode, queueEntries = [] }) {
           },
         };
       }
+      if (method === "permissions.pending") return { requests: [] };
       if (method === "session.queueList") return { entries: queueEntries };
       if (method === "session.queuePush") {
         pushed.push(params);
@@ -58,11 +60,12 @@ function fixture({ sessionPermissionMode, queueEntries = [] }) {
     log: () => undefined,
     async invoke(channel, [request]) {
       prompts.push({ channel, request });
+      dispatched.resolve();
       const turnId = `runtime-${prompts.length}`;
       return { accepted: true, turnId };
     },
   });
-  return { bridge, prompts, pushed, setBusy: (value) => { busy = value; } };
+  return { bridge, prompts, pushed, dispatched: dispatched.promise, setBusy: (value) => { busy = value; } };
 }
 
 async function callStart(bridge, principal, effective) {
@@ -175,6 +178,55 @@ test("a queued remote turn keeps its ceiling in the durable queue record", async
   assert.equal(queued.turn.status, "queued");
   assert.equal(pushed.at(-1)?.permissionCeiling, "ask");
   assert.equal(prompts.length, 0, "nothing runs while the session is busy");
+});
+
+test("explicit targets survive direct, queued and promoted dispatch but not serialization", async () => {
+  const { markComposerReferences } = await import("../electron/main/session-references.ts");
+  const { COMPOSER_REFERENCES } = await import("@pi-desktop/agent-host");
+  for (const route of ["direct", "queued", "steer"]) {
+    for (const user of [true, false]) {
+      const { bridge, prompts, pushed, setBusy, dispatched } = fixture({ sessionPermissionMode: "ask" });
+      if (route === "steer") await callStart(bridge, DESKTOP_PRINCIPAL);
+      if (route === "queued") setBusy(true);
+      const draft = { sessionId: "s1", content: "pi-desktop://session/other", composerInputTargets: ["other"], immediateSend: route === "steer" };
+      if (user) markComposerReferences(draft);
+      await bridge.queue.push(draft);
+      if (route === "queued") {
+        assert.equal(prompts.length, 0);
+        assert.equal(pushed[0][COMPOSER_REFERENCES], undefined);
+        setBusy(false);
+        bridge.agentHost.kick("s1");
+        await dispatched;
+      }
+      const { channel, request } = prompts.at(-1);
+      assert.equal(channel, route === "steer" ? IPC.invoke.agentSteer : IPC.invoke.agentPrompt);
+      assert.deepEqual(request[COMPOSER_REFERENCES], user ? ["other"] : undefined);
+      assert.equal(JSON.parse(JSON.stringify(request))[COMPOSER_REFERENCES], undefined);
+    }
+  }
+});
+
+test("restoring a queued reference reports the missing excerpt, not a fresh read", async () => {
+  const { markComposerReferences, withReferenceStatus, resolveSessionReferences } = await import("../electron/main/session-references.ts");
+  const first = fixture({ sessionPermissionMode: "ask" });
+  first.setBusy(true);
+  const draft = { sessionId: "s1", content: "pi-desktop://session/other", composerInputTargets: ["other"] };
+  markComposerReferences(draft);
+  await first.bridge.queue.push(draft);
+  const restored = fixture({ sessionPermissionMode: "ask", queueEntries: structuredClone(first.pushed) });
+  await restored.bridge.attach("s1");
+  await restored.dispatched;
+  const { request } = restored.prompts[0];
+  const methods = [];
+  const host = { async call(method) {
+    methods.push(method);
+    if (method === "project.groups.list") return { groups: ["/a", "/b"].map(path => ({ roots: [{ path }] })) };
+    return { session: { id: "other", projectPath: "/b", messages: [{ content: "private" }] } };
+  } };
+  const result = await resolveSessionReferences({ host, logger: { app() {} }, projectPath: "/a", ...request });
+  assert.deepEqual(result, []);
+  assert.ok(!methods.includes("session.get"));
+  assert.match(withReferenceStatus(request.content, request, result), /session_reference_unavailable/);
 });
 
 test("only a promoted draft opens a prompt with the internal quiet-window marker", async () => {

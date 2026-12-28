@@ -578,8 +578,8 @@ const {
 } = applicationLifecycle;
 
 wirePluginThemeRuntimeServices({
-  plugins,
-  getHost,
+  plugins, getHost,
+  appearance: applicationAppearanceState,
   sendToRenderer,
   applyAppThemePreference,
   broadcastAppearance,

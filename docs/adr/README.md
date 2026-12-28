@@ -356,6 +356,7 @@ git history.
 | 0260 | [Plugin runtime theme APIs and sidebar image token](0260-plugin-runtime-theme-apis.md) | Accepted for implementation |
 | 0265 | [Priority block and row actions for the Host-owned turn queue](0265-turn-queue-priority-block-and-row-actions.md) | Accepted for implementation (D429; amends ADR 0213 / 0118) |
 | session-content-search | [Discover sessions by indexed message text](session-content-search.md) | Accepted |
+| explicit-local-session-references | [Explicit local session references](explicit-local-session-references.md) | Proposed |
 | transcript-reading-ownership | [Share renderer history and search views](transcript-reading-ownership.md) | Accepted |
 | 0266 | [Plugin fs roots follow the calling session](0266-plugin-fs-root-follows-the-calling-session.md) | Accepted (D093) |
 | tray-session-shortcuts | [Bounded session navigation in the native tray](tray-session-shortcuts.md) | Accepted (amends ADR 0078; issue #293) |
@@ -478,3 +479,10 @@ git history.
 | stateful-sharded-pr-review | [Stateful incremental and sharded automated PR reviews](stateful-sharded-pr-review.md) | Accepted |
 | global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |
 | session-experts-and-task-slots | [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](session-experts-and-task-slots.md) | Accepted (#3008) |
+| theme-authoring-preview | [Isolated theme authoring and time-limited trials](theme-authoring-preview.md) | Proposed |
+| plugin-composer-reference | [Append references in the live composer](plugin-composer-reference.md) | Proposed |
+| plugin-panel-capture | [Capture a plugin surface](plugin-panel-capture.md) | Proposed |
+| plugin-project-roots | [Process-local project directory grants](plugin-project-roots.md) | Proposed |
+| plugin-submitted-references | [Reference receipts and tool attribution](plugin-submitted-references.md) | Proposed |
+| plugin-view-placement | [Move live views between windows](plugin-view-placement.md) | Proposed |
+| plugin-wide-split | [Transient wide split for editors](plugin-wide-split.md) | Proposed |

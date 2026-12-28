@@ -2,7 +2,7 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from "nod
 import { zstdDecompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { genericModelConfig } from "./model-capabilities.js";
-import { runPluginAgent, type PluginAgentRunInput, type PluginAgentTool } from "./plugin-agent-run.js";
+import { PluginAgentHostCheckError, runPluginAgent, type PluginAgentRunInput, type PluginAgentTool } from "./plugin-agent-run.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
 
 type Captured = {
@@ -42,6 +42,25 @@ function sse(res: ServerResponse, events: (string | ({ type?: string } & Record<
     : `${event.type ? `event: ${event.type}\n` : ""}data: ${JSON.stringify(event)}\n\n`).join(""));
 }
 
+function anthropicReply(res: ServerResponse, calls: { id: string; name: string; args: string }[] | string) {
+  sse(res, [
+    { type: "message_start", message: { id: "msg_fixture", type: "message", role: "assistant", model: "fixture",
+      content: [], stop_reason: null, usage: { input_tokens: 12, output_tokens: 0 } } },
+    ...(typeof calls === "string" ? [
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: calls } },
+      { type: "content_block_stop", index: 0 },
+    ] : calls.flatMap(({ id, name, args }, index) => [
+      { type: "content_block_start", index, content_block: { type: "tool_use", id, name, input: {} } },
+      { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: args } },
+      { type: "content_block_stop", index },
+    ])),
+    { type: "message_delta", delta: { stop_reason: typeof calls === "string" ? "end_turn" : "tool_use", stop_sequence: null },
+      usage: { output_tokens: 3 } },
+    { type: "message_stop" },
+  ]);
+}
+
 const usage = (details?: object) => ({ prompt_tokens: 20, completion_tokens: 4, total_tokens: 24,
   ...(details ? { prompt_tokens_details: details } : {}),
 });
@@ -51,6 +70,7 @@ const lookup = (execute: PluginAgentTool["execute"]): PluginAgentTool => ({
   parameters: { type: "object", required: ["q"], properties: { q: { type: "string" } }, additionalProperties: false },
   execute,
 });
+const read = (execute: PluginAgentTool["execute"]): PluginAgentTool => ({ ...lookup(execute), name: "Read" });
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -107,6 +127,16 @@ describe("headless plugin agent over loopback", () => {
       messages: [{ role: "user", content: "question" }], signal: new AbortController().signal, tools: [], ...overrides,
     };
   }
+
+  it("forwards the provider call ID separately from each tool's validated arguments", async () => {
+    handler = (_request, res) => requests.length === 1
+      ? chat(res, [query("first", "call_a"), query("second", "call_b")])
+      : chat(res, "done");
+    const execute = vi.fn(async () => "ok");
+    const result = await runPluginAgent(input({ tools: [lookup(execute)] }));
+    expect(result.stopReason).toBe("completed");
+    expect(execute.mock.calls).toEqual([[{ q: "first" }, "call_a"], [{ q: "second" }, "call_b"]]);
+  });
 
   it("replays only each concurrent run's explicit prefix, model calls, and tool output", async () => {
     handler = ({ body }, res) => {
@@ -290,7 +320,7 @@ describe("headless plugin agent over loopback", () => {
     const result = await runPluginAgent(input({ maxTokens: 128, tools: [lookup(execute)] }));
     expect(result).toMatchObject({ stopReason: "max_tokens", turns: 2, toolCalls: 1,
       usage: { inputTokens: 100, outputTokens: 8, cacheReadTokens: 14, cacheWriteTokens: 6 } });
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "term" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "term" }, "call_1");
     const caps = requests.map(({ body }) => body.max_tokens ?? body.max_completion_tokens ?? Infinity);
     expect(caps[0]).toBeLessThan(128);
     expect(caps[1]).toBeLessThan(64);
@@ -433,26 +463,135 @@ describe("headless plugin agent over loopback", () => {
       "example", "answer", [{ type: "text", text: "question" },
         { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }], "queued",
     ]);
-    for (const overrides of [
-      { attachments: [{ ...attachment, data: "not base64" }] },
-      { attachments: [{ ...attachment, mimeType: "image/svg+xml" }] },
-      { attachments: [{ ...attachment, mimeType: "image/jpeg" }] },
-      { attachments: Array.from({ length: 9 }, () => attachment) },
-      { attachments: [attachment], messages: [{ role: "assistant" as const, content: "no user" }] },
-      { attachments: [attachment], provider: provider() },
-    ]) {
-      expect(await runPluginAgent(input({ provider: config, ...overrides }))).toMatchObject({ stopReason: "failed", turns: 0 });
+    for (const [overrides, code] of [
+      [{ attachments: [{ ...attachment, data: "not base64" }] }, "IMAGE_UNSUPPORTED"],
+      [{ attachments: [{ ...attachment, mimeType: "image/svg+xml" }] }, "IMAGE_UNSUPPORTED"],
+      [{ attachments: [{ ...attachment, mimeType: "image/jpeg" }] }, "IMAGE_UNSUPPORTED"],
+      [{ attachments: Array.from({ length: 9 }, () => attachment) }, "IMAGE_TOO_LARGE"],
+      [{ attachments: [attachment], messages: [{ role: "assistant", content: "no user" }] }, "IMAGE_UNSUPPORTED"],
+      [{ attachments: [attachment], provider: provider() }, "IMAGE_UNSUPPORTED"],
+    ] satisfies [Partial<PluginAgentRunInput>, string][]) {
+      expect(await runPluginAgent(input({ provider: config, ...overrides }))).toMatchObject({ stopReason: "failed", turns: 0,
+        error: { code, stage: "context", retryable: false } });
     }
     expect(requests).toHaveLength(1);
   });
 
-  it("distinguishes missing usage, denied tools, invalid arguments, budget, and sanitized failures", async () => {
-    const execute = vi.fn(async () => "never");
-    handler = (_request, res) => chat(res, [query("term"), { name: "undeclared", args: "{}", id: "call_bad" }], usage());
-    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "denied", turns: 1, toolCalls: 0,
-      usage: { inputTokens: 20, outputTokens: 4, incomplete: true } });
-    handler = (_request, res) => chat(res, [{ name: "lookup", args: "{}" }]);
+  it("feeds validation and trusted built-in errors back in order without skipping successful siblings", async () => {
+    const execute = vi.fn(async ({ q }) => {
+      if (q === "missing") throw Object.assign(new Error("private path"), { recoverableCode: "FILE_NOT_FOUND" });
+      return "tool output";
+    });
+    const onEvent = vi.fn();
+    handler = (_request, res) => anthropicReply(res, requests.length === 1 ? [
+      { name: "Read", args: "{}", id: "invalid_args" },
+      { name: "Read", args: '{"q":"missing"}', id: "missing_file" },
+      { name: "Read", args: '{"q":"ok"}', id: "valid" },
+    ] : "recovered");
+    const result = await runPluginAgent(input({ provider: provider({ apiStyle: "anthropic_messages" }), tools: [read(execute)], onEvent }));
+    expect(result).toMatchObject({ stopReason: "completed", text: "recovered", turns: 2, toolCalls: 2, recoveredToolErrors: 2 });
+    expect(execute.mock.calls).toEqual([[{ q: "missing" }, "missing_file"], [{ q: "ok" }, "valid"]]);
+    expect(onEvent.mock.calls.map(([event]) => event.type)).toEqual(["turn", "tool", "tool", "turn", "text"]);
+    const content = requests[1]?.body.messages?.at(-1)?.content;
+    expect(content).toEqual([
+      expect.objectContaining({ tool_use_id: "invalid_args", is_error: true }),
+      expect.objectContaining({ tool_use_id: "missing_file", is_error: true }),
+      expect.objectContaining({ tool_use_id: "valid", content: expect.stringContaining("tool output") }),
+    ]);
+    expect(JSON.stringify(content)).toContain("TOOL_INVALID_ARGUMENTS");
+    expect(JSON.stringify(content)).toContain("FILE_NOT_FOUND");
+    expect(JSON.stringify(content)).not.toContain("private path");
+  });
+
+  it.each(["duplicate", "   "])("rejects a batch with a later invalid ID (%j) before effects", async id => {
+    const execute = vi.fn(async () => "not reached");
+    handler = (_request, res) => chat(res, [query("first", "duplicate"), query("second", id)]);
     expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "failed", turns: 1, toolCalls: 0 });
+    expect(execute).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("does not let a later call reuse the ID of an earlier rejected argument set", async () => {
+    const execute = vi.fn(async () => "not reached");
+    handler = (_request, res) => chat(res, requests.length === 1
+      ? [{ name: "lookup", id: "call", args: "{}" }]
+      : [query("now valid", "call")]);
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "failed",
+      turns: 2, toolCalls: 0, recoveredToolErrors: 1, error: { code: "MODEL_RESPONSE_ERROR", stage: "validation" } });
+    expect(execute).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(2);
+  });
+
+  it("stops on the third consecutive equivalent failure and does not dispatch remaining calls", async () => {
+    const execute = vi.fn(async () => { throw { recoverableCode: "FILE_NOT_FOUND" }; });
+    const later = vi.fn(async () => "not reached");
+    const tool = read(execute);
+    tool.parameters = { type: "object", required: ["nested"], properties: { nested: { type: "object" } } };
+    handler = (_request, res) => chat(res, [
+      { name: "Read", args: requests.length === 2 ? '{"nested":{"b":2,"a":1}}' : '{"nested":{"a":1,"b":2}}', id: `call_${requests.length}` },
+      ...(requests.length === 3 ? [query("later", "later")] : []),
+    ]);
+    expect(await runPluginAgent(input({ tools: [tool, lookup(later)] }))).toMatchObject({
+      stopReason: "failed", turns: 3, toolCalls: 3, recoveredToolErrors: 2,
+      error: { code: "TOOL_REPEATED_FAILURE", stage: "tool", retryable: false, toolName: "Read", turn: 3 },
+    });
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(later).not.toHaveBeenCalled();
+    expect(requests[1]?.body.messages?.at(-1)?.content).not.toContain("different approach");
+    expect(requests[2]?.body.messages?.at(-1)?.content).toContain("Change the arguments or use a different approach");
+    expect(requests).toHaveLength(3);
+  });
+
+  it("resets the streak after a successful tool call or a change of error with identical arguments", async () => {
+    const missing = "FILE_NOT_FOUND";
+    const outcomes = [missing, missing, "RESULT_TOO_LARGE", missing, missing, null, missing, missing];
+    const execute = vi.fn(async () => {
+      const recoverableCode = outcomes[execute.mock.calls.length - 1];
+      if (recoverableCode) throw { recoverableCode };
+      return "success";
+    });
+    handler = (_request, res) => chat(res, requests.length === 1
+      ? outcomes.map((_, index) => ({ ...query("same args", `call_${index}`), name: "Read" }))
+      : "done");
+    expect(await runPluginAgent(input({ tools: [read(execute)] }))).toMatchObject({
+      stopReason: "completed", turns: 2, toolCalls: 8, recoveredToolErrors: 7,
+    });
+    const toolOutputs = requests[1]?.body.messages?.filter(message => message.role === "tool");
+    expect(toolOutputs?.filter(message => String(message.content).includes("different approach"))
+      .map(message => message.tool_call_id)).toEqual(["call_1", "call_4", "call_7"]);
+  });
+
+  it("distinguishes a host fence failure from an external tool using the same error code", async () => {
+    handler = (_request, res) => chat(res, [query("term")]);
+    for (const trusted of [true, false]) {
+      const result = await runPluginAgent(input({ tools: [lookup(async () => {
+        if (trusted) throw new PluginAgentHostCheckError();
+        throw { code: "HOST_CHECK_FAILED" };
+      })] }));
+      expect(result).toMatchObject({ stopReason: "failed", error: { stage: "tool", retryable: false,
+        code: trusted ? "HOST_CHECK_FAILED" : "TOOL_OUTCOME_UNKNOWN" } });
+    }
+  });
+
+  it("never turns an external lookalike error into a model tool result", async () => {
+    const execute = vi.fn(async () => { throw { recoverableCode: "FILE_NOT_FOUND", message: "private external failure" }; });
+    handler = (_request, res) => chat(res, [query("first", "first"), query("second", "second")]);
+    const result = await runPluginAgent(input({ tools: [lookup(execute)] }));
+    expect(result).toMatchObject({ stopReason: "failed", turns: 1, toolCalls: 1,
+      error: { code: "TOOL_OUTCOME_UNKNOWN", stage: "tool", retryable: false, toolName: "lookup", turn: 1 } });
+    expect(result.recoveredToolErrors).toBeUndefined();
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" }, "first");
+    expect(JSON.stringify(result)).not.toContain("private external failure");
+  });
+
+  it("distinguishes missing usage, denied tools, budget, and sanitized failures", async () => {
+    const execute = vi.fn(async () => "never");
+    handler = (_request, res) => chat(res, [
+      { name: "lookup", args: "{}", id: "bad" }, { name: "undeclared", args: "{}", id: "bad" },
+    ], usage());
+    expect(await runPluginAgent(input({ tools: [lookup(execute)] }))).toMatchObject({ stopReason: "denied", turns: 1, toolCalls: 0,
+      usage: { inputTokens: 20, outputTokens: 4, incomplete: true },
+      error: { code: "PERMISSION_DENIED", stage: "validation", retryable: false, turn: 1 } });
     handler = (_request, res) => chat(res, [query("term")]);
     expect(await runPluginAgent(input({ tools: [lookup(execute)], maxTurns: 1 }))).toMatchObject({ stopReason: "max_turns", turns: 1, toolCalls: 0 });
     expect(execute).not.toHaveBeenCalled();
@@ -467,8 +606,102 @@ describe("headless plugin agent over loopback", () => {
     handler = (_request, res) => { res.writeHead(500); res.end("private-provider-error"); };
     const result = await runPluginAgent(input());
     expect(result).toMatchObject({ stopReason: "failed", turns: 1, toolCalls: 0 });
-    expect(requests).toHaveLength(6);
+    expect(requests).toHaveLength(5);
     expect(JSON.stringify(result)).not.toContain("private-provider-error");
+  });
+
+  it.each([
+    [401, "incorrect API key", "MODEL_AUTH_FAILED", "model"],
+    [404, "model not found", "MODEL_UNAVAILABLE", "model"],
+    [400, "maximum context length exceeded", "CONTEXT_OVERFLOW", "context"],
+    [503, "upstream unavailable", "MODEL_RESPONSE_ERROR", "model"],
+  ])("returns a sanitized terminal error for HTTP %i", async (status, detail, code, stage) => {
+    handler = (_request, res) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `${detail}: private response payload` } }));
+    };
+    const beforeRetry = vi.fn(async () => undefined);
+    const result = await runPluginAgent(input({ beforeRetry }));
+    expect(result).toMatchObject({ stopReason: "failed", turns: 1,
+      error: { code, stage, retryable: false, turn: 1 } });
+    expect(JSON.stringify(result)).not.toContain("private response payload");
+    expect(requests).toHaveLength(1);
+    expect(beforeRetry).not.toHaveBeenCalled();
+  });
+
+  it("retries a loopback 429 without double-counting the turn or changing the no-auth request", async () => {
+    const dispatched = vi.fn();
+    const beforeTurn = vi.fn(async () => ["queued"]);
+    const beforeRetry = vi.fn(async () => {
+      expect(requests).toHaveLength(1);
+      expect(dispatched.mock.calls).toEqual([[1]]);
+    });
+    handler = (_request, res) => {
+      if (requests.length === 1) {
+        res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
+        res.end('{"error":{"message":"private rate limit detail"}}');
+      } else chat(res, "retried", usage());
+    };
+    const onEvent = vi.fn();
+    const result = await runPluginAgent(input({ provider: provider({ authKind: "none" }),
+      dispatched, beforeTurn, beforeRetry, onEvent }));
+    expect(result).toMatchObject({ stopReason: "completed", text: "retried", turns: 1, retryCount: 1,
+      usage: { inputTokens: 20, outputTokens: 4 } });
+    expect(result.error).toBeUndefined();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.body).toEqual(requests[0]?.body);
+    expect(requests[0]?.body.messages?.at(-1)?.content).toBe("queued");
+    expect(requests.every(request => !request.headers.authorization)).toBe(true);
+    expect(dispatched.mock.calls).toEqual([[1]]);
+    expect(beforeTurn).toHaveBeenCalledOnce();
+    expect(beforeRetry).toHaveBeenCalledOnce();
+    expect(onEvent.mock.calls.filter(([event]) => event.type === "turn")).toEqual([[{ type: "turn", turn: 1 }]]);
+
+    expect(await runPluginAgent(input({ dispatched, maxTokens: 1 }))).toMatchObject({ stopReason: "max_tokens", turns: 0 });
+    expect(requests).toHaveLength(2);
+    expect(dispatched.mock.calls).toEqual([[1]]);
+  });
+
+  it("reports long Retry-After as rate limiting rather than a run timeout", async () => {
+    handler = (_request, res) => {
+      res.writeHead(429, { "retry-after": "180", "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Too many requests" } }));
+    };
+    const result = await runPluginAgent(input());
+    expect(result).toMatchObject({ stopReason: "failed", error: { code: "MODEL_RATE_LIMITED", retryable: true } });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("does not retry or expose terminal 429 quota errors even if the adapter drops the code", async () => {
+    handler = (_request, res) => {
+      res.writeHead(429, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: 1308, message: "private provider detail" } }));
+    };
+    const result = await runPluginAgent(input());
+    expect(result).toMatchObject({ stopReason: "failed", error: { code: "MODEL_RESPONSE_ERROR", retryable: false } });
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain("private");
+  });
+
+  it.each(["turn", "retry"])("fails closed on a non-permission host check before %s", async phase => {
+    handler = (_request, res) => { res.writeHead(429); res.end(); };
+    const check = async () => { throw new Error("private host failure"); };
+    const result = await runPluginAgent(input(phase === "turn" ? { beforeTurn: check } : { beforeRetry: check }));
+    expect(result).toMatchObject({ stopReason: "failed", error: { code: "HOST_CHECK_FAILED", retryable: false } });
+    expect(requests).toHaveLength(phase === "turn" ? 0 : 1);
+    expect(JSON.stringify(result)).not.toContain("private");
+  });
+
+  it("stops before a retry if the host revokes permission", async () => {
+    handler = (_request, res) => { res.writeHead(429, { "retry-after": "0" }); res.end("private response"); };
+    const beforeRetry = vi.fn(async () => { throw { code: "DENIED", message: "private denial" }; });
+    const result = await runPluginAgent(input({ beforeRetry }));
+    expect(result).toMatchObject({ stopReason: "denied", turns: 1, toolCalls: 0,
+      error: { code: "PERMISSION_DENIED", retryable: false, turn: 1 } });
+    expect(result.retryCount).toBeUndefined();
+    expect(beforeRetry).toHaveBeenCalledOnce();
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain("private");
   });
 
   it("cancels an in-flight model request and abandons a timed-out tool without starting later calls", async () => {
@@ -489,9 +722,10 @@ describe("headless plugin agent over loopback", () => {
     const running = runPluginAgent(input({ signal: timed.signal, tools: [lookup(execute)] }));
     await started.promise;
     timed.abort("timeout");
-    expect(await running).toMatchObject({ stopReason: "timeout", turns: 1, toolCalls: 1 });
+    expect(await running).toMatchObject({ stopReason: "timeout", turns: 1, toolCalls: 1,
+      error: { code: "TOOL_OUTCOME_UNKNOWN", stage: "tool", retryable: false, toolName: "lookup", turn: 1 } });
     toolResult.reject(new Error("late tool failure"));
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "first" }, "call_1");
     expect(requests).toHaveLength(2);
   });
 });

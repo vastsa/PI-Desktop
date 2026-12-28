@@ -213,6 +213,17 @@ test("sending a Goal returns only its input mode to Agent and keeps newer model 
   assert.equal(f.get().sessions[0].modelId, "new");
 });
 
+test("remote drafts with conversation links never enter the desktop queue", async t => {
+  const f = fixture(t);
+  const queue = t.mock.method(api, "queuePrompt", async () => ({}));
+  const text = "pi-desktop://session/other";
+  for (const session of [{ id: "remote:host:s" }, { id: "s", source: "remote" }]) {
+    f.set({ activeSessionId: session.id, sessions: [session] });
+    assert.equal(await f.get().enqueuePrompt(text, { text, fileReferences: [] }), false);
+  }
+  assert.equal(queue.mock.callCount(), 0);
+});
+
 test("a queued second Goal is explicit and resets the input, while rejected and newer selections remain", async t => {
   const f = fixture(t);
   f.set({ activeSessionId: "goal", sessions: [{ id: "goal", title: "Task", mode: "goal", thinkingLevel: "high" }], runningSessions: { goal: true } });

@@ -1320,7 +1320,8 @@ type Block =
 - A `kind: "session"` block is a conversation reference: it stores the session
   id it names, the display title, and the bounded excerpt quoted to the model,
   so a later turn reads the same reference instead of re-reading the referenced
-  conversation. The excerpt bound, the same-project rule, and the
+  conversation. This snapshot does not grant live or recursive access.
+  The excerpt bound, same-group and explicit local cross-group rules, and the
   `<session_reference>` prompt block belong to the reference contract
   (`04-ux/08-component-spec.md` §20B); the host stores exactly what it is given
   and never reads the referenced session to build one.

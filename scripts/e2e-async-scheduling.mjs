@@ -327,6 +327,11 @@ async function connect(port, type) {
       pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
+  // Windows can occlude the test window mid-run. Chromium then skips layout
+  // for content-visibility rows and reports empty innerText for their answers.
+  if (type === "page" && process.platform === "win32") {
+    await call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  }
   return {
     ws,
     call,
@@ -397,6 +402,11 @@ function launch() {
 let child = launch();
 let main;
 let page;
+
+// The automation API mounts before bootstrap opens the initial draft. Selecting
+// a session behind the splash can let that navigation clear the restored pane.
+const shellReady = `!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`;
+
 async function restart() {
   main.ws.close();
   page.ws.close();
@@ -404,7 +414,7 @@ async function restart() {
   child = launch();
   main = await connect(ports[1], "node");
   page = await connect(ports[0], "page");
-  await until(() => page.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`), "restart with the same isolated profile");
+  await until(() => page.evaluate(shellReady), "restart with the same isolated profile");
 }
 
 async function runDesktop() {
@@ -412,7 +422,7 @@ async function runDesktop() {
   page = await connect(ports[0], "page");
   await page.call("Runtime.enable", {});
   await until(() => page.evaluate("!!window.piDesktop"), "preload startup");
-  await until(() => page.evaluate("!!window.__PI_DESKTOP__"), "renderer startup");
+  await until(() => page.evaluate(shellReady), "renderer startup");
   await until(
     () => main.evaluate("typeof globalThis.__PI_DESKTOP_PLAN_UI_PROBE === 'function'"),
     "main probe startup",
@@ -717,7 +727,7 @@ async function runDesktop() {
   }
   const beforeReload = await page.evaluate("performance.timeOrigin");
   await page.call("Page.reload", { ignoreCache: true });
-  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && !!window.__PI_DESKTOP__`), "renderer reload");
+  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && ${shellReady}`), "renderer reload");
   await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
   await until(() => page.evaluate(`${pane}?.querySelectorAll('.assistant-turn').length === 1 &&

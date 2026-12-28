@@ -1,3 +1,4 @@
+import { composerReferences } from "./session-references";
 import { createRequestLifecycle } from "./runtime/request-lifecycle";
 import { markInternalPrompt } from "./runtime/user-message-provenance";
 import {
@@ -157,6 +158,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         // Host-core records the ceiling on the durable turn and applies it
         // to each tool decision, including decisions for delegates.
         const promptRequest = {
+          ...composerReferences(request),
           sessionId: request.sessionId,
           ...(request.immediateSend ? { [PROMOTED_PROMPT]: true } : {}),
           content: request.content,
@@ -209,6 +211,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const result = (await options.invoke(options.channels.agentSteer, [
           {
             sessionId: request.sessionId,
+            ...composerReferences(request),
             expectedTurnId: request.turnId,
             content: request.content,
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
@@ -317,6 +320,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async push(request: AgentQueuePushRequest, onGoalAccepted?: () => Promise<void>): Promise<QueuedTurnSummary> {
       const params = {
         sessionId: request.sessionId,
+        ...composerReferences(request),
         admission: "queue" as const,
         ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
         input: {
