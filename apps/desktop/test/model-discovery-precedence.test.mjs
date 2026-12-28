@@ -79,7 +79,10 @@ test("every returned model is enriched through the published models.dev catalog 
   // `decorate` is what attaches published limits, modalities and thinking
   // levels, so all three branches must route through it.
   assert.match(handler, /const modelsDevModel = .*modelsDevCatalog\.publishedModelFor/);
-  assert.match(handler, /outcome\.models\.map\(\(model\) => decorate\(\{\s*\.\.\.model, discoveryState: "published",\s*\}\)\)/);
+  assert.match(
+    handler,
+    /outcome\.models\.map\(\(model\) => decorate\(\{\s*\.\.\.model,\s*discoveryState: "published",\s*reportedContextWindow: model\.contextWindow,\s*reportedMaxTokens: model\.maxTokens,\s*\}\)\)/,
+  );
   assert.match(handler, /catalogModels\.map\(\(model\) => decorate\(model\)\)/);
 });
 

@@ -79,7 +79,9 @@ entitled to it.
   the seven canonical levels, including for unknown or non-reasoning records,
   and the runtime uses the binding's explicit set. A model that publishes no
   level list and no level map but does claim reasoning still seeds
-  `low`/`medium`/`high`.
+  `low`/`medium`/`high`. Each service-pane row displays a limit field from the
+  live endpoint report (`reportedContextWindow` / `reportedMaxTokens`) first,
+  then the catalog record, and only otherwise an em dash.
 - Limit values render through one shared compact formatter
   (`formatCompactTokenCount`): up to two decimals at the `M` scale and one at
   the `K` scale, trailing zeros dropped, and a `K` mantissa that would round up
@@ -364,7 +366,12 @@ For keyed endpoints, live discovery supplies IDs and models.dev enriches their
 metadata. A positive safe integer context/input or output limit reported on a live
 model-list row takes precedence over the catalog for that field; each field
 falls back independently to catalog metadata when the endpoint omits it. An
-omitted or non-positive value is not guessed. For OAuth, the live account
+omitted or non-positive value is not guessed. The decorated record keeps the
+live report separately as `reportedContextWindow` and `reportedMaxTokens`, so
+Settings shows that value before the catalog fallback and an em dash when
+neither stated one. The host cache persists the reported context window for
+runtime budgeting; a cached read's output limit falls back to catalog metadata
+until the next live answer. For OAuth, the live account
 endpoint supplies entitled IDs, which are then enriched from models.dev.
 Successful account lists are authoritative; a failed list preserves the last
 usable IDs. A live-only ID with no service or catalog capacity stays generic;

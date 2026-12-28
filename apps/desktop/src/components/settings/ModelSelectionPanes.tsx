@@ -68,6 +68,11 @@ function publishedModelLimit(
   field: ModelTokenLimit,
 ): number | undefined {
   if (!info) return undefined;
+  // The service's own model-list row outranks catalog metadata for that field;
+  // an omitted report still falls back to the catalog record.
+  const reported =
+    field === "contextWindow" ? info.reportedContextWindow : info.reportedMaxTokens;
+  if (reported !== undefined) return reported;
   const published = field === "contextWindow" ? info.limit?.context : info.limit?.output;
   if (published !== undefined) return published;
   // models.dev rows keep the raw record in `limit`; other discovered rows may
@@ -605,11 +610,13 @@ export function ModelSelectionPanes({
                 publishedLevelsById.get(binding.id.toLowerCase()) ?? [];
               const info = infoById.get(binding.id.toLowerCase());
               // The row's published window, so the hint below the field can say
-              // the number still follows it.
+              // the number still follows it. An endpoint-reported window is not
+              // a models.dev baseline, so it must not show the catalog hint.
               const publishedContextWindow = publishedModelLimit(info, "contextWindow");
               const publishedMaxTokens = publishedModelLimit(info, "maxTokens");
               const followsCatalog =
                 binding.contextWindowSource !== "user" &&
+                info?.reportedContextWindow === undefined &&
                 publishedContextWindow !== undefined;
               const displayedContextWindow =
                 binding.contextWindowSource === "catalog" &&

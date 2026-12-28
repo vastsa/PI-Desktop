@@ -644,6 +644,16 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone**: M2
 - **Status**: Documented; covered by `apps/desktop/test/model-custom-lookup.test.mjs`, `apps/desktop/test/provider-lookup-model-handler.test.mjs`, and `apps/desktop/test/provider-endpoint-metadata.test.mjs`
 
+## E2E-PROVIDER-reported-limits-in-settings: Settings displays limits reported by the live model list
+
+- **Preconditions**: A custom Anthropic Messages provider row; its model-list response contains an id absent from models.dev reporting `context_length: 1000000` and `max_output_tokens: 128000`, a catalog-known id reporting a different context window and no output limit, an id reporting only an output limit, and a catalog-known id reporting neither.
+- **Steps**: 1) Open Settings → Model configuration, edit that provider, and click Fetch list. 2) In the service pane, confirm the anonymous row shows `1M · 128K`, the partial row shows the reported window with its catalog output limit, the output-only row shows an em dash for context with its reported output limit, and the catalog-only row shows its catalog limits. 3) Tick the rows and confirm the chosen pane shows the same limits. 4) Edit the anonymous row's context window in Advanced and confirm the user value appears in the chosen pane while the service pane keeps the endpoint report. 5) Reopen the provider and confirm the cached paint keeps the reported context window until the live list answers.
+- **Expected**: Each limit field resolves independently as live endpoint report > models.dev catalog > em dash; the generic 128k / 8.2k runtime fallback is never shown as a published limit. Explicit Advanced overrides stay authoritative; the host cache preserves the reported context window for the cached paint while the output cap falls back to catalog metadata until the live answer.
+- **Specs linked**: `03-runtime/13-model-catalog-and-selection.md`, `03-runtime/06-host-rpc-protocol.md`
+- **Acceptance**: B (multi-model provider configuration)
+- **Milestone**: M5
+- **Status**: Unit-covered (`apps/desktop/test/provider-model-reported-limits.test.mjs`, `apps/desktop/test/provider-endpoint-metadata.test.mjs`); full UI scenario Draft
+
 ## E2E-PROVIDER-configured-models-search: The chosen pane's search narrows the configured list
 
 - **Preconditions**: App running; one provider saved with at least three model bindings, one of them carrying an alias and another whose catalog display name differs from its id.

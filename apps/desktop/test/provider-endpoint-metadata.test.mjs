@@ -162,10 +162,14 @@ test("a model-list capacity report takes precedence over catalog limits", async 
     ],
   });
 
-  const [model] = result.models;
+  const [model, unknown] = result.models;
   assert.equal(model.contextWindow, 321_000, "the endpoint reports its actual context window");
   assert.equal(model.maxTokens, 12_345, "the endpoint reports its actual output limit");
+  assert.equal(model.reportedContextWindow, 321_000, "the report stays distinguishable from catalog values");
+  assert.equal(model.reportedMaxTokens, 12_345);
   assert.equal(model.catalogSource, "models.dev", "catalog metadata still identifies the model");
+  assert.equal(unknown.reportedContextWindow, undefined, "an omitted report is never guessed");
+  assert.equal(unknown.reportedMaxTokens, undefined);
   assert.deepEqual(cacheWrites[0].endpoint, { baseUrl: row.baseUrl, apiStyle: row.apiStyle });
   assert.equal(cacheWrites[0].models[0].reportedContextWindow, 321_000);
   assert.equal(cacheWrites[0].models[1].contextWindow, 128_000);
