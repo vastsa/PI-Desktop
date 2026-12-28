@@ -38,7 +38,6 @@ import { PluginShortcutRegistry } from "../plugin-shortcut-registry";
 import { reportPluginCrash, reportPluginRecovered } from "./plugin-host-events";
 import { PluginWebSocketRegistry } from "../plugin-websocket";
 import { hostGlobalShortcutBindings } from "../bootstrap/launcher";
-import { createPluginRunService } from "../plugin-agent-run";
 import { UserMcpRuntime } from "../user-mcp";
 import {
   MCP_CALL_TIMEOUT_MS,
@@ -63,6 +62,7 @@ import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
+import { createPluginSessionArchiveService } from "./plugin-session-archive";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
@@ -92,7 +92,6 @@ export type PluginServicesDependencies = {
   getPluginPanelTheme: () => "light" | "dark";
   getAppearance: () => PluginAppearance;
   getWorkspacePath: () => string | null;
-  resolveSessionModel: import("../runtime/session-model-resolution").SessionModelResolver;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   vendorOAuth: VendorOAuth;
   /** The live turn of one session, read from the host's own turn map. */
@@ -133,7 +132,6 @@ export function createPluginServices({
   getPluginPanelTheme,
   getAppearance,
   getWorkspacePath,
-  resolveSessionModel,
   resolveAgentRuntimeLaunch,
   vendorOAuth,
   getActiveTurn,
@@ -141,6 +139,7 @@ export function createPluginServices({
   isPluginActiveInProject,
   pluginActiveInProject,
 }: PluginServicesDependencies) {
+  const setPluginSessionArchived = createPluginSessionArchiveService({ dataDir, getHost, sendToRenderer });
   // A plugin request can lose its race with host shutdown or restart.
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
@@ -432,6 +431,7 @@ export function createPluginServices({
       importBatch: (pluginId, input) =>
         callPluginSessionHost("plugin.session.importBatch", pluginId, input),
       rename: (pluginId, input) => callPluginSessionHost("plugin.session.rename", pluginId, input),
+      setArchived: setPluginSessionArchived,
       delete: (pluginId, input) => callPluginSessionHost("plugin.session.delete", pluginId, input),
       appendMessage: (pluginId, input) =>
         callPluginSessionHost("plugin.session.appendMessage", pluginId, input),
@@ -452,8 +452,6 @@ export function createPluginServices({
       listTurns: (pluginId, input) =>
         callPluginSessionHost("plugin.usage.listTurns", pluginId, input),
     },
-    runAgent: createPluginRunService({ getHost, resolveSessionModel, vendorOAuth, dataDir },
-      (pluginId, sessionId) => sendToRenderer(IPC.event.sessionsChanged, { reason: "pluginAgent.save", pluginId, sessionId })),
     complete: createPluginCompletion({ getHost, resolveAgentRuntimeLaunch, vendorOAuth }),
     onPluginSettingsChanged: () => { void invalidateCacheWarming(); },
     // A crash is contained: the runtime already cleaned contributions and

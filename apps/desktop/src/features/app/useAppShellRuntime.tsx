@@ -13,7 +13,6 @@ import {
 } from "@pi-desktop/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { openChatFind } from "../../components/ChatFind";
 import { installRendererApi } from "../../capture/renderer-api";
 import { StartupAnimation } from "../../components/StartupAnimation";
 import { StartupSplash } from "../../components/StartupSplash";
@@ -452,6 +451,8 @@ export function useAppShellRuntime() {
             store.setSettingsTab(DEFAULT_SETTINGS_TAB);
             break;
           case "openSearch":
+            setSearchOpen(true);
+            break;
           case "openCommandPalette":
             setSearchOpen(true);
             break;
@@ -841,8 +842,32 @@ export function useAppShellRuntime() {
     });
     const offRemoteInteractions = subscribeRemoteInteractions();
     const offLanCatalog = subscribeLanCatalogSync();
+    const pendingPluginArchiveChanges = new Map<string, boolean>();
+    const flushPluginArchiveChanges = () => {
+      const state = useAppStore.getState();
+      if (!state.ready || !pendingPluginArchiveChanges.size) return;
+      const changes = [...pendingPluginArchiveChanges];
+      pendingPluginArchiveChanges.clear();
+      for (const [sessionId, archived] of changes) {
+        if (archived) state.archiveSession(sessionId);
+        else state.restoreSession(sessionId);
+      }
+    };
+    const offStoreReady = useAppStore.subscribe(flushPluginArchiveChanges);
     const offSessionsChanged = api.onSessionsChanged((event) => {
       const store = useAppStore.getState();
+      if (
+        event.reason === "plugin.session.setArchived" &&
+        event.sessionId &&
+        typeof event.archived === "boolean"
+      ) {
+        if (store.ready) {
+          if (event.archived) store.archiveSession(event.sessionId);
+          else store.restoreSession(event.sessionId);
+        } else {
+          pendingPluginArchiveChanges.set(event.sessionId, event.archived);
+        }
+      }
       const revealImportedProjects =
         event.reason === "plugin.session.import" ||
         event.reason === "plugin.session.importBatch";
@@ -942,7 +967,6 @@ export function useAppShellRuntime() {
       ) {
         return;
       }
-      if (shortcut.id === "findInChat") return openChatFind(e);
       if (shortcut.id === "voiceToggle" || shortcut.id === "voiceCancel") {
         if (runLiveVoiceShortcut(shortcut.id)) e.preventDefault();
         return;
@@ -963,6 +987,8 @@ export function useAppShellRuntime() {
             void runMenuCommand(id);
             break;
           case "openSearch":
+            setSearchOpen(true);
+            break;
           case "openCommandPalette":
             setSearchOpen(true);
             break;
@@ -1023,6 +1049,7 @@ export function useAppShellRuntime() {
       offComposerSuggestion();
       unmountSuggestionControls();
       offSessionsChanged();
+      offStoreReady();
       offRemoteInteractions();
       offLanCatalog();
       offNotificationActivated();
