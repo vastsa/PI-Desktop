@@ -10,7 +10,7 @@ import type { McpCatalogFile } from "./mcp-catalog.js";
 
 export const BUILTIN_MCP_CATALOG: McpCatalogFile = {
   schemaVersion: 1,
-  updatedAt: "2026-09-12",
+  updatedAt: "2026-12-28",
   source: "builtin",
   servers: [
     {
@@ -221,6 +221,17 @@ export const BUILTIN_MCP_CATALOG: McpCatalogFile = {
           description: "Brave Search API Key",
         },
       ],
+    },
+    {
+      id: "atomicmail",
+      name: "Atomic Mail",
+      description: "搜索邮箱、阅读和回复邮件 · Search your inbox and reply to email",
+      author: "atomicmail",
+      homepage: "https://docs.atomicmail.ai/mcp-remote",
+      categories: ["productivity"],
+      transport: "http",
+      url: "https://mcp.atomicmail.ai/mcp",
+      notes: "在浏览器中登录并选择邮箱和权限。回复邮件需要发送权限。",
     },
   ],
 };

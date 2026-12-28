@@ -4,6 +4,7 @@
  * Covers the market install path and the public-network boundary:
  *
  *   E2E-MCP-MARKET-INSTALL        builtin entry → mcp.upsert → record on disk
+ *   E2E-MCP-MARKET-ATOMIC-MAIL     HTTP preset → credential-free server record
  *   E2E-MCP-MARKET-SEMANTICS      registry record → template keeps named
  *                                 arguments and required/optional envs
  *   E2E-MCP-MARKET-HEADER-SCOPE   header credential stays out of the URL
@@ -279,6 +280,18 @@ try {
       "E2E-MCP-MARKET-INSTALL",
       !!row && row.enabled === true && diskOk,
       row ? JSON.stringify({ command: row.command, args: row.args, enabled: row.enabled }) : "not listed",
+    );
+
+    const mail = catalog.servers.find((server) => server.id === "atomicmail");
+    // Install disabled so the host never contacts the mail service during this test.
+    await host.call("mcp.upsert", { server: {
+      ...resolveCatalogEntry(mail), enabled: false, level: "global", scope: GLOBAL_SCOPE,
+    } });
+    const mailDisk = JSON.parse(readFileSync(join(home, ".agents", "servers", "atomicmail.json"), "utf8"));
+    record(
+      "E2E-MCP-MARKET-ATOMIC-MAIL",
+      mailDisk.url === "https://mcp.atomicmail.ai/mcp" && Object.keys(mailDisk.headers ?? {}).length === 0,
+      "Atomic Mail installs with the hosted URL and no authorization header",
     );
 
     const scopedUrl = "https://example.com/{token}?token={token}";
