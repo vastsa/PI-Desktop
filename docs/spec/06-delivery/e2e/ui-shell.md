@@ -2851,6 +2851,34 @@ independent
 - **Status**: Unit-covered (`interaction-polish.test.mjs`); rendered scenario
   pending
 
+## E2E-CHAT-windows-transcript-scrollbar-resize-band: Windows transcript scrollbar clears the resize band
+
+- **Preconditions**: PI-Desktop is open on Windows in a normal, non-maximized
+  window with a conversation long enough to overflow the transcript, tested
+  once with the work panel closed and once open.
+- **Steps**: 1) Move the pointer over the transcript and drag the scrollbar
+  thumb by its visible pixels. 2) Repeat with the pointer starting over the
+  inset strip between the thumb and the window edge. 3) Measure the content
+  column and text width against the same window size on macOS or Linux, then
+  drag the composer width handle. 4) Switch the window between the built-in
+  themes and open the work panel; confirm the scrollbar stays clear of both the
+  window resize band and the panel seam handle. 5) Query native
+  `WM_NCHITTEST` over the outer 4 DIP of the transcript edge and over the
+  thumb.
+- **Expected**: Dragging the visible thumb scrolls the transcript instead of
+  resizing the window; the outer edge pixels still return `HTRIGHT`. Hover
+  reveal and wheel input over the inset strip reach the scroller. The content
+  column width, wrapping, and width-handle behavior match the other platforms,
+  and the scrollbar stays visible beside the open work panel. macOS and Linux
+  keep the scrollbar on the pane edge.
+- **Specs linked**: `04-ux/07-ui-design-system.md`,
+  `04-ux/08-component-spec.md`, issue #3255
+- **Acceptance**: Quality
+- **Milestone**: Post-M6 desktop shell maintenance
+- **Status**: Unit-covered
+  (`thread-scroll-windows-inset.test.mjs`, `chat-content-width.test.mjs`);
+  Windows native hit test and rendered drag scenario pending on a Windows host.
+
 ## E2E-159: A long transcript keeps a bounded mounted window
 
 - **Preconditions**: PI-Desktop is open on a session whose transcript is

@@ -302,6 +302,20 @@
   );
 }
 
+/* Windows hands the pointer to the native resize band over the outer CSS pixels
+ * of the window's client area (host-core restores WS_THICKFRAME for native
+ * snapping), so a scrollbar drawn at the pane's right edge answers HTRIGHT
+ * instead of the thumb and the transcript cannot be dragged there (issue
+ * #3255). Inset the scroller with a transparent border: the scrollbar clears
+ * the band while the element still spans the pane, so hover reveal and wheel
+ * input over the strip keep reaching it. The same inset on the left keeps the
+ * content box centered where the other platforms put it. */
+:root[data-platform="win32"] .thread-scroll {
+  --thread-edge-resize-inset: 8px;
+  border-right: var(--thread-edge-resize-inset) solid transparent;
+  padding-left: var(--thread-edge-resize-inset);
+}
+
 /* Floats above the docked composer fade when the user scrolls away from latest */
 .jump-latest-btn {
   position: absolute;
@@ -354,6 +368,20 @@
    * message sits just above the box instead of far below it. The variable is
    * published by Composer.tsx from the docked composer's measured height. */
   padding: 20px 32px calc(var(--composer-dock-height, 228px) + 16px);
+}
+
+/* Give the Windows border inset back to the band so its width, wrapping, width
+ * handles, and docked composer alignment stay where the other platforms put
+ * them. The inset also clears the `.work-panel-resize` seam handle, which
+ * reaches 5px into the pane. */
+:root[data-platform="win32"] .thread-content {
+  width: min(
+    calc(
+      100% - 2 * var(--chat-width-handle-gutter, 24px) +
+        2 * var(--thread-edge-resize-inset, 0px)
+    ),
+    var(--chat-content-max-width)
+  );
 }
 
 /* Holds enough scroll height for the bounded first commit of a session switch to

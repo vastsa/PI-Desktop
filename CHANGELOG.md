@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, the chat scrollbar no longer sits under the window's edge
+  resize band, so dragging its thumb scrolls the conversation again (#3255).
 - Each session can now run up to 64 subagents at once, up from 10.
 - Paste a conversation link or send a standalone conversation UUID in the
   desktop Composer to quote a bounded excerpt from another local project
