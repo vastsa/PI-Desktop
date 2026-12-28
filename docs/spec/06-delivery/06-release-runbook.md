@@ -586,8 +586,9 @@ Windows: pnpm --filter @pi-desktop/desktop run dist:win -- --x64
 Linux:   pnpm --filter @pi-desktop/desktop dist:linux -- --x64|--arm64
 ```
 
-The Windows release helper consumes pnpm's leading `--` before forwarding
-`--x64` and each target's `piDistribution` to electron-builder. Check the
+All three platforms use `scripts/build-desktop-release.mjs`. It consumes
+pnpm's leading `--` so electron-builder sees the architecture, macOS signing
+and notarization options, and Windows distribution flags. On Windows, check the
 `package.json` inside each `resources/app.asar`: NSIS must report `installed`,
 the portable ZIP `zip`, and the standalone portable EXE `portable`.
 

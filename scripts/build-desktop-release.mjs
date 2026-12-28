@@ -46,11 +46,11 @@ function runBuilder(args) {
   });
 }
 
-if (target === "win") {
-  // pnpm run dist:win -- --x64 forwards the separator. Leaving it in place
-  // makes electron-builder ignore the architecture and piDistribution flags.
-  if (forwardedArgs[0] === "--") forwardedArgs.shift();
+// pnpm forwards the separator. Only consume that leading token: subsequent
+// architecture, signing and metadata options must reach electron-builder.
+if (forwardedArgs[0] === "--") forwardedArgs.shift();
 
+if (target === "win") {
   await runBuilder([
     "--win",
     "nsis",

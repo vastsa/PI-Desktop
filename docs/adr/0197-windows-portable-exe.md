@@ -1,40 +1,36 @@
 # ADR 0197: Publish a Windows Portable Package
 
-- Status: Accepted (amended by D603)
+- Status: Accepted (D603, amended after `63d518dbb`)
 - Date: 2026-09-22
 - Related: D120, D126, D364, D603, ADR 0022, E2E-211
 
 ## Context
 
-Windows tag releases publish an NSIS installer, but company environments that
-whitelist a single executable or block installers need a no-install package.
-electron-builder's `portable` target produced a self-extracting wrapper that
-could trigger an administrator prompt and gave no reliable normal executable
-identity for the taskbar.
+Some Windows environments block installers or allow only a single executable.
+D603 replaced the self-extracting executable with a ZIP to avoid wrapper
+prompts and preserve the normal taskbar identity. Commit `63d518dbb` restored
+the single-file option alongside the ZIP, not in place of it.
 
 ## Decision
 
-The Windows x64 release lane publishes both NSIS and ZIP, with the no-install
-artifact named `PI-Desktop-Portable-${version}.zip` and built in a separate
-electron-builder invocation. Packaged metadata marks ZIP builds with
-`piDistribution = "zip"` and installed builds with `"installed"`; ZIP builds
-write no `latest.yml` and use notify-and-link delivery, while NSIS installs keep
-in-app download and quit-and-install. The updater still recognizes
-`PORTABLE_EXECUTABLE_FILE` for older portable executables, but ordinary ZIP
-launches use the packaged marker. User data, logs, and secrets stay in the
-existing application data directory.
+Build each Windows x64 target separately. The installed NSIS package is
+`installed`, `PI-Desktop-Portable-${version}.zip` is `zip`, and the standalone
+`PI-Desktop-Portable-${version}.exe` is `portable`. Set `piDistribution` in
+the packaged `package.json`, not just the build configuration. A forwarded
+`--` previously hid these overrides and left the installer default in place.
+
+Only NSIS publishes `latest.yml`. Both portable formats use notify-and-link
+updates by default. `PORTABLE_EXECUTABLE_FILE` also identifies older wrappers.
 
 ## Consequences
 
-- Users who cannot run an installer extract the ZIP and launch
-  `PI-Desktop.exe` without a self-extracting wrapper.
-- The extracted executable keeps the normal taskbar identity and icon.
-- ZIP users replace the application themselves; NSIS in-app updates and feed
-  ownership are unchanged.
+- Extracting the ZIP lets users launch `PI-Desktop.exe` directly, with no
+  wrapper and the normal taskbar identity. The single EXE still extracts to
+  a temporary directory on launch.
+- The two portable packages are replaced manually. Neither provides an
+  installer suitable for updating the other in place.
 
 ## Alternatives
 
-- Keep electron-builder's `portable` target: rejected, its wrapper causes the
-  administrator prompt and taskbar-identity problems.
-- Beside-the-exe data directory: rejected, it is an unrelated data-ownership
-  change and `PI_DESKTOP_DATA_DIR` already relocates the profile.
+- Shipping only the wrapper would reintroduce the original taskbar issues.
+- Shipping only the ZIP would drop the single-file option for existing users.
