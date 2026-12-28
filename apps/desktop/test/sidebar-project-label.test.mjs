@@ -59,7 +59,7 @@ app.setPath("userData", join(__dirname, "profile"));
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
     show: false, width: 1040, height: 720, useContentSize: true,
-    webPreferences: { sandbox: true, backgroundThrottling: false },
+    webPreferences: { sandbox: true, backgroundThrottling: false, offscreen: true, spellcheck: false },
   });
   const wc = win.webContents;
   const evaluate = (code) => wc.executeJavaScript(code);
@@ -292,6 +292,13 @@ app.whenReady().then(async () => {
   const calls = await evaluate("window.sidebarProbe.then((probe) => probe.calls)");
   assert.deepEqual(calls, ["recent-temp"]);
 
+  // 7. Refresh mounted session rows across local midnight without a session update.
+  const times = await evaluate("window.sidebarProbe.then((probe) => probe.checkSessionTimes())");
+  assert.deepEqual(times.before, ["Just now", "5 minutes ago", "2 hours ago", "yesterday", "7 days ago", "Oct 8"]);
+  assert.deepEqual(times.after, ["1 minute ago", "6 minutes ago", "2 hours ago", "2 days ago", "Oct 9", "Oct 8"]);
+  assert.deepEqual(times.hidden, [], "disabling Session time removes the labels");
+  assert.equal(times.activeTimers, 0, "disabling Session time stops the minute clock");
+
   console.log(JSON.stringify({
     verified: true,
     datedTrailingInset: datedRest.labelTrailingInset,
@@ -309,6 +316,6 @@ app.whenReady().then(async () => {
     assert.equal(metrics.verified, true);
     t.diagnostic(stdout.trim());
   } finally {
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }
 });

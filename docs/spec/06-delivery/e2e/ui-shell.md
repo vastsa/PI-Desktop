@@ -3746,7 +3746,7 @@ PowerShell-launched fixture; activation must not restore the native outline.
   overshooting, and the empty group folds its empty state the same way. Under
   reduced motion both endpoints are kept and the travel is dropped. The pinned
   list holds eight rows inside `min(233px, 30vh)` and scrolls to its remaining
-  rows, and the standalone list keeps its flex column and 291px budget. The group
+  rows, and the standalone list keeps its five-row (146px) default. The group
   indent, ordering, and workspace state are unchanged. The five seeded project
   sessions remain in one flat list with no time headings and each has its own
   date label.
@@ -3808,7 +3808,10 @@ PowerShell-launched fixture; activation must not restore the native outline.
   `scripts/e2e/sidebar-row-states.mjs`: real CDP pointer/keyboard input and
   computed-style assertions, plus the load-more / fold / reopen session-history
   flow. Window blur/focus events and the drop-target class are injected for those
-  styling checks; this is not a native focus/drag test. Unit coverage:
+  styling checks; this is not a native focus/drag test. The Electron fixture
+  in `sidebar-project-label.test.mjs` also toggles Session time and advances
+  the clock across local midnight to verify that mounted rows refresh and
+  disabling the setting clears the timer. Unit coverage:
   `sidebar-navigation.test.mjs`, `sidebar-pinned-rendering.test.mjs`, and
   `sidebar-project-sessions.test.mjs`.
 

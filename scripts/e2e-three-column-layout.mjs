@@ -28,6 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { normalizeProjectPath } from "../apps/desktop/shared/project-path.ts";
 import { Host } from "./e2e/host.mjs";
 import { checkSidebarProjectMenuPlacement, checkSidebarRowStates } from "./e2e/sidebar-row-states.mjs";
 import { checkSidebarSettings } from "./e2e/sidebar-settings.mjs";
@@ -172,7 +173,8 @@ async function seedSidebarProjects(hostBinary, dataDir, tempDirs) {
     const paths = {
       alpha: canonical("e2e-fold-alpha-0"),
       beta: canonical("e2e-fold-beta-0"),
-      gamma,
+      // The empty project has no stored session to supply its normalized path.
+      gamma: normalizeProjectPath(gamma),
       delta: canonical("e2e-fold-delta-0"),
       history: canonical("e2e-history-project-0"),
     };

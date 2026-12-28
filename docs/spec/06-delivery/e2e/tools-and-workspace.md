@@ -774,10 +774,11 @@ journeys cover successful reads, saves and directory browsing.
   the group again.
 - **Expected**: The group shows exactly ten session rows by default plus a
   **Load N more…** control (N = remaining session count); there are no time-group
-  headers. Every row places the title before a divider and the localized last
-  reply date. Replies under one minute show just-now text, then minutes under
-  one hour, hours under one day, and exact relative calendar days through seven
-  days; older replies show a concrete localized date. Hovering
+  headers. With Session time enabled, each project row shows the localized
+  last-reply age after the title without a divider. Replies under one minute
+  show just-now text, then minutes under one hour, hours under 24 hours, and
+  relative calendar days through seven days. Older replies show the localized
+  month and day without a year. Hovering
   or focusing a row hides its date and reveals the session action. The ten rows
   are the first rows in the active sort order, so pinned rows are never pushed
   behind unpinned rows and a Name sort folds everything after the first ten

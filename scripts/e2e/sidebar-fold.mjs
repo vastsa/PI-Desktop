@@ -188,6 +188,7 @@ export async function checkSidebarFold({ cdp, check, waitFor, sidebarSeed, click
   if (reloadState?.sidebar === false) {
     await clickSidebarToggle();
   }
+  await cdp.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
 
   const [alpha, beta, gamma] = await Promise.all(
     [sidebarSeed.paths.alpha, sidebarSeed.paths.beta, sidebarSeed.paths.gamma].map(
@@ -275,14 +276,14 @@ export async function checkSidebarFold({ cdp, check, waitFor, sidebarSeed, click
     return {
       standalone: measure(document.querySelector(".sidebar-session-group-body.standalone")),
       pinned,
-      // The renderer's budgets are min(233px, 30vh) and a flat 291px.
       pinnedBudget: Math.min(233, window.innerHeight * 0.3),
     };
   })()`);
   check(
     listBudgets.standalone?.display === "flex" &&
-      listBudgets.standalone?.maxHeight === 291,
-    "the standalone list keeps its flex column and 291px budget",
+      listBudgets.standalone?.maxHeight === 146 &&
+      listBudgets.standalone.rowsInside === 5,
+    "the standalone list keeps its flex column and five-row default",
     JSON.stringify(listBudgets.standalone),
   );
   check(

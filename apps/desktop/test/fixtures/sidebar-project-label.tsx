@@ -12,6 +12,7 @@ async function renderSidebar() {
     resources: {
       en: {
         translation: {
+          notifications: { justNow: "Just now" },
           nav: {
             recentSessions: "Recent sessions",
             pinnedSessions: "Pinned",
@@ -107,7 +108,53 @@ async function renderSidebar() {
       </div>
     </div>,
   ));
-  return { calls };
+  return { calls, checkSessionTimes: () => checkSessionTimes(projectA) };
+}
+
+async function checkSessionTimes(projectPath: string) {
+  const toggle = (sidebarSessionTime: boolean) =>
+    flushSync(() => useAppStore.setState({ settings: { sidebarSessionTime } }));
+  toggle(false);
+  const realNow = Date.now;
+  const { setInterval, clearInterval } = window;
+  let now = new Date(2026, 9, 16, 23, 59, 30).getTime();
+  const minutes = new Map<number, () => void>();
+  let id = 0;
+  Date.now = () => now;
+  window.setInterval = (fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay !== 60_000 || typeof fn !== "function") return setInterval(fn, delay, ...args);
+    minutes.set(--id, () => fn(...args));
+    return id;
+  };
+  window.clearInterval = (timer?: number) => {
+    if (timer === undefined || !minutes.delete(timer)) clearInterval(timer);
+  };
+  try {
+    const updates = [
+      now - 30_000, now - 5 * 60_000, now - 2 * 3_600_000,
+      ...[1, 7, 8].map((days) => new Date(2026, 9, 16 - days, 12).getTime()),
+    ];
+    const sessions = updates.map((ms, i) => ({
+      id: "time-" + i, title: "Session " + i, projectPath,
+      createdAt: new Date(ms).toISOString(), updatedAt: new Date(ms).toISOString(),
+    }));
+    flushSync(() => useAppStore.setState({ sessions, openProjectPaths: [projectPath] }));
+    const labels = () => Array.from(document.querySelectorAll(
+      ".sidebar-session-groups .thread-item-last-reply",
+    ), (el) => el.textContent);
+    toggle(true);
+    await new Promise(requestAnimationFrame);
+    const before = labels();
+    now += 60_000;
+    flushSync(() => minutes.forEach((tick) => tick()));
+    const after = labels();
+    toggle(false);
+    return { before, after, hidden: labels(), activeTimers: minutes.size };
+  } finally {
+    Date.now = realNow;
+    window.setInterval = setInterval;
+    window.clearInterval = clearInterval;
+  }
 }
 
 Object.assign(window, { sidebarProbe: renderSidebar() });
