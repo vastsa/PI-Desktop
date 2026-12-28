@@ -271,3 +271,131 @@ test("an endpoint's reported limits outrank catalog limits per field in Settings
     1_000_000,
   );
 });
+
+test("a model chosen before the live answer adopts the limits the endpoint reports", async (t) => {
+  // #3251 review: the cached paint carries only the reported context window,
+  // so a model chosen in that gap seeds its output cap from the catalog or the
+  // generic fallback. When the live answer reports a cap, the chosen pane and
+  // the saved binding take it unless the user overrode that field.
+  const row = listRow();
+  const body = {
+    data: [
+      {
+        type: "model",
+        id: "example-chat-1m",
+        display_name: "Example Chat",
+        context_length: 1_000_000,
+        max_output_tokens: 128_000,
+      },
+      {
+        type: "model",
+        id: "deepseek-v4-pro",
+        context_length: 1_000_000,
+        max_output_tokens: 64_000,
+      },
+    ],
+    has_more: false,
+  };
+  const { handlers } = await registerDiscovery(t, row, body);
+  const live = await handlers.get(IPC.invoke.providersListModels)({
+    providerId: row.id,
+    source: "refresh",
+  });
+  const cached = await handlers.get(IPC.invoke.providersListModels)({
+    providerId: row.id,
+    source: "cache",
+  });
+  const cachedInfo = cached.models.find((model) => model.modelId === "example-chat-1m");
+  assert.equal(cachedInfo.reportedContextWindow, 1_000_000);
+  assert.equal(cachedInfo.reportedMaxTokens, undefined, "the host cache stores no output cap");
+
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    logLevel: "silent",
+    server: { middlewareMode: true, hmr: false, ws: false },
+    esbuild: { jsx: "automatic" },
+    appType: "custom",
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  t.after(() => server.close());
+  const { ModelSelectionPanes, useModelSelection, applyVisibleModelSelection } =
+    await server.ssrLoadModule("/src/components/settings/ModelSelectionPanes.tsx");
+  const i18n = createInstance();
+  await i18n.init({ lng: "en", resources: { en: { translation: {} } } });
+
+  // Rows as the picker builds them from the cached paint, then the tick.
+  const cachedRows = cached.models.map((model) => ({
+    id: model.modelId,
+    displayName: model.displayName,
+    info: model,
+  }));
+  let chosen = applyVisibleModelSelection([], cachedRows, true);
+  const seeded = chosen.find((binding) => binding.id === "example-chat-1m");
+  assert.notEqual(seeded.maxTokens, 128_000, "the cached paint seeds a fallback output cap");
+  assert.equal(seeded.maxTokensSource, "catalog");
+
+  const discovery = { status: "ready", ...live };
+  let selectionSnapshot;
+  function Picker() {
+    const selection = useModelSelection(discovery, chosen, () => {});
+    selectionSnapshot = selection;
+    return createElement(ModelSelectionPanes, {
+      discovery,
+      selection,
+      listTitle: "Service models",
+    });
+  }
+  const render = () =>
+    renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(Picker)));
+  const limitsFor = (html, idClass, limitClass, modelId) => {
+    const listed = [...html.matchAll(/<li\b[\s\S]*?<\/li>/g)]
+      .map((match) => match[0])
+      .find(
+        (item) => item.includes(`class="${idClass}`) && item.includes(`>${modelId}</span>`),
+      );
+    return listed?.match(new RegExp(`class="${limitClass}">([^<]*)`))?.[1];
+  };
+
+  // The live answer arrives after the tick: both panes agree on the reports,
+  // and the saved binding carries the reported output cap.
+  const liveHtml = render();
+  for (const [modelId, limits] of Object.entries({
+    "example-chat-1m": `${formatTokenCount(1_000_000)} · ${formatTokenCount(128_000)}`,
+    "deepseek-v4-pro": `${formatTokenCount(1_000_000)} · ${formatTokenCount(64_000)}`,
+  })) {
+    assert.equal(
+      limitsFor(liveHtml, "provider-models-row-id", "provider-models-row-limits", modelId),
+      limits,
+      `${modelId} keeps the endpoint report in the service pane`,
+    );
+    assert.equal(
+      limitsFor(liveHtml, "provider-chosen-row-id", "provider-chosen-row-limits", modelId),
+      limits,
+      `${modelId} shows the reported limits in the chosen pane after the live answer`,
+    );
+  }
+  assert.equal(
+    selectionSnapshot.bindingsToPersist.find((binding) => binding.id === "example-chat-1m").maxTokens,
+    128_000,
+    "the persisted binding adopts the reported output cap",
+  );
+  assert.equal(
+    selectionSnapshot.bindingsToPersist.find((binding) => binding.id === "deepseek-v4-pro").maxTokens,
+    64_000,
+    "a catalog-seeded cap follows the endpoint report",
+  );
+
+  // An explicit user cap is never rewritten by the report.
+  chosen = chosen.map((binding) =>
+    binding.id === "deepseek-v4-pro"
+      ? { ...binding, maxTokens: 50_000, maxTokensSource: "user" }
+      : binding,
+  );
+  const overriddenHtml = render();
+  assert.equal(
+    limitsFor(overriddenHtml, "provider-chosen-row-id", "provider-chosen-row-limits", "deepseek-v4-pro"),
+    `${formatTokenCount(1_000_000)} · ${formatTokenCount(50_000)}`,
+    "the user's output cap stays authoritative",
+  );
+});

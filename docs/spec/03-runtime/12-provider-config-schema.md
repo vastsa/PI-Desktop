@@ -698,7 +698,9 @@ Preserve the existing default. Missing or null means full window; reset at
   missing rows `"unlisted"`; missing configured rows are retained with that state,
   while unconfigured discovered rows may be pruned. An omitted `complete` means
   additive-only for backward compatibility. User-owned rows, bindings, defaults,
-  and conversation history are never rewritten by discovery.
+  and conversation history are never rewritten by discovery; the only write path
+  that adopts a live report into a saved binding is the Settings editor save
+  described in `13-model-catalog-and-selection.md` section 6.
   A supplied endpoint must still match the saved provider at write time. For
   runtime budgeting, `reportedContextWindow` is populated only from a limit
   explicitly present in the discovery response.

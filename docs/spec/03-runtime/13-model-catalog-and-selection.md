@@ -79,9 +79,7 @@ entitled to it.
   the seven canonical levels, including for unknown or non-reasoning records,
   and the runtime uses the binding's explicit set. A model that publishes no
   level list and no level map but does claim reasoning still seeds
-  `low`/`medium`/`high`. Each service-pane row displays a limit field from the
-  live endpoint report (`reportedContextWindow` / `reportedMaxTokens`) first,
-  then the catalog record, and only otherwise an em dash.
+  `low`/`medium`/`high`.
 - Limit values render through one shared compact formatter
   (`formatCompactTokenCount`): up to two decimals at the `M` scale and one at
   the `K` scale, trailing zeros dropped, and a `K` mantissa that would round up
@@ -91,6 +89,9 @@ entitled to it.
   a limit the service never published reads as an em dash. The settings rows,
   the Composer picker, the context inspector and the transcript all call this
   one implementation, while usage counters keep a real `0` instead of the dash.
+- Each service-pane row displays a limit field from the live endpoint report
+  (`reportedContextWindow` / `reportedMaxTokens`) first, then the catalog
+  record, and only otherwise an em dash.
 - When an explicit binding enables `xhigh` or `max` without a catalog wire
   mapping, the runtime sends that canonical value through to the adapter rather
   than letting the adapter clamp it to `high`. Existing non-null catalog
@@ -369,13 +370,16 @@ falls back independently to catalog metadata when the endpoint omits it. An
 omitted or non-positive value is not guessed. The decorated record keeps the
 live report separately as `reportedContextWindow` and `reportedMaxTokens`, so
 Settings shows that value before the catalog fallback and an em dash when
-neither stated one. The host cache persists the reported context window for
-runtime budgeting; a cached read's output limit falls back to catalog metadata
-until the next live answer. For OAuth, the live account
-endpoint supplies entitled IDs, which are then enriched from models.dev.
+neither stated one. A binding edited in Settings adopts the live report for
+each limit field still marked `catalog` once that answer arrives; a `user`
+override is never rewritten. The host cache persists the
+reported context window for runtime budgeting; a cached read's output limit
+falls back to catalog metadata until the next live answer. For OAuth, the live
+account endpoint supplies entitled IDs, which are then enriched from models.dev.
 Successful account lists are authoritative; a failed list preserves the last
-usable IDs. A live-only ID with no service or catalog capacity stays generic;
-pi-ai sibling metadata never supplies its chat limits, reasoning or price.
+usable IDs. A live-only ID with no service or catalog capacity stays on the
+generic runtime budget while Settings shows an em dash for both limits; pi-ai
+sibling metadata never supplies its chat limits, reasoning or price.
 
 For an unanchored OpenAI-compatible relay, a known model family may use the
 weight owner's published record when that owner names the model. This record
@@ -501,7 +505,10 @@ cached capacity reported for the exact provider and wire model ID when the
 endpoint still lists the model. Session launch passes this window to the
 runtime for compaction and provider requests. Missing capacity, unlisted
 models, and an unavailable cache fall back to the catalog/binding resolution
-above. Discovery does not change the saved binding or its output cap.
+above. Discovery does not change the saved binding or its output cap; the
+Settings editor save path is the exception, where a chosen binding still marked
+`catalog` for a field adopts the live endpoint report for that field
+(section 6).
 
 The configured user value remains persisted and visible in Advanced settings, but
 provider safety does not trust an enlarged override beyond a known published

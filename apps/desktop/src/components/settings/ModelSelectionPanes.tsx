@@ -85,6 +85,59 @@ function publishedModelLimit(
 }
 
 /**
+ * Adopt live endpoint capacity reports into bindings that still follow
+ * published metadata.
+ *
+ * A cache-first paint carries the reported context window but not the output
+ * cap, so a model chosen before the live answer seeds its cap from the catalog
+ * or the generic fallback. When the live row states a value, a binding still
+ * marked `catalog` for that field takes it; a `user` override is never
+ * rewritten.
+ */
+function adoptReportedLimits(
+  models: ModelBinding[],
+  discovered: readonly ModelInfo[],
+): ModelBinding[] {
+  const reportedById = new Map<string, { context?: number; max?: number }>();
+  for (const model of discovered) {
+    if (
+      model.reportedContextWindow === undefined &&
+      model.reportedMaxTokens === undefined
+    ) {
+      continue;
+    }
+    reportedById.set(model.modelId.toLowerCase(), {
+      context: model.reportedContextWindow,
+      max: model.reportedMaxTokens,
+    });
+  }
+  if (reportedById.size === 0) return models;
+  let changed = false;
+  const next = models.map((binding) => {
+    const reported = reportedById.get(binding.id.toLowerCase());
+    if (!reported) return binding;
+    const contextWindow =
+      binding.contextWindowSource === "catalog" &&
+      reported.context !== undefined &&
+      reported.context !== binding.contextWindow
+        ? reported.context
+        : binding.contextWindow;
+    const maxTokens =
+      binding.maxTokensSource === "catalog" &&
+      reported.max !== undefined &&
+      reported.max !== binding.maxTokens
+        ? reported.max
+        : binding.maxTokens;
+    if (contextWindow === binding.contextWindow && maxTokens === binding.maxTokens) {
+      return binding;
+    }
+    changed = true;
+    return { ...binding, contextWindow, maxTokens };
+  });
+  return changed ? next : models;
+}
+
+/**
  * Row merging and published-level metadata for one binding list.
  *
  * Rows are the models the credential offered, plus any configured binding the
@@ -96,6 +149,12 @@ export function useModelSelection(
   models: ModelBinding[],
   setModels: (update: (current: ModelBinding[]) => ModelBinding[]) => void,
 ): ModelSelection {
+  // Bindings seeded while only the cache was on screen follow the live report
+  // once it answers, so the chosen pane and the saved values agree with it.
+  const resolvedModels = useMemo(
+    () => adoptReportedLimits(models, discovery.models),
+    [models, discovery.models],
+  );
   const rows = useMemo<ModelRow[]>(() => {
     const byId = new Map<string, ModelRow>();
     for (const model of discovery.models) {
@@ -107,7 +166,7 @@ export function useModelSelection(
         info: model,
       });
     }
-    for (const binding of models) {
+    for (const binding of resolvedModels) {
       const key = binding.id.toLowerCase();
       const existing = byId.get(key);
       if (existing) byId.set(key, { ...existing, binding });
@@ -122,7 +181,7 @@ export function useModelSelection(
       }
     }
     return [...byId.values()];
-  }, [discovery.models, models]);
+  }, [discovery.models, resolvedModels]);
 
   /**
    * Published thinking levels are kept separately from the editable binding.
@@ -148,7 +207,7 @@ export function useModelSelection(
    */
   const bindingsToPersist = useMemo(
     () =>
-      models.map((binding) => {
+      resolvedModels.map((binding) => {
         // Canonical order, because this is the same order the panel offers the
         // default in: picking the first entry of an insertion-ordered list here
         // would save a different default than the one the user was shown.
@@ -166,10 +225,10 @@ export function useModelSelection(
         }
         return { ...binding, thinkingLevels, defaultThinkingLevel };
       }),
-    [models],
+    [resolvedModels],
   );
 
-  return { rows, models, publishedLevelsById, bindingsToPersist, setModels };
+  return { rows, models: resolvedModels, publishedLevelsById, bindingsToPersist, setModels };
 }
 
 /**
