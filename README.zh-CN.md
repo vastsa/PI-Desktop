@@ -640,10 +640,6 @@ Agent / PTC / Plan / Goal
 | Windows  | x64           | 安装程序 / `.zip` / 便携 `.exe`           |
 | Linux    | x64 / ARM64   | `.AppImage` / `.deb` / `.rpm` / `.asar` |
 
-**Windows 便携存储需手动启用。** 退出 PI-Desktop，在 ZIP 解压后的 `PI-Desktop.exe` 或独立便携 EXE 旁新建空文件夹 `portable-data/`。首次使用时，程序会在这里创建资料。已有资料仍从原位置读取，若想随身携带，请在「设置 → 系统 → 存储」中迁移到这个文件夹。
-
-手动更新时，请保留程序旁的 `portable-data/` 和 `storage-location.json`。迁移后的资料包含加密凭据和密钥，请妥善保管整个目录。详见 [ADR 0354](docs/adr/0354-opt-in-windows-portable-profile.md)。
-
 macOS Release 使用 Developer ID 签名并经过 Apple Notarization。
 
 <details>

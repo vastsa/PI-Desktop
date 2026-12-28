@@ -639,10 +639,6 @@ Agent / PTC / Plan / Goal
 | Windows  | x64           | Installer / `.zip` / portable `.exe`    |
 | Linux    | x64 / ARM64   | `.AppImage` / `.deb` / `.rpm` / `.asar` |
 
-**Windows portable storage is optional.** Quit PI-Desktop and create an empty `portable-data/` next to the extracted ZIP's `PI-Desktop.exe` or the standalone portable EXE. A fresh profile starts there. If you already have a profile, it stays in use until you migrate it to that folder in Settings → System → Storage.
-
-Keep both `portable-data/` and `storage-location.json` next to the launcher when updating manually. Protect the whole folder: a migrated profile includes credentials and their encryption key. See [ADR 0354](docs/adr/0354-opt-in-windows-portable-profile.md).
-
 macOS releases are signed with a Developer ID certificate and notarized by Apple.
 
 <details>
