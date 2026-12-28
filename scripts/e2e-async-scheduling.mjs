@@ -394,6 +394,8 @@ function launch() {
   return processHandle;
 }
 
+// Bootstrap can still reset the selected session to the draft home after the API appears.
+const rendererReady = `!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`;
 let child = launch();
 let main;
 let page;
@@ -404,7 +406,7 @@ async function restart() {
   child = launch();
   main = await connect(ports[1], "node");
   page = await connect(ports[0], "page");
-  await until(() => page.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('.app-shell:not(.app-shell-boot):not(.is-booting)')`), "restart with the same isolated profile");
+  await until(() => page.evaluate(rendererReady), "restart with the same isolated profile");
 }
 
 async function runDesktop() {
@@ -412,7 +414,7 @@ async function runDesktop() {
   page = await connect(ports[0], "page");
   await page.call("Runtime.enable", {});
   await until(() => page.evaluate("!!window.piDesktop"), "preload startup");
-  await until(() => page.evaluate("!!window.__PI_DESKTOP__"), "renderer startup");
+  await until(() => page.evaluate(rendererReady), "renderer startup");
   await until(
     () => main.evaluate("typeof globalThis.__PI_DESKTOP_PLAN_UI_PROBE === 'function'"),
     "main probe startup",
@@ -717,7 +719,7 @@ async function runDesktop() {
   }
   const beforeReload = await page.evaluate("performance.timeOrigin");
   await page.call("Page.reload", { ignoreCache: true });
-  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && !!window.__PI_DESKTOP__`), "renderer reload");
+  await until(() => page.evaluate(`performance.timeOrigin !== ${beforeReload} && ${rendererReady}`), "renderer reload");
   await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
   await until(() => page.evaluate(`${pane}?.querySelectorAll('.assistant-turn').length === 1 &&
