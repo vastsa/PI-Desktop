@@ -485,9 +485,16 @@ async function runDesktop() {
   );
   await until(async () => workers.size === 2 && statusRequests >= 2 && (await status())?.isRunning === false,
     "parent turn ended with two running delegates");
+  // isRunning can flip false before persistenceOutbox finishes appending the tool rows,
+  // so wait until both observations are visible. If extra model requests surface while
+  // waiting, return the current rows so the assertion below can fail promptly.
+  const checks = await until(async () => {
+    const rows = (await sessionDetail()).messages.filter(message => message.role === "tool" && message.toolName === "TaskList");
+    return rows.length >= 2 || statusRequests > 2 ? rows : null;
+  }, "retain both observations before handing off");
   assert.equal(statusRequests, 2, "repeated TaskList must yield before another model request");
-  const checks = (await sessionDetail()).messages.filter(message => message.role === "tool" && message.toolName === "TaskList");
   assert.equal(checks.length, 2, "retain both observations before handing off");
+  assert.deepEqual(checks.map(row => row.toolCallId), ["status_1", "status_2"], "TaskList observations keep identity and order");
   assert.match(String(checks[0].content), /do not poll/i);
   const beforeDelivery = await subagentSnapshot();
   assert.equal(beforeDelivery.pendingDeliveryCount, 0);
@@ -527,9 +534,10 @@ async function runDesktop() {
   const queued = await invoke("agentQueuePush", { sessionId, content: "Fixture queued follow-up" });
   assert.equal(queued.data.position, 1, "ordinary input waits even though the foreground is idle");
   assert.equal(queuedRequests.length, 0);
-  await releaseWorker("A", "Fixture worker A report alpha.");
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  await releaseWorker("B", "Fixture worker B report beta.");
+  await Promise.all([
+    releaseWorker("A", "Fixture worker A report alpha."),
+    releaseWorker("B", "Fixture worker B report beta."),
+  ]);
   await until(async () => {
     const detail = await sessionDetail();
     return (
