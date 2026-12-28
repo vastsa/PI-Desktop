@@ -274,7 +274,12 @@ snapshot without transcript access. Recheck session identity after an await.
 `session:turnEnded` carries `{ sessionId, turnId, reason }`, once per settled
 host turn to live listeners, without replay; late tools can still be running.
 `pi.ui.revealView` needs `ui.view` and may reveal only your own declared view
-for the session still on screen. Subscribe/unsubscribe with matching handlers.
+for the session still on screen. Both a work panel view and a sidebar page
+open from the plugin process or `window.pluginBridge.invoke("ui.revealView", { viewId })`
+in your own panel or view page; `location` is carried for either placement.
+Only a trusted user gesture — the user's click or key handler in your own panel
+or view page, lasting only for that task — raises the main window; a timer or
+background plugin call still navigates without taking focus.
 
 `pi.session.getLlmContext()` and `includeSessionContext` completions need
 `session.read` and an active invocation of this plugin's Agent tool. A service,

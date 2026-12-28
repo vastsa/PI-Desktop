@@ -64,6 +64,7 @@ import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
+import { deliverPluginViewReveal } from "../plugin-view-reveal-delivery";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
 import { type ContextResult, sessionContextCache } from "../runtime/frozen-plugin-context";
@@ -95,6 +96,8 @@ export type PluginServicesDependencies = {
   resolveSessionModel: import("../runtime/session-model-resolution").SessionModelResolver;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   vendorOAuth: VendorOAuth;
+  /** Raises the main window through the application lifecycle before a gesture opens a sidebar page. */
+  revealMainWindow: () => Promise<unknown> | unknown;
   /** The live turn of one session, read from the host's own turn map. */
   getActiveTurn: (sessionId: string) => string | null;
   isTurnDispatchable: (sessionId: string, turnId: string) => boolean;
@@ -136,6 +139,7 @@ export function createPluginServices({
   resolveSessionModel,
   resolveAgentRuntimeLaunch,
   vendorOAuth,
+  revealMainWindow,
   getActiveTurn,
   isTurnDispatchable,
   isPluginActiveInProject,
@@ -742,15 +746,24 @@ export function createPluginServices({
      */
     pluginActiveInProject,
     /**
-     * `pi.ui.revealView`: the runtime validated the view and the session; the
-     * shell owns work-panel tabs, so it is the surface that opens the tab.
+     * `pi.ui.revealView`: the runtime validated the view, its placement and the
+     * session. The shell owns both the work panel and the sidebar pages, so it
+     * is the surface that opens the tab or navigates to the page.
      */
-    revealView: async ({ pluginId, viewId, sessionId, location }) => {
-      sendToRenderer(IPC.event.pluginViewReveal, {
-        pluginId,
-        viewId,
-        sessionId,
-        ...(location ? { location } : {}),
+    revealView: async ({ pluginId, viewId, placement, sessionId, location, userGesture }) => {
+      await deliverPluginViewReveal({
+        placement,
+        userGesture,
+        revealMainWindow,
+        send: () => {
+          sendToRenderer(IPC.event.pluginViewReveal, {
+            pluginId,
+            viewId,
+            placement,
+            ...(sessionId ? { sessionId } : {}),
+            ...(location ? { location } : {}),
+          });
+        },
       });
     },
     /** `pi.composer.suggest`: relays offer to the shell composer. */

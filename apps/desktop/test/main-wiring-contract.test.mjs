@@ -278,4 +278,7 @@ test("the shell publishes its selection and opens a revealed view", () => {
   );
   assert.match(reveal, /openWorkPanelTabForSession\(event\.sessionId/);
   assert.match(reveal, /pluginWorkPanelTab\(event\.pluginId, event\.viewId\)/);
+  // A sidebar reveal is a page navigation, not a work panel tab.
+  assert.match(reveal, /event\.placement === "sidebar"/);
+  assert.match(reveal, /openPluginPage\(view\.ref\)/);
 });
