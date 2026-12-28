@@ -13,9 +13,20 @@ sending the user back to hunt for the sidebar entry is needless friction.
 `pi.ui.revealView` only named work panel views, so a plugin could not take the
 user to its own page.
 
-Opening a center page is also a visible focus change. The earlier decision
-kept it away from plugins because a background timer, service, or tool call
-must not take over the main area on its own.
+The original requirement ([#3084](https://github.com/vastsa/PI-Desktop/issues/3084))
+restricted sidebar reveals to user gestures and excluded `location`. That
+protected against a background timer, service, or tool call unexpectedly
+bringing the main window to the foreground, but also prevented permitted
+backend calls from navigating to a plugin's own page.
+
+On 2026-12-23, the [maintainer clarified the contract in #3085](https://github.com/vastsa/PI-Desktop/pull/3085#issuecomment-7992975718):
+match work-panel navigation and the `session/open` gesture model. This
+supersedes those two original acceptance constraints. A permitted background
+call may change the center page even when the window is already visible;
+it must not restore, raise, or steal OS focus. A trusted user gesture gates
+window activation, not navigation. Sidebar `location` is accepted under the
+same bound and delivery contract as work-panel views. Existing permission,
+own-view, activation-scope, and stale-session checks remain in force.
 
 ## Decision
 
