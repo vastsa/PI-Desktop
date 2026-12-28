@@ -116,6 +116,16 @@ storage, Target and network-interception methods remain denied.
   audit writes; verified by the no-secret-leak smoke check
 - Error messages must not echo full keys
 
+- A confirmed Windows portable profile is ordinary private user data, not a
+  secure-storage boundary. Its explicit full-profile migration carries the
+  encrypted secret blobs and colocated key; creating the folder alone copies
+  nothing. Users must protect the whole portable directory and media, and
+  should expect OS-protected credentials or browser sessions to require
+  authentication again on another Windows account or device.
+- The movable v2 pointer selects storage roots only. It never carries pending
+  maintenance or backup-cleanup authority; the lock and maintenance journal
+  remain in the installation-local `userData` directory.
+
 ## 4. Workspace sandbox
 
 - File tools are restricted to the project root by default; an explicit path

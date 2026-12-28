@@ -37,6 +37,16 @@ run pointed at its own `PI_DESKTOP_DATA_DIR` (E2E harnesses, the capture rig, a
 side-by-side profile) shares no database, outbox, or logs with the default
 installation and stays launchable while one is running (D236, ADR 0094).
 
+After taking the lock, packaged Windows ZIP and standalone EXE builds check
+for opt-in storage beside the launcher (ADR 0354, D696). The ZIP uses the
+executable directory. The standalone build uses the absolute wrapper path
+from `PORTABLE_EXECUTABLE_FILE` or `PORTABLE_EXECUTABLE_DIR`, never the
+temporary extraction directory. An explicit `PI_DESKTOP_DATA_DIR` bypasses
+this selection. The lock stays in `userData`; Chromium `sessionData` is set
+before any asynchronous portable relocation. Main publishes the selected
+agent directories before importing application services, without replacing
+explicit overrides or changing the user's home directory.
+
 A development build is its own installation rather than a second process of
 the same one: it runs under `PI-Desktop Dev` in the OS application-data root
 and reads `~/.pi-desktop-dev`. `pnpm dev` therefore starts while a packaged app

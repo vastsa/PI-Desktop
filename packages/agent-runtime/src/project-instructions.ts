@@ -1,5 +1,5 @@
 import { readFile, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
+import { codingAgentDir } from "./agent-directory.js";
 import nodePath, { type PlatformPath, dirname, join, relative, resolve } from "node:path";
 
 const INSTRUCTION_FILE_NAMES = [
@@ -12,7 +12,6 @@ const INSTRUCTION_FILE_NAMES = [
 // oversized global file can never starve project instructions.
 const MAX_GLOBAL_INSTRUCTION_BYTES = 32 * 1024;
 const MAX_PROJECT_INSTRUCTION_BYTES = 32 * 1024;
-const GLOBAL_INSTRUCTION_PATH = join(homedir(), ".pi", "agent", "AGENTS.md");
 const GLOBAL_INSTRUCTION_SOURCE = "~/.pi/agent/AGENTS.md";
 
 export type ProjectInstruction = {
@@ -25,7 +24,7 @@ export type ProjectInstructions = {
 };
 
 export function globalInstructionPath(): string {
-  return GLOBAL_INSTRUCTION_PATH;
+  return join(codingAgentDir(), "AGENTS.md");
 }
 
 export function isWithinRoot(
@@ -155,14 +154,14 @@ export async function loadProjectInstructions(
 export async function loadInstructionChain(
   workspaceRoot: string | null | undefined,
   workspacePath?: string,
-  globalPath = GLOBAL_INSTRUCTION_PATH,
+  globalPath = globalInstructionPath(),
 ): Promise<ProjectInstructions | undefined> {
   const entries: ProjectInstruction[] = [];
   try {
     const content = (await readFile(globalPath, "utf8")).trim();
     if (content) {
       entries.push(
-        limitInstruction(GLOBAL_INSTRUCTION_SOURCE, content, MAX_GLOBAL_INSTRUCTION_BYTES)
+        limitInstruction(process.env.PI_CODING_AGENT_DIR ? "<agentDir>/AGENTS.md" : GLOBAL_INSTRUCTION_SOURCE, content, MAX_GLOBAL_INSTRUCTION_BYTES)
           .entry,
       );
     }

@@ -107,7 +107,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /resolveUpdateModePolicy/);
   assert.match(updaterSource, /resolveDefaultUpdatePreference/);
   assert.match(updaterSource, /supportsAutomaticUpdates/);
-  assert.match(updaterSource, /piDistribution/);
+  assert.match(updaterSource, /readWindowsDistribution/);
   assert.match(updaterSource, /autoUpdater\.autoDownload = false/);
   assert.match(updaterSource, /autoUpdater\.autoInstallOnAppQuit = false/);
   assert.match(updaterSource, /autoUpdater\.autoDownload = mode === "in-app"/);

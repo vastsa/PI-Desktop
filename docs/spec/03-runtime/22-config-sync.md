@@ -37,8 +37,9 @@ instructions, plugin installation intent, scheduled automations,
 and optional project memory. Credentials are opt-in. Provider API keys and MCP
 environment variables/headers are included only when the credential category
 is selected; OAuth access/refresh tokens and cookies are never exported.
-The instruction adapter reads only the fixed global `~/.pi/agent/AGENTS.md`
-and each registered project's root `AGENTS.md`; it does not scan nested
+The instruction adapter reads the global `AGENTS.md` from the active Pi agent
+directory (default `~/.pi/agent/`, or `PI_CODING_AGENT_DIR` when explicitly
+configured) and each registered project's root `AGENTS.md`; it does not scan nested
 repositories or arbitrary files. Imported instruction files are written only
 after their scope is explicitly selected, mapped where required, and approved.
 Instruction files carry no instruction-specific byte cap; their content is

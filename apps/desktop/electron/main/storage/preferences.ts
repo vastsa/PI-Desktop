@@ -3,7 +3,11 @@ import { dirname, isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 export const STORAGE_PREFERENCE_FILE = "storage-location.json";
+export const PORTABLE_JOURNALS = "portable-maintenance";
+export const PORTABLE_ORIGIN = ".pi-portable-origin.json";
 export type StorageRoots = { data: string; browser: string };
+export type PortablePointer = { version: 2; id: string; roots: StorageRoots };
+export type PortableOrigin = { version: 1; id: string; data: string };
 export type StorageJob = { id: string; kind: "migrate" | "cache" | "backup"; target?: string; language: string };
 export type StoragePreferences = {
   version: 1;
@@ -47,7 +51,7 @@ export function readStoragePreferences(file: string, defaults: StorageRoots): St
 }
 
 /** Flush the new pointer before publishing it. The previous pointer survives a failed write. */
-export function writeStoragePreferences(file: string, value: StoragePreferences): void {
+export function writeStoragePreferences(file: string, value: StoragePreferences | PortablePointer | PortableOrigin): void {
   mkdirSync(dirname(file), { recursive: true });
   const temporary = join(dirname(file), `.storage-${randomUUID()}.tmp`);
   const descriptor = openSync(temporary, "wx", 0o600);

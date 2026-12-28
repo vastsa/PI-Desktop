@@ -1215,7 +1215,7 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-211: Windows portable ZIP and standalone EXE (D603)
+## E2E-211: Windows portable ZIP, standalone EXE and opt-in storage (D603, D696)
 
 - **Preconditions**: The Windows x64 lane produced the NSIS installer, portable
   ZIP and standalone `PI-Desktop-Portable-<version>.exe`. Verify all three
@@ -1233,20 +1233,34 @@
   taskbar entry. 5) Open Settings → Info and confirm Manual is selected and
   Automatic is disabled. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
   the releases page rather than Restart to update. 8) Quit and relaunch the
-  extracted executable.
+  extracted executable. 9) On a separate profile with existing data, confirm
+  adding `portable-data/` alone does not change the active roots. In Settings →
+  System → Storage, migrate to `portable-data/`; confirm migration finishes and
+  the next start uses `data/` and `browser/` there. 10) Confirm `agent/` and
+  `agents/` are created beside them. Move the complete folder after exit and
+  relaunch from its new path; sessions and recognized in-profile paths remain
+  available. 11) Remove or corrupt a copied profile in a disposable fixture;
+  confirm startup reports the problem rather than opening a blank profile.
 - **Expected**: All three Windows artifact names are space-free. `latest.yml`
   points at the NSIS installer only. The extracted ZIP app starts without a
   setup wizard or administrator prompt, keeps the normal PI-Desktop taskbar
-  identity/icon, uses the existing application data directory, and reports
-  update preference `manual` by default and effective update mode `manual`.
-  Its `resources/app-update.yml` points to the same GitHub feed, so the manual
+  identity/icon, and uses the existing application data directory unless the
+  user explicitly enables portable storage. Its
+  `resources/app-update.yml` points to the same GitHub feed, so the manual
   check settles as up-to-date or available instead of failing with `ENOENT`.
-  When an update is available, Settings offers the Releases page; it does not
-  download or run `PI-Desktop-Setup-<version>.exe`. Relaunch restores sessions
-  from that same profile.
+  On opt-in, the portable pointer is relative for on-media roots; moving the
+  folder rewrites recognized profile paths without touching the missing old
+  location. External project and plugin-private paths are not promised to move.
+  Both portable formats default to `manual` and report effective mode `manual`
+  even with a shared Automatic preference. An available update opens the
+  Releases page, never downloads or runs `PI-Desktop-Setup-<version>.exe`, and
+  leaves the installed preference unchanged. After a manual app replacement
+  that keeps `portable-data/` and `storage-location.json`, relaunch restores
+  sessions from the same profile.
 - **Specs linked**: `01-product/01-product-scope.md`,
   `06-delivery/06-release-runbook.md`, `03-runtime/07-process-model.md`,
-  ADR 0197 / D603
+  `03-runtime/04-data-storage.md`, `05-security/01-security.md`,
+  ADR 0197 / ADR 0354 / D603 / D696
 - **Acceptance**: Quality (release packaging)
 - **Milestone**: M6+
 - **Status**: Unit/source-contract covered (`auto-update.test.mjs`); native

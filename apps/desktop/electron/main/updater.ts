@@ -17,9 +17,8 @@
  * beside the installation; `PI_DESKTOP_UPDATE_CACHE_DIR` relocates it, and
  * `./update-cache` owns what may be reclaimed from it (#1098).
  */
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { readWindowsDistribution } from "./windows-distribution";
 import { app, shell } from "electron";
 import electronUpdaterPkg from "electron-updater";
 import type { AppUpdater, UpdateInfo, ProgressInfo } from "electron-updater";
@@ -179,17 +178,7 @@ export class AppUpdaterController {
   ): WindowsDistribution | undefined {
     if (!isPackaged) return undefined;
     try {
-      const packageJson = JSON.parse(
-        readFileSync(join(app.getAppPath(), "package.json"), "utf8"),
-      ) as unknown;
-      if (typeof packageJson !== "object" || packageJson === null) {
-        return undefined;
-      }
-      const distribution = (packageJson as Record<string, unknown>)
-        .piDistribution;
-      return distribution === "installed" || distribution === "zip" || distribution === "portable"
-        ? distribution
-        : undefined;
+      return readWindowsDistribution(app.getAppPath());
     } catch (error) {
       this.logger.app(
         "updater",

@@ -46,7 +46,8 @@ export type VendorModelBinding = ThinkingCapabilitySet & {
 
 /** Global directory for user-owned definitions; project roots are not consulted. */
 export function subagentDefinitionDir(_workspaceRoot: string): string {
-  return join(homedir(), ".agents", "subagents");
+  const configured = process.env.PI_DESKTOP_AGENTS_DIR;
+  return configured?.trim() ? join(configured, "subagents") : join(homedir(), ".agents", "subagents");
 }
 
 /**

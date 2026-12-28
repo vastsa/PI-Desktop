@@ -5631,3 +5631,21 @@ See ADR 0344.
   error-banner retry) show a confirmation dialog naming the permanent loss
   before dispatching; Cancel leaves transcript and artifacts untouched.
 - See [ADR: Remove answer versions](../../adr/remove-answer-revisions.md).
+
+## 2026-12-26 — Opt-in movable Windows portable profile (D696)
+
+- Only Windows portable ZIP and standalone EXE builds opt in, using a
+  `portable-data/` directory next to the real launcher. Without the marker, or
+  while an existing profile has unfinished maintenance, the installed profile
+  remains active.
+- A new profile gets paired data/browser roots plus separate Pi agent and
+  desktop capability roots. Existing data moves only through confirmed cold
+  Settings migration. A v2 launcher-adjacent pointer uses relative paths for
+  on-media roots; a whole-folder move rebases recognized in-profile references
+  without accessing the previous location.
+- The single-instance lock and local maintenance journal remain in Electron
+  `userData`; the portable pointer cannot carry pending work or cleanup rights.
+  Removable media holds private user data, and some OS-backed sessions may need
+  sign-in again after a device or account change.
+- See [ADR 0354](../../adr/0354-opt-in-windows-portable-profile.md),
+  [storage](../03-runtime/04-data-storage.md) and E2E-211.

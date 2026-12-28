@@ -406,7 +406,15 @@ pub(crate) fn capture_instructions(
 }
 
 fn global_instruction_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".pi").join("agent").join("AGENTS.md"))
+    let agent = std::env::var_os("PI_CODING_AGENT_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".pi").join("agent")))?;
+    let agent = match agent.strip_prefix("~") {
+        Ok(relative) => dirs::home_dir()?.join(relative),
+        Err(_) => agent,
+    };
+    Some(agent.join("AGENTS.md"))
 }
 
 pub(crate) fn read_instruction_file(path: &Path) -> Result<Option<String>> {

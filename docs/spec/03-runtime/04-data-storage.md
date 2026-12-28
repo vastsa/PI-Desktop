@@ -231,6 +231,66 @@ A managed relaunch discards only the environment root published for child servic
 through the internal `--pi-managed-storage` argument before reacquiring the lock.
 The location is machine-local and never part of cloud configuration sync.
 
+#### Optional Windows portable profile (ADR 0354; issues #817 and #2317)
+
+Only the Windows portable ZIP and standalone portable EXE use this mode. With
+neither `portable-data/` nor a portable pointer beside the real launcher, the
+existing installation storage flow is unchanged. Creating the directory is
+an explicit opt-in, but it does not copy or move a non-empty existing profile.
+If the normal profile already exists, or installation maintenance is pending or
+failed, startup leaves the installation profile active. To bring existing state
+along, use Settings → System → Storage and cold-migrate into `portable-data/`;
+the portable pointer is installed after the copy and verification succeed.
+With no existing profile, first launch creates the empty profile directly.
+
+The complete on-media layout is:
+
+```text
+PI-Desktop Portable/
+├── PI-Desktop.exe                 # extracted ZIP or portable launcher
+├── storage-location.json         # v2 pointer; portable roots are relative
+└── portable-data/
+    ├── data/                     # host, sessions, plugins, settings, secrets
+    ├── browser/                  # Chromium and persistent browser state
+    ├── agent/                    # Pi configuration, sessions and prompts
+    └── agents/                   # global skills, subagents and capabilities
+```
+
+The portable pointer selects storage roots only; it cannot carry a pending
+operation or authorize backup cleanup. Cold migration records and the
+single-instance lock stay in the installation's local Electron `userData`
+anchor, outside the copied portable folder. A user can copy an existing v1
+Settings pointer beside the launcher to adopt a valid `data/` + `browser/` pair
+already inside the portable folder; adoption rejects extra job fields and
+external paths and does not import backup-cleanup authority. Do not move a
+pending migration by copying that pointer. Only a completed local Settings
+migration can seed the new journal with local backup history. Journal identity
+depends on both the launcher directory and the portable profile ID.
+
+Move the complete application directory only after PI-Desktop has exited.
+On the next start, Host Core runs `--rebase-portable-data` to rewrite recognized
+paths under the moved data root without opening the previous location. The
+origin in `data/.pi-portable-origin.json` changes only after success. External projects, arbitrary
+plugin-private paths, and other references are not promised to move. A storage
+root outside the portable folder remains tied to the original machine-local
+maintenance journal and is not a portable location. Keep the portable data and
+pointer when manually replacing the app; Windows portable releases do not
+install in place. Agent configuration follows `portable-data/agent` and global
+desktop capabilities follow `portable-data/agents`, unless the user explicitly
+sets `PI_CODING_AGENT_DIR` or `PI_DESKTOP_AGENTS_DIR`. Neither existing global
+directory is copied automatically. Both portable agent directories are reserved
+against migration, retry and backup deletion.
+
+Creating the marker alone never imports existing credentials. An explicitly
+confirmed Settings migration copies the selected complete data and browser
+profiles, including encrypted secrets and their colocated key. Protect removable media as
+private user data; do not share it. Browser sessions or OS-protected credentials
+may still require signing in again under a different Windows account or device.
+Missing, damaged, linked, or incomplete portable folders stop with an error;
+startup does not replace them with a blank profile.
+
+#### Cold migration and cleanup
+
 Migration is cold: the accepted settings action journals pending work, then uses
 existing ordered shutdown to settle turns/outbox and stop writers. The next launch
 points Chromium `sessionData` at a temporary directory, then opens only a
@@ -296,11 +356,13 @@ Original directories remain explicit backups. Deleting these requires a separate
 settings confirmation after checking new-location functionality, including plugins
 that may own absolute references the host cannot safely rewrite. Backup cleanup
 preflights every root and protects active storage and bootstrap/lock files.
-The stable anchor retains Chromium's Windows `lockfile` alongside `Singleton*`
-and `storage-location.json`; these installation files are also excluded from
-browser-profile copies. Cleanup never releases the live single-instance lock.
-The exclusion applies only to the browser root, not same-named nested user files
-or files inside the host data root.
+The stable anchor retains Chromium's Windows `lockfile` alongside `Singleton*`,
+`storage-location.json` and `portable-maintenance/`. Browser copies exclude
+these installation entries. Data copies exclude the portable origin record;
+only a committed portable destination gets a new identity. Both exclusions
+apply at their respective roots, not to same-named nested user files. The
+installed app protects backups marked as portable. The portable app protects
+the current installed roots. Cleanup never releases the single-instance lock.
 Retry after a partially completed cleanup tolerates already-absent old roots,
 then clears the backup list only after the remaining cleanup succeeds.
 

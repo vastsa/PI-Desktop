@@ -4,7 +4,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { StorageProgress } from "@pi-desktop/shared";
-import { STORAGE_PREFERENCE_FILE, type StorageRoots } from "./preferences";
+import { PORTABLE_JOURNALS, PORTABLE_ORIGIN, STORAGE_PREFERENCE_FILE, type StorageRoots } from "./preferences";
 import { storageLinkTypes } from "./link-types";
 
 // Profile contents are physical files, including user-owned .asar archives.
@@ -21,7 +21,8 @@ const BROWSER_CACHE_PATHS = ["Cache", "Code Cache", "GPUCache", "DawnCache", "Sh
 // with EBUSY instead of skipping one regenerated file. The migration inventory
 // skips the same names: the lock belongs to the installation anchor, not to the
 // copied `browser/` root.
-const excluded = (name: string) => name === STORAGE_PREFERENCE_FILE || name.startsWith("Singleton") || name === "lockfile" || /^\.storage-.*\.tmp$/.test(name);
+const excluded = (name: string) => name === STORAGE_PREFERENCE_FILE || name === PORTABLE_JOURNALS
+  || name.startsWith("Singleton") || name === "lockfile" || /^\.storage-.*\.tmp$/.test(name);
 export function contains(parent: string, child: string): boolean {
   const part = relative(parent, child);
   return !part || (!part.startsWith(`..${sep}`) && part !== ".." && !isAbsolute(part));
@@ -31,12 +32,14 @@ async function optionalStat(path: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null; throw error; }
 }
 
-export async function validateTarget(path: string, source: StorageRoots, anchor: string, retryId?: string): Promise<string> {
+export async function validateTarget(
+  path: string, source: StorageRoots, anchor: string, retryId?: string, reserved: string[] = [],
+): Promise<string> {
   if (!isAbsolute(path) || path.includes("\0")) throw new Error("Select an absolute directory.");
   const target = await canonicalPath(path);
   const existing = await optionalStat(path);
   if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new Error("Select a real directory, not a symbolic link.");
-  for (const sourcePath of [source.data, source.browser, anchor]) {
+  for (const sourcePath of [source.data, source.browser, anchor, ...reserved]) {
     const canonical = await canonicalPath(sourcePath);
     if (contains(canonical, target) || contains(target, canonical)) throw new Error("The destination must be separate from the current storage directories.");
   }
@@ -52,15 +55,15 @@ export async function validateTarget(path: string, source: StorageRoots, anchor:
 }
 
 type Entry = { from: string; to: string; kind: "file" | "directory" | "link"; bytes: number; mode: number; link?: string };
-async function inventory(from: string, to: string, entries: Entry[], browser = false): Promise<void> {
+async function inventory(from: string, to: string, entries: Entry[], exclude?: (name: string) => boolean): Promise<void> {
   const info = await lstat(from);
   if (info.isSymbolicLink()) {
     entries.push({ from, to, kind: "link", bytes: 0, mode: info.mode, link: await readlink(from) });
   } else if (info.isDirectory()) {
     entries.push({ from, to, kind: "directory", bytes: 0, mode: info.mode });
     for (const name of await readdir(from)) {
-      if (browser && excluded(name)) continue;
-      // Installation metadata is excluded only at the browser root.
+      // Only the root owns location metadata. Keep same-named user files below it.
+      if (exclude?.(name)) continue;
       await inventory(join(from, name), join(to, name), entries);
     }
   } else if (info.isFile()) {
@@ -103,10 +106,11 @@ function relocatedLink(entry: Entry, mappings: Array<[string, string]>): string 
 /** Cold copy only: no database, browser, plugin, or log writer may be running. */
 export async function migrateFiles(input: {
   source: StorageRoots; target: string; anchor: string; id: string;
+  reserved?: string[];
   progress: (value: StorageProgress) => void;
   relocate: (oldRoot: string, newRoot: string) => Promise<void>;
 }): Promise<StorageRoots> {
-  const { source, anchor, id, progress, relocate } = input;
+  const { source, anchor, id, progress, relocate, reserved = [] } = input;
   const requestedTarget = resolve(input.target);
   const target = await realpath(requestedTarget);
   if (target !== requestedTarget) throw new Error("Destination directory changed identity.");
@@ -115,20 +119,20 @@ export async function migrateFiles(input: {
   if (names.length) {
     // An interrupted copy can be retried only inside the directory claimed by this exact job.
     await assertClaimed(target, id, names);
-    await assertSeparate(target, source, anchor);
+    await assertSeparate(target, source, anchor, reserved);
     await rm(join(target, "data"), { recursive: true, force: true });
     await rm(join(target, "browser"), { recursive: true, force: true });
   } else {
-    await validateTarget(target, source, anchor);
+    await validateTarget(target, source, anchor, undefined, reserved);
     await writeFile(owner, JSON.stringify({ id }), { flag: "wx", mode: 0o600 });
   }
   const next = { data: join(target, "data"), browser: join(target, "browser") };
   const entries: Entry[] = [];
   const state: StorageProgress = { stage: "scanning", completedBytes: 0, totalBytes: 0, completedFiles: 0, totalFiles: 0 };
   progress({ ...state });
-  if (await optionalStat(source.data)) await inventory(await realpath(source.data), next.data, entries);
+  if (await optionalStat(source.data)) await inventory(await realpath(source.data), next.data, entries, (name) => name === PORTABLE_ORIGIN);
   else entries.push({ from: source.data, to: next.data, kind: "directory", bytes: 0, mode: 0o700 });
-  await inventory(await realpath(source.browser), next.browser, entries, true);
+  await inventory(await realpath(source.browser), next.browser, entries, excluded);
   state.totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
   state.totalFiles = entries.filter((entry) => entry.kind !== "directory").length;
   const links = entries.filter((entry) => entry.kind === "link");
@@ -188,10 +192,10 @@ export async function migrateFiles(input: {
   state.stage = "complete"; progress({ ...state });
   return next;
 }
-async function assertSeparate(target: string, source: StorageRoots, anchor: string) {
+async function assertSeparate(target: string, source: StorageRoots, anchor: string, reserved: string[]) {
   const canonical = await realpath(target);
   if (canonical !== resolve(target)) throw new Error("Destination directory changed identity.");
-  for (const path of [source.data, source.browser, anchor]) {
+  for (const path of [source.data, source.browser, anchor, ...reserved]) {
     const root = await canonicalPath(path);
     if (contains(root, canonical) || contains(canonical, root)) throw new Error("Unsafe overlapping storage directories.");
   }
@@ -233,8 +237,11 @@ export async function cacheSize(roots: StorageRoots): Promise<number> {
 export async function clearCaches(roots: StorageRoots): Promise<void> {
   for (const path of await safeCachePaths(roots)) await rm(path, { recursive: true, force: true });
 }
-export async function removeBackups(backups: StorageRoots[], active: StorageRoots, anchor: string): Promise<void> {
+export async function removeBackups(
+  backups: StorageRoots[], active: StorageRoots, anchor: string, reserved: string[] = [],
+): Promise<void> {
   const canonicalActive = [await canonicalPath(active.data), await canonicalPath(active.browser)];
+  for (const path of reserved) canonicalActive.push(await canonicalPath(path));
   const canonicalAnchor = await realpath(anchor);
   const targets: Array<{ path: string; anchor: boolean }> = [];
   // Preflight the entire plan before deleting a single entry.

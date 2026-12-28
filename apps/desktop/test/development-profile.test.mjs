@@ -131,7 +131,8 @@ test("a development build takes its own userData before the single-instance lock
 
 test("main resolves one data directory and publishes it to everything below", () => {
   assert.match(installationSource, /const defaultDataDir = desktopDataDir\(isDevelopmentBuild\);/);
-  assert.match(entrySource, /prepareStorage\(defaultDataDir, !singleInstanceRequired\)/);
+  assert.match(entrySource, /process\.platform === "win32" && !isDevelopmentBuild && singleInstanceRequired/);
+  assert.match(entrySource, /prepareStorage\(defaultDataDir, !singleInstanceRequired, launcherDir\)/);
   assert.match(indexSource, /const storage = getStorageBootstrap\(\);/);
   assert.match(indexSource, /const dataDir = storage\.preferences\.roots\.data;/);
   // The plugin runtime resolves this root from the environment rather than
