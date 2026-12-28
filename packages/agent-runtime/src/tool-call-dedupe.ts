@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEventStream, Message } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, AssistantMessageEventStream, Message } from "@earendil-works/pi-ai";
 import { rejectMalformedToolCalls } from "./tool-call-recovery.js";
 
 type RecordLike = Record<string, unknown>;
@@ -67,9 +67,12 @@ export function normalizeResponsesCallIds(messages: Message[]): Message[] {
     }
   };
   for (const message of messages) {
-    if (message.role === "assistant") {
-      for (const block of message.content) if (block.type === "toolCall") reserve(block.id);
-    } else if (message.role === "toolResult") reserve(message.toolCallId);
+    if (message == null || typeof message !== "object") continue;
+    if (message.role === "assistant" && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block != null && typeof block === "object" && block.type === "toolCall" && typeof block.id === "string") reserve(block.id);
+      }
+    } else if (message.role === "toolResult" && typeof message.toolCallId === "string") reserve(message.toolCallId);
   }
   const aliases = new Map<string, string>();
   for (const wire of wireIds) {
@@ -83,10 +86,13 @@ export function normalizeResponsesCallIds(messages: Message[]): Message[] {
   }
   if (aliases.size === 0) return messages;
   return messages.map((message) => {
-    if (message.role === "assistant") {
+    // This is a length-only projection, not malformed-call recovery: leave
+    // unknown shapes untouched for the existing validation to handle.
+    if (message == null || typeof message !== "object") return message;
+    if (message.role === "assistant" && Array.isArray(message.content)) {
       let changed = false;
       const content = message.content.map((block) => {
-        if (block.type !== "toolCall") return block;
+        if (block == null || typeof block !== "object" || block.type !== "toolCall" || typeof block.id !== "string") return block;
         const alias = aliases.get(wireCallId(block.id));
         if (!alias) return block;
         changed = true;
@@ -95,12 +101,19 @@ export function normalizeResponsesCallIds(messages: Message[]): Message[] {
       });
       return changed ? { ...message, content } : message;
     }
-    if (message.role === "toolResult") {
+    if (message.role === "toolResult" && typeof message.toolCallId === "string") {
       const alias = aliases.get(wireCallId(message.toolCallId));
       if (alias) return { ...message, toolCallId: alias };
     }
     return message;
   });
+}
+
+/** Shared final projection for every request path with structured tool history. */
+export function projectResponsesCallIds(api: Api | undefined, messages: Message[]): Message[] {
+  return api === "openai-responses" || api === "openai-codex-responses" || api === "azure-openai-responses"
+    ? normalizeResponsesCallIds(messages)
+    : messages;
 }
 
 function idAllocator(ids: Iterable<string>): () => string {

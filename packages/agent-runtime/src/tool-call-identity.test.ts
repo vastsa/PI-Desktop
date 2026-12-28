@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createAssistantMessageEventStream, normalizeContext, type AssistantMessage, type Message, type Model } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, normalizeContext, type AssistantMessage, type Message, type Model, type Context, type Models, type Api } from "@earendil-works/pi-ai";
 import { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
 import { stream as streamCompletions } from "@earendil-works/pi-ai/api/openai-completions";
-import { dedupeToolCallMessages } from "./tool-call-dedupe.js";
+import { dedupeToolCallMessages, normalizeResponsesCallIds } from "./tool-call-dedupe.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { createToolCallIdentity } from "./tool-call-dedupe.js";
 import { requestTranscript } from "./output-cap.js";
+import { generateSummaryWithUsage } from "./pi-runtime-compaction-summary.js";
+import { createSummaryRequestBudget } from "./compaction-summary-budget.js";
 
 function message(ids: string[]): AssistantMessage {
   return {
@@ -114,6 +116,49 @@ describe("tool execution identity", () => {
       expect(foreignInput.filter((item) => item.type === "function_call_output").map((item) => item.call_id)).toEqual(foreignCalls.map((item) => item.call_id));
     },
   );
+
+  it("leaves malformed message shapes for the existing validation boundary", () => {
+    const longId = "call_" + "x".repeat(79);
+    const malformed = [null, { role: "assistant", content: null }, {
+      role: "assistant", content: [null, { type: "toolCall", id: 42 }],
+    }, { role: "toolResult", toolCallId: undefined }];
+    const history = [...malformed, message([longId]), {
+      role: "toolResult", toolCallId: longId, toolName: "Read", content: [{ type: "text", text: "result" }], isError: false, timestamp: 1,
+    }] as Message[];
+    const snapshot = structuredClone(history);
+    const projected = normalizeResponsesCallIds(history);
+    expect(projected.slice(0, malformed.length)).toEqual(malformed);
+    expect(history).toEqual(snapshot);
+    const call = projected[malformed.length];
+    const result = projected.at(-1);
+    if (call?.role !== "assistant" || call.content[0]?.type !== "toolCall" || result?.role !== "toolResult") throw Error("Missing pair");
+    expect(call.content[0].id.length).toBeLessThanOrEqual(64);
+    expect(result.toolCallId).toBe(call.content[0].id);
+  });
+
+  it("compaction serializes oversized tool history as user text, not Responses call items", async () => {
+    const model: Model<"openai-responses"> = {
+      id: "fixture", name: "Fixture", api: "openai-responses", provider: "fixture", baseUrl: "https://fixture.invalid",
+      reasoning: false, input: ["text"], contextWindow: 100_000, maxTokens: 4096,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    };
+    const id = "call_" + "x".repeat(79);
+    const history: AgentMessage[] = [{ ...message([id]), api: model.api }, {
+      role: "toolResult", toolCallId: id, toolName: "Read", content: [{ type: "text", text: "summary fixture result" }], isError: false, timestamp: 2,
+    }];
+    const observed: ReturnType<typeof convertResponsesMessages>[] = [];
+    const models = { completeSimple: async (_model: Model<Api>, context: Context) => {
+      observed.push(convertResponsesMessages(model, normalizeContext(context), new Set(["fixture"])));
+      return { ...message([]), api: model.api, content: [{ type: "text", text: "## Goal\nSummary complete." }], stopReason: "stop" };
+    } } as unknown as Models;
+    const summary = await generateSummaryWithUsage(history, models, model,
+      createSummaryRequestBudget({ hardLimit: 80_000, requestHeadroom: 20_000, modelMaxTokens: 4096 }),
+      undefined, undefined, "off", undefined, undefined, undefined);
+    expect(summary.ok).toBe(true);
+    expect(observed).toHaveLength(1);
+    expect(observed[0].some((item) => item.type === "function_call" || item.type === "function_call_output")).toBe(false);
+    expect(JSON.stringify(observed[0])).toContain("summary fixture result");
+  });
 
   it("reserves restored and newly executed ids after their messages leave the request", async () => {
     const wrap = createToolCallIdentity([message(["restored|fc_old", "call_pi_repeat_1"])]);

@@ -1463,7 +1463,10 @@
 - **Specs:** `03-runtime/02-agent-runtime.md` §5.
 - **Automation:** `pnpm test:e2e:hosted-search --scenario oversized-call-id-live-restore`
   (also included in the full suite), and `tool-call-identity.test.ts` using
-  the real Responses converters. Offline local HTTP, no live credentials.
+  the real Responses converters. `plugin-agent-run.test.ts` exercises the
+  stateless plugin agent over loopback SSE; summary coverage confirms tool
+  history is serialized as user text rather than call items. Offline local
+  HTTP, no live credentials.
 
 ## E2E-RUNTIME-system-update-during-tool-call-restore
 

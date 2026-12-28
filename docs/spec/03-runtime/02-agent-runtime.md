@@ -1158,6 +1158,9 @@ transient and never restored into durable UI messages or transcript records.
   item id. A valid wire id is preserved regardless of composite item length;
   the durable transcript and tool execution's real id stay unchanged. This
   allows both live continuation and restored history without replaying tools.
+  The stateless plugin-agent tool loop uses the same request-only projection.
+  Compaction summaries and one-shot completions serialize history as user text;
+  they do not replay structured call ids.
 - A replayed assistant snapshot whose calls are all pending elsewhere is
   removed whole: retaining its text would separate the call from its result
   and make pi-ai synthesize a second output (D620). A partial snapshot retains
