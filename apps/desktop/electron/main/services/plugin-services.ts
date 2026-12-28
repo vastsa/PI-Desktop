@@ -48,6 +48,7 @@ import {
 } from "../plugin-mcp";
 import { McpOAuthManager } from "../mcp-oauth";
 import { PluginPanelHost } from "../plugin-panel-host";
+import { pairedPanel, viewLayoutRequest, visibleWorkPanelSender } from "../plugin-view-layout";
 import { PluginViewHost } from "../plugin-view-host";
 import { SESSION_SCOPED_EVENTS, sessionEventScopeFilter } from "../plugin-session-scope";
 import { BrowserPane } from "../browser-view";
@@ -63,6 +64,8 @@ import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
+import { createComposerReferenceRelay } from "./composer-reference";
+import { routeSubmittedReferences } from "./submitted-references";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
@@ -161,8 +164,64 @@ export function createPluginServices({
       : null;
   });
   const browserElementPicks = createBrowserPanelPicker(() => browserHost, fileManagerComposerContext, resolveBuiltinPluginsDir(), getMainWindow, dataDir);
+  const references = createComposerReferenceRelay(fileManagerComposerContext, () => getMainWindow()?.webContents,
+    (page, request) => page.send(IPC.event.composerReference, request));
+  ipcMain.handle(IPC.invoke.composerReferenceResult, (event, id: unknown, ok: unknown) => ({
+    ok: true,
+    data: !!event.senderFrame && event.senderFrame === event.sender.mainFrame && !event.senderFrame.detached &&
+      references.answer(event.sender, id, ok),
+  }));
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
+      if (channel === "view.designContext") {
+        const { session } = visibleWorkPanelSender(fileManagerComposerContext, pluginId, context?.senderId);
+        if (!session.sessionId || !plugins.getLoaded(pluginId)?.permissions.has("composer.suggest")) throw new Error("PERMISSION_DENIED: composer.suggest");
+        const text = typeof payload?.text === "string" ? payload.text.trim() : "";
+        if (!text || text.length > 200 || /[\r\n]/.test(text)) throw new Error("INVALID_ARGUMENT: expected a short context reference");
+        return composerSuggestion.offer({ pluginId, sessionId: session.sessionId, text, ttlMs: 30000 });
+      }
+      if (channel === "view.setLayout" || channel === "view.setPlacement") {
+        const loaded = plugins.getLoaded(pluginId);
+        const pair = pairedPanel(loaded);
+        const sender = context?.senderId;
+        let mode = payload?.mode;
+        if (channel === "view.setPlacement") {
+          const placement = payload?.placement;
+          if (!context?.userGesture || !loaded || loaded.disposing || !loaded.permissions.has("ui.panel") ||
+              !loaded.permissions.has("ui.view")) throw new Error("PERMISSION_DENIED: view placement");
+          if (placement !== "docked" && placement !== "detached") throw new Error("INVALID_ARGUMENT: placement");
+          const target = pluginViews.placementTarget(pluginId, sender, placement);
+          if (placement === "detached") visibleWorkPanelSender(fileManagerComposerContext, pluginId, sender);
+          if (!pair || target.viewId !== pair.view.id) return pluginViews.moveView(target, placement);
+          mode = placement === "detached" ? "detach" : "redock";
+        } else if (mode === "detach" || mode === "redock") {
+          throw new Error("INVALID_ARGUMENT: use view.setPlacement");
+        }
+        const panel = pair && pluginViews.panelForSender(pluginId, pair.view.id, sender);
+        if (pair && panel) {
+          if (payload?.width !== undefined) throw new Error("PERMISSION_DENIED: detached resize");
+          const session = pluginSession.snapshot();
+          if (mode === "redock" && (!session || !pluginActiveInProject(pluginId, session.projectPath))) {
+            throw new Error("PERMISSION_DENIED: no active local session");
+          }
+          panel(mode);
+          if (mode === "redock") sendToRenderer(IPC.event.pluginViewReveal,
+            { pluginId, viewId: pair.view.id, sessionId: session!.sessionId });
+          return;
+        }
+        if (mode === "detach" && loaded && pair) {
+          pluginViews.openPairedPanel({ pluginId, title: loaded.manifest.name,
+            width: pair.ui.width ?? 1024, height: pair.ui.height ?? 760, resizable: pair.ui.resizable,
+            locale: getUpdaterLocale(), theme: getPluginPanelTheme(), htmlPath: join(loaded.path, pair.view.entry),
+          }, pair.view.id);
+          return;
+        }
+        const event = viewLayoutRequest(fileManagerComposerContext, pluginId, sender, mode, payload?.width);
+        pluginViews.markEditor(sender, mode === "edit" || mode === "trial");
+        sendToRenderer(IPC.event.pluginViewLayout, event);
+        return;
+      }
+      if (channel === "composer.appendReference") return references.append(pluginId, context?.referenceClick === true, payload);
       if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, {
         ...fileManagerComposerContext,
         publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
@@ -609,8 +668,11 @@ export function createPluginServices({
     const projectPath = sessionProjects.get(payload.sessionId);
     plugins.broadcastEvent(event, [payload], (pluginId) => pluginActiveInProject(pluginId, projectPath));
   };
-  const observePersistedUserMessage = ({ sessionId, turnId, messageId }: PluginSessionUserMessagePersisted): void => {
-    announceObservedSession("session:userMessagePersisted", { sessionId, turnId, messageId });
+  const observePersistedUserMessage = (identity: PluginSessionUserMessagePersisted, content = ""): void => {
+    announceObservedSession("session:userMessagePersisted", identity);
+    if (sessionProjects.has(identity.sessionId)) {
+      routeSubmittedReferences(plugins, identity, content, (id) => pluginActiveInProject(id, sessionProjects.get(identity.sessionId)));
+    }
   };
   const announceTurnEnded = (payload: TurnEndedPayload): void => {
     modelContext.end(payload.sessionId, payload.turnId);
@@ -649,6 +711,20 @@ export function createPluginServices({
     });
   });
   pluginPanels.addSenderResolver((senderId) => pluginViews.pluginIdForSender(senderId));
+  pluginPanels.paired = {
+    open(request) {
+      const loaded = plugins.getLoaded(request.pluginId);
+      const pair = pairedPanel(loaded);
+      if (!loaded || !pair) return false;
+      pluginViews.openPairedPanel({ ...request, netDomains: loaded.manifest.net?.domains?.map(String),
+        netAnyHost: loaded.permissions.has("net.anyHost") }, pair.view.id);
+      return true;
+    },
+    close: id => pluginViews.closePairedPanel(id),
+  };
+  pluginViews.onPanelDetached = ref => sendToRenderer(IPC.event.pluginViewLayout, { ref, mode: "detach" });
+  pluginViews.onEditorVisible = ref => sendToRenderer(IPC.event.pluginViewLayout,
+    { ref, mode: "edit", resume: true, sessionId: pluginSession.snapshot()?.sessionId });
   const browserBackingHost = new BrowserBackingHost();
   const browserHost = new BrowserHost({
     createPane: (onState, onOpenUrl) => new BrowserPane(onState, onOpenUrl, browserBackingHost),

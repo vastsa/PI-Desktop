@@ -64,6 +64,29 @@ test("background tools require the same owner, registration, transport and live 
   await assert.rejects(start(extra), { code: "PERMISSION_DENIED" });
 });
 
+test("managed tools keep the run agent and use the call ID outside model arguments", async () => {
+  const { start, registry, grants, gateway } = fixture();
+  grants.add("agent.tool.register");
+  grants.add("agent.run.tools");
+  gateway.declaredLow = () => true;
+  let context;
+  registry.set("lookup", { pluginId: "test", name: "lookup", schema: { type: "object" }, risk: "low",
+    execute: async (_args, ctx) => { context = ctx; return "ok"; } });
+  const host = { call: async () => ({ token: "fixture" }) };
+  const service = createPluginRunService({ getHost: () => host, dataDir: "profile",
+    resolveSessionModel: async () => ({ binding: { id: "test", modelId: "model", supportedThinkingLevels: [] } }),
+  }, assert.fail, async ({ tools }) => {
+    const text = await tools[0].execute({ agentId: "spoof", agentRole: "spoof", toolCallId: "spoof" }, "call_a");
+    return { ...answer, text };
+  });
+  const result = await start({ agentId: "managed", tools: ["lookup"] }, service);
+  assert.equal(result.text, "ok");
+  assert.equal(context.runId, result.runId);
+  assert.equal(context.agentId, "managed");
+  assert.equal(context.agentRole, undefined);
+  assert.equal(context.toolCallId, "call_a");
+});
+
 test("timeouts, unloading and concurrency are scoped to a plugin generation", async () => {
   const { start, cancel } = fixture();
   const wait = ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
