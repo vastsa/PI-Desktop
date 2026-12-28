@@ -7,6 +7,8 @@
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,
   or configured model ID (#3204).
+- Fix Responses conversation continuation when a provider returns an
+  oversized tool call id, without changing stored tool identities (#3239).
 
 - Plugins can run bounded background agent tasks with your models after you
   grant the new `agent.run` permission. Runs use only the supplied context,

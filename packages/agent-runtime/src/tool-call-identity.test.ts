@@ -5,6 +5,7 @@ import { stream as streamCompletions } from "@earendil-works/pi-ai/api/openai-co
 import { dedupeToolCallMessages } from "./tool-call-dedupe.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { createToolCallIdentity } from "./tool-call-dedupe.js";
+import { requestTranscript } from "./output-cap.js";
 
 function message(ids: string[]): AssistantMessage {
   return {
@@ -58,6 +59,61 @@ describe("tool execution identity", () => {
     expect(chatOutputs.map((item) => item.tool_call_id)).toEqual(chatCalls.map((item) => item.id));
     expect(chatOutputs.map((item) => item.content)).toEqual(["first result", "second result"]);
   });
+
+  it.each(["openai-responses", "openai-codex-responses", "azure-openai-responses"] as const)(
+    "projects oversized wire ids for %s without changing durable tool identities", (api) => {
+      const model: Model<typeof api> = {
+        id: "fixture", name: "Fixture", api, provider: "fixture", baseUrl: "https://fixture.invalid",
+        reasoning: false, input: ["text"], contextWindow: 100_000, maxTokens: 1000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      };
+      const ids = ["call_" + "x".repeat(78) + "1", "call_" + "x".repeat(78) + "2", "v".repeat(64)];
+      const history = ids.flatMap((id, index) => {
+        const composite = id + "|fc_fixture_" + index;
+        return [{ ...message([composite]), api }, {
+          role: "toolResult", toolCallId: composite, toolName: "Read", content: [{ type: "text", text: `result ${index}` }], isError: false, timestamp: index + 2,
+        }] as Message[];
+      });
+      const original = structuredClone(history);
+      const context = normalizeContext({ messages: history });
+      const request = requestTranscript(model, context);
+      const input = convertResponsesMessages(model, request, new Set(["fixture"]));
+      const calls = input.filter((item) => item.type === "function_call");
+      const outputs = input.filter((item) => item.type === "function_call_output");
+      expect(calls).toHaveLength(3);
+      expect(Math.max(...calls.map((item) => item.call_id.length))).toBeLessThanOrEqual(64);
+      expect(new Set(calls.map((item) => item.call_id)).size).toBe(3);
+      expect(outputs.map((item) => item.call_id)).toEqual(calls.map((item) => item.call_id));
+      expect(outputs.map((item) => item.output)).toEqual(["result 0", "result 1", "result 2"]);
+      expect(calls[0].id).toBeUndefined();
+      expect(calls[1].id).toBeUndefined();
+      expect(calls[2]).toMatchObject({ call_id: ids[2], id: "fc_fixture_2" });
+      expect(history).toEqual(original);
+      expect(requestTranscript(model, context)).toEqual(request);
+      expect(requestTranscript({ ...model, api: "openai-completions" }, context)).toEqual(context);
+      // A real short id that collides with an alias must keep its own identity.
+      const occupied = calls[0].call_id;
+      const next = normalizeContext({ messages: [...history, { ...message([occupied]), api }, {
+        role: "toolResult", toolCallId: occupied, toolName: "Read", content: [{ type: "text", text: "occupied" }], isError: false, timestamp: 9,
+      }] });
+      const nextInput = convertResponsesMessages(model, requestTranscript(model, next), new Set(["fixture"]));
+      const nextCalls = nextInput.filter((item) => item.type === "function_call");
+      expect(new Set(nextCalls.map((item) => item.call_id)).size).toBe(4);
+      expect(nextCalls.at(-1)?.call_id).toBe(occupied);
+      expect(nextInput.filter((item) => item.type === "function_call_output").map((item) => item.call_id)).toEqual(nextCalls.map((item) => item.call_id));
+      // The foreign-model adapter also sanitizes ids: a raw spelling that
+      // differs from an alias must not collapse onto it on the wire.
+      const foreign = occupied.replace("_", "?");
+      const foreignContext = normalizeContext({ messages: [...history, message([foreign]), {
+        role: "toolResult", toolCallId: foreign, toolName: "Read", content: [{ type: "text", text: "foreign" }], isError: false, timestamp: 9,
+      }] });
+      const foreignInput = convertResponsesMessages(model, requestTranscript(model, foreignContext), new Set(["fixture"]));
+      const foreignCalls = foreignInput.filter((item) => item.type === "function_call");
+      expect(new Set(foreignCalls.map((item) => item.call_id)).size).toBe(4);
+      expect(foreignCalls.at(-1)?.call_id).toBe(occupied);
+      expect(foreignInput.filter((item) => item.type === "function_call_output").map((item) => item.call_id)).toEqual(foreignCalls.map((item) => item.call_id));
+    },
+  );
 
   it("reserves restored and newly executed ids after their messages leave the request", async () => {
     const wrap = createToolCallIdentity([message(["restored|fc_old", "call_pi_repeat_1"])]);

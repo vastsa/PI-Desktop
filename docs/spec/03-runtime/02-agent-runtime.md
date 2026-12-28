@@ -1151,6 +1151,13 @@ transient and never restored into durable UI messages or transcript records.
   call does not reuse its old item id. No source messages are mutated; unchanged
   requests retain their identity. Drops are logged with the session and ids
   (D608). Composite result ids are aligned even without a duplicate drop.
+- For Responses requests, the final transcript projection also aliases a wire
+  `call_id` longer than 64 characters (issue #3239), using a deterministic
+  short id that cannot collide with another call in the request. The tool
+  result uses the same alias and the renamed call omits its original server
+  item id. A valid wire id is preserved regardless of composite item length;
+  the durable transcript and tool execution's real id stay unchanged. This
+  allows both live continuation and restored history without replaying tools.
 - A replayed assistant snapshot whose calls are all pending elsewhere is
   removed whole: retaining its text would separate the call from its result
   and make pi-ai synthesize a second output (D620). A partial snapshot retains

@@ -85,15 +85,16 @@ async function snapshotBundleArtifact(entry, directory) {
 }
 
 const { values } = parseArgs({ options: {
-  bundle: { type: "string" }, "timeout-ms": { type: "string", default: "15000" },
+  bundle: { type: "string" }, scenario: { type: "string" }, "timeout-ms": { type: "string", default: "15000" },
   help: { type: "boolean", short: "h" },
 } });
 if (values.help) {
-  console.log(`Usage: node scripts/e2e-hosted-search.mjs [--bundle PATH] [--timeout-ms 15000]
+  console.log(`Usage: node scripts/e2e-hosted-search.mjs [--bundle PATH] [--scenario NAME] [--timeout-ms 15000]
 Default: build shared, agent-runtime, and the production sidecar bundle.
 --bundle: build the resolver module and run that explicit sidecar artifact.
+--scenario: run one named scenario; omit to run all cases.
 Evidence and isolated homes stay under PI_SCRATCH_DIR or mkdtemp(os.tmpdir()).
-Ten cases: malformed tool-call continuation (one or three failures), next prompt, Read, instruction change, out-of-project instruction fallback, real Task/TaskWait, persisted restore, two invalid-history cases.
+Eleven cases: malformed tool-call continuation (one or three failures), oversized call ids across live turns and restore, next prompt, Read, instruction change, out-of-project instruction fallback, real Task/TaskWait, persisted restore, two invalid-history cases.
 Files are retained for inspection; no automatic deletion and no dependency installation.
 Reviewed source, patches, and lock metadata are fingerprinted before the build and again
 when the run ends; any change between the two fails the run.`);
@@ -106,7 +107,7 @@ when the run ends; any change between the two fails the run.`);
   // the intended signal. There is deliberately no fallback location.
   const dir = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "hosted-search-e2e-"));
   console.log(`Evidence: ${dir}`);
-  const evidence = { startedAt: new Date().toISOString() };
+  const evidence = { startedAt: new Date().toISOString(), scenario: values.scenario ?? "all" };
   // Declared before the guard so the `finally` below can still run them when an
   // early step (env isolation, dependency inspection, pnpm) fails.
   let git = () => "unavailable";
@@ -210,7 +211,7 @@ when the run ends; any change between the two fails the run.`);
     evidence.results = await runScenarios(bundle, dir, timeoutMs, (result) => {
       console.log(`${result.passed ? "PASS" : "FAIL"} ${result.name} (${result.requests} provider requests)`);
       if (!result.passed) console.error(result.error);
-    }, instructionModule.loadInstructionChain);
+    }, instructionModule.loadInstructionChain, values.scenario);
     assert.equal(await bundleArtifactHash(bundle), evidence.sha256, "executed snapshot was modified");
     // The snapshot protects execution; qualification also requires the source
     // artifact and every relative chunk to remain stable during the run.
