@@ -8,6 +8,8 @@ use std::path::Path;
 use anyhow::{ensure, Context, Result};
 use serde::de::DeserializeOwned;
 
+pub(crate) mod outline;
+
 use super::{
     apply_tool_review_states, binary_storage, layout, parse_tool_review_state, sniff_line_kind,
     transcript_path, MessageRecord, TranscriptLayout,

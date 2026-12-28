@@ -451,14 +451,14 @@ async function handle(method: string, params: any, admission?: ReportAdmission):
         projectPaths: nativeProjectPaths(params),
       });
     }
+    case "native.session.outline":
     case "native.session.get": {
       const service = await getNativePiService();
+      if (method === "native.session.outline") return { messages: service.outline(String(params.id ?? "")) };
       return {
         session: service.detail(String(params.id ?? ""), {
-          messageBefore: params.messageBefore,
-          messageLimit: params.messageLimit,
-          messageAround: params.messageAround,
-          contentLimit: params.contentLimit,
+          messageBefore: params.messageBefore, messageLimit: params.messageLimit,
+          messageAround: params.messageAround, contentLimit: params.contentLimit,
         }),
       };
     }

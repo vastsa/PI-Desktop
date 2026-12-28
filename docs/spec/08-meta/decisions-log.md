@@ -1971,6 +1971,9 @@ See ADR 0062.
 
 ## 2026-08-29 — History continuation keeps the conversation outline reachable (D269)
 
+The [session-wide outline](../../adr/conversation-outline.md) supersedes the
+mounted-only dashes and dotted control, not boundary-driven transcript paging.
+
 - Decision D269 amends D108 / D261 / ADR 0130 in the renderer: D261 fed the minimap the mounted entries, which was right about dashes but left the outline silent about the history it hid, and D108 then removed the rail when the mounted tail had fewer than two markers.
 - A bounded tail can be one tool-heavy turn below a viewport and a fetched page can land outside the window, neither necessarily changing `scrollTop`, while the only escalation trigger was a native scroll event.
 - The outline now stays while earlier history exists — `hiddenAbove > 0` or `hasMoreBefore` — with one dotted earlier-history continuation at its top that runs the same grow-then-fetch path, disables and labels itself while loading, and never claims a message preview.

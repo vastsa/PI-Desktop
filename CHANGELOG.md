@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Each session can now run up to 64 subagents at once, up from 10.
+- Jump to any request or reply from the left edge of a long conversation,
+  without scrolling through earlier pages first. Long dashes show requests;
+  short dashes show answers. Hover or focus either one for a preview.
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,

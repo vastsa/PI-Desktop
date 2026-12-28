@@ -8,6 +8,7 @@ import {
 } from "./session-transcript-updates";
 
 export type TranscriptSearchTarget = {
+  outline?: boolean;
   sessionId: string;
   messageId: string;
   query: string;
@@ -39,7 +40,7 @@ export function isTranscriptAtLiveTail(
   messages: readonly UiMessage[],
   view?: TranscriptView,
 ): boolean {
-  if (view?.focus || view?.hasMoreAfter) return false;
+  if ((view?.focus && !view.focus.outline) || view?.hasMoreAfter) return false;
   // The canonical surface must show first-event waits even before it has rows.
   if (!view) return true;
   const tailId = live.at(-1)?.id;
@@ -122,7 +123,7 @@ export function transcriptViewMessages(live: UiMessage[], view?: TranscriptView)
   if (!view) return live;
   // Search holds its selected snapshot. Restoration only stays isolated while
   // unread physical pages separate it from the live tail.
-  if (view.focus || (view.restored && view.hasMoreAfter))
+  if ((view.focus && !view.focus.outline) || (view.restored && view.hasMoreAfter))
     return withNavigationParent(view.messages, view.parentMessage);
 
   const normalized = dedupeSessionMessages(live);

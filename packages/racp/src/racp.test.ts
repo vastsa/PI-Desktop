@@ -10,6 +10,18 @@ function envelope(sessionId: string, turnId: string, event: AgentEventEnvelope["
 
 const context = (requestId: string, idempotencyKey?: string) => ({ requestId, ...(idempotencyKey ? { idempotencyKey } : {}) });
 
+it("keeps outline navigation viewer-readable and rejects mixed or invalid cursors", async () => {
+  const host = await harness();
+  const { client } = await host.connect(VIEWER_TOKEN);
+  try {
+    const request = (navigation: unknown, extra = {}) => client.request("session/history", { sessionId: "s1", navigation, ...extra });
+    await expect(request({ outlineOffset: 0 })).resolves.toMatchObject({ items: [] });
+    await expect(request({ around: "message" })).resolves.toMatchObject({ items: [] });
+    await expect(request({ end: -1 })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await expect(request({ around: "message" }, { beforeItemId: "other" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  } finally { await client.close(); }
+});
+
 it("requires session mutation rights to select PTC and preserves the permission mode", async () => {
   const host = await harness();
   const owner = await host.connect(OWNER_TOKEN);

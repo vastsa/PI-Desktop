@@ -689,11 +689,9 @@ test("conversation minimap hides until content overflows one viewport", () => {
     minimapSource,
     /scrollHeight - el\.clientHeight > OVERFLOW_EPSILON_PX/,
   );
-  // D269: overflow still gates a fully loaded transcript, but withheld earlier
-  // history keeps the outline (and its continuation control) reachable.
   assert.match(
     minimapSource,
-    /!shouldRenderConversationMinimap\(\{[\s\S]*?markerCount: markers\.length,[\s\S]*?overflows,[\s\S]*?hasEarlier,[\s\S]*?\}\)/,
+    /shouldRenderConversationMinimap\(\{ markerCount: markers\.length, overflows, hasEarlier \}\)/,
   );
   assert.match(
     minimapSource,
@@ -713,7 +711,7 @@ test("thread scroll reserves stable gutters before overflow appears", () => {
 test("conversation minimap stays centered below titlebar at high density", () => {
   assert.match(
     minimapSource,
-    /"--minimap-marker-count": markers\.length/,
+    /markers\.slice\(start, end\)/,
   );
   assert.match(
     stylesSource,
@@ -721,7 +719,7 @@ test("conversation minimap stays centered below titlebar at high density", () =>
   );
   assert.match(
     stylesSource,
-    /\.minimap-rail \{[\s\S]*?gap:\s*clamp\([\s\S]*?var\(--minimap-marker-count\)[\s\S]*?-webkit-app-region:\s*no-drag;/,
+    /\.minimap-rail \{[\s\S]*?-webkit-app-region:\s*no-drag;[\s\S]*?\.minimap-list \{[\s\S]*?overflow: hidden auto;/,
   );
   assert.match(
     stylesSource,

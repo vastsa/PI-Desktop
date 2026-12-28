@@ -176,14 +176,21 @@ export type SessionSummary = {
   updatedAt: string;
 };
 
+export type HistoryNavigation = { outlineOffset: number } | { around: string } | { end: number };
+export type HistoryPage = {
+  items: RacpItemSummary[];
+  hasMore: boolean;
+  navigation?: { outline: true } | { start: number; end: number; hasMoreAfter: boolean };
+};
+
 /** Session metadata and transcript pages, adapted from host `session.get`. */
 export interface SessionPort {
   get(sessionId: string): Promise<SessionSummary | null>;
   containsMessage(sessionId: string, messageId: string): Promise<boolean>;
   history(
     sessionId: string,
-    options: { limit: number; beforeItemId?: string },
-  ): Promise<{ items: RacpItemSummary[]; hasMore: boolean }>;
+    options: { limit: number; beforeItemId?: string; navigation?: HistoryNavigation },
+  ): Promise<HistoryPage>;
 }
 
 export class SystemClock implements Clock {

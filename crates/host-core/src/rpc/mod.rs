@@ -2824,10 +2824,8 @@ pub(crate) async fn handle_request(
             let st = state.lock().await;
             session_restore::get_metadata(&st.db, &params)
         }
-        "session.get" => {
-            let st = state.lock().await;
-            session_restore::get_session(&st.db, &params)
-        }
+        "session.get" => session_restore::get_session(&state.lock().await.db, &params),
+        "session.outline" => session_restore::outline(state, &params).await,
         "session.historyPage" => {
             let st = state.lock().await;
             session_restore::history_page(&st.db, &params)

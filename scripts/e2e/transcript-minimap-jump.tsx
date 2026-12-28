@@ -4,9 +4,7 @@
  * Clicking a dash scrolls the transcript to that turn. While the transcript is
  * still in follow mode, the jump's own upward scroll event carries no input
  * gesture, so the scroller reads it as a layout clamp, re-pins and re-bottoms
- * one frame later — the click looks ignored. The jump therefore has to leave
- * follow mode before it scrolls, exactly like the outline's earlier-history
- * control already does.
+ * one frame later — the click looks ignored. The jump must leave follow mode.
  *
  * Scenario: E2E-CONVERSATION-minimap-jump-leaves-follow.
  */
@@ -17,6 +15,8 @@ import { I18nextProvider } from "react-i18next";
 import { en } from "@pi-desktop/i18n";
 import type { SessionSummary, UiMessage } from "@pi-desktop/shared";
 import { ChatTranscript } from "../../apps/desktop/src/features/chat/transcript/ChatTranscript";
+import { SessionPane } from "../../apps/desktop/src/components/SessionPane";
+import { IPC } from "@pi-desktop/shared";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
@@ -174,6 +174,7 @@ export async function transcriptMinimapJumpProbe() {
   await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   const initial = useAppStore.getState();
   const originals = {
+    getSessionOutline: api.getSessionOutline,
     getSession: api.getSession,
     listSessions: api.listSessions,
     pendingPlans: api.pendingPlans,
@@ -182,6 +183,7 @@ export async function transcriptMinimapJumpProbe() {
   };
   let messages = transcriptMessages();
   const errors: unknown[] = [];
+  const bridge = window.piDesktop;
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column";
   document.body.append(host);
@@ -368,6 +370,50 @@ export async function transcriptMinimapJumpProbe() {
     useAppStore.setState({ messages, sessions: [sessionSummary(messages.length)] });
     render();
     const history = await checkFollowedHistory(host, messages, (visible) => render(visible));
+    const all = transcriptMessages(100);
+    const live = all.slice(-8);
+    const reads: string[] = [];
+    api.getSessionOutline = async () => ({ messages: all.map(message => ({ ...message, content: message.content.slice(0, 280) })) });
+    Object.defineProperty(window, "piDesktop", { configurable: true, value: {
+      invoke: async (channel: string, options: { messageAround?: string; messageLimit?: number }) => {
+        assert(channel === IPC.invoke.sessionGet && options.messageAround && options.messageLimit === 60, `unexpected read ${channel} ${JSON.stringify(options)}`);
+        reads.push(options.messageAround);
+        const position = all.findIndex(row => row.id === options.messageAround);
+        const start = Math.max(0, position - 30);
+        return { ok: true, data: { session: { ...sessionSummary(all.length), messages: all.slice(start, start + 60),
+          messageStart: start, messageEnd: start + 60, hasMoreBefore: start > 0, hasMoreAfter: true } } };
+      },
+    } });
+    useAppStore.setState({ messages: live, retainedSessionIds: [SESSION_ID], sessions: [sessionSummary(all.length)],
+      sessionHistory: { [SESSION_ID]: { messageStart: all.length - live.length, hasMoreBefore: true } }, transcriptViews: {} });
+    flushSync(() => root.render(<I18nextProvider i18n={i18n}><SessionPane sessionId={SESSION_ID} visible /></I18nextProvider>));
+    const marker = (id: string) => host.querySelector<HTMLButtonElement>(`[data-outline-id="${id}"]`);
+    const bubble = (id: string) => host.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+    await until(() => !!marker("a99") && (host.querySelector(".minimap-list")?.scrollTop ?? 0) > 0, "outline follows the newest message");
+    const list = element(".minimap-list");
+    assert(list.scrollHeight > list.clientHeight && !host.querySelector(".minimap-marker.history"), "missing independent rail or unexpected history placeholder");
+    const railHeight = list.scrollHeight;
+    list.scrollTop = 0;
+    await until(() => !!marker("a2"), "unloaded reply is reachable from the rail");
+    assert(!bubble("a2") && !reads.length, "browsing the rail must not fetch body pages");
+    const width = (id: string) => parseFloat(getComputedStyle(marker(id)!, "::before").width);
+    assert(width("u2") > width("a2"), "request and reply dashes should have different widths");
+    const answer = marker("a2")!;
+    const bounds = answer.getBoundingClientRect();
+    answer.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientY: bounds.top + bounds.height / 2 }));
+    await until(() => host.querySelector(".minimap-popover-text")?.textContent?.startsWith("Answer 2.") === true, "answer preview",
+      () => ({ focused: document.activeElement?.outerHTML.slice(0, 200), top: list.scrollTop, preview: host.querySelector(".minimap-popover-text")?.textContent }));
+    answer.click();
+    const aligned = () => (bubble("a2")?.getBoundingClientRect().top ?? Infinity) - element(".thread-scroll").getBoundingClientRect().top;
+    await until(() => Math.abs(aligned() - 24) < 3, "answer starts near top", () => ({ reads, top: aligned(), errors: errors.map(String) }));
+    assert(reads.join() === "a2" && list.scrollHeight === railHeight, "the jump changed the outline or paged sequentially");
+    assert(useAppStore.getState().messages === live, "the navigation replaced live messages");
+    marker("u4")!.click();
+    await until(() => Math.abs((bubble("u4")?.getBoundingClientRect().top ?? Infinity) -
+      element(".thread-scroll").getBoundingClientRect().top - 24) < 3, "second jump targets the user message");
+    assert(reads.length === 1, "a second jump inside this page should not reread it");
+    element<HTMLButtonElement>(".jump-latest-btn").click();
+    await until(() => !!bubble("a99") && !bubble("a2"), "return to the live tail");
     assert(errors.length === 0, `render errors: ${errors.map(String)}`);
     return { ok: true, dashes: dashes.length, nativeLatest: { calls, intermediateFrames }, ...nativeResult, history };
   } catch (error) {
@@ -379,6 +425,7 @@ export async function transcriptMinimapJumpProbe() {
     flushSync(() => root.unmount());
     host.remove();
     Object.assign(api, originals);
+    Object.defineProperty(window, "piDesktop", { configurable: true, value: bridge });
     useAppStore.setState({
       sessions: initial.sessions,
       activeSessionId: initial.activeSessionId,

@@ -924,11 +924,10 @@ export const api = {
     invoke<SessionSearchPage>(IPC.invoke.sessionSearch, { query, offset }),
   getSearchContext: (request: SessionSearchContextRequest) =>
     invoke<SessionSearchContext>(IPC.invoke.sessionSearchContext, request),
+  getSessionOutline: (id: string) =>
+    invoke<{ messages: UiMessage[] }>(IPC.invoke.sessionOutline, { id }),
   getSession: (id: string, options?: SessionHistoryReadOptions) =>
-    invoke<{ session: SessionDetail | null }>(IPC.invoke.sessionGet, {
-      id,
-      ...(options ?? {}),
-    }).then((result) => ({
+    invoke<{ session: SessionDetail | null }>(IPC.invoke.sessionGet, { id, ...options }).then((result) => ({
       ...result,
       session: normalizeSessionDetail(result.session),
     })),

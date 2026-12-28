@@ -40,6 +40,9 @@ import { SlotSessionProvider } from "../../../plugins/renderer-slots/use-slots";
 type ChatTranscriptProps = {
   sessionId: string | undefined;
   messages: UiMessage[];
+  outlineMessages?: UiMessage[];
+  onOutlineMissing?: () => void;
+  onDismissFind?: () => void;
   hasMoreBefore?: boolean;
   onLoadOlder?: () => Promise<void>;
   isRunning: boolean;
@@ -83,6 +86,9 @@ export const ChatTranscript = memo(function ChatTranscript(
 function TranscriptBody({
   sessionId,
   messages,
+  outlineMessages = messages,
+  onOutlineMissing,
+  onDismissFind,
   hasMoreBefore = false,
   onLoadOlder,
   isRunning,
@@ -139,13 +145,11 @@ function TranscriptBody({
     showJump,
     historyEntries,
     tailEntry,
-    minimapMessages,
     hasEarlierHistory,
     hydrationBounded,
     veilCovering,
     veilPhase,
     handleScroll,
-    revealEarlierHistory,
     releaseFollow,
     jumpToLatest,
     isLatestNavigationActive,
@@ -176,7 +180,7 @@ function TranscriptBody({
   const continuationCursor = useAppStore((state) =>
     sessionId ? state.transcriptViews[sessionId]?.messageEnd : undefined,
   );
-  const automaticContinuation = readingWindow && !searchTarget;
+  const automaticContinuation = readingWindow && (!searchTarget || searchTarget.outline === true);
   useTranscriptContinuation({
     scrollRef, contentRef, messages, onLoadNewer, isNavigationActive: isLatestNavigationActive,
     enabled: automaticContinuation && hasMoreAfter && paneVisible && !veilCovering,
@@ -296,10 +300,14 @@ function TranscriptBody({
       {paneVisible && !veilCovering ? (
         <ConversationMinimap
           scrollRef={scrollRef}
-          messages={minimapMessages}
-          hasEarlier={hasEarlierHistory}
-          loadingEarlier={loadingOlder}
-          onRevealEarlier={revealEarlierHistory}
+          messages={outlineMessages}
+          hasEarlier={hasEarlierHistory || hasMoreAfter}
+          mountedEntries={historyEntries}
+          onNavigate={messageId => {
+            onDismissFind?.();
+            if (sessionId) void useAppStore.getState().navigateTranscript({ sessionId, messageId, query: "", outline: true }, onOutlineMissing);
+          }}
+          needsNavigation={navigationLoading || !!searchTarget || !!onDismissFind}
           onReleaseFollow={releaseFollow}
         />
       ) : null}

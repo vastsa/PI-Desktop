@@ -73,6 +73,44 @@ function reader(read, overrides = {}) {
   };
 }
 
+test("a later outline jump owns the reading range without rewriting the live tail", async () => {
+  const first = deferred();
+  const reads = [];
+  const runtime = reader(async (_, options) => {
+    reads.push(options);
+    return options.messageAround === "older" ? first.promise : page([message("answer")]);
+  });
+  const jump = messageId => runtime.navigateTranscript({ ...target(messageId), query: "", outline: true });
+  const pending = jump("older");
+  await jump("answer");
+  first.resolve(page([message("older")]));
+  await pending;
+  assert.deepEqual(reads.map(read => read.messageAround), ["older", "answer"]);
+  assert.ok(reads.every(read => read.messageLimit === 60 && read.messageBefore === undefined));
+  assert.deepEqual(runtime.visible().map(row => row.id), ["answer"]);
+  assert.equal(runtime.view().restored, true);
+  runtime.returnToLatestTranscript("s");
+  assert.deepEqual(runtime.visible().map(row => row.id), ["tail"]);
+});
+
+test("a second outline jump can reuse the bounded page, and a missing target refreshes only the index", async () => {
+  const reads = [];
+  const runtime = reader(async (_, options) => {
+    reads.push(options.messageAround);
+    return page([message("first"), message("second")]);
+  });
+  let refreshes = 0;
+  const jump = messageId => runtime.navigateTranscript({ ...target(messageId), query: "", outline: true }, () => refreshes++);
+  await jump("first");
+  await jump("second");
+  assert.equal(runtime.view().focus.messageId, "second");
+  assert.deepEqual(reads, ["first"]);
+  await jump("deleted");
+  assert.equal(runtime.view().focus.messageId, "second");
+  assert.equal(refreshes, 1);
+  assert.equal(runtime.errors.length, 1);
+});
+
 test("a canonical empty transcript can present its first-event wait, while empty reading ranges cannot", () => {
   assert.equal(isTranscriptAtLiveTail([], []), true);
   const view = { ...transcriptViewFromSession(page([], { hasMoreAfter: false }).session), restored: true };

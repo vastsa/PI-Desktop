@@ -335,6 +335,7 @@ describe("NativePiSessionService", () => {
     const f = fixture();
     const service = new NativePiSessionService({ agentDir: f.agentDir, sessionRoot: f.sessionRoot });
     const [summary] = await service.list();
+    expect(service.outline(summary.id).map(row => row.content)).toEqual(["hello", "active branch"]);
     const detail = service.detail(summary.id, {
       messageAround: "branch",
       messageLimit: 1,

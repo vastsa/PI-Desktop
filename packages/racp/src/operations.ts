@@ -67,6 +67,11 @@ const TurnStartParams = Type.Object({
 const HistoryParams = Type.Object({
   sessionId: Type.String({ minLength: 1 }),
   beforeItemId: Type.Optional(Type.String()),
+  navigation: Type.Optional(Type.Union([
+    Type.Object({ outlineOffset: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }) }, { additionalProperties: false }),
+    Type.Object({ around: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+    Type.Object({ end: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }) }, { additionalProperties: false }),
+  ])),
   limit: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 const SessionCreateParams = Type.Object(
@@ -239,6 +244,7 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
   });
   handlers.set("session/history", async (context, params) => {
     const input = check(HistoryParams, params);
+    if (input.navigation && input.beforeItemId !== undefined) throw new RacpError("INVALID_ARGUMENT", "Conflicting history cursors");
     return context.agentHost.history(context.principal, input);
   });
 

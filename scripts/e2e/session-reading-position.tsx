@@ -74,6 +74,8 @@ globalThis.sessionReadingPositionProbe = async () => {
         }
         data = { session: { ...session, messages: messages.slice(start, end), messageStart: start,
           messageEnd: end, hasMoreBefore: start > 0, hasMoreAfter: end < messages.length } };
+      } else if (channel === IPC.invoke.sessionOutline) {
+        data = { messages: messages.map(row => ({ ...row, content: row.content.slice(0, 280) })) };
       } else if (channel === IPC.invoke.sessionList) data = { sessions };
       else if (channel === IPC.invoke.plansPending) data = { plans: [], state: "inactive" };
       else if (channel === IPC.invoke.pendingInteractive) data = { permissions: [], asks: [] };

@@ -551,7 +551,7 @@ to this same catalog.
 | `session/get` | viewer | Return metadata and current state |
 | `session/create` | controller | Create a session under an authorized project id |
 | `session/attach` | viewer | Establish a session role and return a snapshot |
-| `session/history` | viewer | Page older completed items backwards from an item id |
+| `session/history` | viewer | Page completed items or navigate by outline and message ID |
 | `events/subscribe` | viewer | Subscribe to a session or host stream from a cursor |
 | `events/unsubscribe` | viewer | Remove a subscription |
 | `events/ack` | viewer | Acknowledge the highest applied durable sequence |
@@ -911,6 +911,17 @@ The response is `{ items: ItemSummary[], hasMore: boolean, revision: number }`
 ordered oldest to newest. `limit` is capped at 200. Omitting `beforeItemId`
 returns the page that precedes the snapshot's `items`. The same operation
 returns a single complete item when a truncated event points at it.
+
+Optional `navigation` is mutually exclusive with `beforeItemId`. It accepts
+exactly one of `{ outlineOffset }`, `{ around }` or `{ end }`. The first
+returns compact `session.outline` items with `navigation: { outline: true }`.
+Start at zero and advance by the requested capped limit while `hasMore` is
+true, not by the number of projected items. The other two read around a stable
+message ID or before an exclusive offset, returning `navigation: { start, end,
+hasMoreAfter }`; `hasMore` indicates earlier history. Desktop keeps these
+offsets behind session-bound cursors. Without a navigation response, never
+interpret an ordinary history page as an outline. Legacy history reads retain
+their request and response shapes and the same viewer permission.
 
 ### 7.7 `host/list` and `project/list`
 

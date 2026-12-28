@@ -227,6 +227,16 @@ export function registerSessionIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("search.context", input);
   });
+  handle(IPC.invoke.sessionOutline, async (input: { id?: unknown }) => {
+    const id = typeof input?.id === "string" ? input.id.trim() : "";
+    if (!id || id.startsWith("remote:")) throw new Error("Local session id required");
+    if (id.startsWith("native-pi:")) {
+      if (!sidecar) throw new Error("sidecar unavailable");
+      return sidecar.call("native.session.outline", { id });
+    }
+    if (!host) throw new Error("host unavailable");
+    return host.call("session.outline", { id });
+  });
   handle(IPC.invoke.todosGet, async (input: { sessionId?: unknown } = {}) => {
     if (!host) throw new Error("host unavailable");
     if (typeof input.sessionId !== "string" || !input.sessionId.trim()) {
@@ -348,17 +358,9 @@ export function registerSessionIpc({
   );
   handle(
     IPC.invoke.sessionGet,
-    async (
-      input:
-        | string
-        | {
-            id?: string;
-            messageBefore?: number;
-            messageAround?: string;
-            messageLimit?: number;
-            contentLimit?: number;
-          },
-    ) => {
+    async (input: string | {
+      id?: string; messageBefore?: number; messageAround?: string; messageLimit?: number; contentLimit?: number;
+    }) => {
       if (!host) throw new Error("host unavailable");
       const request = typeof input === "string" ? { id: input } : input ?? {};
       const id = String(request.id ?? "").trim();
@@ -370,9 +372,7 @@ export function registerSessionIpc({
       const [result, { providers, defaults }] = await Promise.all([
         host.call<{ session?: RuntimeSession | null }>("session.get", {
           id,
-          ...(typeof request.messageAround === "string" && request.messageAround.trim()
-            ? { messageAround: request.messageAround }
-            : {}),
+          ...(typeof request.messageAround === "string" && request.messageAround.trim() ? { messageAround: request.messageAround } : {}),
           ...(Number.isInteger(request.messageBefore) && request.messageBefore! >= 0
             ? { messageBefore: request.messageBefore }
             : {}),

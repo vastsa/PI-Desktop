@@ -35,6 +35,7 @@ import {
   type QueuedTurnRecord,
   type RuntimePort,
   type SessionPort,
+  type HistoryNavigation, type HistoryPage,
   type SessionSummary,
 } from "./ports.js";
 import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
@@ -1223,13 +1224,12 @@ export class AgentHost {
 
   async history(
     principal: Principal,
-    params: { sessionId: string; beforeItemId?: string; limit?: number },
-  ): Promise<{ items: RacpItemSummary[]; hasMore: boolean; revision: number }> {
+    params: { sessionId: string; beforeItemId?: string; limit?: number; navigation?: HistoryNavigation },
+  ): Promise<HistoryPage & { revision: number }> {
     this.requireRole(principal, "session/history");
     const state = this.state(params.sessionId);
-    const limit = Math.max(1, Math.min(params.limit ?? 100, 200));
     const page = await this.sessions.history(params.sessionId, {
-      limit,
+      limit: Math.max(1, Math.min(params.limit ?? 100, 200)), navigation: params.navigation,
       ...(params.beforeItemId ? { beforeItemId: params.beforeItemId } : {}),
     });
     return { ...page, revision: state.revision };
