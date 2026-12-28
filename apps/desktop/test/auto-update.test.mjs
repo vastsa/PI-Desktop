@@ -5,6 +5,10 @@ import {
   readSharedTypesSource,
 } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { configureBuildCommand, createYargs } from "electron-builder/out/builder.js";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
@@ -262,7 +266,31 @@ test("check-for-updates is reachable from the application menu", () => {
   }
 });
 
-test("packaging publishes an electron-updater feed for GitHub Releases", async () => {
+async function windowsReleaseOptions(t) {
+  const parser = configureBuildCommand(createYargs()).exitProcess(false);
+  const builds = [];
+  const argv = process.argv;
+  const spawn = t.mock.method(childProcess, "spawn", (_, args) => {
+    const { win, config, x64, publish } = parser.parseSync(args.slice(2));
+    builds.push([win[0], config?.extraMetadata?.piDistribution, x64, publish]);
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit("exit", 0));
+    return child;
+  });
+  try {
+    syncBuiltinESMExports();
+    // pnpm run dist:win -- --x64 keeps the separator in the script's argv.
+    process.argv = [argv[0], "build-desktop-release.mjs", "win", "--", "--x64"];
+    await import("../../../scripts/build-desktop-release.mjs");
+    return builds;
+  } finally {
+    process.argv = argv;
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+test("packaging publishes an electron-updater feed for GitHub Releases", async (t) => {
   const pkg = JSON.parse(pkgSource);
   assert.ok(pkg.dependencies["electron-updater"], "electron-updater dependency");
   assert.equal(pkg.build.publish[0].provider, "github");
@@ -337,13 +365,11 @@ test("packaging publishes an electron-updater feed for GitHub Releases", async (
   );
   assert.equal(pkg.build.extraMetadata.piDistribution, "installed");
   assert.match(pkg.scripts["dist:win"], /build-desktop-release\.mjs win/);
-  assert.match(buildReleaseSource, /"--win",\s*"nsis"/);
-  assert.match(buildReleaseSource, /"--win",\s*"zip"/);
-  assert.match(buildReleaseSource, /"--win",\s*"portable"/);
-  assert.match(buildReleaseSource, /piDistribution=portable/);
-  assert.match(buildReleaseSource, /"--publish",\s*"never"/);
-  assert.match(buildReleaseSource, /piDistribution=installed/);
-  assert.match(buildReleaseSource, /piDistribution=zip/);
+  assert.deepEqual(await windowsReleaseOptions(t), [
+    ["nsis", "installed", true, "never"],
+    ["zip", "zip", true, "never"],
+    ["portable", "portable", true, "never"],
+  ]);
   assert.match(
     buildReleaseSource,
     /shell:\s*process\.platform === "win32"/,

@@ -1223,6 +1223,8 @@
   account is a standard user without administrator elevation.
 - **Steps**: 1) Inspect the release directory and `latest.yml`. 2) Extract the
   portable ZIP to a user-writable directory without running the NSIS installer.
+  Before launching it, check that `package.json` inside `resources/app.asar`
+  has `piDistribution: "zip"`, not the installer default `"installed"`.
   3) Launch the extracted `PI-Desktop.exe`. 4) Confirm there is no
   administrator prompt and that the running app has the PI-Desktop icon and
   taskbar entry. 5) Open Settings → Info and confirm Manual is selected by

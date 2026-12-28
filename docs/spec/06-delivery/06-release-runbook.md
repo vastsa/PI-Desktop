@@ -582,13 +582,14 @@ their electron-updater manifests. Run a target command on that target OS:
 ```text
 macOS Apple Silicon: pnpm --filter @pi-desktop/desktop run dist:mac -- --arm64
 macOS Intel:         pnpm --filter @pi-desktop/desktop run dist:mac -- --x64
-Windows: pnpm --filter @pi-desktop/desktop dist:win
+Windows: pnpm --filter @pi-desktop/desktop run dist:win -- --x64
 Linux:   pnpm --filter @pi-desktop/desktop dist:linux -- --x64|--arm64
 ```
 
-The Windows `dist:win` command runs `scripts/build-desktop-release.mjs`,
-which invokes electron-builder once for NSIS and once for ZIP so each package
-gets the correct updater distribution marker.
+The Windows release helper consumes pnpm's leading `--` before forwarding
+`--x64` and each target's `piDistribution` to electron-builder. Check the
+`package.json` inside each `resources/app.asar`: NSIS must report `installed`,
+the portable ZIP `zip`, and the standalone portable EXE `portable`.
 
 The macOS packages include `bin/pi-desktop-host-core` built for their runner
 architecture; the Linux packages do the same on their native x64 and arm64
@@ -603,20 +604,16 @@ Native-runner output matrix:
   `PI-Desktop-<version>-arm64-mac.zip`
 - macOS Intel x64: `PI-Desktop-<version>-x64.dmg` and
   `PI-Desktop-<version>-x64-mac.zip`
-- Windows x64: NSIS installer `PI-Desktop-Setup-<version>.exe` and portable
-  ZIP `PI-Desktop-Portable-<version>.zip`
+- Windows x64: NSIS installer `PI-Desktop-Setup-<version>.exe`, portable ZIP
+  `PI-Desktop-Portable-<version>.zip`, and `PI-Desktop-Portable-<version>.exe`
 - Linux x64 and arm64: AppImage, deb, and rpm
 - Linux system Electron assets: `PI-Desktop-<version>-linux-x64.asar` and
   `PI-Desktop-<version>-linux-arm64.asar`
 
-The portable Windows ZIP target does not write `latest.yml`. The Windows
-release helper builds NSIS and ZIP separately and stamps the ZIP app metadata
-with `piDistribution = "zip"`; packaged ZIP runs use notify-and-link delivery.
-Legacy portable executables remain manual when `PORTABLE_EXECUTABLE_FILE` is
-present. NSIS keeps the in-app download and quit-and-install lane. Data stays
-in the existing application data directory. Users extract the ZIP and launch
-`PI-Desktop.exe` directly, so the package does not run a self-extracting
-wrapper or request administrator execution.
+Only the NSIS installer belongs in `latest.yml`. It defaults to in-app
+updates. Both portable formats default to manual updates and keep the existing
+application data directory. Users can extract the ZIP and launch `PI-Desktop.exe`
+directly without running a self-extracting wrapper.
 
 RPM targets pass `_build_id_links none` to FPM. Bundled Electron binaries live
 under `/opt/PI-Desktop`; omitting global `/usr/lib/.build-id` links prevents
