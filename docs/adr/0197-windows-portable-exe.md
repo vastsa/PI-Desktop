@@ -20,7 +20,7 @@ the packaged `package.json`, not just the build configuration. A forwarded
 `--` previously hid these overrides and left the installer default in place.
 
 Only NSIS publishes `latest.yml`. Both portable formats use notify-and-link
-updates by default. `PORTABLE_EXECUTABLE_FILE` also identifies older wrappers.
+updates only. `PORTABLE_EXECUTABLE_FILE` also identifies older wrappers.
 
 ## Consequences
 

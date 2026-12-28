@@ -224,11 +224,7 @@ export class AppUpdaterController {
     );
     this.preference = this.defaultPreference;
     this.channel = "stable";
-    this.automaticSupported = supportsAutomaticUpdates(
-      platform,
-      isPackaged,
-      this.env,
-    );
+    this.automaticSupported = supportsAutomaticUpdates(platform, isPackaged, this.env, distribution);
     this.readUpdateSettings = options.readUpdateSettings;
     this.persistLastNotifiedVersion = options.persistLastNotifiedVersion;
     this.persistDismissedVersion = options.persistDismissedVersion;

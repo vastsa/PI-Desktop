@@ -17,10 +17,10 @@ Electron Main exclusively owns `electron-updater`, the fixed GitHub Releases
 feed, polling, and the install lifecycle; renderer IPC exposes only allowlisted
 check, state, release-link, and install operations, and no caller can supply a
 feed URL. Development builds keep updates disabled. Packaged macOS, Windows NSIS,
-and Linux AppImage download and install in-app, while deb/rpm Linux and Windows
-ZIP builds (`piDistribution = "zip"`) use notify-and-link so an NSIS installer
-cannot replace a no-install run; legacy portable executables stay manual when
-`PORTABLE_EXECUTABLE_FILE` is present. Discovery follows a persisted release
+and Linux AppImage support in-app installation. Linux deb/rpm and Windows
+ZIP and portable EXE builds support notify-and-link only, including legacy
+wrappers identified by `PORTABLE_EXECUTABLE_FILE`. A stored Automatic choice
+cannot authorize an NSIS install on a portable run. Discovery follows a persisted release
 channel instead of one hard-coded prerelease rule: `stable` keeps
 `allowPrerelease = false` and GitHub's latest published release, because
 electron-updater would otherwise pin a prerelease install to its custom channel

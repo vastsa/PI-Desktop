@@ -1230,9 +1230,8 @@
   has `piDistribution: "zip"`, not the installer default `"installed"`.
   3) Launch the extracted `PI-Desktop.exe`. 4) Confirm there is no
   administrator prompt and that the running app has the PI-Desktop icon and
-  taskbar entry. 5) Open Settings → Info and confirm Manual is selected by
-  default; briefly select Automatic to inspect its replacement warning, then
-  restore Manual. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
+  taskbar entry. 5) Open Settings → Info and confirm Manual is selected and
+  Automatic is disabled. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
   the releases page rather than Restart to update. 8) Quit and relaunch the
   extracted executable.
 - **Expected**: All three Windows artifact names are space-free. `latest.yml`
@@ -1277,8 +1276,9 @@
   version (persisted dismissal): check the same version and verify it remains
   dismissed, does not download, and will not install on quit. Then surface a
   newer version and verify automatic downloading resumes. 6) Launch the
-  portable ZIP profile and confirm Manual
-  is the default; inspect the warning before explicitly selecting Automatic.
+  ZIP and standalone EXE with a saved Automatic preference. Confirm Manual
+  remains selected, Automatic is disabled, and Check for Updates offers
+  Releases without starting a download. Quit and verify no setup process runs.
   7) On the installed package, verify the preference selector remains enabled
   during a download, then switch from Automatic to Manual. Verify the HTTP
   connection closes (also after a redirect), progress clears, and quitting
@@ -1299,12 +1299,11 @@
   the transfer continues, install-on-quit stays enabled, and the dismissal
   does not survive a restart; restoring the legacy persisted opt-out for a
   version still cancels an active transfer for it, blocks install-on-quit, and
-  survives restarts; a newer release clears the legacy dismissal and resumes
+  survives restarts; a newer release resumes automatic delivery.
   Selecting Manual cancels active automatic downloads, including late check
   results, without recording a dismissal or preventing a later Automatic retry.
-  automatic delivery. ZIP and legacy portable builds default to Manual, and
-  Automatic is an explicit, warned opt-in that can replace the extracted copy
-  with NSIS.
+  ZIP and portable EXE runs never download or launch NSIS. Reopening the
+  installed build still honors its saved Automatic preference.
 - **Specs linked**: `03-runtime/07-process-model.md`,
   `04-ux/09-interaction-patterns.md`, ADR 0022 / D628
 - **Acceptance**: Quality (settings interaction and release safety)

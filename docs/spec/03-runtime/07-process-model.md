@@ -382,10 +382,10 @@ the next launch rather than changing the NSIS installer or writing into
   its existing cancellation callback to the request's abort operation; remove
   it once an upstream dependency version provides that behavior.
   Defaults are Automatic for Windows NSIS, packaged macOS,
-  and Linux AppImage; Windows ZIP/portable and packages without
-  automatic-install support default to Manual. Windows ZIP/portable users can
-  explicitly opt into Automatic after a warning that the NSIS installer may
-  replace the extracted copy. Preference and last-reminded version use the
+  and Linux AppImage. Windows ZIP and portable EXE builds report no automatic
+  install support, even with a stored Automatic preference. They can check for
+  updates and open Releases but cannot download or install NSIS. The saved
+  preference remains intact for installed copies. Preference and last-reminded version use the
   existing host-owned app settings JSON; neither is included in portable
   configuration sync.
 

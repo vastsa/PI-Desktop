@@ -612,8 +612,8 @@ Native-runner output matrix:
   `PI-Desktop-<version>-linux-arm64.asar`
 
 Only the NSIS installer belongs in `latest.yml`. It defaults to in-app
-updates. Both portable formats default to manual updates and keep the existing
-application data directory. Users can extract the ZIP and launch `PI-Desktop.exe`
+updates. Both portable formats only offer manual updates, even if the saved
+preference is Automatic. Users can extract the ZIP and launch `PI-Desktop.exe`
 directly without running a self-extracting wrapper.
 
 RPM targets pass `_build_id_links none` to FPM. Bundled Electron binaries live

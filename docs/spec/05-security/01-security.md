@@ -285,9 +285,10 @@ whole-filesystem transaction.
 - Feed manifests bind artifacts with electron-builder hashes. An error,
   unavailable feed, hash mismatch, or invalid updater state must not install.
 - Packaged macOS, Windows NSIS, and Linux AppImage download and install in-app
-  from the GitHub Releases feed. Linux deb/rpm and Windows ZIP detect a
-  release and open the fixed releases page. Legacy Windows portable
-  executables remain manual when `PORTABLE_EXECUTABLE_FILE` is present.
+  from the GitHub Releases feed. Linux deb/rpm and Windows portable ZIP and
+  EXE builds only detect a release and open the fixed releases page. Neither a
+  saved preference nor a manual check may start an NSIS download or install
+  from a portable run, including wrappers with `PORTABLE_EXECUTABLE_FILE`.
 - D126 tag releases publish Windows NSIS and Linux AppImage installers with
   their update manifests, plus Linux deb/rpm packages and a Windows portable
   ZIP. The NSIS and AppImage artifacts activate the existing in-app lanes.
