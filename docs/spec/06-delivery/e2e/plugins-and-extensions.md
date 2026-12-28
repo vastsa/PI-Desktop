@@ -2471,6 +2471,15 @@ window; opening a normal panel afterward must still work.
      Continue a persistent session with its original plugin and `agentId`;
      reject other ownership. Verify `Delegate` emits an event only for an
      allowed target and does not launch another agent.
+  8. Read a missing file, write once, attempt an unmatched edit and an invalid
+     search, then read the original content. Check sanitized tool results,
+     recovery count and a single 429 retry after the write without replaying it.
+  9. Unit coverage only (not part of the loopback fixture): mix valid and invalid arguments, repeat
+     identical failures three times and try a denied batch. Check bounded
+     retries on 429, no replay after streaming, and no retry after cancellation.
+     Exhaust the budget before dispatching a queued send and compare its ID
+     with the undelivered list. Stop during save and cleanup; a settled answer
+     must survive both, with save uncertainty reported separately.
 - **Specs linked**: `07-plugins/03-plugin-api.md`,
   `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
 - **Acceptance**: G (plugin agent tools), F (persistence), Security
@@ -2479,7 +2488,9 @@ window; opening a normal panel afterward must still work.
   ([loopback fixture](../../../../scripts/e2e-plugin-agent-run.mjs)): process
   bridge, cache grouping across restart, isolation, the legacy save path,
   streamed output, event-based delegation, project documents and memory,
-  private continuation after restart, cross-agent denial, and visible project chats.
+  private continuation after restart, cross-agent denial, visible project chats,
+  file error recovery and a 429 retry after a successful write. Step 9 is covered
+  separately by the plugin agent runtime, retry and Desktop queue tests.
   Remaining review/interaction steps are not implied by the fixture.
 
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable
