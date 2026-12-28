@@ -934,6 +934,9 @@ export type PluginTool = {
 
 export type PluginToolExecContext = {
   sessionId?: string;
+  agentId?: string;
+  runId?: string;
+  projectId?: string;
   turnId?: string;
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
@@ -2777,3 +2780,4 @@ export {
   type PluginAttachmentListPayload,
   type PluginDraftListener,
 } from "./renderer-composer.js";
+
