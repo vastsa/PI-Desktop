@@ -1242,7 +1242,9 @@ registerApplicationStartup({
   bootHostStatus,
   flushPendingApplicationMenuCommands,
   invokeSessionCollaboration: sessionCollaboration.invoke,
-  invokeUiNewTask: createUiControlInvoker(() => deliverApplicationMenuCommand("newTask")),
+  invokeUiNewTask: createUiControlInvoker((options) =>
+    deliverApplicationMenuCommand("newTask", options),
+  ),
   onSessionQueueChange: () => {
     void sessionCollaboration.drain().catch((error: unknown) => {
       logger.app("runtime", "warn", "session callback drain failed", { data: String(error) });

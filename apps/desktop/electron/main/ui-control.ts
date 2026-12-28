@@ -1,4 +1,5 @@
 import type { McpControlInvokeInput, McpControlOperation } from "./mcp-control";
+import { settleWithAbort } from "./menu-command-delivery";
 
 /**
  * UI operations drive an existing renderer command through the same
@@ -18,6 +19,14 @@ export const UI_CONTROL_OPERATIONS: McpControlOperation[] = [
   },
 ];
 
+/**
+ * The plugin panel bridge answers within 30 s; this wait stays shorter so a
+ * stalled or reloading main window fails the plugin call before the panel
+ * gives up on it, and the abandoned delivery can never resume later.
+ */
+export const UI_NEW_TASK_TIMEOUT_MS = 10_000;
+
+export type UiNewTaskDeliverOptions = { signal?: AbortSignal };
 export type UiNewTaskInvoker = (input: McpControlInvokeInput) => Promise<unknown>;
 
 function uiControlError(code: string, message: string): Error {
@@ -31,9 +40,15 @@ function uiControlError(code: string, message: string): Error {
  * call that began directly from trusted UI input. Background calls stay
  * focus-neutral and are refused. It reuses the menu command path verbatim, so
  * the renderer keeps ownership of blank-task reuse, project draft handling,
- * and composer focus.
+ * and composer focus. Waiting for the main window is bounded and cancellable:
+ * a timeout or cancellation fails the call and stops the lifecycle before it
+ * restores, shows, focuses, or sends anything.
  */
-export function createUiControlInvoker(deliverNewTask: () => Promise<boolean>): UiNewTaskInvoker {
+export function createUiControlInvoker(
+  deliverNewTask: (options?: UiNewTaskDeliverOptions) => Promise<boolean>,
+  options?: { timeoutMs?: number },
+): UiNewTaskInvoker {
+  const timeoutMs = options?.timeoutMs ?? UI_NEW_TASK_TIMEOUT_MS;
   return async (input) => {
     if (input.source !== "plugin" || !input.pluginContext?.pluginId?.trim()) {
       throw uiControlError("PERMISSION_DENIED", "ui/newTask requires a trusted plugin context");
@@ -44,9 +59,30 @@ export function createUiControlInvoker(deliverNewTask: () => Promise<boolean>): 
     if (input.userGesture !== true) {
       throw uiControlError("PERMISSION_DENIED", "ui/newTask requires a trusted user gesture");
     }
-    if (!(await deliverNewTask())) {
-      throw uiControlError("HOST_UNAVAILABLE", "ui/newTask could not reach the main window");
+    const controller = new AbortController();
+    const timedOut = uiControlError(
+      "TIMEOUT",
+      "ui/newTask timed out waiting for the main window",
+    );
+    const timer = setTimeout(() => controller.abort(timedOut), timeoutMs);
+    const signal = input.signal
+      ? AbortSignal.any([input.signal, controller.signal])
+      : controller.signal;
+    try {
+      if (signal.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : timedOut;
+      }
+      const delivery = await settleWithAbort(deliverNewTask({ signal }), signal);
+      if (delivery.status === "aborted") {
+        throw signal.reason instanceof Error ? signal.reason : timedOut;
+      }
+      if (delivery.status === "rejected") throw delivery.error;
+      if (!delivery.value) {
+        throw uiControlError("HOST_UNAVAILABLE", "ui/newTask could not reach the main window");
+      }
+      return { ok: true };
+    } finally {
+      clearTimeout(timer);
     }
-    return { ok: true };
   };
 }

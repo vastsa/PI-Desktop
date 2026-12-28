@@ -1741,7 +1741,10 @@ The catalog also includes the plugin-only write operation `ui/newTask`. It
 takes no arguments, accepts only an authenticated plugin call started directly
 from trusted UI input, and returns `{ ok: true }` after restoring and focusing
 the main window and delivering the native New Task menu command to the
-renderer. A call made from the background without a trusted user gesture is
+renderer. Its wait for the main window is bounded (10 s) and cancellable: a
+timeout or cancellation fails with `TIMEOUT` (or the caller's abort reason)
+before any restore, focus, or menu delivery, so an expired call never delivers
+late. A call made from the background without a trusted user gesture is
 refused with `PERMISSION_DENIED` and stays focus-neutral. The renderer's
 existing handler owns blank-task reuse, project draft handling, and composer
 focus; the operation never creates a session or sends a message. A host that

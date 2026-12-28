@@ -270,7 +270,10 @@ test("ui/newTask is wired to the existing native newTask menu command end to end
     new URL("../src/features/app/useAppShellRuntime.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(indexSource, /invokeUiNewTask:\s*createUiControlInvoker\(\(\) => deliverApplicationMenuCommand\("newTask"\)\)/);
+  assert.match(
+    indexSource,
+    /invokeUiNewTask:\s*createUiControlInvoker\(\(options\) =>\s*deliverApplicationMenuCommand\("newTask", options\),\s*\)/,
+  );
   assert.match(startupSource, /invokeUiNewTask:\s*deps\.invokeUiNewTask/);
   // The native renderer handler owns blank-task reuse, project draft handling and composer focus.
   const newTaskCase = runtimeSource.slice(
