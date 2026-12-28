@@ -219,12 +219,23 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
-async function freePort() {
-  const probe = createNetServer();
-  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
+async function freePorts(count) {
+  const probes = Array.from({ length: count }, () => createNetServer());
+  try {
+    await Promise.all(
+      probes.map((probe) => new Promise((resolve, reject) => {
+        probe.once("error", reject);
+        probe.listen(0, "127.0.0.1", resolve);
+      })),
+    );
+    return probes.map((probe) => probe.address().port);
+  } finally {
+    await Promise.all(
+      probes.map((probe) =>
+        probe.listening ? new Promise((resolve) => probe.close(resolve)) : Promise.resolve(),
+      ),
+    );
+  }
 }
 async function until(check, message, timeout = 45_000) {
   const deadline = Date.now() + timeout;
@@ -293,17 +304,27 @@ async function releaseWorker(label, report) {
 
 async function connect(port, type) {
   const target = await until(async () => {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      return list.find(
-        (entry) =>
-          entry.type === type &&
-          (type !== "page" ||
-            (entry.url.includes("/out/renderer/index.html") && !entry.url.includes("surface="))),
-      );
-    } catch {
-      return null;
-    }
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+    if (!response.ok) throw new Error(`HTTP ${response.status} from CDP /json/list`);
+    const list = await response.json();
+    if (!Array.isArray(list)) throw new Error("CDP /json/list returned a non-array payload");
+    const matches = list.filter(
+      (entry) =>
+        entry.type === type &&
+        (type !== "page" ||
+          (typeof entry.url === "string" &&
+            entry.url.includes("/out/renderer/index.html") && !entry.url.includes("surface="))),
+    );
+    if (matches.length) return matches[0];
+    const summary = list.map((entry) => {
+      let urlPath = "";
+      try {
+        const url = new URL(entry.url);
+        urlPath = `${url.origin}${url.pathname}`;
+      } catch {}
+      return { type: String(entry.type ?? "").slice(0, 32), url: urlPath.slice(0, 160) };
+    });
+    throw new Error(`no matching ${type} target; targets=${JSON.stringify(summary)}`);
   }, `CDP ${type}`);
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
@@ -342,7 +363,7 @@ async function connect(port, type) {
   };
 }
 
-const ports = [await freePort(), await freePort()];
+const ports = await freePorts(2);
 const systemEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) =>
     /^(PATH|PATHEXT|SystemRoot|WINDIR|ComSpec|SystemDrive|TEMP|TMP|TMPDIR|LANG|LC_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|SESSIONNAME|USERNAME|USERDOMAIN|HOMEDRIVE|HOMEPATH|ProgramFiles|ProgramFiles\(x86\)|ProgramData|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS)$/i.test(
@@ -485,9 +506,14 @@ async function runDesktop() {
   );
   await until(async () => workers.size === 2 && statusRequests >= 2 && (await status())?.isRunning === false,
     "parent turn ended with two running delegates");
+  // Persistence can lag the idle status; wait for both exact observations before delivery.
+  const checks = await until(async () => {
+    const rows = (await sessionDetail()).messages.filter(message => message.role === "tool" && message.toolName === "TaskList");
+    return rows.length >= 2 || statusRequests > 2 ? rows : null;
+  }, "retain both observations before handing off");
   assert.equal(statusRequests, 2, "repeated TaskList must yield before another model request");
-  const checks = (await sessionDetail()).messages.filter(message => message.role === "tool" && message.toolName === "TaskList");
   assert.equal(checks.length, 2, "retain both observations before handing off");
+  assert.deepEqual(checks.map(row => row.toolCallId), ["status_1", "status_2"], "TaskList observations keep identity and order");
   assert.match(String(checks[0].content), /do not poll/i);
   const beforeDelivery = await subagentSnapshot();
   assert.equal(beforeDelivery.pendingDeliveryCount, 0);
@@ -527,9 +553,10 @@ async function runDesktop() {
   const queued = await invoke("agentQueuePush", { sessionId, content: "Fixture queued follow-up" });
   assert.equal(queued.data.position, 1, "ordinary input waits even though the foreground is idle");
   assert.equal(queuedRequests.length, 0);
-  await releaseWorker("A", "Fixture worker A report alpha.");
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  await releaseWorker("B", "Fixture worker B report beta.");
+  await Promise.all([
+    releaseWorker("A", "Fixture worker A report alpha."),
+    releaseWorker("B", "Fixture worker B report beta."),
+  ]);
   await until(async () => {
     const detail = await sessionDetail();
     return (
