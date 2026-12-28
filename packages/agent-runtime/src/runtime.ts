@@ -324,7 +324,7 @@ import {
 } from "./plugin-skills-prompt.js";
 import { pluginSkillsDigest } from "./plugin-skills.js";
 import {
-  delegateToolPolicy, prepareDelegateRun, selectDelegateTools, trustedToolOrigins, type ExtensionToolOrigin,
+  delegateToolPolicy, ownedSubagentSkills, prepareDelegateRun, selectDelegateTools, trustedToolOrigins, withDelegateSkillExecutor, type ExtensionToolOrigin,
 } from "./subagent-extensions.js";
 import {
   openCodeEndpointFromProvider,
@@ -1854,6 +1854,7 @@ export class DesktopAgentRuntime {
    * authorization metadata local to the executor, never keyed by such ids. */
   private readonly delegateExecution = new AsyncLocalStorage<{
     owner: string; agentName: string; permission: SubagentPermission; worktreeKey?: string; writeScope?: readonly string[];
+    privateSkillIds?: ReadonlySet<string>;
     /** The turn that started the delegate; its Host permission ceiling governs the delegate's calls. */
     turnId?: string;
   }>();
@@ -4097,6 +4098,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   ? { planSafeActions: [...plugin.planSafeActions] } : {}),
               } : {}),
               ...(delegate ? { backgroundSubagent: true, backgroundDelegationId: delegate.owner } : {}),
+              ...(toolName === SKILL_TOOL_NAME && delegate?.privateSkillIds && isRecord(params) &&
+                typeof params.id === "string" && delegate.privateSkillIds.has(params.id)
+                ? { privateSkillOwner: delegate.agentName } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
               ...(toolName === SKILL_TOOL_NAME || toolName.startsWith("expert_") ? { expertRole: delegate?.agentName ?? "main" } : {}),
@@ -4597,7 +4601,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private rebuildToolCatalog(): void {
     const catalog = new Map<string, AgentTool>();
     const ptc = this.isEffectiveAgentLevel() && this.modeState.usesPtc();
-    for (const tool of this.buildToolDefinitions()) {
+    const definitions = this.buildToolDefinitions();
+    this.catalogSkill = undefined;
+    for (const tool of withDelegateSkillExecutor(definitions, this.skillTool, this.subagents)) {
       if (!this.isToolAllowedInMode(tool.name) && !retainModeToolDeclaration(tool.name)) continue;
       // The execution mode is decided here, in one place, so no tool can grow
       // an accidental parallel batch: unknown tools remain sequential.
@@ -4624,7 +4630,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         () => this.agent?.state.messages.at(-1),
       );
       if (builtin) this.builtinTools.add(catalogTool);
-      if (tool === this.skillTool) this.catalogSkill = catalogTool;
+      if (tool === this.skillTool) {
+        this.catalogSkill = catalogTool;
+        if (!this.pluginSkills.length) continue;
+      }
       const source = this.delegateOrigins.get(tool);
       if (source) this.delegateOrigins.set(catalogTool, source);
       catalog.set(tool.name, catalogTool);
@@ -5649,7 +5658,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             definition, baseTools: tools, delegateTools, extensions, expert: this.expert, initialMessages, writeScope,
             origins: this.delegateOrigins, getCatalogTool: name => this.toolCatalog.get(name), canUseTool,
             isSkillAvailable: id => canUseTool(SKILL_TOOL_NAME) && this.catalogSkill !== undefined &&
-              this.toolCatalog.get(SKILL_TOOL_NAME) === this.catalogSkill && this.pluginSkills.some(skill => skill.id === id),
+              (ownedSubagentSkills(definition).some(skill => skill.id === id) ||
+                (this.toolCatalog.get(SKILL_TOOL_NAME) === this.catalogSkill && this.pluginSkills.some(skill => skill.id === id))),
             currentInstructions: () => this.projectInstructions, legacySkills: () => this.pluginSkills,
             shellGuidance: () => commandShellGuidance(this.commandShell, this.scratchDir),
             scratchGuidance: !writeScope && this.scratchDir
@@ -5784,10 +5794,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const scope = definition.permission ?? DEFAULT_SUBAGENT_PERMISSION;
     // A delegate outlives the turn that started it; keep that turn's identity.
     const turnId = this.delegateExecution.getStore()?.turnId ?? this.turnId;
+    const privateSkillIds = new Set(ownedSubagentSkills(definition).map(skill => skill.id));
     return tools.map((tool) => ({
       ...tool,
       execute: (toolCallId, args, signal, onUpdate) => this.delegateExecution.run(
-        { owner: mutationOwner, agentName: definition.name, permission: scope, worktreeKey, writeScope, turnId },
+        { owner: mutationOwner, agentName: definition.name, privateSkillIds, permission: scope, worktreeKey, writeScope, turnId },
         () => this.instructionExecution.run(apply ?? (() => undefined), () => tool.execute(toolCallId, args, signal, onUpdate)),
       ),
     }));

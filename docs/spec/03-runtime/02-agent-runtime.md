@@ -1221,6 +1221,30 @@ Selection never grants access to unavailable sources. On update, omitting
 saved documents and returned records. Built-ins and definitions without
 overrides keep their original behavior.
 
+In the custom role's Skill tab, **Import** previews one Markdown file or a
+folder with `SKILL.md` and its resources. Saving the role stores a local copy;
+canceling either draft does not install the package. The new ID is selected
+without changing other choices, automatic inclusion or the loading mode.
+Discarding a pending preview removes its ID and lets the user import the same
+name again after expiry without losing the editor draft. Deselecting a saved
+item disables access without deleting the copy. Private imports
+are not published to global/project skills or copied with a Markdown role.
+
+A private role rename records both document fingerprints. After interruption,
+the owner marker selects the committed side; the registry preserves any
+externally edited document and moves an unchanged duplicate out of discovery.
+An unreadable ownership marker blocks destructive changes, not other roles.
+Deletion stages the private directory before removing the definition. A later
+scan restores an uncommitted deletion or retries cleanup after commit.
+
+Only the owning registry definition contributes `subagent:` skills. An
+explicit, active Skill rule and the existing mode and scope gates are required.
+The parent, other delegates, built-ins and mode-owned namesakes receive no
+private catalog. The guarded delegate can load its package even when the
+parent has no Skill tool. The runtime supplies the owner outside model
+arguments. Main checks the running session, turn, delegation and role before
+and after the Host read. A rejected ID never falls through to public lookup.
+
 For a configured user definition, native tools are limited to its explicit
 assignable names, or the seven editor tools for bare `inherit`. Neither
 unrelated host helpers nor mode/expert private catalogs enter that set.

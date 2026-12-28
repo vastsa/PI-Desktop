@@ -321,6 +321,7 @@ try {
     return active.result.subagents.map((entry) => ({
       id: entry.id,
       document: readFileSync(entry.path, "utf8"),
+      privateSkills: entry.privateSkills,
       filePath: entry.path,
     }));
   };
@@ -335,6 +336,39 @@ try {
       && merged.definitions.every((d) => d.name === "worker" || d.extensionLoading === undefined),
     JSON.stringify(policy),
   );
+
+  // The native picker supplies this path; subsequent saves carry only the preview ID.
+  const source = join(projectA, "private-guide");
+  mkdirSync(source);
+  writeFileSync(join(source, "SKILL.md"), "---\nname: private-guide\ndescription: Local reference.\n---\nOWNER_ONLY_BODY\n");
+  writeFileSync(join(source, "notes.txt"), "package resource");
+  const preview = await call("agents.previewPrivateSkill", { path: source, sourceKind: "dir" });
+  const skill = preview.result?.skill;
+  if (!skill?.id?.startsWith("subagent:")) throw new Error("Expected a private Skill preview");
+  const ownerQuery = { id: "worker", skillId: skill.id };
+  const preSave = await call("agents.readPrivateSkill", ownerQuery);
+  check("preview returns metadata without installing the private skill",
+    !!preSave.error && skill.name === "private-guide" && !skill.body && !skill.baseDir && !skill.path);
+  const saved = await call("agents.update", { id: "worker", privateSkillImports: [skill.id],
+    extensionLoading: { ...extensionLoading, skills: { mode: "auto", include: [skill.id] } } });
+  if (saved.error) throw new Error(saved.error.message);
+  rmSync(source, { recursive: true });
+  const owned = await call("agents.readPrivateSkill", ownerQuery);
+  const other = await call("agents.readPrivateSkill", { ...ownerQuery, id: "log-reader" });
+  const globalSkills = await call("skills.list", { level: "global" });
+  check("only the owner loads the copied skill and resources outside the public catalog",
+    owned.result?.skill?.body?.includes("OWNER_ONLY_BODY") && !!other.error &&
+      readFileSync(join(owned.result.skill.baseDir, "notes.txt"), "utf8") === "package resource" &&
+      globalSkills.result?.skills?.every(entry => entry.name !== skill.name));
+  const catalog = await loadSubagentDefinitions(projectA, { userDocuments: await readActive(projectA) });
+  check("private metadata reaches only its owner and never contains the body",
+    catalog.definitions.find(d => d.name === "worker")?.privateSkills?.[0].id === skill.id &&
+      catalog.definitions.every(d => d.name === "worker" || !d.privateSkills) &&
+      !JSON.stringify(catalog).includes("OWNER_ONLY_BODY"));
+  await call("agents.update", { id: "worker", extensionLoading: { skills: { mode: "auto", exclude: [skill.id] } } });
+  const revoked = await call("agents.readPrivateSkill", ownerQuery);
+  check("a newly excluded private skill is no longer readable", !!revoked.error);
+
   const cleared = await call("agents.update", { id: "worker", extensionLoading: {} });
   const afterClear = await call("agents.read", { id: "worker" });
   check(

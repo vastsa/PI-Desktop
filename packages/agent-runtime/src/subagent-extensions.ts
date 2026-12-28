@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import {
   isSubagentAssignableTool, isSubagentExtensionSelected, resolveSubagentToolNames, SUBAGENT_ASSIGNABLE_TOOLS, SUBAGENT_INHERIT_DENY_TOOLS,
+  SUBAGENT_SKILL_PREFIX,
   type SubagentDefinition, type SubagentExtensionLoading, type TrustedExtensionLoadReport, type TrustedExtensionSpec,
 } from "@pi-desktop/shared";
 import { Type } from "typebox";
@@ -45,6 +46,22 @@ export function trustedToolOrigins(
   return result;
 }
 
+/** Only the registry can bind a private skill to a user role. A bundled role
+ * with the same name must not inherit that binding. */
+export function ownedSubagentSkills(role: SubagentDefinition) {
+  return role.source === "user" && !role.modeOwner && role.extensionLoading?.skills
+    ? role.privateSkills?.filter(skill => skill.id.startsWith(SUBAGENT_SKILL_PREFIX)) ?? [] : [];
+}
+
+/** Build the same guarded executor for a private-only catalog without adding
+ * Skill to the parent's prompt, ToolSearch or PTC controls. */
+export function withDelegateSkillExecutor(
+  tools: AgentTool[], skill: AgentTool | undefined, roles: readonly SubagentDefinition[],
+): AgentTool[] {
+  return skill && !tools.includes(skill) && roles.some(role => ownedSubagentSkills(role).length)
+    ? [...tools, skill] : tools;
+}
+
 function admits(rule: Rule | undefined, id: string, inherited: boolean): boolean {
   if (!rule) return inherited;
   return rule.mode !== "off" && isSubagentExtensionSelected(rule, id);
@@ -77,8 +94,13 @@ export function selectSubagentExtensions(options: {
   if (nativeNames.has(SKILL) && available.has(SKILL)) {
     const seen = new Set<string>();
     for (const skill of options.skills) {
-      if (!skill.id || seen.has(skill.id) || /^(mode|expert):/.test(skill.id)) continue;
+      if (!skill.id || seen.has(skill.id) || /^(mode|expert):/.test(skill.id) || skill.id.startsWith(SUBAGENT_SKILL_PREFIX)) continue;
       if (!admits(loading.skills, skill.id, legacy.has(SKILL))) continue;
+      seen.add(skill.id);
+      skills.push(skill);
+    }
+    for (const skill of ownedSubagentSkills(definition)) {
+      if (seen.has(skill.id) || !admits(loading.skills, skill.id, false)) continue;
       seen.add(skill.id);
       skills.push(skill);
     }
@@ -118,7 +140,10 @@ export function selectDelegateTools(options: {
   writeScope?: string[];
   scopedWritesSupported: boolean;
 }) {
-  const { definition, catalog, builtins, allowed, expert } = options;
+  const { definition, builtins, allowed, expert } = options;
+  // Do not publish a new Skill tool to the session for a private-only catalog.
+  const catalog = options.catalogSkill && !options.catalog.has(SKILL) && ownedSubagentSkills(definition).length
+    ? new Map(options.catalog).set(SKILL, options.catalogSkill) : options.catalog;
   const parentNames = filterNonExpertToolNames([...catalog.keys()], expert);
   const nativeNames = new Set<string>();
   const origins: ExtensionToolOrigin[] = [];
@@ -139,7 +164,7 @@ export function selectDelegateTools(options: {
   const extensionPolicy = extensions.skills === undefined ? undefined : delegationPolicyHash([
     extensions.skills.map(skill => skill.id), [...extensions.selected], [...extensions.deferred.keys()],
   ]);
-  return { ...selectDelegationTools({ ...options, names: extensions.names }), extensions, extensionPolicy };
+  return { ...selectDelegationTools({ ...options, catalog, names: extensions.names }), extensions, extensionPolicy };
 }
 
 export function delegateToolPolicy(

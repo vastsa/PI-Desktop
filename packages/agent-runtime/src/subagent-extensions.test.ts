@@ -26,6 +26,20 @@ function select(role: SubagentDefinition, legacy = role.tools) {
 }
 
 describe("custom subagent extension policies", () => {
+  it("only admits owned private skills through an explicit active category", () => {
+    const skill = { id: "subagent:fixture", name: "Global skill" };
+    const role: SubagentDefinition = { ...definition, privateSkills: [skill], extensionLoading: { skills: { mode: "auto", include: [skill.id] } } };
+    expect(select(role).skills).toEqual([skill]);
+    expect(select({ ...role, modeOwner: "other" }).skills).toEqual([]);
+    expect(select({ ...role, extensionLoading: { skills: { mode: "off" } } }).skills).toEqual([]);
+    expect(select({ ...role, extensionLoading: { skills: { mode: "all", exclude: [skill.id] } } }).skills).toEqual(skills);
+    expect(select({ ...role, extensionLoading: {} }, ["Read", "Skill"]).skills).toEqual(skills);
+    expect(selectSubagentExtensions({
+      definition: { ...role, privateSkills: [] }, legacy: [], availableNames, nativeNames: new Set(["Skill"]),
+      skills: [skill], origins, parentDeferred: new Set(), parentActive: new Set(),
+    }).skills).toEqual([]);
+  });
+
   it("does not admit unowned, ambiguous, reserved or shadowed tools through a full selection", () => {
     const names = ["Read", "Bash", "Skill", "Task", "mcp_unknown", "unclassified", "ambiguous", "arbitrary"];
     const choice = selectSubagentExtensions({

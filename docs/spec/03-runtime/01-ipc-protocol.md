@@ -2010,6 +2010,26 @@ written into the Markdown file.
 - `agents.disabledBuiltins` → `{ disabled: string[] }`
 - `agents.setBuiltinEnabled(id, enabled)` → `{ id, enabled }`
 
+For a private import, the renderer invokes `pi-desktop/subagent/skill-preview`
+with `{ sourceKind: "file" | "dir" }`. Electron opens a native picker. Cancellation
+returns `{ canceled: true }`; otherwise only Main supplies the selected path to
+`agents.previewPrivateSkill({ path, sourceKind })`. The result is
+`{ skill: { id, name, description? } }`, without a path or document body.
+
+`agents.create` and `agents.update` accept optional `privateSkillImports: string[]`
+containing one-use preview IDs. These append local packages to the saved role.
+Each role can own up to 16 private packages. Host keeps at most 16 previews
+and 32 MiB of pending data in memory. Previews expire after 15 minutes or
+on Host restart; expired or evicted selections must be imported again.
+The registry returns optional
+`privateSkills` metadata on that owner's record. The external management
+operations omit this field and private IDs in selection lists.
+
+For a live owning delegation, Main resolves `agents.readPrivateSkill({ id, skillId })`
+where `id` is the registered role. The result adds `body` and `baseDir` to
+`skill`. Neither direct file access by the renderer nor a generic sidecar
+proxy to the private import/read methods is allowed.
+
 The `thinkingLevel` field accepted by `agents.create` and `agents.update` may
 be a canonical thinking level, `omit`, or the empty string. The empty string
 clears the override; `omit` is persisted as `thinkingLevel: omit` and tells the

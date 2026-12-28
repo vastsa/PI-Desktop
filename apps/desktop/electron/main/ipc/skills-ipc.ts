@@ -361,6 +361,19 @@ export function registerSkillsIpc({
 
   // --- Subagents the user owns ----------------------------------------------
 
+  handle(IPC.invoke.subagentSkillPreview, async ({ sourceKind }: { sourceKind: "file" | "dir" }) => {
+    const currentHost = getHost();
+    if (!currentHost) throw new Error("host unavailable");
+    if (sourceKind !== "file" && sourceKind !== "dir") throw new Error("Invalid skill source kind");
+    const picked = await dialog.showOpenDialog(sourceKind === "dir"
+      ? { properties: ["openDirectory"] }
+      : { properties: ["openFile"], filters: [{ name: "Markdown", extensions: ["md", "markdown"] }] });
+    if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
+    // Only the native picker supplies a path. The editor saves a one-use ID.
+    if (getHost() !== currentHost) throw new Error("host changed during skill selection");
+    return currentHost.call("agents.previewPrivateSkill", { path: picked.filePaths[0], sourceKind });
+  });
+
   handle(IPC.invoke.subagentList, async () => {
     if (!host) throw new Error("host unavailable");
     return host.call("agents.list");

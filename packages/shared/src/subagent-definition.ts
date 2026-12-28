@@ -36,6 +36,10 @@ export type SubagentModelPin = {
   modelId: string;
 };
 
+/** Host-issued metadata only; private documents are never part of a role prompt. */
+export type SubagentPrivateSkill = { id: string; name: string; description?: string };
+export const SUBAGENT_SKILL_PREFIX = "subagent:";
+
 export type SubagentDefinition = {
   /** Assigned by the mode catalog, never parsed from an agent document. */
   modeOwner?: string;
@@ -57,6 +61,8 @@ export type SubagentDefinition = {
   inheritTools?: boolean;
   /** Optional user-owned overrides for loading extension categories. */
   extensionLoading?: SubagentExtensionLoading;
+  /** Supplied by the user registry, never by Markdown or mode bundles. */
+  privateSkills?: SubagentPrivateSkill[];
   /** Provider/model this definition pins, when it pins one. */
   model?: SubagentModelPin;
   /** Ordered, definition-scoped alternatives after a provider failure. */

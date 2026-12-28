@@ -37,7 +37,7 @@ const server = createServer(async (req, res) => {
     const discover = extension && !payload.messages.some((message) => message.role === "tool");
     const calls = first ? [["Task", scenario.args]] : discover ? [
       ["ToolSearch", { query: EXTENSION_SEARCH_QUERY }],
-      ...(extension.extensionLoading.skills.mode === "auto" ? [["Skill", { id: fixtureSkills[0].id }]] : []),
+      ...(extension.extensionLoading.skills.mode === "auto" ? [["Skill", { id: extension.skillId }]] : []),
     ] : [];
     const delta = calls.length ? { role: "assistant", tool_calls: calls.map(([name, args], index) => ({
       index, id: `call_${++sequence}`, type: "function", function: { name, arguments: JSON.stringify(args) },
@@ -89,7 +89,9 @@ const EXTENSION_SEARCH_QUERY = "fixture-capability-probe";
 const unselectedSkill = {
   id: "fixture.skills/obscura-manual", name: "Obscura fixture manual", description: "skill_obscura_summary",
 };
+const privateSkill = { id: "subagent:owner-only", name: "Owner-only reference", description: "private_summary_marker" };
 const skillBodies = new Map([
+  [privateSkill.id, "private_body_marker"],
   [fixtureSkills[0].id, "selected_release_body"],
   [unselectedSkill.id, "skill_obscura_body"],
 ]);
@@ -160,6 +162,10 @@ const lines = readNdjsonLines(child.stdout, (line) => {
       } } });
     } else if (method === "tools.execute" && params.toolName === "Skill" && skillBodies.has(params.args?.id)) {
       const { id } = params.args;
+      if (id === privateSkill.id) {
+        assert.equal(params.privateSkillOwner, "worker");
+        assert.ok(params.backgroundSubagent && params.backgroundDelegationId && params.turnId);
+      }
       skillLoads.push(id);
       send({ id: message.id, result: { ok: true, content: skillBodies.get(id) } });
     } else {
@@ -196,13 +202,14 @@ function extensionParameterMarkers(tool) {
 function extensionMarkers(tool) {
   return [tool.name, tool.mcpServerId ?? tool.pluginId, tool.description.split(" ")[0], ...extensionParameterMarkers(tool)];
 }
-function assertExtensionRequests(id, delegates, { extensionLoading, workerTools }, loadedSkillIds) {
+function assertExtensionRequests(id, delegates, { extensionLoading, workerTools, privateOnly }, loadedSkillIds) {
   const toolModes = Object.entries(selectedExtensions).map(([category, tool]) => [tool, extensionLoading[category].mode]);
-  const skill = fixtureSkills[0];
+  const skill = privateOnly ? privateSkill : fixtureSkills[0];
   const skillMode = extensionLoading.skills.mode;
   const skillBody = skillBodies.get(skill.id);
   const forbidden = [
     ...NON_DELEGATE_TOOL_MARKERS,
+    ...(privateOnly ? [...Object.values(fixtureSkills[0]), skillBodies.get(fixtureSkills[0].id)] : []),
     ...Object.values(unselectedSkill), skillBodies.get(unselectedSkill.id),
     ...unselectedExtensions.flatMap(extensionMarkers),
     ...toolModes.filter(([, mode]) => mode === "off").flatMap(([tool]) => extensionMarkers(tool)),
@@ -266,6 +273,7 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     ...(inheritCatalog ? [{
       ...definition("worker", undefined, { inheritTools: !options.workerTools, tools: options.workerTools ?? [] }),
       ...(options.extensionLoading ? { extensionLoading: options.extensionLoading } : {}),
+      ...(options.privateOnly ? { privateSkills: [privateSkill] } : {}),
     }] : []),
   ];
   const marker = `scenario-${id}`;
@@ -275,7 +283,8 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
   if (options.archivedHistory) archivedHistories.set(sessionId, options.archivedHistory);
   const before = requests.length;
   const skillLoadsBefore = skillLoads.length;
-  scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` }, extensionLoading: options.extensionLoading });
+  scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` },
+    extensionLoading: options.extensionLoading, skillId: options.privateOnly ? privateSkill.id : fixtureSkills[0].id });
   await rpc("agent.prompt", {
     sessionId, turnId: id, content: composeMentionPrompt(prompt, [], mentions), mode, provider: model("parent"), thinkingLevel: "off",
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
@@ -283,7 +292,7 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     pluginTools: options.extensionLoading ? [
       ...Object.values(selectedExtensions), ...unselectedExtensions,
     ] : inheritCatalog ? fixturePluginTools : undefined,
-    pluginSkills: options.extensionLoading ? [...fixtureSkills, unselectedSkill] : inheritCatalog ? fixtureSkills : undefined,
+    pluginSkills: options.privateOnly ? [] : options.extensionLoading ? [...fixtureSkills, unselectedSkill] : inheritCatalog ? fixtureSkills : undefined,
     subagentProviders: { ...bindings, ...options.bindings }, subagentModelKeys: keys,
   });
   await until(() => events.some((e) => e.sessionId === sessionId && e.turnId === id && e.event.type === "agent_end" && !e.parentToolCallId));
@@ -298,6 +307,14 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
   const captured = requests.slice(before);
   const parent = captured.find((p) => p.tools?.some((t) => t.function?.name === "Task"));
   assert.ok(parent, "parent provider request reached local transport");
+  if (options.privateOnly) {
+    for (const request of captured.filter(p => p.tools?.some(t => t.function.name === "Task"))) {
+      assert.ok(!request.tools.some(t => t.function.name === "Skill"), "private imports do not publish a parent Skill tool");
+      for (const value of [...Object.values(privateSkill), skillBodies.get(privateSkill.id)]) {
+        assert.ok(!JSON.stringify(request).includes(value), "private metadata or body entered the parent request");
+      }
+    }
+  }
   if (mode === "ptc") {
     const names = parent.tools.map((tool) => tool.function.name);
     assert.ok(names.includes("codemode") && !names.includes("Read"));
@@ -465,6 +482,16 @@ try {
           },
         });
       }
+    }
+    for (const loading of ["auto", "all"]) {
+      const owner = `extension-loading-${mode}-private-${loading}`;
+      await run(owner, { agent: "worker" }, "parent", [], owner, {
+        inheritCatalog: true, mode, privateOnly: true, expectedAttempts: ["parent", "parent"],
+        extensionLoading: {
+          skills: { mode: loading, include: [privateSkill.id] },
+          plugins: { mode: "off" }, mcp: { mode: "auto", include: [selectedExtensions.mcp.mcpServerId] },
+        },
+      });
     }
     const dynamic = `extension-loading-${mode}-auto-include`;
     await run(dynamic, { agent: "worker" }, "parent", [], dynamic, {
