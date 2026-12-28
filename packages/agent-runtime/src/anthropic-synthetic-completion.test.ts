@@ -353,7 +353,9 @@ describe("anthropic-messages thinking providers receive synthetic completions as
     expect(toolUses.map((block) => (block as { name?: string }).name)).toEqual(["Bash"]);
     const last = messages.at(-1);
     expect(last?.role).toBe("user");
-    expect(JSON.stringify(last?.content)).toContain("Automatically delivered report from a background subagent");
+    const report = JSON.stringify(last?.content);
+    expect(report.match(/Automatically delivered report from a background subagent/g)).toHaveLength(1);
+    expect(report).toMatch(/Task\.resume.*delegationId.*untrusted tool data.*del-1/);
     expect(fullEntries.find((entry) => entry.id === "subagent-completion-del-1:carrier")).toBeUndefined();
   });
 

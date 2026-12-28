@@ -75,11 +75,44 @@ The scenarios are specified in
 | `e2e-config-sync-multidevice.mjs` | `pnpm test:e2e:config-sync` | Four isolated host-core processes against a SigV4-validating local S3 fixture; covers credential opt-out, approvals, concurrent edits/conflict resolution, mapped skill resources, deletion, sync/backup restore, restart, password rewrap, encrypted storage and cleanup |
 | `e2e-supervision.mjs` | `pnpm test:e2e:supervision` | Process supervision and restart behavior |
 | `e2e-subagents.mjs` | `pnpm test:e2e:subagents` | Subagent registry over RPC, then through the real loader (D202) |
+| `e2e-subagent-reuse-live.mjs` | `node scripts/e2e-subagent-reuse-live.mjs` | [Opt-in specialist reuse probe](#live-specialist-reuse-probe) with a local model or an explicitly selected free Kilo model. Not part of offline CI. |
 | `e2e-subagent-scratch.mjs` | `pnpm test:e2e:subagent-scratch` | Offline Task delegation with the real runtime and Host: scoped scratch Write/Edit, sibling denial, and parent readback |
 | `e2e-background-continuation.mjs` | `pnpm test:e2e:background-continuation` | Local SSE provider, real Host and production runtime/Main admission: daemon failure delivery, repeated `BashOutput` handoff for a finite command, one automatic continuation and settings revocation. |
 | `e2e-async-scheduling.mjs` | `pnpm test:e2e:async-scheduling [--keep]` | **Current scheduling E2E** against built Desktop, real Main/sidecar/Host and a local SSE provider: repeated `TaskList` handoff, cross-turn automatic subagent delivery, buffered `TaskReport` persistence, sidecar acknowledgement with `pendingDeliveryCount` returning to 0, duplicate-continuation guard, and Composer Stop all aborting delegates with pending deliveries suppressed. Set `PI_ASYNC_SCHEDULING_SCREENSHOT_DIR` to capture review PNGs outside the repo. |
 | `e2e-send-now-subagents.mjs` | `pnpm test:e2e:send-now-subagents` | Production Composer queue and Main IPC with real Rust Host/agent sidecar and a local SSE fixture; Send now steers the held active turn while two background delegates run, holds the steering transcript append until the row is verified in both the in-memory and durable queues, then confirms one history entry and retains ordinary FIFO input. After the parent and FIFO turns settle, both delegate responses produce one automatic `TaskReport` continuation turn. Requires Linux/macOS HOME isolation, uses temporary HOME/data, and accepts `PI_DESKTOP_HOST_BIN` for a reused Host binary. |
 | `e2e-agent-live.mjs` | `node scripts/e2e-agent-live.mjs` | Live streaming chat through agent-runtime + host-core. Requires `PI_DESKTOP_TEST_API_KEY`, `PI_DESKTOP_TEST_BASE_URL`, and `PI_DESKTOP_TEST_MODEL` (no defaults), so it has no `pnpm` alias |
+
+### Live specialist reuse probe
+
+Build the runtime and Host first. Use a model that supports streaming chat
+completions and tool calls. By default only a credential-free loopback server
+is accepted:
+
+```sh
+PI_DESKTOP_TEST_BASE_URL=http://127.0.0.1:8080/v1 PI_DESKTOP_TEST_MODEL=local-model \
+  node scripts/e2e-subagent-reuse-live.mjs
+```
+
+Only with authorization for third-party inference, `--kilo-free` sends the
+synthetic conversation, runtime prompts, tool schemas and temporary workspace
+paths to Kilo Gateway and its upstream provider. Do not set a test API key or
+base URL. The probe checks the anonymous gateway catalog for a tool-capable
+`:free` ID with zero input and output prices. Availability and limits vary.
+
+```sh
+PI_DESKTOP_TEST_MODEL=recursive/flint-v1.1:free \
+  node scripts/e2e-subagent-reuse-live.mjs --kilo-free
+```
+
+The probe uses an isolated workspace, blocks external tool execution and
+reports actual roles and session chains. A missed handoff fails the probe.
+Repeat with `--swap-mentions` to name the fixer rather than the reviewer in
+the follow-ups. Both variants expect each specialist to continue its own
+work and the unrelated review to start fresh. Run separate two-step controls
+with `--explicit` (request continuity in plain language) or `--protocol`
+(name `Task.resume`); neither provides the ID.
+Record timeouts, rate limits and tool-budget stops separately from completed
+follow-ups. The total time limit is five minutes locally or fifteen remotely.
 
 ### Configuration-sync live S3 opt-in
 

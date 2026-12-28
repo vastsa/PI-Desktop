@@ -1186,7 +1186,19 @@ transient and never restored into durable UI messages or transcript records.
 ## 5f. Subagent delegation (D201, ADR 0062, ADR 0089)
 
 The session Agent can hand separable pieces of work to delegates that run in
-their own context, in the background, and report back on demand.
+their own context, in the background, and report back automatically.
+
+**Continuity.** Choose the right specialist first. When the user asks to
+revise, extend or recheck that specialist's work, continue it even if the
+user does not name the specialist again. Match the work and role rather than
+the most recent report: revisions go to the original author and rechecks to
+the original reviewer. Send updates to a running delegate with `TaskSend`;
+for an eligible settled delegate use `Task` with its `agent`, `resume` ID
+and the new `task`. The size threshold for new delegations does not apply to
+follow-ups. Handle simple standalone work directly and start fresh when
+independent context is required. This is model guidance, not scheduler
+routing: omitting `Task.resume` still starts a new chain. No extra model
+decision or confirmation is required.
 
 **Catalog.** Definitions are Markdown documents from two sources: the five
 builtins shipped inline in `agent-runtime` (`explorer`, `code-reviewer`,
@@ -1467,7 +1479,12 @@ a non-resumable status, an over-budget chain, and a chain whose rows are gone
 each return a tool error naming the reason and, for an unknown id, the reusable
 ids when there are any.
 
-The parent discovers reusable chains through `TaskList`, whose result lists
+The launch receipt points to `TaskSend` for corrections or extra context while
+the delegate runs. The model-facing `TaskReport` reminds the parent to use
+the appropriate report's `delegationId` as `Task.resume` if eligible, with
+only the changes and next steps in `task`. The reminder is not authorization
+and does not change the stored report or the untrusted-data boundary.
+If the ID is missing the parent can check `TaskList` once, not poll. It lists
 each chain's latest `delegationId`, its objective, and up to
 `MAX_RESUMABLE_LISTED_FILES` (8) of the files it read (with a `(+N more)`
 suffix past that). The list never enters the system prompt: it changes on every
@@ -1626,8 +1643,8 @@ ADR 0164) are withdrawn.
 
 Coordination stays on the existing delegation contract: the parent writes
 independent briefs, starts `Task`s, and collects self-contained reports through
-`TaskReport`. A later round of work, if needed, is a
-new `Task` whose brief includes earlier reports. `A2A` and `Peer` are not
+`TaskReport`. A later round can use `Task.resume` with that specialist or
+pass relevant findings to a different specialist in a new `Task`. `A2A` and `Peer` are not
 assignable tools; a definition that names either is treated as an unknown
 tool name and dropped with a parse warning.
 
