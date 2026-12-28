@@ -45,7 +45,7 @@ const deadline = setTimeout(() => { clearInterval(timer); }, 18000);
     assert.deepEqual(tasks, []);
   };
   const states = [];
-  for (const action of ["finish", "stop"]) {
+  for (const action of ["finish", "stop", "timeout"]) {
     const turn = await beginTurn(host, session.id);
     const command = `"${process.execPath}" worker.cjs ${action}`;
     const started = performance.now();
@@ -53,7 +53,7 @@ const deadline = setTimeout(() => { clearInterval(timer); }, 18000);
       sessionId: session.id, turnId: turn, toolCallId: action, toolName: "Bash",
       mode: "agent", yieldAfterInitialWait: true,
       expectedCommandShellId: shell.id, expectedCommandShellDialect: shell.dialect,
-      timeoutMs: 25000, args: { command },
+      timeoutMs: action === "timeout" ? 16000 : 25000, args: { command },
     });
     const elapsedMs = Math.round(performance.now() - started);
     const listed = (await host.call("backgroundTasks.list")).tasks;
@@ -75,7 +75,7 @@ const deadline = setTimeout(() => { clearInterval(timer); }, 18000);
     await assertNoContinuation();
     await endTurn(host, turn);
     // The same running job outlives its source turn and supplies new live output
-    // to the Desktop task dock even with no automatic delivery.
+    // through the Host backgroundTasks RPC even with no automatic delivery.
     await writeFile(join(workspace, action + "-live"), "ready");
     let output;
     const liveDeadline = performance.now() + 3000;
@@ -89,20 +89,22 @@ const deadline = setTimeout(() => { clearInterval(timer); }, 18000);
     assert.match(output.stdout, new RegExp("live-" + action));
     if (action === "finish") {
       await writeFile(join(workspace, action + "-release"), "ready");
-    } else {
+    } else if (action === "stop") {
       assert.equal((await host.call("backgroundTasks.stop", { id })).found, true);
     }
     let terminal;
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + 8000;
     do {
       terminal = await host.call("backgroundJobs.wait", { sessionId: session.id, id, timeoutMs: 1000 });
       if (terminal.state !== "running") break;
     } while (performance.now() < deadline);
-    assert.equal(terminal.state, action === "finish" ? "exited" : "stopped");
+    assert.equal(terminal.state, action === "finish" ? "exited" : action === "stop" ? "stopped" : "failed");
     assert.equal(terminal.delivery, "none");
     if (action === "finish") {
       assert.equal(terminal.exitCode, 0);
       assert.match(terminal.stdout, /finished-finish/);
+    } else if (action === "timeout") {
+      assert.match(terminal.stderr, /bash timed out after 16000ms and was stopped/i);
     }
     await assertNoContinuation();
     states.push({ action, state: terminal.state, delivery: terminal.delivery, liveOutput: true });

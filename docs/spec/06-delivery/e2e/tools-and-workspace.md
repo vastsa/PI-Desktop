@@ -26,11 +26,14 @@ distinguish finite delivery from a healthy resident process.
 Run `node scripts/e2e-background-yield-disabled.mjs` using the candidate Host
 and built Shared package. Disable automatic continuation before executing an
 ordinary long foreground Bash, then require a yielded running job after the
-initial wait, live Desktop task-dock registry/output and no pending delivery.
-Finish one job naturally and stop another through the Desktop task RPC after
-ending each originating turn; neither outcome may register a continuation.
-This lane uses only an isolated local workspace and the offline marketplace
-fixture.
+initial wait, live Host background-task registry/output RPCs and no pending
+delivery. Finish one job naturally, stop another through the Host's
+`backgroundTasks.stop` RPC, and let a third reach its explicit timeout after
+ending each originating turn. All outcomes must retain `delivery: none`
+without registering a continuation; the timed-out job is failed and retains
+its timeout diagnostic. This lane uses only an isolated local workspace and
+the offline marketplace fixture; it does not exercise Desktop IPC or render
+TaskDock.
 
 ## E2E-SESSION-ARTIFACTS-host
 
