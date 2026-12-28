@@ -5652,7 +5652,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         };
         let subagentRun: SubagentRun;
         try {
-          const applyInstructions = (instructions: ProjectInstructions | undefined) => subagentRun.setSystemPrompt(delegatePrompt(instructions));
+          const applyInstructions = (instructions: ProjectInstructions | undefined) => subagentRun.setSystemPrompt(delegatePrompt(instructions ?? null));
           const canUseTool = (name: string) => !this.disposed && this.mode === launchMode && this.isToolAllowedInMode(name);
           const { prompt: delegatePrompt, ...runTools } = prepareDelegateRun({
             definition, baseTools: tools, delegateTools, extensions, expert: this.expert, initialMessages, writeScope,

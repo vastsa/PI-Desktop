@@ -11686,6 +11686,36 @@ describe("DesktopAgentRuntime subagents", () => {
     } finally { await runtime.dispose(); }
   });
 
+  it("clears root project instructions when a delegate path lookup returns undefined", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { skills: { mode: "off" }, plugins: { mode: "off" }, mcp: { mode: "off" } },
+    };
+    const host = {
+      call: vi.fn(async (method: string) =>
+        method === "project.instructions.resolve" ? undefined : { ok: true, content: "read" }),
+    };
+    const runtime = createRuntime({
+      host,
+      subagents: [worker],
+      projectInstructions: { entries: [{ source: "AGENTS.md", content: "Keep workspace rules." }] },
+    });
+    try {
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("clear-rules", { agent: "worker", task: "Read." });
+      const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.systemPrompt).toContain("Keep workspace rules.");
+      await run.tools[0].execute("read-empty", { path: "unscoped/file.txt" });
+      expect(host.call).toHaveBeenCalledWith(
+        "project.instructions.resolve",
+        expect.objectContaining({ path: "unscoped/file.txt" }),
+        expect.any(Number),
+      );
+      expect(run.systemPrompt).not.toContain("Keep workspace rules.");
+    } finally { await runtime.dispose(); }
+  });
+
   it("resolves trusted tools by plugin registration, not by name, even after a catalog rebuild", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-delegate-source-"));
     const entry = join(root, "tools.mjs");

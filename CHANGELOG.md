@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Each session can now run up to 64 subagents at once, up from 10.
-- Configure skills, MCP servers and plugin tools separately for a custom
+- Configure skills, MCP servers and plugins separately for a custom
   subagent. Search and select sources across pages without changing builtins.
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
