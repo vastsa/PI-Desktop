@@ -222,7 +222,11 @@ async function verifyScheduledPtc() {
 
 async function verifyScriptResults() {
   await writeFile(join(workspace, "data.json"), '{\n  "name": "demo"\n}\n');
-  await writeFile(join(workspace, "open-end.txt"), "first\nlast");
+  // Files whose own text looks like a numbered Read window must survive a copy.
+  const marked = "[notes.txt#ABCD]\n1:literal first line\n2:literal second line";
+  const texts = { "marked.txt": marked, "marked-end.txt": `${marked}\n\n`, "header.txt": "[notes.txt#ABCD]\nplain\n",
+    "plain.txt": "1:first\nlast\n", "open-end.txt": "first\nlast", "empty.txt": "" };
+  for (const [name, text] of Object.entries(texts)) await writeFile(join(workspace, name), text);
   const session = await createSession(host, workspace, "PTC tool results", "ptc");
   const turn = await prompt(session, "ptc", [script(`
     const { content, tag } = await tools.Read({ path: 'data.json' });
@@ -230,7 +234,9 @@ async function verifyScriptResults() {
     const { matches: files } = await tools.Glob({ pattern: 'data.*' });
     const { stdout } = await tools.Bash({ command: 'echo ok' });
     await tools.Write({ path: 'copy.json', content });
-    await tools.Write({ path: 'copy.txt', content: (await tools.Read({ path: 'open-end.txt' })).content });
+    for (const path of ${JSON.stringify(Object.keys(texts))}) {
+      await tools.Write({ path: 'copy-' + path, content: (await tools.Read({ path })).content });
+    }
     await tools.Edit({ path: 'data.json', tag, ops: 'PUT 2.=2:\\n+  "name": "edited"' });
     return { name: JSON.parse(content).name, line: hit.line, files, stdout };
   `)]);
@@ -238,7 +244,10 @@ async function verifyScriptResults() {
   assert.deepEqual(JSON.parse(result.content[0].text.split("Output:\n")[1]),
     { name: "demo", line: 2, files: ["data.json"], stdout: "ok\n" });
   assert.equal(await readFile(join(workspace, "copy.json"), "utf8"), '{\n  "name": "demo"\n}\n');
-  assert.equal(await readFile(join(workspace, "copy.txt"), "utf8"), "first\nlast");
+  for (const [name, text] of Object.entries(texts)) assert.equal(await readFile(join(workspace, `copy-${name}`), "utf8"), text, name);
+  // A direct call still drops the markup of a pasted Read window.
+  await prompt(session, "agent", [tool("Write", { path: "pasted.txt", content: marked })]);
+  assert.equal(await readFile(join(workspace, "pasted.txt"), "utf8"), "literal first line\nliteral second line");
   assert.match(await readFile(join(workspace, "data.json"), "utf8"), /"edited"/);
   console.log("PASS PTC scripts: Host tool results arrive as objects with raw file text");
 }

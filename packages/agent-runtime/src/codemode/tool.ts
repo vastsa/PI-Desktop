@@ -63,7 +63,9 @@ export function scriptSignature(tool: AgentTool, resultSchema?: Record<string, u
 function declaration(tool: AgentTool, resultSchema?: Record<string, unknown>): DiscoveryTool {
   return {
     name: tool.name,
-    description: tool.description,
+    // The shared text steers direct calls away from the exact-text form.
+    description: tool.name === "Edit" && resultSchema
+      ? `${tool.description} In scripts, \`old_string\` with \`new_string\` may replace \`tag\` and \`ops\`.` : tool.description,
     inputSchema: tool.parameters as Record<string, unknown>,
     outputSchema: (tool.outputSchema as Record<string, unknown> | undefined) ?? resultSchema ?? { type: "string" },
   };

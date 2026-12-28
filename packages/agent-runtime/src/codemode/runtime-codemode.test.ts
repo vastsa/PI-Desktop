@@ -445,6 +445,25 @@ describe("codemode through the session runtime", () => {
     for (const call of fixture.executed) expect(call.fileBatchTicket).toBe(`ticket:${call.toolCallId}`);
   });
 
+  it("quotes file text that looks like a Read window only for scripted writes", async () => {
+    const marked = "[notes.txt#ABCD]\n1:first\n\n";
+    const write = (content: string) => ({ path: "copy.txt", content });
+    const model = await fixtureModel([
+      { call: { id: "script", name: "codemode", args: { code: `
+        await tools.Write(${JSON.stringify(write(marked))});
+        await tools.Write(${JSON.stringify(write("1:plain\n"))});
+      ` } } },
+      { call: { id: "direct", name: "Write", args: write(marked) } },
+      { text: "Done" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { mode: "agent", codemodeEnabled: true });
+    await fixture.runtime.prompt("Copy the file", "quote-user", "quote-turn");
+    // The Host strips one header and one `N:` per line, which restores the text.
+    expect(fixture.executed.map((call) => (call as { args?: { content?: string } }).args?.content)).toEqual([
+      "[text#0000]\n1:[notes.txt#ABCD]\n2:1:first\n3:\n", "1:plain\n", marked,
+    ]);
+  });
+
   it.each(["agent", "ptc"] as const)("%s waits for foreground Bash before the next script step", async mode => {
     const model = await fixtureModel([
       { call: { id: "script", name: "codemode", args: { code: `

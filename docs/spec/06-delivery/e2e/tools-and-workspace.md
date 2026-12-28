@@ -3377,7 +3377,8 @@ session data is used.
   resume an older conversation, even if the older mode matches again.
   Six child calls share a script result. A script parses the JSON it read
   without stripping line numbers and gets search hits and stdout as fields.
-  Copies keep a present or missing final newline.
+  Copies keep a present or missing final newline, and text that itself looks
+  like a numbered Read window. A direct Write still drops that markup.
   Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during

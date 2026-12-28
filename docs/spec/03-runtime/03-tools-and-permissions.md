@@ -237,10 +237,14 @@ filesystem, network, timer, or module access.
   and `api()` declares its type. Read's `content` is the file text of the lines
   read, with `\n` line endings and without the `[path#TAG]` header and line
   numbers. It keeps the final newline; for a last line without one the Host
-  sets `finalNewline: false`. `tag` still anchors a later Edit. A result that is not the Host's JSON object, such as an
-  image note or one rewritten by an extension hook, and every plugin or MCP
-  result without an output schema resolve to their text. The transcript and
-  direct calls keep the numbered text.
+  sets `finalNewline: false`. `tag` still anchors a later Edit. Any other
+  result, such as an image note or text or JSON from an extension hook, and
+  every plugin or MCP result without an output schema resolve to their text.
+  The transcript and direct calls keep the numbered text.
+- A scripted Write saves `content` as given, also when the text itself starts
+  with a `[path#TAG]` line. The runtime wraps such text once so that the Host's
+  markup removal restores it; direct calls keep that removal. `content` is
+  text, not bytes: writing it back does not keep a BOM, UTF-16 or CRLF.
 - Stop aborts the script and sends `tools.abort` for an in-flight nested Host
   call. A failed script lists the nested calls that already ran; their side
   effects are not undone. In both Agent scripts and PTC, nested denials carry
