@@ -3387,6 +3387,12 @@ sklm: {
       "toolsInherit": "Heredar herramientas del padre",
       "toolsInheritHint": "Hereda las herramientas de la sesión principal. Las extensiones se rigen por los ajustes de abajo. La delegación, los cambios de modo y Ask quedan en la sesión principal.",
       extensionLoading: {
+        privateSkill: "Solo visible para este rol",
+        privateSkillPending: "Sin guardar",
+        discardPreview: "Descartar la importación de {{name}}",
+        privateSkillEnableHint: "Activa la carga de Skills para usar Skills privadas. Se conservará tu selección.",
+        privateSkillImportError: "No se pudo previsualizar la Skill privada. Revisa el archivo o la carpeta y vuelve a intentarlo.",
+        privateSkillDuplicate: "Este rol ya tiene una Skill privada con ese nombre.",
         label: "Extensiones", configure: "Configurar", title: "Configurar extensiones",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Modo de carga",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",

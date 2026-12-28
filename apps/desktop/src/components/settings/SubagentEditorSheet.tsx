@@ -17,6 +17,7 @@ import {
   type SubagentDefinition,
   type SubagentExtensionLoading,
   type SubagentPreset,
+  type SubagentPrivateSkill,
   type SubagentThinkingLevel,
   type ProviderPublic,
   type UserSubagentRecord,
@@ -48,6 +49,7 @@ export type SubagentDraft = {
   /** Frontmatter `tools: inherit` — union the parent session catalog. */
   inheritTools: boolean;
   extensionLoading?: SubagentExtensionLoading;
+  pendingPrivateSkills?: readonly SubagentPrivateSkill[];
   /** `<provider>/<model>`, or empty for "same model as this session". */
   model: string;
   fallbackModels: string[];
@@ -843,9 +845,13 @@ export function SubagentEditorSheet({
             inheritTools={draft.inheritTools}
             editing={!!editing}
             value={draft.extensionLoading}
+            privateSkills={editing?.privateSkills}
+            pendingPrivateSkills={draft.pendingPrivateSkills}
             onCancel={closeExtensions}
-            onDone={(value) => {
-              if (value !== draft.extensionLoading) set("extensionLoading", value);
+            onDone={(value, imports) => {
+              if (value !== draft.extensionLoading || imports.length || draft.pendingPrivateSkills?.length) {
+                setDraft({ ...draft, extensionLoading: value, pendingPrivateSkills: imports.length ? imports : undefined });
+              }
               closeExtensions();
             }}
           />

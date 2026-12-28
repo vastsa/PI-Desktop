@@ -3388,6 +3388,12 @@ sklm: {
       "toolsInherit": "Hériter des outils du parent",
       "toolsInheritHint": "Hérite des outils de la session parente. Les extensions suivent les réglages ci-dessous. La délégation, les changements de mode et Ask restent dans la session parente.",
       extensionLoading: {
+        privateSkill: "Visible uniquement par ce rôle",
+        privateSkillPending: "Non enregistré",
+        discardPreview: "Annuler l’importation de {{name}}",
+        privateSkillEnableHint: "Activez le chargement des Skills pour utiliser les Skills privées. Votre sélection est conservée.",
+        privateSkillImportError: "Impossible de prévisualiser la Skill privée. Vérifiez le fichier ou le dossier, puis réessayez.",
+        privateSkillDuplicate: "Ce rôle possède déjà une Skill privée portant ce nom.",
         label: "Extensions", configure: "Configurer", title: "Configurer les extensions",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Mode de chargement",
         summaryItem: "{{category}} : {{mode}}", tabCount: "{{name}} ({{count}})",

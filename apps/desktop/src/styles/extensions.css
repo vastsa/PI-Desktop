@@ -1643,6 +1643,29 @@
   flex: none;
 }
 
+.ext-subagent-extension-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ext-subagent-extension-search > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ext-subagent-extension-search button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ext-subagent-private-skill-menu-label {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+
 .ext-subagent-extension-muted {
   margin: 0;
   color: var(--ds-text-secondary);
@@ -1670,6 +1693,8 @@
 }
 
 .ext-subagent-extension-list li {
+  display: flex;
+  align-items: center;
   box-sizing: border-box;
   height: 48px;
 }
@@ -1680,6 +1705,8 @@
 
 .ext-subagent-extension-list .ui-checkbox {
   display: flex;
+  flex: 1;
+  min-width: 0;
   height: 100%;
   padding-inline: 2px;
 }

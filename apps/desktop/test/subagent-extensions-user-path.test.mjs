@@ -29,10 +29,32 @@ await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translatio
 const projectPath = "C:/fixture";
 const record = (id, name) => ({ id, name, description: "Review documents", tools: ["Read"], enabled: true, path: id + ".md" });
 const old = record("legacy", "Legacy");
+const inherited = { ...record("legacy-inherited", "Legacy inherited"), tools: ["inherit"] };
 const custom = { ...record("custom", "Custom"), extensionLoading: { skills: { mode: "auto", include: ["missing/skill", "skill-000"] }, mcp: { mode: "off", include: [] } } };
 const single = { ...record("single", "Single"), extensionLoading: { skills: { mode: "auto", include: ["skill-000"] }, mcp: { mode: "follow", exclude: ["absent-server", "global"] } } };
-const originals = [old, custom, single];
+const privateSkill = (id, name = "Skill 000") => ({ id: "subagent:" + id, name, description: "Private fixture skill" });
+const kept = privateSkill("kept", "Existing private skill");
+const privateOwner = {
+  ...record("owner", "Private owner"), privateSkills: [kept],
+  extensionLoading: { skills: { mode: "auto", include: ["skill-000", kept.id] } },
+};
+const originals = [old, inherited, custom, single, privateOwner];
 const saves = [];
+const previews = [];
+const imported = new Map();
+let previewResponse;
+let nextSave;
+function pendingResponse() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+function applyImports(record, payload) {
+  const { privateSkillImports, ...fields } = payload;
+  return privateSkillImports
+    ? { ...record, ...fields, privateSkills: [...(record.privateSkills ?? []), ...privateSkillImports.map((id) => imported.get(id))] }
+    : { ...record, ...fields };
+}
 const skills = Array.from({ length: 250 }, (_, index) => {
   const number = String(index).padStart(3, "0");
   return { kind: "skill", skillId: "skill-" + number, title: "Skill " + number, description: index < 17 ? "Review documents" : "Other task" };
@@ -53,12 +75,24 @@ function invokeFixture(channel, payload) {
     case routed.subagentList: return { subagents: originals };
     case routed.subagentCatalog: return { builtins: [{ name: "explorer", source: "builtin", description: "Built-in", enabled: true, tools: ["Read"] }] };
     case routed.subagentRead: return { subagent: originals.find(({ id }) => id === payload), body: "Read existing instructions." };
-    case routed.subagentCreate: saves.push(payload); return { subagent: payload };
+    case routed.subagentSkillPreview: {
+      check(Object.keys(payload).length === 1 && ["file", "dir"].includes(payload.sourceKind), "Unexpected private Skill preview payload");
+      previews.push(payload.sourceKind);
+      return Promise.resolve(previewResponse).then((result) => {
+        if (result?.skill) imported.set(result.skill.id, result.skill);
+        return result;
+      });
+    }
+    case routed.subagentCreate: saves.push(payload); return { subagent: applyImports({}, payload) };
     case routed.subagentUpdate: {
       saves.push(payload);
-      const index = originals.findIndex(({ id }) => id === payload.id);
-      originals[index] = { ...originals[index], ...payload };
-      return { subagent: originals[index] };
+      const deferred = nextSave;
+      nextSave = undefined;
+      return Promise.resolve(deferred).then(() => {
+        const index = originals.findIndex(({ id }) => id === payload.id);
+        originals[index] = applyImports(originals[index], payload);
+        return { subagent: originals[index] };
+      });
     }
     case routed.composerCommands:
       if (!["session-a", "session-b"].includes(payload?.sessionId) || payload.mode !== undefined || payload.skillsOnly !== true) throw new Error("Unexpected Skill source context");
@@ -93,11 +127,13 @@ const doc = document;
 const rootNode = createRoot(doc.getElementById("root"));
 const frame = () => new Promise(requestAnimationFrame);
 async function until(find, message) {
-  for (let frames = 0; frames < 90; frames += 1) {
+  const deadline = performance.now() + 5_000;
+  do {
     const result = find();
     if (result) return result;
-    await frame();
-  }
+    // Hidden Electron windows may produce only one animation frame per second.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } while (performance.now() < deadline);
   throw new Error(message);
 }
 function check(value, message) { if (!value) throw new Error(message); }
@@ -139,6 +175,21 @@ async function selectMode(mode) {
 }
 const configure = () => click(named(ext("configure")));
 const done = () => click(named(ext("done")));
+const cancel = () => click(named(i18n.t("common.cancel")));
+const importTrigger = () => named(i18n.t("settings.importSkill"));
+async function requestImport(sourceKind, result, twice = false) {
+  previewResponse = result;
+  const expected = previews.length + 1;
+  click(await until(importTrigger, "The Skill import trigger did not render"));
+  const label = i18n.t(sourceKind === "file" ? "settings.importSkillFile" : "settings.importSkillDir");
+  const option = await until(() => named(label, "[role=menuitem]"), "The import menu did not open");
+  flushSync(() => { option.click(); if (twice) option.click(); });
+  await until(() => previews.length === expected, "The preview was not invoked exactly once");
+  check(previews.at(-1) === sourceKind, "Import did not use the chosen source kind");
+}
+const skillRows = (name) => rows().filter((row) => row.querySelector(".ext-subagent-extension-item-name")?.textContent === name);
+const privateRow = (name) => skillRows(name).find((row) => row.textContent.includes(ext("privateSkill")));
+const checkedRow = (row) => row?.querySelector("input")?.checked;
 
 window.subagentExtensionProbe = async () => {
   flushSync(() => rootNode.render(React.createElement(AgentSubagentsPage)));
@@ -213,12 +264,14 @@ window.subagentExtensionProbe = async () => {
   const pageTwoFirstRow = rows()[0].textContent;
 
   click(tab("mcp", 2));
+  check(!importTrigger(), "MCP showed the private Skill import action");
   checkGeometry("two servers without descriptions");
   check(autoInclude()?.disabled && !autoEnabled() && !panel().querySelector("[aria-live]"), "Off should preserve a fixed selection without an actionable switch or count");
   check(rows().map((row) => row.textContent).every((text) => !/Shadowed|authorization/.test(text)), "Inactive or unauthorized MCP servers leaked into the catalog");
   await selectMode("follow");
   check(rows().every(row => !row.querySelector("input").checked), "Changing MCP mode reset the explicit empty selection");
   click(tab("plugins", 1));
+  check(!importTrigger(), "Plugins showed the private Skill import action");
   checkGeometry("one plugin");
   await selectMode("all");
   click(tab("skills", 251));
@@ -358,6 +411,161 @@ window.subagentExtensionProbe = async () => {
       "New subagent defaults did not respect explicit tool inheritance");
   }
   check(byLabel(t("edit"))?.disabled, "Built-in edit is no longer locked");
+
+  await edit(privateOwner);
+  configure();
+  check(importTrigger(), "The Skill import trigger did not render");
+  await until(() => tab("skills", 254), "The saved private skill did not enter the role catalog");
+  check(bounds(importTrigger()).left >= bounds(search()).right && rows().length === 8 && rows().every(row => Math.abs(bounds(row).height - 48) < 1),
+    "The private Skill picker did not retain the search row and eight 48px results");
+  change(search(), "Skill 000");
+  const firstPrivate = privateSkill("new-file");
+  const preview = pendingResponse();
+  await requestImport("file", preview.promise, true);
+  check(importTrigger().getAttribute("aria-disabled") === "true" && named(ext("done")).disabled, "Preview must block duplicate imports and Done without blocking Cancel");
+  preview.resolve({ skill: firstPrivate });
+  await until(() => tab("skills", 255) && selectedCount(3), "A private import did not select just one new item");
+  check(search().value === "Skill 000", "Import reset the active search");
+  check(skillRows("Skill 000").length === 2 && skillRows("Skill 000").every(checkedRow) && !autoEnabled(),
+    "Same-name public and private skills must stay distinct and selected without changing automatic inclusion");
+  check(privateRow("Skill 000")?.textContent.includes(ext("privateSkillPending")), "Private skill is not marked as unsaved");
+  click(privateRow("Skill 000").querySelector("input"));
+  check(selectedCount(2) && skillRows("Skill 000").filter(checkedRow).length === 1, "Changing the private row toggled a same-name public skill");
+  click(privateRow("Skill 000").querySelector("input"));
+  done();
+  configure();
+  await until(() => tab("skills", 255), "Done did not carry the preview to the outer draft");
+  const canceledDir = privateSkill("canceled-dir", "Canceled folder preview");
+  await requestImport("dir", { skill: canceledDir });
+  await until(() => tab("skills", 256), "The directory preview did not enter the draft");
+  cancel();
+  configure();
+  await until(() => tab("skills", 255), "Secondary cancel changed the accepted draft");
+  await requestImport("dir", { canceled: true });
+  await until(() => importTrigger().getAttribute("aria-disabled") !== "true", "Canceling the native picker left import disabled");
+  check(tab("skills", 255) && !panel().querySelector('[role=alert]'), "Canceling the native picker changed the draft or showed an error");
+  const badPreview = pendingResponse();
+  await requestImport("file", badPreview.promise);
+  badPreview.reject(new Error("fixture raw preview failure"));
+  await until(() => panel().querySelector('[role=alert]')?.textContent === ext("privateSkillImportError"), "Preview failure did not show a localized alert");
+  check(!panel().textContent.includes("fixture raw preview failure") && tab("skills", 255), "Preview failure exposed raw details or changed the draft");
+  for (const [id, name] of [["duplicate-saved", kept.name.toUpperCase()], ["duplicate-pending", firstPrivate.name.toUpperCase()]]) {
+    await requestImport("file", { skill: privateSkill(id, name) });
+    await until(() => panel().querySelector('[role=alert]')?.textContent === ext("privateSkillDuplicate"), "An already-used private Skill name was not rejected case-insensitively");
+    check(tab("skills", 255) && selectedCount(3), "A conflicting preview changed the existing draft");
+  }
+  const latePreview = pendingResponse();
+  await requestImport("file", latePreview.promise);
+  cancel();
+  configure();
+  await until(() => tab("skills", 255), "Reopening during preview did not restore the accepted draft");
+  latePreview.resolve({ skill: privateSkill("late", "Late preview") });
+  await frame();
+  await frame();
+  check(tab("skills", 255), "A closed page's preview updated a new draft");
+  done();
+  const failingSave = pendingResponse();
+  nextSave = failingSave.promise;
+  const attempted = saves.length + 1;
+  const saveButton = named(i18n.t("common.save"));
+  flushSync(() => { saveButton.click(); saveButton.click(); });
+  await until(() => saves.length === attempted, "Save submitted more than once");
+  check(dialog() && !named(ext("configure")).matches(":enabled"), "A pending save allowed editing the Skill draft");
+  failingSave.reject(new Error("fixture save failure"));
+  await until(() => named(i18n.t("common.save"))?.matches(":enabled"), "Could not retry a failed save");
+  configure();
+  await until(() => tab("skills", 255), "Save failure lost the private preview");
+  change(search(), "Skill 000");
+  check(checkedRow(privateRow("Skill 000")), "Save failure lost the imported selection");
+  const discard = privateRow("Skill 000").querySelector("button");
+  check(discard, "An expired preview cannot be discarded without losing the entire editor draft");
+  click(discard);
+  check(tab("skills", 254) && selectedCount(2) && skillRows("Skill 000").length === 1 && !autoEnabled(),
+    "Discard must forget the preview ID without touching the public namesake or automatic inclusion");
+  const renewed = privateSkill("renewed-file");
+  await requestImport("file", { skill: renewed });
+  await until(() => tab("skills", 255) && selectedCount(3), "Could not reselect an expired preview");
+  done();
+  const savedPrivate = await save();
+  check(JSON.stringify(savedPrivate.privateSkillImports) === JSON.stringify([renewed.id])
+    && !Object.hasOwn(savedPrivate, "privateSkills") && !savedPrivate.extensionLoading.mcp,
+    "The save should contain only this draft's new preview IDs and no new MCP rule");
+  check(new Set(savedPrivate.extensionLoading.skills.include).size === 3
+    && ["skill-000", kept.id, renewed.id].every(id => savedPrivate.extensionLoading.skills.include.includes(id)),
+    "Saving a fixed selection changed unrelated public or private choices");
+  await edit(privateOwner);
+  configure();
+  await until(() => tab("skills", 255), "Saved private skills did not reload");
+  change(search(), "Skill 000");
+  check(checkedRow(privateRow("Skill 000")) && !privateRow("Skill 000").textContent.includes(ext("privateSkillPending")), "Saved private skill still looks like a preview");
+  await requestImport("dir", { skill: canceledDir });
+  await until(() => tab("skills", 256), "Canceled outer draft did not start with an import");
+  done();
+  cancel();
+  await edit(privateOwner);
+  configure();
+  await until(() => tab("skills", 255), "Outer cancel leaked a private preview");
+  done();
+  check(!Object.hasOwn(await save(), "privateSkillImports"), "An unrelated edit resubmitted saved private skills or canceled previews");
+
+  await edit(old);
+  configure();
+  await until(() => tab("skills", 253), "Legacy role saw another role's private skills");
+  await requestImport("dir", { skill: canceledDir });
+  await until(() => tab("skills", 254), "Legacy preview did not load");
+  done();
+  configure();
+  await until(() => tab("skills", 254), "Legacy preview did not survive reopening");
+  click(privateRow(canceledDir.name).querySelector("button"));
+  done();
+  const untouched = await save();
+  check(!untouched.privateSkillImports && !untouched.extensionLoading, "Discarding a preview opted a legacy role into extension loading");
+  await edit(old);
+  configure();
+  await until(() => tab("skills", 253), "Discarded legacy preview returned");
+  const offPrivate = privateSkill("off", "Disabled private skill");
+  await requestImport("dir", { skill: offPrivate });
+  await until(() => tab("skills", 254) && panel().textContent.includes(ext("privateSkillEnableHint")), "An Off import did not explain that Skill loading must be enabled");
+  check(checkedRow(privateRow(offPrivate.name)) && autoEnabled() && autoInclude().disabled,
+    "An Off import should remember the new selection while keeping Skill loading off");
+  done();
+  const savedOff = await save();
+  check(savedOff.extensionLoading?.skills?.mode === "off" && Object.keys(savedOff.extensionLoading).length === 1
+    && savedOff.privateSkillImports?.[0] === offPrivate.id, "Legacy import did not set exactly the displayed Skill mode");
+
+  await edit(inherited);
+  configure();
+  await until(() => tab("skills", 253) && autoEnabled() && selectedCount(253), "The inherited legacy rule did not display as automatic");
+  const contextPreview = pendingResponse();
+  await requestImport("file", contextPreview.promise);
+  flushSync(() => useAppStore.setState({ activeSessionId: "session-b" }));
+  await until(() => tab("skills", 253) && named(ext("done")).matches(":enabled"), "A context switch left the old preview blocking the picker");
+  const inheritedPrivate = privateSkill("legacy-auto", "Inherited private skill");
+  await requestImport("dir", { skill: inheritedPrivate });
+  await until(() => tab("skills", 254) && selectedCount(254), "New context could not import with automatic inclusion");
+  contextPreview.resolve({ skill: privateSkill("old-context", "Stale context preview") });
+  await frame();
+  check(tab("skills", 254) && autoEnabled() && checkedRow(privateRow(inheritedPrivate.name)), "An old context changed the new selection");
+  done();
+  const inheritedSave = await save();
+  check(JSON.stringify(inheritedSave.extensionLoading) === JSON.stringify({ skills: { mode: "auto" } })
+    && JSON.stringify(inheritedSave.privateSkillImports) === JSON.stringify([inheritedPrivate.id]),
+    "Inherited legacy import changed the displayed loading mode or saved the stale preview");
+
+  click(named(t("add")));
+  change(dialog().querySelector('input[placeholder="' + t("namePlaceholder") + '"]'), "New private role");
+  change(dialog().querySelector('textarea[placeholder="' + t("descriptionPlaceholder") + '"]'), "New private role instructions");
+  configure();
+  await until(() => tab("skills", 253), "New role saw another role's private skills");
+  const newPrivate = privateSkill("new-role", "New role's skill");
+  await requestImport("file", { skill: newPrivate });
+  await until(() => tab("skills", 254) && checkedRow(privateRow(newPrivate.name)), "A new role could not select an imported Skill");
+  await selectMode("auto");
+  await until(() => !panel().textContent.includes(ext("privateSkillEnableHint")), "The Off hint was not cleared on enable");
+  done();
+  const createdPrivate = await save();
+  check(createdPrivate.extensionLoading.skills.mode === "auto" && createdPrivate.privateSkillImports?.[0] === newPrivate.id,
+    "New role did not submit its own import");
   flushSync(() => rootNode.unmount());
   return true;
 };

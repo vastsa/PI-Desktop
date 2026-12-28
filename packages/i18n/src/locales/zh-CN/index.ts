@@ -3383,6 +3383,12 @@ sklm: {
       toolsHint: "可选择继承主会话工具，或在此勾选。写入类工具需要显式授予或开启继承。",
       mutatingHint: "这个子智能体可以自行改动文件。",
       extensionLoading: {
+        privateSkill: "仅本角色可见",
+        privateSkillPending: "待保存",
+        discardPreview: "撤销导入 {{name}}",
+        privateSkillEnableHint: "启用 Skill 加载后才能使用私有 Skill。当前选择会保留。",
+        privateSkillImportError: "无法预览私有 Skill。请检查文件或目录后重试。",
+        privateSkillDuplicate: "此角色已有同名的私有 Skill。",
         label: "扩展", configure: "配置", title: "配置扩展",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "加载方式",
         summaryItem: "{{category}} {{mode}}", tabCount: "{{name}}（{{count}}）",

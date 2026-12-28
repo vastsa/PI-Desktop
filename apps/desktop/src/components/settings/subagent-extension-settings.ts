@@ -10,7 +10,22 @@ export type ExtensionRule = NonNullable<SubagentExtensionLoading[ExtensionCatego
 export type ExtensionCatalogEntry = { id: string; name: string; description?: string };
 export type ExtensionCatalogResult = { items: ExtensionCatalogEntry[] } | { error: true };
 
-type ExtensionDraft = { inheritTools: boolean; extensionLoading?: SubagentExtensionLoading };
+export function setSubagentExtensionSelected(rule: ExtensionRule, ids: readonly string[], checked: boolean): ExtensionRule {
+  const automatic = rule.include === undefined;
+  const next = new Set(automatic ? rule.exclude : rule.include);
+  for (const id of ids) {
+    if (checked !== automatic) next.add(id);
+    else next.delete(id);
+  }
+  if (!automatic) return { mode: rule.mode, include: [...next] };
+  return next.size ? { mode: rule.mode, exclude: [...next] } : { mode: rule.mode };
+}
+
+type ExtensionDraft = {
+  inheritTools: boolean;
+  extensionLoading?: SubagentExtensionLoading;
+  pendingPrivateSkills?: readonly ExtensionCatalogEntry[];
+};
 
 export function defaultSubagentExtensionMode(
   category: ExtensionCategory,
@@ -27,7 +42,11 @@ export function subagentExtensionLoadingForSave(
   draft: ExtensionDraft,
   editing: boolean,
 ): SubagentExtensionLoading | undefined {
-  if (editing) return draft.extensionLoading;
+  if (editing) {
+    // A discarded preview must not switch a legacy role to the restricted grant.
+    if (!draft.pendingPrivateSkills?.length || draft.extensionLoading?.skills) return draft.extensionLoading;
+    return { ...draft.extensionLoading, skills: { mode: defaultSubagentExtensionMode("skills", draft.inheritTools, true) } };
+  }
   const result = { ...draft.extensionLoading };
   for (const category of SUBAGENT_EXTENSION_CATEGORIES) {
     result[category] ??= { mode: defaultSubagentExtensionMode(category, draft.inheritTools, false) };

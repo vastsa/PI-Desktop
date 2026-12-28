@@ -3388,6 +3388,12 @@ sklm: {
       "toolsInherit": "Übergeordnete Tools übernehmen",
       "toolsInheritHint": "Übernimmt die Werkzeuge der übergeordneten Sitzung. Für Erweiterungen gelten die Einstellungen unten. Delegation, Moduswechsel und Ask bleiben bei der übergeordneten Sitzung.",
       extensionLoading: {
+        privateSkill: "Nur für diese Rolle sichtbar",
+        privateSkillPending: "Nicht gespeichert",
+        discardPreview: "Import von {{name}} verwerfen",
+        privateSkillEnableHint: "Aktiviere das Laden von Skills, um private Skills zu nutzen. Deine Auswahl bleibt erhalten.",
+        privateSkillImportError: "Vorschau des privaten Skills fehlgeschlagen. Prüfe die Datei oder den Ordner und versuche es erneut.",
+        privateSkillDuplicate: "Diese Rolle hat bereits einen privaten Skill mit diesem Namen.",
         label: "Erweiterungen", configure: "Konfigurieren", title: "Erweiterungen konfigurieren",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Lademodus",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",

@@ -3441,6 +3441,12 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       toolsHint: "Opt-in inherit, or grant tools here. Mutating tools still need an explicit grant or inherit.",
       mutatingHint: "This delegate can change files on its own.",
       extensionLoading: {
+        privateSkill: "Only visible to this role",
+        privateSkillPending: "Unsaved",
+        discardPreview: "Discard import of {{name}}",
+        privateSkillEnableHint: "Enable Skill loading to use private skills. Your selection is kept.",
+        privateSkillImportError: "Could not preview the private Skill. Check the file or folder and try again.",
+        privateSkillDuplicate: "This role already has a private Skill with that name.",
         label: "Extensions",
         configure: "Configure",
         title: "Configure extensions",

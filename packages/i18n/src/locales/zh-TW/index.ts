@@ -3379,6 +3379,12 @@ sklm: {
       toolsInherit: "繼承主會話工具",
       toolsInheritHint: "可使用主會話的工具，擴充功能仍受下方設定限制。委派、模式切換和 Ask 仍留在主會話。",
       extensionLoading: {
+        privateSkill: "僅此角色可見",
+        privateSkillPending: "尚未儲存",
+        discardPreview: "取消匯入 {{name}}",
+        privateSkillEnableHint: "啟用 Skill 載入後才能使用私人 Skill。目前的選取會保留。",
+        privateSkillImportError: "無法預覽私人 Skill。請檢查檔案或資料夾後再試一次。",
+        privateSkillDuplicate: "此角色已有同名的私人 Skill。",
         label: "擴充功能", configure: "設定", title: "設定擴充功能",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "載入方式",
         summaryItem: "{{category}} {{mode}}", tabCount: "{{name}}（{{count}}）",

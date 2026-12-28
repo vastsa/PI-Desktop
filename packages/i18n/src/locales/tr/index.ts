@@ -3416,6 +3416,12 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       toolsInherit: "Üst oturumun araçlarını devral",
       toolsInheritHint: "Üst oturumun araçlarını devralır. Uzantılar aşağıdaki ayarlara uyar. Görev devri, kip değişikliği ve Ask üst oturumda kalır.",
       extensionLoading: {
+        privateSkill: "Yalnızca bu role görünür",
+        privateSkillPending: "Kaydedilmedi",
+        discardPreview: "{{name}} içe aktarımını iptal et",
+        privateSkillEnableHint: "Özel Skill’leri kullanmak için Skill yüklemeyi etkinleştirin. Seçiminiz korunur.",
+        privateSkillImportError: "Özel Skill önizlemesi açılamadı. Dosyayı veya klasörü kontrol edip yeniden deneyin.",
+        privateSkillDuplicate: "Bu rolde zaten bu ada sahip bir özel Skill var.",
         label: "Uzantılar", configure: "Yapılandır", title: "Uzantıları yapılandır",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Yükleme kipi",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",

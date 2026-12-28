@@ -3351,6 +3351,12 @@ export const ptBR = {
       toolsInherit: "Herdar ferramentas do agente principal",
       toolsInheritHint: "Herda as ferramentas da sessão principal. As extensões seguem as configurações abaixo. Delegação, mudança de modo e Ask ficam na sessão principal.",
       extensionLoading: {
+        privateSkill: "Visível apenas para esta função",
+        privateSkillPending: "Não salva",
+        discardPreview: "Descartar importação de {{name}}",
+        privateSkillEnableHint: "Ative o carregamento de Skills para usar as Skills privadas. Sua seleção será mantida.",
+        privateSkillImportError: "Não foi possível visualizar a Skill privada. Verifique o arquivo ou a pasta e tente novamente.",
+        privateSkillDuplicate: "Esta função já tem uma Skill privada com esse nome.",
         label: "Extensões", configure: "Configurar", title: "Configurar extensões",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "Modo de carregamento",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",

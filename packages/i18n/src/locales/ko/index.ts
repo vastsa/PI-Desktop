@@ -3422,6 +3422,12 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       toolsInherit: "상위 세션 도구 상속",
       toolsInheritHint: "상위 세션의 도구를 사용합니다. 확장 기능은 아래 설정을 따르며, 위임, 모드 전환 및 Ask는 상위 세션에 남습니다.",
       extensionLoading: {
+        privateSkill: "이 역할에만 표시",
+        privateSkillPending: "저장되지 않음",
+        discardPreview: "{{name}} 가져오기 취소",
+        privateSkillEnableHint: "비공개 Skill을 사용하려면 Skill 로딩을 켜세요. 현재 선택은 유지됩니다.",
+        privateSkillImportError: "비공개 Skill을 미리 볼 수 없습니다. 파일이나 폴더를 확인한 후 다시 시도하세요.",
+        privateSkillDuplicate: "이 역할에 같은 이름의 비공개 Skill이 이미 있습니다.",
         label: "확장 기능", configure: "설정", title: "확장 기능 설정",
         skills: "Skill", mcp: "MCP", plugins: "Plugin", mode: "로드 방식",
         summaryItem: "{{category}}: {{mode}}", tabCount: "{{name}} ({{count}})",
