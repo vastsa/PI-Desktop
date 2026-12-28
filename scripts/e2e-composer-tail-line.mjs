@@ -74,22 +74,8 @@ app.whenReady().then(async () => {
   try {
     await window.loadFile(path.join(__dirname, "index.html"));
     await window.webContents.debugger.attach("1.3");
-    const js = async (expression) => {
-      try {
-        return await window.webContents.executeJavaScript(expression);
-      } catch (error) {
-        console.error("EXECUTE_JAVASCRIPT_FAILED", expression, String(error));
-        throw error;
-      }
-    };
-    const input = async (method, params) => {
-      try {
-        return await window.webContents.debugger.sendCommand("Input." + method, params);
-      } catch (error) {
-        console.error("INPUT_FAILED", method, JSON.stringify(params), String(error));
-        throw error;
-      }
-    };
+    const js = (expression) => window.webContents.executeJavaScript(expression);
+    const input = (method, params) => window.webContents.debugger.sendCommand("Input." + method, params);
     const frames = () => js("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     const state = async () => {
       await frames();
@@ -142,12 +128,45 @@ app.whenReady().then(async () => {
     expect(typed.caret === typed.value.length, "the caret must stay at the draft end", typed);
 
     await js("globalThis.composerTailReset('')");
-    await type("line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\nline 8");
+    const lines = Array.from({ length: 8 }, (_, i) => "line " + (i + 1));
+    for (const [index, line] of lines.entries()) {
+      if (index > 0) await press("Enter", SHIFT);
+      await type(line);
+    }
     const overflowed = await state();
+    expect(overflowed.value === lines.join("\\n"), "typing must preserve eight lines", overflowed);
     expect(overflowed.scrollHeight > overflowed.clientHeight, "long drafts must overflow the bounded editor", overflowed);
     expect(overflowed.scrollTop > 0, "typing past seven lines must scroll the editor", overflowed);
     expect(overflowed.caretVisible, "typing past seven lines must keep the caret visible", overflowed);
-    await js("globalThis.composerTailReset('1test\\n2test\\n3test')");
+    // Save identical long drafts in two sessions. Moving the caret back to
+    // line one must not carry that selection into the other session.
+    await js("globalThis.composerTailSwitch('s2')");
+    await js("globalThis.composerTailReset(" + JSON.stringify(overflowed.value) + ")");
+    await js("document.querySelector('.composer-input').scrollTop = 0");
+    expect(await clickLine(1) === lines[0].length, "move to the first line before switching", await state());
+    await js("globalThis.composerTailSwitch('s1')");
+    const restored = await state();
+    expect(restored.value === overflowed.value && restored.caret === restored.value.length,
+      "switching identical drafts must restore the end caret", restored);
+    expect(restored.scrollTop > 0 && restored.caretVisible,
+      "switching identical drafts must reveal the restored caret", restored);
+    await type("!");
+    const appended = await state();
+    expect(appended.value === restored.value + "!", "typing must append to the restored draft", appended);
+    await js("globalThis.composerTailSwitch('s2')");
+    const other = await state();
+    expect(other.value === overflowed.value && other.caret === other.value.length && other.caretVisible,
+      "switching different drafts must restore the other session independently", other);
+    await press("Enter", SHIFT);
+    const emptyTail = await state();
+    expect(emptyTail.value === other.value + "\\n" && emptyTail.caret === emptyTail.value.length && emptyTail.caretVisible,
+      "a trailing newline must reveal the empty line before typing", emptyTail);
+    await js("globalThis.composerTailSwitch('s1')");
+    await js("globalThis.composerTailSwitch('s2')");
+    const reopened = await state();
+    expect(reopened.value === emptyTail.value && reopened.caret === reopened.value.length && reopened.caretVisible,
+      "reopening a long draft must reveal its empty last line", reopened);
+    await js("globalThis.composerTailReset(" + JSON.stringify(typed.value) + ")");
     await state();
 
     expect(await clickLine(1) === 5, "click at the end of line 1", typed);

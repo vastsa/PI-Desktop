@@ -353,8 +353,8 @@ export function useComposerDraft({
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    if (editorValueRef.current === value) return;
-    paintCurrentDraft(element, value);
+    if (editorValueRef.current !== value) paintCurrentDraft(element, value);
+    // Switching sessions can request a new caret even if the text is identical.
     const pendingCaret = pendingEditorCaretRef.current;
     if (pendingCaret !== null) {
       pendingEditorCaretRef.current = null;

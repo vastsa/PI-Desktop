@@ -26,6 +26,12 @@ test("caret scrolling adjusts both viewport boundaries", () => {
     const visible = editor(rect(100, 240));
     scrollEditorCaretIntoView(visible, { getBoundingClientRect: () => rect(140, 160) });
     assert.equal(visible.scrollTop, 80);
+    const unmeasurable = editor(rect(100, 240));
+    scrollEditorCaretIntoView(unmeasurable, { getBoundingClientRect: () => rect(0, 0) });
+    assert.equal(unmeasurable.scrollTop, 80);
+    const fractional = editor(rect(100, 240));
+    scrollEditorCaretIntoView(fractional, { getBoundingClientRect: () => rect(220.25, 240.25) });
+    assert.equal(fractional.scrollTop, 81);
   `;
   execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
     stdio: "inherit",

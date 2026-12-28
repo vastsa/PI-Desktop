@@ -14,10 +14,11 @@ export type CaretRange = {
 export function scrollEditorCaretIntoView(el: ScrollElement, range: CaretRange): void {
   if (el.clientHeight <= 0) return;
   const caret = range.getBoundingClientRect();
+  if (caret.bottom <= caret.top) return;
   const editor = el.getBoundingClientRect();
   if (caret.top < editor.top) {
-    el.scrollTop -= editor.top - caret.top;
+    el.scrollTop -= Math.ceil(editor.top - caret.top);
   } else if (caret.bottom > editor.bottom) {
-    el.scrollTop += caret.bottom - editor.bottom;
+    el.scrollTop += Math.ceil(caret.bottom - editor.bottom);
   }
 }

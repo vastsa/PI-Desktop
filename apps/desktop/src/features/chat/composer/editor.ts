@@ -290,7 +290,10 @@ export function setEditorCaret(el: HTMLElement, index: number): void {
   range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
-  scrollEditorCaretIntoView(el, range);
+  // A collapsed range before a BR can have an empty rect in Chromium.
+  // The break itself lays out the line, including the empty last line.
+  const next = point.node.childNodes[point.offset];
+  scrollEditorCaretIntoView(el, next instanceof HTMLBRElement ? next : range);
 }
 
 /**

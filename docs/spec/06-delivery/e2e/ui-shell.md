@@ -1845,24 +1845,29 @@ About. Repeat in English and Simplified Chinese with reduced motion.
 
 ## US-UI-55 Composer textarea growth (D089)
 - In both home and thread-docked composers, an empty or single-line draft
-  displays one visible text line.
-- Enter or paste two through seven visual lines; the textarea grows with the
-  wrapped content without manual resizing.
+  leaves room for three lines of input.
+- Enter or paste up to seven visual lines. The editor grows beyond its
+  three-line minimum with the wrapped content without manual resizing.
 - Add an eighth visual line; the textarea stays at seven visible lines and
   scrolls internally instead of growing the composer further. The caret stays
   inside the visible portion after keyboard input and paste, and remains
   visible when a draft is restored, recalled from history, or rewritten by a
-  composer transform.
-- Delete back to one line or submit the draft; the textarea contracts to its
-  one-line default.
+  composer transform. Save the same eight lines in two sessions, move the
+  caret to line one, then switch sessions. The last line must be visible and
+  typing must append to that draft without changing the other session.
+  Press Shift+Enter at the end. The new empty line must be visible before
+  typing another character and when the draft is reopened.
+- Delete back to one line or submit the draft. The editor contracts to its
+  three-line minimum.
 - With a large workspace open and the `@` file menu filtering, type sustained
   text; the caret keeps up with typing without visible stalls and the menu's
   row order is unchanged. Growth through seven lines, internal scrolling past
   the seventh, and contraction on delete or submit behave as above (D264).
 - Source and unit coverage: `apps/desktop/test/composer-scroll.test.mjs` and
   `apps/desktop/test/editor-scroll.test.mjs` cover the
-  bounded overflow contract and both caret viewport boundaries. The full
-  Electron composer journey remains the release validation path.
+  bounded overflow contract and both caret viewport boundaries.
+  `pnpm test:e2e:composer-tail-line` exercises keyboard input and switching
+  between identical and different drafts in the Electron editor.
 
 ## US-UI-56 Codex transcript tool activity
 - In light and dark themes, tool calls use transparent compact activity rows,
