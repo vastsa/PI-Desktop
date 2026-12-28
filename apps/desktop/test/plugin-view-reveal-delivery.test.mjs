@@ -46,6 +46,18 @@ test("a failed main-window reveal still delivers the gesture sidebar reveal exac
   assert.deepEqual(sends, ["sent"]);
 });
 
+test("a main-window reveal that resolves false leaves the gesture sidebar reveal unactivated", async () => {
+  const sends = [];
+  const result = await deliverPluginViewReveal({
+    placement: "sidebar",
+    userGesture: true,
+    revealMainWindow: async () => false,
+    send: () => sends.push("sent"),
+  });
+  assert.deepEqual(result, { activated: false });
+  assert.deepEqual(sends, ["sent"]);
+});
+
 test("background and gesture-free sidebar reveals still deliver once without raising the window", async () => {
   for (const userGesture of [undefined, false]) {
     let reveals = 0;

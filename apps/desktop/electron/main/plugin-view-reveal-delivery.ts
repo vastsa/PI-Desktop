@@ -19,8 +19,8 @@ export async function deliverPluginViewReveal(
   let activated = false;
   if (input.placement === "sidebar" && input.userGesture === true) {
     try {
-      await input.revealMainWindow();
-      activated = true;
+      const revealed = await input.revealMainWindow();
+      activated = revealed === true;
     } catch {
       activated = false;
     }
