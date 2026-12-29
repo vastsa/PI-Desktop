@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { en } from "@pi-desktop/i18n";
-import type { FsIndexEntry } from "@pi-desktop/shared";
+import type { FsChatRefResolveResult, FsIndexEntry } from "@pi-desktop/shared";
 import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
@@ -23,19 +23,24 @@ let searches = 0;
 let indexes = 0;
 let truncated = false;
 let setNarrow: (value: boolean) => void = noop;
+let setAgentMode: (mode: string) => void = noop;
+let pendingDirectory: (() => void) | null = null;
+const directoryPath = "apps/desktop/src/features/chat/composer";
 const target = "apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts";
 
 function Fixture() {
   const [value, setValue] = useState(query);
   const [narrow, setNarrowState] = useState(false);
   setNarrow = setNarrowState;
+  const [agentMode, setAgentModeState] = useState("agent");
+  setAgentMode = setAgentModeState;
   const [cursor, setCursor] = useState(query.length);
   const references = useRef<ComposerFileReference[]>([]);
   const inputRef = useRef<HTMLDivElement>(null);
   const update = (text: string, caret = text.length) => { query = text; setValue(text); setCursor(caret); return text; };
   setQuery = update;
   const completion = useComposerCompletions({
-    value, cursor, composing: false, enabled: true, referenceSessionId: "fixture",
+    value, cursor, composing: false, enabled: true, agentMode, referenceSessionId: "fixture",
     fileReferencesRef: references, applyEditorDraft: (text, refs, caret) => {
       references.current = refs; accepted = refs; update(text, caret);
     }, handleInput: update, invalidateComposerTransforms: noop,
@@ -72,8 +77,16 @@ declare global {
 globalThis.autocompletePagesProbe = async (action, entries) => {
   if (action === "init") {
     await i18n.init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
-    api.fsIndex = async () => { indexes++; return { entries: entries ?? [], truncated }; };
+    api.fsIndex = async () => { indexes++; return { entries: [...(entries ?? [])], truncated }; };
     api.fsSearch = async () => { searches++; return { entries: [], truncated: true }; };
+    api.fsResolveRef = (path) => new Promise<FsChatRefResolveResult>(resolve => {
+      const workspace = useAppStore.getState().workspace?.path;
+      pendingDirectory = () => {
+        pendingDirectory = null;
+        resolve({ match: { root: "workspace", matchedBy: "exact-relative", relativePath: path,
+          absolutePath: `${workspace}/${path}`, target: "directory" } });
+      };
+    });
     useAppStore.setState({ workspace: { path: "/synthetic-project", name: "Autocomplete fixture" }, activeSessionId: null, sessions: [], ready: false });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Fixture /></I18nextProvider>));
   } else if (action === "next" || action === "previous") {
@@ -101,6 +114,22 @@ globalThis.autocompletePagesProbe = async (action, entries) => {
     useAppStore.setState({ workspace: { path: "remote-project:fixture", name: "Remote fixture", remote: { hostKey: "fixture", path: "/remote" } } });
   } else if (action === "directory") {
     flushSync(() => setQuery("@apps/desktop/src/features/chat/composer/"));
+  } else if (action === "accept-directory") {
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].find(item => item.getAttribute("aria-label") === directoryPath);
+    row?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  } else if (action === "resolve-directory") {
+    pendingDirectory?.();
+  } else if (action === "clear") {
+    flushSync(() => setQuery(""));
+  } else if (action === "refresh-index") {
+    // Mode change re-runs the production source fetch while preserving fileScope.
+    // Advance only the fixture clock past the short TTL and use a new index array.
+    const now = Date.now;
+    Date.now = () => now() + 20_000;
+    try {
+      flushSync(() => setAgentMode("ptc"));
+      await settle();
+    } finally { Date.now = now; }
   } else if (action === "refine") {
     flushSync(() => setQuery("@useComposerCompletions"));
   } else if (action === "reset") {
@@ -117,7 +146,7 @@ globalThis.autocompletePagesProbe = async (action, entries) => {
   return { rows, query, found: rows.includes(target), next: !!next && !next.disabled,
     previous: !!previous && !previous.disabled, visible: !!menu && getComputedStyle(menu).visibility === "visible",
     focused: document.activeElement?.getAttribute("contenteditable") === "true",
-    accepted: accepted.map(ref => ref.path), indexes, searches, sends,
+    accepted: accepted.map(ref => ref.path), indexes, searches, sends, pendingDirectory: Boolean(pendingDirectory),
     menuWidth: menu?.clientWidth, menuContent: menu?.scrollWidth,
     pagerFits: !next || !menu || next.getBoundingClientRect().right <= menu.getBoundingClientRect().right };
 };

@@ -355,7 +355,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / Quality / Security (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | G — Plugins (Chat file references) | E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
 | Quality (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
-| C / Quality (Composer deep file mentions) | E2E-COMPOSER-deep-file-mentions |
+| C / Quality (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-pages |
 | G — Plugins (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Security (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Quality (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
@@ -401,7 +401,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Windows updater cache) | E2E-260 |
 | M6+ (Independent session communication) | E2E-SESSION-independent-top-level-communication, E2E-SESSION-hover-card-model-and-links |
 | M5 (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it |
-| M5 (Composer deep file mentions) | E2E-COMPOSER-deep-file-mentions |
+| M5 (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-pages |
 | M5 (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | M6+ (Chat file references) | E2E-PLUGIN-file-view-collapse-persists |
 | M6+ (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
@@ -529,15 +529,3 @@ This test plan spec is accepted when:
 - [ ] AI update rules are documented and cross-linked to workflow spec.
 - [ ] Environment requirements match baseline (native macOS arm64/Intel x64,
   clean profile).
-
-### E2E-COMPOSER-complete-index-file-pages
-
-Run `pnpm test:e2e:composer-autocomplete` against the built renderer (the
-file-page fixture also accepts `--repo-index` to use the repository's exact
-tracked paths for #3282). In a complete local synthetic index, type
-`@composer` and use Previous/Next and PageUp/PageDown to reach the reported
-deep file without modifying the draft, leaving focus, or issuing a host
-search. Each page has at most 50 file rows; previous restores the same slice,
-editing the query resets navigation, and selecting the file uses its exact
-relative path without sending. The isolated Electron fixture uses no real
-model or personal files.

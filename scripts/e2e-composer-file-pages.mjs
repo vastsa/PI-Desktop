@@ -110,13 +110,23 @@ app.whenReady().then(async () => {
     assert.deepEqual([...seen], expected, "all pages preserve the full ranking");
     assert(end.previous && !end.next);
     assert.deepEqual((await invoke("down")).rows, end.rows, "PageDown on last page must not change rows");
-    const swapped = await invoke("workspace");
-    assert.deepEqual(swapped.rows, first.rows, "workspace change resets page");
+    // Query, fresh token and refreshed index each reset while on a later page.
     const refined = await invoke("refine");
     assert(refined.found && !refined.next && !refined.previous);
     const reset = await invoke("reset");
     assert.deepEqual(reset.rows, first.rows);
-    let selected = reset;
+    assert((await invoke("next")).previous);
+    assert(!(await invoke("clear")).visible);
+    assert.deepEqual((await invoke("reset")).rows, first.rows, "new token at same position resets page");
+    const later = await invoke("next");
+    assert(later.previous);
+    const refreshed = await invoke("refresh-index");
+    assert(refreshed.indexes > later.indexes && !refreshed.previous);
+    assert.deepEqual(refreshed.rows, first.rows, "same-workspace index refresh resets page");
+    assert((await invoke("next")).previous);
+    const swapped = await invoke("workspace");
+    assert.deepEqual(swapped.rows, first.rows, "workspace change resets page");
+    let selected = swapped;
     for (let i=0; i<12 && selected.next && !selected.found; i++) selected = await invoke("next");
     const final = await invoke("accept");
     assert.deepEqual(final.accepted, ["apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts"]);
@@ -124,10 +134,23 @@ app.whenReady().then(async () => {
     await invoke("reset");
     const dir = await invoke("directory");
     assert(dir.rows.includes("apps/desktop/src/features/chat/composer"), "current directory row remains selectable");
-    if (dir.next) {
-      const dirNext = await invoke("next");
-      assert(dirNext.rows.includes("apps/desktop/src/features/chat/composer") && dirNext.rows.length <= 50);
-    }
+    assert(dir.next, "directory fixture has more than one page");
+    const pending = await invoke("accept-directory");
+    assert(pending.pendingDirectory, "directory resolve request started");
+    const dirNext = await invoke("next");
+    assert(dirNext.rows.includes("apps/desktop/src/features/chat/composer") && dirNext.rows.length <= 50);
+    const resolved = await invoke("resolve-directory");
+    assert.deepEqual(resolved.accepted, [
+      "apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts",
+      "/another-synthetic-project/apps/desktop/src/features/chat/composer",
+    ], "paging must not discard an already-accepted directory");
+    // Actual draft changes still invalidate a pending accept.
+    await invoke("directory");
+    assert((await invoke("accept-directory")).pendingDirectory);
+    await invoke("refine");
+    const stale = await invoke("resolve-directory");
+    assert.equal(stale.query, "@useComposerCompletions");
+    assert.deepEqual(stale.accepted, resolved.accepted, "stale directory cannot modify edited draft");
     await invoke("reset");
     const limited = await invoke("truncated");
     assert(!limited.next && !limited.previous && limited.searches > 0 && limited.rows.length <= 50);

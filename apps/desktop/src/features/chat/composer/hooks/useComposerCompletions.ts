@@ -102,7 +102,7 @@ export function useComposerCompletions({
   const pendingFolder = useRef<{ path: string } | null>(null);
   useLayoutEffect(() => () => {
     pendingFolder.current = null;
-  }, [host.fileScope, host.open, host.filePage?.page, referenceSessionId, value, cursor, composing, enabled]);
+  }, [host.fileScope, host.open, referenceSessionId, value, cursor, composing, enabled]);
   const triggers = useSyncExternalStore(
     slotRegistry.subscribeTriggers,
     slotRegistry.getTriggers,
