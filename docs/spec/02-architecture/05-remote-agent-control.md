@@ -282,7 +282,14 @@ every listed session. The additive Desktop-only `remoteInteractions` IPC event
 reconciles pending cards from accepted snapshots and peer resolutions; it does not
 add a network operation or change the local AgentEvent contract.
 
-The Host binds loopback only. Plain `ws://` is accepted on that port only
+Without SSH, the operator starts `pi-host --host <address>` and runs `pi-host pair`
+on the same machine. The printed code holds the address, the Host key and a
+single-use token; pasted into **Settings > Remote hosts > Pair**, it pairs over the
+Noise channel. Desktop pins the Host key, so a changed key stops the connection
+until the Host is paired again. This path does not install, upgrade or restart
+the Host, and offers no version realignment.
+
+The Host binds loopback unless told otherwise. Plain `ws://` is accepted on that port only
 when both the bind address and the peer address are loopback and a valid
 device token is presented, because the SSH channel provides confidentiality
 and the SSH login already proves shell access to the machine. A non-loopback

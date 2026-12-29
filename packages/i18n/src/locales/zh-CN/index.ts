@@ -1900,7 +1900,7 @@ sklm: {
       pairFailed: "配对失败：{{message}}",
       fieldLabel: "名称",
       fieldLabelPlaceholder: "家里的 Linux",
-      fieldUrl: "地址",
+      fieldUrl: "地址或配对码",
       fieldUrlPlaceholder: "ws://127.0.0.1:9443/racp",
       fieldPairingToken: "令牌",
       fieldPairingTokenPlaceholder: "ppt1.…",

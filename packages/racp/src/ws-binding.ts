@@ -7,14 +7,17 @@ import { RACP_WS_PATH, RACP_WS_SUBPROTOCOL } from "@pi-desktop/shared";
 import { WebSocket, WebSocketServer } from "ws";
 
 import { isLoopbackAddress, type ConnectionAuth, type DeviceTokenAuthenticator } from "./auth.js";
-import type { ClientTransport, ClientTransportFactory } from "@pi-desktop/racp-client";
+import type { ClientTransport, ClientTransportFactory, NoiseKeyPair } from "@pi-desktop/racp-client";
+import { createNoiseAcceptor, offersNoise } from "./noise-binding.js";
 import type { RacpServer, ServerConnectionTransport } from "./server.js";
 
 export type WsBindingOptions = {
   server: RacpServer;
   authenticator: DeviceTokenAuthenticator;
-  /** Loopback only unless TLS terminates in front (security §5.1); a non-loopback bind is refused here. */
+  /** A non-loopback bind needs `noise`; its peers may use nothing else (security §5.1). */
   host?: string;
+  /** Serves the encrypted subprotocol with this Host key. */
+  noise?: { hostId: string; key: NoiseKeyPair };
   port: number;
   log: (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
   heartbeatMs?: number;
@@ -108,8 +111,8 @@ export function urlCarriesCredential(url: URL): boolean {
  */
 export async function bindRacpWebSocket(options: WsBindingOptions): Promise<WsBinding> {
   const host = options.host ?? "127.0.0.1";
-  if (!isLoopbackAddress(host)) {
-    throw Object.assign(new Error("pi-host binds loopback only; a non-loopback bind requires TLS"), {
+  if (!isLoopbackAddress(host) && !options.noise) {
+    throw Object.assign(new Error("a non-loopback bind needs the encrypted channel"), {
       errorCode: "INVALID_ARGUMENT",
     });
   }
@@ -119,6 +122,10 @@ export async function bindRacpWebSocket(options: WsBindingOptions): Promise<WsBi
     response.end("RACP-WS endpoint");
   });
   const acceptor = createRacpSocketAcceptor(options);
+  const encrypted = options.noise && createNoiseAcceptor({
+    ...options.noise, server: options.server, log: options.log, heartbeatMs: options.heartbeatMs,
+    authenticate: (token) => options.authenticator.authenticate({ authorization: `Bearer ${token}`, urlHasToken: false, connectionId: "pending" }),
+  });
 
   http.on("upgrade", (request: IncomingMessage, socket: Socket, head: Buffer) => {
     void (async () => {
@@ -128,6 +135,10 @@ export async function bindRacpWebSocket(options: WsBindingOptions): Promise<WsBi
         refuseUpgrade(socket, status, reason);
       };
       if (url.pathname !== RACP_WS_PATH) return reject(404, "Not Found");
+      if (encrypted && offersNoise(request)) {
+        if (urlCarriesCredential(url) || request.headers.authorization !== undefined) return reject(403, "Forbidden");
+        return encrypted.accept(request, socket, head);
+      }
       if (!isLoopbackAddress(request.socket.remoteAddress)) return reject(403, "Forbidden");
       const urlHasToken = urlCarriesCredential(url);
       const auth = await options.authenticator.authenticate({
@@ -157,6 +168,7 @@ export async function bindRacpWebSocket(options: WsBindingOptions): Promise<WsBi
     address: { host, port },
     close: async () => {
       acceptor.close();
+      encrypted?.close();
       await new Promise<void>((resolve) => http.close(() => resolve()));
     },
   };

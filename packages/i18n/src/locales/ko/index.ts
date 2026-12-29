@@ -1917,7 +1917,7 @@ sklm: {
       pairFailed: "페어링 실패: {{message}}",
       fieldLabel: "이름",
       fieldLabelPlaceholder: "집 Linux",
-      fieldUrl: "주소",
+      fieldUrl: "주소 또는 페어링 코드",
       fieldUrlPlaceholder: "ws://127.0.0.1:9443/racp",
       fieldPairingToken: "토큰",
       fieldPairingTokenPlaceholder: "ppt1.…",

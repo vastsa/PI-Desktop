@@ -1767,7 +1767,7 @@ sklm: {
       pairFailed: "Pairing failed: {{message}}",
       fieldLabel: "Label",
       fieldLabelPlaceholder: "Home Linux",
-      fieldUrl: "URL",
+      fieldUrl: "URL or pairing code",
       fieldUrlPlaceholder: "ws://127.0.0.1:9443/racp",
       fieldPairingToken: "Token",
       fieldPairingTokenPlaceholder: "ppt1.…",

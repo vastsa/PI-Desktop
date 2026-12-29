@@ -1911,7 +1911,7 @@ sklm: {
       "pairFailed": "Error de emparejamiento: {{message}}",
       "fieldLabel": "Etiqueta",
       "fieldLabelPlaceholder": "Linux de casa",
-      "fieldUrl": "URL",
+      "fieldUrl": "URL o código de vinculación",
       "fieldUrlPlaceholder": "ws://127.0.0.1:9443/racp",
       "fieldPairingToken": "Token",
       "fieldPairingTokenPlaceholder": "ppt1.…",
