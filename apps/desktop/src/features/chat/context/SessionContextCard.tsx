@@ -95,8 +95,7 @@ const OwnedToggle = memo(function OwnedToggle({
   useLayoutEffect(() => {
     if (consumeMaximizedOpen(session.id)) setMode("manual");
   }, [session.id]);
-  // A previous session switch already applied a user close; honor it on mount.
-  const autoHandled = useRef(hasManualClose(session.id));
+  const autoHandled = useRef(false);
   const previous = useRef<RevealSnapshot | undefined>(undefined);
   const hintsSeen = useRef<readonly { pluginId: string; id: string }[] | undefined>(undefined);
   // Track composer typing activity while mounted so post-Enter idle focus works.
@@ -133,10 +132,10 @@ const OwnedToggle = memo(function OwnedToggle({
   const close = useCallback((restore: boolean) => {
     cancelPendingFold();
     autoHandled.current = true;
-    rememberManualClose(session.id);
+    rememberManualClose();
     setMode("closed");
     if (restore) trigger.current?.focus({ preventScroll: true });
-  }, [cancelPendingFold, session.id]);
+  }, [cancelPendingFold]);
 
   // Soft fold when opening WorkPanel crowds a narrow pane (does not mark manual close).
   // Defer measuring until after layout commits so we read the post-open pane width.
@@ -173,11 +172,11 @@ const OwnedToggle = memo(function OwnedToggle({
       close(true);
     } else if (hasContent || failed) {
       cancelPendingFold();
-      forgetManualClose(session.id);
+      forgetManualClose();
       setUnread(false);
       setMode("manual");
     }
-  }, [visible, hasContent, failed, cancelPendingFold, close, session.id]);
+  }, [visible, hasContent, failed, cancelPendingFold, close]);
 
   useEffect(() => registerContextToggleHandler(toggle), [toggle]);
 
@@ -199,7 +198,7 @@ const OwnedToggle = memo(function OwnedToggle({
     if (!hasContent) { setMode("closed"); setUnread(false); return; }
     if (!added || mode !== "closed") return;
     const storeState = useAppStore.getState();
-    const canReveal = !autoHandled.current && canAutoRevealContext(document, {
+    const canReveal = !autoHandled.current && !hasManualClose() && canAutoRevealContext(document, {
       pane,
       workPanelOpen: storeState.workPanelOpen,
       activeWorkPanelTabId: storeState.activeWorkPanelTabId,

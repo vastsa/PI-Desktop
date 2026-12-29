@@ -396,10 +396,8 @@ test("context visibility handles idle empty composer, active draft, WorkPanel cr
   vis.rememberMaximizedOpen("s-max");
   assert.equal(vis.consumeMaximizedOpen("s-max"), true);
   assert.equal(vis.consumeMaximizedOpen("s-max"), false);
-  vis.rememberManualClose("s-del");
   vis.rememberMaximizedOpen("s-del");
   vis.forgetSessionContextVisibility("s-del");
-  assert.equal(vis.hasManualClose("s-del"), false);
   assert.equal(vis.consumeMaximizedOpen("s-del"), false);
   // Switching sessions or leaving chat invalidates every pending maximize
   // restore, so returning to an old session never reopens its card.
