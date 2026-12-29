@@ -267,6 +267,17 @@ pending migration by copying that pointer. Only a completed local Settings
 migration can seed the new journal with local backup history. Journal identity
 depends on both the launcher directory and the portable profile ID.
 
+Before creating directories or adopting a pair, startup records the enrollment
+ID and roots in the local journal directory. A retry must match the launcher,
+enrollment source, roots and any existing origin. A fresh profile may contain
+only the expected empty directories and its own origin. Keep a v1 pointer
+intact until the v2 pointer is published.
+
+For a portable migration, publish the launcher pointer before retiring the
+old journal's pending job. A crash before publication resumes that job; a
+reported failure lets Settings retry with the same ID. Cleanup failure after
+publication does not switch the user back to the old profile.
+
 Move the complete application directory only after PI-Desktop has exited.
 On the next start, Host Core runs `--rebase-portable-data` to rewrite recognized
 paths under the moved data root without opening the previous location. The

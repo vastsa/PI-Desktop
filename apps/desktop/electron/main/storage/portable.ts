@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { contains } from "./files";
 import {
@@ -87,28 +87,79 @@ function journal(location: Location, id: string): string {
   return file;
 }
 
-function publish(location: Location, roots: StorageRoots, id: string): PortableOrigin {
+function publish(location: Location, roots: StorageRoots, id: string, stagingDir = roots.data): PortableOrigin {
   const { launcher } = location;
   const origin: PortableOrigin = { version: 1, id, data: roots.data };
-  writeStoragePreferences(join(roots.data, ORIGIN), origin);
+  const path = join(roots.data, ORIGIN);
+  if (lstatSync(path, { throwIfNoEntry: false })) {
+    if (!sameStoragePath(readOrigin(roots.data, id).data, roots.data)) throw invalid();
+  } else writeStoragePreferences(path, origin, stagingDir);
   writeStoragePreferences(join(launcher, STORAGE_PREFERENCE_FILE), {
     version: 2, id, roots: { data: encodePath(launcher, roots.data), browser: encodePath(launcher, roots.browser) },
   });
   return origin;
 }
 
-function initialize(location: Location, roots: StorageRoots, preferences?: StoragePreferences): PortableStorage {
-  validatePair(location, roots);
-  if (lstatSync(join(roots.data, ORIGIN), { throwIfNoEntry: false })) throw invalid();
-  if (!directory(location.agentDir)) mkdirSync(location.agentDir, { mode: 0o700 });
-  if (!directory(location.agentsDir)) mkdirSync(location.agentsDir, { mode: 0o700 });
-  requireDirectory(location.agentDir);
-  requireDirectory(location.agentsDir);
+// The launcher pointer has already committed. A local cleanup failure cannot
+// roll it back or be reported as a failed copy against the old profile.
+function retireJournal(retire: () => void): void {
+  try { retire(); }
+  catch { console.warn("Portable storage was published, but local journal cleanup failed."); }
+}
+
+// Reserve an identity locally before touching the medium. Never infer it from
+// an origin supplied by the portable folder itself.
+function enrollmentId(claim: string, roots: StorageRoots, fresh: boolean): string {
+  if (lstatSync(claim, { throwIfNoEntry: false })) {
+    const saved = parsePointer(readRecord(claim));
+    if (!sameStorageRoots(saved.roots, roots)) throw invalid();
+    return saved.id;
+  }
+  if (fresh && readdirSync(dirname(roots.data)).length) throw invalid();
+  if (!fresh && lstatSync(join(roots.data, ORIGIN), { throwIfNoEntry: false })) throw invalid();
   const id = randomUUID();
+  writeStoragePreferences(claim, { version: 2, id, roots });
+  return id;
+}
+
+function ensureDirectory(path: string): void {
+  if (!directory(path)) mkdirSync(path, { mode: 0o700 });
+  requireDirectory(path);
+}
+
+function prepareFreshPair(location: Location, roots: StorageRoots): void {
+  const paths = [roots.data, roots.browser, location.agentDir, location.agentsDir];
+  const allowed = paths.map((path) => basename(path));
+  if (readdirSync(dirname(roots.data)).some((name) => !allowed.includes(name))) throw invalid();
+  for (const path of paths) {
+    if (!directory(path)) continue;
+    if (readdirSync(path).some((name) => path !== roots.data || name !== ORIGIN)) throw invalid();
+  }
+  ensureDirectory(roots.data);
+  ensureDirectory(roots.browser);
+  validatePair(location, roots);
+}
+
+type Enrollment = { kind: "fresh" | "v1"; preferences?: never } | { kind: "settings"; preferences: StoragePreferences };
+
+function initialize(location: Location, roots: StorageRoots, source: Enrollment): PortableStorage {
+  const fresh = source.kind === "fresh";
+  if (!fresh) validatePair(location, roots);
+  const claim = journal(location, `enroll:${source.kind}`);
+  const id = enrollmentId(claim, roots, fresh);
   const file = journal(location, id);
+  // A stale enrollment claim must not grant a new profile an old job.
+  if (!source.preferences && lstatSync(file, { throwIfNoEntry: false })) throw invalid();
+  if (fresh) prepareFreshPair(location, roots);
+  ensureDirectory(location.agentDir);
+  ensureDirectory(location.agentsDir);
+  const { preferences } = source;
   // Only a completed local Settings migration may carry backup history.
   if (preferences) writeStoragePreferences(file, preferences);
-  const origin = publish(location, roots, id);
+  // Stage beside the launcher so a torn temporary write never makes an
+  // otherwise empty data directory indistinguishable from foreign data.
+  const origin = publish(location, roots, id, location.launcher);
+  retireJournal(() => unlinkSync(claim));
   return { ...location, file, origin, preferences: preferences ?? { version: 1, roots, backups: [] } };
 }
 
@@ -124,13 +175,10 @@ function initializeDefault(location: Location, marker: string, defaults: Storage
   const local = readStoragePreferences(file, defaults);
   if (local.pending || local.failedMigration) return undefined;
   const roots = { data: join(marker, "data"), browser: join(marker, "browser") };
-  if (sameStorageRoots(local.roots, roots)) return initialize(location, roots, local);
+  if (sameStorageRoots(local.roots, roots)) return initialize(location, roots, { kind: "settings", preferences: local });
   if (!sameStorageRoots(local.roots, defaults) || overlaps(marker, defaults.data)) return undefined;
   if (!unusedDefault(defaults.data, file)) return undefined;
-  if (readdirSync(marker).length) throw invalid();
-  mkdirSync(roots.data, { mode: 0o700 });
-  mkdirSync(roots.browser, { mode: 0o700 });
-  return initialize(location, roots);
+  return initialize(location, roots, { kind: "fresh" });
 }
 
 function adopt(location: Location, value: Record<string, unknown>): PortableStorage {
@@ -140,7 +188,7 @@ function adopt(location: Location, value: Record<string, unknown>): PortableStor
   const roots = readRoots(value.roots);
   if (!Array.isArray(value.backups) || !isAbsolute(roots.data) || !isAbsolute(roots.browser)) throw invalid();
   if (!contains(location.launcher, roots.data) || !contains(location.launcher, roots.browser)) throw invalid();
-  return initialize(location, { data: resolve(roots.data), browser: resolve(roots.browser) });
+  return initialize(location, { data: resolve(roots.data), browser: resolve(roots.browser) }, { kind: "v1" });
 }
 
 function readOrigin(path: string, id: string): PortableOrigin {
@@ -212,8 +260,10 @@ export function commitPortableMigration(state: PortableStorage, next: StoragePre
   validatePair(state, next.roots);
   const id = randomUUID();
   writeStoragePreferences(journal(state, id), next);
-  writeStoragePreferences(state.file, { ...state.preferences, pending: undefined, failedMigration: undefined });
   publish(state, next.roots, id);
+  retireJournal(() => writeStoragePreferences(state.file, {
+    ...state.preferences, pending: undefined, failedMigration: undefined,
+  }));
 }
 
 /** A Settings migration may have left both launchers using the same pair. */

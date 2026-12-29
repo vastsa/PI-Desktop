@@ -1241,7 +1241,15 @@
   relaunch from its new path; sessions and recognized in-profile paths remain
   available. 11) Remove or corrupt a copied profile in a disposable fixture;
   confirm startup reports the problem rather than opening a blank profile.
-- **Expected**: All three Windows artifact names are space-free. `latest.yml`
+  12) Interrupt first launch and v1 adoption after directory creation and
+  again after writing the origin. Relaunch each fixture. 13) Fail a portable
+  migration just before replacing the launcher pointer, then select the same
+  destination in Settings. Repeat with a failure retiring the old journal.
+- **Expected**: Enrollment resumes without replacing existing sessions or
+  accepting unrelated files in a new profile. A pre-publication failure keeps
+  the original profile active and allows retry without emptying the target by
+  hand. A post-publication cleanup failure leaves the new profile active.
+  All three Windows artifact names are space-free. `latest.yml`
   points at the NSIS installer only. The extracted ZIP app starts without a
   setup wizard or administrator prompt, keeps the normal PI-Desktop taskbar
   identity/icon, and uses the existing application data directory unless the

@@ -51,9 +51,11 @@ export function readStoragePreferences(file: string, defaults: StorageRoots): St
 }
 
 /** Flush the new pointer before publishing it. The previous pointer survives a failed write. */
-export function writeStoragePreferences(file: string, value: StoragePreferences | PortablePointer | PortableOrigin): void {
+export function writeStoragePreferences(
+  file: string, value: StoragePreferences | PortablePointer | PortableOrigin, stagingDir = dirname(file),
+): void {
   mkdirSync(dirname(file), { recursive: true });
-  const temporary = join(dirname(file), `.storage-${randomUUID()}.tmp`);
+  const temporary = join(stagingDir, `.storage-${randomUUID()}.tmp`);
   const descriptor = openSync(temporary, "wx", 0o600);
   try { writeFileSync(descriptor, JSON.stringify(value)); fsyncSync(descriptor); }
   finally { closeSync(descriptor); }

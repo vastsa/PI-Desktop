@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import fs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -103,6 +104,122 @@ function registerHandlers() {
   const handlers = new Map();
   storage.registerStorageIpc({ registrar: { handleWithEvent: (channel, handler) => handlers.set(channel, handler), assertMainWindowSender: (event) => { if (event !== "main") throw new Error("untrusted sender"); } }, getMainWindow: () => ({}), restart: () => { harness.restarts++; } });
   return (channel, input, event = "main") => handlers.get(storage.IPC.invoke[channel])(event, input);
+}
+
+// Fail one real filesystem operation. Built-in ESM bindings must see the
+// replacement only while this isolated bootstrap is running.
+async function interruptBootstrap(t, start, method, matches) {
+  const original = fs[method];
+  let interrupted = false;
+  const hook = t.mock.method(fs, method, (...args) => {
+    if (!interrupted && matches(method === "renameSync" ? args[1] : args[0])) {
+      interrupted = true;
+      throw new Error("interrupted bootstrap write");
+    }
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(start(), (error) => error === exitSignal);
+    assert.equal(interrupted, true);
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+for (const source of ["fresh", "v1", "settings"]) {
+  const steps = source === "fresh" ? ["data", "browser", "agent", "agents"] : ["agents"];
+  for (const step of [...steps, "origin", "pointer"]) {
+    test(`portable ${source} enrollment resumes after a failed ${step} write`, async (t) => {
+      const { target, anchor, roots } = await fixture(t);
+      resetHarness(anchor);
+      const marker = join(target, "portable-data");
+      await mkdir(marker);
+      const pointer = join(target, storage.STORAGE_PREFERENCE_FILE);
+      const base = source === "v1" ? join(target, "existing") : marker;
+      const pair = { data: join(base, "data"), browser: join(base, "browser") };
+      if (source !== "fresh") {
+        await put(join(pair.data, "sessions/current"), "original");
+        await mkdir(pair.browser);
+        const file = source === "v1" ? pointer : join(anchor, storage.STORAGE_PREFERENCE_FILE);
+        storage.writeStoragePreferences(file, { version: 1, roots: pair, backups: [roots] });
+      }
+      const start = () => storage.prepareStorage(roots.data, false, target);
+      const files = { origin: join(pair.data, storage.PORTABLE_ORIGIN), pointer };
+      const path = files[step] ?? join(marker, step);
+      await interruptBootstrap(t, start, files[step] ? "renameSync" : "mkdirSync", (dest) => dest === path);
+      if (source === "v1") assert.equal(JSON.parse(await readFile(pointer, "utf8")).version, 1);
+      else assert.equal(await exists(pointer), false);
+      const resumed = await start();
+      assert.deepEqual(resumed.preferences.roots, pair);
+      assert.deepEqual((await start()).preferences.backups, source === "settings" ? [roots] : []);
+      if (source !== "fresh") assert.equal(await readFile(join(pair.data, "sessions/current"), "utf8"), "original");
+      assert.equal(JSON.parse(await readFile(pointer, "utf8")).version, 2);
+    });
+  }
+}
+
+test("partial portable enrollment never adopts unrelated data or an unclaimed origin", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const marker = join(target, "portable-data");
+  await mkdir(marker);
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  const pointer = join(target, storage.STORAGE_PREFERENCE_FILE);
+  await interruptBootstrap(t, start, "renameSync", (path) => path === pointer);
+  const foreign = await put(join(marker, "data/sessions/current"), "foreign");
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await readFile(foreign, "utf8"), "foreign");
+  await rm(dirname(foreign), { recursive: true });
+  const origin = join(marker, "data", storage.PORTABLE_ORIGIN);
+  const unrelated = JSON.stringify({ version: 1, id: randomUUID(), data: dirname(origin) });
+  await writeFile(origin, unrelated);
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await readFile(origin, "utf8"), unrelated);
+  assert.equal(await exists(pointer), false);
+});
+
+for (const step of ["journal", "origin", "pointer", "retirement"]) {
+  test(`portable migration keeps its commit boundary on ${step} failure`, async (t) => {
+    const { root, target, anchor, roots } = await fixture(t);
+    resetHarness(anchor);
+    const launcher = join(root, "app");
+    await mkdir(join(launcher, "portable-data"), { recursive: true });
+    const start = () => storage.prepareStorage(roots.data, false, launcher);
+    const first = await start();
+    await put(join(first.preferences.roots.data, "sessions/current"), "original");
+    const pointer = join(launcher, storage.STORAGE_PREFERENCE_FILE);
+    const original = await readFile(pointer, "utf8");
+    const schedule = async () => {
+      harness.selection = target;
+      const invoke = registerHandlers();
+      await invoke("storageChoose");
+      await invoke("storageMigrate", { path: target, language: "en" });
+    };
+    await schedule();
+    const job = storage.readStoragePreferences(first.file, roots).pending;
+    const files = { origin: join(target, "data", storage.PORTABLE_ORIGIN), pointer, retirement: first.file };
+    let pending;
+    await interruptBootstrap(t, start, "renameSync", (path) => {
+      const match = step === "journal" ? dirname(path) === dirname(first.file) && path !== first.file : path === files[step];
+      if (match) pending = storage.readStoragePreferences(first.file, roots).pending;
+      return match;
+    });
+    assert.deepEqual(pending, job, "a crash before publication must leave the job resumable");
+    if (step !== "retirement") {
+      assert.equal(await readFile(pointer, "utf8"), original);
+      assert.deepEqual((await start()).preferences.failedMigration, job);
+      await schedule();
+      assert.equal(storage.readStoragePreferences(first.file, roots).pending.id, job.id);
+      await assert.rejects(start(), (error) => error === exitSignal);
+      assert.equal(storage.readStoragePreferences(first.file, roots).pending, undefined);
+    } else assert.equal(harness.errors.length, 0, "a published migration must not be reported as failed");
+    const next = await start();
+    assert.equal(next.preferences.roots.data, join(target, "data"));
+    assert.equal(await readFile(join(next.preferences.roots.data, "sessions/current"), "utf8"), "original");
+    assert.deepEqual(next.preferences.backups, [first.preferences.roots]);
+  });
 }
 
 test("an ordinary Settings migration into portable-data finishes before portable enrollment", async (t) => {
