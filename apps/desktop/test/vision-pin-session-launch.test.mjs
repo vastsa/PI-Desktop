@@ -112,9 +112,11 @@ test("session launch honors a binding's image pin even when the catalog misses t
   }
 });
 
-test("session launch keeps the catalog answer when no binding is stored", async () => {
-  // Without a stored binding there is no override to apply: the generic
-  // catalog shape stands, images stay out, and the previous behavior holds.
+test("session launch defaults a generic model to image input when no binding is stored", async () => {
+  // Intentional behavior change: a generic custom model (catalog miss, no
+  // stored binding, no explicit thinking capability) defaults to image
+  // input, matching the runtime defaults. An explicit supportsImages:false
+  // binding still turns vision off.
   const temp = await mkdtemp(join(root, "apps/desktop/.vision-nobinding-launch-test-"));
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
@@ -181,8 +183,12 @@ test("session launch keeps the catalog answer when no binding is stored", async 
       { providerId: provider.id, modelId: "mystery-model" },
       { defaultProviderId: provider.id, defaultModelId: "mystery-model", defaultMode: "agent" },
     );
-    assert.equal(sidecarParams.provider.supportsVision, false);
-    assert.equal(sidecarParams.provider.modelConfig.input.includes("image"), false);
+    assert.equal(sidecarParams.provider.supportsVision, true,
+      "a generic model with no stored binding defaults to vision");
+    assert.ok(
+      sidecarParams.provider.modelConfig.input.includes("image"),
+      "the adapter-facing input modalities must carry image by default",
+    );
   } finally {
     process.env.HOME = priorHome;
     await rm(temp, { recursive: true, force: true });
