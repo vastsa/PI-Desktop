@@ -246,6 +246,7 @@ export const es = {
     "retry": "Reintentar",
   },
   pluginPage: {
+    close: "Cerrar página",
     failed: "No se pudo cargar esta página. Comprueba que el plugin sigue en ejecución y vuelve a intentarlo.",
     retry: "Reintentar",
   },

@@ -246,6 +246,7 @@ export const de = {
     "retry": "Erneut versuchen",
   },
   pluginPage: {
+    close: "Seite schließen",
     failed: "Diese Seite konnte nicht geladen werden. Prüfe, ob das Plugin noch läuft, und versuche es erneut.",
     retry: "Erneut versuchen",
   },

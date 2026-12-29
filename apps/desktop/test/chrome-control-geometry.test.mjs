@@ -111,7 +111,7 @@ function sharedChromeControlMembers(suffix = "") {
 test("the preview and route-band actions share the chrome control geometry", () => {
   for (const suffix of ["", ":hover:not(:disabled)", ":disabled"]) {
     const members = sharedChromeControlMembers(suffix);
-    for (const container of [".main-titlebar", ".window-chrome-row"]) {
+    for (const container of [".main-titlebar", ".window-chrome-row", ".plugin-page-header"]) {
       assert.ok(
         members.includes(`${container} .title-nav-btn${suffix}`),
         `${container} actions are missing from the shared chrome-control ${suffix || "rest"} rule`,
@@ -235,5 +235,16 @@ test("the preview action lane is derived from the control it reserves room for",
   assert.match(
     styles,
     /--ds-preview-action-lane-width:\s*calc\(\s*2 \* var\(--ds-work-panel-toggle-size\)\s*\+\s*4px\s*\+\s*8px\s*\)/,
+  );
+});
+
+test("a collapsed sidebar plugin page header keeps its drag box clear of titlebar controls", () => {
+  const collapsed =
+    styles.match(/\.app-shell\.sidebar-collapsed \.plugin-page-header\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(collapsed, ".app-shell.sidebar-collapsed .plugin-page-header rule is missing");
+  assert.match(collapsed, /margin-left:[^;]*var\(--ds-preview-action-lane-width\)/);
+  assert.match(
+    styles,
+    /:root\[data-platform="win32"\] \.plugin-page-header[\s\S]*?\{[^}]*margin-right:\s*var\(--ds-window-controls-width\);/,
   );
 });

@@ -248,6 +248,7 @@ export const zhCN = {
     retry: "重试",
   },
   pluginPage: {
+    close: "关闭页面",
     failed: "这个页面没有加载出来。请确认插件仍在运行，然后重试。",
     retry: "重试",
   },

@@ -4617,9 +4617,11 @@ The same plugin declares `placement: "sidebar"` views: one global, one
    steps aside.
 3. Open Settings: the page detaches and Settings is not covered. Close
    Settings: the page attaches again.
-4. Click the entry again: conversation A returns with its draft, no new
+4. Click the entry again — or collapse the left sidebar and click the header
+   close button (while the collapsed titlebar actions remain visible and
+   clickable on the left): conversation A returns with its draft, no new
    conversation is created, and the work panel and its project page are
-   unchanged.
+   unchanged (or falls back to chat when no back history exists).
 5. Forward reopens the plugin page; back returns to the conversation.
 6. Open the project page in A: it shows P's page. Select C in Q and open it
    again: it shows Q's page.
@@ -4632,7 +4634,9 @@ Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
 `plugin-page-routing.test.mjs` for the entry click, history restore and
 pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
 for the production page in isolated Electron (load failure and retry,
-overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
+overlay detach / reattach, vanished view, header close button history/fallback
+navigation); `chrome-control-geometry.test.mjs` for collapsed-sidebar
+titlebar clearance and header close-button chrome geometry; `plugin-session-follow.test.mjs`
 for `revealView` ignoring sidebar pages; SDK and host-core validation tests
 for placement, scope and the sidebar transcript-selection rule.
 

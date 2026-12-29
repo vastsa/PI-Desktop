@@ -1,7 +1,7 @@
 import { sidebarViews, type PluginViewMeta } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
-import { IconPlug } from "../../components/icons";
-import { Button } from "../../components/ui";
+import { IconClose, IconPlug } from "../../components/icons";
+import { Button, TooltipButton } from "../../components/ui";
 import { usePluginViewSurface } from "../../components/workpanel/use-plugin-view-surface";
 import { WorkTabEmpty } from "../../components/workpanel/WorkTabEmpty";
 import { useBlockingOverlayActive } from "../../lib/blocking-overlay";
@@ -35,6 +35,13 @@ export function PluginPage({
     return id && !id.startsWith("remote:") ? id : undefined;
   });
   const hasProject = useAppStore((s) => Boolean(s.workspace?.path) && !s.workspace?.remote);
+  const canNavBack = useAppStore((s) => s.canNavBack);
+  const navBack = useAppStore((s) => s.navBack);
+  const setPage = useAppStore((s) => s.setPage);
+  const closePage = () => {
+    if (canNavBack()) navBack();
+    else setPage("chat");
+  };
 
   if (!view) {
     return (
@@ -61,6 +68,16 @@ export function PluginPage({
         </span>
         <h1 className="plugin-page-title">{view.title}</h1>
         <span className="plugin-page-owner">{view.pluginName}</span>
+        <TooltipButton
+          type="button"
+          className="title-nav-btn plugin-page-close no-drag"
+          tooltip={t("pluginPage.close")}
+          ariaLabel={t("pluginPage.close")}
+          data-nav="close-plugin-page"
+          onClick={closePage}
+        >
+          <IconClose size={15} />
+        </TooltipButton>
       </header>
       <div className="plugin-page-body">
         {missingContext ? (

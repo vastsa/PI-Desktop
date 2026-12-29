@@ -255,6 +255,7 @@ export const ko = {
     retry: "다시 시도",
   },
   pluginPage: {
+    close: "페이지 닫기",
     failed: "이 페이지를 불러오지 못했습니다. 플러그인이 실행 중인지 확인한 후 다시 시도하세요.",
     retry: "다시 시도",
   },

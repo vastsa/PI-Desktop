@@ -248,6 +248,7 @@ export const zhTW = {
     retry: "重試",
   },
   pluginPage: {
+    close: "關閉頁面",
     failed: "這個頁面沒有載入。請確認外掛仍在執行，然後重試。",
     retry: "重試",
   },

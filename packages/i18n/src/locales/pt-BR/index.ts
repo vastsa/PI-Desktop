@@ -245,6 +245,7 @@ export const ptBR = {
     retry: "Tentar novamente",
   },
   pluginPage: {
+    close: "Fechar página",
     failed: "Não foi possível carregar esta página. Verifique se o plugin ainda está em execução e tente novamente.",
     retry: "Tentar novamente",
   },

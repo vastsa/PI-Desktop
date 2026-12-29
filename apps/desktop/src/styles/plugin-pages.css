@@ -43,31 +43,67 @@
   position: relative;
   z-index: 11;
   display: flex;
-  height: 46px;
+  height: var(--ds-toolbar-height);
+  min-width: 0;
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  padding: 0 18px;
+  padding: 0
+    calc(
+      var(--ds-work-panel-toggle-size) + var(--ds-work-panel-toggle-inset) +
+        var(--ds-work-panel-control-gap)
+    )
+    0 18px;
   --window-drag-region: drag;
   -webkit-app-region: drag;
   app-region: drag;
 }
 
+/* End the header box — and its native Electron drag rectangle — after the
+ * collapsed titlebar actions ([expand sidebar] + [new task]) so clicks reach
+ * `.main-titlebar-left` underneath. */
+.app-shell.sidebar-collapsed .plugin-page-header {
+  margin-left: calc(
+    max(12px, var(--ds-window-lead-inset)) + var(--ds-preview-action-lane-width)
+  );
+  padding-left: 0;
+}
+
+:root[data-platform="win32"] .plugin-page-header,
+:root[data-platform="linux"] .plugin-page-header {
+  margin-right: var(--ds-window-controls-width);
+}
+
 .plugin-page-icon {
   display: inline-flex;
+  flex: 0 0 auto;
   color: var(--ds-text-secondary);
 }
 
 .plugin-page-title {
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
   color: var(--ds-text-primary);
   font-size: var(--text-sm-plus);
   font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-page-owner {
+  min-width: 0;
+  overflow: hidden;
   color: var(--ds-text-muted);
   font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-page-close {
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .plugin-page-body {

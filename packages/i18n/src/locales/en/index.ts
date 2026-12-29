@@ -253,6 +253,7 @@ export const en = {
     retry: "Retry",
   },
   pluginPage: {
+    close: "Close page",
     failed: "This page could not be loaded. Check that the plugin is still running, then try again.",
     retry: "Try again",
   },

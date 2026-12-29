@@ -88,7 +88,33 @@ window.pluginPageProbe = async () => {
     await settle();
     result.reattachedAfterSettings = visibility.at(-1) === true;
 
-    useAppStore.setState({ pluginViews: [] });
+    useAppStore.setState({
+      page: "pluginView",
+      pluginViewRef: REF,
+      navStack: [{ page: "scheduled" }, { page: "pluginView", pluginViewRef: REF }],
+      navIndex: 1,
+    });
+    const closeBtn = host.querySelector('[data-nav="close-plugin-page"]');
+    result.closeOffered = Boolean(closeBtn);
+    flushSync(() => closeBtn?.click());
+    await settle();
+    result.closedBackToHistory = {
+      page: useAppStore.getState().page,
+      navIndex: useAppStore.getState().navIndex,
+    };
+
+    useAppStore.setState({
+      page: "pluginView",
+      pluginViewRef: REF,
+      activeSessionId: undefined,
+      navStack: [{ page: "pluginView", pluginViewRef: REF }],
+      navIndex: 0,
+    });
+    flushSync(() => host.querySelector('[data-nav="close-plugin-page"]')?.click());
+    await settle();
+    result.closedWithoutHistory = useAppStore.getState().page;
+
+    useAppStore.setState({ page: "pluginView", pluginViewRef: REF, activeSessionId: "s1", pluginViews: [] });
     render(REF);
     await settle();
     result.unavailable = host.textContent.includes("This plugin page is no longer available.");
@@ -201,6 +227,9 @@ app.whenReady().then(async () => {
       attachedAfterRetry: true,
       detachedForSettings: true,
       reattachedAfterSettings: true,
+      closeOffered: true,
+      closedBackToHistory: { page: "scheduled", navIndex: 0 },
+      closedWithoutHistory: "chat",
       unavailable: true,
       detachedWhenGone: true,
     });

@@ -246,6 +246,7 @@ export const fr = {
     "retry": "Réessayer",
   },
   pluginPage: {
+    close: "Fermer la page",
     failed: "Impossible de charger cette page. Vérifiez que le plugin est toujours actif, puis réessayez.",
     retry: "Réessayer",
   },

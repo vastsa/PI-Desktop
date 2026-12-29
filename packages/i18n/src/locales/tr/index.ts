@@ -255,6 +255,7 @@ export const tr = {
     retry: "Tekrar dene",
   },
   pluginPage: {
+    close: "Sayfayı kapat",
     failed: "Bu sayfa yüklenemedi. Eklentinin hâlâ çalıştığından emin olun ve yeniden deneyin.",
     retry: "Yeniden dene",
   },

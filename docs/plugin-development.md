@@ -751,8 +751,8 @@ Two optional fields change where a view lives and how many pages it has:
 
 - `placement: "sidebar"` adds an entry to the left navigation, after New task,
   Scheduled tasks, and Plugin market, that opens the view as a full page in the
-  center. The host draws the page header. Back / forward and a second click on
-  the entry return to where the user came from. A sidebar page is not a work
+  center. The host draws the page header. Back / forward, the header close
+  button, and a second click on the entry return to where the user came from. A sidebar page is not a work
   panel tab: it cannot set `acceptsTranscriptSelection` and `pi.ui.revealView`
   does not show it.
 - `scope` is `global` (default, one page for the app), `project` (one page per
