@@ -518,7 +518,7 @@ with a bridge that maps each IPC channel they use to one RACP operation. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
 **MCP** and **Subagents**; a destination is added when its operations exist, and a
 control without one is not shown. File dialogs and the file manager stay on the
-computer.
+computer. A switch at the top opens **Extensions**, Desktop's own page.
 
 - A save sends only the fields that changed. The page re-reads settings and
   services after a Host notice, so changes made on the computer appear.
@@ -529,6 +529,11 @@ computer.
   redirects to the computer's own address cannot reach it from here, so the page
   asks for the final address or code to be pasted. The computer opens no browser
   and stores the credential; the page receives only progress and the account label.
+- Plugins can be installed, updated, configured and removed. The permission review
+  is accepted on this device, which then follows the download and can stop it.
+  Installing a package file, loading a folder, creating from a template and plugin
+  panels stay on the computer. A plugin setting whose name says it is a key, token
+  or password appears as `********`; one with an unclear name is shown.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill
   the window and fields use 16 px text. Theme follows the browser.
 - A device without Full control gets an explanation and reads nothing. An unpaired

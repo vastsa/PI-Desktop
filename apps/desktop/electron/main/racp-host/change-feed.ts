@@ -4,6 +4,7 @@ import { IPC } from "@pi-desktop/shared";
 import { HOST_EVENT_TOPICS } from "@pi-desktop/shared/racp-parity";
 
 const SETTLE_MS = 150;
+const PROGRESS_GAP_MS = 300;
 const topics = new Map<string, string>(
   Object.entries(HOST_EVENT_TOPICS).flatMap(([name, topic]) => (topic ? [[IPC.event[name as keyof typeof IPC.event], topic] as const] : [])),
 );
@@ -42,6 +43,13 @@ export function createChangeFeed(deps: {
   let again = false;
   let disposed = false;
 
+  /** Download progress arrives many times a second; one notice covers what gathers meanwhile. */
+  let progressTimer: ReturnType<typeof setTimeout> | null = null;
+  const publishProgress = (topic: string) => {
+    if (progressTimer || disposed) return;
+    progressTimer = setTimeout(() => { progressTimer = null; publishTopic(topic); }, PROGRESS_GAP_MS);
+    progressTimer.unref?.();
+  };
   const publishTopic = (topic: string) => {
     deps.getAgentHost()?.hub.publish({ scope: "host", kind: "host.changed", revision: 0, payload: { topic } });
   };
@@ -82,7 +90,7 @@ export function createChangeFeed(deps: {
     start: () => refresh(),
     observeEvent(channel: string): void {
       const topic = topics.get(channel);
-      if (topic) publishTopic(topic);
+      if (topic) (channel === IPC.event.pluginInstallProgress ? publishProgress : publishTopic)(topic);
       if (channel === IPC.event.sessionsChanged) schedule();
     },
     observeInvoke(channel: string): void {
@@ -95,6 +103,7 @@ export function createChangeFeed(deps: {
     dispose(): void {
       disposed = true;
       if (timer) clearTimeout(timer);
+      if (progressTimer) clearTimeout(progressTimer);
       timer = null;
     },
   };

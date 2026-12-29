@@ -8,6 +8,7 @@ import type { PluginProviderCatalogMeta } from "../../types/plugins.js";
 import type { OAuthLoginEvent, OAuthVendor, ProviderPublic } from "../../types/providers.js";
 import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
 import { capabilityOperations } from "./capabilities.js";
+import { pluginOperations } from "./plugins.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
@@ -47,6 +48,7 @@ export type RacpModelList = { models: ModelInfo[]; source?: string; error?: unkn
 /** Settings of the whole installation, for its owner. */
 export const adminOperations = {
   ...capabilityOperations,
+  ...pluginOperations,
   "provider/list": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ providers: ProviderPublic[] }>(),
   }),

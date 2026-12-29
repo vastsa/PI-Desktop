@@ -40,8 +40,8 @@ export function connect({ onChange, onState }: Options) {
     onHostResync: () => onChange({}),
   });
 
-  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string): Promise<RacpResult<K>> =>
-    client.call(operation, params, idempotencyKey ? { idempotencyKey } : {});
+  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number): Promise<RacpResult<K>> =>
+    client.call(operation, params, { ...(idempotencyKey ? { idempotencyKey } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
 
   async function upload(sessionId: string, file: File, key: string): Promise<string> {
     const bytes = new Uint8Array(await file.arrayBuffer());

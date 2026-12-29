@@ -1157,6 +1157,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   secrets; `lan-webui-settings-page.e2e.mjs` for the phone page.
 - **Acceptance:** C, E.
 
+### E2E-RACP-plugins: Manage plugins from a phone
+
+- **Preconditions:** A paired phone with Full control; an installed plugin with a
+  key and an ordinary setting, and a reachable marketplace.
+- **Steps:** Open Extensions from Settings. Change the ordinary setting and save.
+  Install a marketplace plugin, review its permissions, stop the download, then
+  install it again. Switch it off and on, and uninstall it. Watch the computer.
+- **Expected:** The key is never shown and survives the save. Progress moves on the
+  phone; stopping is not reported as a failure; a failed download names the mirrors
+  it tried. The computer lists the plugin with the accepted permissions. Actions
+  that need a file, folder or plugin panel on the computer are absent.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, redaction and
+  install progress; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

@@ -2,7 +2,7 @@
  * Desktop's Settings pages for a paired browser, served at `/settings.html`.
  * The components are the Desktop ones; only the bridge differs.
  */
-import { StrictMode, useEffect } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import { connect } from "../../webui/racp";
 import { ToastHost } from "../components/Toast";
 import { Button } from "../components/ui";
 import { ErrorBoundary } from "../features/app/chrome";
+import { PluginsPage } from "../pages/PluginsPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { settingsWritePayload } from "../lib/api";
 import { initLanguageSync } from "../lib/app-language";
@@ -33,17 +34,32 @@ function followSystemTheme() {
   apply();
 }
 
+/** `#plugins` is its own page beside Settings, as on Desktop. */
+const readPage = () => (location.hash === "#plugins" ? "plugins" : "settings");
+
 function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" }) {
   const { t } = useTranslation();
   const tab = useAppStore((store) => store.settingsTab);
+  const [page, setPage] = useState(readPage);
+  useEffect(() => {
+    const follow = () => setPage(readPage());
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
   // On a phone the destinations are a row that scrolls sideways.
   useEffect(() => {
     document.querySelector(".settings-nav-item.active")?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [tab, state]);
+  }, [tab, state, page]);
   return (
     <div className="webui-settings">
       <header className="webui-settings-bar">
         <a className="webui-settings-back" href="/">{t("lan:web.back")}</a>
+        {state === "denied" ? null : (
+          <nav className="webui-settings-pages" aria-label={t("settings.title")}>
+            <a href="#settings" aria-current={page === "settings" ? "page" : undefined}>{t("settings.title")}</a>
+            <a href="#plugins" aria-current={page === "plugins" ? "page" : undefined}>{t("plugins.title")}</a>
+          </nav>
+        )}
         {state === "offline" ? <span role="status">{t("lan:web.offline")}</span> : null}
       </header>
       {state === "denied" ? (
@@ -51,7 +67,7 @@ function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" })
           <p>{t("lan:web.ownerOnly")}</p>
           <Button variant="secondary" onClick={() => location.assign("/")}>{t("lan:web.back")}</Button>
         </div>
-      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary><SettingsPage tabs={TABS} /></ErrorBoundary>}
+      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : <SettingsPage tabs={TABS} />}</ErrorBoundary>}
       <ToastHost />
     </div>
   );
@@ -81,6 +97,7 @@ async function start() {
   const link = connect({
     onChange: ({ topic, sessionId }) => {
       if (!sessionId) host.hostChanged(topic);
+      if (!sessionId && (!topic || topic === "plugin")) void useAppStore.getState().refreshPlugins().catch(() => undefined);
       if (topic === "setting" || topic === "provider" || (!topic && !sessionId)) refresh();
     },
     onState: (state) => { if (ready) render(state === "connected" ? "ready" : "offline"); },
@@ -97,7 +114,7 @@ async function start() {
   if (!link.supports("setting/set")) return render("denied");
   useAppStore.setState({ settingsTab: TABS[0], ready: true });
   await useAppStore.getState().refreshProviders();
-  await initLanguageSync();
+  await Promise.all([initLanguageSync(), useAppStore.getState().refreshPlugins()]);
   ready = true;
   render("ready");
 }

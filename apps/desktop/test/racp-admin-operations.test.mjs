@@ -11,6 +11,7 @@ const SENTINEL = "sk-sentinel-9f2c71";
 const PROXY_PASSWORD = "proxy-sentinel-51ab";
 const MCP_KEY = "mcp-sentinel-77de";
 const IMPORT_KEY = "import-sentinel-08bb";
+const PLUGIN_KEY = "plugin-sentinel-c41e";
 const owned = Object.entries(RACP_OPERATIONS).filter(([, { role }]) => role === "owner").map(([name]) => name);
 
 /** Desktop handlers that remember what they stored and, like a careless service, quote the key back. */
@@ -19,6 +20,9 @@ async function setup(t, { roles, failing = false } = {}) {
   const received = [];
   const server = { id: "docs", label: "Docs", transport: "http", url: "https://mcp.example/v1", headers: { Authorization: `Bearer ${MCP_KEY}` }, enabled: true };
   const candidate = { source: "cursor-global", sourcePath: "/x/mcp.json", rawKey: "git", id: "git", transport: "stdio", command: "npx", env: { TOKEN: IMPORT_KEY }, warnings: [] };
+  const plugin = { id: "acme.search", name: "Search", version: "1.0.0", enabled: true, permissions: [], settings: [
+    { key: "apiKey", type: "string", title: "API key", value: PLUGIN_KEY }, { key: "limit", type: "number", title: "Limit", value: 5 }] };
+  const installed = () => ({ plugin: structuredClone(plugin), upgraded: false, permissionDiff: [] });
   const provider = { id: "p1", name: "One", hasSecret: true };
   const status = { loaded: true, source: "bundled", catalogPath: "/Users/someone/models.json", providerCount: 1, modelCount: 1 };
   const fixture = await webui(t);
@@ -69,6 +73,25 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.mcpOauthStart]: ({ id }) => { mcpLogin({ kind: "authUrl", url: "https://auth.example/authorize", opened: false }, id); return { ok: true, loginId: "mcp-login" }; },
     [IPC.invoke.mcpOauthRespond]: ({ url }) => { mcpLogin({ kind: "progress", message: `got ${url}` }); return { ok: url.includes("state=right") }; },
     [IPC.invoke.mcpOauthCancel]: () => { mcpLogin({ kind: "cancelled" }); return { ok: true }; },
+    ...Object.fromEntries(["pluginEnable", "pluginDisable", "pluginUninstall", "pluginSetAutoUpdate", "pluginSetScope", "pluginReload", "pluginReloadConfirm",
+      ...Object.keys(IPC.invoke).filter((name) => /^market[A-Z]/.test(name))].map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    [IPC.invoke.pluginList]: () => ({ plugins: [structuredClone(plugin)] }),
+    [IPC.invoke.pluginServices]: () => [],
+    [IPC.invoke.pluginSettingsGet]: () => ({ settings: structuredClone(plugin.settings) }),
+    [IPC.invoke.pluginSettingsSet]: ({ settings: next }) => {
+      if (failing) throw new Error(`invalid value ${next.apiKey}`);
+      for (const setting of plugin.settings) if (setting.key in next) setting.value = next[setting.key];
+      return { settings: structuredClone(plugin.settings) };
+    },
+    [IPC.invoke.marketInstall]: ({ id }) => {
+      const report = (more) => fixture.racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: id, version: "1.0.0", phase: "download", ...more });
+      report({ receivedBytes: 10, totalBytes: 100 });
+      if (id !== "acme.broken") return { result: installed() };
+      report({ error: "no mirror answered", tried: [{ source: "mirror-a", url: "https://a.example/x", error: "timeout" }] });
+      throw new Error("no mirror answered");
+    },
+    [IPC.invoke.marketCheckUpdates]: () => ({ updates: [], plugins: [structuredClone(plugin)] }),
+    [IPC.invoke.marketApplyUpdates]: () => ({ results: [installed()], plugins: [structuredClone(plugin)] }),
     [IPC.invoke.modelConfigImportScan]: () => ({ providers: [] }),
     [IPC.invoke.modelConfigImportRun]: () => ({ imported: 0, skipped: 0, failed: 0 }),
     [IPC.invoke.commandShellList]: () => ({ shells: [] }),
@@ -81,7 +104,7 @@ async function setup(t, { roles, failing = false } = {}) {
   const events = [];
   const client = await (await fixture.pair("Phone", roles)).connect({ onEvent: (event) => events.push(event) });
   await client.call("events/subscribe", { scope: "host" });
-  return { ...fixture, client, events, received, settings, login, mcpLogin, server };
+  return { ...fixture, client, events, received, settings, login, mcpLogin, server, plugin };
 }
 
 const calls = [
@@ -144,6 +167,30 @@ const calls = [
   ["provider/oauthEvents", { loginId: "login-1", after: 0 }],
   ["provider/oauthCancel", { loginId: "login-1" }],
   ["provider/oauthDelete", { providerId: "p1" }],
+  ["plugin/list", {}],
+  ["plugin/services", {}],
+  ["plugin/enable", { id: "acme.search" }],
+  ["plugin/disable", { id: "acme.search" }],
+  ["plugin/uninstall", { id: "acme.search" }],
+  ["plugin/setAutoUpdate", { id: "acme.search", enabled: true }],
+  ["plugin/setScope", { id: "acme.search", scope: { mode: "global", projects: [] } }],
+  ["plugin/settingsGet", { id: "acme.search" }],
+  ["plugin/settingsSet", { id: "acme.search", settings: { apiKey: REDACTED_VALUE, limit: 6 } }],
+  ["plugin/settingsSet", { id: "acme.search", settings: { apiKey: SENTINEL } }],
+  ["plugin/reload", { id: "acme.search" }],
+  ["plugin/reloadConfirm", { id: "acme.search", grantedPermissions: ["fs.read"] }],
+  ["market/refresh", { force: true }],
+  ["market/search", { query: "x" }],
+  ["market/browse", { query: { sort: "popular", page: 1 } }],
+  ["market/getDetail", { id: "acme.search" }],
+  ["market/install", { id: "acme.search", grantedPermissions: [] }],
+  ["market/installProgress", { id: "acme.search" }],
+  ["market/cancelInstall", { id: "acme.search" }],
+  ["market/checkUpdates", {}],
+  ["market/applyUpdates", { onlyAuto: true }],
+  ["market/reviewSummaries", { pluginIds: ["acme.search"] }],
+  ["market/reviewTickers", { pluginIds: ["acme.search"] }],
+  ["market/reviews", { query: { pluginId: "acme.search" } }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -177,7 +224,7 @@ for (const failing of [false, true]) {
     assert.ok(events.some(({ payload }) => payload?.topic === "setting"), "other clients refetch");
     assert.ok(JSON.stringify(received).includes(SENTINEL), "the handlers did get the key");
     const output = JSON.stringify([seen, events, logs]);
-    for (const secret of [SENTINEL, PROXY_PASSWORD, MCP_KEY, IMPORT_KEY, "/Users/someone"]) assert.equal(output.includes(secret), false, secret);
+    for (const secret of [SENTINEL, PROXY_PASSWORD, MCP_KEY, IMPORT_KEY, PLUGIN_KEY, "/Users/someone"]) assert.equal(output.includes(secret), false, secret);
     if (failing) assert.ok(seen.some(({ code, message }) => code === "INVALID_ARGUMENT" && message.includes("***")));
   });
 }
@@ -310,4 +357,43 @@ test("a phone signs in to an MCP server by pasting the last address", { timeout:
   await until(({ kind }) => kind === "done");
   assert.equal(seen.filter(({ kind }) => kind === "prompt").length, 2);
   assert.doesNotMatch(JSON.stringify(seen.filter(({ kind }) => kind === "progress")), /abcdefgh/);
+});
+
+test("a phone edits a plugin whose key it never sees", async (t) => {
+  const { client, plugin, received } = await setup(t);
+  const { settings } = await client.call("plugin/settingsGet", { id: plugin.id });
+  assert.deepEqual(settings.map(({ value }) => value), [REDACTED_VALUE, 5]);
+  assert.equal((await client.call("plugin/list", {})).plugins[0].settings[0].value, REDACTED_VALUE);
+  await client.call("plugin/settingsSet", { id: plugin.id, settings: { apiKey: REDACTED_VALUE, limit: 9 } });
+  assert.deepEqual(plugin.settings.map(({ value }) => value), [PLUGIN_KEY, 9]);
+  await client.call("plugin/settingsSet", { id: plugin.id, settings: { apiKey: "fresh-key-1" } });
+  assert.equal(plugin.settings[0].value, "fresh-key-1");
+  // Only a credential has a marker to restore; elsewhere it is ordinary text.
+  await client.call("plugin/settingsSet", { id: plugin.id, settings: { limit: REDACTED_VALUE } });
+  assert.equal(received.at(-1)[1][0].settings.limit, REDACTED_VALUE);
+});
+
+test("the page follows its own install and learns which mirrors failed", { timeout: 10_000 }, async (t) => {
+  const { pair, handlers, racpHost, received } = await setup(t);
+  const { invoke, on } = await openPage(pair);
+  const reports = [];
+  on(IPC.event.pluginInstallProgress, (report) => reports.push(report));
+  await assert.rejects(invoke(IPC.invoke.marketInstall, { id: "acme.broken", grantedPermissions: ["fs.read"] }), /no mirror answered/);
+  assert.deepEqual(received.find(([channel]) => channel === IPC.invoke.marketInstall)[1], [{ id: "acme.broken", grantedPermissions: ["fs.read"] }]);
+  assert.equal(reports.at(-1).tried[0].source, "mirror-a");
+
+  // The answer waits until the page has shown the progress a notice announced.
+  let finish;
+  const shown = new Promise((resolve) => { finish = resolve; });
+  handlers.set({ [IPC.invoke.marketInstall]: async ({ id }) => {
+    racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: id, version: "1.0.0", phase: "download", receivedBytes: 40, totalBytes: 100 });
+    await shown;
+    return { result: { plugin: { id }, upgraded: false, permissionDiff: [] } };
+  } }, []);
+  on(IPC.event.pluginInstallProgress, ({ receivedBytes }) => { if (receivedBytes === 40) finish(); });
+  assert.equal((await invoke(IPC.invoke.marketInstall, { id: "acme.search" })).result.plugin.id, "acme.search");
+  const before = reports.length;
+  racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: "acme.other", version: "1.0.0", phase: "download" });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(reports.length, before, "another install is not this page's");
 });
