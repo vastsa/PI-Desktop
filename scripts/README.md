@@ -107,14 +107,23 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` includes these jobs on pushes to `main`, on pull requests,
-and on manual dispatch, skipping both when a change touches only `docs/**` or
-`**/*.md`:
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests and manual
+dispatch. Pushes and PRs that change only `docs/**` or `**/*.md` are excluded.
+Independent jobs test the same revision:
 
-- **JS build / typecheck / lint / test** — `pnpm install --frozen-lockfile`,
-  `pnpm build:js`, `pnpm --filter @pi-desktop/desktop typecheck`, `pnpm lint`,
-  `pnpm -r --if-present test`
-- **Rust host-core test** — `cargo test -p host-core --locked`
+- **JS build / typecheck / lint / architecture / test** runs the full workspace
+  build (including docs), Desktop typecheck, lint, architecture and automation
+  checks, then `pnpm -r --filter '!.' --filter '!@pi-desktop/desktop' --if-present test`.
+- **Desktop unit tests** run the Desktop package's complete Node test glob in
+  three shards. After building, reproduce a shard from `apps/desktop` with
+  `LC_ALL=C node --test --test-shard=1/3 test/*.test.mjs`. The unsharded local
+  equivalent for all workspace tests remains `pnpm -r --if-present test`.
+- **Electron E2E** runs extensions and Host workflows, desktop interactions,
+  and transcript probes on separate runners. The extensions runner alone owns
+  the conditional PR slot-history comparison and artifact. Session Experts
+  retains separate MCP, core and UX/lifecycle jobs.
+- **Rust host-core** runs formatting, Clippy, `cargo test -p host-core --locked`
+  and the separate Windows checks.
 
 After applicable checks succeed, `pi-pr-review.cjs` prepares a review plan
 (`pi-review-plan.json`), change inventory, and patch excerpts. On small and
