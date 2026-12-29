@@ -66,7 +66,7 @@ export function registerMcpIpc({
       searchMcpMarket(query ?? "", Array.isArray(sources) ? sources : [], { more: more === true }),
   );
 
-handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => {
+  handle(IPC.invoke.mcpList, async ({ catalogOnly, ...query }: Partial<AgentCapabilityQuery> & { catalogOnly?: boolean } = {}) => {
     if (!host) throw new Error("host unavailable");
     const result = await host.call<{ servers: McpServerRecord[]; statuses?: McpServerStatus[] }>(
       "mcp.list",
@@ -76,6 +76,9 @@ handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => 
     // can view a project other than the one open in the window; the list
     // itself must include disabled records for the settings page.
     const projectPath = query.projectPath ?? currentWorkspacePath();
+    if (catalogOnly === true) {
+      return { servers: result.servers ?? [], statuses: userMcp.listStatuses(projectPath) };
+    }
     await refreshUserMcp(projectPath);
     const statuses = await Promise.all(
       (await userMcp.refreshStatuses(projectPath)).map(async (status) => ({

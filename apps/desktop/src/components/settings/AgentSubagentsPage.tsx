@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SubagentDefinition, UserSubagentRecord } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
@@ -33,6 +33,7 @@ import {
   fetchSubagentPageData,
   type BuiltinSubagentRow,
 } from "./subagent-settings";
+import { subagentExtensionLoadingForSave } from "./subagent-extension-settings";
 import {
   IconBot,
   IconCopy,
@@ -76,6 +77,8 @@ export function AgentSubagentsPage() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [editor, setEditor] = useState<SubagentEditorState | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const editRequest = useRef(0);
   const { armed, setArmed } = useArmedDelete();
   const ownedHandles = useMemo(() => new Set(owned.map((row) => row.id)), [owned]);
 
@@ -150,21 +153,27 @@ export function AgentSubagentsPage() {
   };
 
   const openEdit = async (subagent: UserSubagentRecord) => {
-    if (!rowBusy.begin(subagent.id)) return;
+    if (editor || savingRef.current || !rowBusy.begin(subagent.id)) return;
+    const request = ++editRequest.current;
     try {
       const result = await api.readUserSubagent(subagent.id);
+      if (editRequest.current !== request) return;
       setEditor({
         draft: draftFromRecord(result.subagent ?? subagent, result.body ?? ""),
         editing: result.subagent ?? subagent,
       });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+      if (editRequest.current === request) {
+        showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+      }
     } finally {
       rowBusy.end(subagent.id);
     }
   };
 
   const copyBuiltin = (definition: SubagentDefinition) => {
+    if (editor || savingRef.current) return;
+    editRequest.current += 1;
     setEditor({
       draft: draftFromDefinition(definition),
       editing: null,
@@ -173,13 +182,16 @@ export function AgentSubagentsPage() {
   };
 
   const save = async () => {
-    if (!editor) return;
+    if (!editor || savingRef.current) return;
     const { draft, editing } = editor;
+    const extensionLoading = subagentExtensionLoadingForSave(draft, !!editing);
     const payload = {
       name: draft.name.trim(),
       description: draft.description.trim(),
       body: draft.body,
       tools: mergeSubagentToolGrant(draft.inheritTools, draft.tools),
+      ...(extensionLoading !== undefined ? { extensionLoading } : {}),
+      ...(draft.pendingPrivateSkills?.length ? { privateSkillImports: draft.pendingPrivateSkills.map(({ id }) => id) } : {}),
       // An empty string clears a pinned model; omitting it would keep the old one.
       model: draft.model.trim(),
       fallbackModels: draft.fallbackModels.map((pin) => pin.trim()),
@@ -189,6 +201,7 @@ export function AgentSubagentsPage() {
       enabled: draft.enabled,
       scope: draft.scope,
     };
+    savingRef.current = true;
     setSaving(true);
     try {
       if (editing) await api.updateUserSubagent(editing.id, payload);
@@ -204,6 +217,7 @@ export function AgentSubagentsPage() {
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -253,7 +267,11 @@ export function AgentSubagentsPage() {
     [builtins, search, t],
   );
 
-  const openCreate = () => setEditor({ draft: emptySubagentDraft(), editing: null });
+  const openCreate = () => {
+    if (editor || savingRef.current) return;
+    editRequest.current += 1;
+    setEditor({ draft: emptySubagentDraft(), editing: null });
+  };
   const searching = Boolean(search.trim());
   const noMatches = searching && visibleOwned.length === 0 && visibleBuiltins.length === 0;
   const showOwnedGroup = !searching || visibleOwned.length > 0;
@@ -483,7 +501,7 @@ export function AgentSubagentsPage() {
           initialPresetId={editor.presetId}
           saving={saving}
           onClose={() => {
-            if (!saving) setEditor(null);
+            if (!savingRef.current) setEditor(null);
           }}
           onSave={() => void save()}
           onReveal={editor.editing ? () => void reveal(editor.editing!) : undefined}

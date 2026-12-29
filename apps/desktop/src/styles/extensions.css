@@ -1560,3 +1560,186 @@
     transition: none;
   }
 }
+
+/* Subagent editor: one inline entry and its second page in the same sheet. */
+.ext-subagent-editor > .ext-sheet-body[hidden],
+.ext-subagent-editor > .ext-sheet-actions[hidden] {
+  display: none;
+}
+
+.ext-subagent-extension-summary-row,
+.ext-subagent-extension-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ext-subagent-extension-summary-row {
+  justify-content: space-between;
+}
+
+.ext-subagent-extension-controls {
+  flex-wrap: wrap;
+}
+
+.ext-subagent-extension-pagination > [role="group"] {
+  margin-inline-start: auto;
+}
+
+.ext-subagent-extension-category > .ext-subagent-extension-controls:not(.ext-subagent-extension-pagination) {
+  flex-wrap: nowrap;
+  min-height: 34px;
+}
+
+.ext-subagent-extension-controls > .ui-checkbox {
+  flex: none;
+}
+
+.ext-subagent-extension-auto-include {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.ext-subagent-extension-auto-include > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ext-sheet-overlay:has(.ext-subagent-extensions-page) {
+  padding-block: 3vh;
+}
+
+.ext-subagent-editor:has(> .ext-subagent-extensions-page) {
+  height: 760px;
+  max-height: 94vh;
+}
+
+.ext-subagent-extensions-page {
+  gap: 10px;
+  padding-block: 8px 10px;
+}
+
+.ext-subagent-extension-tabs {
+  align-self: start;
+  flex: none;
+}
+
+.ext-subagent-extensions-page > [role="tabpanel"]:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ext-subagent-extension-category {
+  flex: 1;
+  gap: 7px;
+}
+
+.ext-subagent-extension-category > :not(.ext-subagent-extension-results) {
+  flex: none;
+}
+
+.ext-subagent-extension-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ext-subagent-extension-search > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ext-subagent-extension-search button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ext-subagent-private-skill-menu-label {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.ext-subagent-extension-muted {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+/* Keep the pager anchored even for a partial page, loading, or no results. */
+.ext-subagent-extension-results {
+  flex: 1 1 0;
+  min-height: 48px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block-start: 1px solid var(--ds-border-default);
+}
+
+.ext-subagent-extension-pagination {
+  min-height: 32px;
+}
+
+.ext-subagent-extension-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ext-subagent-extension-list li {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 48px;
+}
+
+.ext-subagent-extension-list li + li {
+  border-block-start: 1px solid var(--ds-border-default);
+}
+
+.ext-subagent-extension-list .ui-checkbox {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-inline: 2px;
+}
+
+.ext-subagent-extension-list .ui-checkbox > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.ext-subagent-extension-list .ui-checkbox > span > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ext-subagent-extension-item-name {
+  color: var(--ds-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.ext-subagent-editor > .ext-sheet-head .ext-sheet-title:focus {
+  outline: none;
+}
+
+/* Use the editor's native tool-grant checkmarks, including the mixed state. */
+.ext-subagent-extensions-page .ds-checkbox {
+  appearance: auto;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--ds-accent);
+}
+
+.ext-subagent-extensions-page .ds-checkbox::after {
+  content: none;
+}

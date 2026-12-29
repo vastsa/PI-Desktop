@@ -1,4 +1,4 @@
-# ADR 0353: Plugin-only ui/newTask desktop-control operation
+# ADR 0354: Plugin-only ui/newTask desktop-control operation
 
 - Status: Accepted
 - Date: 2026-12-22
@@ -23,8 +23,9 @@ with `PERMISSION_DENIED` and stays focus-neutral. On success it
 returns `{ ok: true }` after restoring and focusing the main window and
 delivering the existing native `newTask` application-menu command to the
 renderer. The wait for the main window is bounded and cancellable; a timeout
-or cancellation returns `TIMEOUT` (or the caller's abort reason) without
-restoring, focusing, or sending later. The renderer's current `newTask`
+or cancellation returns `TIMEOUT`, or the caller's abort reason when that
+reason is an `Error`, without restoring, focusing, or sending later. The
+renderer's current `newTask` handler keeps ownership of
 handler keeps ownership of
 blank-task reuse, project draft handling, and composer focus. The operation
 never creates a session or sends a message, and is not registered when the host

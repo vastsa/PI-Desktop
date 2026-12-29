@@ -236,11 +236,27 @@ try {
   // Restart: identity and the paired device survive; a fresh epoch resyncs.
   await stopHost();
   writeFileSync(skillFile, header + "updated while offline");
-  const again = await startHost();
+  const again = await startHost(["--pair"]);
   record("host-identity-is-stable-across-restarts", again.info.hostId === ready.info.hostId, `${ready.info.hostId} vs ${again.info.hostId}`);
   const owner3 = client(`ws://127.0.0.1:${again.info.port}/v1/racp/ws`, paired.deviceToken);
   const init3 = await owner3.client.connect();
   record("device-credential-survives-restart", init3.principal.roles.includes("owner"));
+
+  // Revocation ends a second device's live connection and refuses its return.
+  const url3 = `ws://127.0.0.1:${again.info.port}/v1/racp/ws`;
+  const phonePairing = client(url3, again.pairing.token);
+  await phonePairing.client.connect();
+  const phonePaired = await phonePairing.client.request("connection/pair", { deviceLabel: "e2e phone" });
+  await phonePairing.client.close();
+  const phone = client(url3, phonePaired.deviceToken);
+  await phone.client.connect();
+  const revocation = await owner3.client.request("session/revoke", { deviceId: phonePaired.deviceId });
+  for (let i = 0; i < 100 && phone.client.state === "connected"; i += 1) await sleep(20);
+  record("revoke-closes-live-device", revocation.revoked === true && phone.client.state === "disconnected", phone.client.state);
+  const refused = await client(url3, phonePaired.deviceToken).client.connect().then(() => "connected", errorCodeOf);
+  record("revoked-device-cannot-reconnect", refused === "REMOTE_AUTH_FAILED", String(refused));
+  record("revoke-leaves-other-devices-connected", (await owner3.client.request("connection/ping")).ok === true);
+
   const updated = await owner3.client.request("workspace/files", readSkill);
   record("skill-reread-after-restart", updated.body === "updated while offline");
   rmSync(skillFile);

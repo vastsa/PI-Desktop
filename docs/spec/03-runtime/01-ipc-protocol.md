@@ -1764,7 +1764,7 @@ User-owned MCP configuration is stored as one JSON file per id under
 Enablement is not written to those files; host-core stores it in the
 application-local `<data>/agent-capabilities/mcp.json` state file.
 
-- `mcp.list({ level, projectPath? })` → `{ servers: McpServerRecord[]; statuses: McpServerStatus[] }`
+- `mcp.list({ level, projectPath?, catalogOnly?: boolean })` → `{ servers: McpServerRecord[]; statuses: McpServerStatus[] }`
 - `mcp.active({ projectPath? })` → the effective runtime list
 - `mcp.upsert(server)` — creates or replaces the file at the requested level
 - `McpServerInput.timeoutSeconds` accepts an integer from 1 through 600.
@@ -1780,7 +1780,9 @@ project records from the global set by id or case-insensitive label before it
 filters disabled records, so a disabled project record still shadows a global
 one. The desktop-only `mcp/test` IPC action forces one connection test and
 returns its status to the MCP editor.
-The desktop's `mcp.list` IPC response probes previously ready remote connections
+With `catalogOnly: true`, Electron returns the server records and cached project
+statuses without refreshing connections or probing OAuth state. This flag is
+not forwarded to Host Core. Otherwise the desktop's `mcp.list` IPC response probes previously ready remote connections
 before reporting their status. If a server no longer responds, its row reports
 `failed` instead of retaining a stale `ready` status; Test connection retries it. A failed settings probe does not interrupt an in-flight tool call; Test connection closes the old client before retrying.
 Each user stdio MCP child starts with the resolved workspace path of the
@@ -2007,6 +2009,26 @@ written into the Markdown file.
 - `agents.setEnabled(id, enabled)`
 - `agents.disabledBuiltins` → `{ disabled: string[] }`
 - `agents.setBuiltinEnabled(id, enabled)` → `{ id, enabled }`
+
+For a private import, the renderer invokes `pi-desktop/subagent/skill-preview`
+with `{ sourceKind: "file" | "dir" }`. Electron opens a native picker. Cancellation
+returns `{ canceled: true }`; otherwise only Main supplies the selected path to
+`agents.previewPrivateSkill({ path, sourceKind })`. The result is
+`{ skill: { id, name, description? } }`, without a path or document body.
+
+`agents.create` and `agents.update` accept optional `privateSkillImports: string[]`
+containing one-use preview IDs. These append local packages to the saved role.
+Each role can own up to 16 private packages. Host keeps at most 16 previews
+and 32 MiB of pending data in memory. Previews expire after 15 minutes or
+on Host restart; expired or evicted selections must be imported again.
+The registry returns optional
+`privateSkills` metadata on that owner's record. The external management
+operations omit this field and private IDs in selection lists.
+
+For a live owning delegation, Main resolves `agents.readPrivateSkill({ id, skillId })`
+where `id` is the registered role. The result adds `body` and `baseDir` to
+`skill`. Neither direct file access by the renderer nor a generic sidecar
+proxy to the private import/read methods is allowed.
 
 The `thinkingLevel` field accepted by `agents.create` and `agents.update` may
 be a canonical thinking level, `omit`, or the empty string. The empty string
@@ -2444,7 +2466,9 @@ never accepted by the picker import channel (ADR 0181).
 ### composer/commands
 
 ```ts
-composer/commands(query?: { mode?: string; sessionId?: string }) -> { commands: ComposerCommand[] }
+// The subagent picker requests skillsOnly and uses catalogOnly on mcp.list
+// to read cached statuses without starting MCP discovery. Both default to false.
+composer/commands(query?: { mode?: string; sessionId?: string; skillsOnly?: boolean }) -> { commands: ComposerCommand[] }
 
 type ComposerCommand = {
   /** Slash name typed after "/", unique across the merged list. */

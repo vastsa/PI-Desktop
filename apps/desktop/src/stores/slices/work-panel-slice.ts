@@ -541,7 +541,14 @@ export function createWorkPanelSlice({
       // An explicit resize replaces any width lent to a reopened sidebar.
       workPanelYieldedWidth: null,
     });
-    saveWorkPanelWidth(get().workPanelWidth);
+    const { workPanelEditor, workPanelWidth, workPanelTabs, activeWorkPanelTabId } = get();
+    const resizingEditor = workPanelEditor && workPanelTabs.some((tab) =>
+      tab.id === activeWorkPanelTabId && tab.kind === "plugin" && tab.resource === workPanelEditor.ref);
+    if (!resizingEditor) saveWorkPanelWidth(workPanelWidth);
+    else if (!workPanelEditor.trial) {
+      try { localStorage.setItem(`pi.desktop.workPanel.edit:${workPanelEditor.ref}`, String(workPanelWidth)); }
+      catch { /* Storage is optional; the live width still wins. */ }
+    }
   },
   setWorkPanelYieldedWidth: (width) => {
     const next =
