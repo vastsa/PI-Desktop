@@ -65,6 +65,7 @@ export * from "./provider-sync.js";
 export * from "./model-catalog.js";
 export * from "./github-feedback.js";
 export * from "./network-proxy.js";
+export * from "./redacted-values.js";
 export * from "./attachment-limits.js";
 export * from "./attachment-formats.js";
 export * from "./image-dimensions.js";

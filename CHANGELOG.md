@@ -6,7 +6,19 @@
   tools instead of one JSON string, and Read returns the file text without
   line numbers. Copies keep the file's final newline.
 
+- Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
+  the shell controls clear and provide a Close action in the page header (#3279).
+
+- Fixed plugin agent runs stopping on correctable tool errors, losing track of
+  queued follow-ups, or reporting a settled answer as cancelled during save.
+  Runs now report sanitized failures and bound retries for safe model requests.
+
 - Each session can now run up to 64 subagents at once, up from 10.
+- Configure skills, MCP servers and plugins separately for a custom
+  subagent. Search and select sources across pages without changing builtins.
+- Paste a conversation link or send a standalone conversation UUID in the
+  desktop Composer to quote a bounded excerpt from another local project
+  without a second confirmation (#3218).
 - Press Cmd+F (Ctrl+F on Windows and Linux) to find text in the current
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,

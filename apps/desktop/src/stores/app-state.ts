@@ -453,6 +453,8 @@ export type AppState = {
   fileManagerTabReceipts: Record<string, string>;
   /** The user's preferred panel width; persisted, never below the regular minimum. */
   workPanelWidth: number;
+  /** A live editor owns the shared width, never the ordinary panel preference. */
+  workPanelEditor?: { ref: string; trial: boolean };
   /**
    * Runtime-only width a manual sidebar reopen lends to the sidebar. It ends
    * when the sidebar collapses or the user resizes the panel.

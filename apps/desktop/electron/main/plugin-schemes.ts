@@ -1,3 +1,4 @@
+import { CANVAS_SCHEME } from "./theme-canvas-protocol";
 import { protocol } from "electron";
 import { GEN_UI_SCHEME_PRIVILEGES } from "./gen-ui-protocol";
 import { PLUGIN_ASSET_SCHEME_PRIVILEGES } from "./plugin-asset-protocol";
@@ -16,6 +17,7 @@ import { STARTUP_ANIMATION_SCHEME_PRIVILEGES } from "./startup-animation-protoco
  */
 export function registerPluginSchemes(): void {
   protocol.registerSchemesAsPrivileged([
+    CANVAS_SCHEME,
     PLUGIN_ASSET_SCHEME_PRIVILEGES,
     PLUGIN_RENDERER_SCHEME_PRIVILEGES,
     GEN_UI_SCHEME_PRIVILEGES,

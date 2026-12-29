@@ -20,6 +20,8 @@ import { ApprovalBroker, type ApprovalPort } from "./approvals.js";
 import { racpError } from "./errors.js";
 import { EventHub, type SubscribeParams, type SubscribeResult, type SubscriptionSink } from "./event-log.js";
 import {
+  COMPOSER_REFERENCES,
+  type ComposerReferences,
   TRUSTED_MODE_ORIGIN,
   TRUSTED_BACKGROUND_CONTINUATION,
   type TrustedBackgroundContinuation,
@@ -37,11 +39,11 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
+import { turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
-import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
+import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, type TurnRecord } from "./turn-state.js";
 export type AgentHostOptions = {
   runtime: RuntimePort;
   sessions: SessionPort;
@@ -89,11 +91,10 @@ type TranscriptMessageReservationRecord = {
   release: () => void;
 };
 
-export type StartTurnParams = {
+export type StartTurnParams = ComposerReferences & {
   /** In-process only; a Host-started mode run continuation never queues. */
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
-  [TRUSTED_LAN_WEBUI_TURN]?: true;
   sessionId: string;
   idempotencyKey?: string;
   /** Main-private identity captured when authorizing a Live work scope. */
@@ -195,6 +196,7 @@ export class AgentHost {
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
   private readonly admissions = new Map<string, Promise<void>>();
+  private readonly revokedSubjects = new Set<string>();
 
   constructor(options: AgentHostOptions) {
     this.runtime = options.runtime;
@@ -740,6 +742,7 @@ export class AgentHost {
     action: { sendNow?: boolean; onQueued?: () => Promise<void> } = {},
     messageIdReservation?: TranscriptMessageReservation,
   ): Promise<StartTurnResult> {
+    if (this.revokedSubjects.has(principal.subject)) throw racpError("FORBIDDEN", "the principal was revoked");
     const summary = await this.requireSession(params.sessionId);
     if (
       params.expectedWorkspaceIdentity !== undefined &&
@@ -767,10 +770,7 @@ export class AgentHost {
         details: { expectedRevision: expected, revision: state.revision },
       });
     }
-    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(
-      summary.permissionMode, this.policy, principal,
-      summary.mode === "agent" && params[TRUSTED_LAN_WEBUI_TURN] === true,
-    );
+    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(summary.permissionMode, this.policy, principal);
     const admission: RacpTurnAdmission = forceQueue ? "queue" : params.admission ?? "reject_if_busy";
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];
     const backgroundContinuation = params[TRUSTED_BACKGROUND_CONTINUATION];
@@ -824,6 +824,8 @@ export class AgentHost {
         this.releaseAdmissionReservation(state.id, messageIdReservation.messageId);
       }
       turn = this.ensureTurn(state, record.id);
+      const targets = params[COMPOSER_REFERENCES];
+      if (targets?.length) turn[COMPOSER_REFERENCES] = targets;
       turn.status = "queued";
       turn.admission = "queue";
       turn.queuePosition = position;
@@ -858,6 +860,7 @@ export class AgentHost {
         userMessageId = params.input.userMessageId;
       }
       const started = await this.runtime.prompt({
+        ...(params[COMPOSER_REFERENCES] ? { [COMPOSER_REFERENCES]: params[COMPOSER_REFERENCES] } : {}),
         ...(modeOrigin ? { [TRUSTED_MODE_ORIGIN]: modeOrigin } : {}),
         ...(backgroundContinuation ? { [TRUSTED_BACKGROUND_CONTINUATION]: backgroundContinuation } : {}),
         sessionId: state.id,
@@ -1013,6 +1016,28 @@ export class AgentHost {
     return canceled;
   }
 
+  /**
+   * Refuse new turns from a revoked principal and cancel its queued ones,
+   * including a turn whose admission was already in flight.
+   */
+  async revokePrincipal(subject: string): Promise<void> {
+    this.revokedSubjects.add(subject);
+    const sessionIds = new Set([...this.queue.sessionIds(), ...this.admissions.keys()]);
+    await Promise.all([...sessionIds].map((sessionId) => this.withAdmission(sessionId, async () => {
+      const state = this.state(sessionId);
+      for (const record of this.queue.list(sessionId).filter((entry) => entry.principalSubject === subject)) {
+        const turn = this.ensureTurn(state, record.id);
+        if (turn.status === "queued" && !turn.deliveryPending && !turn.deliveredIntoTurnId) await this.cancelQueued(state, turn);
+      }
+    })));
+  }
+
+  /** The session an open approval or input request belongs to. */
+  sessionOfRequest(id: string): string | undefined {
+    return this.approvals.get(id)?.sessionId ??
+      [...this.states.keys()].find((sessionId) => this.pendingInputRequests(sessionId).some((entry) => entry.input.id === id));
+  }
+
   /** Remove a collaboration delivery from both the live and durable queue. */
   async cancelSessionMessage(principal: Principal, sessionId: string, messageId: string): Promise<boolean> {
     this.requireRole(principal, "turn/cancel");
@@ -1135,6 +1160,11 @@ export class AgentHost {
       // Pre-v41 rows stay uncertain and require explicit removal.
       return record.steerAttempted === true && record.id === messageId;
     });
+  }
+
+  /** The active turn by this module's own id, as `turn/stop` expects it. */
+  activeTurnId(sessionId: string): string | undefined {
+    return findActiveTurn(this.states.get(sessionId))?.id;
   }
 
   /** The runtime id of a live turn, optionally limited to its admitting principal. */
@@ -1437,6 +1467,7 @@ export class AgentHost {
           const started = await this.runtime.prompt({
             sessionId,
             content: record.content,
+            ...(turn[COMPOSER_REFERENCES] ? { [COMPOSER_REFERENCES]: turn[COMPOSER_REFERENCES] } : {}),
             ...(record.priority !== undefined && turn.priorityPrincipal?.pairedDevice === true && !record.startGoal && !record.sessionMessageId ? { immediateSend: true } : {}),
             startGoal: record.startGoal === true,
             ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
@@ -1516,7 +1547,7 @@ export class AgentHost {
     const steer = this.runtime.steer?.bind(this.runtime);
     if (!steer) return;
     for (let attempt = 0; attempt < PROMOTED_DELIVERY_ATTEMPTS; attempt += 1) {
-      const head = await this.withAdmission(state.id, async () => {
+      const delivery = await this.withAdmission(state.id, async () => {
         const record = this.queue.peek(state.id);
         // Receipt ledger inputs are immutable until their atomic Host claim;
         // never steer a preview into a turn that may still own a previous value.
@@ -1553,9 +1584,10 @@ export class AgentHost {
         turn.deliveryObserved = false;
         turn.deliveryFinished = false;
         turn.deliveryTurnId = this.resolveTurnId(state, runtimeTurnId);
-        return record;
+        return { head: record, targets: turn[COMPOSER_REFERENCES] };
       });
-      if (!head) return;
+      if (!delivery) return;
+      const { head, targets } = delivery;
       let accepted = false;
       let refused = false;
       let transportFailed = false;
@@ -1565,6 +1597,7 @@ export class AgentHost {
           turnId: runtimeTurnId,
           deliveryId: head.steeringMessageId!,
           content: head.content,
+          ...(targets ? { [COMPOSER_REFERENCES]: targets } : {}),
           ...(head.userMessageId ? { userMessageId: head.userMessageId } : {}),
           ...(head.voiceOrigin ? { voiceOrigin: head.voiceOrigin } : {}),
           ...(head.attachments ? { attachments: head.attachments } : {}),
@@ -1998,24 +2031,6 @@ export class AgentHost {
     let state = this.states.get(sessionId);
     if (!state) this.states.set(sessionId, (state = createSessionState(sessionId)));
     return state;
-  }
-}
-
-/** The RACP event kind that publishes one terminal turn state. */
-function turnEventKindForStatus(
-  status: RacpTurn["status"],
-): Parameters<EventHub["publish"]>[0]["kind"] {
-  switch (status) {
-    case "completed":
-      return "turn.completed";
-    case "failed":
-      return "turn.failed";
-    case "interrupted":
-      return "turn.interrupted";
-    case "canceled":
-      return "turn.canceled";
-    default:
-      throw new Error(`turn status ${status} is not terminal`);
   }
 }
 

@@ -15,6 +15,8 @@ export type Principal = {
   roles: RacpRole[];
   /** The SSH-paired desktop device, exempt from the remote ceiling by default. */
   pairedDevice?: boolean;
+  /** The Host's own user interface; never bound by the remote ceiling. */
+  local?: boolean;
   /** Set when Host policy lets approvers use the session's own mode. */
   approverOverride?: boolean;
   connectionId?: string;
@@ -52,7 +54,11 @@ export type TrustedBackgroundContinuation =
       host: object;
     };
 
-export type TurnStartRequest = {
+/** Only in-process Composer submissions can carry explicit session targets. */
+export const COMPOSER_REFERENCES: unique symbol = Symbol("pi-desktop.composerReferences");
+export type ComposerReferences = { [COMPOSER_REFERENCES]?: readonly string[] };
+
+export type TurnStartRequest = ComposerReferences & {
   /** A promoted row opening its own turn shares the steering quiet window. */
   immediateSend?: boolean;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
@@ -80,7 +86,7 @@ export type TurnStartRequest = {
  * One more user message for a turn that is already running (`send now` keeps
  * promoted messages adjacent, ADR 0265).
  */
-export type TurnSteerRequest = {
+export type TurnSteerRequest = ComposerReferences & {
   sessionId: string;
   /** The runtime id of the running turn that must receive the input. */
   turnId: string;

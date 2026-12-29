@@ -1,7 +1,7 @@
 # Remote Agent Control Rollout and Acceptance
 
 - Status: Target delivery specification; post-MVP
-- Decision: D373 / ADR 0205, amended by D374 and D375
+- Decision: D373 / ADR 0205, amended by D374, D375, D696 and D697
 - Normative protocol: `03-runtime/19-remote-agent-control-protocol.md`
 - Normative security: `05-security/02-remote-control-security.md`
 
@@ -240,6 +240,23 @@ inbound listener.
 Exit criteria: E2E-232 passes; payloads contain summaries and ids only;
 commands from an unlinked chat have no effect; the Host has no new listener.
 
+### R4 — Unified control from the user's own devices
+
+Scheduled by D696. Browser, app and Desktop clients share RACP `1.1`, and
+Desktop becomes a Host. Slices land in this order, each releasable on its own:
+
+| Slice | Delivers | Exit |
+|---|---|---|
+| U1 Protocol core | Live revocation, contract modules, portable client, idempotency ledger, backpressure, attachments | 1.0 and 1.1 peers interoperate in both directions |
+| U2 Desktop Host | Listener, device store and roles, Noise, session bindings, device settings | A phone pairs, starts a turn with an image, approves, loses the network and resumes without loss or repetition |
+| U3 WebUI | Session and workspace operations; the page moves to `RACP-WS`; private REST and SSE removed | E2E-269 to E2E-277 pass and paired browsers stay paired |
+| U4 Domains | Models and settings, capabilities, plugins, automation and system | No bound or upload channel remains on the pending list |
+| U5 Media | Embedded browser, live voice, plugin UI, each after its own ADR | Each has its own acceptance scenario |
+| U6 `pi-host` | Shared operations and optional direct listening | The app completes a session against `pi-host` |
+
+U5 depends only on U2 and may run beside U4. The listener stays off by default
+throughout.
+
 ### Unscheduled — Gateway and Host link (formerly R3)
 
 A separate Remote Gateway and the outbound Host link
@@ -248,7 +265,10 @@ and transient attachment relay. PI does not operate it: a user runs it on
 their own infrastructure and it admits clients with Host-issued device
 credentials, so there is no identity source beyond the Host (D385). Exit criteria remain those of E2E-227.
 
-### Unscheduled — Browser profile (formerly R4)
+### Reserved — `RACP-HTTP` browser profile (formerly R4)
+
+D696 moves browser clients to `RACP-WS` under the new R4 above and leaves this
+binding reserved. The text below is kept for history.
 
 `RACP-HTTP` and the cookie authentication profile for browser clients on
 both `RACP-WS` and SSE. Before it is scheduled, the browser client's first
@@ -526,3 +546,6 @@ source to the PI account service.
 D385 (2026-09-10) withdrew the identity-source clause: remote control is
 user-local by construction, and any Gateway is self-hosted and admits clients
 with Host-issued device credentials.
+
+D696 and D697 (2026-12-29) scheduled R4, unified control from the user's own
+devices, and reserved the `RACP-HTTP` browser profile.

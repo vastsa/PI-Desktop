@@ -1,7 +1,6 @@
-import { isDurableEventKind, type RacpCursor, type RacpEventEnvelope } from "@pi-desktop/shared";
-import type { RemoteHostClient } from "./remote-host-connection.js";
+import { isDurableEventKind, type RacpCursor, type RacpEventEnvelope } from "@pi-desktop/shared/racp";
 
-export type RemoteStream = {
+export type RacpStream = {
   sessionId?: string;
   cursor?: RacpCursor;
   subscriptionId?: string;
@@ -12,23 +11,28 @@ export type RemoteStream = {
 };
 type SubscribeResult = { subscriptionId: string; starting: RacpCursor; replayComplete: boolean };
 
-/** Own only this consumer's subscriptions; other raw-event consumers stay untouched. */
-export function createRemoteSubscriptions(options: {
-  client: RemoteHostClient;
+/**
+ * Subscriptions with automatic acknowledgement, de-duplication and gap
+ * detection. The Host closes a subscriber that leaves durable events
+ * unacknowledged, so every client goes through this. It owns only its own
+ * subscriptions; other raw-event consumers stay untouched.
+ */
+export function createRacpSubscriptions(options: {
+  client: { request<T = unknown>(method: string, params?: unknown): Promise<T> };
   alive: () => boolean;
   handle: (event: RacpEventEnvelope) => void;
   recover: (sessionId?: string) => void;
   log: (message: string, error: unknown) => void;
 }) {
   const { client, alive, handle, recover, log } = options;
-  const streams = new Map<string, RemoteStream>();
+  const streams = new Map<string, RacpStream>();
   const key = (id?: string) => id === undefined ? "host" : `session:${id}`;
-  const current = (stream: RemoteStream) => alive() && streams.get(key(stream.sessionId)) === stream;
+  const current = (stream: RacpStream) => alive() && streams.get(key(stream.sessionId)) === stream;
   const release = async (subscriptionId: string) => {
     try { await client.request("events/unsubscribe", { subscriptionId }); }
     catch (error) { log("remote unsubscribe failed", error); }
   };
-  const ack = (stream: RemoteStream) => {
+  const ack = (stream: RacpStream) => {
     if (!current(stream) || !stream.subscriptionId || stream.ack === undefined || stream.acknowledging) return;
     const id = stream.subscriptionId;
     stream.acknowledging = Promise.resolve().then(async () => {
@@ -50,7 +54,7 @@ export function createRemoteSubscriptions(options: {
       if (stream?.subscriptionId) await release(stream.subscriptionId);
     },
     async subscribe(sessionId?: string, cursor?: RacpCursor): Promise<boolean> {
-      const stream: RemoteStream = { ...(sessionId !== undefined ? { sessionId } : {}), ...(cursor ? { cursor } : {}), paused: false, seen: new Set() };
+      const stream: RacpStream = { ...(sessionId !== undefined ? { sessionId } : {}), ...(cursor ? { cursor } : {}), paused: false, seen: new Set() };
       streams.set(key(sessionId), stream);
       const result = await client.request<SubscribeResult>("events/subscribe", {
         scope: sessionId === undefined ? "host" : "session",

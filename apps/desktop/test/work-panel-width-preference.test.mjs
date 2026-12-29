@@ -122,3 +122,25 @@ test("a stored width below the regular minimum is restored to it on load", () =>
   installStorage();
   assert.equal(loadWorkPanelWidth(), workPanelResize.WORK_PANEL_DEFAULT_WIDTH);
 });
+
+
+test("edits persist per resource; compact trials never overwrite either preference", () => {
+  const storage = installStorage({ [STORAGE_KEY]: '{"width":520}' });
+  const get = createStore({ workPanelEditor: { ref: "demo/edit", trial: false },
+    activeWorkPanelTabId: "editor", workPanelTabs: [{ id: "editor", kind: "plugin", resource: "demo/edit" }] });
+  get().setWorkPanelWidth(840);
+  get().workPanelEditor.trial = true;
+  get().setWorkPanelWidth(360);
+  assert.equal(storage.get(`${STORAGE_KEY}.edit:demo/edit`), "840");
+  assert.equal(loadWorkPanelWidth(), 520);
+});
+
+test("resizing another tab updates only the regular panel preference", () => {
+  const key = `${STORAGE_KEY}.edit:demo/edit`;
+  const storage = installStorage({ [key]: "840" });
+  const get = createStore({ workPanelEditor: { ref: "demo/edit", trial: false },
+    activeWorkPanelTabId: "other", workPanelTabs: [{ id: "other", kind: "plugin", resource: "demo/other" }] });
+  get().setWorkPanelWidth(610);
+  assert.equal(loadWorkPanelWidth(), 610);
+  assert.equal(storage.get(key), "840");
+});

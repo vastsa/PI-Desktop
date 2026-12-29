@@ -15,7 +15,7 @@
    *   load(): Promise<{ projects, sessions }>,
    *   go(hash), projectHash(id), sessionHash(id),
    *   onSignOut(opener), menu(kind, item, title, opener),
-   *   device(): string,
+   *   device(): string, canManage(): boolean,
    * }
    */
   window.createLanRail = (deps) => {
@@ -84,6 +84,10 @@
 
     const scroller = el("div", { class: "rail-scroll" });
     const device = el("span", { class: "rail-title" });
+    // Its own page: Desktop's Settings, for a device with Full control.
+    const settings = el("a", { href: "/settings.html", class: "rail-item rail-settings", hidden: true }, [
+      icon("settings", "sm"), el("span", { class: "rail-title", text: t("settings") }),
+    ]);
     const scrim = el("div", { class: "rail-scrim", "aria-hidden": "true", onclick: () => close() });
     root.setAttribute("aria-label", t("navigation"));
     root.replaceChildren(
@@ -101,6 +105,7 @@
       scroller,
       el("div", { class: "rail-foot" }, [
         link(deps.archived, "archived", [icon("archive", "sm"), el("span", { class: "rail-title", text: t("archivedView") })]),
+        settings,
         el("div", { class: "rail-device" }, [
           icon("pair", "sm"),
           device,
@@ -117,6 +122,7 @@
 
     function paint() {
       device.textContent = deps.device();
+      settings.hidden = !deps.canManage();
       if (data) {
         // Running work always stays listed; otherwise a short recent list.
         const running = data.sessions.filter((item) => item.status === "running").length;

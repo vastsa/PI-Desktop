@@ -126,6 +126,7 @@ const pending = new Map();
 const invocations = new Map();
 const invocationContext = new AsyncLocalStorage();
 const userGestureContext = new AsyncLocalStorage();
+const panelCallContext = new AsyncLocalStorage();
 let nextCallId = 1;
 
 function runWithUserGesture(token, callback) {
@@ -175,6 +176,7 @@ function call(api, args = []) {
           api,
           args,
           ...(invocation ? { invocationId: invocation.id } : {}),
+          ...(api === "themes.trial" && !invocation ? { panelCallId: panelCallContext.getStore() } : {}),
           ...(typeof gestureToken === "string" && gestureToken ? { userGestureToken: gestureToken } : {}),
         },
         // An async delivery failure means the channel to the broker is gone:
@@ -302,6 +304,8 @@ function buildApi() {
       setTheme: (themeId) => call("app.setTheme", [themeId]),
     },
     themes: {
+      preview: (input) => call("themes.preview", [input]),
+      trial: (themeId) => call("themes.trial", [themeId]),
       upsert: (input) => call("themes.upsert", [input]),
       remove: (themeId) => call("themes.remove", [themeId]),
       list: () => call("themes.list"),
@@ -430,6 +434,7 @@ function buildApi() {
       list: (path, options) => call("fs.list", options === undefined ? [path] : [path, options]),
       remove: (path) => call("fs.remove", [path]),
       requestDirectory: () => call("fs.requestDirectory"),
+      projectRoot: (input) => call("fs.projectRoot", [input]),
     },
     agent: {
       setSessionContext: async (key) => { await call("agent.setSessionContext", [key]); },
@@ -771,7 +776,9 @@ async function handleParentCall(method, payload, invocationId, callId, gestureTo
         error.code = "UNSUPPORTED";
         throw error;
       }
-      return runWithUserGesture(gestureToken, () => invoke(String(payload?.channel ?? ""), payload?.payload ?? {}));
+      return panelCallContext.run(callId, () =>
+        runWithUserGesture(gestureToken, () => invoke(String(payload?.channel ?? ""), payload?.payload ?? {})),
+      );
     }
     case "provider.oauth": {
       const handle = pluginModule?.onProviderOAuth;
@@ -827,8 +834,11 @@ async function handleParentCall(method, payload, invocationId, callId, gestureTo
       try {
         const result = await invocationContext.run(invocation, () => execute(payload?.args, {
           sessionId: payload?.sessionId,
-          ...(payload?.runId ? { runId: payload.runId, agentId: payload.agentId, projectId: payload.projectId } : {}),
+          ...(payload?.runId ? { runId: payload.runId, projectId: payload.projectId } : {}),
           turnId: payload?.turnId,
+          ...(payload?.agentId ? { agentId: payload.agentId } : {}),
+          ...(payload?.agentRole ? { agentRole: payload.agentRole } : {}),
+          ...(payload?.toolCallId ? { toolCallId: payload.toolCallId } : {}),
           mode: payload?.mode,
           modelKey: payload?.modelKey,
           thinkingLevel: payload?.thinkingLevel,

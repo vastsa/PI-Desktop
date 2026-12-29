@@ -18,10 +18,10 @@
   const TODO_STATUSES = new Set(Object.keys(STATUS_KEY));
 
   /**
-   * deps: { t, el, icon, api, enc }
+   * deps: { t, el, icon, call }
    */
   window.createLanContextCard = (deps) => {
-    const { t, el, icon, api, enc } = deps;
+    const { t, el, icon, call } = deps;
 
     const title = el("h2", { id: "context-title", class: "context-title", text: t("contextTitle") });
     const branch = el("span", { id: "context-branch", class: "context-branch", hidden: true });
@@ -236,7 +236,7 @@
         render();
       }
       try {
-        const value = await api("GET", `/v1/sessions/${enc(id)}/context`);
+        const value = await call("session/context", { sessionId: id });
         if (serial !== request || !open || sessionId !== id) return;
         data = normalize(value);
         failed = false;

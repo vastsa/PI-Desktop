@@ -48,6 +48,70 @@ export function parseSessionLinks(text: string): string[] {
   return found;
 }
 
+/** Strip CommonMark backtick code spans by matching exact backtick run lengths. */
+function stripInlineCodeSpans(text: string): string {
+  if (!text.includes("`")) return text;
+  let result = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "`") {
+      result += text[i++];
+      continue;
+    }
+    let runEnd = i;
+    while (runEnd < text.length && text[runEnd] === "`") runEnd++;
+    const runLen = runEnd - i;
+    let j = runEnd;
+    let matchedEnd = -1;
+    while (j < text.length) {
+      if (text[j] !== "`") {
+        j++;
+        continue;
+      }
+      let closeEnd = j;
+      while (closeEnd < text.length && text[closeEnd] === "`") closeEnd++;
+      if (closeEnd - j === runLen) {
+        matchedEnd = closeEnd;
+        break;
+      }
+      j = closeEnd;
+    }
+    if (matchedEnd !== -1) {
+      result += " ";
+      i = matchedEnd;
+    } else {
+      result += text.slice(i, runEnd);
+      i = runEnd;
+    }
+  }
+  return result;
+}
+
+/** Only explicit prose links or a standalone conversation UUID can cross projects. */
+export function explicitSessionTargets(content: string): string[] {
+  const text = content.trim();
+  if (text.startsWith("/")) return [];
+  const bare = /^(?:(?:读取|查看|引用|请读取|read|open)\s*)?(?:(?:会话|对话|session)\s*(?:id)?\s*[:：]?\s*)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[。.]?$/i.exec(text);
+  if (bare) return [bare[1].toLowerCase()];
+  if (!text.includes(SESSION_LINK_SCHEME + "://")) return [];
+
+  // Resume prose only after a matching fence. An unfinished example stays excluded.
+  let fence = "";
+  const prose = text.split(/\r\n?|\n/).filter(line => {
+    const marker = /^[ \t]*(\x60{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      return false;
+    }
+    if (marker && !(marker[1].startsWith("\x60") && marker[2].includes("\x60"))) {
+      fence = marker[1];
+      return false;
+    }
+    return !/^[ \t]*>/.test(line);
+  });
+  return parseSessionLinks(stripInlineCodeSpans(prose.join("\n")));
+}
+
 /** Whether one token is a session link, used by renderer mention parsing. */
 export function isSessionLinkToken(token: string): boolean {
   return parseSessionLinks(token).length > 0;

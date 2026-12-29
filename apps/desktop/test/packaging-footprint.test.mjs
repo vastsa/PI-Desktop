@@ -341,7 +341,7 @@ test("main output is minified without renaming and shares one Pi SDK copy", () =
   assert.match(mainConfig, /minify:\s*"esbuild"/);
   // Packaged builds ship no source maps; identifiers keep stack traces readable.
   assert.match(mainConfig, /minifyIdentifiers:\s*false/);
-  assert.match(mainConfig, /plugins:\s*\[dedupeMainPackages\(\)\]/);
+  assert.match(mainConfig, /plugins:\s*\[dedupeMainPackages\(\)[,\]]/);
   assert.match(
     viteConfigSource,
     /MAIN_SHARED_PACKAGES = \["@earendil-works\/pi-ai", "typebox"\]/,

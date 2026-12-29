@@ -4,6 +4,12 @@
 - Date: 2026-12-02
 - Related: [LAN WebUI](../spec/01-product/03-lan-webui-mvp.md), [LAN tool approvals](lan-webui-tool-approvals.md), [Turn permission ceiling](turn-permission-ceiling.md)
 
+> [Unified control](racp-unified-control.md) replaces the in-process LAN turn marker with the
+> Desktop Host policy `remoteMaxPermissionMode: "auto"` plus
+> `applyCeilingToPairedDevices: true`, and the per-device approval switch with
+> device roles. The `auto` ceiling and durable safeguards are unchanged. The
+> WebUI has migrated, so the marker and the switch no longer exist.
+
 ## Context
 
 The paired browser always started its turns with an Ask ceiling. Desktop's

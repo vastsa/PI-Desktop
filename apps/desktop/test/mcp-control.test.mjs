@@ -21,6 +21,22 @@ const {
   tokensEqual,
 } = await import("../electron/main/mcp-control.ts");
 
+test("management reads do not publish subagent-private skill metadata or selection IDs", async () => {
+  const role = { name: "owner", privateSkills: [{ id: "subagent:private", name: "Private note" }],
+    extensionLoading: { skills: { mode: "auto", include: ["public", "subagent:private"] } } };
+  const controller = createMcpControlController({
+    channels: { subagentList: "list", subagentCatalog: "catalog", subagentRead: "read" },
+    invoke: async channel => channel === "read" ? { subagent: role, body: "instructions" } : { subagents: [role] },
+  });
+  for (const operation of ["subagent/list", "subagent/catalog", "subagent/read"]) {
+    const result = await controller.invoke({ operation });
+    const visible = result.subagent ?? result.subagents[0];
+    assert.deepEqual(visible, { name: "owner", extensionLoading: { skills: { mode: "auto", include: ["public"] } } });
+  }
+  assert.equal(role.privateSkills.length, 1);
+  assert.equal(role.extensionLoading.skills.include.length, 2);
+});
+
 test("the plugin and MCP paths share desktop operation validation", async () => {
   const calls = [];
   const controller = createMcpControlController({

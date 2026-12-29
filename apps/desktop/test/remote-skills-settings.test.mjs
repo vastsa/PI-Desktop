@@ -69,3 +69,23 @@ test("remote settings never touch local documents, pickers, external tools or ei
   }
   assert.deepEqual(calls, []);
 });
+
+test("subagent writes send extension overrides unchanged through the existing Host RPC", async () => {
+  const { calls, invoke } = fixture();
+  const extensionLoading = {
+    skills: { mode: "follow", include: ["global:Review/API"] },
+    mcp: { mode: "auto", include: [] },
+    plugins: { mode: "off" },
+  };
+  const subagent = { id: "worker", description: "Review", extensionLoading };
+  await invoke("subagentCreate", subagent);
+  await invoke("subagentUpdate", { id: "worker", extensionLoading });
+  await invoke("subagentUpdate", { id: "worker", extensionLoading: {} });
+  await invoke("subagentUpdate", { id: "worker", description: "Keep the overrides" });
+  assert.deepEqual(calls, [
+    ["agents.create", { subagent }],
+    ["agents.update", { id: "worker", subagent: { extensionLoading } }],
+    ["agents.update", { id: "worker", subagent: { extensionLoading: {} } }],
+    ["agents.update", { id: "worker", subagent: { description: "Keep the overrides" } }],
+  ]);
+});

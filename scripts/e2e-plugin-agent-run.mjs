@@ -18,6 +18,9 @@ function reply(response, step) {
     ["plugin_demo_runs_lookup", {}], ["Write", { path: "note.txt", content: "scratch-only" }],
     ["Read", { path: "note.txt" }], [],
     ["Delegate", { target: "research", text: "read project note" }],
+    ["Read", { path: "missing.txt" }],
+    ["Edit", { path: "note.txt", old_string: "missing", new_string: "wrong" }],
+    ["Grep", { pattern: "[" }],
   ][step];
   const delta = name ? { tool_calls: [{ index: 0, id: "call_" + step, type: "function",
     function: { name, arguments: JSON.stringify(args) } }] } : { content: "done" };
@@ -35,11 +38,21 @@ test("plugin agent: cache routing survives host restart without sharing history"
   const path = join(root, "fixture");
   const host = new Host(resolveHostBinary(), dataDir, { env: { PI_DESKTOP_AGENTS_DIR: join(root, "agents") } });
   const requests = [];
+  let throttled;
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    requests.push(JSON.parse(Buffer.concat(chunks).toString()));
-    reply(res, (requests.length - 1) % 4);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    // Throttle only the request following a successful scratch write.
+    if (requests.length === 3 && !throttled) {
+      throttled = body;
+      res.writeHead(429, { "Retry-After": "0" });
+      res.end();
+      return;
+    }
+    requests.push(body);
+    const steps = [5, 0, 1, 6, 7, 2, 3];
+    reply(res, steps[(requests.length - 1) % steps.length]);
   });
   const saved = [];
   const runtime = new PluginRuntime({
@@ -75,7 +88,7 @@ test("plugin agent: cache routing survives host restart without sharing history"
         const events = [];
         const result = await pi.agent.run({ agentId: "worker", modelKey: "local/fixture", system: "Stable instructions",
           onEvent: event => events.push(event),
-          messages: [{ role: "user", content: id }], tools: ["plugin_demo_runs_lookup", "Write", "Read"],
+          messages: [{ role: "user", content: id }], tools: ["plugin_demo_runs_lookup", "Write", "Read", "Edit", "Grep"],
           keepTemporaryChat: id === "second" });
         if (!events.some(event => event.runId === result.runId && event.type === "text" && event.text === "done")) {
           throw Error("Missing streamed text for " + result.stopReason);
@@ -94,7 +107,10 @@ test("plugin agent: cache routing survives host restart without sharing history"
     const result = JSON.parse(runtime.drainToasts()[0]);
     assert.equal(result.stopReason, "completed", JSON.stringify(result));
     assert.equal(result.text, "done");
-    assert.equal(result.toolCalls, 3);
+    assert.equal(result.turns, 7);
+    assert.equal(result.toolCalls, 6);
+    assert.equal(result.retryCount ?? 0, id === "first" ? 1 : 0);
+    assert.equal(result.recoveredToolErrors, 3);
     assert.deepEqual(await readdir(join(dataDir, "plugin-agent-runs")), []);
     return result;
   };
@@ -106,15 +122,19 @@ test("plugin agent: cache routing survives host restart without sharing history"
   assert.notEqual(a.runId, b.runId);
   assert.ok(b.sessionId);
   assert.deepEqual(saved, [b.sessionId]);
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 14);
+  assert.deepEqual(throttled.messages, requests[3].messages);
   assert.ok(requests[0].prompt_cache_key);
   for (const body of requests) {
     assert.equal(body.prompt_cache_key, requests[0].prompt_cache_key);
     assert.deepEqual(body.tools, requests[0].tools);
   }
-  assert.match(JSON.stringify(requests[1].messages), /PERMISSION_DENIED/);
-  assert.match(JSON.stringify(requests[3].messages), /scratch-only/);
-  assert.doesNotMatch(JSON.stringify(requests[4].messages), /first|scratch-only/);
+  assert.match(JSON.stringify(requests[1].messages.at(-1)), /FILE_NOT_FOUND/);
+  assert.match(JSON.stringify(requests[2].messages.at(-1)), /PERMISSION_DENIED/);
+  assert.match(JSON.stringify(requests[4].messages.at(-1)), /EDIT_NO_MATCH/);
+  assert.match(JSON.stringify(requests[5].messages.at(-1)), /INVALID_PATTERN/);
+  assert.match(JSON.stringify(requests[6].messages.at(-1)), /scratch-only/);
+  assert.doesNotMatch(JSON.stringify(requests[7].messages), /first|scratch-only/);
   await host.restart();
   assert.equal((await list()).length, before.length + 1);
   assert.deepEqual(await host.call("projects.list"), projects);

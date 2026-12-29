@@ -4,6 +4,9 @@
 - Date: 2026-11-27
 - Related: [LAN WebUI pairing](lan-webui-code-pairing.md), [LAN WebUI MVP](../spec/01-product/03-lan-webui-mvp.md)
 
+> [Unified control](racp-unified-control.md) replaced these endpoints with
+> `session/models` and `session/selectModel`; the rules are unchanged.
+
 ## Context
 
 A person continuing work on the phone needs to choose a model before sending.

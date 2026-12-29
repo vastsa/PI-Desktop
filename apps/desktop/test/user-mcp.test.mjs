@@ -431,6 +431,12 @@ test("mcp.list reports over-cap flags for the queried project, not the open work
   rt.setRecords(servers, viewed);
   await rt.toolsForProject(viewed);
 
+  const originalRefresh = rt.refreshStatuses;
+  rt.refreshStatuses = () => assert.fail("picker must not refresh server connections");
+  const catalog = await handlers.get(IPC.invoke.mcpList)({ projectPath: viewed, catalogOnly: true });
+  assert.equal(catalog.servers.length, 17);
+  assert.ok(catalog.statuses.some(status => status.skippedOverCap));
+  rt.refreshStatuses = originalRefresh;
   const viewedList = await handlers.get(IPC.invoke.mcpList)({ projectPath: viewed });
   const viewedStatuses = viewedList.statuses.filter((status) => status.skippedOverCap).map((status) => status.serverId);
   assert.deepEqual(viewedStatuses, ["server-16"]);

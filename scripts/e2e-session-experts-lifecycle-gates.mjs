@@ -22,10 +22,11 @@
  * 4. Idle `Agent <-> PTC` switching + tool surface rebuild + running-turn `AGENT_BUSY` + Expert `baseModes` rejection
  * 5. Scheduled `reusable_session` skips Expert sessions (and reuses non-Expert sessions)
  * 6. Remote workspace `EXPERT_UNSUPPORTED_SURFACE` on both `session/create` and `session/moveProject`
- * 7. LAN WebUI real HTTP server `readOnly: true, readOnlyReason: "expert"` + HTTP `409 READ_ONLY`
+ * 7. LAN WebUI real listener over RACP: `readOnly: true, readOnlyReason: "expert"`, model choice `READ_ONLY`, retired REST `410`
  * 8. Migration idempotency across real Electron restart (Epoch 2 Goal on `legacy-ptc-pure-1` retained as `paused`)
  */
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   copyCompanionExamplePlugins,
@@ -42,6 +43,8 @@ import {
   sqliteJson,
   startConfigurableStub,
 } from "./e2e/session-experts-fixtures.mjs";
+
+const { WebSocket } = createRequire(new URL("../apps/desktop/package.json", import.meta.url))("ws");
 
 // A seeded v40 database runs the v40 -> v41 Epoch 2 step and then every later
 // migration, so assert the current Rust schema version instead of v41.
@@ -1002,8 +1005,8 @@ async function main() {
     );
 
     // =========================================================================
-    // Scenario 7 — LAN WebUI Real HTTP Server `readOnly: true, readOnlyReason: "expert"`
-    //              + HTTP `409 READ_ONLY`
+    // Scenario 7 — LAN WebUI over RACP: `readOnly: true, readOnlyReason: "expert"`,
+    //              model choice `READ_ONLY`, retired REST `410`
     // =========================================================================
     const lanPort = await freePort();
     const lanStartRes = await ipcInvoke(renderer, "pi-desktop/lan-webui/admin", {
@@ -1035,61 +1038,49 @@ async function main() {
       `origin=${lanOrigin}, status=${pairResp.status}, body=${JSON.stringify(pairBody)}, hasCookie=${Boolean(lanCookie)}`,
     );
 
-    // Fetch /v1/sessions (paginating if needed) and /v1/sessions/:sExpert
+    const { RacpClient, webSocketTransport } = await import(new URL("../packages/racp-client/dist/index.js", import.meta.url));
+    const PageSocket = class extends WebSocket {
+      constructor(url, protocols) {
+        super(url, protocols, { headers: { Cookie: lanCookie, Origin: lanOrigin } });
+      }
+    };
+    const page = new RacpClient({
+      transport: webSocketTransport({ url: `${lanOrigin.replace("http", "ws")}/v1/racp/ws`, WebSocket: PageSocket }),
+      client: { name: "e2e", version: "1" },
+    });
+    await page.connect();
     const allLanSessions = [];
-    let cursor = null;
-    for (let page = 0; page < 10; page += 1) {
-      const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      const listResp = await fetch(`${lanOrigin}/v1/sessions${qs}`, {
-        headers: { Cookie: lanCookie },
-      });
-      const listBody = await listResp.json().catch(() => null);
-      if (Array.isArray(listBody?.items)) allLanSessions.push(...listBody.items);
-      cursor = listBody?.nextCursor ?? null;
+    let cursor;
+    for (let index = 0; index < 10; index += 1) {
+      const result = await page.call("session/catalog", cursor ? { cursor } : {});
+      allLanSessions.push(...result.items);
+      cursor = result.nextCursor;
       if (!cursor) break;
     }
     const lanExpertEntry = allLanSessions.find((s) => s.id === sExpert);
     const lanPlainEntry = allLanSessions.find((s) => s.id === plainSessionId);
-
-    const detailResp = await fetch(`${lanOrigin}/v1/sessions/${encodeURIComponent(sExpert)}`, {
-      headers: { Cookie: lanCookie },
-    });
-    const detailBody = await detailResp.json().catch(() => null);
+    const detail = await page.call("session/conversation", { sessionId: sExpert });
 
     check(
-      '7b. LAN WebUI GET /v1/sessions & /v1/sessions/:id mark Expert readOnly=true (readOnlyReason="expert") and plain session readOnly=false',
+      '7b. LAN WebUI catalog and conversation mark Expert readOnly=true (readOnlyReason="expert") and plain session readOnly=false',
       lanExpertEntry?.readOnly === true &&
         lanExpertEntry?.readOnlyReason === "expert" &&
         lanPlainEntry?.readOnly === false &&
-        detailResp.status === 200 &&
-        detailBody?.session?.readOnly === true &&
-        detailBody?.session?.readOnlyReason === "expert" &&
-        detailBody?.canSelectModel === false,
-      `listExpert=${JSON.stringify(lanExpertEntry && { readOnly: lanExpertEntry.readOnly, readOnlyReason: lanExpertEntry.readOnlyReason })}, listPlain=${JSON.stringify(lanPlainEntry && { readOnly: lanPlainEntry.readOnly, readOnlyReason: lanPlainEntry.readOnlyReason })}, detailStatus=${detailResp.status}, canSelectModel=${detailBody?.canSelectModel}`,
+        detail.session.readOnly === true &&
+        detail.session.readOnlyReason === "expert" &&
+        detail.canSelectModel === false,
+      JSON.stringify({ expert: lanExpertEntry, plain: lanPlainEntry, detail: detail.session, canSelectModel: detail.canSelectModel }),
     );
 
-    const meResp = await fetch(`${lanOrigin}/v1/me`, {
-      headers: { Cookie: lanCookie },
-    });
-    const meBody = await meResp.json().catch(() => null);
-    const csrfToken = meBody?.csrf ?? "";
-
-    const turnResp = await fetch(`${lanOrigin}/v1/sessions/${encodeURIComponent(sExpert)}/turns`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: lanCookie,
-        "X-CSRF-Token": csrfToken,
-        Origin: lanOrigin,
-      },
-      body: JSON.stringify({ text: "Attempt turn against read-only Expert session via LAN WebUI" }),
-    });
-    const turnBody = await turnResp.json().catch(() => null);
+    const modelCode = await page.call("session/models", { sessionId: sExpert }).then(() => "accepted", (error) => error.code);
+    const retired = await fetch(`${lanOrigin}/v1/sessions`, { headers: { Cookie: lanCookie } });
+    const retiredBody = await retired.json().catch(() => null);
     check(
-      "7c. LAN WebUI POST /v1/sessions/:sExpert/turns rejects Expert session with HTTP 409 READ_ONLY",
-      meResp.status === 200 && Boolean(csrfToken) && turnResp.status === 409 && turnBody?.code === "READ_ONLY",
-      `meStatus=${meResp.status}, turnStatus=${turnResp.status}, turnBody=${JSON.stringify(turnBody)}`,
+      "7c. LAN WebUI refuses a model choice for the Expert session and answers the retired REST route with 410",
+      modelCode === "READ_ONLY" && retired.status === 410 && retiredBody?.code === "RELOAD_REQUIRED",
+      `model=${modelCode}, retired=${retired.status} ${JSON.stringify(retiredBody)}`,
     );
+    await page.close();
 
     const lanStopRes = await ipcInvoke(renderer, "pi-desktop/lan-webui/admin", { kind: "stop" });
     lanStarted = Boolean(lanStopRes?.data?.running);
