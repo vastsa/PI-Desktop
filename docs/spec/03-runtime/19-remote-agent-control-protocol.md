@@ -1188,6 +1188,11 @@ behaves alike and no second authenticated endpoint exists:
    bytes succeeds, anything else at a wrong offset is rejected.
 3. `attachment/complete` triggers verification of size, hash and content type.
 
+Without `sessionId` the file is for the Host itself and needs `owner`. It waits in
+a private directory until an operation takes its id (`plugin/installFromPackage`,
+`skill/import`), which removes it whatever the outcome. No operation accepts a path
+in its place, and such a file cannot be attached to a turn.
+
 Downloads use `blob/read { ref, offset, length }`. `ref` is the content address
 (`attachments/<sha256>`) a transcript attachment carries; it is never a path.
 `turn/start` takes attachment ids in `input.attachments`.

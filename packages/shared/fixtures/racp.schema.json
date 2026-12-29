@@ -1895,7 +1895,6 @@
     "type": "object",
     "required": [
       "id",
-      "sessionId",
       "name",
       "mimeType",
       "sizeBytes",
@@ -7617,7 +7616,6 @@
       "params": {
         "type": "object",
         "required": [
-          "sessionId",
           "name",
           "mimeType",
           "sizeBytes",
@@ -7656,7 +7654,6 @@
             "type": "object",
             "required": [
               "id",
-              "sessionId",
               "name",
               "mimeType",
               "sizeBytes",
@@ -7780,7 +7777,6 @@
             "type": "object",
             "required": [
               "id",
-              "sessionId",
               "name",
               "mimeType",
               "sizeBytes",
@@ -8955,6 +8951,40 @@
       },
       "result": {}
     },
+    "skill/import": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "attachmentId"
+        ],
+        "properties": {
+          "attachmentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
     "skill/importScan": {
       "role": "owner",
       "idempotency": "none",
@@ -9540,6 +9570,24 @@
           }
         }
       }
+    },
+    "plugin/installFromPackage": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "attachmentId"
+        ],
+        "properties": {
+          "attachmentId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
     },
     "market/refresh": {
       "role": "owner",

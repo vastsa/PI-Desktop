@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -29,6 +29,9 @@ const helpers = String.raw`
   const activeTabShown = () => { const rect = document.querySelector(".settings-nav-item.active").getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; };
   /** Where a slide-in ends: a slow machine can still be playing it, and an endless one has no end. */
   const settled = () => { for (const motion of document.getAnimations()) if (Number.isFinite(motion.effect?.getComputedTiming().endTime)) motion.finish(); };
+  /** What the system's file picker would answer. */
+  const choose = (name, text) => { HTMLInputElement.prototype.click = function () { delete HTMLInputElement.prototype.click; const data = new DataTransfer(); if (name) data.items.add(new File([text], name)); this.files = data.files; this.dispatchEvent(new Event(name ? "change" : "cancel")); }; };
+  const toast = (text) => wait(() => document.documentElement.innerText.includes(text), text);
   const overflow = () => document.documentElement.scrollWidth - innerWidth;
   /** Rows whose control covers their text, measured on the text itself: it can spill out of its box. */
   const covered = () => [...document.querySelectorAll(".settings-row")].filter((row) => {
@@ -62,6 +65,7 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
   const installs = (id, more) => fixture.racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: id, version: "2.0.0", phase: "download", attempt: 1, attempts: 2, source: "mirror-a", ...more });
   const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
+  const uploaded = [];
   const fixture = await webui(t, { assets });
   fixture.handlers.set({
     [IPC.invoke.settingsGet]: () => ({ ...settings }),
@@ -92,6 +96,8 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     },
     [IPC.invoke.mcpUpsert]: (next) => { Object.assign(mcp, next); return { server: mcp }; },
     [IPC.invoke.skillList]: ({ level } = {}) => ({ skills: level === "project" ? [] : [{ id: "review", name: "Review", description: "Reviews a change", enabled: true, source: "created", path: "/x/SKILL.md", sizeBytes: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] }),
+    [IPC.invoke.skillImport]: async ({ uploadPath }) => { uploaded.push(await readFile(uploadPath, "utf8")); return { skill: { id: "new", name: "Uploaded" } }; },
+    [IPC.invoke.pluginInstallFromPackage]: async ({ uploadPath }) => { uploaded.push(await readFile(uploadPath, "utf8")); return { result: { plugin: plugins[0], upgraded: false, permissionDiff: [] } }; },
     [IPC.invoke.skillBuiltinList]: () => ({ builtins: [{ id: "b", name: "Built in", enabled: true }] }),
     [IPC.invoke.subagentList]: () => ({ subagents: [{ id: "scout", name: "scout", description: "Looks around", enabled: true, tools: ["Read"], path: "/x/scout.md", sizeBytes: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] }),
     [IPC.invoke.subagentCatalog]: () => ({ subagents: [], builtins: [], diagnostics: [], projectPath: null }),
@@ -169,7 +175,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -307,7 +313,7 @@ test("an owner configures and installs plugins from a phone", { timeout: 90_000 
     assert.ok(fits, `the dialog fits the phone in step ${index + 1}`);
     assert.doesNotMatch(text, /only available on the computer|plugin-secret-value|Open panel/i);
   }
-  assert.deepEqual(results[1].actions, ["checkUpdates", "applyAutoUpdates"], "nothing that needs the computer's files");
+  assert.deepEqual(results[1].actions, ["checkUpdates", "applyAutoUpdates", "installPackage"], "nothing that needs the computer's folders");
   assert.deepEqual(results[1].values, ["********", "5"]);
   assert.deepEqual(plugins[0].settings.map(({ value }) => value), ["plugin-secret-value", 9], "saving without touching the key keeps it");
   const requests = channels(received, IPC.invoke.marketInstall);
@@ -315,6 +321,25 @@ test("an owner configures and installs plugins from a phone", { timeout: 90_000 
   assert.deepEqual(requests[0].grantedPermissions.toSorted(), ["fs.read", "net.fetch"], "what the phone's user accepted");
   assert.match(results[4].text, /Enable automatic updates/, "the switch says what it does");
   assert.doesNotMatch(results[6].text, /failed/i, "stopping is not a failure");
+});
+
+test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {
+  const { results, problems, uploaded } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("Skills");
+     const button = await wait(() => [...document.querySelectorAll(".settings-content button")].find((item) => /file/i.test(item.innerText)), "the import button");
+     choose("review.md", "# Review"); button.click(); await toast("Uploaded");
+     return { overflow: overflow(), text: document.documentElement.innerText };`,
+    `document.querySelector('a[href="#plugins"]').click(); const menu = await wait(() => document.querySelector(".plugins-header-menu"), "the plugins page");
+     const install = async () => { menu.click(); (await wait(() => document.querySelector('[data-action="installPackage"]'), "the action")).click(); };
+     choose(null); await install(); await new Promise((resolve) => setTimeout(resolve, 300));
+     const quiet = !/acme\.piplug|installed from/i.test(document.documentElement.innerText);
+     choose("acme.piplug", "package"); await install(); await toast("acme.piplug");
+     await new Promise((resolve) => setTimeout(resolve, 600)); return { quiet, overflow: overflow() };`,
+  ]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(uploaded, ["# Review", "package"]);
+  assert.ok(results[1].quiet, "choosing nothing installs nothing");
+  for (const { overflow } of results) assert.ok(overflow <= 0);
 });
 
 test("a device without Full control is told so and reads nothing", { timeout: 60_000 }, async (t) => {

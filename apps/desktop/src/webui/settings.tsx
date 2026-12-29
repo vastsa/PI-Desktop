@@ -34,6 +34,13 @@ function followSystemTheme() {
   apply();
 }
 
+const pickFile = (accept: string) => new Promise<File | null>((resolve) => {
+  const input = Object.assign(document.createElement("input"), { type: "file", accept });
+  input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+  input.addEventListener("cancel", () => resolve(null));
+  input.click();
+});
+
 /** `#plugins` is its own page beside Settings, as on Desktop. */
 const readPage = () => (location.hash === "#plugins" ? "plugins" : "settings");
 
@@ -104,6 +111,12 @@ async function start() {
   });
   const host = createRacpBridge({
     call: link.call,
+    async uploadPicked(accept) {
+      const file = await pickFile(accept);
+      if (!file) return null;
+      useAppStore.getState().showToast(i18n.t("lan:web.uploading", { name: file.name }), { variant: "info" });
+      return link.uploadToHost(file);
+    },
     signInHint: () => i18n.t("lan:web.signIn"),
     // Compared with what Desktop's own save would write for the same snapshot.
     savedSettings: () => { const { settings } = useAppStore.getState(); return settings && settingsWritePayload(settings); },

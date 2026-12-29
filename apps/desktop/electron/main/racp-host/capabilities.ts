@@ -9,6 +9,7 @@ import {
   IPC, redactServer, restoreServer, type CredentialedServer, type McpServerInput, type McpServerRecord, type McpServerStatus,
 } from "@pi-desktop/shared";
 import type { RacpImportCandidate, RacpImportResult, RacpImportScan } from "@pi-desktop/shared/racp";
+import type { HostUploads } from "./admin";
 
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
 type Scrub = <T>(value: T, secrets: readonly string[]) => T;
@@ -22,7 +23,7 @@ const secretsOf = (servers: ReadonlyArray<CredentialedServer | undefined>): stri
 
 const importKey = ({ sourcePath, rawKey, source }: RacpImportCandidate) => JSON.stringify([source, sourcePath, rawKey]);
 
-export function createCapabilityOperations({ invoke, scrub }: { invoke: Invoke; scrub: Scrub }): RacpAdminAccess {
+export function createCapabilityOperations({ invoke, scrub, uploads }: { invoke: Invoke; scrub: Scrub; uploads: HostUploads }): RacpAdminAccess {
   /** Candidates of recent scans with their real values, for the import that follows. */
   let scanned = new Map<string, RacpImportCandidate & CredentialedServer>();
 
@@ -103,6 +104,8 @@ export function createCapabilityOperations({ invoke, scrub }: { invoke: Invoke; 
     "skill/transfer": (input) => invoke(IPC.invoke.skillTransfer, input),
     "skill/marketSearch": (input) => invoke(IPC.invoke.skillMarketSearch, input),
     "skill/marketFetch": (input) => invoke(IPC.invoke.skillMarketFetch, input),
+    "skill/import": ({ attachmentId, ...target }, { subject }) =>
+      uploads.consume(attachmentId, subject, (uploadPath) => invoke(IPC.invoke.skillImport, { ...target, sourceKind: "file", mode: "copy", uploadPath })),
     "skill/importScan": ({ projectPath }) => invoke(IPC.invoke.skillImportScan, projectPath ? { projectPath } : {}),
     "skill/importRun": (input) => invoke(IPC.invoke.skillImportRun, input),
 

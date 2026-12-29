@@ -1466,7 +1466,7 @@ export const api = {
       review?: PluginPermissionReview;
     }>(IPC.invoke.pluginCreateFromTemplate, { template }),
   installPluginFromPath: () => invoke(IPC.invoke.pluginInstallFromPath),
-  installPluginFromPackage: () => invoke(IPC.invoke.pluginInstallFromPackage),
+  installPluginFromPackage: () => invoke<{ canceled?: boolean }>(IPC.invoke.pluginInstallFromPackage),
   enablePlugin: (id: string) => invoke(IPC.invoke.pluginEnable, id),
   disablePlugin: (id: string) => invoke(IPC.invoke.pluginDisable, id),
   uninstallPlugin: (id: string) => invoke(IPC.invoke.pluginUninstall, id),

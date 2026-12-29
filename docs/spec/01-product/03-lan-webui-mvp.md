@@ -531,8 +531,8 @@ computer. A switch at the top opens **Extensions**, Desktop's own page.
   and stores the credential; the page receives only progress and the account label.
 - Plugins can be installed, updated, configured and removed. The permission review
   is accepted on this device, which then follows the download and can stop it.
-  Installing a package file, loading a folder, creating from a template and plugin
-  panels stay on the computer. A plugin setting whose name says it is a key, token
+  A package file or a Markdown skill is chosen on this device and uploaded. Loading a
+  folder, creating from a template and plugin panels stay on the computer. A plugin setting whose name says it is a key, token
   or password appears as `********`; one with an unclear name is shown.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill
   the window and fields use 16 px text. Theme follows the browser.

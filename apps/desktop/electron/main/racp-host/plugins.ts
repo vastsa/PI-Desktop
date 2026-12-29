@@ -5,6 +5,7 @@ import {
   IPC, REDACTED_VALUE, type PluginInstallProgress, type PluginInstallResult, type PluginPermissionReview, type PluginServiceStatus, type PluginSettingDefinition,
   type PluginSummary,
 } from "@pi-desktop/shared";
+import type { HostUploads } from "./admin";
 import type { Scrub } from "./login-mailbox";
 
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
@@ -22,7 +23,7 @@ const clean = <T extends { settings?: PluginSettingDefinition[] } | undefined>(p
   plugin?.settings ? { ...plugin, settings: redact(plugin.settings) } : plugin;
 const cleanResult = (result: PluginInstallResult): PluginInstallResult => ({ ...result, plugin: clean(result.plugin) });
 
-export function createPluginOperations({ invoke, scrub }: { invoke: Invoke; scrub: Scrub }) {
+export function createPluginOperations({ invoke, scrub, uploads }: { invoke: Invoke; scrub: Scrub; uploads: HostUploads }) {
   const progress = new Map<string, PluginInstallProgress>();
   const ok = async (work: Promise<unknown>) => { await work; return { ok: true }; };
   const settingsOf = async (id: string) => (await invoke<{ settings: PluginSettingDefinition[] }>(IPC.invoke.pluginSettingsGet, id)).settings;
@@ -60,6 +61,8 @@ export function createPluginOperations({ invoke, scrub }: { invoke: Invoke; scru
         return review ? { review } : {};
       },
       "plugin/reloadConfirm": (input) => ok(invoke(IPC.invoke.pluginReloadConfirm, input)),
+      "plugin/installFromPackage": ({ attachmentId }, { subject }) => uploads.consume(attachmentId, subject, async (uploadPath) => (
+        { result: cleanResult((await invoke<{ result: PluginInstallResult }>(IPC.invoke.pluginInstallFromPackage, { uploadPath })).result) })),
 
       "market/refresh": (input) => invoke(IPC.invoke.marketRefresh, input),
       "market/search": (input) => invoke(IPC.invoke.marketSearch, input),

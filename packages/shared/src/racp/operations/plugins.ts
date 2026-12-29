@@ -44,6 +44,11 @@ export const pluginOperations = {
     ...write, params: Type.Object({ id: Id, grantedPermissions: Permissions }, strict), result: OkResult,
   }),
 
+  /** A `.piplug` or zip uploaded without a session. Its declared permissions are granted, as on Desktop. */
+  "plugin/installFromPackage": defineOperation({
+    ...create, params: Type.Object({ attachmentId: Id }, strict), result: typed<{ result: PluginInstallResult }>(),
+  }),
+
   "market/refresh": defineOperation({
     ...write, params: Type.Object({ force: Type.Optional(Type.Boolean()) }, strict), result: typed<{ pluginCount: number } & Record<string, unknown>>(),
   }),

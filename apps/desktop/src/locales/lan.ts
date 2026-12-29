@@ -85,6 +85,7 @@ export const lanEn = {
   web: {
     back: "Back to conversations",
     offline: "Reconnecting…",
+    uploading: "Uploading {{name}}…",
     signIn: "Open the link here and sign in. If the last page does not load, copy its address and paste it below.",
     pasteAddress: "Address of the last page:",
     pasteAgain: "That address does not belong to this sign-in. Copy the full address of the last page and try again:",
@@ -179,6 +180,7 @@ export const lanZh: typeof lanEn = {
   web: {
     back: "返回会话",
     offline: "正在重新连接…",
+    uploading: "正在上传 {{name}}…",
     signIn: "请在此设备打开链接并登录。如果最后的页面打不开，请复制它的网址并粘贴到下方。",
     pasteAddress: "最后那个页面的网址：",
     pasteAgain: "这个网址不属于本次登录。请复制最后那个页面的完整网址后重试：",

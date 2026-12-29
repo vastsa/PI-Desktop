@@ -539,13 +539,16 @@ globalThis.transcriptRenderProbe = async () => {
     }
     const textUpdateRenders = globalThis.__activityGroupRenders.length;
     const textUpdateDurationMs = performance.now() - startedAt;
-    const deadline = performance.now() + 3000;
-    while (!container.textContent?.includes("Streaming fragment 19") && performance.now() < deadline) {
+    // Text is released per frame. A cold runner can take seconds to deliver the
+    // first one, so count frames; the phase timeout bounds a renderer without any.
+    let frames = 0;
+    while (!container.textContent?.includes("Streaming fragment 19") && frames < 300) {
       await new Promise(requestAnimationFrame);
+      frames += 1;
     }
     assert(
       container.textContent?.includes("Streaming fragment 19"),
-      `streaming tail did not update: ${container.textContent?.slice(-500)}, renders=${textUpdateRenders}`,
+      `streaming tail did not update: ${container.textContent?.slice(-500)}, renders=${textUpdateRenders}, frames=${frames}`,
     );
     assert(
       textUpdateRenders === 0,

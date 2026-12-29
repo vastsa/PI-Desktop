@@ -517,7 +517,8 @@ export function usePluginsPage() {
 
   const installPackage = () =>
     run(async () => {
-      await api.installPluginFromPackage();
+      const result = await api.installPluginFromPackage();
+      if (result.canceled) return;
       await refreshPlugins();
       showToast(t("plugins.installPackageDone"), { variant: "success" });
     });
@@ -735,9 +736,9 @@ export function usePluginsPage() {
   const overflowActions = [
     { key: "checkUpdates", run: checkUpdates },
     { key: "applyAutoUpdates", run: applyAutoUpdates },
-    // The rest start from a folder or file on the computer.
-    ...(isRemoteClient() ? [] : [
     { key: "installPackage", run: installPackage },
+    // The rest start from a folder on the computer.
+    ...(isRemoteClient() ? [] : [
     { key: "loadDev", run: loadDev },
     { key: "importExtension", run: importExtension },
     {
