@@ -123,16 +123,6 @@ export function modelConfigWithBinding(
       >
     | null,
 ): ModelConfig {
-  // Default to images for bound generic models and truly unclassified rows.
-  // Unbound live-only models with explicit capabilities keep their modalities.
-  if (
-    model.source === "generic" &&
-    typeof binding?.supportsImages !== "boolean" &&
-    (binding != null ||
-      (!model.supportedThinkingLevels?.length && !model.thinkingLevelMap))
-  ) {
-    model = { ...model, ...modalityOverride(model, { supportsImages: true }) };
-  }
   // A live-only account model may already carry explicit sibling capabilities.
   // Preserve those until a stored user binding overrides them; only a truly
   // unclassified generic row needs the unrestricted defaults below.

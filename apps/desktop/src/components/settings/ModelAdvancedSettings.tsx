@@ -244,6 +244,7 @@ export function ModelAdvancedSettings({
         <div className="provider-chosen-capability-rows">
           <CapabilityToggle
             label={t("settings.imageInput")}
+            hint={!info ? t("settings.imageInputHint") : undefined}
             published={publishedImages}
             value={binding.supportsImages}
             onChange={(next) => updateBinding(binding.id, { supportsImages: next })}
@@ -413,6 +414,7 @@ function TokenLimitField({ label, hint, presets, value, onChange }: TokenLimitFi
 
 type CapabilityToggleProps = {
   label: string;
+  hint?: string;
   /** What models.dev publishes for this model. */
   published: boolean;
   /** Stored override: `true`/`false` explicit, `null`/undefined follows. */
@@ -427,7 +429,7 @@ type CapabilityToggleProps = {
  * selected boolean is explicit and stays pinned even if it currently agrees
  * with models.dev; catalog refreshes must not undo a deliberate choice.
  */
-function CapabilityToggle({ label, published, value, onChange }: CapabilityToggleProps) {
+function CapabilityToggle({ label, hint, published, value, onChange }: CapabilityToggleProps) {
   const effective = typeof value === "boolean" ? value : published;
   return (
     <span className="provider-chosen-capability-item">
@@ -437,6 +439,7 @@ function CapabilityToggle({ label, published, value, onChange }: CapabilityToggl
         onChange={(event) => onChange(event.target.checked)}
         label={label}
       />
+      {hint ? <HelpIcon label={hint} /> : null}
     </span>
   );
 }

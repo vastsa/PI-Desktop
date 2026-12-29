@@ -104,8 +104,10 @@ export function createSessionModelResolver({ runtimeState, modelsDevCatalog, ven
     // supportsImages/supportsDocuments pin must reach the send path even when
     // the catalog row (or a catalog miss on a custom provider) disagrees, and
     // the alias/id spelling a custom endpoint serves must not pick a catalog
-    // row that would undo it (#2120). Always apply the runtime capability
-    // defaults, even when there is no stored binding for a generic model.
+    // row that would undo it (#2120). Without a stored binding, keep the
+    // catalog's image capabilities and apply runtime defaults such as the
+    // thinking ladder, consistent with the enrichment, subagent, and host
+    // paths.
     // Resolve the binding's limits against the catalog first: a catalog-sourced
     // window or output cap must follow the published record, otherwise the send
     // path keeps a stale 8.2k seed that settings already displays as the

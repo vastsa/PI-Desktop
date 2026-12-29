@@ -83,10 +83,16 @@ test("the capability checkboxes show and follow the published value", () => {
   assert.match(pickerSource, /modelMatchesFilter\(info, "pdf"\) : false/);
 });
 
-test("the capability row carries no explanatory copy or extra controls", () => {
+test("only the image capability carries a hint, and only without a catalog record", () => {
   // The panel is a dense list of per-model rows; a hint paragraph and a reset
-  // link per capability crowded it without telling the user anything the
-  // checkbox state does not already say.
+  // link per capability crowded it. The one exception is image input on a
+  // model with no published record: the checkbox defaults off (ADR 0218) and
+  // nothing else tells the user the switch exists for custom endpoints.
+  // Catalog models follow the published value, so the hint stays hidden.
+  assert.match(
+    pickerSource,
+    /hint=\{!info \? t\("settings\.imageInputHint"\) : undefined\}/,
+  );
   assert.doesNotMatch(pickerSource, /documentInputHint/);
   assert.doesNotMatch(pickerSource, /followPublished/);
   assert.doesNotMatch(pickerSource, /capabilityPublished|capabilityUnknown/);

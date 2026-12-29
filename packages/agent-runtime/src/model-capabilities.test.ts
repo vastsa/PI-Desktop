@@ -186,13 +186,13 @@ describe("binding attachment capability overrides", () => {
     thinkingLevels: ["medium"] as ThinkingLevel[],
   };
 
-  it("allows images for generic models without a stored image override", () => {
+  it("keeps generic models text-only without a stored image override", () => {
     const model = genericModelConfig("custom-model");
     for (const binding of [baseBinding, { ...baseBinding, supportsImages: null }, null, undefined]) {
       const config = modelConfigWithBinding(model, binding);
-      expect(visionFromModelConfig(config)).toBe(true);
-      expect(config.modalities?.input).toContain("image");
-      expect(config.input).toContain("image");
+      expect(visionFromModelConfig(config)).toBe(false);
+      expect(config.modalities?.input).toEqual(["text"]);
+      expect(config.input).toEqual(["text"]);
     }
     expect(visionFromModelConfig(model)).toBe(false);
   });
@@ -208,14 +208,15 @@ describe("binding attachment capability overrides", () => {
     expect(config.input).toEqual(["text"]);
   });
 
-  it("allows images for bound generic models with explicit thinking levels", () => {
+  it("preserves text-only modalities for bound generic models with explicit thinking levels", () => {
     const model: ModelConfig = {
       ...genericModelConfig("live-only-model"),
       supportedThinkingLevels: ["medium"],
     };
     const config = modelConfigWithBinding(model, baseBinding);
-    expect(visionFromModelConfig(config)).toBe(true);
-    expect(config.modalities?.input).toContain("image");
+    expect(visionFromModelConfig(config)).toBe(false);
+    expect(config.modalities?.input).toEqual(["text"]);
+    expect(config.input).toEqual(["text"]);
   });
 
   it.each([false, true])("honors supportsImages=%s for generic models", (supportsImages) => {

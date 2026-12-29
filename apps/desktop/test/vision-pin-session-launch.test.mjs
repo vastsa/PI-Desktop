@@ -112,11 +112,9 @@ test("session launch honors a binding's image pin even when the catalog misses t
   }
 });
 
-test("session launch defaults a generic model to image input when no binding is stored", async () => {
-  // Intentional behavior change: a generic custom model (catalog miss, no
-  // stored binding, no explicit thinking capability) defaults to image
-  // input, matching the runtime defaults. An explicit supportsImages:false
-  // binding still turns vision off.
+test("session launch keeps the catalog answer when no binding is stored", async () => {
+  // Without a stored binding there is no image override. A catalog miss
+  // yields a text-only generic model, so images must stay out of the send path.
   const temp = await mkdtemp(join(root, "apps/desktop/.vision-nobinding-launch-test-"));
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
@@ -183,12 +181,25 @@ test("session launch defaults a generic model to image input when no binding is 
       { providerId: provider.id, modelId: "mystery-model" },
       { defaultProviderId: provider.id, defaultModelId: "mystery-model", defaultMode: "agent" },
     );
-    assert.equal(sidecarParams.provider.supportsVision, true,
-      "a generic model with no stored binding defaults to vision");
+    assert.equal(sidecarParams.provider.supportsVision, false,
+      "a generic model with no stored binding keeps the catalog's text-only capabilities");
     assert.ok(
-      sidecarParams.provider.modelConfig.input.includes("image"),
-      "the adapter-facing input modalities must carry image by default",
+      !sidecarParams.provider.modelConfig.input.includes("image"),
+      "the adapter-facing input modalities must exclude image without an override",
     );
+    // The null-binding path also applies the runtime thinking defaults, so
+    // the main session exposes the same full ladder as enrichment, subagent,
+    // and host launch for an unclassified generic model.
+    assert.deepEqual(sidecarParams.provider.supportedThinkingLevels, [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    assert.equal(sidecarParams.provider.supportsReasoning, true);
   } finally {
     process.env.HOME = priorHome;
     await rm(temp, { recursive: true, force: true });
