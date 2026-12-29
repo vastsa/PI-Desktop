@@ -745,6 +745,13 @@ derive from it.
   text. The marker keeps a saved value only for the same HTTP origin or stdio
   command. Commands, arguments and URLs are returned as configured.
 - `mcp/importRun` takes its values from the Host's latest scan.
+- `plugin/*` and `market/*` require `owner`. `market/install` carries the
+  permissions its user accepted and answers when the install ends; a client gives
+  it a long timeout and reads `market/installProgress` after a `pluginInstall`
+  notice, sent at most every 300 ms. The last report stays until the next install
+  of that plugin. Manifests do not mark credentials, so the Host replaces a text or
+  JSON setting whose key or title names one with `REDACTED_VALUE` and keeps the
+  saved value when the marker comes back.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

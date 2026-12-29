@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/app-store";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { useRowBusy } from "../../hooks/use-row-busy";
 import { usePluginBrowseState } from "./browse-state";
 import { useMarketBrowse } from "./useMarketBrowse";
@@ -734,6 +735,8 @@ export function usePluginsPage() {
   const overflowActions = [
     { key: "checkUpdates", run: checkUpdates },
     { key: "applyAutoUpdates", run: applyAutoUpdates },
+    // The rest start from a folder or file on the computer.
+    ...(isRemoteClient() ? [] : [
     { key: "installPackage", run: installPackage },
     { key: "loadDev", run: loadDev },
     { key: "importExtension", run: importExtension },
@@ -743,6 +746,7 @@ export function usePluginsPage() {
         setTemplatePick(TEMPLATE_IDS[0]);
       },
     },
+    ]),
   ];
 
   const installTarget = activeVersion?.version || detail?.latestVersion;

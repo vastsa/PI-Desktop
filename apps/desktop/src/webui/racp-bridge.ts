@@ -6,13 +6,15 @@
 import { IPC, type AppSettings, type AgentCapabilityQuery, type McpOAuthLoginEvent, type OAuthLoginEvent, type Result } from "@pi-desktop/shared";
 import type { RacpOperation, RacpParams, RacpResult } from "@pi-desktop/shared/racp";
 
-export type RacpCall = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string) => Promise<RacpResult<K>>;
+export type RacpCall = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number) => Promise<RacpResult<K>>;
 type Route = (call: RacpCall, ...args: never[]) => Promise<unknown>;
 
 /** The common case: the channel's one argument is the operation's parameters. */
 const same = <K extends RacpOperation>(operation: K): Route =>
   (call, params?: RacpParams<K>) => call(operation, (params ?? {}) as RacpParams<K>);
-const byId = <K extends "provider/delete" | "provider/testConnection">(operation: K): Route =>
+type ByIdOperation = "provider/delete" | "provider/testConnection" | "plugin/enable" | "plugin/disable" | "plugin/uninstall" | "plugin/settingsGet"
+  | "plugin/reload" | "market/getDetail";
+const byId = <K extends ByIdOperation>(operation: K): Route =>
   (call, id: string) => call(operation, { id } as RacpParams<K>);
 /** As `same`, for an operation that must not run twice when a reply is lost. */
 const once = <K extends RacpOperation>(operation: K): Route =>
@@ -88,6 +90,31 @@ const routes: Record<string, Route> = {
   [invoke.subagentSetScope]: same("subagent/setScope"),
   [invoke.agentInstructionsGet]: same("agent/instructionsGet"),
   [invoke.agentInstructionsSave]: same("agent/instructionsSave"),
+  [invoke.pluginList]: same("plugin/list"),
+  [invoke.pluginServices]: async (call) => (await call("plugin/services", {})).services,
+  [invoke.pluginEnable]: byId("plugin/enable"),
+  [invoke.pluginDisable]: byId("plugin/disable"),
+  [invoke.pluginUninstall]: byId("plugin/uninstall"),
+  [invoke.pluginSetAutoUpdate]: same("plugin/setAutoUpdate"),
+  [invoke.pluginSetScope]: same("plugin/setScope"),
+  [invoke.pluginSettingsGet]: byId("plugin/settingsGet"),
+  [invoke.pluginSettingsSet]: same("plugin/settingsSet"),
+  [invoke.pluginReload]: byId("plugin/reload"),
+  [invoke.pluginReloadConfirm]: same("plugin/reloadConfirm"),
+  [invoke.marketRefresh]: same("market/refresh"),
+  [invoke.marketSearch]: same("market/search"),
+  [invoke.marketBrowse]: (call, query: RacpParams<"market/browse">["query"]) => call("market/browse", { query }),
+  [invoke.marketGetDetail]: byId("market/getDetail"),
+  [invoke.marketCancelInstall]: same("market/cancelInstall"),
+  [invoke.marketCheckUpdates]: same("market/checkUpdates"),
+  [invoke.marketApplyUpdates]: once("market/applyUpdates"),
+  [invoke.marketReviewSummaries]: same("market/reviewSummaries"),
+  [invoke.marketReviewTickers]: same("market/reviewTickers"),
+  [invoke.marketReviews]: (call, query: RacpParams<"market/reviews">["query"]) => call("market/reviews", { query }),
+  [invoke.browserOpenExternal]: async (_call, { url = "" }: { url?: string } = {}) => {
+    if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+    return { ok: true };
+  },
   // The shared store reads these beside services; the page shows none of them.
   [invoke.sessionList]: nothing({ sessions: [] }),
   [invoke.appGetOnboarding]: nothing({ showChecklist: false, steps: [] }),
@@ -104,10 +131,24 @@ export function changedSettings(next: AppSettings, before: AppSettings): Partial
     JSON.stringify(value) !== JSON.stringify(before[key as keyof AppSettings])));
 }
 
-export function createRacpBridge(options: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string }) {
+/** These reach a service, a program or a download, which the client's own limit would cut short. */
+const REQUEST_MS = 60_000;
+const INSTALL_MS = 15 * 60_000;
+
+export function createRacpBridge({ call: request, ...options }: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string }) {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const emit = (channel: string, payload: unknown) => { for (const listener of listeners.get(channel) ?? []) listener(payload); };
 
+  const call: RacpCall = (operation, params, key, timeoutMs) =>
+    request(operation, params, key, timeoutMs ?? (operation === "market/applyUpdates" ? INSTALL_MS : REQUEST_MS));
+  /** Installs this page is waiting for. */
+  const installing = new Set<string>();
+  async function followInstalls(): Promise<void> {
+    for (const id of installing) {
+      const { progress } = await call("market/installProgress", { id });
+      if (progress && installing.has(id)) emit(event.pluginInstallProgress, progress);
+    }
+  }
   /** Sign-ins this page started, by how many of their events it has shown. */
   const logins = new Map<string, { seen: number; kind: "provider" | "mcp" }>();
   let reading: Promise<void> | null = null;
@@ -115,7 +156,7 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
 
   async function readLogins(): Promise<void> {
     for (const [loginId, { seen, kind }] of logins) {
-      const { events } = await options.call(`${kind}/oauthEvents`, { loginId, after: seen });
+      const { events } = await call(`${kind}/oauthEvents`, { loginId, after: seen });
       logins.set(loginId, { seen: seen + events.length, kind });
       for (const login of events) {
         if (login.kind === "done" || login.kind === "error" || login.kind === "cancelled") logins.delete(loginId);
@@ -142,30 +183,44 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
       const next = args[0] as AppSettings;
       const before = options.savedSettings();
       const patch = before ? changedSettings(next, before) : next;
-      return Object.keys(patch).length ? options.call("setting/set", { patch }) : { ok: true };
+      return Object.keys(patch).length ? call("setting/set", { patch }) : { ok: true };
+    }
+    if (channel === invoke.marketInstall) {
+      const input = args[0] as RacpParams<"market/install">;
+      installing.add(input.id);
+      try {
+        return await call("market/install", input, crypto.randomUUID(), INSTALL_MS);
+      } catch (error) {
+        // The last report names the mirrors that were tried.
+        await followInstalls().catch(() => undefined);
+        throw error;
+      } finally {
+        installing.delete(input.id);
+      }
     }
     if (channel === invoke.providersOauthStart) {
-      const { loginId } = await options.call("provider/oauthStart", { vendorId: args[0] as string }, crypto.randomUUID());
+      const { loginId } = await call("provider/oauthStart", { vendorId: args[0] as string }, crypto.randomUUID());
       logins.set(loginId, { seen: 0, kind: "provider" });
       setTimeout(followLogins);
       return { loginId };
     }
     if (channel === invoke.mcpOauthStart) {
-      const { loginId } = await options.call("mcp/oauthStart", args[0] as { id: string } & Partial<AgentCapabilityQuery>, crypto.randomUUID());
+      const { loginId } = await call("mcp/oauthStart", args[0] as { id: string } & Partial<AgentCapabilityQuery>, crypto.randomUUID());
       logins.set(loginId, { seen: 0, kind: "mcp" });
       setTimeout(followLogins);
       return { ok: true, loginId };
     }
     const route = Object.hasOwn(routes, channel) ? routes[channel]! : null;
     if (!route) throw Object.assign(new Error("This is only available on the computer."), { code: "CAPABILITY_UNAVAILABLE" });
-    return (route as (call: RacpCall, ...input: unknown[]) => Promise<unknown>)(options.call, ...args);
+    return (route as (call: RacpCall, ...input: unknown[]) => Promise<unknown>)(call, ...args);
   }
 
   return {
     /** A Host change notice, as the event Desktop's own pages listen for. */
     hostChanged(topic?: string) {
       if (!topic || topic === "provider" || topic === "mcp") followLogins();
-      if (topic === "plugin") emit(event.pluginChanged, {});
+      if (topic === "pluginInstall") void followInstalls().catch(() => undefined);
+      if (!topic || topic === "plugin") emit(event.pluginChanged, {});
     },
     bridge: {
       async invoke<T>(channel: string, ...args: unknown[]): Promise<Result<T>> {

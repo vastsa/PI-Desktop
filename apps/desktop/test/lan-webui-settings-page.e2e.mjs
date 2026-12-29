@@ -27,6 +27,8 @@ const helpers = String.raw`
   };
   const tab = async (name) => { const item = [...document.querySelectorAll(".settings-nav-item")].find((node) => node.innerText.trim() === name); item.click(); await wait(() => item.classList.contains("active"), name); };
   const activeTabShown = () => { const rect = document.querySelector(".settings-nav-item.active").getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; };
+  /** Where a slide-in ends: a slow machine can still be playing it, and an endless one has no end. */
+  const settled = () => { for (const motion of document.getAnimations()) if (Number.isFinite(motion.effect?.getComputedTiming().endTime)) motion.finish(); };
   const overflow = () => document.documentElement.scrollWidth - innerWidth;
   /** Rows whose control covers their text, measured on the text itself: it can spill out of its box. */
   const covered = () => [...document.querySelectorAll(".settings-row")].filter((row) => {
@@ -51,6 +53,13 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
   const bash = { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true };
   const mcp = { id: "docs", label: "Docs", transport: "http", url: "https://mcp.example/v1", headers: { "X-Key": "mcp-secret-value" }, enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" };
   const signIn = (event) => fixture.racpHost.observeEvent(IPC.event.mcpOauth, { loginId: "login", serverId: "docs", ...event });
+  const plugins = [{
+    id: "acme.search", name: "Search", version: "1.0.0", enabled: true, source: "market", permissions: ["fs.read"], ui: { panel: "panel.html" },
+    settings: [{ key: "apiKey", type: "string", title: "API key", value: "plugin-secret-value" }, { key: "limit", type: "number", title: "Limit", value: 5 }],
+  }];
+  const listing = { id: "acme.notes", name: "Notes", description: "Keeps notes beside a session", author: "Acme", latestVersion: "2.0.0", updatedAt: "2026-01-01", permissionSummary: ["fs.read", "net.fetch"], installable: true };
+  let release;
+  const installs = (id, more) => fixture.racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: id, version: "2.0.0", phase: "download", attempt: 1, attempts: 2, source: "mirror-a", ...more });
   const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
   const fixture = await webui(t, { assets });
@@ -86,6 +95,34 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.skillBuiltinList]: () => ({ builtins: [{ id: "b", name: "Built in", enabled: true }] }),
     [IPC.invoke.subagentList]: () => ({ subagents: [{ id: "scout", name: "scout", description: "Looks around", enabled: true, tools: ["Read"], path: "/x/scout.md", sizeBytes: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] }),
     [IPC.invoke.subagentCatalog]: () => ({ subagents: [], builtins: [], diagnostics: [], projectPath: null }),
+    [IPC.invoke.pluginList]: () => ({ plugins: structuredClone(plugins) }),
+    [IPC.invoke.pluginServices]: () => [],
+    [IPC.invoke.pluginSettingsGet]: (id) => ({ settings: structuredClone(plugins.find((plugin) => plugin.id === id).settings) }),
+    [IPC.invoke.pluginSettingsSet]: ({ id, settings: next }) => {
+      const { settings: saved } = plugins.find((plugin) => plugin.id === id);
+      for (const setting of saved) if (setting.key in next) setting.value = next[setting.key];
+      return { settings: structuredClone(saved) };
+    },
+    [IPC.invoke.marketRefresh]: () => ({ pluginCount: 1 }),
+    [IPC.invoke.marketBrowse]: () => ({ plugins: [listing], total: 1, page: 1, pageSize: 24, pageCount: 1, sort: "popular", categories: [{ id: "tools", name: "Tools", count: 1 }], source: "remote", providerId: "x", sourceUrl: "https://market.example" }),
+    [IPC.invoke.marketGetDetail]: () => ({ plugin: { ...listing, permissions: listing.permissionSummary, readmeMarkdown: "# Notes\n\nA readme.", versions: [{ version: "2.0.0", publishedAt: "2026-01-01", shasum: "a".repeat(64), url: "https://market.example/x", sizeBytes: 2048, permissions: listing.permissionSummary }] } }),
+    [IPC.invoke.marketReviewSummaries]: () => ({ summaries: {} }),
+    [IPC.invoke.marketReviewTickers]: () => ({ tickers: {} }),
+    [IPC.invoke.marketCheckUpdates]: () => ({ updates: [], plugins: structuredClone(plugins) }),
+    // The first install is stopped by the user, the second one finishes.
+    [IPC.invoke.marketInstall]: async ({ id }) => {
+      installs(id, { receivedBytes: 40, totalBytes: 100 });
+      const first = channels(received, IPC.invoke.marketInstall).length === 1;
+      if (first) {
+        await new Promise((resolve) => { release = resolve; });
+        throw new Error("PLUGIN_CANCELLED: the install was cancelled");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const plugin = { id, name: listing.name, version: "2.0.0", enabled: true, source: "market", permissions: listing.permissionSummary };
+      plugins.push(plugin);
+      return { result: { plugin, upgraded: false, permissionDiff: [] } };
+    },
+    [IPC.invoke.marketCancelInstall]: ({ id }) => { release(); return { cancelled: true, id }; },
     [IPC.invoke.agentInstructionsGet]: () => ({ global: instructions }),
     [IPC.invoke.agentInstructionsSave]: ({ content }) => ({ file: Object.assign(instructions, { content }) }),
   }, received);
@@ -132,7 +169,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { mcp, instructions, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -144,7 +181,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
        return { tabs: document.querySelectorAll(".settings-nav-item").length, overflow: overflow() };`,
       `document.querySelector(".model-provider-row").click();
        const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the service dialog");
-       await new Promise((resolve) => setTimeout(resolve, 500));
+       await new Promise((resolve) => setTimeout(resolve, 500)); settled();
        const rect = dialog.getBoundingClientRect();
        return { fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight, overflow: overflow() };`,
       `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -179,7 +216,7 @@ test("an owner manages MCP servers, skills, subagents and instructions from a ph
     `await wait(() => document.querySelector(".model-provider-row"), "the page"); ${page("MCP", "Docs")}`,
     `document.querySelector('.settings-content [aria-label*="Docs" i][aria-label*="edit" i]').click();
      const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the server editor");
-     await new Promise((resolve) => setTimeout(resolve, 400));
+     await new Promise((resolve) => setTimeout(resolve, 400)); settled();
      const rect = dialog.getBoundingClientRect();
      const values = [...dialog.querySelectorAll("input, textarea")].map((field) => field.value).join("|");
      const save = [...dialog.querySelectorAll("button")].find((button) => /^save/i.test(button.innerText.trim()));
@@ -232,6 +269,52 @@ test("a phone signs in to an MCP server by pasting the last address", { timeout:
   assert.match(results[0].text, /copy its address/);
   assert.ok(results[0].fits && results[0].overflow <= 0);
   assert.equal(channels(received, IPC.invoke.mcpOauthStart)[0].openBrowser, false);
+});
+
+test("an owner configures and installs plugins from a phone", { timeout: 90_000 }, async (t) => {
+  const fits = `(() => { settled(); const rect = [...document.querySelectorAll('[role="dialog"]')].at(-1).getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight; })()`;
+  const seen = `return { overflow: overflow(), text: document.documentElement.innerText, fits: document.querySelector('[role="dialog"]') ? ${fits} : true };`;
+  const settle = "await new Promise((resolve) => setTimeout(resolve, 400));";
+  const press = (label, scope = "document") => `(await wait(() => [...${scope}.querySelectorAll("button")].find((button) => new RegExp(${JSON.stringify(label)}, "i").test(button.innerText.trim()) && !button.disabled), ${JSON.stringify(label)})).click();`;
+  const install = `await wait(() => document.querySelector(".plugins-card"), "the marketplace"); ${press("^Install$", 'document.querySelector(".plugins-card")')}
+    await wait(() => document.querySelector(".plugins-perm-list, .plugins-modal"), "the permission review");`;
+  const { results, problems, received, plugins } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); document.querySelector('a[href="#plugins"]').click();
+     await wait(() => document.querySelector(".plugins-row"), "the installed plugins"); ${settle} ${seen}`,
+    `document.querySelector(".plugins-header-menu").click(); await wait(() => document.querySelector('[role="menuitem"]'), "the menu");
+     const actions = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.dataset.action);
+     document.querySelector(".plugins-header-menu").click(); await wait(() => !document.querySelector('[role="menuitem"]'), "the menu to close");
+     document.querySelector('.plugins-row [aria-label*="settings" i]').click();
+     const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the plugin settings"); ${settle}
+     const values = [...dialog.querySelectorAll("input")].map((field) => field.value);
+     return { actions, values, overflow: overflow(), text: dialog.innerText, fits: ${fits} };`,
+    `const field = document.querySelector('[role="dialog"] input[type=number]');
+     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "9"); field.dispatchEvent(new Event("input", { bubbles: true }));
+     ${press("^Save", `document.querySelector('[role="dialog"]')`)} await wait(() => !document.querySelector('[role="dialog"]'), "the save");
+     document.querySelector("#plugins-tab-market").click(); await wait(() => document.querySelector(".plugins-card"), "the marketplace"); ${settle} ${seen}`,
+    `document.querySelector(".plugins-card-hit").click(); await wait(() => document.querySelector(".plugins-readme"), "the detail"); ${settle} ${seen}`,
+    `document.querySelector(".plugins-sheet-head button").click(); await wait(() => !document.querySelector(".plugins-sheet"), "the detail to close"); ${install} ${settle} ${seen}`,
+    `${press("install", `document.querySelector('[role="dialog"]')`)}
+     await wait(() => document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "40", "the progress"); ${seen}`,
+    `${press("cancel", `document.querySelector(".plugins-install-modal")`)} await wait(() => !document.querySelector('[role="dialog"]'), "the stopped install"); ${seen}`,
+    `${install} ${press("install", `document.querySelector('[role="dialog"]')`)}
+     await wait(() => /installed/i.test(document.querySelector(".plugins-install-outcome.is-success")?.innerText ?? ""), "the finished install");
+     await wait(() => document.querySelector("#plugins-tab-installed").innerText.includes("2"), "the new plugin"); ${seen}`,
+  ]);
+  assert.deepEqual(problems, []);
+  for (const [index, { overflow, fits, text }] of results.entries()) {
+    assert.ok(overflow <= 0, `no sideways scroll in step ${index + 1}: ${overflow}`);
+    assert.ok(fits, `the dialog fits the phone in step ${index + 1}`);
+    assert.doesNotMatch(text, /only available on the computer|plugin-secret-value|Open panel/i);
+  }
+  assert.deepEqual(results[1].actions, ["checkUpdates", "applyAutoUpdates"], "nothing that needs the computer's files");
+  assert.deepEqual(results[1].values, ["********", "5"]);
+  assert.deepEqual(plugins[0].settings.map(({ value }) => value), ["plugin-secret-value", 9], "saving without touching the key keeps it");
+  const requests = channels(received, IPC.invoke.marketInstall);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0].grantedPermissions.toSorted(), ["fs.read", "net.fetch"], "what the phone's user accepted");
+  assert.match(results[4].text, /Enable automatic updates/, "the switch says what it does");
+  assert.doesNotMatch(results[6].text, /failed/i, "stopping is not a failure");
 });
 
 test("a device without Full control is told so and reads nothing", { timeout: 60_000 }, async (t) => {
