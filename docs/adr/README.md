@@ -486,4 +486,4 @@ git history.
 | plugin-submitted-references | [Reference receipts and tool attribution](plugin-submitted-references.md) | Proposed |
 | plugin-view-placement | [Move live views between windows](plugin-view-placement.md) | Proposed |
 | plugin-wide-split | [Transient wide split for editors](plugin-wide-split.md) | Proposed |
-| plugin-reveal-sidebar-view-from-panel-gesture | [A plugin panel can open its own sidebar page from a user gesture](plugin-reveal-sidebar-view-from-panel-gesture.md) | Accepted (amends plugin-view-placement-and-scope and 0331) |
+| plugin-reveal-sidebar-view-from-panel-gesture | [A plugin panel can open its own sidebar page](plugin-reveal-sidebar-view-from-panel-gesture.md) | Accepted (amends plugin-view-placement-and-scope and 0331) |

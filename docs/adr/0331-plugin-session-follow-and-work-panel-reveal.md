@@ -1,6 +1,6 @@
 # ADR 0331: Plugin session follow and host-owned work-panel reveal
 
-- Status: Accepted
+- Status: Accepted (amended by [plugin-reveal-sidebar-view-from-panel-gesture](plugin-reveal-sidebar-view-from-panel-gesture.md))
 - Date: 2026-10-18
 - Related: [ADR 0104](0104-plugin-contributed-work-panel-views.md) ·
   [ADR 0263](0263-project-folder-roots-for-plugin-views.md) ·

@@ -500,7 +500,9 @@ validated gesture token still navigates to the page, but stays focus-neutral
 and never steals focus. A global sidebar page needs no active session; the
 shell opens it through the same route as its sidebar entry (history, focus and
 stale-view guard), and a project- or session-scoped page follows the current
-project or conversation, never one the plugin names.
+project or conversation, never one the plugin names. A named `sessionId` that
+is no longer the active session still rejects with `INVALID_ARGUMENT`, the
+same as a work panel reveal.
 
 `pi.ui.openPanel()` opens a separate window, `pi.browser.reveal()` activates the
 Browser, and `pi.fs.openDefault` / `pi.fs.reveal` hand a file to the operating

@@ -1,6 +1,6 @@
-# ADR: A plugin panel can open its own sidebar page from a user gesture
+# ADR: A plugin panel can open its own sidebar page
 
-- Status: Accepted
+- Status: Accepted (amends [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) and [ADR 0331](0331-plugin-session-follow-and-work-panel-reveal.md))
 - Date: 2026-12-22
 - Related: extends [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) · [ADR 0331](0331-plugin-session-follow-and-work-panel-reveal.md)
 
@@ -52,7 +52,9 @@ own-view, activation-scope, and stale-session checks remain in force.
   view and forwards it through `piViewOpen` / `view:open` (`openRequest`) to
   the sidebar page, which mounts the same native surface. It needs no active
   session when the view is global; a project- or session-scoped page follows
-  the current project or conversation, never one the plugin names.
+  the current project or conversation, never one the plugin names. A named
+  `sessionId` that is no longer the active session is still refused with
+  `INVALID_ARGUMENT`, for both placements.
 - Omitting `viewId` keeps the work panel rule first (one work panel view is
   named even beside sidebar pages), then falls back to a plugin's sole sidebar
   page when it declares no work panel view.
@@ -65,6 +67,10 @@ own-view, activation-scope, and stale-session checks remain in force.
 - A plugin can take the user from its panel or a background task to its own
   page, and a trusted click brings the main window forward; a background
   extension navigates without stealing focus.
+- Trade-off: a permitted background call may replace the center page while the
+  window is visible. That is accepted because the navigation is reversible and
+  focus-neutral, while restoring or raising the main window still requires a
+  trusted user gesture.
 - No new permission, manifest field, or separate page surface is added.
 - Work panel reveals keep working from both the plugin process and the panel
   bridge.
