@@ -564,6 +564,7 @@ export const tr = {
     servedByModel: "İstenen: {{requested}}; yanıtlayan: {{served}}",
     previewFile: "Yan panelde önizle",
     fileRefMissing: "{{name}} ile eşleşen dosya yok",
+    fileRefAmbiguous: "“{{name}}” ile eşleşen birden fazla dosya var. Tam yolu kullanın.",
     fileRefRestricted: "{{name}} uygulamanın erişebildiği konumların dışında",
     fileRefLookupFailed: "Bu dosya başvurusu denetlenemedi.",
     fileManagerUnavailable: "Dosya yöneticisi kullanılamıyor. Dosya yerleşik görüntüleyicide açıldı.",

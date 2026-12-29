@@ -554,6 +554,7 @@ export const fr = {
     "servedByModel": "Demandé : {{requested}} ; servi par {{served}}",
     "previewFile": "Aperçu dans le panneau latéral",
     "fileRefMissing": "Aucun fichier ne correspond à {{name}}",
+    "fileRefAmbiguous": "Plusieurs fichiers correspondent à « {{name}} ». Utilisez le chemin complet.",
     "fileRefRestricted": "{{name}} se trouve hors des emplacements accessibles à l'application",
     "fileRefLookupFailed": "Impossible de vérifier cette référence de fichier.",
     "fileManagerUnavailable": "Le gestionnaire de fichiers est indisponible. Le fichier a été ouvert dans le lecteur intégré.",

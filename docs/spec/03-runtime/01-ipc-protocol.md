@@ -2189,7 +2189,7 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
   checkout is rebased onto the same relative path in the worktree when that
   file exists, so the branch copy opens instead of reporting
   `outside-allowed-roots`)
-  (`{ match: FsChatRefMatch | null, reason?: "outside-allowed-roots" }`, the match naming the answering `root`
+  (`{ match: FsChatRefMatch | null, reason?: "outside-allowed-roots" | "ambiguous" }`, the match naming the answering `root`
   (`workspace` / `scratch` / `attachments` / `external`), the `relativePath`
   relative to that root (the file name for `external`), optional `sessionScratch: true` for the current session's own scratch
   (not the wider read-only scratch containment store), the absolute
@@ -2211,7 +2211,9 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
   and the match names the folder that answered. Inside one root an exact path
   beats a shorthand; a shorthand matches only when its complete supplied suffix
   identifies one safe file. It never degrades to a shorter suffix, and an
-  ambiguous match returns `match: null`. Workspace shorthand lookup uses the
+  ambiguous match returns `{ match: null, reason: "ambiguous" }` as soon as two
+  safe files match in one root. Neither host returns candidate paths or
+  searches a lower-priority root in that case. Workspace shorthand lookup uses the
   cached listing shared with `fs/search`, beyond the 8000-entry `fs/index`
   snapshot, with the same listing bounds and ignore rules. Relative and indexed candidates must
   resolve to regular files whose real paths remain inside their answering root; an exact path through an

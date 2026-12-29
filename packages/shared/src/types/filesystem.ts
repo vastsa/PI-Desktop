@@ -142,9 +142,9 @@ export type FsChatRefMatch = {
 export type FsChatRefResolveResult = {
   match: FsChatRefMatch | null;
   /**
-   * The reference lies outside the managed roots and is not an exact absolute
-   * path, so it cannot be opened from there. An exact absolute path to an
-   * existing file outside the roots opens instead (ADR 0339).
+   * A shorthand with multiple safe matches in one root is ambiguous.
+   * Outside the managed roots only exact absolute file paths can open
+   * (ADR 0339). An ordinary miss carries no reason.
    */
-  reason?: "outside-allowed-roots";
+  reason?: "outside-allowed-roots" | "ambiguous";
 };

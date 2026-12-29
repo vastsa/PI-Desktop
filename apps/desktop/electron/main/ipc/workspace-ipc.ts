@@ -48,7 +48,7 @@ import {
 } from "@pi-desktop/host-runtime";
 import { openReviewedFile } from "../reviewed-file-open";
 import { openableMp4Path } from "../open-attachment-video";
-import { isChatRefOutsideRoots, resolveChatFileRef, resolveExternalChatRef } from "../chat-ref-resolve";
+import { isChatRefOutsideRoots, resolveChatFileRefResult, resolveExternalChatRef } from "../chat-ref-resolve";
 import { rebaseWorktreeRef, type WorktreeRefContext } from "../worktree-ref";
 import { getWorkspaceFileIndex, searchWorkspaceFiles } from "../fs-index";
 import {
@@ -1104,7 +1104,7 @@ handleWithEvent(
    * Resolve a file reference from chat to a real file (D320 follow-up).
    * The renderer knows the workspace but not where a session keeps its scratch
    * files, and completion needs a filesystem walk, so every root is resolved
-   * here. Root order is the product contract inside `resolveChatFileRef`: the
+   * here. Root order is the product contract inside `resolveChatFileRefResult`: the
    * whole project first — its group's folders, primary first — session scratch
    * second, attachments last.
    */
@@ -1152,11 +1152,9 @@ handleWithEvent(
         // either, so local and remote keep the same file-only contract there.
         return resolveExternalChatRef(ref);
       }
-      return {
-        match: await resolveChatFileRef(ref, roots, {
-          allowDirectory: input.allowDirectory === true,
-        }),
-      };
+      return resolveChatFileRefResult(ref, roots, {
+        allowDirectory: input.allowDirectory === true,
+      });
     },
   );
 

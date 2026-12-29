@@ -90,6 +90,16 @@ describe("sessionless SSH file views", () => {
     expect(resolved).toMatchObject({ match: { relativePath: "src/main.ts", root: "workspace", absolutePath: join(await realpath(path), "src", "main.ts") } });
     expect(await files.read({ path, operation: "read", ref: "src/main.ts" })).toEqual({ kind: "text", content: "remote source", size: 13 });
   });
+  it("distinguishes ambiguous shorthand from missing files without returning candidate paths", async () => {
+    const path = await fixture();
+    await mkdir(join(path, "other"));
+    await writeFile(join(path, "other", "main.ts"), "another source");
+    const files = createWorkspaceFiles();
+    const resolve = (ref: string) => files.read({ path, operation: "resolve", ref });
+    expect(await resolve("main.ts")).toEqual({ match: null, reason: "ambiguous" });
+    expect(await resolve("absent.ts")).toEqual({ match: null });
+    expect(await resolve("src/main.ts")).toMatchObject({ match: { relativePath: "src/main.ts" } });
+  });
   it("does not fall back to this computer or cross symlink containment", async () => {
     const path = await fixture(); const outside = await fixture(); const files = createWorkspaceFiles();
     await symlink(join(outside, "src", "main.ts"), join(path, "escaped.ts"));

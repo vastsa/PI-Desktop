@@ -159,7 +159,9 @@ function useResolveChatFileRef() {
       if (!match) {
         const key = result.reason === "outside-allowed-roots"
           ? "chat.fileRefRestricted"
-          : "chat.fileRefMissing";
+          : result.reason === "ambiguous"
+            ? "chat.fileRefAmbiguous"
+            : "chat.fileRefMissing";
         showToast(t(key, { name: raw }), { variant: "error" });
         return null;
       }

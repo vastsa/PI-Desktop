@@ -2,7 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { RacpError } from "@pi-desktop/agent-host";
 import { loadProjectInstructions } from "@pi-desktop/agent-runtime";
-import { collectWorkspaceDiff, getWorkspaceFileIndex, isChatRefOutsideRoots, listDir, readOpenableFile, readOpenableImage, resolveChatFileRef } from "@pi-desktop/host-runtime";
+import { collectWorkspaceDiff, getWorkspaceFileIndex, isChatRefOutsideRoots, listDir, readOpenableFile, readOpenableImage, resolveChatFileRefResult } from "@pi-desktop/host-runtime";
 import type { RacpHostOperations } from "@pi-desktop/racp";
 
 type SkillService = {
@@ -66,7 +66,7 @@ export function createWorkspaceFiles(service?: SkillService): NonNullable<RacpHo
         case "resolve": {
           const roots = { project: [{ path: root, name: basename(root), primary: true }] };
           if (await isChatRefOutsideRoots(ref, roots)) return { match: null, reason: "outside-allowed-roots" };
-          return { match: await resolveChatFileRef(ref, roots) };
+          return await resolveChatFileRefResult(ref, roots);
         }
       }
     } catch (error) {

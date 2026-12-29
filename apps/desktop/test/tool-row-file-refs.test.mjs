@@ -379,6 +379,16 @@ test("a reference nothing answers reports itself and opens nothing", async () =>
   assert.equal(calls.toasts[0][0], "chat.fileRefMissing:missing-helper.js");
 });
 
+test("an ambiguous reference reports multiple matches and opens nothing", async () => {
+  reset({ pluginView: true, browserPluginView: true });
+  nextReason = "ambiguous";
+  await click({ kind: "file", path: "index.html" });
+  assert.deepEqual(calls.tabs, []);
+  assert.deepEqual(calls.files, []);
+  assert.deepEqual(calls.urls, []);
+  assert.equal(calls.toasts[0][0], "chat.fileRefAmbiguous:index.html");
+});
+
 test("an absolute tool path outside allowed roots reports the access limit", async () => {
   reset({ pluginView: true });
   nextReason = "outside-allowed-roots";

@@ -555,6 +555,7 @@ export const ptBR = {
     servedByModel: "Solicitado: {{requested}}; atendido por {{served}}",
     previewFile: "Pré-visualizar no painel lateral",
     fileRefMissing: "Nenhum arquivo corresponde a {{name}}",
+    fileRefAmbiguous: "Vários arquivos correspondem a “{{name}}”. Use o caminho completo.",
     fileRefRestricted: "{{name}} está fora dos locais que o aplicativo pode acessar",
     fileRefLookupFailed: "Não foi possível verificar esta referência de arquivo.",
     fileManagerUnavailable: "O gerenciador de arquivos está indisponível. O arquivo foi aberto no visualizador integrado.",

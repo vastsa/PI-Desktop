@@ -554,6 +554,7 @@ export const de = {
     "servedByModel": "Angefordert: {{requested}}; ausgeführt von {{served}}",
     "previewFile": "Vorschau im Seitenbereich",
     "fileRefMissing": "Keine Datei entspricht {{name}}",
+    "fileRefAmbiguous": "Mehrere Dateien passen zu „{{name}}“. Verwende den vollständigen Pfad.",
     "fileRefRestricted": "{{name}} liegt außerhalb der für die App zugänglichen Orte",
     "fileRefLookupFailed": "Dieser Dateiverweis konnte nicht geprüft werden.",
     "fileManagerUnavailable": "Der Dateimanager ist nicht verfügbar. Die Datei wurde im integrierten Viewer geöffnet.",

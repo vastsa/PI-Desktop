@@ -1675,8 +1675,10 @@ Project drag/drop follows these patterns:
   sanitization, not admitted as native links. `path:line[:column]`,
   `path:line-range` and GitHub `path#Lline[-Lend]` retain source navigation
   from plain text, inline code and Markdown links, including HTML; ranges open
-  at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
-  browser views report an error without auto-enabling.
+  at their starting line. When multiple files match a shorthand, the click
+  opens nothing and a localized toast asks for the full path. A missing file
+  keeps its separate error. Unavailable browser views report an error without
+  auto-enabling.
   Source coordinates come from the actual link destination, independent of its
   displayed label. Inline code in a Markdown link label wraps with the surrounding
   prose and never creates a second preview action. Standalone code references

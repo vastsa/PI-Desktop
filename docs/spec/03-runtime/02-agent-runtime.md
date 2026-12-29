@@ -2100,7 +2100,10 @@ calls. Generated, test-only, and non-visual HTML files are excluded. When the
 tool is deferred, `ToolSearch` must activate it before the preview call.
 
 The default prompt's file-reference rule, which survives a custom `SYSTEM.md`,
-also tells the agent that the conversation renders Markdown images inline:
+asks for one Markdown link with an exact absolute destination, including for
+verified files created outside the workspace in local sessions (ADR 0339).
+A home shorthand or a directory and a separate filename cannot identify
+such a file. The rule also explains how to render Markdown images inline:
 the same absolute-path link prefixed with `!` and without a line suffix
 displays a local image, while a plain link stays a file chip. It states the
 renderer's real limits so the agent saves or copies an image there before
