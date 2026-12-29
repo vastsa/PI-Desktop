@@ -756,6 +756,10 @@ derive from it.
   carry its own permission mode. Times are the Host's local time. `scheduled/execute`
   answers when the run is admitted. `scheduled/targets` lists the projects and
   conversations an editor can offer, without content, model or permission mode.
+- `update/*`, `storage/*` and `browserCookie/*` require `owner`. `update/install`,
+  `storage/clearCache` and `storage/removeBackup` answer `{ accepted: true }`, then
+  the Host restarts; the client reconnects and reads the state again. An install
+  without a finished download answers `CONFLICT`. Cookies never leave the Host.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

@@ -10127,6 +10127,188 @@
       },
       "result": {}
     },
+    "update/getState": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "update/check": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "update/download": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "update/install": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      }
+    },
+    "update/dismiss": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "storage/get": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "storage/clearCache": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "language"
+        ],
+        "properties": {
+          "language": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      }
+    },
+    "storage/removeBackup": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "language"
+        ],
+        "properties": {
+          "language": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      }
+    },
+    "browserCookie/status": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "browserCookie/import": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "browserCookie/clear": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
     "provider/list": {
       "role": "owner",
       "idempotency": "none",

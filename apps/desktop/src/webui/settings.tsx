@@ -8,6 +8,7 @@ import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
 import { flattenCatalog } from "@pi-desktop/i18n/locale-info";
 import { en } from "@pi-desktop/i18n/locales/en";
+import { IPC, type UpdateState } from "@pi-desktop/shared";
 import { connect } from "../../webui/racp";
 import { ToastHost } from "../components/Toast";
 import { Button } from "../components/ui";
@@ -25,7 +26,7 @@ import "../styles/globals.css";
 import "./settings.css";
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
-const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents"];
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "system", "about"];
 const REFRESH_GAP_MS = 300;
 
 function followSystemTheme() {
@@ -102,6 +103,8 @@ async function start() {
   };
   const root = createRoot(document.getElementById("root")!);
   let ready = false;
+  let restarting = false;
+  let lost = false;
   const render = (state: Parameters<typeof Shell>[0]["state"]) => root.render(<StrictMode><Shell state={state} /></StrictMode>);
   const link = connect({
     onChange: ({ topic, sessionId }) => {
@@ -109,7 +112,12 @@ async function start() {
       if (!sessionId && (!topic || topic === "plugin")) void useAppStore.getState().refreshPlugins().catch(() => undefined);
       if (topic === "setting" || topic === "provider" || (!topic && !sessionId)) refresh();
     },
-    onState: (state) => { if (ready) render(state === "connected" ? "ready" : "offline"); },
+    onState: (state) => {
+      if (state !== "connected") lost = true;
+      // The Host is back from a restart this page asked for.
+      else if (restarting && lost) return location.reload();
+      if (ready) render(state === "connected" ? "ready" : "offline");
+    },
   });
   const host = createRacpBridge({
     call: link.call,
@@ -119,6 +127,7 @@ async function start() {
       useAppStore.getState().showToast(i18n.t("lan:web.uploading", { name: file.name }), { variant: "info" });
       return link.uploadToHost(file);
     },
+    restarting: () => { restarting = true; lost = false; },
     signInHint: () => i18n.t("lan:web.signIn"),
     // Compared with what Desktop's own save would write for the same snapshot.
     savedSettings: () => { const { settings } = useAppStore.getState(); return settings && settingsWritePayload(settings); },
@@ -129,6 +138,8 @@ async function start() {
   if (!link.supports("setting/set")) return render("denied");
   useAppStore.setState({ settingsTab: TABS[0], ready: true });
   await useAppStore.getState().refreshProviders();
+  const update = await window.piDesktop.invoke<UpdateState>(IPC.invoke.updatesGetState);
+  if (update.ok) useAppStore.setState({ version: { name: "PI-Desktop", version: update.data.currentVersion, protocolVersion: 0, platform: "", arch: "" } });
   await Promise.all([initLanguageSync(), useAppStore.getState().refreshPlugins()]);
   ready = true;
   render("ready");
