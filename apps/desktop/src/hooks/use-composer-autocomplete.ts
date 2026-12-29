@@ -35,6 +35,15 @@ import { useAppStore } from "../stores/app-store";
  */
 
 const MAX_FILE_ITEMS = 50;
+type FileMatchKey = { score: number; text: string };
+const NO_PAGE_CURSORS: FileMatchKey[] = [];
+export type FilePage = {
+  page: number;
+  totalPages: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+  move: (direction: "previous" | "next") => void;
+};
 const SOURCE_TTL_MS = 10_000;
 /** Typing pause before a query searches past a truncated file index. */
 const FILE_SEARCH_DEBOUNCE_MS = 150;
@@ -158,7 +167,7 @@ function filterAgents(
   return matched.map(({ agent, match }) => ({ kind: "agent", agent, match }));
 }
 
-function filterFiles(entries: FsIndexEntry[], query: string, local: boolean): AutocompleteItem[] {
+function filterFiles(entries: FsIndexEntry[], query: string, local: boolean, after?: FileMatchKey) {
   let current: FsIndexEntry | undefined;
   const matched: Array<{ entry: FsIndexEntry; match: FuzzyMatch }> = [];
   // Rows found by the main-process search may repeat index entries.
@@ -171,19 +180,22 @@ function filterFiles(entries: FsIndexEntry[], query: string, local: boolean): Au
     const match = fuzzyMatchPath(query, entry.path, entry.kind);
     if (!match || seen.has(entry.path)) continue;
     seen.add(entry.path);
-    matched.push({ entry, match });
+    if (!after || compareMatches({ score: match.score, text: entry.path }, after) > 0) {
+      matched.push({ entry, match });
+    }
   }
-  // The index can hold thousands of entries while the menu shows at most
-  // MAX_FILE_ITEMS, so only the bounded top slice is ever ordered.
-  const rows = selectBestMatches(matched, current ? MAX_FILE_ITEMS - 1 : MAX_FILE_ITEMS, ({ entry, match }) => ({
-    score: match.score,
-    text: entry.path,
-  })).map<AutocompleteItem>(({ entry, match }) => ({
+  // Keep the visible slice bounded. A single look-ahead tells us whether
+  // another page exists without sorting or rendering the whole result set.
+  const limit = current ? MAX_FILE_ITEMS - 1 : MAX_FILE_ITEMS;
+  const keyOf = ({ entry, match }: (typeof matched)[number]): FileMatchKey => ({ score: match.score, text: entry.path });
+  const ordered = selectBestMatches(matched, limit + 1, keyOf);
+  const nextCursor = ordered.length > limit ? keyOf(ordered[limit - 1]!) : undefined;
+  const rows = ordered.slice(0, limit).map<AutocompleteItem>(({ entry, match }) => ({
     kind: "path", entry, match,
     directoryAction: local && entry.kind === "dir" ? "select-or-browse" : undefined,
   }));
   if (current) rows.push({ kind: "path", entry: current, match: { score: 0, ranges: [] }, directoryAction: "select" });
-  return rows;
+  return { rows, nextCursor, totalPages: Math.ceil(seen.size / limit) };
 }
 
 /**
@@ -431,6 +443,37 @@ export function useComposerAutocomplete({
     return prewarmComposerCommands(commandKey, agentMode, target);
   }, [enabled, ready, settingsOpen, commandKey, agentMode, target]);
 
+  // Page only a complete local index. A truncated or remote snapshot must
+  // not claim that its visible rows represent all matches in the workspace.
+  const pagingKey = trigger?.mode === "file" && trigger.query && !dismissed && files && !files.truncated && !remoteSession
+    ? JSON.stringify([fileScope, triggerKey, trigger.query]) : null;
+  const [pageState, setPageState] = useState<{ key: string; entries: FsIndexEntry[]; cursors: FileMatchKey[] } | null>(null);
+  const pageCursors = pagingKey && pageState?.key === pagingKey && pageState.entries === files?.entries
+    ? pageState.cursors : NO_PAGE_CURSORS;
+  useEffect(() => { setPageState(null); }, [pagingKey, files?.entries]);
+  const fileMatches = useMemo(() => {
+    if (trigger?.mode !== "file" || dismissed || !files) return null;
+    return filterFiles(
+      foundHere ? [...foundHere.entries, ...files.entries] : files.entries,
+      trigger.query, !remoteSession, pageCursors.at(-1),
+    );
+  }, [trigger, dismissed, files, foundHere, remoteSession, pageCursors]);
+  const moveFilePage = useCallback((direction: "previous" | "next") => {
+    if (composing || !pagingKey || !files || !fileMatches) return;
+    if (direction === "previous" && pageCursors.length > 0) {
+      setPageState({ key: pagingKey, entries: files.entries, cursors: pageCursors.slice(0, -1) });
+    } else if (direction === "next" && fileMatches.nextCursor) {
+      setPageState({ key: pagingKey, entries: files.entries, cursors: [...pageCursors, fileMatches.nextCursor] });
+    } else {
+      return;
+    }
+    setHighlight(0);
+  }, [composing, pagingKey, files, fileMatches, pageCursors]);
+  const filePage: FilePage | undefined = pagingKey && fileMatches && fileMatches.totalPages > 1
+    ? { page: pageCursors.length + 1, totalPages: fileMatches.totalPages, hasPrevious: pageCursors.length > 0,
+        hasNext: Boolean(fileMatches.nextCursor), move: moveFilePage }
+    : undefined;
+
   const items = useMemo<AutocompleteItem[]>(() => {
     if (!trigger || dismissed) return [];
     if (trigger.mode === "slash") {
@@ -447,13 +490,9 @@ export function useComposerAutocomplete({
       agentsEnabled && agents ? filterAgents(agents, trigger.query, files.entries) : [];
     return [
       ...agentItems,
-      ...filterFiles(
-        foundHere ? [...foundHere.entries, ...files.entries] : files.entries,
-        trigger.query,
-        !remoteSession,
-      ),
+      ...(fileMatches?.rows ?? []),
     ];
-  }, [trigger, dismissed, commands, remoteSession, files, foundHere, agentsEnabled, agents]);
+  }, [trigger, dismissed, commands, remoteSession, files, fileMatches, agentsEnabled, agents]);
 
   // New query or mode restarts keyboard navigation at the top hit.
   const itemsKey = trigger ? `${trigger.mode}:${trigger.query}` : "";
@@ -532,6 +571,7 @@ export function useComposerAutocomplete({
 
   return {
     fileScope,
+    ...(filePage ? { filePage } : {}),
     open,
     mode: open && trigger ? trigger.mode : null,
     query: open && trigger ? trigger.query : "",

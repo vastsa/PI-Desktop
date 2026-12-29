@@ -483,6 +483,9 @@ export const ko = {
     mentionGroupFiles: "파일",
     fileNoWorkspace: "파일을 참조하려면 프로젝트를 여세요",
     fileTruncated: "일치하는 파일 중 처음 8000개 표시",
+    filePagePrevious: "이전",
+    filePageNext: "다음",
+    filePagePosition: "{{page}} / {{total}} 페이지",
     acHint: "↑↓ 선택 · Enter 확인 · Esc 닫기",
     send: "보내기",
     todo: {

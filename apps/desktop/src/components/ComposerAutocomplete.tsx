@@ -128,7 +128,7 @@ export function ComposerAutocomplete({
     listRef.current
       ?.querySelector(`[data-ac-index="${ac.highlight}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [ac.open, ac.highlight]);
+  }, [ac.open, ac.highlight, ac.filePage?.page]);
 
   if (!ac.open) return null;
 
@@ -317,6 +317,25 @@ export function ComposerAutocomplete({
           <div className="composer-model-empty">{t(emptyKey)}</div>
         )}
       </div>
+      {ac.filePage ? (
+        <div className="composer-ac-footer">
+          <Button type="button" variant="ghost" size="sm" tabIndex={-1}
+            data-file-page="previous" aria-keyshortcuts="PageUp" disabled={!ac.filePage.hasPrevious}
+            title={`${t("chat.filePagePrevious")} (PageUp)`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => ac.filePage?.move("previous")}>
+            {t("chat.filePagePrevious")}
+          </Button>
+          <span aria-live="polite">{t("chat.filePagePosition", { page: ac.filePage.page, total: ac.filePage.totalPages })}</span>
+          <Button type="button" variant="ghost" size="sm" tabIndex={-1}
+            data-file-page="next" aria-keyshortcuts="PageDown" disabled={!ac.filePage.hasNext}
+            title={`${t("chat.filePageNext")} (PageDown)`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => ac.filePage?.move("next")}>
+            {t("chat.filePageNext")}
+          </Button>
+        </div>
+      ) : null}
       <div className="composer-ac-footer">
         <span>{t("chat.acHint")}</span>
         {ac.truncated ? (

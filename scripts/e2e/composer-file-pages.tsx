@@ -1,0 +1,123 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
+import { en } from "@pi-desktop/i18n";
+import type { FsIndexEntry } from "@pi-desktop/shared";
+import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
+import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
+import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
+import type { ComposerFileReference } from "../../apps/desktop/src/features/chat/composer/model";
+import { api } from "../../apps/desktop/src/lib/api";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
+
+const root = createRoot(document.body.appendChild(document.createElement("div")));
+const i18n = createInstance();
+const noop = () => {};
+let query = "@composer";
+let setQuery: (value: string) => void = noop;
+let accepted: ComposerFileReference[] = [];
+let sends = 0;
+let searches = 0;
+let indexes = 0;
+let truncated = false;
+let setNarrow: (value: boolean) => void = noop;
+const target = "apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts";
+
+function Fixture() {
+  const [value, setValue] = useState(query);
+  const [narrow, setNarrowState] = useState(false);
+  setNarrow = setNarrowState;
+  const [cursor, setCursor] = useState(query.length);
+  const references = useRef<ComposerFileReference[]>([]);
+  const inputRef = useRef<HTMLDivElement>(null);
+  const update = (text: string, caret = text.length) => { query = text; setValue(text); setCursor(caret); return text; };
+  setQuery = update;
+  const completion = useComposerCompletions({
+    value, cursor, composing: false, enabled: true, referenceSessionId: "fixture",
+    fileReferencesRef: references, applyEditorDraft: (text, refs, caret) => {
+      references.current = refs; accepted = refs; update(text, caret);
+    }, handleInput: update, invalidateComposerTransforms: noop,
+  });
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.textContent = value;
+    input.focus();
+    const selection = window.getSelection();
+    selection?.selectAllChildren(input);
+    selection?.collapseToEnd();
+  }, [value]);
+  return <div style={{ position: "absolute", width: narrow ? 320 : 640, left: 80, top: 520 }}>
+    <ComposerInput inputRef={inputRef} value={value} placeholderText="" placeholderKey="fixture"
+      inputBlocked={false} pasting={false} enterToSend runActive={false} composerAc={completion.ac}
+      onAcceptCompletion={completion.acceptCompletion} onSubmit={() => { sends++; }}
+      onCopy={noop} onPaste={noop} onInsertNewline={noop} onInput={completion.handleInput}
+      onHistoryNavigate={() => false} onCompositionStart={noop} onCompositionEnd={noop}
+      onSettledInput={noop} onFocus={noop} onBlur={noop} />
+    <ComposerAutocomplete anchorRef={inputRef} ac={completion.ac} onAccept={completion.acceptCompletion} />
+  </div>;
+}
+
+const settle = async () => {
+  await document.fonts.ready;
+  await new Promise(resolve => setTimeout(resolve, 45));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+};
+
+declare global {
+  var autocompletePagesProbe: (action: string, entries?: FsIndexEntry[]) => Promise<unknown>;
+}
+globalThis.autocompletePagesProbe = async (action, entries) => {
+  if (action === "init") {
+    await i18n.init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
+    api.fsIndex = async () => { indexes++; return { entries: entries ?? [], truncated }; };
+    api.fsSearch = async () => { searches++; return { entries: [], truncated: true }; };
+    useAppStore.setState({ workspace: { path: "/synthetic-project", name: "Autocomplete fixture" }, activeSessionId: null, sessions: [], ready: false });
+    flushSync(() => root.render(<I18nextProvider i18n={i18n}><Fixture /></I18nextProvider>));
+  } else if (action === "next" || action === "previous") {
+    const button = document.querySelector<HTMLButtonElement>(`[data-file-page="${action}"]`);
+    if (button) {
+      button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      button.click();
+    }
+  } else if (action === "down" || action === "up") {
+    document.querySelector("[contenteditable]")?.dispatchEvent(new KeyboardEvent("keydown", { key: action === "down" ? "PageDown" : "PageUp", bubbles: true, cancelable: true }));
+  } else if (action === "reveal") {
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].find(item => item.getAttribute("aria-label") === target);
+    row?.scrollIntoView({ block: "center" });
+    row?.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  } else if (action === "workspace") {
+    useAppStore.setState({ workspace: { path: "/another-synthetic-project", name: "Other fixture" } });
+  } else if (action === "narrow" || action === "wide") {
+    flushSync(() => setNarrow(action === "narrow"));
+  } else if (action === "truncated") {
+    truncated = true;
+    useAppStore.setState({ workspace: { path: "/truncated-project", name: "Truncated fixture" } });
+    await new Promise(resolve => setTimeout(resolve, 250));
+  } else if (action === "remote") {
+    truncated = false;
+    useAppStore.setState({ workspace: { path: "remote-project:fixture", name: "Remote fixture", remote: { hostKey: "fixture", path: "/remote" } } });
+  } else if (action === "directory") {
+    flushSync(() => setQuery("@apps/desktop/src/features/chat/composer/"));
+  } else if (action === "refine") {
+    flushSync(() => setQuery("@useComposerCompletions"));
+  } else if (action === "reset") {
+    flushSync(() => setQuery("@composer"));
+  } else if (action === "accept") {
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].find(item => item.getAttribute("aria-label") === target);
+    row?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  }
+  await settle();
+  const menu = document.querySelector<HTMLElement>(".composer-autocomplete");
+  const rows = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].map(item => item.getAttribute("aria-label"));
+  const next = document.querySelector<HTMLButtonElement>('[data-file-page="next"]');
+  const previous = document.querySelector<HTMLButtonElement>('[data-file-page="previous"]');
+  return { rows, query, found: rows.includes(target), next: !!next && !next.disabled,
+    previous: !!previous && !previous.disabled, visible: !!menu && getComputedStyle(menu).visibility === "visible",
+    focused: document.activeElement?.getAttribute("contenteditable") === "true",
+    accepted: accepted.map(ref => ref.path), indexes, searches, sends,
+    menuWidth: menu?.clientWidth, menuContent: menu?.scrollWidth,
+    pagerFits: !next || !menu || next.getBoundingClientRect().right <= menu.getBoundingClientRect().right };
+};

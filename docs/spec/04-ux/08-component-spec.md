@@ -4213,6 +4213,11 @@ Anatomy:
   folder card as pasting it. Tab or the row's browse button continues into
   that directory. Remote directories only support continuation.
   Entries come from `fs/index` (D124, D209, D362).
+  For a non-empty query over a complete local index, all matching paths are
+  reachable through Previous/Next pages (PageUp/PageDown from the editor).
+  Each page keeps at most 50 file rows in the existing score order, retains
+  the current-directory selection row, and does not change the draft, focus,
+  or file scope. A changed query, token, workspace, or index starts at page one.
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list

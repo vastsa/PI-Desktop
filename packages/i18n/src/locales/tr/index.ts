@@ -484,6 +484,9 @@ export const tr = {
     mentionGroupFiles: "Dosyalar",
     fileNoWorkspace: "Dosyalara başvurmak için bir proje açın",
     fileTruncated: "İlk 8000 eşleşen dosya gösteriliyor",
+    filePagePrevious: "Önceki",
+    filePageNext: "Sonraki",
+    filePagePosition: "Sayfa {{page}} / {{total}}",
     acHint: "↑↓ seç · Enter onayla · Esc kapat",
     send: "Gönder",
     todo: {

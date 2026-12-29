@@ -529,3 +529,15 @@ This test plan spec is accepted when:
 - [ ] AI update rules are documented and cross-linked to workflow spec.
 - [ ] Environment requirements match baseline (native macOS arm64/Intel x64,
   clean profile).
+
+### E2E-COMPOSER-complete-index-file-pages
+
+Run `pnpm test:e2e:composer-autocomplete` against the built renderer (the
+file-page fixture also accepts `--repo-index` to use the repository's exact
+tracked paths for #3282). In a complete local synthetic index, type
+`@composer` and use Previous/Next and PageUp/PageDown to reach the reported
+deep file without modifying the draft, leaving focus, or issuing a host
+search. Each page has at most 50 file rows; previous restores the same slice,
+editing the query resets navigation, and selecting the file uses its exact
+relative path without sending. The isolated Electron fixture uses no real
+model or personal files.

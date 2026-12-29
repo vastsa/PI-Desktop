@@ -25,6 +25,7 @@ import { api } from "../../../../lib/api";
 import {
   useComposerAutocomplete,
   type AutocompleteItem,
+  type FilePage,
 } from "../../../../hooks/use-composer-autocomplete";
 import { slotRegistry } from "../../../../plugins/renderer-slots/registry";
 import { demandKey } from "../../../../plugins/renderer-slots/demand";
@@ -59,6 +60,7 @@ export type CompletionController = {
   highlight: number;
   setHighlight: (index: number) => void;
   truncated: boolean;
+  filePage?: FilePage;
   noWorkspace: boolean;
   close: () => void;
 };
@@ -100,7 +102,7 @@ export function useComposerCompletions({
   const pendingFolder = useRef<{ path: string } | null>(null);
   useLayoutEffect(() => () => {
     pendingFolder.current = null;
-  }, [host.fileScope, host.open, referenceSessionId, value, cursor, composing, enabled]);
+  }, [host.fileScope, host.open, host.filePage?.page, referenceSessionId, value, cursor, composing, enabled]);
   const triggers = useSyncExternalStore(
     slotRegistry.subscribeTriggers,
     slotRegistry.getTriggers,
@@ -177,7 +179,7 @@ export function useComposerCompletions({
   );
 
   // A new query restarts keyboard navigation at the top hit.
-  const itemsKey = `${host.mode}:${host.query}|${requestKey}`;
+  const itemsKey = `${host.mode}:${host.query}|${host.filePage?.page ?? 1}|${requestKey}`;
   useEffect(() => {
     setHighlight(0);
   }, [itemsKey]);
@@ -198,6 +200,7 @@ export function useComposerCompletions({
     highlight: Math.min(highlight, Math.max(0, items.length - 1)),
     setHighlight,
     truncated: host.truncated,
+    filePage: host.filePage,
     noWorkspace: host.noWorkspace,
     close,
   };

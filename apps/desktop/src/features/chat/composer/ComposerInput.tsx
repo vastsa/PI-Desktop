@@ -193,6 +193,12 @@ export function ComposerInput({
               return;
             }
             if (composerAc.hasItems) {
+              if (composerAc.filePage && (event.key === "PageUp" || event.key === "PageDown") &&
+                  !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+                event.preventDefault();
+                composerAc.filePage.move(event.key === "PageUp" ? "previous" : "next");
+                return;
+              }
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const delta = event.key === "ArrowDown" ? 1 : -1;

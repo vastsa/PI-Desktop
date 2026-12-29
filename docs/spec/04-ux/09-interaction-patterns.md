@@ -1585,6 +1585,9 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
+  With a non-empty query and complete local index, Previous/Next or
+  PageUp/PageDown pages through all matching file rows in batches of at most
+  50. Paging keeps the draft and focus intact; editing the query resets it.
   Enter or clicking a local directory replaces the trigger with a removable
   folder card, closes the menu and does not send. Only an exact directory in
   the indexed workspace is accepted. A failed lookup preserves the draft.
