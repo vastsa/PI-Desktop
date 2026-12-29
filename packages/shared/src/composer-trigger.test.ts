@@ -28,6 +28,13 @@ it("serializes agent mentions and saved line references in the same draft", () =
   expect(text).not.toContain("\uE002");
 });
 
+it("recognizes non-breaking spaces inserted by Chromium after inline chips", () => {
+  for (const [token, mode] of [["@review", "file"], ['@"my file', "file"], ["/review", "slash"]]) {
+    const draft = `\uE001\u00a0${token}`;
+    expect(detectTrigger(draft, draft.length)).toMatchObject({ mode, tokenStart: 2, tokenEnd: draft.length });
+  }
+});
+
 describe("splitComposerDirectoryPrompt", () => {
   const path = "/tmp/a & <b> &lt;";
 
