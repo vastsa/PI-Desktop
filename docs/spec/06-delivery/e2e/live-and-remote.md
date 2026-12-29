@@ -1119,3 +1119,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   only; Desktop uses its ordinary attachment display and permission policy.
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
+
+### E2E-RACP-app-pairing: Pair the phone app by QR code
+
+- **Preconditions:** Isolated Desktop profile with the LAN service on; the app on
+  a real iOS and Android phone. The protocol steps are automated in
+  `apps/desktop/test/desktop-racp-host.test.mjs` and
+  `packages/racp/src/noise-binding.test.ts`; the phone steps are Draft.
+- **Steps:** Open **Add device → Phone app** and scan the code. Start a turn.
+  Scan the same code again, then one older than five minutes. Lower the app's
+  access, remove it, pair again and restart Desktop. Pair a browser, then use
+  **Reset app key**.
+- **Expected:** The dialog closes when the app pairs, and the device list names
+  it. A used or expired code is refused. Captured traffic shows neither tokens
+  nor messages. Access changes and removal apply at once. The app reconnects
+  after a restart without a new code. After the reset the app asks to pair
+  again, does not accept the new key by itself, and the browser stays paired.
+- **Acceptance:** D697; W01, W06.

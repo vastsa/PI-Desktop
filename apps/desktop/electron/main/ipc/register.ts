@@ -1,6 +1,6 @@
 import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
-import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
+import { dialog, safeStorage, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
 import type { AgentHostBridge } from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
@@ -684,6 +684,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     dataDir,
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
+    encryption: {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encryptString: (plain) => safeStorage.encryptString(plain),
+      decryptString: (buffer) => safeStorage.decryptString(buffer),
+    },
     sendToRenderer,
     log: (level, message, data) => logger.app("runtime", level, message, data === undefined ? undefined : { data }),
     workspace: {

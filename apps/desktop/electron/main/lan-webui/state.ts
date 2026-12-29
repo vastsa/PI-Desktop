@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { DEVICE_ACCESS_LEVELS, RACP_ROLES, mayApprove, type LanDevice, type RacpRole } from "@pi-desktop/shared";
 import type { PasswordVerifier } from "./public-auth";
 
+/** One outstanding app pairing; only the hash of its single-use token is kept. */
+export type AppPairing = { uri: string; tokenHash: string; expiresAt: number };
+
 export const MAX_DEVICES = 16;
 export const LABEL_MAX = 60;
 

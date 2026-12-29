@@ -57,7 +57,8 @@ export interface ServerConnectionTransport {
 export type RacpServerOptions = {
   agentHost: AgentHost;
   operations: RacpHostOperations;
-  authenticator: DeviceTokenAuthenticator;
+  /** Exchanges a pairing token; listeners authenticate connections themselves. */
+  authenticator: Pick<DeviceTokenAuthenticator, "pair">;
   /** Stable Host identity (D448). */
   hostId: string;
   /** What this Host is, for display (spec §3.1). */

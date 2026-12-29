@@ -21,6 +21,8 @@ export const RACP_SHIPPED_BINDINGS: readonly RacpBinding[] = ["RACP-WS"];
 export const RACP_CHUNK_BYTES = 512 * 1024;
 
 export const RACP_WS_SUBPROTOCOL = "pi-racp.v1.jsonrpc" as const;
+/** The same frames inside a Noise channel, for installed apps. */
+export const RACP_NOISE_SUBPROTOCOL = "pi-racp.v1.noise" as const;
 
 export const RACP_ROLES = ["viewer", "controller", "approver", "owner"] as const;
 export type RacpRole = (typeof RACP_ROLES)[number];

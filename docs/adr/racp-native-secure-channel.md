@@ -36,8 +36,10 @@ learn the Host's key out of band from a QR code.
    behind the user's proxy carries Noise too, so the proxy sees no token.
    Loopback behind SSH keeps the header profile. There is no plaintext fallback:
    a failed handshake fails the connection.
-7. Desktop keeps the static private key in OS-backed secure storage; `pi-host`
-   keeps it in an owner-only file in its data directory.
+7. Desktop creates the static key when the first app pairs and encrypts it with
+   OS-backed secure storage. Where the OS offers none, and on `pi-host`, an
+   owner-only file in the data directory holds it. A key that cannot be decrypted
+   stops app connections; Desktop never replaces it on its own.
 8. The key changes only by explicit user action or after its loss. Rotation
    revokes every device paired through it, and those devices scan a new code.
    A client that meets another key for a known `hostId` stops and asks to pair
