@@ -738,10 +738,12 @@ derive from it.
 |---|---|
 | `key` | Requires an idempotency key; the server core stores the parameter fingerprint and result |
 | `natural` | Repeating it has no further effect, as with `turn/stop` |
-| `none` | Reads and high-frequency input such as `terminal/input` |
+| `none` | Reads, high-frequency input such as `terminal/input`, and connection-bound operations such as `terminal/open` |
 
-The ledger is keyed by device, operation and key, and is bounded by count and
-age. A concurrent repeat waits for the first result, different parameters return
+A `key` operation accepts the common request `context` of §4.2 beside its own
+parameters; a client sends it only to a Host that returned `operations`. The
+ledger is keyed by device, operation and key, and is bounded by count (1,000)
+and age (24 hours). A concurrent repeat waits for the first result, different parameters return
 `IDEMPOTENCY_CONFLICT`, and a failure is not stored. The ledger is in memory:
 after a Host restart, visible as a new epoch, a client MUST NOT retry an
 unconfirmed mutation by itself and asks the user instead. `turn/start` keeps its
@@ -1014,7 +1016,8 @@ change MUST make the cursor invalid and cause `resync.required`, never silent
 loss.
 
 The window is an upper bound on what the Host keeps, not only on what it
-replays. A started Host expires events that left the age window on a periodic
+replays. When a cursor is more than 1,000 durable events behind, the Host answers
+`evicted` instead of a replay the subscriber could not hold. A started Host expires events that left the age window on a periodic
 sweep (at most every ten minutes), so an idle session does not keep a full
 window until its next event. Deleting a session releases its stream and turn
 records; if the same session id is used again, its stream starts a new epoch,

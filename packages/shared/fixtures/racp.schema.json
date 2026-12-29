@@ -7312,7 +7312,7 @@
     },
     "terminal/open": {
       "role": "controller",
-      "idempotency": "key",
+      "idempotency": "none",
       "params": {
         "type": "object",
         "required": [
