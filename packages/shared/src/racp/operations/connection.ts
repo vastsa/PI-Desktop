@@ -3,7 +3,7 @@ import Type from "typebox";
 import { RacpCursorSchema, RacpRoleSchema } from "../core.js";
 import { RacpEventScopeSchema } from "../events.js";
 import { RacpInitializeParamsSchema, RacpInitializeResultSchema } from "../initialize.js";
-import { RacpHostSummarySchema } from "../resources.js";
+import { RacpDeviceSchema, RacpHostSummarySchema } from "../resources.js";
 import { EmptyParams, Id, OkResult } from "./common.js";
 import { defineOperation } from "./define.js";
 
@@ -20,6 +20,17 @@ export const connectionOperations = {
     role: "authenticated", idempotency: "none",
     params: Type.Object({ deviceLabel: Type.Optional(Type.String()) }),
     result: Type.Object({ deviceId: Id, deviceToken: Id, roles: Type.Array(RacpRoleSchema) }),
+  }),
+  "device/list": defineOperation({
+    role: "owner", idempotency: "none", params: EmptyParams, result: Type.Object({ devices: Type.Array(RacpDeviceSchema) }),
+  }),
+  /** Closes the device's connections, so it returns with the new roles. */
+  "device/setRoles": defineOperation({
+    role: "owner", idempotency: "natural",
+    params: Type.Object({ deviceId: Id, roles: Type.Array(RacpRoleSchema, { minItems: 1, maxItems: 4 }) }), result: OkResult,
+  }),
+  "device/revoke": defineOperation({
+    role: "owner", idempotency: "natural", params: Type.Object({ deviceId: Id }), result: Type.Object({ revoked: Type.Boolean() }),
   }),
   /** Gateway deployments only; a Host answers `METHOD_NOT_FOUND`. */
   "host/list": defineOperation({

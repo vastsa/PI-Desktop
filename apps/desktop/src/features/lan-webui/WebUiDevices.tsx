@@ -1,15 +1,18 @@
-import type { LanDevice } from "@pi-desktop/shared";
+import { DEVICE_ACCESS_LEVELS, deviceAccessLevel, type DeviceAccessLevel, type LanDevice, type RacpRole } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { IconSmartphone } from "../../components/icons";
-import { Button, SettingsToggle } from "../../components/ui";
+import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
+import { Button } from "../../components/ui";
 import { formatUpdated } from "../../lib/project-archive";
 
-export function WebUiDevices({ devices, label, busy, revoke, setApprovals }: {
+const LEVELS = Object.keys(DEVICE_ACCESS_LEVELS) as DeviceAccessLevel[];
+
+export function WebUiDevices({ devices, label, busy, revoke, setRoles }: {
   devices: LanDevice[];
   label: string;
   busy: boolean;
   revoke: (id: string) => void;
-  setApprovals: (id: string, enabled: boolean) => void;
+  setRoles: (id: string, roles: RacpRole[]) => void;
 }) {
   const { t, i18n } = useTranslation("lan");
   return (
@@ -22,11 +25,13 @@ export function WebUiDevices({ devices, label, busy, revoke, setApprovals }: {
             <div className="lan-device-meta">{t("activeAt", { time: formatUpdated(entry.lastActiveAt, i18n.language) })}</div>
           </div>
           <div className="lan-device-actions">
-            <div className="lan-device-approval">
-              <span>{t("toolApprovals")}</span>
-              <SettingsToggle checked={entry.toolApprovals === true} label={t("deviceToolApprovals", { name: entry.label })}
-                disabled={busy} onChange={() => setApprovals(entry.id, !entry.toolApprovals)} />
-            </div>
+            <SettingsMenuSelect
+              label={t("deviceAccess", { name: entry.label })}
+              value={deviceAccessLevel(entry.roles)}
+              disabled={busy}
+              options={LEVELS.map((id) => ({ id, label: t(`access.${id}`) }))}
+              onChange={(id) => setRoles(entry.id, [...DEVICE_ACCESS_LEVELS[id as DeviceAccessLevel]])}
+            />
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => revoke(entry.id)}>{t("remove")}</Button>
           </div>
         </li>

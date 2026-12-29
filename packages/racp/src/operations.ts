@@ -13,6 +13,7 @@ import {
   type RacpParams,
   type RacpPermissionMode,
   type RacpResult,
+  type RacpRole,
   type RacpServerCapabilities,
 } from "@pi-desktop/shared";
 import type Type from "typebox";
@@ -34,6 +35,7 @@ export type OperationContext = {
   traceId: string;
   now: () => number;
   revokeDevice: (deviceId: string) => Promise<boolean>;
+  setDeviceRoles: (deviceId: string, roles: RacpRole[]) => Promise<void>;
   ledger: IdempotencyLedger;
   /** `false` when a durable event no longer fits the connection's send queue. */
   deliverEvent: (envelope: RacpEventEnvelope) => boolean;
@@ -60,7 +62,8 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
   const missing = new Set<string>();
   if (!host.workspaceFiles) missing.add("workspace/files");
   if (!host.workspacePluginFiles) missing.add("workspace/pluginFiles");
-  if (!host.revokeDevice) missing.add("session/revoke");
+  if (!host.revokeDevice) missing.add("session/revoke").add("device/revoke");
+  if (!host.devices) missing.add("device/list").add("device/setRoles");
   if (!host.attachments) for (const name of ["attachment/create", "attachment/append", "attachment/complete", "blob/read"]) missing.add(name);
   return ["connection/initialize" as const, ...(Object.keys(handlers) as BoundOperation[])].filter((operation) =>
     !missing.has(operation) &&
@@ -140,6 +143,16 @@ const handlers: Handlers = {
     // The pairing connection stays unprivileged: the client reconnects with the device token.
     return { deviceId: paired.deviceId, deviceToken: paired.token, roles: ["owner"] };
   },
+
+  "device/list": async (context) => ({
+    devices: (await offered(context.operations.devices, "device administration").list())
+      .map((device) => ({ ...device, current: device.id === context.principal.subject })),
+  }),
+  "device/setRoles": async (context, input) => {
+    await context.setDeviceRoles(input.deviceId, input.roles);
+    return { ok: true };
+  },
+  "device/revoke": async (context, input) => ({ revoked: await context.revokeDevice(input.deviceId) }),
 
   "workspace/files": async (context, input) => {
     const result = await offered(context.operations.workspaceFiles, "workspace files").read(input);

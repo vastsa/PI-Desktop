@@ -15,6 +15,8 @@ export type Principal = {
   roles: RacpRole[];
   /** The SSH-paired desktop device, exempt from the remote ceiling by default. */
   pairedDevice?: boolean;
+  /** The Host's own user interface; never bound by the remote ceiling. */
+  local?: boolean;
   /** Set when Host policy lets approvers use the session's own mode. */
   approverOverride?: boolean;
   connectionId?: string;

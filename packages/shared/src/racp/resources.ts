@@ -7,6 +7,7 @@ import {
   RacpPermissionModeSchema,
   RacpPlanningStateSchema,
   RacpRequestContextSchema,
+  RacpRoleSchema,
   RacpSessionModeSchema,
   RacpSessionStatusSchema,
   RacpTurnAdmissionSchema,
@@ -186,6 +187,18 @@ export const RacpAttachmentSchema = Type.Object({
   expiresAt: Type.String(),
 });
 export type RacpAttachment = Static<typeof RacpAttachmentSchema>;
+
+/** One device that may control this Host. */
+export const RacpDeviceSchema = Type.Object({
+  id: Type.String({ minLength: 1 }),
+  label: Type.String(),
+  kind: Type.Union([Type.Literal("browser"), Type.Literal("app"), Type.Literal("desktop")]),
+  roles: Type.Array(RacpRoleSchema),
+  lastSeenAt: Type.String(),
+  /** The device that made this request. */
+  current: Type.Boolean(),
+});
+export type RacpDevice = Static<typeof RacpDeviceSchema>;
 
 export const RacpHostSummarySchema = Type.Object({
   id: Type.String({ minLength: 1 }),

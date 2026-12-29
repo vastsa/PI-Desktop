@@ -45,6 +45,7 @@ export const COVERED_CHANNELS = {
   sessionConfigureModel: "session/configure",
   toolResolvePermission: "approval/respond",
   workspaceDiff: "workspace/diff",
+  lanWebUiAdmin: "device/list",
 } as const satisfies Partial<Record<InvokeChannel, RacpOperation>>;
 
 /**
@@ -109,7 +110,6 @@ export const PENDING_CHANNELS = {
   goalsSetStatus: "goal/setStatus",
   goalsClear: "goal/clear",
   jevTest: "jev/test",
-  lanWebUiAdmin: "device/list",
   marketRefresh: "market/refresh",
   marketSearch: "market/search",
   marketBrowse: "market/browse",

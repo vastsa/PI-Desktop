@@ -59,6 +59,7 @@ import type { IpcRegistrar } from "./types";
 import type { createTraySessions } from "../tray-sessions";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
+import { tapInvoke } from "../racp-host/tap";
 
 export type RegisterIpcDependencies = {
   subagentContinuations?: import("../runtime/subagent-handoff").DeliveryView;
@@ -236,6 +237,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     const handler = async (...args: any[]) => {
       const result = await fn(...args);
       traySessions.observeInvoke(channel);
+      tapInvoke(channel);
       return result;
     };
     ipcHandlers.set(channel, handler);
@@ -681,6 +683,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerLanWebUiIpc({
     registrar,
     dataDir,
+    getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     sendToRenderer,
     log: (level, message, data) => logger.app("runtime", level, message, data === undefined ? undefined : { data }),
     workspace: {

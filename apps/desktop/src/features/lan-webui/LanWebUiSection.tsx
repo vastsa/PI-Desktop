@@ -138,7 +138,7 @@ export function LanWebUiSection() {
       {running && view ? (
         <SettingsCard
           title={t("devices")}
-          caption={view.devices.length ? t("toolApprovalsHelp") : undefined}
+          caption={view.devices.length ? t("accessHelp") : undefined}
           action={(
             <Button ref={addDeviceRef} type="button" variant="primary" disabled={busy} onClick={() => {
               clearError();
@@ -154,7 +154,7 @@ export function LanWebUiSection() {
           {view.devices.length ? (
             <WebUiDevices devices={view.devices} busy={busy} label={t("devices")}
               revoke={(id) => void run({ kind: "revoke", id })}
-              setApprovals={(id, enabled) => void run({ kind: "setToolApprovals", id, enabled })} />
+              setRoles={(id, roles) => void run({ kind: "setRoles", id, roles })} />
           ) : (
             <div className="lan-devices-empty" role="status">
               <IconSmartphone size={18} aria-hidden="true" />

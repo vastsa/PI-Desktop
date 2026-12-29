@@ -85,7 +85,7 @@ export function PublicWebUiSection({ view, busy, run }: PublicProps) {
         </SettingsRow>
         {view.devices.length > 0 && <WebUiDevices devices={view.devices} busy={busy} label={t("publicTitle")}
           revoke={(id) => void run({ kind: "public", action: "revoke", id })}
-          setApprovals={(id, enabled) => void run({ kind: "public", action: "setToolApprovals", id, enabled })} />}
+          setRoles={(id, roles) => void run({ kind: "public", action: "setRoles", id, roles })} />}
       </>}
       {view.error && !editing && <p className="lan-error" role="alert">{t(`lan:errors.${view.error}`, { defaultValue: t("lan:errors.FAILED"), min: PUBLIC_WEBUI_MIN_PASSWORD })}</p>}
       {view.enabled && !view.running && <Button type="button" size="sm" disabled={busy} onClick={() => void run({ kind: "public", action: "retry" })}>{t("retry")}</Button>}

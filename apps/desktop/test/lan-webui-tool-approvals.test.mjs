@@ -96,12 +96,12 @@ test("disabling tool approvals and ending a turn make a stale card inert", async
   const turnId = activeTurns.get("s-a1");
   const requestId = requestToolPermission("s-a1", "Edit");
   assert.equal((await client.request("GET", sessionPath)).body.toolApproval.requestId, requestId);
-  server.setToolApprovals(id, false);
+  server.setRoles(id, ["controller"]);
   const chat = (await client.request("GET", sessionPath)).body;
   assert.equal(chat.waiting, "approval");
   assert.equal(chat.toolApproval, null, "Desktop can still decide");
   assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" })).status, 403);
-  server.setToolApprovals(id, true);
+  server.setRoles(id, ["controller", "approver"]);
   activeTurns.delete("s-a1");
   assert.equal((await client.request("GET", sessionPath)).body.toolApproval, null);
   assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" })).status, 409);
@@ -132,7 +132,7 @@ test("revoking approval while the Host reads a pending request prevents dispatch
   });
   const response = client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" });
   await read.promise;
-  server.setToolApprovals(id, false);
+  server.setRoles(id, ["controller"]);
   resume.resolve();
   assert.deepEqual(await response, { status: 403, body: { code: "TOOL_APPROVAL_DISABLED" } });
   assert.deepEqual(decisions, []);
