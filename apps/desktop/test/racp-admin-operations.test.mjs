@@ -3,6 +3,9 @@ import test from "node:test";
 import { IPC, JEV_API_KEY_SECRET_REF, RACP_OPERATIONS, REDACTED_PROXY_PASSWORD } from "@pi-desktop/shared";
 import { webui } from "./helpers/lan-webui-fixture.mjs";
 
+const { createRacpBridge } = await import("../src/webui/racp-bridge.ts");
+const { beginOAuthLogin } = await import("../src/lib/oauth-login-session.ts");
+
 const SENTINEL = "sk-sentinel-9f2c71";
 const PROXY_PASSWORD = "proxy-sentinel-51ab";
 const owned = Object.entries(RACP_OPERATIONS).filter(([, { role }]) => role === "owner").map(([name]) => name);
@@ -14,6 +17,7 @@ async function setup(t, { roles, failing = false } = {}) {
   const provider = { id: "p1", name: "One", hasSecret: true };
   const status = { loaded: true, source: "bundled", catalogPath: "/Users/someone/models.json", providerCount: 1, modelCount: 1 };
   const fixture = await webui(t);
+  const login = (event, vendorId = "openai") => fixture.racpHost.observeEvent(IPC.event.providersOauth, { loginId: "login-1", vendorId, ...event });
   const quoting = (value) => {
     if (failing) throw Object.assign(new Error(`rejected key ${value}`), { errorCode: "INVALID_PARAMS" });
     return { message: `used ${value}` };
@@ -35,6 +39,15 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.providersRefreshModelCatalog]: () => ({ refreshed: true, status }),
     [IPC.invoke.providersModelCatalogStatus]: () => ({ status }),
     [IPC.invoke.pluginProviderCatalog]: () => [],
+    [IPC.invoke.providersOauthVendors]: () => ({ vendors: [] }),
+    [IPC.invoke.providersOauthStart]: (vendorId) => {
+      // A flow asks its first question before its id has been returned.
+      login({ kind: "prompt", request: { promptId: "q1", type: "manual_code", message: "Paste the code" } }, vendorId);
+      return { loginId: "login-1" };
+    },
+    [IPC.invoke.providersOauthRespond]: ({ value }) => { login({ kind: "progress", message: `checking ${value}` }); return { ok: true }; },
+    [IPC.invoke.providersOauthCancel]: () => { login({ kind: "cancelled" }); return { ok: true }; },
+    [IPC.invoke.providersOauthDelete]: () => ({ ok: true }),
     [IPC.invoke.modelConfigImportScan]: () => ({ providers: [] }),
     [IPC.invoke.modelConfigImportRun]: () => ({ imported: 0, skipped: 0, failed: 0 }),
     [IPC.invoke.commandShellList]: () => ({ shells: [] }),
@@ -47,7 +60,7 @@ async function setup(t, { roles, failing = false } = {}) {
   const events = [];
   const client = await (await fixture.pair("Phone", roles)).connect({ onEvent: (event) => events.push(event) });
   await client.call("events/subscribe", { scope: "host" });
-  return { ...fixture, client, events, received, settings };
+  return { ...fixture, client, events, received, settings, login };
 }
 
 const calls = [
@@ -64,6 +77,12 @@ const calls = [
   ["provider/refreshModelCatalog", {}],
   ["provider/modelCatalogStatus", {}],
   ["plugin/providerCatalog", {}],
+  ["provider/oauthVendors", {}],
+  ["provider/oauthStart", { vendorId: "openai" }],
+  ["provider/oauthRespond", { loginId: "login-1", promptId: "q1", value: SENTINEL }],
+  ["provider/oauthEvents", { loginId: "login-1", after: 0 }],
+  ["provider/oauthCancel", { loginId: "login-1" }],
+  ["provider/oauthDelete", { providerId: "p1" }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -130,4 +149,41 @@ test("a device can write only the app keys the page manages", async (t) => {
   await assert.rejects(client.call("secret/has", { secretRef: "racp-host" }), { code: "INVALID_ARGUMENT" });
   await assert.rejects(client.call("provider/update", { id: "p1", hasSecret: false }), { code: "INVALID_ARGUMENT" });
   assert.deepEqual(received, []);
+});
+
+test("a phone signs in to a vendor account while another device sees nothing of it", { timeout: 10_000 }, async (t) => {
+  const { client, pair, received, login } = await setup(t);
+  // The page's own bridge and Desktop's own sign-in dialog logic, over the real connection.
+  let host;
+  const page = await (await pair("Page")).connect({
+    onEvent: ({ kind, payload }) => { if (kind === "host.changed") host.hostChanged(payload.topic); },
+  });
+  await page.call("events/subscribe", { scope: "host" });
+  host = createRacpBridge({ call: (operation, params) => page.call(operation, params), savedSettings: () => null, signInHint: () => "HINT" });
+  const invoke = async (channel, ...args) => { const result = await host.bridge.invoke(channel, ...args); if (!result.ok) throw Object.assign(new Error(result.error.message), result.error); return result.data; };
+  const session = beginOAuthLogin({ vendorId: "openai", api: {
+    onOauthLogin: (listener) => host.bridge.on(IPC.event.providersOauth, listener),
+    startOauthLogin: (id) => invoke(IPC.invoke.providersOauthStart, id),
+    respondOauthLogin: (input) => invoke(IPC.invoke.providersOauthRespond, input),
+    cancelOauthLogin: (id) => invoke(IPC.invoke.providersOauthCancel, id),
+  } });
+  const seen = [];
+  session.subscribe((event) => seen.push(event));
+  const until = async (kind) => { while (!seen.some((event) => event.kind === kind)) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  await until("prompt");
+  assert.deepEqual(received.find(([channel]) => channel === IPC.invoke.providersOauthStart)[1], ["openai", { openBrowser: false }], "the computer opens no browser");
+
+  login({ kind: "authUrl", url: "https://vendor.example/authorize", opened: false });
+  await until("authUrl");
+  assert.equal(seen.find(({ kind }) => kind === "authUrl").instructions, "HINT");
+  await assert.rejects(client.call("provider/oauthEvents", { loginId: "login-1", after: 0 }), { code: "NOT_FOUND" });
+  await assert.rejects(client.call("provider/oauthRespond", { loginId: "login-1", promptId: "q1", value: "x" }), { code: "NOT_FOUND" });
+  await assert.rejects(client.call("provider/oauthCancel", { loginId: "login-1" }), { code: "NOT_FOUND" });
+
+  await session.respond("q1", "http://localhost:1455/callback?code=abc");
+  await until("progress");
+  login({ kind: "done", providerId: "row-1", accountLabel: "me@example.com" });
+  await until("done");
+  assert.deepEqual(seen.map(({ kind }) => kind), ["prompt", "authUrl", "progress", "done"], "each event once, in order");
+  assert.equal(seen[2].message, "checking ***");
 });
