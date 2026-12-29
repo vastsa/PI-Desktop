@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { installComposerDeletionGuard } from "./native-deletion";
 import type {
   ClipboardEvent,
@@ -13,6 +13,7 @@ import { TooltipButton } from "../../../components/ui";
 import { editorSelectionRange, readEditorValue } from "./editor";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { ComposerImageHover } from "./ComposerImageHoverPreview";
+import { useComposerSyntaxPaint } from "./composer-syntax-paint";
 import { DirectoryReferenceCard } from "../DirectoryReferenceCard";
 import type { ComposerFileReference } from "./model";
 import { composerSuggestionKeyAction } from "./plugins/suggestion-keys";
@@ -101,6 +102,13 @@ export function ComposerInput({
   // through a ref so a re-render does not reset its redo bookkeeping.
   const insertNewlineRef = useRef(onInsertNewline);
   insertNewlineRef.current = onInsertNewline;
+  // Paint typed syntax over the editable. Chips stay one private-use character,
+  // so the painted ranges never touch the DOM buffer, undo or IME.
+  const chipTokens = useMemo(
+    () => directoryReferences.map((reference) => reference.token ?? ""),
+    [directoryReferences],
+  );
+  useComposerSyntaxPaint(value, inputRef, chipTokens);
   useLayoutEffect(() => {
     const editor = inputRef.current;
     if (!editor) return;
