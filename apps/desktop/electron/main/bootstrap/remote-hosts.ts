@@ -11,6 +11,7 @@ import {
   type WorkspacePluginFilesRequest,
 } from "@pi-desktop/shared";
 import { wsClientTransport } from "@pi-desktop/racp";
+import { noiseTransport } from "@pi-desktop/racp-client";
 import type { HostRpcPort } from "@pi-desktop/agent-host";
 import type { BackendRouter } from "../remote/backend-router.js";
 import { makeRemoteSessionId, parseRemoteSessionId } from "../remote/backend-router.js";
@@ -21,7 +22,7 @@ import { createSshBootstrap, type SshBootstrapDeps } from "../remote/ssh-bootstr
 import { createSshTunnelManager, type SshTunnelManager } from "../remote/ssh-tunnel.js";
 import { createRemoteHostConnection, type RemoteHostConnection } from "../remote/remote-host-connection.js";
 import { createRemoteHostRegistry, type EncryptionPort, type RemoteHostRecord, type RemoteHostRegistry } from "../remote/remote-host-registry.js";
-import { sshMetadataOf, sshHostRecord, transportOf } from "../remote/remote-host-metadata.js";
+import { noiseMetadataOf, sshMetadataOf, sshHostRecord, transportOf } from "../remote/remote-host-metadata.js";
 import { createRemoteSessionCatalog } from "../remote/remote-session-catalog.js";
 import { syncRemoteProviders } from "../remote/remote-provider-transfer.js";
 import { workspaceExecutionError } from "../remote/remote-workspace-outcome.js";
@@ -178,9 +179,11 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
           if (live) live.url = url;
         }
         first = false;
+        const noise = noiseMetadataOf(record);
+        if (noise) return noiseTransport({ url, ...noise, token: record.deviceToken })();
         return wsClientTransport({ url, token: record.deviceToken })();
       },
-      expectedHostId: ssh?.hostId,
+      expectedHostId: ssh?.hostId ?? noiseMetadataOf(record)?.hostId,
       onStateChange: () => { if (!closed) changed(); },
       clientInfo: options.clientInfo,
       reconnect: { enabled: true, baseDelayMs: 500, maxDelayMs: 15_000, maxAttempts: 10 },

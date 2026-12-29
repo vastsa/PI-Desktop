@@ -35,6 +35,9 @@ type PairForm = {
   label: string;
 };
 
+/** A code from `pi-host pair` already holds the address, the Host key and the token. */
+const isPairingCode = (value: string) => value.trim().startsWith("aiuo://pair#");
+
 const EMPTY_FORM: PairForm = { url: "", pairingToken: "", label: "" };
 
 function remoteHostStatusKey(host: RemoteHostSummary) {
@@ -133,7 +136,7 @@ export function RemoteHostsPage() {
       const url = form.url.trim();
       const pairingToken = form.pairingToken.trim();
       const label = form.label.trim();
-      if (!url || !pairingToken || !label) return;
+      if (!url || (!pairingToken && !isPairingCode(url)) || !label) return;
       setPairing(true);
       try {
         const result = await api.pairRemoteHost({ url, pairingToken, label });
@@ -265,7 +268,7 @@ export function RemoteHostsPage() {
     !sshForm.label.trim() ||
     (sshForm.auth === "password" && sshForm.password === "");
   const pairSubmitDisabled =
-    pairing || !form.url.trim() || !form.pairingToken.trim() || !form.label.trim();
+    pairing || !form.url.trim() || (!form.pairingToken.trim() && !isPairingCode(form.url)) || !form.label.trim();
 
   return (
     <div className="settings-stack">
@@ -586,7 +589,7 @@ export function RemoteHostsPage() {
                     />
                   </Field>
                 </div>
-                <Field label={t("settings.remoteHosts.fieldPairingToken")}>
+                {isPairingCode(form.url) ? null : <Field label={t("settings.remoteHosts.fieldPairingToken")}>
                   <Input
                     value={form.pairingToken}
                     onChange={(event) =>
@@ -600,7 +603,7 @@ export function RemoteHostsPage() {
                     type="password"
                     disabled={pairing}
                   />
-                </Field>
+                </Field>}
                 <div className="settings-remote-host-form-actions">
                   <Button type="button" variant="ghost" disabled={pairing} onClick={closeAddForm}>
                     {t("common.cancel")}

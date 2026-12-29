@@ -1912,7 +1912,7 @@ sklm: {
       "pairFailed": "Kopplung fehlgeschlagen: {{message}}",
       "fieldLabel": "Bezeichnung",
       "fieldLabelPlaceholder": "Heim-Linux",
-      "fieldUrl": "URL",
+      "fieldUrl": "URL oder Kopplungscode",
       "fieldUrlPlaceholder": "ws://127.0.0.1:9443/racp",
       "fieldPairingToken": "Token",
       "fieldPairingTokenPlaceholder": "ppt1.…",

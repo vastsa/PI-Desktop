@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 
 import { AgentHost, type ApprovalPort } from "@pi-desktop/agent-host";
 import {
@@ -14,11 +15,11 @@ import {
   listPendingToolRequests,
   readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
-import { DeviceTokenAuthenticator, RacpServer, bindRacpWebSocket, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, RACP_DEFAULT_LIMITS, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
+import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { PiHostConfig } from "./config.js";
-import { FileCredentialStore, loadOrCreateHostId } from "./credentials.js";
+import { FileCredentialStore, loadOrCreateHostId, loadOrCreateHostKey } from "./credentials.js";
 import { createHostOperations } from "./host-operations.js";
 import { createLogger, type HostLogger } from "./logger.js";
 import { TerminalService, loadPty } from "./terminal.js";
@@ -39,6 +40,13 @@ export type PiHostApp = {
 
 const APPROVAL_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
+/** Addresses another machine can try. A wildcard bind lists this machine's own. */
+function endpoints({ host, port }: { host: string; port: number }): string[] {
+  const hosts = host !== "0.0.0.0" && host !== "::" ? [host]
+    : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address);
+  return hosts.map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
+}
+
 /**
  * Compose the headless Host: host-core and the sidecar under the shared
  * supervisor, the runtime service as the module's runtime port, the Agent
@@ -53,6 +61,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const hostId = await loadOrCreateHostId(config.dataDir);
   const store = new FileCredentialStore(config.dataDir);
   const authenticator = new DeviceTokenAuthenticator(store);
+  const direct = isLoopbackAddress(config.host) ? undefined : { hostId, key: await loadOrCreateHostKey(config.dataDir) };
 
   const state: { host: HostProcess | null; sidecar: AgentSidecar | null; stopping: boolean } = { host: null, sidecar: null, stopping: false };
   const getHost = () => state.host;
@@ -227,9 +236,14 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     dataDir: config.dataDir, getHost, log,
     async issuePairing() {
       if (!liveAddress || state.stopping || !getHost()) throw new Error("Host is unavailable");
+      const pairing = await authenticator.issuePairingToken(config.pairingLifetimeMs);
       return {
         ready: { hostId, host: liveAddress.host, port: liveAddress.port, version: APP_VERSION, pairingProtocol: 1 },
-        pairing: await authenticator.issuePairingToken(config.pairingLifetimeMs),
+        pairing,
+        ...(direct ? { uri: formatPairingUri({
+          endpoints: endpoints(liveAddress), hostId, hostPublicKey: base64urlnopad.encode(direct.key.publicKey),
+          pairingToken: pairing.token, expiresAt: pairing.expiresAt,
+        }) } : {}),
       };
     },
   });
@@ -296,7 +310,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const server = new RacpServer({ agentHost, operations, authenticator, hostId, kind: "pi-host", serverVersion: APP_VERSION, log });
   let binding: WsBinding;
   try {
-    binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log });
+    binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log, ...(direct ? { noise: direct } : {}) });
     liveAddress = binding.address;
   } catch (error) {
     state.stopping = true;

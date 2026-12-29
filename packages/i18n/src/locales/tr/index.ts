@@ -1912,7 +1912,7 @@ sklm: {
       pairFailed: "Eşleme başarısız: {{message}}",
       fieldLabel: "Ad",
       fieldLabelPlaceholder: "Ev Linux",
-      fieldUrl: "Adres",
+      fieldUrl: "Adres veya eşleştirme kodu",
       fieldUrlPlaceholder: "ws://127.0.0.1:9443/racp",
       fieldPairingToken: "Belirteç",
       fieldPairingTokenPlaceholder: "ppt1.…",
