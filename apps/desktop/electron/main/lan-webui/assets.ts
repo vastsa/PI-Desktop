@@ -1,3 +1,4 @@
+import { join } from "node:path";
 // Bundled into Main by Vite so the packaged app serves the same files.
 import indexHtml from "../../../resources/lan-webui/index.html?raw";
 import appJs from "../../../resources/lan-webui/app.js?raw";
@@ -17,6 +18,8 @@ import mascotDark from "../../../src/assets/home-mascot-dark.gif?inline";
 import mascotLight from "../../../src/assets/home-mascot-light.gif?inline";
 import mascotStillDark from "../../../src/assets/home-mascot-still-dark.png?inline";
 import mascotStillLight from "../../../src/assets/home-mascot-still-light.png?inline";
+import { getModuleDirectory } from "../module-path";
+import { settingsPageAssets } from "./settings-assets";
 import type { LanAsset } from "./server";
 
 /** Vite inlines binary files as data URLs; the page receives their bytes. */
@@ -24,6 +27,7 @@ const bytes = (dataUrl: string) => Buffer.from(dataUrl.slice(dataUrl.indexOf(","
 
 export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
   return new Map<string, LanAsset>([
+    ...settingsPageAssets(join(getModuleDirectory(import.meta.url), "../renderer")),
     ["/index.html", { type: "text/html; charset=utf-8", body: indexHtml }],
     ["/app.js", { type: "text/javascript; charset=utf-8", body: appJs }],
     ["/racp.js", { type: "text/javascript; charset=utf-8", body: racpJs }],

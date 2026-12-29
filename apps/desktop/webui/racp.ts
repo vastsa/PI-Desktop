@@ -4,12 +4,12 @@
  */
 import { RacpClient, createRacpFeed, sha256Hex, webSocketTransport, type RacpClientState } from "@pi-desktop/racp-client";
 import {
-  RACP_CHUNK_BYTES, RACP_WS_PATH, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
+  RACP_CHUNK_BYTES, RACP_WS_PATH, rolesAllowOperation, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
 } from "@pi-desktop/shared/racp";
 
 type Options = {
-  /** Something changed; `sessionId` is set when it concerns one session. */
-  onChange(change: { sessionId?: string }): void;
+  /** Something changed: one session, one Host topic, or possibly anything. */
+  onChange(change: { sessionId?: string; topic?: string }): void;
   onState(state: RacpClientState): void;
 };
 
@@ -21,7 +21,10 @@ function base64(bytes: Uint8Array): string {
 
 export function connect({ onChange, onState }: Options) {
   let watched: string | null = null;
-  const changed = ({ scope, sessionId }: RacpEventEnvelope) => onChange(scope === "session" && sessionId ? { sessionId } : {});
+  const changed = ({ scope, sessionId, kind, payload }: RacpEventEnvelope) => {
+    const { topic } = (payload ?? {}) as { topic?: unknown };
+    onChange(scope === "session" && sessionId ? { sessionId } : kind === "host.changed" && typeof topic === "string" ? { topic } : {});
+  };
   const client: RacpClient = new RacpClient({
     transport: webSocketTransport({ url: `${location.origin.replace(/^http/, "ws")}${RACP_WS_PATH}` }),
     client: { name: "webui", version: "1" },
@@ -54,6 +57,9 @@ export function connect({ onChange, onState }: Options) {
 
   return {
     call,
+    /** Whether this Host offers the operation to this device's roles. */
+    supports: (operation: RacpOperation): boolean =>
+      client.supports(operation) && rolesAllowOperation(client.initialized?.principal.roles ?? [], operation),
     async open(): Promise<void> {
       await client.connect();
       await feed.watchHost();

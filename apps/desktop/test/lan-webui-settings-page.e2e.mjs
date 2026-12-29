@@ -1,0 +1,158 @@
+/** Desktop's Settings pages in a paired browser: the built page, a real listener and RACP Host. Needs `electron-vite build`. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { IPC } from "@pi-desktop/shared";
+import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { webui } from "./helpers/lan-webui-fixture.mjs";
+
+const { settingsPageAssets } = await import("../electron/main/lan-webui/settings-assets.ts");
+const renderer = join(dirname(fileURLToPath(import.meta.url)), "../out/renderer");
+const assets = new Map([...settingsPageAssets(renderer), ["/index.html", { type: "text/html", body: "<p id=home>home</p>" }]]);
+
+const helpers = String.raw`
+  const wait = async (read, label) => {
+    const deadline = performance.now() + 15000;
+    while (performance.now() < deadline) {
+      const value = read();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    throw new Error("timed out waiting for " + label + ": " + document.body.innerText.slice(0, 600));
+  };
+  const tab = async (name) => { const item = [...document.querySelectorAll(".settings-nav-item")].find((node) => node.innerText.trim() === name); item.click(); await wait(() => item.classList.contains("active"), name); };
+  const overflow = () => document.documentElement.scrollWidth - innerWidth;
+  /** Rows whose control covers their text, measured on the text itself: it can spill out of its box. */
+  const covered = () => [...document.querySelectorAll(".settings-row")].filter((row) => {
+    const copy = row.querySelector(".settings-row-copy");
+    const control = row.querySelector(".settings-row-control > *")?.getBoundingClientRect();
+    if (!copy || !control?.width) return false;
+    const range = document.createRange();
+    range.selectNodeContents(copy);
+    return [...range.getClientRects()].some((text) => text.width && control.left < text.right - 1 && control.right > text.left + 1 && control.top < text.bottom - 1 && control.bottom > text.top + 1);
+  }).map((row) => row.innerText);
+`;
+
+/** Pair in the page, open Settings and run `script` there; `shots` saves pictures for review. */
+async function open(t, script, { roles, width = 390, height = 844 } = {}) {
+  assert.ok(assets.has("/settings.html"), "run electron-vite build first");
+  const settings = { theme: "dark", enterToSend: true, defaultMode: "agent", defaultPermissionMode: "ask", defaultProviderId: "local-ai", defaultModelId: "steady-chat" };
+  const provider = {
+    id: "local-ai", name: "Local AI", vendorKey: "custom", type: "openai_compatible", protocol: "openai", enabled: true, authKind: "api_key", hasSecret: true,
+    baseUrl: "https://api.example.com/v1", supportsReasoning: false, supportedThinkingLevels: ["off"], createdAt: "2026-01-01", updatedAt: "2026-01-01",
+    models: [{ id: "steady-chat", contextWindow: 128000, maxTokens: 8192, thinkingLevels: ["off"], defaultThinkingLevel: null }], defaultModelId: "steady-chat",
+  };
+  const bash = { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true };
+  const received = [];
+  const fixture = await webui(t, { assets });
+  fixture.handlers.set({
+    [IPC.invoke.settingsGet]: () => ({ ...settings }),
+    [IPC.invoke.settingsSet]: (patch) => { Object.assign(settings, patch); return { ok: true }; },
+    [IPC.invoke.providersList]: () => ({ providers: [{ ...provider }] }),
+    [IPC.invoke.providersSetSecret]: () => ({ provider }),
+    [IPC.invoke.providersUpdate]: (input) => { const { secretValue: _key, ...rest } = input; Object.assign(provider, rest); return { provider }; },
+    [IPC.invoke.providersTest]: () => ({ ok: true, network: "ok" }),
+    [IPC.invoke.providersListModels]: () => ({ models: [{
+      modelId: "steady-chat", displayName: "Steady", providerId: "local-ai", modalities: { input: ["text"], output: ["text"] }, reasoning: false,
+      capabilities: ["text"], supportedThinkingLevels: ["off"], source: "discovered", contextWindow: 128000, maxTokens: 8192,
+    }], source: "remote" }),
+    [IPC.invoke.providersLookupModel]: () => ({ info: null }),
+    [IPC.invoke.providersModelCatalogStatus]: () => ({ status: { loaded: true, source: "bundled", catalogPath: "/x", providerCount: 1, modelCount: 1 } }),
+    [IPC.invoke.pluginProviderCatalog]: () => [],
+    [IPC.invoke.commandShellList]: () => ({ configuredId: null, effective: bash, fallback: false, choices: [bash] }),
+    [IPC.invoke.secretsHas]: () => ({ has: false }),
+  }, received);
+  const { page } = await fixture.pair("Browser", roles);
+  const [name, value] = page.cookie().split("=");
+  const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "webui-settings-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  await writeFile(join(temp, "main.cjs"), `
+const { app, BrowserWindow } = require("electron");
+const { writeFileSync } = require("node:fs");
+const path = require("node:path");
+app.setPath("userData", path.join(__dirname, "profile"));
+app.commandLine.appendSwitch("lang", "en-US");
+app.whenReady().then(async () => {
+  const window = new BrowserWindow({ show: false, width: ${width}, height: ${height}, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const { webContents } = window;
+  const problems = [];
+  webContents.on("console-message", (event) => { if (event.level === "error" || /Content Security Policy/.test(event.message)) problems.push(event.message); });
+  try {
+    await webContents.session.cookies.set({ url: ${JSON.stringify(fixture.origin)}, name: ${JSON.stringify(name)}, value: ${JSON.stringify(value)}, httpOnly: true, sameSite: "strict" });
+    await window.loadURL(${JSON.stringify(`${fixture.origin}/settings.html`)});
+    let shot = 0;
+    const steps = ${JSON.stringify(script)};
+    const results = [];
+    for (const step of steps) {
+      results.push(await webContents.executeJavaScript("(async () => {" + ${JSON.stringify(helpers)} + step + "})()"));
+      const directory = process.env.WEBUI_SHOTS;
+      if (directory) writeFileSync(path.join(directory, "settings-${width}-" + ++shot + ".png"), (await webContents.capturePage()).toPNG());
+    }
+    process.stdout.write("RESULT " + JSON.stringify({ results, problems }) + "\\n");
+    app.exit(0);
+  } catch (error) {
+    process.stderr.write(String(error && error.stack || error) + "\\n" + problems.join("\\n") + "\\n");
+    app.exit(1);
+  }
+});
+`);
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const child = spawn(resolveElectronBinary().electronBinary, [join(temp, "main.cjs")], { env, signal: t.signal });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  const [exitCode] = await once(child, "close");
+  assert.equal(exitCode, 0, stderr);
+  return { ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+}
+
+const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
+
+for (const [width, height] of [[390, 844], [1280, 800]]) {
+  test(`an owner manages services and settings in a ${width}px browser`, { timeout: 90_000 }, async (t) => {
+    const { results, problems, received, settings } = await open(t, [
+      `await wait(() => /Local AI/.test(document.querySelector(".settings-content")?.innerText ?? ""), "the service list");
+       return { tabs: document.querySelectorAll(".settings-nav-item").length, overflow: overflow() };`,
+      `document.querySelector(".model-provider-row").click();
+       const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the service dialog");
+       await new Promise((resolve) => setTimeout(resolve, 500));
+       const rect = dialog.getBoundingClientRect();
+       return { fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight, overflow: overflow() };`,
+      `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+       await wait(() => !document.querySelector('[role="dialog"]'), "the dialog to close");
+       await tab("Conversation");
+       const control = await wait(() => document.querySelector('.settings-content [role="switch"]'), "a switch");
+       const before = control.getAttribute("aria-checked");
+       control.click();
+       await wait(() => document.querySelector('.settings-content [role="switch"]').getAttribute("aria-checked") !== before, "the saved switch");
+       return { overflow: overflow(), covered: covered() };`,
+      `await tab("Behavior"); await new Promise((resolve) => setTimeout(resolve, 600)); return { overflow: overflow(), covered: covered(), text: document.querySelector(".settings-content").innerText.slice(0, 1500) };`,
+    ], { width, height });
+    assert.deepEqual(problems, [], "no script error and no blocked resource");
+    assert.equal(results[0].tabs, 3);
+    for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
+    assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
+    assert.ok(results[1].fits, "the service dialog opens inside the window");
+    assert.match(results[3].text, /Permission mode/);
+    assert.doesNotMatch(results[3].text, /CAPABILITY_UNAVAILABLE|Computer use/, "what a browser cannot do is not shown");
+    const writes = channels(received, IPC.invoke.settingsSet);
+    assert.equal(writes.length, 1);
+    assert.equal(Object.keys(writes[0]).length, 1, `one changed field: ${JSON.stringify(writes[0])}`);
+    assert.equal(settings.theme, "dark");
+  });
+}
+
+test("a device without Full control is told so and reads nothing", { timeout: 60_000 }, async (t) => {
+  const { results, received } = await open(t, [
+    `return (await wait(() => document.querySelector('[role="alert"]'), "the notice")).innerText;`,
+  ], { roles: ["controller"] });
+  assert.match(results[0], /Full control/);
+  assert.deepEqual(received, []);
+});

@@ -1,0 +1,106 @@
+/**
+ * Desktop's Settings pages for a paired browser, served at `/settings.html`.
+ * The components are the Desktop ones; only the bridge differs.
+ */
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import i18n from "i18next";
+import { initReactI18next, useTranslation } from "react-i18next";
+import { flattenCatalog } from "@pi-desktop/i18n/locale-info";
+import { en } from "@pi-desktop/i18n/locales/en";
+import { connect } from "../../webui/racp";
+import { ToastHost } from "../components/Toast";
+import { Button } from "../components/ui";
+import { ErrorBoundary } from "../features/app/chrome";
+import { SettingsPage } from "../features/settings/SettingsPage";
+import { settingsWritePayload } from "../lib/api";
+import { initLanguageSync } from "../lib/app-language";
+import type { SettingsTabId } from "../lib/settings-search";
+import { lanEn, lanZh } from "../locales/lan";
+import { useAppStore } from "../stores/app-store";
+import { createRacpBridge } from "./racp-bridge";
+import "../styles/globals.css";
+import "./settings.css";
+
+/** Pages whose operations a paired owner can use; more follow with their operations. */
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior"];
+const REFRESH_GAP_MS = 300;
+
+function followSystemTheme() {
+  const light = window.matchMedia("(prefers-color-scheme: light)");
+  const apply = () => { document.documentElement.dataset.theme = light.matches ? "light" : "dark"; };
+  light.addEventListener("change", apply);
+  apply();
+}
+
+function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" }) {
+  const { t } = useTranslation();
+  return (
+    <div className="webui-settings">
+      <header className="webui-settings-bar">
+        <a className="webui-settings-back" href="/">{t("lan:web.back")}</a>
+        {state === "offline" ? <span role="status">{t("lan:web.offline")}</span> : null}
+      </header>
+      {state === "denied" ? (
+        <div className="webui-settings-notice" role="alert">
+          <p>{t("lan:web.ownerOnly")}</p>
+          <Button variant="secondary" onClick={() => location.assign("/")}>{t("lan:web.back")}</Button>
+        </div>
+      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary><SettingsPage tabs={TABS} /></ErrorBoundary>}
+      <ToastHost />
+    </div>
+  );
+}
+
+async function start() {
+  followSystemTheme();
+  await i18n.use(initReactI18next).init({
+    lng: "en", fallbackLng: "en", interpolation: { escapeValue: false },
+    resources: {
+      en: { lan: lanEn, translation: flattenCatalog(en as unknown as Record<string, unknown>) },
+      "zh-CN": { lan: lanZh }, "zh-TW": { lan: lanZh },
+    },
+  });
+  // A signed-out browser belongs on the pairing page.
+  const session = await fetch("/session", { credentials: "same-origin" }).catch(() => null);
+  if (session?.status === 401) return location.replace("/");
+
+  let timer: number | undefined;
+  const refresh = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void useAppStore.getState().refreshProviders().catch(() => undefined), REFRESH_GAP_MS);
+  };
+  const root = createRoot(document.getElementById("root")!);
+  let ready = false;
+  const render = (state: Parameters<typeof Shell>[0]["state"]) => root.render(<StrictMode><Shell state={state} /></StrictMode>);
+  const link = connect({
+    onChange: ({ topic, sessionId }) => {
+      if (topic) host.hostChanged(topic);
+      if (topic === "setting" || topic === "provider" || (!topic && !sessionId)) refresh();
+    },
+    onState: (state) => { if (ready) render(state === "connected" ? "ready" : "offline"); },
+  });
+  const host = createRacpBridge({
+    call: link.call,
+    // Compared with what Desktop's own save would write for the same snapshot.
+    savedSettings: () => { const { settings } = useAppStore.getState(); return settings && settingsWritePayload(settings); },
+  });
+  window.piDesktop = host.bridge;
+  render("loading");
+  await link.open();
+  if (!link.supports("setting/set")) return render("denied");
+  useAppStore.setState({ settingsTab: TABS[0], ready: true });
+  await useAppStore.getState().refreshProviders();
+  await initLanguageSync();
+  ready = true;
+  render("ready");
+}
+
+void start().catch((error: unknown) => {
+  console.error("Settings failed to start", error);
+  const notice = document.createElement("p");
+  notice.className = "webui-settings-notice";
+  notice.setAttribute("role", "alert");
+  notice.textContent = i18n.t("lan:web.failed");
+  document.getElementById("root")?.replaceChildren(notice);
+});
