@@ -1,6 +1,6 @@
 import Type from "typebox";
 
-import { RacpCursorSchema, RacpPermissionModeSchema, RacpRequestContextSchema, RacpRoleSchema, RacpSessionModeSchema } from "../core.js";
+import { RACP_CHUNK_BYTES, RacpCursorSchema, RacpPermissionModeSchema, RacpRequestContextSchema, RacpRoleSchema, RacpSessionModeSchema } from "../core.js";
 import {
   RacpApprovalResponseSchema,
   RacpApprovalResultSchema,
@@ -96,7 +96,8 @@ export const turnOperations = {
       admission: Type.Optional(Type.Union([Type.Literal("reject_if_busy"), Type.Literal("queue")])),
       input: Type.Object({
         text: Type.String(),
-        attachments: Type.Optional(Type.Array(Type.Unknown())),
+        /** Ids of ready attachments of this session. */
+        attachments: Type.Optional(Type.Array(Id, { maxItems: 20 })),
         sessionMessageId: Type.Optional(Type.String()),
         /** Client-chosen id for the durable user row (D288). */
         messageId: Type.Optional(Type.String()),
@@ -125,13 +126,30 @@ export const turnOperations = {
     role: "controller", idempotency: "key",
     params: Type.Object({
       sessionId: Id, name: Id, mimeType: Id, sizeBytes: Type.Integer({ minimum: 0 }),
-      sha256: Type.String({ minLength: 64, maxLength: 64 }),
+      sha256: Type.String({ pattern: "^[0-9a-fA-F]{64}$" }),
     }),
     result: Type.Object({ attachment: RacpAttachmentSchema }),
+  }),
+  /** Ordered base64 chunks; repeating an accepted chunk is a no-op (spec §10). */
+  "attachment/append": defineOperation({
+    role: "controller", idempotency: "none",
+    params: Type.Object({
+      attachmentId: Id, offset: Type.Integer({ minimum: 0 }),
+      data: Type.String({ minLength: 1, maxLength: Math.ceil(RACP_CHUNK_BYTES / 3) * 4 }),
+    }),
+    result: Type.Object({ receivedBytes: Type.Integer({ minimum: 0 }) }),
   }),
   "attachment/complete": defineOperation({
     role: "controller", idempotency: "natural", params: Type.Object({ attachmentId: Id }),
     result: Type.Object({ attachment: RacpAttachmentSchema }),
+  }),
+  /** Part of a stored attachment, by the content address its transcript entry carries. */
+  "blob/read": defineOperation({
+    role: "viewer", idempotency: "none",
+    params: Type.Object({
+      ref: Id, offset: Type.Integer({ minimum: 0 }), length: Type.Integer({ minimum: 1, maximum: RACP_CHUNK_BYTES }),
+    }),
+    result: Type.Object({ data: Type.String(), sizeBytes: Type.Integer({ minimum: 0 }), eof: Type.Boolean() }),
   }),
   "tools/advertise": defineOperation({
     role: "owner", idempotency: "natural", params: Type.Object({ sessionId: Id, tools: Type.Array(Type.Unknown()) }), result: OkResult,

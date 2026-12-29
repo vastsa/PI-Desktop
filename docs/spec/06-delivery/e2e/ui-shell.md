@@ -92,9 +92,11 @@ Status: Automated (unit / component / Electron E2E):
 - Expanding C manually shows the default launcher, with File Manager available
   but not selected. The inactive tab is keyboard reachable; explicitly choosing
   it selects one existing tab, and collapsing and reopening C restores that
-  selection. A late plugin catalog likewise adds the entry without activating
-  it.
-- Automated path: `node scripts/e2e-project-file-manager-tab.mjs`.
+  selection.
+- A late plugin catalog likewise adds the entry without activating it; this
+  case is covered by the store unit test, not the Electron probe:
+  `node --test apps/desktop/test/project-file-manager-tab.test.mjs`.
+- Electron path: `node scripts/e2e-project-file-manager-tab.mjs`.
 
 ## E2E-SIDEBAR-upgrade-layout-recovery
 

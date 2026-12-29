@@ -1,6 +1,10 @@
 import type { Principal, SessionSummary } from "@pi-desktop/agent-host";
 import type {
+  AgentPromptAttachment,
   BuiltinMode,
+  RacpAttachment,
+  RacpParams,
+  RacpResult,
   FsEntry,
   FsReadResult,
   RacpProjectSummary,
@@ -84,7 +88,18 @@ export interface RacpTerminalAccess {
   detach(terminalId: string): void;
 }
 
+/** Uploads for remote turns; `owner` is the device that created them (spec §10). */
+export interface RacpAttachmentAccess {
+  create(input: RacpParams<"attachment/create">, owner: string): Promise<RacpAttachment>;
+  append(id: string, offset: number, bytes: Uint8Array, owner: string): Promise<{ receivedBytes: number }>;
+  complete(id: string, owner: string): Promise<RacpAttachment>;
+  resolve(ids: readonly string[], sessionId: string, owner: string): AgentPromptAttachment[];
+  retain(ids: readonly string[]): void;
+  readBlob(ref: string, offset: number, length: number): Promise<RacpResult<"blob/read">>;
+}
+
 export type RacpHostOperations = {
+  attachments?: RacpAttachmentAccess;
   sessions: RacpSessionCatalog;
   projects: RacpProjectCatalog;
   workspace: RacpWorkspaceAccess;

@@ -1148,13 +1148,14 @@ behaves alike and no second authenticated endpoint exists:
 
 1. `attachment/create` declares name, MIME type, size and SHA-256 and returns an
    attachment id.
-2. `attachment/append { id, offset, data }` sends base64 chunks of at most
+2. `attachment/append { attachmentId, offset, data }` sends base64 chunks of at most
    512 KiB raw. Chunks are ordered; repeating an accepted chunk with the same
    bytes succeeds, anything else at a wrong offset is rejected.
 3. `attachment/complete` triggers verification of size, hash and content type.
 
-Downloads use `blob/read { ref, offset, length }`. The Host issues `ref` for one
-principal; it is opaque, expires and is never a path.
+Downloads use `blob/read { ref, offset, length }`. `ref` is the content address
+(`attachments/<sha256>`) a transcript attachment carries; it is never a path.
+`turn/start` takes attachment ids in `input.attachments`.
 
 Upload targets MUST be single-purpose, size-bounded, short-lived, and scoped to
 one principal and session. A remote path, `file://` URL, or arbitrary URL MUST

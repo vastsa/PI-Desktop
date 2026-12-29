@@ -9,6 +9,8 @@ export * from "./plan-execution.js";
 export * from "./turn-persistence.js";
 export * from "./turn-events.js";
 export * from "./runtime-service.js";
+export * from "./prompt-attachments.js";
+export * from "./attachment-uploads.js";
 export * from "./turn-permission-ceiling.js";
 export * from "./plan-dispatch.js";
 export * from "./workspace-files.js";

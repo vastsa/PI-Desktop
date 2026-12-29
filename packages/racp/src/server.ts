@@ -197,7 +197,7 @@ export class RacpServer {
       snapshot: true,
       approvals: true,
       inputRequests: true,
-      attachments: false,
+      attachments: Boolean(options.operations.attachments),
       serverRequests: true,
       turnQueue: true,
       hostEvents: true,
