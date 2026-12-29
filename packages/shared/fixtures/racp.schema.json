@@ -10309,6 +10309,127 @@
         }
       }
     },
+    "computer/capabilities": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "computer/requestPermission": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "computer/grantDescribe": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "computer/grantRevoke": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "notification/list": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "unreadOnly": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "notification/markRead": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "notification/markAllRead": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "notification/clear": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
     "provider/list": {
       "role": "owner",
       "idempotency": "none",

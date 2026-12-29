@@ -1,9 +1,11 @@
 import Type from "typebox";
 
 import type { BrowserCookieImportResult, BrowserCookieImportStatus } from "../../browser-cookies.js";
+import type { ComputerCapabilities, ComputerGrantView } from "../../computer-use.js";
 import type { StorageInfo } from "../../storage.js";
 import type { UpdateState } from "../../types/platform.js";
-import { EmptyParams, OkResult, strict, typed } from "./common.js";
+import type { NotificationListResult } from "../../types/workspace.js";
+import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
 const read = { role: "owner", idempotency: "none", params: EmptyParams } as const;
@@ -31,4 +33,22 @@ export const systemOperations = {
     result: typed<BrowserCookieImportResult>(),
   }),
   "browserCookie/clear": defineOperation({ ...write, result: OkResult }),
+  "computer/capabilities": defineOperation({ ...read, result: typed<ComputerCapabilities>() }),
+  /** Opens the system's own permission page on the Host; someone there has to allow it. */
+  "computer/requestPermission": defineOperation({ ...write, result: typed<ComputerCapabilities>() }),
+  /** What the agent is operating now. No operation creates a grant or sends input. */
+  "computer/grantDescribe": defineOperation({ ...read, result: typed<{ grant: ComputerGrantView | null }>() }),
+  "computer/grantRevoke": defineOperation({ ...write, result: typed<{ revoked: boolean }>() }),
+};
+
+/** Results of finished turns. They name sessions a viewer can already read. */
+export const notificationOperations = {
+  "notification/list": defineOperation({
+    role: "viewer", idempotency: "none",
+    params: Type.Object({ unreadOnly: Type.Optional(Type.Boolean()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) }, strict),
+    result: typed<NotificationListResult>(),
+  }),
+  "notification/markRead": defineOperation({ role: "controller", idempotency: "natural", params: Type.Object({ id: Id }, strict), result: OkResult }),
+  "notification/markAllRead": defineOperation({ role: "controller", idempotency: "natural", params: EmptyParams, result: OkResult }),
+  "notification/clear": defineOperation({ role: "controller", idempotency: "natural", params: EmptyParams, result: OkResult }),
 };

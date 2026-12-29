@@ -1,4 +1,4 @@
-/** Updates, stored data and the work browser's cookies for the owner's devices. */
+/** Updates, stored data, cookies, computer use and notifications for paired devices. */
 import { RacpError } from "@pi-desktop/agent-host";
 import type { RacpAdminAccess } from "@pi-desktop/racp";
 import { IPC, type UpdateState } from "@pi-desktop/shared";
@@ -27,5 +27,13 @@ export function createSystemOperations(invoke: Invoke) {
     "browserCookie/status": () => invoke(IPC.invoke.browserCookiesStatus),
     "browserCookie/import": (input) => invoke(IPC.invoke.browserCookiesImport, input),
     "browserCookie/clear": () => ok(invoke(IPC.invoke.browserCookiesClear)),
+    "computer/capabilities": () => invoke(IPC.invoke.computerCapabilities),
+    "computer/requestPermission": () => invoke(IPC.invoke.computerRequestPermission),
+    "computer/grantDescribe": () => invoke(IPC.invoke.computerGrantDescribe),
+    "computer/grantRevoke": () => invoke(IPC.invoke.computerGrantRevoke, { reason: "user" }),
+    "notification/list": (input) => invoke(IPC.invoke.notificationList, input),
+    "notification/markRead": (input) => ok(invoke(IPC.invoke.notificationMarkRead, input)),
+    "notification/markAllRead": () => ok(invoke(IPC.invoke.notificationMarkAllRead)),
+    "notification/clear": () => ok(invoke(IPC.invoke.notificationClear)),
   } satisfies RacpAdminAccess;
 }

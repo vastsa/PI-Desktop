@@ -541,6 +541,11 @@ pages.
   backups can be removed. The computer restarts for the last three, and the page
   reloads once it is back. Moving the storage directory, pairing devices, logs and
   developer tools stay on the computer.
+- Computer use can be configured under **Behavior**. While the agent operates the
+  computer, the page names the window and offers **Stop**, which revokes the grant
+  and interrupts its turn. macOS permission is granted at the computer.
+- The menu lists **Notifications**: turns that failed, as in Desktop's inbox. One
+  opens its conversation; a device that can send may mark them read or clear them.
 - Importing Chrome cookies needs someone at the computer when macOS asks for the
   keychain. Only profile names and counts reach this device.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill

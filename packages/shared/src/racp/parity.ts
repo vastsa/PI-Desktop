@@ -128,6 +128,14 @@ export const COVERED_CHANNELS = {
   pluginReload: "plugin/reload",
   pluginReloadConfirm: "plugin/reloadConfirm",
   pluginInstallFromPackage: "plugin/installFromPackage",
+  notificationList: "notification/list",
+  notificationMarkRead: "notification/markRead",
+  notificationMarkAllRead: "notification/markAllRead",
+  notificationClear: "notification/clear",
+  computerCapabilities: "computer/capabilities",
+  computerRequestPermission: "computer/requestPermission",
+  computerGrantRevoke: "computer/grantRevoke",
+  computerGrantDescribe: "computer/grantDescribe",
   browserCookiesStatus: "browserCookie/status",
   browserCookiesImport: "browserCookie/import",
   browserCookiesClear: "browserCookie/clear",
@@ -184,10 +192,6 @@ export const PENDING_CHANNELS = {
   composerPasteFiles: "attachment/create",
   composerReadClipboardDirectories: "attachment/create",
   composerCommands: "composer/commands",
-  computerCapabilities: "computer/capabilities",
-  computerRequestPermission: "computer/permissionRequest",
-  computerGrantRevoke: "computer/grantRevoke",
-  computerGrantDescribe: "computer/grantDescribe",
   configSyncGetState: "configSync/getState",
   configSyncConfigure: "configSync/configure",
   configSyncTest: "configSync/test",
@@ -224,10 +228,6 @@ export const PENDING_CHANNELS = {
   modesRunUpdate: "mode/runUpdate",
   modesRunResolve: "mode/runResolve",
   modesSkills: "mode/skills",
-  notificationList: "notification/list",
-  notificationMarkRead: "notification/markRead",
-  notificationMarkAllRead: "notification/markAllRead",
-  notificationClear: "notification/clear",
   pluginRendererCall: "plugin/rendererCall",
   pluginComposerTransform: "plugin/composerTransform",
   pluginImportExtension: "plugin/importExtension",
@@ -373,6 +373,7 @@ export const HOST_EVENT_TOPICS = {
   providersOauth: "provider",
   mcpOauth: "mcp",
   updatesState: "update",
+  computerGrantChanged: "computer",
   voiceModelProgress: "voice",
 } as const satisfies Partial<Record<EventChannel, string | null>>;
 
@@ -387,7 +388,7 @@ export const SESSION_EVENT_CHANNELS = [
 /** Live streams that reopen after a disconnect. */
 export const LIVE_EVENT_CHANNELS = [
   "browserState", "browserPreview", "browserOpenFile", "liveVoiceChanged", "liveVoicePort", "liveVoiceControl",
-  "liveVoiceTranscript", "computerGrantChanged", "computerCursor", "computerStep",
+  "liveVoiceTranscript", "computerCursor", "computerStep",
 ] as const satisfies readonly EventChannel[];
 
 /** Meaningful only to the Desktop shell or the local renderer. */

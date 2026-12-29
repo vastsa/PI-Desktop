@@ -760,6 +760,11 @@ derive from it.
   `storage/clearCache` and `storage/removeBackup` answer `{ accepted: true }`, then
   the Host restarts; the client reconnects and reads the state again. An install
   without a finished download answers `CONFLICT`. Cookies never leave the Host.
+- `computer/*` requires `owner` and only reads or ends a grant. No operation creates
+  one, lists windows or sends input. `computer/requestPermission` opens the system's
+  permission page on the Host. A `computer` notice follows each grant change.
+- `notification/list` requires `viewer`; `markRead`, `markAllRead` and `clear` require
+  `controller`. A `notification` notice follows each change.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the
