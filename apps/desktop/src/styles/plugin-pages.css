@@ -43,7 +43,7 @@
   position: relative;
   z-index: 11;
   display: flex;
-  height: 46px;
+  height: var(--ds-toolbar-height);
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
@@ -53,9 +53,29 @@
   app-region: drag;
 }
 
+/* The drag rectangle itself must end outside the shell controls, not merely
+ * move its text. Match the collapsed titlebar's two 28px controls and gap. */
+.app-shell.sidebar-collapsed .plugin-page-header {
+  margin-left: calc(max(12px, var(--ds-window-lead-inset)) + 2 * var(--ds-work-panel-toggle-size) + 4px);
+}
+
+:root[data-platform="win32"] .plugin-page-header,
+:root[data-platform="linux"] .plugin-page-header {
+  margin-right: var(--ds-window-controls-width);
+}
+
 .plugin-page-icon {
   display: inline-flex;
+  flex: 0 0 auto;
   color: var(--ds-text-secondary);
+}
+
+.plugin-page-title,
+.plugin-page-owner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-page-title {
@@ -68,6 +88,12 @@
 .plugin-page-owner {
   color: var(--ds-text-muted);
   font-size: var(--text-sm);
+}
+
+.plugin-page-close {
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .plugin-page-body {
