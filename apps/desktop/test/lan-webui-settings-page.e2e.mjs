@@ -65,6 +65,8 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
   const installs = (id, more) => fixture.racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: id, version: "2.0.0", phase: "download", attempt: 1, attempts: 2, source: "mirror-a", ...more });
   const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
+  const tasks = [{ id: "task-1", title: "Nightly check", prompt: "Look for regressions", cadence: "daily", schedule: { hour: 9, minute: 0, weekday: 0 }, mode: "agent", enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01", nextRunAt: "2030-01-01T09:00:00Z", workspacePath: "/work/a", permissionMode: "ask" }];
+  const runs = [{ id: "run-1", taskId: "task-1", sessionId: "s-a1", status: "completed", errorCode: null, startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:01:00Z" }];
   const uploaded = [];
   const fixture = await webui(t, { assets });
   fixture.handlers.set({
@@ -103,6 +105,13 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.subagentCatalog]: () => ({ subagents: [], builtins: [], diagnostics: [], projectPath: null }),
     [IPC.invoke.pluginList]: () => ({ plugins: structuredClone(plugins) }),
     [IPC.invoke.pluginServices]: () => [],
+    [IPC.invoke.projectList]: () => ({ projects: [{ id: 1, path: "/work/a", name: "Alpha", pinned: false, createdAt: 0, lastOpenedAt: 1 }] }),
+    [IPC.invoke.sessionList]: () => ({ sessions: [{ id: "s-a1", title: "Fix login", projectPath: "/work/a", mode: "agent", updatedAt: "2026-11-01" }] }),
+    [IPC.invoke.scheduledList]: () => ({ tasks: structuredClone(tasks) }),
+    [IPC.invoke.scheduledListRuns]: () => ({ runs: structuredClone(runs) }),
+    [IPC.invoke.scheduledCreate]: (input) => { const task = { ...tasks[0], ...input, id: `task-${tasks.length + 1}` }; tasks.push(task); return { task }; },
+    [IPC.invoke.scheduledUpdate]: ({ id, ...input }) => ({ task: Object.assign(tasks.find((task) => task.id === id), input) }),
+    [IPC.invoke.scheduledExecute]: (id) => { runs.unshift({ ...runs[0], id: "run-2", taskId: id, status: "running", startedAt: "2026-12-02T09:00:00Z", endedAt: null }); return { sessionId: "s-a1" }; },
     [IPC.invoke.pluginSettingsGet]: (id) => ({ settings: structuredClone(plugins.find((plugin) => plugin.id === id).settings) }),
     [IPC.invoke.pluginSettingsSet]: ({ id, settings: next }) => {
       const { settings: saved } = plugins.find((plugin) => plugin.id === id);
@@ -175,7 +184,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -321,6 +330,34 @@ test("an owner configures and installs plugins from a phone", { timeout: 90_000 
   assert.deepEqual(requests[0].grantedPermissions.toSorted(), ["fs.read", "net.fetch"], "what the phone's user accepted");
   assert.match(results[4].text, /Enable automatic updates/, "the switch says what it does");
   assert.doesNotMatch(results[6].text, /failed/i, "stopping is not a failure");
+});
+
+test("an owner creates, runs and pauses a scheduled task from a phone", { timeout: 60_000 }, async (t) => {
+  const press = (label) => `(await wait(() => [...document.querySelectorAll(".scheduled-frame button")].find((button) => new RegExp(${JSON.stringify(label)}, "i").test(button.innerText.trim()) && !button.disabled), ${JSON.stringify(label)})).click();`;
+  const type = (selector, text) => `{ const field = await wait(() => document.querySelector(${JSON.stringify(selector)}), ${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, ${JSON.stringify(text)}); field.dispatchEvent(new Event("input", { bubbles: true })); }`;
+  const seen = "await new Promise((resolve) => setTimeout(resolve, 300)); return { overflow: overflow(), text: document.documentElement.innerText };";
+  const { results, problems, received, tasks } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); document.querySelector('a[href="#scheduled"]').click();
+     await wait(() => document.querySelector(".scheduled-detail"), "the task"); await wait(() => document.querySelector(".scheduled-transcript, .scheduled-content .scheduled-hint"), "the run"); ${seen}`,
+    `${press("run now")} await wait(() => document.querySelectorAll(".scheduled-run").length === 2, "the new run"); ${seen}`,
+    `${press("^pause$")} await wait(() => /resume/i.test(document.querySelector(".scheduled-detail-actions").innerText), "the pause"); ${seen}`,
+    `${press("create")} ${type(".dest-create input", "Weekly report")} ${type(".scheduled-instruction-input", "Summarise the week")} ${seen}`,
+    `document.querySelector('.dest-create button[type="submit"]').click(); await wait(() => !document.querySelector(".dest-create") && document.documentElement.innerText.includes("Weekly report"), "the new task"); ${seen}`,
+    // Following the link would end this script with its page.
+    `const target = new Promise((resolve) => navigation.addEventListener("navigate", (event) => { event.preventDefault(); resolve(event.destination.url); }, { once: true }));
+     (await wait(() => document.querySelector(".scheduled-run .scheduled-icon-btn"), "the run's link")).click();
+     return { overflow: 0, target: await target, text: "" };`,
+  ]);
+  assert.deepEqual(problems, []);
+  for (const [index, { overflow, text }] of results.entries()) {
+    assert.ok(overflow <= 0, `no sideways scroll in step ${index + 1}: ${overflow}`);
+    assert.doesNotMatch(text, /only available on the computer/i);
+  }
+  assert.equal(new URL(results[5].target).pathname + new URL(results[5].target).hash, "/#/s/s-a1", "a run opens as a conversation");
+  assert.equal(tasks[0].enabled, false);
+  assert.deepEqual([tasks[1].title, tasks[1].prompt, tasks[1].workspacePath, tasks[1].permissionMode], ["Weekly report", "Summarise the week", "/work/a", "ask"]);
+  assert.equal(channels(received, IPC.invoke.scheduledExecute).length, 1);
 });
 
 test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {

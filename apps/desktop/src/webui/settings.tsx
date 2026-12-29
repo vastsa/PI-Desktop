@@ -13,6 +13,7 @@ import { ToastHost } from "../components/Toast";
 import { Button } from "../components/ui";
 import { ErrorBoundary } from "../features/app/chrome";
 import { PluginsPage } from "../pages/PluginsPage";
+import { ScheduledPage } from "../pages/ScheduledPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { settingsWritePayload } from "../lib/api";
 import { initLanguageSync } from "../lib/app-language";
@@ -41,8 +42,8 @@ const pickFile = (accept: string) => new Promise<File | null>((resolve) => {
   input.click();
 });
 
-/** `#plugins` is its own page beside Settings, as on Desktop. */
-const readPage = () => (location.hash === "#plugins" ? "plugins" : "settings");
+/** Pages beside Settings, as on Desktop, by their hash. */
+const readPage = () => (location.hash === "#plugins" ? "plugins" : location.hash === "#scheduled" ? "scheduled" : "settings");
 
 function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" }) {
   const { t } = useTranslation();
@@ -65,6 +66,7 @@ function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" })
           <nav className="webui-settings-pages" aria-label={t("settings.title")}>
             <a href="#settings" aria-current={page === "settings" ? "page" : undefined}>{t("settings.title")}</a>
             <a href="#plugins" aria-current={page === "plugins" ? "page" : undefined}>{t("plugins.title")}</a>
+            <a href="#scheduled" aria-current={page === "scheduled" ? "page" : undefined}>{t("scheduled.title")}</a>
           </nav>
         )}
         {state === "offline" ? <span role="status">{t("lan:web.offline")}</span> : null}
@@ -74,7 +76,7 @@ function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" })
           <p>{t("lan:web.ownerOnly")}</p>
           <Button variant="secondary" onClick={() => location.assign("/")}>{t("lan:web.back")}</Button>
         </div>
-      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : <SettingsPage tabs={TABS} />}</ErrorBoundary>}
+      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : <SettingsPage tabs={TABS} />}</ErrorBoundary>}
       <ToastHost />
     </div>
   );

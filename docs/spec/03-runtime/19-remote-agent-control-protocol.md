@@ -752,6 +752,10 @@ derive from it.
   of that plugin. Manifests do not mark credentials, so the Host replaces a text or
   JSON setting whose key or title names one with `REDACTED_VALUE` and keeps the
   saved value when the marker comes back.
+- `scheduled/*` requires `owner`, because a task runs without anyone present and may
+  carry its own permission mode. Times are the Host's local time. `scheduled/execute`
+  answers when the run is admitted. `scheduled/targets` lists the projects and
+  conversations an editor can offer, without content, model or permission mode.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the
