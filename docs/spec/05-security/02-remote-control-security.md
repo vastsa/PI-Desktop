@@ -166,8 +166,9 @@ pairing binds each desktop device to the Host serving that account.
 - The desktop exchanges it once, over the forwarded loopback port, for a
   device token that it stores in its secure storage; the Host records the
   device as `owner` of that Host.
-- The Host binds loopback only and accepts a device token only from a
-  loopback peer; a non-loopback bind requires TLS and the same device token.
+- The Host binds loopback by default and accepts a header device token only from
+  a loopback peer. An operator may start it on another address; it then answers
+  other peers through the Noise channel only (§5.1).
 - Live pairing requires no bundle download or replacement. A Host advertising
   `pairingProtocol: 1` can serve a different Desktop release after Host identity,
   RACP compatibility and required workspace capabilities have been checked.
@@ -436,7 +437,7 @@ session grant made remotely is the same by-tool-name grant as a local one
 - A `pi-host` bound to loopback and reached through an SSH port forward MAY
   accept plain `ws://` when both the bind address and the peer address are
   loopback and a valid device token is presented; the SSH channel provides
-  confidentiality, matching the loopback rule of ADR 0203. Any non-loopback
+  confidentiality, matching the loopback rule of ADR 0203. Any other non-loopback
   bind requires TLS.
 - **1.1 native profile.** On any non-loopback bind, a native client MUST use the
   Noise channel ([ADR](../../adr/racp-native-secure-channel.md)). It provides
@@ -746,7 +747,7 @@ separate, explicitly specified credential-management capability is added.
     the answer reaches only the Host that raised it. Applies when the Gateway
     milestone is scheduled.
 16. A `pi-host` bound to loopback accepts only loopback peers with a valid
-    device token; a non-loopback bind without TLS fails to start.
+    device token; a non-loopback bind serves nothing but the Noise channel.
 17. A pairing token is single-use, arrives only over the SSH channel, and
     cannot be exchanged twice or from a non-loopback peer.
 18. A remote session exposes only the remote Host's tool catalog; desktop

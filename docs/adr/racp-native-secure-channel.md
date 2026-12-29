@@ -32,7 +32,8 @@ learn the Host's key out of band from a QR code.
    `hostPublicKey`, `pairingToken` and `expiresAt`. The pairing token is
    single-use and short-lived. The payload stays in the fragment and is never
    logged.
-6. A non-loopback listener accepts a native client only through Noise. `wss://`
+6. A non-loopback listener accepts a native client only through Noise. That
+   includes `pi-host --host <address>` and the Desktop that pairs with it. `wss://`
    behind the user's proxy carries Noise too, so the proxy sees no token.
    Loopback behind SSH keeps the header profile. There is no plaintext fallback:
    a failed handshake fails the connection.

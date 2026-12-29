@@ -1120,6 +1120,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
 
+### E2E-RACP-direct-host: Reach a pi-host without SSH
+
+- **Preconditions:** Two machines on one network, an isolated Desktop profile, and
+  `pi-host --host <address>` running on the second. Automated on one machine by
+  `apps/desktop/test/remote-host-direct.e2e.mjs`; two machines remain Draft.
+- **Steps:** Run `pi-host pair` and paste the code into **Remote hosts > Pair**.
+  Register a project, open a session and read a file. Pair with the same code
+  again. Connect with a plain `ws://` client and with another Host key. Restart
+  both sides, then revoke the device.
+- **Expected:** The code works once. Plain clients and a wrong Host key are
+  refused. After the restart Desktop reconnects without a new code and the
+  session is still there. A revoked device stays out.
+- **Acceptance:** D697.
+
 ### E2E-RACP-app-pairing: Pair the phone app by QR code
 
 - **Preconditions:** Isolated Desktop profile with the LAN service on; the app on

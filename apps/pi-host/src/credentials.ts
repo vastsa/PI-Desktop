@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import type { DeviceCredentialStore, DeviceRecord, PairingRecord } from "@pi-desktop/racp";
+import { generateNoiseKeyPair, noisePublicKey, type DeviceCredentialStore, type DeviceRecord, type NoiseKeyPair, type PairingRecord } from "@pi-desktop/racp";
 
 type IdentityFile = { hostId: string; createdAt: string };
 type CredentialFile = { devices: DeviceRecord[]; pairings: PairingRecord[] };
@@ -37,6 +37,20 @@ export async function loadOrCreateHostId(dataDir: string): Promise<string> {
   const created: IdentityFile = { hostId: `host_${randomBytes(12).toString("base64url")}`, createdAt: new Date().toISOString() };
   await writeJsonAtomic(path, created);
   return created.hostId;
+}
+
+/** The static key direct clients pin (ADR racp-native-secure-channel). Deleting the file makes them pair again. */
+export async function loadOrCreateHostKey(dataDir: string): Promise<NoiseKeyPair> {
+  const path = join(dataDir, "pi-host", "host-key.json");
+  const existing = await readJson<{ secretKey: string }>(path);
+  if (existing) {
+    const secretKey = new Uint8Array(Buffer.from(existing.secretKey, "base64"));
+    if (secretKey.length !== 32) throw new Error("the Host key file is damaged");
+    return { secretKey, publicKey: noisePublicKey(secretKey) };
+  }
+  const key = generateNoiseKeyPair();
+  await writeJsonAtomic(path, { secretKey: Buffer.from(key.secretKey).toString("base64"), createdAt: new Date().toISOString() });
+  return key;
 }
 
 /**
