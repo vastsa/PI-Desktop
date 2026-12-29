@@ -888,6 +888,7 @@
 .conversation-topbar .ct-icon-btn,
 .app-work-panel-toggle,
 .main-titlebar .title-nav-btn,
+.plugin-page-header .title-nav-btn,
 .window-chrome-row .title-nav-btn,
 .work-panel-new-tab,
 .work-panel-maximize {
@@ -909,6 +910,7 @@
 .conversation-topbar .ct-icon-btn:hover:not(:disabled),
 .app-work-panel-toggle:hover:not(:disabled),
 .main-titlebar .title-nav-btn:hover:not(:disabled),
+.plugin-page-header .title-nav-btn:hover:not(:disabled),
 .window-chrome-row .title-nav-btn:hover:not(:disabled),
 .work-panel-new-tab:hover:not(:disabled),
 .work-panel-maximize:hover:not(:disabled) {
@@ -919,6 +921,7 @@
 .conversation-topbar .ct-icon-btn:disabled,
 .app-work-panel-toggle:disabled,
 .main-titlebar .title-nav-btn:disabled,
+.plugin-page-header .title-nav-btn:disabled,
 .window-chrome-row .title-nav-btn:disabled,
 .work-panel-new-tab:disabled,
 .work-panel-maximize:disabled {
