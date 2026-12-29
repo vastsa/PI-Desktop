@@ -34,7 +34,7 @@
     /** The last unfiltered list of active projects, for the New conversation picker. */
     catalog: null,
     query: { home: "", sessions: "", project: null },
-    events: null,
+    link: null,
     refreshTimer: null,
     renderToken: 0,
     uploadingSession: null,
@@ -200,37 +200,35 @@
     }
   }
 
-  async function api(method, path, body, key) {
-    const deviceId = state.me?.access.deviceId;
+  /** Sign-in state only; everything else travels over the RACP socket. */
+  async function http(method, path, body) {
     const headers = { Accept: "application/json" };
-    const multipart = body instanceof FormData;
     if (method === "POST") {
-      if (!multipart) headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = "application/json";
       if (state.me?.csrf) headers["X-CSRF-Token"] = state.me.csrf;
-      if (key) headers["Idempotency-Key"] = key;
     }
     let response;
     try {
-      response = await fetch(path, { method, headers, credentials: "same-origin", body: method === "POST" ? (multipart ? body : JSON.stringify(body || {})) : undefined });
+      response = await fetch(path, { method, headers, credentials: "same-origin", body: method === "POST" ? JSON.stringify(body || {}) : undefined });
     } catch {
       throw new ApiError(0, "NETWORK");
     }
-    if (path === "/v1/me" && (response.ok || response.status === 401)) {
+    if (path === "/session" && (response.ok || response.status === 401)) {
       state.passwordLogin = response.headers.get("X-PI-WebUI-Auth") === "password";
     }
-    let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-    if (!response.ok) {
-      const code = data?.code || "FAILED";
-      if (response.status === 401 && path.startsWith("/v1/") && state.me && state.me.access.deviceId === deviceId) showPair();
-      throw new ApiError(response.status, code);
-    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new ApiError(response.status, data?.code || "FAILED");
     return data;
   }
+
+  const WIRE_CODES = {
+    REMOTE_CONNECTION_FAILED: "NETWORK", HOST_DISCONNECTED: "NETWORK", REQUEST_TIMEOUT: "NETWORK",
+    AGENT_BUSY: "BUSY", AGENT_UNAVAILABLE: "DESKTOP_UNAVAILABLE", IDEMPOTENCY_CONFLICT: "CONFLICT",
+  };
+  const wire = (work) => (state.link ? work(state.link) : Promise.reject(new ApiError(0, "NETWORK")))
+    .catch((error) => { throw error instanceof ApiError ? error : new ApiError(0, WIRE_CODES[error?.code] ?? error?.code ?? "FAILED"); });
+  const call = (operation, params, key) => wire((link) => link.call(operation, params, key));
+  const sendTurn = (sessionId, input) => wire((link) => link.send(sessionId, input));
 
   function fail(error) {
     if (error instanceof ApiError && error.code === "UNAUTHORIZED") return;
@@ -239,25 +237,25 @@
 
   const modelPicker = window.createLanModelPicker({
     t, errorText,
-    load: (sessionId) => api("GET", `/v1/sessions/${enc(sessionId)}/models`),
-    save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/model`, choice, newKey()),
+    load: (sessionId) => call("session/models", { sessionId }),
+    save: (sessionId, choice) => call("session/selectModel", { sessionId, ...choice }, newKey()),
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
     onSavingChange: () => state.syncComposer?.(),
   });
   const thinkingPicker = window.createLanThinkingPicker({
     t, fail,
-    save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/thinking`, choice, newKey()),
+    save: (sessionId, choice) => call("session/selectThinking", { sessionId, ...choice }, newKey()),
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
     openSheet: (title, actions, opener) => openSheet(title, actions, opener),
     onSavingChange: () => state.syncComposer?.(),
   });
-  const { createDrafts, summary: attachmentSummary, chips: attachmentChips, body: attachmentBody } = window.LanAttachments;
+  const { createDrafts, summary: attachmentSummary, chips: attachmentChips } = window.LanAttachments;
   const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
   // Projects and recent conversations: beside the page when wide, a drawer on phones.
   const rail = window.createLanRail({
     t, temp: TEMP, home: "#/", search: "#/projects", archived: "#/archived",
     load: async () => {
-      const [projects, page] = await Promise.all([loadAll("/v1/projects?q="), api("GET", "/v1/sessions?q=")]);
+      const [projects, page] = await Promise.all([loadAll("project/catalog"), call("session/catalog", {})]);
       return { projects, sessions: page.items };
     },
     go: (hash) => go(hash),
@@ -271,7 +269,7 @@
   let handoff = null;
   let composerSubmit = null;
   const compose = window.createLanCompose({
-    t, state, temp: TEMP, enc, api, loadAll, newKey, fail,
+    t, state, temp: TEMP, enc, call, loadAll, newKey, fail,
     show: (view, ...nodes) => show(view, ...nodes),
     openSheet: (title, actions, opener) => openSheet(title, actions, opener),
     menuButton: () => menuButton(),
@@ -289,13 +287,13 @@
     attachmentDraft,
     limits: window.LanAttachments.limits,
   });
-  const contextCard = window.createLanContextCard({ t, el, icon, api, enc });
+  const contextCard = window.createLanContextCard({ t, el, icon, call });
 
-  async function loadAll(path) {
+  async function loadAll(operation, params = {}) {
     const items = [];
     let cursor = null;
     for (let page = 0; page < 20; page += 1) {
-      const result = await api("GET", cursor ? `${path}&cursor=${enc(cursor)}` : path);
+      const result = await call(operation, cursor ? { ...params, cursor } : params);
       items.push(...result.items);
       cursor = result.nextCursor;
       if (!cursor) break;
@@ -346,47 +344,42 @@
   });
 
   // ---------- events ----------
-  function openEvents() {
+  async function openEvents() {
     closeEvents();
-    const source = new EventSource("/v1/events");
-    source.addEventListener("open", async () => {
-      try {
-        // Revalidate the credential and refresh the view
-        // when the browser reconnects with the same device credential.
-        const me = await api("GET", "/v1/me");
-        if (state.events !== source) return;
-        state.me = me;
-        setOffline(false);
+    const link = LanRacp.connect({
+      onState(connection) {
+        if (state.link !== link) return;
+        if (connection === "connected") {
+          setOffline(false);
+          scheduleRefresh();
+        } else if (connection !== "connecting") {
+          setOffline(true);
+          void checkSignedIn();
+        }
+      },
+      onChange(change) {
+        if (state.link !== link) return;
+        rail.refresh();
+        if (state.route.view === "chat" && change.sessionId && change.sessionId !== state.route.sessionId) return;
         scheduleRefresh();
-      } catch (error) {
-        if (state.events === source) fail(error);
-      }
+      },
     });
-    source.addEventListener("revoked", () => {
-      if (state.events === source && state.passwordLogin) showPair();
-    });
-    source.addEventListener("error", () => {
-      if (state.events !== source) return;
-      setOffline(true);
-      if (state.passwordLogin && source.readyState === EventSource.CLOSED) void api("GET", "/v1/me").catch(fail);
-    });
-    source.addEventListener("change", (event) => {
-      let data = {};
-      try {
-        data = JSON.parse(event.data || "{}");
-      } catch {
-        data = {};
-      }
-      const route = state.route;
-      rail.refresh();
-      if (route.view === "chat" && data.sessionId && data.sessionId !== route.sessionId) return;
-      scheduleRefresh();
-    });
-    state.events = source;
+    state.link = link;
+    await link.open();
+  }
+  /** A closed socket says nothing about why; ask whether this device is still paired. */
+  async function checkSignedIn() {
+    const link = state.link;
+    try {
+      state.me = await http("GET", "/session");
+    } catch (error) {
+      if (state.link === link && error.code === "UNAUTHORIZED") showPair();
+    }
   }
   function closeEvents() {
-    state.events?.close();
-    state.events = null;
+    const link = state.link;
+    state.link = null;
+    void link?.close();
   }
   function scheduleRefresh() {
     rail.refresh();
@@ -460,8 +453,8 @@
 
   function organize(kind, item, patch) {
     if (!state.online) return notify(errorText("NETWORK"));
-    const path = `/v1/${kind}/${enc(item.id)}/organize`;
-    return api("POST", path, { revision: item.revision, ...patch }, newKey())
+    const target = kind === "projects" ? ["project/organize", { projectId: item.id }] : ["session/organize", { sessionId: item.id }];
+    return call(target[0], { ...target[1], revision: item.revision, ...patch }, newKey())
       .then(() => render({ refresh: true }), (error) => { fail(error); render({ refresh: true }); });
   }
 
@@ -489,7 +482,7 @@
   async function restoreProject(projectId) {
     if (!state.online) return notify(errorText("NETWORK"));
     try {
-      const project = (await loadAll("/v1/projects?q=&archived=1")).find((item) => item.id === projectId);
+      const project = (await loadAll("project/catalog", { archived: true })).find((item) => item.id === projectId);
       if (project) await organize("projects", project, { archived: false });
       else await render({ refresh: true });
     } catch (error) {
@@ -644,18 +637,18 @@
 
   async function ensureProjectLabel(projectId) {
     if (projectId === TEMP || state.projects.has(projectId)) return;
-    const [active, archived] = await Promise.all([loadAll("/v1/projects?q="), loadAll("/v1/projects?q=&archived=1")]);
+    const [active, archived] = await Promise.all([loadAll("project/catalog"), loadAll("project/catalog", { archived: true })]);
     for (const item of [...active, ...archived]) state.projects.set(item.id, item.label);
   }
 
   // ---------- home ----------
   async function renderHome(token, archived) {
     const q = state.query.home.trim();
-    const flag = archived ? "&archived=1" : "";
+    const filter = { query: q, archived };
     const browsing = !archived && !q;
     const [projects, sessions] = await Promise.all([
-      loadAll(`/v1/projects?q=${enc(q)}${flag}`),
-      browsing ? api("GET", "/v1/sessions?q=").then((page) => page.items) : loadAll(`/v1/sessions?q=${enc(q)}${flag}`),
+      loadAll("project/catalog", filter),
+      browsing ? call("session/catalog", {}).then((page) => page.items) : loadAll("session/catalog", filter),
     ]);
     if (token !== state.renderToken) return undefined;
     for (const item of projects) state.projects.set(item.id, item.label);
@@ -694,7 +687,7 @@
     if (state.query.project !== projectId) Object.assign(state.query, { sessions: "", project: projectId });
     const q = state.query.sessions.trim();
     const [items] = await Promise.all([
-      loadAll(`/v1/sessions?projectId=${enc(projectId)}&q=${enc(q)}${archived ? "&archived=1" : ""}`),
+      loadAll("session/catalog", { projectId, query: q, archived }),
       ensureProjectLabel(projectId),
     ]);
     if (token !== state.renderToken) return undefined;
@@ -803,7 +796,7 @@
   const chatState = { sessionId: null, ...freshChat() };
   const phaseText = { running: "running", "waiting-tool": "approvalNeeded", "waiting-approval": "waitingApproval", "waiting-input": "waitingInput", idle: "replyDone" };
   const approving = new Set();
-  function toolApprovalCard(sessionId, { requestId, turnId, toolName }) {
+  function toolApprovalCard({ requestId, toolName }) {
     const route = state.route;
     const stillOnPage = () => state.me && state.route === route;
     const busy = approving.has(requestId);
@@ -815,7 +808,8 @@
       card.setAttribute("aria-busy", "true");
       for (const button of card.querySelectorAll("button")) button.disabled = true;
       try {
-        await api("POST", `/v1/sessions/${enc(sessionId)}/tool-approvals/${enc(requestId)}`, { turnId, decision }, newKey());
+        const result = await call("approval/respond", { approvalId: requestId, decision, context: { requestId: newKey() } });
+        if (result.alreadyResolved || result.status !== "resolved") throw new ApiError(409, "TOOL_APPROVAL_STALE");
         if (stillOnPage()) notify(t(decision === "deny" ? "approvalDenied" : "approvalAllowed"));
       } catch (error) {
         if (stillOnPage()) fail(error);
@@ -849,7 +843,8 @@
 
   async function renderChat(token, sessionId, refresh) {
     if (chatState.sessionId !== sessionId) Object.assign(chatState, { sessionId, ...freshChat() });
-    const conversation = await api("GET", `/v1/sessions/${enc(sessionId)}`);
+    state.link?.watch(sessionId);
+    const conversation = await call("session/conversation", { sessionId });
     if (token !== state.renderToken) return undefined;
     const { session } = conversation;
     if (session.projectId && session.projectLabel) state.projects.set(session.projectId, session.projectLabel);
@@ -880,7 +875,7 @@
         onclick: async () => {
           try {
             const before = scroller.scrollHeight;
-            const page = await api("GET", `/v1/sessions/${enc(sessionId)}/history?cursor=${enc(nextCursor)}`);
+            const page = await call("session/transcript", { sessionId, cursor: nextCursor });
             if (!stillOnPage()) return;
             chatState.older = [...page.items, ...chatState.older];
             chatState.olderCursor = page.nextCursor;
@@ -924,7 +919,7 @@
     chatState.phase = phase;
 
     const notices = [];
-    if (conversation.toolApproval) notices.push(toolApprovalCard(sessionId, conversation.toolApproval));
+    if (conversation.toolApproval) notices.push(toolApprovalCard(conversation.toolApproval));
     else if (conversation.waiting === "approval") notices.push(notice({ dot: "waiting", text: t("waitingApproval") }));
     if (conversation.waiting === "input") notices.push(notice({ dot: "waiting", text: t("waitingInput") }));
     // Name the record that must be restored; a parent archive is not the
@@ -945,7 +940,7 @@
             type: "button",
             class: "icon-btn",
             "aria-label": t("cancelQueued"),
-            onclick: () => api("POST", `/v1/turns/${enc(entry.id)}:cancel`, { sessionId }, newKey()).then(() => render({ refresh: true }), fail),
+            onclick: () => call("turn/cancel", { turnId: entry.id }).then(() => render({ refresh: true }), fail),
           }, icon("close", "sm")),
         ])))
       : null;
@@ -1024,7 +1019,7 @@
           type: "button",
           class: "stop",
           "aria-label": t("stop"),
-          onclick: () => api("POST", `/v1/turns/${enc(conversation.activeTurnId)}:interrupt`, { sessionId }, newKey()).then(() => render({ refresh: true }), fail),
+          onclick: () => call("turn/interrupt", { turnId: conversation.activeTurnId }).then(() => render({ refresh: true }), fail),
         }, icon("stop"))
       : null;
     // Show Send or Queue for either text or files; Stop stays available while running.
@@ -1076,8 +1071,7 @@
       chatState.keys?.add(`pending:${entry.messageId || text}`);
       document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;
       try {
-        const result = await api("POST", `/v1/sessions/${enc(sessionId)}/turns`,
-          attempt ? attachmentBody(attempt) : { text, queue: running }, attempt?.key ?? newKey());
+        const result = await sendTurn(sessionId, attempt ?? { text, queue: running, key: newKey() });
         entry.turnId = result?.id;
         if (attempt && sameDevice()) attachmentDraft.forget(sessionId);
         entry.acked = Date.now();
@@ -1244,7 +1238,7 @@
       submit.disabled = true;
       status.textContent = t("pairConnecting");
       try {
-        const result = await api("POST", password ? "/login" : "/pair", {
+        const result = await http("POST", password ? "/login" : "/pair", {
           [password ? "password" : "code"]: value, label: label.value.trim(),
         });
         if (result?.state !== "paired") {
@@ -1266,7 +1260,7 @@
 
   async function signOut() {
     try {
-      await api("POST", "/v1/logout", {});
+      await http("POST", "/logout", {});
     } catch (error) {
       // A failed revocation must not look like a successful sign-out.
       fail(error);
@@ -1281,7 +1275,7 @@
 
   async function start(prefill = "", justPaired = false) {
     try {
-      state.me = await api("GET", "/v1/me");
+      state.me = await http("GET", "/session");
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "FAILED";
       const message = code === "UNAUTHORIZED" ? justPaired ? t(state.passwordLogin ? "loginCookieBlocked" : "pairCookieBlocked") : "" : errorText(code);
@@ -1290,7 +1284,8 @@
     }
     state.route = parseRoute();
     rail.enable();
-    openEvents();
+    // The first page waits for the socket; a failure keeps retrying behind the offline notice.
+    await openEvents().catch(() => setOffline(true));
     await render();
   }
 

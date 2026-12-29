@@ -1,4 +1,5 @@
 import type { Principal, SessionSummary } from "@pi-desktop/agent-host";
+import type { catalogOperations } from "@pi-desktop/shared";
 import type {
   AgentPromptAttachment,
   BuiltinMode,
@@ -106,7 +107,16 @@ export interface RacpAttachmentAccess {
   readBlob(ref: string, offset: number, length: number): Promise<RacpResult<"blob/read">>;
 }
 
+type CatalogOperation = keyof typeof catalogOperations;
+/** Ready-to-render reads and organization; `principal` is the device asking. */
+export type RacpCatalogAccess = {
+  [K in CatalogOperation]: (input: RacpParams<K>, principal: Principal) => Promise<RacpResult<K>>;
+};
+
 export type RacpHostOperations = {
+  catalog?: RacpCatalogAccess;
+  /** Refuses a turn the Host's own rules forbid, and holds the session until `release`. */
+  admitTurn?: (sessionId: string) => Promise<() => void>;
   devices?: RacpDeviceAccess;
   attachments?: RacpAttachmentAccess;
   sessions: RacpSessionCatalog;

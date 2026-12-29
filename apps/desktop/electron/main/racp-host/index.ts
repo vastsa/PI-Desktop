@@ -9,7 +9,7 @@ import type { Duplex } from "node:stream";
 import type { AgentHost } from "@pi-desktop/agent-host";
 import {
   RacpServer, createNoiseAcceptor, createRacpSocketAcceptor,
-  type ConnectionAuth, type DeviceTokenAuthenticator, type RacpDeviceAccess,
+  type ConnectionAuth, type DeviceTokenAuthenticator, type RacpCatalogAccess, type RacpDeviceAccess, type RacpHostOperations,
 } from "@pi-desktop/racp";
 import { base64urlnopad } from "@pi-desktop/racp-client";
 import { IPC, type RacpRole } from "@pi-desktop/shared";
@@ -34,6 +34,9 @@ export type DesktopRacpHostDeps = {
   devices: RacpDeviceAccess;
   revokeDevice(deviceId: string): Promise<boolean>;
   apps: AppCredentials;
+  catalog?: RacpCatalogAccess;
+  admitTurn?: RacpHostOperations["admitTurn"];
+  projectPath?(projectId: string): Promise<string>;
   /** Protects the app key; without it only file permissions do. */
   encryption?: EncryptionPort;
   sendToRenderer(channel: string, payload: unknown): void;

@@ -1,6 +1,6 @@
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { RacpError } from "@pi-desktop/agent-host";
-import type { RacpDeviceAccess } from "@pi-desktop/racp";
+import type { RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import {
   IPC,
   type LanAdminAction,
@@ -54,7 +54,7 @@ export function createLanWebUiService(deps: {
   log(level: "info" | "warn", message: string, data?: unknown): void;
   now?: () => number;
   /** Builds the RACP Host that serves both listeners, given their device table. */
-  createRacpHost?: (access: { devices: RacpDeviceAccess; revokeDevice(deviceId: string): Promise<boolean>; apps: AppCredentials }) => RacpEdge & { dispose(): void };
+  createRacpHost?: (access: { devices: RacpDeviceAccess; revokeDevice(deviceId: string): Promise<boolean>; apps: AppCredentials } & Pick<RacpHostOperations, "catalog" | "admitTurn"> & { projectPath(projectId: string): Promise<string> }) => RacpEdge & { dispose(): void };
 }) {
   const organization = getLanOrganization(deps.dataDir);
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
@@ -85,6 +85,9 @@ export function createLanWebUiService(deps: {
   };
   const localId = (deviceId: string) => deviceId.slice(lanSubject("").length);
   const racp = deps.createRacpHost?.({
+    catalog: workspace.catalog,
+    admitTurn: workspace.admitTurn,
+    projectPath: workspace.projectPath,
     devices: {
       list: async () => listeners().flatMap((entry) => entry.devices()).map(({ id, label, kind, roles, lastActiveAt }) =>
         ({ id: lanSubject(id), label, kind, roles, lastSeenAt: new Date(lastActiveAt).toISOString() })),

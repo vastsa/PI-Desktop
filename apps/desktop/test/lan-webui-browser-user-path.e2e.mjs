@@ -10,6 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { LAN_ATTACHMENT_LIMITS } from "@pi-desktop/shared";
 import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { bundleLanWebUiClient } from "../webui/bundle.mjs";
 import { createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,12 +18,19 @@ const resources = join(here, "../resources/lan-webui");
 const certificates = join(here, "../../../scripts/e2e/fixtures/certificates");
 const { makeVerifier } = await import("../electron/main/lan-webui/public-auth.ts");
 
+const racpClient = bundleLanWebUiClient();
+
+/** Runs in the page before pairing: `links` collects its RACP connections for interception. */
+const trackLinks = String.raw`const links = [];
+  { const connect = LanRacp.connect; LanRacp.connect = (options) => { const link = connect(options); links.push(Object.assign(link, { options })); return link; }; }`;
+
 async function assets() {
   const read = (name) => readFile(join(resources, name), "utf8");
   const mascot = (name) => readFile(join(here, "../src/assets", name));
   return new Map([
     ["/index.html", { type: "text/html; charset=utf-8", body: await read("index.html") }],
     ["/app.js", { type: "text/javascript; charset=utf-8", body: await read("app.js") }],
+    ["/racp.js", { type: "text/javascript; charset=utf-8", body: await racpClient }],
     ["/locale.js", { type: "text/javascript; charset=utf-8", body: await read("locale.js") }],
     ["/kit.js", { type: "text/javascript; charset=utf-8", body: await read("kit.js") }],
     ["/markdown.js", { type: "text/javascript; charset=utf-8", body: await read("markdown.js") }],
@@ -341,6 +349,7 @@ const journey = String.raw`(async () => {
 })()`;
 
 async function reverseProxy(t, origin, cert) {
+  const connections = new Set();
   const proxy = cert ? createHttpsServer({ cert, key: await readFile(join(certificates, "localhost-key.pem")) }) : createServer();
   proxy.on("request", (incoming, outgoing) => {
     const headers = cert ? { ...incoming.headers, "x-forwarded-proto": "https" } : { ...incoming.headers, host: new URL(origin).host };
@@ -352,19 +361,41 @@ async function reverseProxy(t, origin, cert) {
     outgoing.on("close", () => upstream.destroy());
     incoming.pipe(upstream);
   });
+  proxy.on("upgrade", (incoming, socket, head) => {
+    const headers = cert ? { ...incoming.headers, "x-forwarded-proto": "https" } : { ...incoming.headers, host: new URL(origin).host };
+    const upstream = request(origin, { path: incoming.url, headers });
+    upstream.on("upgrade", (response, remote, remoteHead) => {
+      connections.add(remote);
+      const lines = Object.entries(response.headers).map(([name, value]) => `${name}: ${value}`);
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join("\r\n")}\r\n\r\n`);
+      if (remoteHead.length) socket.write(remoteHead);
+      if (head.length) remote.write(head);
+      remote.on("error", () => socket.destroy());
+      socket.on("error", () => remote.destroy());
+      remote.pipe(socket).pipe(remote);
+    });
+    upstream.on("response", () => socket.destroy());
+    upstream.on("error", () => socket.destroy());
+    upstream.end();
+  });
+  proxy.on("connection", (socket) => connections.add(socket));
   proxy.listen(0, "127.0.0.1");
   await once(proxy, "listening");
-  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  t.after(() => new Promise((resolve) => {
+    for (const socket of connections) socket.destroy();
+    proxy.close(resolve);
+  }));
   return `${cert ? "https://localhost" : "http://127.0.0.1"}:${proxy.address().port}`;
 }
 
 async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
-  const fake = desktop({ dataDir: temp });
+  const fake = desktop({ dataDir: temp, racp: true });
   prepare?.(fake);
   const server = createLanServer({
     handler: fake.workspace,
+    racp: fake.racpHost,
     assets: await assets(),
     publicVerifier: password ? await makeVerifier(password) : undefined,
   });
@@ -373,6 +404,7 @@ async function runPhone(t, script, { scan = false, blockCookie = false, proxy = 
   const origin = `http://127.0.0.1:${port}`;
   t.after(async () => {
     await server.stop();
+    fake.racpHost.dispose();
     fake.workspace.dispose();
     await rm(temp, { recursive: true, force: true });
   });
@@ -612,20 +644,24 @@ test("the context card reads only when opened, retries a failed source and ignor
     const requests = [];
     let hold = false;
     let release = null;
-    const realFetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const url = String(input);
-      if (url.includes("/context")) {
-        requests.push(url);
-        if (hold) {
+    ${trackLinks}
+    {
+      const connect = LanRacp.connect;
+      LanRacp.connect = (options) => {
+        const link = connect(options);
+        const call = link.call;
+        link.call = async (operation, params, key) => {
+          if (operation !== "session/context") return call(operation, params, key);
+          requests.push(params.sessionId);
+          const held = hold;
           hold = false;
-          const response = await realFetch(input, init);
-          await new Promise((resolve) => { release = resolve; });
-          return response;
-        }
-      }
-      return realFetch(input, init);
-    };
+          const value = await call(operation, params, key);
+          if (held) await new Promise((resolve) => { release = resolve; });
+          return value;
+        };
+        return link;
+      };
+    }
     const code = await wait(() => document.getElementById("pair-code"), "pair form");
     code.value = window.__code;
     document.querySelector(".pair").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -716,34 +752,32 @@ test("late history stays with its chat while the current chat can page through a
     const older = () => document.querySelector(".load-older");
     const messages = () => document.querySelector(".messages").textContent;
     const view = () => document.getElementById("app").dataset.view;
-    let events;
-    window.EventSource = class extends EventSource {
-      constructor(url) { super(url); events = this; }
-    };
+    ${trackLinks}
     const refresh = async () => {
       const button = older();
-      events.dispatchEvent(new MessageEvent("change", { data: "{}" }));
+      links.at(-1).options.onChange({});
       await wait(() => older() && older() !== button);
     };
     const pages = new Map();
-    const request = window.fetch.bind(window);
-    window.fetch = async (path, options) => {
-      const url = new URL(path, location.href);
-      const id = url.pathname.split("/")[3];
-      if (url.pathname.endsWith("/history")) {
-        return new Promise((resolve) => pages.set(id, {
-          cursor: url.searchParams.get("cursor"),
-          finish: (text, nextCursor) => resolve(Response.json({ items: [{ id: text, role: "user", text }], nextCursor })),
-        }));
-      }
-      const response = await request(path, options);
-      if (path === "/v1/sessions/s-a1" || path === "/v1/sessions/s-b1") {
-        const detail = await response.json();
-        detail.messages.nextCursor = id === "s-a1" ? "80" : "40";
-        return Response.json(detail);
-      }
-      return response;
-    };
+    {
+      const connect = LanRacp.connect;
+      LanRacp.connect = (options) => {
+        const link = connect(options);
+        const call = link.call;
+        link.call = async (operation, params, key) => {
+          const id = params.sessionId;
+          if (operation === "session/transcript") {
+            return new Promise((resolve) => pages.set(id, {
+              cursor: params.cursor, finish: (text, nextCursor) => resolve({ items: [{ id: text, role: "user", text }], nextCursor }),
+            }));
+          }
+          const value = await call(operation, params, key);
+          if (operation === "session/conversation") value.messages.nextCursor = id === "s-a1" ? "80" : "40";
+          return value;
+        };
+        return link;
+      };
+    }
 
     await wait(() => document.getElementById("pair-code")?.value === window.__code);
     document.querySelector('.pair button[type="submit"]').click();
@@ -835,6 +869,7 @@ test("a proxy that rewrites Host still gets actionable pairing guidance for a fo
 test("a browser signs in through an HTTPS proxy without a preset hostname or pairing code", { timeout: 30_000 }, async (t) => {
   const password = "only local fake WebUI access";
   const script = `(async () => {
+    ${trackLinks}
     const wait = async (predicate) => {
       const deadline = performance.now() + 8000;
       while (!predicate()) {
@@ -851,11 +886,11 @@ test("a browser signs in through an HTTPS proxy without a preset hostname or pai
     field().value = ${JSON.stringify(password)};
     submit.click();
     await wait(() => document.getElementById("compose-project"));
-    const me = await fetch("/v1/me").then(response => response.json());
-    const projects = await fetch("/v1/projects").then(response => response.json());
-    const logout = await fetch("/v1/logout", { method: "POST", headers: { "X-CSRF-Token": me.csrf } });
+    const me = await fetch("/session").then(response => response.json());
+    const projects = await links.at(-1).call("project/catalog", {});
+    const logout = await fetch("/logout", { method: "POST", headers: { "X-CSRF-Token": me.csrf } });
     await wait(field);
-    return JSON.stringify({ projects: projects.items.length, logout: logout.status, after: (await fetch("/v1/me")).status,
+    return JSON.stringify({ projects: projects.items.length, logout: logout.status, after: (await fetch("/session")).status,
       private: !document.cookie && !location.href.includes(${JSON.stringify(password)}) });
   })()`;
   const { result, server } = await runPhone(t, script, { password });
@@ -1073,6 +1108,7 @@ test("a phone approves one tool and rejects the next without losing its draft", 
 
 test("a phone attaches and removes draft files, then retries a failed send", { timeout: 60_000 }, async (t) => {
   const script = String.raw`(async () => {
+    ${trackLinks}
     const wait = async (read, label) => {
       const deadline = performance.now() + 8000;
       while (true) {
@@ -1097,13 +1133,11 @@ test("a phone attaches and removes draft files, then retries a failed send", { t
     location.hash = "#/s/s-a1";
     await wait(() => view() === "chat:s-a1" && q("#composer-attach") && !q("#composer-attach").disabled, "attachment button");
     const attempts = [];
-    const fetchRequest = window.fetch.bind(window);
-    window.fetch = (path, options) => {
-      if (options.body instanceof FormData) {
-        attempts.push(options.headers["Idempotency-Key"]);
-        if (attempts.length === 1) return Promise.reject(new Error("fixture network loss"));
-      }
-      return fetchRequest(path, options);
+    const link = links.at(-1);
+    const { send } = link;
+    link.send = (sessionId, input) => {
+      attempts.push(input.key);
+      return attempts.length === 1 ? Promise.reject(Object.assign(new Error("fixture network loss"), { code: "HOST_DISCONNECTED" })) : send(sessionId, input);
     };
     const picker = q("#composer-files");
     picker.click = () => {
@@ -1260,6 +1294,7 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
 
 test("a first message with a file survives a failed start and makes one conversation", { timeout: 60_000 }, async (t) => {
   const script = String.raw`(async () => {
+    ${trackLinks}
     const wait = async (read, label) => {
       const deadline = performance.now() + 8000;
       while (true) {
@@ -1282,13 +1317,14 @@ test("a first message with a file survives a failed start and makes one conversa
     tap(q('.pair button[type="submit"]'));
     await wait(() => view() === "compose" && q("#composer-attach"), "new conversation page");
     const attempts = [];
-    const request = window.fetch.bind(window);
-    window.fetch = (path, options) => {
-      if (path === "/v1/sessions" && options.method === "POST") {
-        attempts.push(options.headers["Idempotency-Key"]);
-        if (attempts.length === 1) return Promise.reject(new Error("fixture network loss"));
+    const link = links.at(-1);
+    const { call } = link;
+    link.call = (operation, params, key) => {
+      if (operation === "session/create") {
+        attempts.push(key);
+        if (attempts.length === 1) return Promise.reject(Object.assign(new Error("fixture network loss"), { code: "HOST_DISCONNECTED" }));
       }
-      return request(path, options);
+      return call(operation, params, key);
     };
     const picker = q("#composer-files");
     picker.click = () => {
