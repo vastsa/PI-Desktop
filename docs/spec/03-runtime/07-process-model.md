@@ -38,7 +38,7 @@ side-by-side profile) shares no database, outbox, or logs with the default
 installation and stays launchable while one is running (D236, ADR 0094).
 
 After taking the lock, packaged Windows ZIP and standalone EXE builds check
-for opt-in storage beside the launcher (ADR 0354, D696). The ZIP uses the
+for opt-in storage beside the launcher (ADR 0354, D698). The ZIP uses the
 executable directory. The standalone build uses the absolute wrapper path
 from `PORTABLE_EXECUTABLE_FILE` or `PORTABLE_EXECUTABLE_DIR`, never the
 temporary extraction directory. An explicit `PI_DESKTOP_DATA_DIR` bypasses

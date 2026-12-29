@@ -1,6 +1,6 @@
 # ADR 0354: Opt-in Windows portable profile
 
-- Status: Accepted (D696)
+- Status: Accepted (D698)
 - Date: 2026-12-26
 - Related: [ADR 0197](0197-windows-portable-exe.md), [Custom storage location](custom-storage-location.md), issues #817 and #2317, E2E-211
 

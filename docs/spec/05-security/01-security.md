@@ -300,10 +300,10 @@ whole-filesystem transaction.
   saved preference nor a manual check may start an NSIS download or install
   from a portable run, including wrappers with `PORTABLE_EXECUTABLE_FILE`.
 - D126 tag releases publish Windows NSIS and Linux AppImage installers with
-  their update manifests, plus Linux deb/rpm packages and a Windows portable
-  ZIP. The NSIS and AppImage artifacts activate the existing in-app lanes.
-  The portable ZIP uses notify-and-link delivery and does not write
-  `latest.yml`. macOS tag artifacts are Developer ID-signed, notarized, and
+  their update manifests, plus Linux deb/rpm packages, the Windows portable
+  ZIP, and the standalone portable EXE. Only NSIS publishes `latest.yml`;
+  neither portable artifact may appear in it.
+  macOS tag artifacts are Developer ID-signed, notarized, and
   stapled before upload; rollback and staged-rollout qualification remain
   release follow-ups.
 - The client carries no GitHub token. A private or otherwise unreachable feed

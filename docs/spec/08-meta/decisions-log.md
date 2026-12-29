@@ -5632,7 +5632,7 @@ See ADR 0344.
   before dispatching; Cancel leaves transcript and artifacts untouched.
 - See [ADR: Remove answer versions](../../adr/remove-answer-revisions.md).
 
-## 2026-12-26 — Opt-in movable Windows portable profile (D696)
+## 2026-12-26 — Opt-in movable Windows portable profile (D698)
 
 - Only Windows portable ZIP and standalone EXE builds opt in, using a
   `portable-data/` directory next to the real launcher. Without the marker, or

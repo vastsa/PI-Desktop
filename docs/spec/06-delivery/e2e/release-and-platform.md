@@ -782,12 +782,11 @@
   Settings → Info.
 - **Expected**: Update state reports `available` (manual platforms) or
   advances through in-app download for packaged macOS, Windows NSIS, and
-  Linux AppImage with `availableVersion` equal to the newer stable tag. A
-  Windows portable ZIP run stays on the manual notify-and-link path and must
-  not download or run the NSIS installer; a legacy portable executable is
-  likewise manual when `PORTABLE_EXECUTABLE_FILE` is present. The
-  client must not report up-to-date merely because no newer release shares the
-  same `rc` prerelease channel.
+  Linux AppImage with `availableVersion` equal to the newer stable tag.
+  The Windows portable ZIP, standalone portable EXE, and legacy wrappers
+  with `PORTABLE_EXECUTABLE_FILE` stay on the manual notify-and-link path.
+  None may download or run the NSIS installer. The client must not report
+  up-to-date merely because no newer release shares the `rc` channel.
 - **Specs linked**: `04-ux/09-interaction-patterns.md`,
   `05-security/01-security.md`, `08-meta/decisions-log.md` (D120),
   ADR 0022
@@ -1215,7 +1214,7 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-211: Windows portable ZIP, standalone EXE and opt-in storage (D603, D696)
+## E2E-211: Windows portable ZIP, standalone EXE and opt-in storage (D603, D698)
 
 - **Preconditions**: The Windows x64 lane produced the NSIS installer, portable
   ZIP and standalone `PI-Desktop-Portable-<version>.exe`. Verify all three
@@ -1268,18 +1267,18 @@
 - **Specs linked**: `01-product/01-product-scope.md`,
   `06-delivery/06-release-runbook.md`, `03-runtime/07-process-model.md`,
   `03-runtime/04-data-storage.md`, `05-security/01-security.md`,
-  ADR 0197 / ADR 0354 / D603 / D696
+  ADR 0197 / ADR 0354 / D603 / D698
 - **Acceptance**: Quality (release packaging)
 - **Milestone**: M6+
-- **Status**: Unit/source-contract covered (`auto-update.test.mjs`); native
-  Windows launch remains runner validation (run only in a capable environment when this surface changes)
+- **Status**: Update policy and storage recovery covered by `auto-update.test.mjs`
+  and `storage-maintenance.test.mjs`. Native Windows launch remains runner validation.
 
 ## E2E-UPDATE-preference-and-once-only-reminder
 
-- **Preconditions**: A disposable packaged profile on a supported automatic
-  installer lane and a Windows portable ZIP profile. The update discovery path
-  can provide the same stable available version across repeated checks without
-  running a production installer.
+- **Preconditions**: Use disposable profiles for an automatic installer lane,
+  the Windows portable ZIP, and the standalone portable EXE. The update
+  discovery path can provide the same stable available version across repeated
+  checks without running a production installer.
 - **Steps**: 1) Open Settings → Info on the installed package and confirm
   Automatic is selected by default. 2) Choose Manual, close/reopen Settings,
   then restart the app and confirm Manual persists. 3) Surface one available
