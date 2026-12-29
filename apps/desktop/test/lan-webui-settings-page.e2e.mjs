@@ -27,6 +27,8 @@ const helpers = String.raw`
   };
   const tab = async (name) => { const item = [...document.querySelectorAll(".settings-nav-item")].find((node) => node.innerText.trim() === name); item.click(); await wait(() => item.classList.contains("active"), name); };
   const activeTabShown = () => { const rect = document.querySelector(".settings-nav-item.active").getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; };
+  /** Where a slide-in ends: a slow machine can still be playing it, and an endless one has no end. */
+  const settled = () => { for (const motion of document.getAnimations()) if (Number.isFinite(motion.effect?.getComputedTiming().endTime)) motion.finish(); };
   const overflow = () => document.documentElement.scrollWidth - innerWidth;
   /** Rows whose control covers their text, measured on the text itself: it can spill out of its box. */
   const covered = () => [...document.querySelectorAll(".settings-row")].filter((row) => {
@@ -179,7 +181,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
        return { tabs: document.querySelectorAll(".settings-nav-item").length, overflow: overflow() };`,
       `document.querySelector(".model-provider-row").click();
        const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the service dialog");
-       await new Promise((resolve) => setTimeout(resolve, 500));
+       await new Promise((resolve) => setTimeout(resolve, 500)); settled();
        const rect = dialog.getBoundingClientRect();
        return { fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight, overflow: overflow() };`,
       `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -214,7 +216,7 @@ test("an owner manages MCP servers, skills, subagents and instructions from a ph
     `await wait(() => document.querySelector(".model-provider-row"), "the page"); ${page("MCP", "Docs")}`,
     `document.querySelector('.settings-content [aria-label*="Docs" i][aria-label*="edit" i]').click();
      const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the server editor");
-     await new Promise((resolve) => setTimeout(resolve, 400));
+     await new Promise((resolve) => setTimeout(resolve, 400)); settled();
      const rect = dialog.getBoundingClientRect();
      const values = [...dialog.querySelectorAll("input, textarea")].map((field) => field.value).join("|");
      const save = [...dialog.querySelectorAll("button")].find((button) => /^save/i.test(button.innerText.trim()));
@@ -270,7 +272,7 @@ test("a phone signs in to an MCP server by pasting the last address", { timeout:
 });
 
 test("an owner configures and installs plugins from a phone", { timeout: 90_000 }, async (t) => {
-  const fits = `(() => { const rect = [...document.querySelectorAll('[role="dialog"]')].at(-1).getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight; })()`;
+  const fits = `(() => { settled(); const rect = [...document.querySelectorAll('[role="dialog"]')].at(-1).getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight; })()`;
   const seen = `return { overflow: overflow(), text: document.documentElement.innerText, fits: document.querySelector('[role="dialog"]') ? ${fits} : true };`;
   const settle = "await new Promise((resolve) => setTimeout(resolve, 400));";
   const press = (label, scope = "document") => `(await wait(() => [...${scope}.querySelectorAll("button")].find((button) => new RegExp(${JSON.stringify(label)}, "i").test(button.innerText.trim()) && !button.disabled), ${JSON.stringify(label)})).click();`;
