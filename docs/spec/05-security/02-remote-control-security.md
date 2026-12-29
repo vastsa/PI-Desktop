@@ -418,7 +418,7 @@ select the session permission mode. RACP clients stay under their Host policy.
 every remote turn, including an owner's, records an `auto` ceiling and keeps the
 queue, delegation and continuation safeguards. `session/configure` may lower
 the durable session permission mode as `controller`. Raising it, or creating a
-session above the Desktop default, also requires `approver`; otherwise an
+session with a mode above Ask, also requires `approver`; otherwise an
 operator could approve its own tools by selecting Auto. No turn parameter can
 raise the mode.
 

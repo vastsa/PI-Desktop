@@ -6,13 +6,14 @@ import {
   RACP_DEFAULT_POLICY,
   RACP_EVENT_NOTIFICATION,
   RACP_INITIALIZED_NOTIFICATION,
-  RACP_OPERATIONS,
   RACP_PROTOCOL_VERSION,
   RACP_SUBSCRIPTION_CLOSED_NOTIFICATION,
   RacpInitializeParamsSchema,
   protocolVersionsCompatible,
   rolesAllowOperation,
+  isRacpOperation,
   type RacpEventEnvelope,
+  type RacpHostKind,
   type RacpInitializeResult,
   type RacpLimits,
   type RacpOperation,
@@ -34,7 +35,7 @@ import {
   type JsonRpcId,
   type JsonRpcMessage,
 } from "./jsonrpc.js";
-import { createOperations, type OperationContext, type OperationHandler } from "./operations.js";
+import { availableOperations, runOperation, type OperationContext } from "./operations.js";
 
 /** One accepted transport connection, as the server drives it. */
 export interface ServerConnectionTransport {
@@ -50,6 +51,8 @@ export type RacpServerOptions = {
   authenticator: DeviceTokenAuthenticator;
   /** Stable Host identity (D448). */
   hostId: string;
+  /** What this Host is, for display (spec §3.1). */
+  kind: RacpHostKind;
   serverName?: string;
   serverVersion: string;
   limits?: Partial<RacpLimits>;
@@ -157,7 +160,8 @@ export class RacpServer {
   readonly policy: RacpPolicy;
   readonly capabilities: RacpServerCapabilities;
   private readonly connections = new Map<string, RacpConnection>();
-  private readonly handlers: Map<RacpOperation, OperationHandler>;
+  /** Operations this Host performs, advertised on initialization. */
+  readonly operations: ReadonlySet<RacpOperation>;
   private readonly now: () => number;
   /** Devices revoked while this server runs; device ids are never reused. */
   private readonly revokedDevices = new Set<string>();
@@ -186,7 +190,7 @@ export class RacpServer {
       notifications: false,
       bindings: ["RACP-WS"],
     };
-    this.handlers = createOperations();
+    this.operations = new Set(availableOperations(options.operations));
   }
 
   get log(): RacpServerOptions["log"] {
@@ -344,12 +348,14 @@ export class RacpServer {
     if (!connection.initialized) {
       throw new RacpError("PROTOCOL_MISMATCH", "connection/initialize must complete first");
     }
-    if (!(method in RACP_OPERATIONS)) throw new RacpError("METHOD_NOT_FOUND", `unknown operation ${method}`);
-    const operation = method as RacpOperation;
-    const handler = this.handlers.get(operation);
-    if (!handler) throw new RacpError("METHOD_NOT_FOUND", `unknown operation ${method}`);
+    // `host/list` exists only behind a Gateway.
+    if (!isRacpOperation(method) || method === "host/list") throw new RacpError("METHOD_NOT_FOUND", `unknown operation ${method}`);
+    const operation = method;
     if (!rolesAllowOperation(connection.principal.roles, operation)) {
       throw new RacpError("FORBIDDEN", `principal lacks the role for ${operation}`);
+    }
+    if (!this.operations.has(operation)) {
+      throw new RacpError("CAPABILITY_UNAVAILABLE", `${operation} is not offered by this Host`);
     }
     const context: OperationContext = {
       connection,
@@ -373,7 +379,7 @@ export class RacpServer {
       },
       log: this.options.log,
     };
-    return handler(context, (params ?? {}) as Record<string, unknown>);
+    return runOperation(operation, context, params ?? {});
   }
 
   private deliverEvent(connection: RacpConnection, envelope: RacpEventEnvelope): void {
@@ -394,7 +400,13 @@ export class RacpServer {
     connection.initialized = true;
     return {
       protocolVersion: RACP_PROTOCOL_VERSION,
-      server: { name: this.options.serverName ?? "pi-host", version: this.options.serverVersion, hostId: this.options.hostId },
+      server: {
+        name: this.options.serverName ?? "pi-host",
+        version: this.options.serverVersion,
+        hostId: this.options.hostId,
+        kind: this.options.kind,
+      },
+      operations: [...this.operations],
       connectionId: connection.id,
       principal: { subject: connection.principal.subject, roles: [...connection.principal.roles] },
       capabilities: this.capabilities,
