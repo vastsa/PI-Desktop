@@ -1,5 +1,12 @@
 import type { Principal, SessionSummary } from "@pi-desktop/agent-host";
 import type {
+  AgentPromptAttachment,
+  BuiltinMode,
+  RacpAttachment,
+  RacpDevice,
+  RacpRole,
+  RacpParams,
+  RacpResult,
   FsEntry,
   FsReadResult,
   RacpProjectSummary,
@@ -18,7 +25,7 @@ import type {
 export type SessionCreateInput = {
   title?: string;
   projectId?: string;
-  mode?: "agent" | "plan" | "goal";
+  mode?: BuiltinMode;
   providerId?: string;
   modelId?: string;
   thinkingLevel?: string;
@@ -26,7 +33,7 @@ export type SessionCreateInput = {
 };
 
 export type SessionConfigureInput = {
-  mode?: "agent" | "plan" | "goal";
+  mode?: BuiltinMode;
   providerId?: string;
   modelId?: string;
   thinkingLevel?: string;
@@ -83,7 +90,25 @@ export interface RacpTerminalAccess {
   detach(terminalId: string): void;
 }
 
+/** The Host's device table, for owners. Ids are principal subjects. */
+export interface RacpDeviceAccess {
+  list(): Promise<Array<Omit<RacpDevice, "current">>>;
+  setRoles(deviceId: string, roles: RacpRole[]): Promise<void>;
+}
+
+/** Uploads for remote turns; `owner` is the device that created them (spec §10). */
+export interface RacpAttachmentAccess {
+  create(input: RacpParams<"attachment/create">, owner: string): Promise<RacpAttachment>;
+  append(id: string, offset: number, bytes: Uint8Array, owner: string): Promise<{ receivedBytes: number }>;
+  complete(id: string, owner: string): Promise<RacpAttachment>;
+  resolve(ids: readonly string[], sessionId: string, owner: string): AgentPromptAttachment[];
+  retain(ids: readonly string[]): void;
+  readBlob(ref: string, offset: number, length: number): Promise<RacpResult<"blob/read">>;
+}
+
 export type RacpHostOperations = {
+  devices?: RacpDeviceAccess;
+  attachments?: RacpAttachmentAccess;
   sessions: RacpSessionCatalog;
   projects: RacpProjectCatalog;
   workspace: RacpWorkspaceAccess;

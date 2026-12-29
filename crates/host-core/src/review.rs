@@ -227,6 +227,34 @@ fn tool_operation(tool_name: &str) -> Option<ReviewChangeOperation> {
     }
 }
 
+pub(crate) fn prepare_scoped_change(
+    data_dir: &Path,
+    call: &crate::tools::ToolsExecuteParams,
+    workspace: Option<&Path>,
+    roots: &ContainedRoots,
+    scope: &crate::tools::write_scope::BoundWriteScope,
+) -> Result<Option<PendingChange>> {
+    let (Some(root), Some(operation), Some(input)) = (
+        workspace,
+        tool_operation(&call.tool_name),
+        call.args.get("path").and_then(Value::as_str),
+    ) else {
+        return Ok(None);
+    };
+    let Ok((resolved, kind)) = scope.resolve(root, roots, input) else {
+        return Ok(None);
+    };
+    prepare_resolved_change(
+        data_dir,
+        &call.session_id,
+        &call.tool_call_id,
+        root,
+        operation,
+        resolved,
+        kind,
+    )
+}
+
 /// Capture the pre-tool file without making review a prerequisite for tool
 /// success. A missing or unreadable old file simply produces a non-reversible
 /// review record after the tool completes.
@@ -262,6 +290,20 @@ pub fn prepare_change(
     else {
         return Ok(None);
     };
+    prepare_resolved_change(
+        data_dir, session_id, message_id, root, operation, resolved, root_kind,
+    )
+}
+
+fn prepare_resolved_change(
+    data_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    root: &Path,
+    operation: ReviewChangeOperation,
+    resolved: PathBuf,
+    root_kind: ToolRoot,
+) -> Result<Option<PendingChange>> {
     if crate::tools::ignore_rules::is_sensitive_path(&resolved) {
         return Ok(None);
     }
@@ -512,7 +554,14 @@ fn make_preview(
     (false, false, additions, deletions, hunks)
 }
 
+#[cfg(test)]
 pub fn finalize_change(pending: &PendingChange) -> Result<ReviewChange> {
+    finalize_with_artifact(pending).map(|(change, _)| change)
+}
+
+pub(crate) fn finalize_with_artifact(
+    pending: &PendingChange,
+) -> Result<(ReviewChange, Option<(PathBuf, String)>)> {
     let after_exists = pending.resolved.is_file();
     // Read a bounded after image only while capturing the finite context hunks.
     let after = read_preview(Some(&pending.resolved), after_exists)?;
@@ -564,22 +613,29 @@ pub fn finalize_change(pending: &PendingChange) -> Result<ReviewChange> {
         state: ReviewChangeState::Active,
     };
     write_meta(&metadata_path(&pending.snapshot_dir), &meta)?;
-    Ok(ReviewChange {
-        version: 1,
-        snapshot_id: pending.snapshot_id.clone(),
-        message_id: pending.message_id.clone(),
-        path: pending.path.clone(),
-        root: Some(pending.root.clone()),
-        operation: pending.operation,
-        status,
-        state: ReviewChangeState::Active,
-        additions,
-        deletions,
-        hunks,
-        binary,
-        truncated,
-        reversible,
-    })
+    let postimage = meta
+        .after_hash
+        .filter(|hash| Some(hash) != meta.before_hash.as_ref())
+        .map(|hash| (pending.resolved.clone(), hash));
+    Ok((
+        ReviewChange {
+            version: 1,
+            snapshot_id: pending.snapshot_id.clone(),
+            message_id: pending.message_id.clone(),
+            path: pending.path.clone(),
+            root: Some(pending.root.clone()),
+            operation: pending.operation,
+            status,
+            state: ReviewChangeState::Active,
+            additions,
+            deletions,
+            hunks,
+            binary,
+            truncated,
+            reversible,
+        },
+        postimage,
+    ))
 }
 
 fn restore_before(target: &Path, before: &Path) -> Result<()> {

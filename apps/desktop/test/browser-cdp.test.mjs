@@ -1,8 +1,14 @@
 import { readMainSourceSync } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { register } from "node:module";
 import { resolve } from "node:path";
 import test from "node:test";
+
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+// The real class against a mocked debugger transport: attach readiness is a
+// sequencing property, so it is exercised without a web page or Electron.
+const { BrowserCdp } = await import("../electron/main/browser-cdp.ts");
 
 const cdpSource = readFileSync(
   resolve("electron/main/browser-cdp.ts"),
@@ -136,4 +142,168 @@ test("legacy renderer browser IPC cannot place an unclamped guest", () => {
   const visibleBody = visible.slice(0, visible.indexOf("\n  handle("));
   assert.match(visibleBody, /plugins\.getLoaded\(BROWSER_PLUGIN_ID\)/);
   assert.doesNotMatch(visibleBody, /browserPane\.setVisible/);
+});
+
+test("a console read answers only once the guest is attached", () => {
+  // A read returns the captured buffer, and nothing is captured before the
+  // console domains are enabled, so it has to wait for the attach.
+  assert.match(hostSource, /await page\.cdp\.attach\(wc\);\s*return \{ messages: page\.cdp\.console\(limit\) \}/);
+});
+
+/** A guest whose debugger records every command; a test can hold or reject one. */
+function mockedGuest() {
+  const commands = [];
+  const behaviors = new Map();
+  let attached = false;
+  const transport = {
+    attach() {
+      attached = true;
+    },
+    detach() {
+      attached = false;
+    },
+    isAttached() {
+      return attached;
+    },
+    on() {},
+    off() {},
+    sendCommand(method, params) {
+      commands.push({ method, params });
+      const behavior = behaviors.get(method);
+      return behavior ? behavior() : Promise.resolve({});
+    },
+  };
+  return {
+    wc: { id: 7, isDestroyed: () => false, debugger: transport },
+    commands,
+    sent: (method) => commands.filter((command) => command.method === method).length,
+    onCommand(method, behavior) {
+      behaviors.set(method, behavior);
+    },
+  };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** Yield to the event loop until the predicate holds. */
+async function until(predicate) {
+  for (let i = 0; i < 500 && !predicate(); i += 1) {
+    await new Promise((settle) => setImmediate(settle));
+  }
+  assert.ok(predicate(), "condition not reached");
+}
+
+test("a caller waits for the attach to finish before it uses the guest", async () => {
+  const guest = mockedGuest();
+  const focus = deferred();
+  guest.onCommand("Emulation.setFocusEmulationEnabled", () => focus.promise);
+  const cdp = new BrowserCdp();
+
+  const first = cdp.attach(guest.wc);
+  await until(() => guest.sent("Emulation.setFocusEmulationEnabled") === 1);
+  // Input and a second attach arrive while the first one is still waiting
+  // for focus emulation.
+  const second = cdp.attach(guest.wc);
+  const input = cdp.send(guest.wc, "Input.insertText", { text: "x" });
+  let settled = 0;
+  for (const pending of [first, second, input]) {
+    pending.then(() => {
+      settled += 1;
+    });
+  }
+  await new Promise((settle) => setTimeout(settle, 25));
+  assert.equal(settled, 0, "every caller waits for the attach");
+  assert.equal(guest.sent("Console.enable"), 1, "one attach is shared");
+  assert.equal(guest.sent("Input.insertText"), 0, "no input is issued before focus emulation is ready");
+
+  focus.resolve({});
+  await Promise.all([first, second, input]);
+  assert.equal(guest.sent("Input.insertText"), 1);
+  assert.ok(
+    guest.commands.findIndex((command) => command.method === "Input.insertText") >
+      guest.commands.findIndex((command) => command.method === "Emulation.setFocusEmulationEnabled"),
+  );
+});
+
+test("a rejected enable rejects the caller and the next call attaches again", async () => {
+  const guest = mockedGuest();
+  let attempts = 0;
+  guest.onCommand("Console.enable", () => {
+    attempts += 1;
+    return attempts === 1 ? Promise.reject(new Error("target closed while handling command")) : Promise.resolve({});
+  });
+  const cdp = new BrowserCdp();
+
+  await assert.rejects(cdp.attach(guest.wc), /target closed/);
+  assert.equal(cdp.isAttached(guest.wc), false, "a half-enabled attachment is not left behind");
+  assert.equal(guest.wc.debugger.isAttached(), false, "its debugger is detached");
+  assert.equal(guest.sent("Emulation.setFocusEmulationEnabled"), 0, "focus emulation is not assumed after a failed enable");
+
+  // The next call attaches again and runs every enable before its own command.
+  await cdp.send(guest.wc, "Input.insertText", { text: "x" });
+  assert.equal(attempts, 2);
+  const methods = guest.commands.map((command) => command.method);
+  assert.deepEqual(methods, [
+    "Console.enable",
+    "Console.enable", "Page.enable", "DOM.enable", "Accessibility.enable",
+    "Emulation.setFocusEmulationEnabled", "Input.insertText",
+  ]);
+});
+
+test("a retired attach sends nothing further and rejects its caller", async () => {
+  const guest = mockedGuest();
+  const retiredConsole = deferred();
+  const ownConsole = deferred();
+  let consoleEnables = 0;
+  guest.onCommand("Console.enable", () => {
+    consoleEnables += 1;
+    return consoleEnables === 1 ? retiredConsole.promise : ownConsole.promise;
+  });
+  const cdp = new BrowserCdp();
+  const retired = cdp.attach(guest.wc).catch((error) => error);
+  await until(() => guest.sent("Console.enable") === 1);
+  cdp.detach(guest.wc);
+  const own = cdp.attach(guest.wc);
+  await until(() => guest.sent("Console.enable") === 2);
+
+  // The retired attach's first command comes back while the replacement is
+  // still waiting for its own.
+  retiredConsole.resolve({});
+  const error = await retired;
+  assert.match(error.message, /attachment was replaced/);
+  assert.deepEqual(
+    guest.commands.map((command) => command.method),
+    ["Console.enable", "Console.enable"],
+    "a retired attach sends nothing to the replacement",
+  );
+
+  ownConsole.resolve({});
+  await own;
+  assert.equal(cdp.isAttached(guest.wc), true);
+  assert.equal(guest.sent("Emulation.setFocusEmulationEnabled"), 1);
+});
+
+test("a caller that resumes after its attach was retired rejects", async () => {
+  const guest = mockedGuest();
+  const focus = deferred();
+  guest.onCommand("Emulation.setFocusEmulationEnabled", () => focus.promise);
+  const cdp = new BrowserCdp();
+  const first = cdp.attach(guest.wc).catch((error) => error);
+  const joined = cdp.attach(guest.wc).catch((error) => error);
+  await until(() => guest.sent("Emulation.setFocusEmulationEnabled") === 1);
+  // The last enable comes back, and the attachment is retired in the same
+  // turn, before either caller resumes on it.
+  const retire = focus.promise.then(() => cdp.detach(guest.wc));
+  focus.resolve({});
+  await retire;
+  for (const error of await Promise.all([first, joined])) {
+    assert.match(error.message, /attachment was replaced/);
+  }
+  assert.equal(cdp.isAttached(guest.wc), false);
 });

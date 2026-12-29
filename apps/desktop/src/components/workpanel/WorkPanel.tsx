@@ -28,19 +28,19 @@ import {
 } from "../../lib/work-panel-tabs";
 import { workPanelViews, type PluginViewMeta } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
-import { pluginViewIcon, pluginViewInitial } from "../../lib/plugin-view-icons";
+import { pluginViewIcon, pluginViewInitial, workPanelLauncherIcon } from "../../lib/plugin-view-icons";
 import { useAppStore } from "../../stores/app-store";
 import type { WorkPanelTab } from "../../stores/app-store";
-import { cx } from "../ui";
+import { Button, cx, TooltipButton } from "../ui";
 import {
   ContextMenu,
   useContextMenu,
   type ContextMenuItem,
 } from "../ContextMenu";
-import { TooltipButton } from "../ui";
 import type { IconProps } from "../icons";
 import {
   IconBot,
+  IconChevronRight,
   IconClose,
   IconDiff,
   IconFileText,
@@ -56,10 +56,10 @@ import { SubagentTranscriptTab } from "./SubagentTranscriptTab";
 import {
   MAIN_PANE_MIN_WIDTH,
   WORK_PANEL_COMPACT_MIN_WIDTH,
+  WORK_PANEL_MIN_WIDTH,
   clampWorkPanelWidth,
   workPanelGestureMinimum,
   workPanelLayout,
-  workPanelRequestedWidth,
   workPanelResetWidth,
   workPanelWidthBounds,
 } from "../../lib/work-panel-resize";
@@ -73,6 +73,8 @@ const TAB_ICONS = {
 } as const;
 
 type WorkPanelResizeState = {
+  sessionId: string | undefined;
+  tabId: string | null;
   pointerId: number;
   startClientX: number;
   startWidth: number;
@@ -106,7 +108,6 @@ type WorkPanelTool = {
   label: string;
   icon: ComponentType<IconProps> | null;
   initial?: string;
-  description?: string;
   shortcut?: string;
 };
 
@@ -143,26 +144,21 @@ function workPanelTools(
       icon: IconDiff,
     },
     ...pluginViews.map((view) => {
-      const Icon = pluginViewIcon(view.icon);
+      const Icon = workPanelLauncherIcon(view.icon);
       return {
         id: view.ref,
         tab: pluginWorkPanelTab(view.pluginId, view.viewId),
         label: view.title,
         icon: Icon,
         ...(Icon ? {} : { initial: pluginViewInitial(view.title) }),
-        description: view.pluginName,
       };
     }),
   ];
 }
 
-function ToolIcon({ item, size = 15 }: { item: WorkPanelTool; size?: number }) {
-  if (item.icon) return <item.icon size={size} />;
-  return (
-    <span className="work-panel-view-initial" aria-hidden>
-      {item.initial}
-    </span>
-  );
+function ToolIcon({ item }: { item: WorkPanelTool }) {
+  if (item.icon) return <item.icon size={18} />;
+  return <span className="work-panel-view-initial">{item.initial}</span>;
 }
 
 export function WorkPanel(props: Parameters<typeof LocalWorkPanel>[0]) {
@@ -182,6 +178,8 @@ function LocalWorkPanel({
   exiting = false,
   onExitAnimationEnd,
   containerWidth = 0,
+  requestedWidth: width,
+  onCommitWidth: setWidth,
   sidebarCollapsed = false,
   sidebarExiting = false,
   sidebarWidth = 0,
@@ -200,6 +198,8 @@ function LocalWorkPanel({
   onExitAnimationEnd?: () => void;
   /** Current renderer shell width used for the three-column budget. */
   containerWidth?: number;
+  requestedWidth: number;
+  onCommitWidth: (width: number) => void;
   /** Sidebar state is part of the shared shell budget. */
   sidebarCollapsed?: boolean;
   /** Keep the dock in the budget while `sidebar-out` still occupies flex space. */
@@ -226,8 +226,8 @@ function LocalWorkPanel({
   // Sidebar views are full pages of their own, never work panel tabs: they
   // are not offered here, and a stored tab naming one no longer resolves.
   const pluginViews = workPanelViews(useAppStore((s) => s.pluginViews));
-  const width = useAppStore((s) => s.workPanelWidth);
-  const yieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
+  const compactTrial = useAppStore((s) => s.workPanelEditor?.trial &&
+    s.workPanelTabs.some(tab => tab.id === s.activeWorkPanelTabId && tab.resource === s.workPanelEditor?.ref));
   const activateTab = useAppStore((s) => s.activateWorkPanelTab);
   const reorderTabs = useAppStore((s) => s.reorderWorkPanelTabs);
   const closeTab = useAppStore((s) => s.closeWorkPanelTab);
@@ -236,7 +236,6 @@ function LocalWorkPanel({
   const closeAllTabs = useAppStore((s) => s.closeAllWorkPanelTabs);
   const openNewWorkPanelTab = useAppStore((s) => s.openNewWorkPanelTab);
   const replaceWorkPanelTab = useAppStore((s) => s.replaceWorkPanelTab);
-  const setWidth = useAppStore((s) => s.setWorkPanelWidth);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const tools = workPanelTools(t, pluginViews);
   const tabSignature = JSON.stringify(
@@ -283,17 +282,8 @@ function LocalWorkPanel({
       : (panelDragWidth ?? width) +
         (sidebarOccupiesBudget ? sidebarWidth : 0) +
         MAIN_PANE_MIN_WIDTH;
-  // A drag preview is an explicit width; otherwise the panel asks for its
-  // preferred width, or the width it lent to a manually reopened sidebar.
-  const requestedPanelWidth =
-    panelDragWidth ??
-    workPanelRequestedWidth({
-      containerWidth: budgetWidth,
-      sidebarWidth,
-      sidebarCollapsed: !sidebarOccupiesBudget,
-      preferredWidth: width,
-      yieldedWidth,
-    });
+  // The shell owns preferences, temporary editor splits and sidebar loans.
+  const requestedPanelWidth = panelDragWidth ?? width;
   const layout = workPanelLayout({
     containerWidth: budgetWidth,
     sidebarWidth,
@@ -306,8 +296,8 @@ function LocalWorkPanel({
   const isResizing = panelDragWidth !== null;
 
   useLayoutEffect(() => {
-    if (!exiting && layout.shouldCollapseSidebar) onAutoCollapseSidebar?.();
-  }, [exiting, layout.shouldCollapseSidebar, onAutoCollapseSidebar]);
+    if (!exiting && !compactTrial && layout.shouldCollapseSidebar) onAutoCollapseSidebar?.();
+  }, [exiting, compactTrial, layout.shouldCollapseSidebar, onAutoCollapseSidebar]);
 
   useEffect(() => {
     if (isResizing) {
@@ -768,7 +758,9 @@ function LocalWorkPanel({
       if (drag.frame) cancelAnimationFrame(drag.frame);
       if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
       setPanelDragWidth(null);
-      if (!cancelled && drag.currentWidth !== drag.startWidth) {
+      const state = useAppStore.getState();
+      if (!cancelled && drag.currentWidth !== drag.startWidth && state.workPanelOpen &&
+          state.activeSessionId === drag.sessionId && state.activeWorkPanelTabId === drag.tabId) {
         setWidth(drag.currentWidth);
       }
     },
@@ -785,6 +777,8 @@ function LocalWorkPanel({
       event.currentTarget.focus({ preventScroll: true });
       const startWidth = clampWorkPanelWidth(renderPanelWidth, panelMinimum);
       panelResizeState.current = {
+        sessionId: activeSessionId,
+        tabId: activeTabId,
         pointerId: event.pointerId,
         startClientX: event.clientX,
         startWidth,
@@ -795,7 +789,7 @@ function LocalWorkPanel({
       setPanelDragWidth(startWidth);
       event.currentTarget.setPointerCapture(event.pointerId);
     },
-    [maximized, panelMinimum, renderPanelWidth],
+    [activeSessionId, activeTabId, maximized, panelMinimum, renderPanelWidth],
   );
 
   const onPanelResizeMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -899,6 +893,7 @@ function LocalWorkPanel({
     width: renderPanelWidth,
     maxWidth: layout.maxPanelWidth,
     "--work-panel-width": `${renderPanelWidth}px`,
+    "--work-panel-min-width": `${WORK_PANEL_MIN_WIDTH}px`,
   } as CSSProperties;
 
   return (
@@ -1141,8 +1136,7 @@ function LocalWorkPanel({
                     icon={activePluginView?.icon}
                     sessionId={activeSessionId ?? undefined}
                     scope={activePluginView?.scope}
-                    location={activeTab.location}
-                    tabId={activeTab.id}
+                    openTarget={activeTab}
                     // Native WebContentsViews composite above renderer content.
                     blocked={exiting || panelBlocked || blockingOverlayActive}
                   />
@@ -1160,16 +1154,16 @@ function LocalWorkPanel({
               }
             >
               <div className="work-panel-launcher">
-                <div className="work-panel-launcher-title">{t("panel.new.title")}</div>
                 <div
                   className="work-panel-launcher-list"
                   role="group"
                   aria-label={t("panel.toolsAndPanels")}
                 >
                   {tools.map((item) => (
-                    <button
+                    <Button
                       key={item.id}
                       type="button"
+                      variant="ghost"
                       className="work-panel-launcher-row"
                       data-work-panel-launcher-item={item.id}
                       onClick={() =>
@@ -1184,7 +1178,8 @@ function LocalWorkPanel({
                       </span>
                       <span className="work-panel-launcher-label">{item.label}</span>
                       {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
-                    </button>
+                      <IconChevronRight className="work-panel-launcher-chevron" size={14} aria-hidden />
+                    </Button>
                   ))}
                 </div>
               </div>

@@ -37,6 +37,8 @@ import { pluginLayers } from "../renderer-layers/layer-stack";
 import { slotRegistry, type SlotRegistry } from "../renderer-slots/registry";
 import { injectPluginStyle } from "../renderer-slots/style-injection";
 import { createDispatchChannel, type DispatchChannel } from "./dispatch";
+import { installRendererImportMap } from "./import-map";
+import { resourceScope } from "./resource-scope";
 
 export type RendererLoadSpec = {
   readonly pluginId: string;
@@ -52,7 +54,7 @@ export type RendererLoadOutcome =
 
 export type RendererLoaderDeps = {
   importModule(url: string): Promise<unknown>;
-  registry: Pick<SlotRegistry, "register">;
+  registry: Pick<SlotRegistry, "register" | "batch" | "demand">;
   injectStyle(pluginId: string, css: string): PluginDisposer;
   openLayer(pluginId: string): PluginLayer;
   openChannel(pluginId: string, actions: readonly string[]): DispatchChannel;
@@ -124,7 +126,17 @@ class RendererLoad {
       slots: Object.freeze({
         register: (registration: PluginSlotRegistration) => {
           this.assertAlive();
-          return this.track(this.deps.registry.register(pluginId, registration, descriptor.tools));
+          const handle = this.deps.registry.register(pluginId, registration, descriptor.tools);
+          return Object.assign(this.track(handle), { update: handle.update });
+        },
+        batch: <Result>(work: () => Result) => {
+          this.assertAlive();
+          return this.deps.registry.batch(work);
+        },
+        createScope: () => {
+          this.assertAlive();
+          return resourceScope((cleanup) => this.track(cleanup), (error) =>
+            this.deps.warn(`[plugin-renderer] ${pluginId} cleanup failed`, error));
         },
       }),
       ui: Object.freeze({
@@ -186,7 +198,7 @@ class RendererLoad {
     const module = rendererModuleOf(namespace);
     if (!module) return this.fail(new Error("the renderer entry does not export onLoad(pi)"));
     this.module = module;
-    const loading = settled(() => module.onLoad(this.pi));
+    const loading = settled(() => this.deps.registry.batch(() => module.onLoad(this.pi)));
     this.onLoadSettled = loading.catch(() => undefined);
     try {
       await loading;
@@ -210,7 +222,15 @@ class RendererLoad {
     if (this.ending) return this.ending;
     this.alive = false;
     this.channel.close();
-    for (const dispose of [...this.disposers]) dispose();
+    this.deps.registry.batch(() => {
+      for (const dispose of [...this.disposers]) {
+        try {
+          dispose();
+        } catch (error) {
+          this.deps.warn(`[plugin-renderer] ${this.spec.pluginId} cleanup failed`, error);
+        }
+      }
+    });
     this.ending = this.onLoadSettled.then(() => this.runOnUnload());
     return this.ending;
   }
@@ -251,6 +271,7 @@ export class RendererModuleLoader {
 
   /** End a plugin's load; resolves once its `onUnload` has run. */
   unload(pluginId: string): Promise<void> {
+    this.deps.registry.demand.withdraw(pluginId);
     const current = this.loads.get(pluginId);
     if (!current) return Promise.resolve();
     this.loads.delete(pluginId);
@@ -259,11 +280,20 @@ export class RendererModuleLoader {
 
   /** Load exactly `specs`: start or keep each of them, end every other load. */
   sync(specs: readonly RendererLoadSpec[]): void {
-    const wanted = new Set(specs.map((spec) => spec.pluginId));
-    for (const pluginId of this.loadedPluginIds()) {
-      if (!wanted.has(pluginId)) void this.unload(pluginId);
-    }
-    for (const spec of specs) void this.load(spec);
+    this.deps.registry.batch(() => {
+      const wanted = new Map(specs.map((spec) => [spec.pluginId, spec.descriptor]));
+      for (const [pluginId, current] of this.loads) {
+        const descriptor = wanted.get(pluginId);
+        if (!descriptor || current.signature !== `${descriptor.generation}:${descriptor.entry}`) void this.unload(pluginId);
+      }
+      const waiting = [];
+      for (const spec of specs) {
+        if (this.loads.has(spec.pluginId)) continue;
+        if (spec.descriptor.activateOn?.length) waiting.push({ ...spec, start: () => this.load(spec) });
+        else void this.load(spec);
+      }
+      this.deps.registry.demand.sync(waiting);
+    });
   }
 
   /** Plugins with a load, failed ones included, so they are not retried. */
@@ -291,7 +321,10 @@ export function rendererLoadSpecs(
 
 /** The app window's loader. */
 export const rendererModules = new RendererModuleLoader({
-  importModule: (url) => import(/* @vite-ignore */ url),
+  importModule: (url) => {
+    installRendererImportMap();
+    return import(/* @vite-ignore */ url);
+  },
   registry: slotRegistry,
   injectStyle: injectPluginStyle,
   openLayer: (pluginId) => pluginLayers.open(pluginId),

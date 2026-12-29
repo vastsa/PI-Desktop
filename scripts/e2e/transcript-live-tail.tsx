@@ -25,6 +25,8 @@ function Surface() {
   const active = useAppStore((state) => state.activeSessionId);
   const retained = useAppStore((state) => state.retainedSessionIds);
   return <>
+    {/* Keep the same overflowing viewport after the project switch remounts the pane. */}
+    <style>{'[data-session-pane="live-tail"] .thread-scroll { flex: 0 0 120px; }'}</style>
     <div className="session-panes">
       {retained.map((id) => <SessionPane key={id} sessionId={id} visible={id === active} />)}
     </div>
@@ -63,14 +65,13 @@ globalThis.transcriptLiveTailProbe = async () => {
       runningSessions: { "live-tail": true }, isRunning: true, queuedPrompts: {},
       providers: [], providerModels: {}, plugins: [], workspace: undefined,
       settings: { defaultMode: "agent", theme: "light", enterToSend: true, onboardingDismissed: true,
-        ...initial.settings, smoothStreaming: false },
+        ...initial.settings },
     });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Surface /></I18nextProvider>));
     await frame();
     assert(activeLabel(), "ordinary live process must be running");
     assert(stop(), "the running composer must offer Stop");
     const canonicalScroller = host.querySelector<HTMLElement>('[data-session-pane="live-tail"] .thread-scroll')!;
-    canonicalScroller.style.flex = "0 0 120px";
     const atBottom = () => Math.abs(canonicalScroller.scrollHeight - canonicalScroller.clientHeight - canonicalScroller.scrollTop) < 2;
     await until(() => canonicalScroller.scrollHeight > canonicalScroller.clientHeight + 200 && atBottom(),
       "the initial running pane overflows and follows latest");

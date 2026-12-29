@@ -25,7 +25,7 @@ import { isUserGesture, runComposerAction, type ComposerRoutes } from "./compose
 /** Where the implemented words go. The defaults are the live app's. */
 export type DispatchRoutes = {
   /** The main-process `plugin.call` relay; rejects with its coded errors. */
-  pluginCall(pluginId: string, method: string, args: unknown): Promise<unknown>;
+  pluginCall(pluginId: string, method: string, args: unknown, userGesture: boolean): Promise<unknown>;
   /** The composer words: the draft bridge of the composer taking input. */
   composer: ComposerRoutes;
   /** Whether the code runs inside a user's input event now. */
@@ -33,7 +33,8 @@ export type DispatchRoutes = {
 };
 
 const appRoutes: DispatchRoutes = {
-  pluginCall: (pluginId, method, args) => api.pluginRendererCall(pluginId, method, args),
+  pluginCall: (pluginId, method, args, userGesture) =>
+    api.pluginRendererCall(pluginId, method, args, userGesture),
   composer: composerDraftBridge,
   userGesture: () => isUserGesture(),
 };
@@ -123,7 +124,9 @@ export function createDispatchChannel(
           "plugin.call requires a method name",
         );
       }
-      return untilClosed(routes.pluginCall(pluginId, method, jsonArgs(payload.args)));
+      return untilClosed(
+        routes.pluginCall(pluginId, method, jsonArgs(payload.args), userGesture),
+      );
     }
     return untilClosed(
       new Promise((resolve) => {

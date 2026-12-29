@@ -143,6 +143,7 @@ export type WindowLifecycleDependencies = {
   askCloseBehavior: (window: BrowserWindow) => Promise<CloseBehavior | null>;
   applyCloseBehavior: (behavior: CloseBehavior) => void;
   createTray: () => void;
+  installRendererMonitor: (window: BrowserWindow, isCurrent: () => boolean) => void;
   browserHost: BrowserHost;
   pluginViews: PluginViewHost;
   logger: Pick<Logger, "app">;
@@ -167,6 +168,7 @@ export async function createWindow({
   askCloseBehavior,
   applyCloseBehavior,
   createTray,
+  installRendererMonitor,
   browserHost,
   pluginViews,
   logger,
@@ -586,6 +588,8 @@ export async function createWindow({
     return { action: "deny" };
   });
   let windowCloseAccepted = false;
+  installRendererMonitor(window, () => isLiveWindow() && !windowCloseAccepted &&
+    !windowState.quitting && !windowState.quitConfirmed && !windowState.closePromptOpen);
   window.webContents.on("did-start-loading", () => {
     browserHost.detachPresentation();
     windowState.notificationViewingSessionId = null;
@@ -606,21 +610,12 @@ export async function createWindow({
       webContentsDestroyed: window.webContents.isDestroyed(),
       reload: () => window.webContents.reload(),
       onCrashLoopDetected: crashLoopFallback.crashLoopDetected,
-      log: (rendererDetails, reloaded) => {
-        logger.app(
-          "diagnostics",
-          rendererDetails.reason === "clean-exit" ? "info" : "warn",
-          "renderer process exited",
-          {
-            event: "rendererProcessGone",
-            data: {
-              reason: rendererDetails.reason,
-              exitCode: rendererDetails.exitCode,
-              reloaded,
-            },
-          },
-        );
-      },
+      log: ({ reason, exitCode }, reloaded) => logger.app(
+        "diagnostics",
+        reason === "clean-exit" ? "info" : "warn",
+        "renderer process exited",
+        { event: "rendererProcessGone", data: { reason, exitCode, reloaded } },
+      ),
     });
   });
 
@@ -1780,61 +1775,6 @@ export async function createWindow({
             await windowState.mainWindow!.webContents.executeJavaScript(
               `void window.__PI_DESKTOP__?.seedTranscript?.(0)`,
             );
-            await new Promise((r) => setTimeout(r, 250));
-            // Radial menu scenes (D678): the opt-in ring on the transcript
-            // background, sector labels at rest, one sector hovered; light
-            // then dark.
-            await windowState.mainWindow!.webContents.executeJavaScript(`
-              void window.__PI_DESKTOP__?.seedTranscript?.(6);
-              window.__PI_DESKTOP__?.seedRadialMenu?.(true);
-            `);
-            await new Promise((r) => setTimeout(r, 500));
-            await setTheme("light");
-            const openRadialRing = async () => {
-              const opened = await windowState.mainWindow!.webContents.executeJavaScript(`(() => {
-                const scroller = document.querySelector(".thread-scroll");
-                if (!scroller) return false;
-                const rect = scroller.getBoundingClientRect();
-                scroller.dispatchEvent(new MouseEvent("contextmenu", {
-                  bubbles: true,
-                  cancelable: true,
-                  clientX: rect.left + rect.width / 2,
-                  clientY: rect.top + rect.height - 150,
-                }));
-                return true;
-              })()`);
-              if (!opened) throw new Error("radial scene: transcript not found");
-              await new Promise((r) => setTimeout(r, 450));
-            };
-            const hoverRadialWedge = async (degrees: number) => {
-              await windowState.mainWindow!.webContents.executeJavaScript(`(() => {
-                const menu = document.querySelector(".radial-menu");
-                if (!menu) return false;
-                const rect = menu.getBoundingClientRect();
-                const radius = rect.width * 0.34;
-                const angle = ${(Math.PI / 180) * degrees};
-                menu.dispatchEvent(new PointerEvent("pointermove", {
-                  bubbles: true,
-                  clientX: rect.left + rect.width / 2 + Math.cos(angle) * radius,
-                  clientY: rect.top + rect.height / 2 + Math.sin(angle) * radius,
-                }));
-                return true;
-              })()`);
-              await new Promise((r) => setTimeout(r, 250));
-            };
-            await openRadialRing();
-            await hoverRadialWedge(90);
-            await shot("pi-radial");
-            await setTheme("dark");
-            await new Promise((r) => setTimeout(r, 250));
-            await hoverRadialWedge(0);
-            await shot("pi-radial-dark");
-            await windowState.mainWindow!.webContents.executeJavaScript(`
-              window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-              window.__PI_DESKTOP__?.seedRadialMenu?.(false);
-              void window.__PI_DESKTOP__?.seedTranscript?.(0);
-            `);
-            await setTheme("light");
             await new Promise((r) => setTimeout(r, 250));
             // Notification inbox: mixed status, long title, read state, 99+ badge,
             // both themes, then the responsive fixed-position popover.

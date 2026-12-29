@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "id": "example.rust-auditor",
+  "name": "Rust Auditor Suite",
+  "version": "2.0.0",
+  "description": "Multi-version Session Expert example demonstrating breaking-upgrade version coexistence (rust-reviewer v1/v2), smooth upgrades (cargo-release), per-role private tools & skills, PTC sandbox projection, ctx.state, beforeTurnFinish, and requestConfirmation.",
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "permissions": ["agent.expert"],
+  "engines": { "piDesktop": ">=0.25.0-beta.5" },
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "experts": [
+      {
+        "id": "rust-reviewer",
+        "label": "Rust Reviewer",
+        "description": "Strict Rust safety reviewer with coexisting v1.0.0 (legacy Agent-only) and v2.0.0 (PTC-ready, FFI subagent, confirmation checks).",
+        "avatar": "assets/rust-reviewer.svg",
+        "latest": "2.0.0",
+        "versions": {
+          "1.0.0": {
+            "entry": "experts/reviewer-v1.mjs",
+            "promptFile": "experts/v1/prompt.md",
+            "baseModes": {
+              "allowed": ["agent"],
+              "preferred": "agent"
+            },
+            "privateTools": [
+              {
+                "name": "v1_legacy_scan",
+                "description": "Run the v1 legacy Rust safety scan and record session metrics.",
+                "risk": "low",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "target": { "type": "string", "description": "Relative workspace file to scan" }
+                  },
+                  "required": ["target"]
+                }
+              }
+            ],
+            "roles": {
+              "main": {
+                "tools": ["v1_legacy_scan"]
+              }
+            },
+            "checks": [
+              {
+                "id": "v1-stamp",
+                "appliesTo": ["delivery"],
+                "required": true,
+                "timeoutMs": 15000
+              }
+            ]
+          },
+          "2.0.0": {
+            "entry": "experts/reviewer-v2.mjs",
+            "promptFile": "experts/v2/prompt.md",
+            "baseModes": {
+              "allowed": ["agent", "ptc"],
+              "preferred": "ptc"
+            },
+            "skills": ["skills/unsafe-checklist.md"],
+            "privateTools": [
+              {
+                "name": "v2_strict_scan",
+                "description": "Run strict v2 Rust safety scan (supports PTC sandbox and records ctx.state).",
+                "risk": "low",
+                "planSafeActions": ["scan"],
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "target": { "type": "string", "description": "Relative workspace file to scan" }
+                  },
+                  "required": ["target"]
+                }
+              },
+              {
+                "name": "v2_ffi_inspector",
+                "description": "Inspect raw FFI pointers (granted exclusively to the ffi-auditor local subagent).",
+                "risk": "medium",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": { "type": "string" }
+                  },
+                  "required": ["symbol"]
+                }
+              }
+            ],
+            "subagents": {
+              "inheritGlobal": false,
+              "local": [
+                {
+                  "name": "ffi-auditor",
+                  "description": "Audits unsafe FFI boundaries using v2_ffi_inspector.",
+                  "promptFile": "experts/v2/ffi-auditor.md",
+                  "builtinTools": ["Read", "Grep", "Glob"],
+                  "tools": ["v2_ffi_inspector"],
+                  "skills": ["skills/unsafe-checklist.md"]
+                }
+              ]
+            },
+            "roles": {
+              "main": {
+                "tools": ["v2_strict_scan"],
+                "skills": ["skills/unsafe-checklist.md"]
+              },
+              "ffi-auditor": {
+                "tools": ["v2_ffi_inspector"],
+                "skills": ["skills/unsafe-checklist.md"]
+              }
+            },
+            "checks": [
+              {
+                "id": "v2-evidence",
+                "appliesTo": ["delivery", "planDraft"],
+                "required": true,
+                "timeoutMs": 20000
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "cargo-release",
+        "label": "Cargo Release",
+        "description": "Cargo crate release helper demonstrating smooth single-version auto-upgrade.",
+        "avatar": "assets/cargo-release.svg",
+        "latest": "1.0.0",
+        "versions": {
+          "1.0.0": {
+            "entry": "experts/release-v1.mjs",
+            "promptFile": "experts/release/prompt.md",
+            "baseModes": {
+              "allowed": ["agent", "ptc"]
+            },
+            "privateTools": [
+              {
+                "name": "cargo_crate_check",
+                "description": "Inspect crate release metadata and store status in ctx.state.",
+                "risk": "low",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "crate": { "type": "string" }
+                  }
+                }
+              }
+            ],
+            "roles": {
+              "main": {
+                "tools": ["cargo_crate_check"]
+              }
+            },
+            "checks": [
+              {
+                "id": "cargo-release-gate",
+                "appliesTo": ["delivery"],
+                "required": true,
+                "timeoutMs": 15000
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

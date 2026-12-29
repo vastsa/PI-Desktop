@@ -7,6 +7,7 @@ import {
   discoveryProbeUrl,
   discoveryStyleForApiStyle,
   inferEndpointProfile,
+  isLocalEngineBaseUrl,
   matchEndpointOperation,
   parseEndpointInput,
 } from "./provider-endpoint.js";
@@ -369,6 +370,39 @@ describe("endpoint presets stay the registry's source of truth", () => {
       expect(profile?.apiStyle, baseUrl).toBe(apiStyle);
       expect(profile?.effectiveBaseUrl, baseUrl).toBe(baseUrl);
       expect(profile?.evidence.some((entry) => entry.type === "known_endpoint"), baseUrl).toBe(true);
+    }
+  });
+});
+
+describe("isLocalEngineBaseUrl", () => {
+  it("recognizes saved loopback URLs with schemes, ports, and paths", () => {
+    for (const baseUrl of [
+      "http://127.0.0.1:8196/v1",
+      "http://127.0.0.1:8080/v1",
+      "http://localhost:1234/v1",
+      "http://[::1]:8080/v1",
+      "https://localhost:8443/v1",
+      "127.0.0.1:8196/v1",
+      "localhost:1234/v1",
+      "127.0.0.1",
+      "localhost",
+    ]) {
+      expect(isLocalEngineBaseUrl(baseUrl), baseUrl).toBe(true);
+    }
+  });
+
+  it("rejects remote hosts and unparseable values", () => {
+    for (const baseUrl of [
+      "https://api.openai.com/v1",
+      "https://127.0.0.1.example.com/v1",
+      "https://localhost.example.com/v1",
+      "https://192.168.1.20:8080/v1",
+      "",
+      "   ",
+      undefined,
+      null,
+    ]) {
+      expect(isLocalEngineBaseUrl(baseUrl as string | undefined | null), String(baseUrl)).toBe(false);
     }
   });
 });

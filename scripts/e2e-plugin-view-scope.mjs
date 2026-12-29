@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 
@@ -32,8 +32,9 @@ const runRoot = realpathSync(
 );
 const dataDir = join(runRoot, "data");
 const homeDir = join(runRoot, "home");
-const P = join(runRoot, "alpha");
-const Q = join(runRoot, "beta");
+// Project paths in view URLs use forward slashes, including on Windows.
+const P = join(runRoot, "alpha").split(sep).join("/");
+const Q = join(runRoot, "beta").split(sep).join("/");
 const PLUGIN = "demo.view-scope";
 const BOARD = `${PLUGIN}/board`;
 const PROJECT_BOARD = `${PLUGIN}/project-board`;
@@ -85,6 +86,9 @@ async function seed(hostBin) {
     const ids = {};
     for (const [key, projectPath, title] of [["A", P, "Alpha one"], ["B", P, "Alpha two"], ["C", Q, "Beta one"]]) {
       ids[key] = (await host.call("session.create", { title, mode: "agent", projectPath })).session.id;
+      await host.call("session.appendMessage", { sessionId: ids[key], message: {
+        id: `scope-message-${key}`, role: "user", content: title, createdAt: new Date().toISOString(),
+      } });
     }
     return ids;
   } finally {
@@ -110,6 +114,15 @@ async function drive(app, ids) {
 
   const sessionRow = (key) => shell.locator(`[data-sidebar-session-row="${ids[key]}"]:not(.recent-project-session)`).first();
   const select = async (key) => {
+    if (await shell.locator('.app-shell.sidebar-collapsed').count()) {
+      await shell.locator('.sidebar-collapsed .ct-lead button, .sidebar-collapsed [data-nav="toggle-sidebar"]').first().click();
+      await shell.locator('.app-shell:not(.sidebar-collapsed)').waitFor();
+    }
+    // New projects can initially show recent rows while their full group is collapsed.
+    if (!(await sessionRow(key).count())) {
+      const collapsed = shell.locator('[data-action="toggle-project-collapse"][aria-expanded="false"]');
+      for (const button of await collapsed.all()) await button.click();
+    }
     const row = sessionRow(key);
     await row.scrollIntoViewIfNeeded();
     await row.click();

@@ -62,7 +62,7 @@ app.whenReady().then(async () => {
   try {
     const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
     assert.equal(code, 0, output);
-    assert.match(output, /REMOTE_MVP_UI.*"ok":true/, output);
+    assert.match(output, /REMOTE_MVP_UI.*"ok":true.*remote skills read-only and retry/, output);
     console.log(output.split("\n").find(line => line.startsWith("REMOTE_MVP_UI ")));
   } finally { clearTimeout(timer); }
 } finally { await rm(temp, { recursive: true, force: true }); }

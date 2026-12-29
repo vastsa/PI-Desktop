@@ -1,4 +1,6 @@
-import { networkInterfaces } from "node:os";
+import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+import { RacpError } from "@pi-desktop/agent-host";
+import type { RacpDeviceAccess } from "@pi-desktop/racp";
 import {
   IPC,
   type LanAdminAction,
@@ -8,8 +10,11 @@ import {
 import { onLanAgentEvent } from "./agent-tap";
 import { getLanOrganization } from "./organization";
 import { LanError } from "./ports";
-import { createLanServer, type LanAsset } from "./server";
+import { createPublicWebUi } from "./public-service";
+import { createLanServer, type LanAsset, type LanServer, type RacpEdge } from "./server";
 import { createLanStateStore, type LanBinding, type LanSavedState } from "./state";
+import { lanSubject } from "./tool-approvals";
+import type { AppCredentials } from "../racp-host";
 import { createLanWorkspace, type LanWorkspaceDeps } from "./workspace";
 
 const DEFAULT_PORT = 37180;
@@ -19,15 +24,22 @@ function actionError(error: unknown): string {
   return (error as NodeJS.ErrnoException)?.code === "EADDRINUSE" ? "PORT_IN_USE" : "FAILED";
 }
 
-/** IPv4 private LAN addresses plus loopback, in that order. */
+/** Bindable LAN address candidates: IPv4 private and RFC 6598 CGNAT ranges only. */
+function isBindableAddress(entry: NetworkInterfaceInfo): boolean {
+  if (entry.family !== "IPv4") return false;
+  const [a, b] = entry.address.split(".").map(Number);
+  const isPrivate = a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
+  // RFC 6598 shared address space (100.64.0.0/10), used by Tailscale/Netbird/WireGuard tunnels.
+  const isShared = a === 100 && b! >= 64 && b! <= 127;
+  return isPrivate || isShared;
+}
+
 export function listLanInterfaces(source = networkInterfaces()): LanInterface[] {
   const result: LanInterface[] = [];
   for (const [name, entries] of Object.entries(source)) {
     for (const entry of entries ?? []) {
-      if (entry.family !== "IPv4" || entry.internal) continue;
-      const [a, b] = entry.address.split(".").map(Number);
-      const isPrivate = a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
-      if (isPrivate) result.push({ address: entry.address, name });
+      if (entry.internal) continue;
+      if (isBindableAddress(entry)) result.push({ address: entry.address, name });
     }
   }
   result.push({ address: "127.0.0.1", name: "loopback" });
@@ -40,6 +52,9 @@ export function createLanWebUiService(deps: {
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn", message: string, data?: unknown): void;
+  now?: () => number;
+  /** Builds the RACP Host that serves both listeners, given their device table. */
+  createRacpHost?: (access: { devices: RacpDeviceAccess; revokeDevice(deviceId: string): Promise<boolean>; apps: AppCredentials }) => RacpEdge & { dispose(): void };
 }) {
   const organization = getLanOrganization(deps.dataDir);
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
@@ -56,12 +71,42 @@ export function createLanWebUiService(deps: {
     else workspace.ingest(event);
   });
   const offWrites = organization.onRendererWrite(() => workspace.catalogChanged());
-  let server: ReturnType<typeof createLanServer> | null = null;
+  let server: LanServer | null = null;
   const store = createLanStateStore(deps.dataDir);
   let saved: LanSavedState = { enabled: false, binding: null, devices: [] };
   let restoreError: string | null = null;
   let disposal: Promise<void> | null = null;
   const notifyAdmin = () => deps.sendToRenderer(IPC.event.lanWebUiChanged, null);
+  const listeners = () => [server, publicAccess.server()].filter((entry) => entry !== null);
+  const listenerOf = (deviceId: string) => {
+    const owner = listeners().find((entry) => entry.devices().some(({ id }) => lanSubject(id) === deviceId));
+    if (!owner) throw new RacpError("NOT_FOUND", "the device is not paired");
+    return owner;
+  };
+  const localId = (deviceId: string) => deviceId.slice(lanSubject("").length);
+  const racp = deps.createRacpHost?.({
+    devices: {
+      list: async () => listeners().flatMap((entry) => entry.devices()).map(({ id, label, kind, roles, lastActiveAt }) =>
+        ({ id: lanSubject(id), label, kind, roles, lastSeenAt: new Date(lastActiveAt).toISOString() })),
+      setRoles: async (deviceId, roles) => listenerOf(deviceId).setRoles(localId(deviceId), roles),
+    },
+    revokeDevice: async (deviceId) => listeners().some((entry) => entry.revoke(localId(deviceId))),
+    // Apps pair on the LAN listener; the public one serves the same devices.
+    apps: {
+      authenticate: (token) => server?.authenticateApp(token) ?? null,
+      pair: async (tokenHash, label, roles) => {
+        if (!server) throw new RacpError("PAIRING_FAILED", "the listener is off");
+        return server.pairApp(tokenHash, label, roles);
+      },
+    },
+  });
+  const publicAccess: ReturnType<typeof createPublicWebUi> = createPublicWebUi({
+    racp,
+    dataDir: deps.dataDir, handler: workspace, assets: deps.assets, onChange: notifyAdmin,
+    disposing: () => disposal !== null,
+    warn: (code) => deps.log("warn", "public webui action failed", { code }),
+    now: deps.now,
+  });
 
   function save(state: LanSavedState) {
     try {
@@ -79,9 +124,10 @@ export function createLanWebUiService(deps: {
       throw new LanError(400, "INVALID_ADDRESS");
     }
     const sameBinding = saved.binding?.address === binding.address && saved.binding.port === binding.port;
-    const devices = saved.enabled && sameBinding ? saved.devices : [];
+    // A cookie belongs to one address; an app knows this Host by its key.
+    const devices = saved.enabled ? saved.devices.filter(({ kind }) => sameBinding || kind === "app") : [];
     const next = createLanServer({
-      handler: workspace, assets: deps.assets(), onChange: notifyAdmin,
+      handler: workspace, assets: deps.assets(), onChange: notifyAdmin, racp, now: deps.now,
       pairings: { devices, save: (devices) => save({ ...saved, devices }) },
     });
     try {
@@ -115,7 +161,7 @@ export function createLanWebUiService(deps: {
   }
 
   // State reads and start/stop actions wait for restore and for each other.
-  let pending = restore();
+  let pending = restore().then(() => publicAccess.restore());
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = pending.then(work);
     pending = result.then(() => undefined, () => undefined);
@@ -124,12 +170,14 @@ export function createLanWebUiService(deps: {
 
   function view(error = restoreError): LanAdminView {
     return {
+      publicAccess: publicAccess.view(),
       enabled: saved.enabled,
       running: server !== null,
       origin: server?.origin() ?? null,
       address: saved.binding?.address ?? null,
       port: saved.binding?.port ?? null,
       code: server?.code() ?? null,
+      appPairing: server?.appPairing() ?? null,
       devices: server?.devices() ?? [],
       interfaces: listLanInterfaces(),
       error,
@@ -140,6 +188,9 @@ export function createLanWebUiService(deps: {
     try {
       if (disposal) throw new LanError(409, "NOT_RUNNING");
       switch (action?.kind) {
+        case "public":
+          await publicAccess.admin(action);
+          break;
         case "state":
           break;
         case "start": {
@@ -165,13 +216,20 @@ export function createLanWebUiService(deps: {
           if (!server) throw new LanError(409, "NOT_RUNNING");
           server.issueCode();
           break;
+        case "issueAppPairing":
+          if (!server) throw new LanError(409, "NOT_RUNNING");
+          server.issueAppPairing();
+          break;
+        case "resetAppKey":
+          if (!server) throw new LanError(409, "NOT_RUNNING");
+          server.resetApps();
+          break;
         case "revoke":
           server?.revoke(String(action.id));
           break;
-        case "setToolApprovals":
+        case "setRoles":
           if (!server) throw new LanError(409, "NOT_RUNNING");
-          if (typeof action.id !== "string" || typeof action.enabled !== "boolean") throw new LanError(400, "INVALID_ARGUMENT");
-          server.setToolApprovals(action.id, action.enabled);
+          server.setRoles(String(action.id), action.roles);
           break;
         case "ack":
           if (Number.isInteger(action.seq)) organization.ack(action.seq);
@@ -195,8 +253,9 @@ export function createLanWebUiService(deps: {
       offWrites();
       disposal = enqueue(async () => {
         try {
-          await close();
+          await Promise.all([close(), publicAccess.close()]);
         } finally {
+          racp?.dispose();
           workspace.dispose();
         }
       });

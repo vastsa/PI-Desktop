@@ -7,14 +7,23 @@ import { useAppStore } from "../../src/stores/app-store";
 import "../../src/styles/globals.css";
 
 async function renderSidebar() {
+  let rowLabels = 0;
+  i18n.use({
+    type: "postProcessor", name: "observeRows",
+    process(value, keys) {
+      if (keys.includes("nav.sessionActions")) rowLabels++;
+      return value;
+    },
+  });
   await i18n.use(initReactI18next).init({
     lng: "en",
+    postProcess: ["observeRows"],
     resources: { en: { translation: { nav: { recentSessions: "Recent sessions" } } } },
   });
 
   const projectPath = "/fixture/project";
   const calls: string[] = [];
-  const sessions = Array.from({ length: 19 }, (_, index) => {
+  const sessions = Array.from({ length: 200 }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 1, 0, 19 - index)).toISOString();
     return {
       id: `session-${index}`,
@@ -50,6 +59,16 @@ async function renderSidebar() {
   ));
   return {
     calls,
+    select(id: string) {
+      rowLabels = 0;
+      flushSync(() => useAppStore.setState({ activeSessionId: id }));
+      return rowLabels;
+    },
+    run(id: string, running: boolean) {
+      rowLabels = 0;
+      flushSync(() => useAppStore.setState({ runningSessions: { [id]: running } }));
+      return rowLabels;
+    },
     showMorePins() {
       const pins = [sessions[0], ...sessions.slice(-6)];
       useAppStore.setState({

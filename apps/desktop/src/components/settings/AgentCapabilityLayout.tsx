@@ -5,7 +5,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { ProjectRecord } from "@pi-desktop/shared";
+import type { ProjectGroupRecord, ProjectRecord } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 import { Button, SegmentedControl, SettingsToggle, TooltipButton, cx } from "../ui";
@@ -22,6 +22,7 @@ import {
 export type AgentProjectOption = {
   name: string;
   path: string;
+  remotePath?: string;
 };
 
 /** Which level the workbench is currently showing. */
@@ -34,8 +35,11 @@ export function projectDisplayName(path: string, fallback?: string): string {
 }
 
 /** Recent projects plus the project currently open in the window. */
-export function useAgentProjects() {
-  const currentProjectPath = useAppStore((state) => state.workspace?.path ?? null);
+export function useAgentProjects({ includeRemote = false } = {}) {
+  const workspace = useAppStore((state) => state.workspace);
+  const currentProjectPath = workspace?.path ?? null;
+  const [groups, setGroups] = useState<ProjectGroupRecord[]>([]);
+  const showToast = useAppStore((state) => state.showToast);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [selectedProjectPath, setSelectedProjectPath] = useState<string | null>(
     currentProjectPath,
@@ -58,24 +62,44 @@ export function useAgentProjects() {
   }, []);
 
   useEffect(() => {
+    if (!includeRemote) return;
+    let cancelled = false;
+    void api.listProjectGroups().then(({ groups }) => {
+      if (!cancelled) setGroups(groups ?? []);
+    }).catch((error) => {
+      if (!cancelled) showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+    });
+    return () => { cancelled = true; };
+  }, [includeRemote, showToast]);
+
+  useEffect(() => {
     if (currentProjectPath) setSelectedProjectPath(currentProjectPath);
   }, [currentProjectPath]);
 
   const options = useMemo<AgentProjectOption[]>(() => {
     const seen = new Set<string>();
     const result: AgentProjectOption[] = [];
+    const remoteGroups = new Map(groups.filter(group => group.remote).map(group => [group.primaryPath, group]));
     const add = (path: string | null | undefined, name?: string) => {
       const normalized = path?.trim();
       if (!normalized) return;
-      const key = normalized.toLocaleLowerCase();
+      const remote = includeRemote && normalized.startsWith("remote-project:");
+      const key = remote ? normalized : normalized.toLocaleLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
-      result.push({ path: normalized, name: projectDisplayName(normalized, name) });
+      const group = remoteGroups.get(normalized);
+      const current = remote && normalized === currentProjectPath ? workspace : undefined;
+      result.push({
+        path: normalized,
+        name: projectDisplayName(normalized, group?.name ?? current?.name ?? name),
+        remotePath: group?.remote?.path ?? current?.remote?.path,
+      });
     };
     add(currentProjectPath);
     for (const project of projects) add(project.path, project.name);
+    for (const group of remoteGroups.values()) add(group.primaryPath, group.name);
     return result;
-  }, [currentProjectPath, projects]);
+  }, [currentProjectPath, projects, includeRemote, groups, workspace]);
 
   useEffect(() => {
     if (options.length === 0) {

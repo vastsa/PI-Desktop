@@ -9,18 +9,10 @@ const { createInteractionSlice } = await import("../src/stores/slices/interactio
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("only one app overlay shows, by priority guide > announcement > settings", () => {
-  const all = { guide: true, announcement: true, settings: true };
-  assert.equal(model.resolveAppOverlay(all), "guide");
-  assert.equal(model.resolveAppOverlay({ ...all, guide: false }), "announcement");
-  assert.equal(
-    model.resolveAppOverlay({ guide: false, announcement: false, settings: true }),
-    "settings",
-  );
-  assert.equal(
-    model.resolveAppOverlay({ guide: false, announcement: false, settings: false }),
-    null,
-  );
+test("only one app overlay shows, by priority guide > settings", () => {
+  assert.equal(model.resolveAppOverlay({ guide: true, settings: true }), "guide");
+  assert.equal(model.resolveAppOverlay({ guide: false, settings: true }), "settings");
+  assert.equal(model.resolveAppOverlay({ guide: false, settings: false }), null);
 });
 
 test("startup guide: new users configure a model, returning users learn the launcher", () => {
@@ -42,29 +34,9 @@ test("startup guide: new users configure a model, returning users learn the laun
   );
 });
 
-test("announcement is off by default and shows at most once per release", () => {
-  const release = { id: "0.24.0" };
-  const empty = { shownIds: [] };
-  assert.equal(model.shouldShowAnnouncement(null, empty), false, "off by default");
-  assert.equal(model.shouldShowAnnouncement(release, empty), true);
-  const shown = model.announcementShown(release, empty);
-  assert.equal(model.shouldShowAnnouncement(release, shown), false, "closed means never again");
-  assert.strictEqual(model.announcementShown(release, shown), shown, "recording twice is a no-op");
-  assert.equal(model.shouldShowAnnouncement({ id: "0.25.0" }, shown), true, "next release starts fresh");
-  let history = empty;
-  for (let i = 0; i < 30; i += 1) history = model.announcementShown({ id: `v${i}` }, history);
-  assert.equal(history.shownIds.length, 20, "history stays bounded");
-});
-
 test("a replayed guide follows the user's current model state", () => {
   assert.deepEqual(model.startupGuideFor(true).steps, ["launcher"]);
   assert.deepEqual(model.startupGuideFor(false).steps, ["model", "launcher"]);
-});
-
-test("announcement locale fallback", () => {
-  assert.deepEqual(model.announcementLocaleCandidates("zh-TW"), ["zh-TW", "zh", "en"]);
-  assert.deepEqual(model.announcementLocaleCandidates("en"), ["en"]);
-  assert.deepEqual(model.announcementLocaleCandidates(undefined), ["en"]);
 });
 
 function harness() {

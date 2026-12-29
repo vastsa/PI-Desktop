@@ -160,6 +160,16 @@ export function stageBrief(definition: ModeDefinition, stage: ModeStage, turn: M
     escapeTag(input, "run-input"),
     "</run-input>",
   ];
+  if (turn.goalAcceptance?.trim()) {
+    lines.push(
+      "",
+      "Goal acceptance criteria (part of the user-approved objective):",
+      "<goal-acceptance>",
+      escapeTag(capUtf8(turn.goalAcceptance, MODE_RUN_INPUT_MAX_BYTES, "[truncated]"), "goal-acceptance"),
+      "</goal-acceptance>",
+      "Each criterion must be checked before reporting Goal completion.",
+    );
+  }
   if (definition.artifacts.length) {
     lines.push("", "Artifacts of this run:");
     for (const artifact of definition.artifacts) {
@@ -196,6 +206,10 @@ export function composeModeInstructions(state: ModePromptState): string {
   const stage = modeTurn ? modeStage(definition, modeTurn.stageId) : undefined;
   const vars = modeTurn ? modeTurnVariables(modeTurn) : {};
   const parts = [modeTurn ? substituteModeVariables(definition.prompt, vars) : definition.prompt];
+  if (modeId === "ptc" && definition.source === "user" && !definition.legacyPtc) {
+    const routing = modeSystemPrompt(modeId);
+    if (!parts[0].startsWith(routing)) parts.unshift(routing);
+  }
   if (level === "contract" && modeId !== "plan") parts.push(CONTRACT_MODE_POLICY_PROMPT);
   if (modeTurn && stage) {
     if (stage.prompt) parts.push(`# Stage instructions\n${substituteModeVariables(stage.prompt, vars)}`);

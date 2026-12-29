@@ -48,6 +48,8 @@ that contract and the current implementation.
 |---|---|---|---|
 | Plugin panel | 插件面板 | The isolated HTML entry named by `manifest.ui.panel`, opened in a separate `BrowserWindow` with the `ui.panel` permission. A floating widget is a panel placement, not a renderer extension. | [Spec 03](03-plugin-api.md) |
 | Work panel view | 工作面板视图 | A `contributes.views` HTML surface docked in the application work panel. It uses the same panel bridge and isolation policy as detached plugin panels. | [Spec 03](03-plugin-api.md) |
+| Context card | 会话上下文卡片 | A host-rendered group of structured items associated with the selected local session, distinct from a plugin page. | [Spec 03](03-plugin-api.md#local-session-context-cards) |
+| Inline list | 内嵌列表 | A context card presentation whose admitted rows remain reachable by scrolling in the card. | [Spec 03](03-plugin-api.md#local-session-context-cards) |
 | UI slot | UI 插槽 | A host-defined mount point where a renderer extension registers a component with `pi.slots.register`. It belongs to the host document, unlike an isolated HTML view. | [Spec 13](13-plugin-permissions-matrix.md) |
 | Composer | 消息输入框（Composer） | The chat input surface that holds the draft and attachments. Distinguish a user-invoked composer transform from an Agent tool or automatic message submission. | [Spec 03](03-plugin-api.md) |
 
@@ -88,3 +90,9 @@ that contract and the current implementation.
 | Enabled / loaded | 已启用／已加载 | Enabled is the persisted user choice; loaded means the current runtime instance is present. A registry entry alone is not proof that the process is running. | [Spec 05](05-plugin-lifecycle.md) |
 | Hot reload | 热重载 | Reloading a development plugin after source changes. The host checks the recorded permission/file-scope approval; a manifest edit does not silently widen the approved reach. | [Spec 10](10-plugin-devex.md) |
 | Unload / uninstall | 卸载运行实例／卸载插件 | Unload ends the runtime instance and withdraws resources while retaining private data. Uninstall removes the registry row and managed code/private data by default, while preserving development source. | [Spec 11](11-plugin-storage-isolation.md) |
+| Session Expert | 会话专家 | A plugin-contributed, session-scoped multi-version runtime environment (`contributes.experts[]`) bound permanently on first send and orthogonal to Base Mode and Host Task Slot. Requires `agent.expert`. | [Spec 19](19-session-experts.md) |
+| Base Mode | 基础模式 | The orthogonal tool execution style of a session (`agent` direct tool calls or `ptc` QuickJS sandbox execution), independent of Session Experts and Plan/Goal tasks. | [Spec 19](19-session-experts.md) |
+| Exclusive Task Slot | 独占任务槽位 | The single per-session Host workflow slot (`none` \| `plan` \| `goal`). Plan and Goal never coexist; paused or blocked Goals keep holding the slot until completed or terminated. | [Spec 19](19-session-experts.md) |
+| `beforeTurnFinish` | `beforeTurnFinish`（回合结束前检查） | Expert check hook invoked at `delivery`, `planDraft`, and `goalStage` commit boundaries within the same `turnId`. Returns `accept`, `revise`, `requestConfirmation`, or `blocked`. | [Spec 19](19-session-experts.md) |
+| `requestConfirmation` | `requestConfirmation`（声明式业务确认） | Declarative business confirmation card persisted in SQLite (`expert_confirmations`), strictly separate from system tool permissions and Plan approval. Blocks Steer while pending. | [Spec 19](19-session-experts.md) |
+| `privateMcpServers` | `privateMcpServers`（私有 MCP 服务器） | Expert-version-scoped stdio or HTTP/SSE MCP servers connected on demand, exposed as `expert_mcp_*` tools (always `medium` risk, hard-denied in Plan contract mode), and granted explicitly per role. | [Spec 19](19-session-experts.md) |

@@ -6,9 +6,11 @@ import {
   calculateTokenRate,
   calculateContextUsage,
   contextOccupancyTokens,
+  contextUsageLevel,
   contextUsageView,
   estimateResponseOutputTokens,
   estimateToolTokenUsage,
+  modelContextCapacity,
   resolveContextUsageDisplay,
   resolveContextWindow,
   toolTokenUsage,
@@ -57,6 +59,20 @@ test("an absent or unrecognised display value keeps the remaining default", () =
   assert.equal(resolveContextUsageDisplay("remaining"), "remaining");
   assert.equal(resolveContextUsageDisplay("bogus"), "remaining");
   assert.equal(resolveContextUsageDisplay(null), "remaining");
+});
+
+test("contextUsageLevel maps exact remaining-percentage boundaries to four severity tiers (#3114)", () => {
+  assert.equal(contextUsageLevel(100), "comfortable");
+  assert.equal(contextUsageLevel(31), "comfortable");
+  assert.equal(contextUsageLevel(30), "caution");
+  assert.equal(contextUsageLevel(16), "caution");
+  assert.equal(contextUsageLevel(15), "warning");
+  assert.equal(contextUsageLevel(11), "warning");
+  assert.equal(contextUsageLevel(10), "critical");
+  assert.equal(contextUsageLevel(1), "critical");
+  assert.equal(contextUsageLevel(0), "critical");
+  assert.equal(contextUsageLevel(-1), "critical");
+  assert.equal(contextUsageLevel(Number.NaN), "comfortable");
 });
 
 test("context window prefers the selected model catalog over provider fallback", () => {
@@ -285,6 +301,9 @@ test("generation throughput uses provider output and stream duration", () => {
   assert.equal(calculateTokenRate(1_200, 4_000), 300);
   assert.equal(calculateTokenRate(0, 4_000), undefined);
   assert.equal(calculateTokenRate(1_200, undefined), undefined);
+  assert.equal(calculateTokenRate(80, 800, {
+    inputTokens: 20, outputTokens: 80, totalTokens: 100, modelCall: { durationMs: 1500 },
+  }), 53.3);
 });
 
 test("stopped responses get immediate estimated output and duration metadata", () => {
@@ -309,6 +328,7 @@ test("stopped responses get immediate estimated output and duration metadata", (
 
 test("cache rate measures cached prompt tokens against the full prompt", () => {
   assert.equal(calculateCacheRate(100, 300), 75);
+  assert.equal(calculateCacheRate(100, 300, 100), 60);
   assert.equal(calculateCacheRate(100, 0), 0);
   assert.equal(calculateCacheRate(0, 100), 100);
   assert.equal(calculateCacheRate(100, undefined), undefined);
@@ -400,4 +420,58 @@ test("tool usage aggregates repeated calls in first-seen order", () => {
       estimated: true,
     },
   ]);
+});
+
+test("live probe wins for catalog-owned bindings, manual override wins for user bindings", () => {
+  const providerModels = { infernix: [{ modelId: "muse", contextWindow: 800_000 }] };
+  const autoProvider = { id: "infernix", models: [{ id: "muse", contextWindow: 1_048_576, contextWindowSource: "catalog" }] };
+  const manualProvider = { id: "infernix", models: [{ id: "muse", contextWindow: 1_048_576, contextWindowSource: "user" }] };
+  assert.equal(resolveContextWindow("infernix", "muse", providerModels, [autoProvider]), 800_000);
+  assert.equal(resolveContextWindow("infernix", "muse", providerModels, [manualProvider]), 1_048_576);
+});
+
+test("user and legacy context windows above models.dev metadata are honored without clamping", () => {
+  const astraMeta = {
+    modelId: "gpt-6.3-astra",
+    catalogSource: "models.dev",
+    contextWindow: 272_000,
+    limit: { context: 272_000, input: 272_000, output: 128_000 },
+  };
+  const providerModels = { codex: [astraMeta] };
+  const userProvider = {
+    id: "codex",
+    models: [{ id: "gpt-6.3-astra", contextWindow: 1_000_000, contextWindowSource: "user" }],
+  };
+  const userCap = modelContextCapacity(userProvider, "gpt-6.3-astra", astraMeta);
+  assert.equal(userCap?.ceiling, 1_000_000);
+  assert.equal(userCap?.effectiveWindow, 1_000_000);
+  assert.equal(userCap?.inputLimit, 1_000_000);
+  assert.equal(resolveContextWindow("codex", "gpt-6.3-astra", providerModels, [userProvider]), 1_000_000);
+
+  const userPercentProvider = {
+    id: "codex",
+    models: [{ id: "gpt-6.3-astra", contextWindow: 1_000_000, contextWindowSource: "user", contextWindowPercent: 50 }],
+  };
+  const percentCap = modelContextCapacity(userPercentProvider, "gpt-6.3-astra", astraMeta);
+  assert.equal(percentCap?.ceiling, 1_000_000);
+  assert.equal(percentCap?.effectiveWindow, 500_000);
+  assert.equal(percentCap?.inputLimit, 500_000);
+
+  const catalogProvider = {
+    id: "codex",
+    models: [{ id: "gpt-6.3-astra", contextWindow: 1_000_000, contextWindowSource: "catalog" }],
+  };
+  const catalogCap = modelContextCapacity(catalogProvider, "gpt-6.3-astra", astraMeta);
+  assert.equal(catalogCap?.ceiling, 272_000);
+  assert.equal(catalogCap?.effectiveWindow, 272_000);
+  assert.equal(resolveContextWindow("codex", "gpt-6.3-astra", providerModels, [catalogProvider]), 272_000);
+
+  const legacyProvider = {
+    id: "codex",
+    models: [{ id: "gpt-6.3-astra", contextWindow: 1_000_000 }],
+  };
+  const legacyCap = modelContextCapacity(legacyProvider, "gpt-6.3-astra", astraMeta);
+  assert.equal(legacyCap?.ceiling, 1_000_000);
+  assert.equal(legacyCap?.effectiveWindow, 1_000_000);
+  assert.equal(resolveContextWindow("codex", "gpt-6.3-astra", providerModels, [legacyProvider]), 1_000_000);
 });

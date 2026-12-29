@@ -37,3 +37,26 @@ export function sessionIsReusableEmpty(
   if (options.submitted === true) return false;
   return true;
 }
+
+/**
+ * An unsent New Task slot: the conversation the user is composing and has not
+ * sent yet. It is the "new conversation" rather than a conversation with a
+ * project history, so a project switch carries this same slot — and with it
+ * the composer draft keyed by this session id — into the opened scope instead
+ * of leaving it behind or selecting another slot.
+ *
+ * Isolated worktrees, automation transcripts, running, submitted, and live
+ * rows are excluded by the reusable-empty rules. A native Pi session is
+ * excluded because the host refuses to move it between projects.
+ */
+export function sessionIsUnsentDraft(
+  session: { messageCount: number; worktree?: unknown; scheduledRun?: boolean; source?: string },
+  options: {
+    running?: boolean;
+    liveMessageCount?: number;
+    submitted?: boolean;
+  } = {},
+): boolean {
+  if (session.source === "pi-native") return false;
+  return sessionIsReusableEmpty(session, options);
+}

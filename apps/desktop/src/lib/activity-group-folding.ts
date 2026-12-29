@@ -8,18 +8,11 @@
  * protection (see `disclosure.tsx`).
  *
  * A group can settle before its turn ends. Only the current group and groups
- * with live work stay open by default; finished groups and Thinking rows
- * follow their own switches, regardless of size.
+ * with live work stay open by default.
  */
 
-/** Whether a rendered activity group starts open. */
-export function activityGroupStartsOpen(state: {
-  /** This group still owns live work, including running delegations. */
-  groupActive: boolean;
-  /** `resolveAutoCollapseSettledGroups` for the current settings. */
-  collapseSettled: boolean;
-}): boolean {
-  return state.groupActive || !state.collapseSettled;
+export function activityGroupStartsOpen(state: { live: boolean; runningOperation: boolean }): boolean {
+  return state.live || state.runningOperation;
 }
 
 /** Whether a rendered Thinking row starts open. */

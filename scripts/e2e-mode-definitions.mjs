@@ -82,11 +82,44 @@ await withScenario("mode-workflow", async ({ host, workspace }) => {
 
 await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }) => {
   const catalog = createModeCatalogService({ dir: join(dataDir, "modes") });
-  await catalog.write("review", "---\nname: review\npermission: contract\nstages:\n  work:\n    prompt: Keep the original stage.\n    exit: [{ ask: user }]\n---\nOriginal instructions.\n");
-  const definition = await catalog.definition("review");
+  // Custom ~/.pi/modes/ writes and deletes are retired in Epoch 2 (replaced by Session Experts).
+  await assert.rejects(
+    catalog.write("review", "---\nname: review\npermission: contract\n---\nRetired.\n"),
+    { errorCode: "MODES_RETIRED" },
+  );
+  await assert.rejects(catalog.remove("review"), { errorCode: "MODES_RETIRED" });
+  const definition = {
+    version: 1,
+    id: "review",
+    label: "Review",
+    description: "Persisted snapshot fixture",
+    source: "user",
+    permission: "contract",
+    prompt: "Original instructions.",
+    artifacts: [],
+    budget: { maxTurns: 10, maxTokens: null },
+    returnTo: "agent",
+    stages: [
+      {
+        id: "work",
+        permission: "contract",
+        prompt: "Keep the original stage.",
+        loop: false,
+        onEnter: [],
+        onCompaction: [],
+        exit: [{ kind: "ask" }],
+      },
+    ],
+  };
   const { session } = await host.call("session.create", {
     title: "Snapshot dispatch", projectPath: workspace, mode: "review", modeSnapshot: definition,
   });
+  // Seed a persisted staged run so coordinator claims from the Host snapshot even though ~/.pi/modes/ is retired.
+  const seedTurn = await beginTurn(host, session.id);
+  const seededRun = await host.call("modes.start", { sessionId: session.id, turnId: seedTurn, input: "Initial review." });
+  assert.equal(seededRun.claimed, true);
+  await endTurn(host, seedTurn);
+  await host.call("modes.settleTurn", { sessionId: session.id, runId: seededRun.run.id, turnId: seedTurn, tokens: 0, outcome: "completed" });
   const handlers = new Map();
   const prompts = [];
   const activeTurns = new Map();
@@ -129,25 +162,20 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
   const first = await send();
   assert.deepEqual(first.modeDefinition, definition);
   assert.ok(first.modeTurn.runId);
-  await catalog.write("review", "---\nname: review\npermission: agent\n---\nReplacement simple mode.\n");
-  const edited = await send();
-  assert.deepEqual(edited.modeDefinition, definition);
-  assert.equal(edited.modeTurn.runId, first.modeTurn.runId);
-  await catalog.remove("review");
-  const removed = await send();
-  assert.deepEqual(removed.modeDefinition, definition);
-  assert.equal(removed.modeTurn.runId, first.modeTurn.runId);
+  const repeated = await send();
+  assert.deepEqual(repeated.modeDefinition, definition);
+  assert.equal(repeated.modeTurn.runId, first.modeTurn.runId);
   const current = (await host.call("modes.get", { sessionId: session.id })).run;
   await coordinator.control({ sessionId: session.id, runId: current.id, expectedRevision: current.revision, action: "remove" });
   await host.call("session.configure", { id: session.id, mode: "review", modeSnapshot: { ...definition, stages: [] } });
   const before = (await host.call("session.get", { id: session.id })).session.messages;
-  assert.equal(before.length, 3);
+  assert.equal(before.length, 2);
   await assert.rejects(
     handlers.get(IPC.invoke.agentPrompt)({ sessionId: session.id, content: "Unavailable mode." }),
     { errorCode: "MODE_NOT_FOUND" },
   );
-  assert.equal(prompts.length, 3);
+  assert.equal(prompts.length, 2);
   assert.equal(activeTurns.size, 0);
   assert.deepEqual((await host.call("session.get", { id: session.id })).session.messages, before);
-  console.log("PASS production prompt IPC -> coordinator -> real Host snapshot after catalog edit/removal; missing mode closes admission");
+  console.log("PASS retired ~/.pi/modes/ writes + persisted snapshot dispatch + missing mode closes admission");
 }, resolveHostBinary(), temp);

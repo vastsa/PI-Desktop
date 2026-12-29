@@ -1,5 +1,5 @@
 import { OverlayBackdrop } from "./ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
 import { listableSessions } from "../lib/session-origin";
@@ -10,7 +10,7 @@ import { searchSettings, type SettingsSearchHit } from "../lib/settings-search";
 import { useSessionSearch, useSessionSearchState } from "../hooks/use-session-search";
 import { SearchHighlight } from "./SearchHighlight";
 import { SearchSessionResults, type SearchRow } from "./SearchSessionResults";
-import type { SessionSummary, CommandItem } from "@pi-desktop/shared";
+import { sidebarModuleVisible, type SessionSummary, type CommandItem } from "@pi-desktop/shared";
 import type { SessionMeta } from "../lib/sidebar-preferences";
 import {
   IconAt,
@@ -71,6 +71,12 @@ function highlightMatch(text: string, query: string) {
 }
 
 export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // The query lives in useSessionSearchState. Only subscribe to session
+  // updates and build the result list while the dialog is on screen.
+  return open ? <OpenSearchDialog onClose={onClose} /> : null;
+}
+
+function OpenSearchDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const sessions = useAppStore((s) => s.sessions);
   const sessionMeta = useAppStore((s) => s.sessionMeta);
@@ -87,15 +93,17 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   // Settings search mirrors the rail: developer-only destinations stay out of
   // the result list while developer mode is off.
   const developerMode = useAppStore((s) => s.settings?.developerMode === true);
-  const scheduledTasksEnabled = useAppStore((s) => s.settings?.scheduledTasksEnabled !== false);
+  const showScheduled = useAppStore((state) => sidebarModuleVisible(state.settings?.sidebarModules, "scheduled"));
 
   const query = useSessionSearchState((state) => state.query);
   const setQuery = useSessionSearchState((state) => state.setQuery);
-  const search = useSessionSearch(open, query);
+  const search = useSessionSearch(true, query);
   const selectionRequest = useRef(0);
-  useEffect(() => {
-    selectionRequest.current += 1;
-  }, [open, query]);
+  useLayoutEffect(() => {
+    // Invalidate outstanding selections before a new query or a reopened
+    // dialog can receive a late navigation from this instance.
+    return () => { selectionRequest.current += 1; };
+  }, [query]);
   const [active, setActive] = useState(0);
   const [commandResult, setCommandResult] = useState<{
     query: string;
@@ -104,17 +112,15 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   const commandHits = commandResult.query === query ? commandResult.hits : [];
 
   useEffect(() => {
-    if (!open) return;
     setActive(0);
     setCommandResult((result) => ({ ...result, hits: [] }));
     // Catch sessions renamed/created since the last store refresh.
     void refreshSessions().catch(() => undefined);
-  }, [open, refreshSessions]);
+  }, [refreshSessions]);
 
   // Surface command-palette commands inside global search so a single
   // surface covers sessions, pages, settings, and commands.
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     const handle = window.setTimeout(() => {
       void api
@@ -130,7 +136,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [query, open]);
+  }, [query]);
 
   const projectNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -208,9 +214,9 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
     const q = query.trim().toLowerCase();
     if (!q) return [];
     return PAGE_ENTRIES.filter((entry) =>
-      (entry.page !== "scheduled" || scheduledTasksEnabled) &&
+      (entry.page !== "scheduled" || showScheduled) &&
       t(entry.labelKey).toLowerCase().includes(q));
-  }, [query, t, scheduledTasksEnabled]);
+  }, [query, t, showScheduled]);
 
   const settingsHits = useMemo<SettingsSearchHit[]>(
     () =>
@@ -240,13 +246,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   }, [optionCount]);
 
   useEffect(() => {
-    if (!open) return;
     document
       .getElementById(`global-search-option-${active}`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
-
-  if (!open) return null;
+  }, [active]);
 
   const run = async (row: SearchRow | null, messageId?: string) => {
     const request = ++selectionRequest.current;
@@ -268,8 +271,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
           sessionId: row.session.id, messageId: targetId, query: query.trim(),
         });
       } else await newSession();
+      if (request !== selectionRequest.current) return;
       onClose();
       requestAnimationFrame(() => {
+        if (document.querySelector(".search-dialog")) return;
         document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus({ preventScroll: true });
       });
     } catch (error) {
@@ -291,9 +296,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   };
 
   const runCommand = async (command: CommandItem) => {
+    const request = ++selectionRequest.current;
     try {
       await runPaletteCommand(command.id);
-      onClose();
+      if (request === selectionRequest.current) onClose();
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), {
         variant: "error",

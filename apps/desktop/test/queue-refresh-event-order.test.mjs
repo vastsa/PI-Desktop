@@ -7,7 +7,7 @@ const { api } = await import("../src/lib/api.ts");
 
 const entry = id => ({ id, sessionId: "session", content: id, createdAt: "2026-11-10T00:00:00Z" });
 function harness() {
-  let state = { queuedPrompts: {} };
+  let state = { activeSessionId: "session", page: "chat", queuedPrompts: {} };
   const slice = createQueueSlice({ get: () => state, set: patch => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; } });
   return { slice, state: () => state };
 }

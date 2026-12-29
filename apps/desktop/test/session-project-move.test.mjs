@@ -91,11 +91,12 @@ test("renderer api and store expose one guarded move action", () => {
 
 test("sidebar sessions drag onto project groups without a menu fallback", () => {
   assert.match(sidebar, /const SESSION_DRAG_MIME = "application\/x-pi-desktop-session";/);
-  assert.match(sidebar, /draggable=\{!running && !isRemoteSession\(session\)\}/);
-  assert.match(sidebar, /if \(running \|\| isRemoteSession\(session\)\)[\s\S]*?event\.preventDefault\(\)/);
-  assert.match(sidebar, /beginSessionDrag\(event, session\.id\)/);
-  assert.match(sidebar, /onDragEnd=\{endSessionDrag\}/);
-  assert.match(sidebar, /is-dragging/);
+  const row = read("../src/components/SidebarSessionRow.tsx");
+  assert.match(sidebar, /const remote = isRemoteSession\(session\);[\s\S]*?draggable=\{!running && !remote\}/);
+  assert.match(row, /if \(!draggable\) event\.preventDefault\(\)/);
+  assert.match(row, /beginSessionDrag\(event, id\)/);
+  assert.match(row, /onDragEnd=\{\(\) => actions\.current\.endSessionDrag\(\)\}/);
+  assert.match(row, /is-dragging/);
   assert.match(sidebar, /onProjectDropTargetOver\(event, entry\)/);
   assert.match(sidebar, /onProjectDropTargetDrop\(event, entry\)/);
   assert.match(sidebar, /dropProjectKey === entry\.key \? "is-drop-target" : ""/);

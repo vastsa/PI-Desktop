@@ -138,42 +138,6 @@ fn same_size_rewrite_restoring_mtime_cannot_reuse_a_verified_generation() {
 }
 
 #[test]
-fn invalid_encoded_revision_blocks_stored_and_live_revision_appends() {
-    for live in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let revision = RevisionRecord {
-            root_user_id: "root".into(),
-            revision_index: 0,
-            created_at: "old".into(),
-            messages: vec![image_record()],
-            turns: Default::default(),
-        };
-        append_revision(dir.path(), "s", &revision).unwrap();
-        let path = revisions_path(dir.path(), "s").unwrap();
-        let raw = fs::read_to_string(&path).unwrap();
-        let corrupt = raw.replacen("\"image\":0", "\"image\":9", 1);
-        assert_ne!(raw, corrupt);
-        fs::write(&path, &corrupt).unwrap();
-        let result = if live {
-            append_live_revision(
-                dir.path(),
-                "s",
-                &LiveRevisionRecord {
-                    root_user_id: "root".into(),
-                    revision_index: 1,
-                    created_at: "old".into(),
-                },
-            )
-        } else {
-            append_revision(dir.path(), "s", &revision)
-        };
-        let error = result.unwrap_err();
-        assert!(binary_storage::is_error(&error), "{error:#}");
-        assert_eq!(fs::read_to_string(path).unwrap(), corrupt);
-    }
-}
-
-#[test]
 fn plain_bad_rows_and_torn_utf8_remain_tolerated_before_append() {
     let dir = tempfile::tempdir().unwrap();
     let path = seed_transcript(dir.path());
@@ -243,31 +207,21 @@ fn rewritten_transcripts_are_checked_before_the_next_append() {
 }
 
 #[test]
-fn encoded_compaction_and_revision_record_shapes_are_validated() {
-    for tag in ["compaction", "revision", "revision_live"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = if tag == "compaction" {
-            seed_transcript(dir.path())
-        } else {
-            let path = revisions_path(dir.path(), "s").unwrap();
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, "{\"type\":\"storage\",\"schema\":2}\n").unwrap();
-            path
-        };
-        let mut value = serde_json::to_value(image_record()).unwrap();
-        value["type"] = json!(tag);
-        // This valid envelope reconstructs the binary fields, but the known
-        // record's required typed fields are missing or mistyped.
-        let encoded = binary_storage::encode(value).unwrap();
-        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-        writeln!(file, "{encoded}").unwrap();
-        drop(file);
-        let before = fs::read(&path).unwrap();
-        let error =
-            append_line(&path, None, tagged("message", &image_record()).unwrap()).unwrap_err();
-        assert!(binary_storage::is_error(&error), "tag={tag}: {error:#}");
-        assert_eq!(fs::read(path).unwrap(), before);
-    }
+fn encoded_compaction_record_shape_is_validated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = seed_transcript(dir.path());
+    let mut value = serde_json::to_value(image_record()).unwrap();
+    value["type"] = json!("compaction");
+    // This valid envelope reconstructs the binary fields, but the known
+    // record's required typed fields are missing or mistyped.
+    let encoded = binary_storage::encode(value).unwrap();
+    let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(file, "{encoded}").unwrap();
+    drop(file);
+    let before = fs::read(&path).unwrap();
+    let error = append_line(&path, None, tagged("message", &image_record()).unwrap()).unwrap_err();
+    assert!(binary_storage::is_error(&error), "{error:#}");
+    assert_eq!(fs::read(path).unwrap(), before);
 }
 
 #[test]

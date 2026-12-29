@@ -3,7 +3,7 @@ import type { PluginReviewQuery } from "@pi-desktop/shared";
 import { builtinPaletteItems } from "../builtin-commands";
 import type { AgentExtensionBridge } from "../agent-extensions";
 import type { HostProcess } from "../host-process";
-import type { PluginRuntime } from "../plugin-runtime";
+import type { PluginRuntime, RegisteredCommand } from "../plugin-runtime";
 import type { IpcRegistrar } from "./types";
 
 export type MarketIpcDependencies = {
@@ -181,7 +181,33 @@ export function registerMarketIpc({
     };
   });
 
-  handle(IPC.invoke.commandPaletteExecute, async (commandId: string) => {
+  const execute = async (command: RegisteredCommand) => {
+    await command.run();
+    for (const toast of plugins.drainToasts()) {
+      sendToRenderer(IPC.event.toast, { message: toast });
+    }
+    return { ok: true, commandId: command.id };
+  };
+
+  handle(IPC.invoke.commandPaletteExecute, async (commandId: string, owner?: unknown) => {
+    if (owner !== undefined) {
+      if (!owner || typeof owner !== "object" || !("pluginId" in owner) || typeof owner.pluginId !== "string" ||
+          !("slotId" in owner) || typeof owner.slotId !== "string" || typeof commandId !== "string" ||
+          commandId.startsWith("builtin.") || trustedExtensionCommandName(commandId) !== undefined) {
+        throw new Error("invalid plugin slot command");
+      }
+      const { pluginId, slotId } = owner;
+      const loaded = plugins.getLoaded(pluginId);
+      const root = await optionalWorkspaceRoot();
+      const slot = loaded?.manifest.contributes?.uiSlots?.find((item) => item.id === slotId);
+      const command = plugins.getCommands().find((item) => item.id === commandId && item.pluginId === pluginId);
+      if (!loaded?.ready || loaded.disposing || loaded !== plugins.getLoaded(pluginId) || !command ||
+          !pluginActiveInProject(pluginId, root) || !slot ||
+          !(slot.command === commandId || slot.items?.some((item) => item.command === commandId))) {
+        throw new Error("plugin slot command is unavailable");
+      }
+      return execute(command);
+    }
     if (commandId.startsWith("builtin.")) {
       return { ok: true, commandId };
     }
@@ -201,11 +227,7 @@ export function registerMarketIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
-    await cmd.run();
-    for (const toast of plugins.drainToasts()) {
-      sendToRenderer(IPC.event.toast, { message: toast });
-    }
-    return { ok: true, commandId };
+    return execute(cmd);
   });
 
 }

@@ -30,7 +30,7 @@ export const LAB_CSS = `
   gap: 4px;
 }
 .lab-btn {
-  padding: 1px 8px;
+  padding: 1px 5px;
   white-space: nowrap;
   border: 1px solid var(--ds-border-default);
   border-radius: 6px;

@@ -1,5 +1,17 @@
 use super::*;
 
+impl PluginManager {
+    /// Resolve exact live registry grants. Permission names are open strings;
+    /// risk classification and external-tool grants are owned by Electron.
+    pub(crate) fn has_enabled_grant(&self, plugin_id: &str, permission: &str) -> bool {
+        self.runtime.iter().any(|plugin| {
+            plugin.id == plugin_id
+                && plugin.enabled
+                && plugin.permissions.iter().any(|grant| grant == permission)
+        })
+    }
+}
+
 pub(crate) fn derive_settings(manifest: &PluginManifest) -> Vec<PluginSettingDefinition> {
     let Some(entries) = manifest
         .contributes
@@ -99,6 +111,9 @@ pub(crate) fn derive_capabilities(manifest: &PluginManifest) -> Vec<String> {
     }
     if has("services") {
         out.push("services".into());
+    }
+    if has("experts") {
+        out.push("experts".into());
     }
     let bus_declared = map
         .and_then(|m| m.get("bus"))

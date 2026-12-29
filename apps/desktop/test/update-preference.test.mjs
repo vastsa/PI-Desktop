@@ -14,22 +14,30 @@ const [
   settingsPreference,
   updateSettingsSource,
   updateBannerSource,
+  programDialogSource,
 ] = await Promise.all([
   import("../electron/main/update-policy.ts"),
   import("../electron/main/manual-update-reminder.ts"),
   import("../src/features/settings/update-preference.ts"),
   readFile(new URL("../src/features/settings/agent-sections.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/UpdateBanner.tsx", import.meta.url), "utf8"),
+  readFile(
+    new URL("../src/features/settings/PreviewProgramDialog.tsx", import.meta.url),
+    "utf8",
+  ),
 ]);
 
 const {
   resolveDefaultUpdatePreference,
   resolveEffectiveUpdatePreference,
+  resolveStoredUpdateChannel,
   resolveStoredUpdatePreference,
+  resolveUpdateChannelPolicy,
   resolveUpdateMode,
 } = policy;
 const { ManualUpdateReminderTracker } = reminders;
-const { persistUpdatePreference } = settingsPreference;
+const { isUpdateChannel, persistUpdateChannel, persistUpdatePreference } =
+  settingsPreference;
 
  test("installed builds keep automatic by default while portable and ZIP builds default to manual", () => {
   assert.equal(resolveDefaultUpdatePreference("win32", true, {}, "installed"), "automatic");
@@ -93,4 +101,66 @@ test("dismissed update banner hides via persisted state, not component memory", 
   // record the dismissal through the updatesDismiss IPC channel (#1317).
   assert.match(updateBannerSource, /update\.dismissed === true/);
   assert.match(updateBannerSource, /api\.updatesDismiss\(\)/);
+});
+
+test("the update channel selects the GitHub provider configuration", () => {
+  // Stable keeps the historical latest-release discovery; beta additionally
+  // reads the prerelease atom feed, which needs an explicit channel name
+  // (#2846).
+  assert.deepEqual(resolveUpdateChannelPolicy("stable"), {
+    allowPrerelease: false,
+    channel: "latest",
+  });
+  assert.deepEqual(resolveUpdateChannelPolicy("beta"), {
+    allowPrerelease: true,
+    channel: "beta",
+  });
+});
+
+test("an unset or unknown stored channel follows stable", () => {
+  assert.equal(resolveStoredUpdateChannel(undefined), "stable");
+  assert.equal(resolveStoredUpdateChannel(null), "stable");
+  assert.equal(resolveStoredUpdateChannel("stable"), "stable");
+  assert.equal(resolveStoredUpdateChannel("beta"), "beta");
+  assert.equal(resolveStoredUpdateChannel("nightly"), "stable");
+});
+
+test("Settings → Info saves only valid stable/beta channels", async () => {
+  assert.equal(isUpdateChannel("stable"), true);
+  assert.equal(isUpdateChannel("beta"), true);
+  assert.equal(isUpdateChannel("nightly"), false);
+  assert.equal(isUpdateChannel(undefined), false);
+  const writes = [];
+  const saveSettings = async (patch) => writes.push(patch);
+  assert.equal(await persistUpdateChannel("beta", saveSettings), true);
+  assert.equal(await persistUpdateChannel("nightly", saveSettings), false);
+  assert.deepEqual(writes, [{ updateChannel: "beta" }]);
+});
+
+test("Settings → Info joins and leaves the preview program behind a consent dialog", () => {
+  // The row is a program, not a channel selector: joining and leaving each open
+  // the dialog that spells out the consequence (#2846).
+  assert.match(updateSettingsSource, /t\("updates\.programTitle"\)/);
+  assert.match(updateSettingsSource, /t\("updates\.programJoinedBadge"\)/);
+  assert.match(
+    updateSettingsSource,
+    /openProgramDialog\(joinedProgram \? "leave" : "join"\)/,
+  );
+  assert.match(updateSettingsSource, /persistUpdateChannel\(target, saveSettings\)/);
+  assert.match(
+    updateSettingsSource,
+    /settings\?\.updateChannel \?\? update\?\.channel \?\? "stable"/,
+  );
+  assert.match(updateSettingsSource, /<PreviewProgramDialog/);
+  assert.doesNotMatch(updateSettingsSource, /updates\.channelTitle/);
+});
+
+test("the consent dialog states the shared-data and no-rollback risk", () => {
+  assert.match(programDialogSource, /updates\.programJoinRisk/);
+  assert.match(programDialogSource, /updates\.programJoinQuestion/);
+  assert.match(programDialogSource, /updates\.programJoinConfirm/);
+  assert.match(programDialogSource, /updates\.programLeaveBody/);
+  assert.match(programDialogSource, /updates\.programLeaveConfirm/);
+  assert.match(programDialogSource, /role="dialog"/);
+  assert.match(programDialogSource, /aria-modal="true"/);
 });

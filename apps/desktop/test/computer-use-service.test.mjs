@@ -97,6 +97,9 @@ function harness(overrides = {}) {
         };
       }
       if (method === "computer.inspect") {
+        if (params.targetId === "88:4") {
+          current = { ...current, targetId: "88:4", targetLabel: "Other — Inbox" };
+        }
         return {
           grantId: current?.grantId,
           revision: 1,
@@ -111,7 +114,7 @@ function harness(overrides = {}) {
               enabled: true,
               focused: false,
               bounds: { x: 10, y: 10, width: 40, height: 20 },
-              actions: ["click"],
+              actions: overrides.actions ?? ["click"],
             },
           ],
           truncated: false,
@@ -119,7 +122,10 @@ function harness(overrides = {}) {
         };
       }
       if (method === "computer.act") {
-        return { grantId: current.grantId, revision: 1, remainingBudget: 4, dispatched: "accessibility-action" };
+        const remainingBudget = current.remainingBudget - 1;
+        const grantId = current.grantId;
+        current = remainingBudget === 0 ? null : { ...current, remainingBudget };
+        return { grantId, revision: 1, remainingBudget, dispatched: "accessibility-action" };
       }
       if (method === "providers.get") return { provider: { id: "p1", name: "P", enabled: true, authKind: "none" } };
       throw new Error(`unexpected host call ${method} ${JSON.stringify(params)}`);
@@ -237,6 +243,67 @@ test("a grant owned by another session is refused", async (t) => {
   h.grant.sessionId = "session-2";
   const result = await createComputerUseTool(deps(h))(input());
   assert.equal(result.errorCode, "COMPUTER_GRANT_IN_USE");
+});
+
+test("the live indicator follows each host debit and window switch before the next decision", async (t) => {
+  const { createComputerUseTool } = await loadService(t);
+  const session = harness({ grant: grantFixture({ remainingBudget: 40 }) });
+  const answers = [
+    '{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}',
+    '{"kind":"switch","window":"88:4"}',
+    '{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}',
+    '{"kind":"done","summary":"saved"}',
+  ];
+  const seen = [];
+  const observations = [];
+  let displayed;
+  const result = await createComputerUseTool(deps(session, {
+    onGrant: (grant) => { displayed = grant; },
+    complete: async (_provider, context) => {
+      seen.push([displayed?.targetLabel, displayed?.remainingBudget]);
+      observations.push(context.messages[0].content);
+      return { text: answers.shift() };
+    },
+  }))(input());
+  assert.equal(result.content.outcome, "done");
+  assert.deepEqual(seen, [["Example", 40], ["Example", 39], ["Other — Inbox", 39], ["Other — Inbox", 38]]);
+  for (const [index, [, remaining]] of seen.entries()) {
+    assert.ok(observations[index].includes(`Input actions left in this grant: ${remaining}`));
+  }
+});
+
+test("a Windows long press reaches the host once and shows completion after the debit", async (t) => {
+  const { createComputerUseTool } = await loadService(t);
+  const session = harness({ actions: ["click", "long_press"] });
+  const action = { kind: "long_press", uid: "0.1#ab" };
+  const answers = [JSON.stringify({ kind: "action", action }), '{"kind":"done","summary":"held"}'];
+  const displayed = [];
+  const result = await createComputerUseTool(deps(session, {
+    onGrant: (grant) => displayed.push(grant?.remainingBudget),
+    complete: async (_provider, context) => {
+      assert.ok(context.messages[0].content.includes("actions=click,long_press"));
+      return { text: answers.shift() };
+    },
+  }))(input({ instruction: "Press and hold Save" }));
+  assert.equal(result.content.outcome, "done");
+  assert.deepEqual(session.log.filter(({ method }) => method === "computer.act").map(({ params }) => params.action), [action]);
+  assert.deepEqual([displayed[0], displayed.at(-1)], [5, 4]);
+  assert.deepEqual(session.cursor.map(({ kind, action }) => [kind, action]), [
+    ["show", undefined], ["move", "long_press"], ["press", "long_press"], ["hide", undefined],
+  ]);
+});
+
+test("spending the last action closes the indicator without reporting a revoked grant", async (t) => {
+  const { createComputerUseTool } = await loadService(t);
+  const session = harness({ grant: grantFixture({ remainingBudget: 1 }) });
+  const published = [];
+  const result = await createComputerUseTool(deps(session, {
+    onGrant: (grant) => published.push(grant),
+    complete: async () => ({ text: '{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}' }),
+  }))(input());
+  assert.equal(result.content.outcome, "budget-exhausted");
+  assert.equal(published.at(-1), null);
+  assert.equal(session.calls.filter((method) => method === "computer.inspect").length, 1);
 });
 
 test("an unavailable computer-use model reports configuration, not a failure to act", async (t) => {

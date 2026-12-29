@@ -112,6 +112,9 @@ export async function runSkillImport(
   hostCall: HostCall,
   payload: SkillImportRunPayload,
 ): Promise<SkillImportRunResult> {
+  if (payload.projectPath?.trim().startsWith("remote-project:")) {
+    throw new Error("Remote project skills are read-only");
+  }
   const mode = payload.mode ?? "copy";
   const level = payload.level;
   const projectPath = payload.projectPath;
@@ -257,6 +260,9 @@ export function registerAgentImportIpc({
     IPC.invoke.skillImportScan,
     async ({ projectPath }: { projectPath?: string } = {}) => {
       try {
+        if (projectPath?.trim().startsWith("remote-project:")) {
+          throw new Error("Remote project skills are read-only");
+        }
         return await scanExternalSkills({ projectPath });
       } catch (error) {
         return scanErrorReport(error);

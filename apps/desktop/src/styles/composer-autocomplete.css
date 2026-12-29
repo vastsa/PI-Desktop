@@ -52,10 +52,39 @@
   gap: 8px;
 }
 
+.composer-ac-directory {
+  display: flex;
+  align-items: center;
+}
+
+.composer-ac-directory .composer-ac-item {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.composer-ac-directory .composer-ac-browse {
+  flex: none;
+  gap: 2px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs-plus, var(--text-sm));
+}
+
 .composer-ac-icon {
   display: inline-flex;
   flex: 0 0 auto;
   color: var(--ds-text-secondary);
+}
+
+.composer-ac-icon.is-plan {
+  color: var(--ds-purple);
+}
+
+.composer-ac-icon.is-goal {
+  color: var(--ds-accent);
+}
+
+.composer-ac-icon.is-fast {
+  color: var(--ds-warning);
 }
 
 .composer-ac-name {
@@ -66,6 +95,19 @@
   white-space: nowrap;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-sm-plus, var(--text-md));
+  font-weight: var(--font-weight-medium);
+}
+
+.composer-ac-label {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, var(--radius-sm));
+  background: var(--ds-tile);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-3xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-compact);
+  white-space: nowrap;
 }
 
 .composer-ac-hint {

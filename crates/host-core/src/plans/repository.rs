@@ -75,6 +75,9 @@ pub(crate) fn session_submit_kind(db: &Database, session_id: &str) -> Result<Opt
     let Some((mode, snapshot_hash)) = row else {
         return Err(plan_error("PLAN_SESSION_NOT_FOUND"));
     };
+    if crate::task_slot::is_plan_contract_active_conn(db.conn(), session_id)? {
+        return Ok(Some(KIND_PLAN));
+    }
     if snapshot_hash.is_some() {
         return Ok(None);
     }

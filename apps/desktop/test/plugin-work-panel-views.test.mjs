@@ -34,6 +34,7 @@ const preloadSource = read("electron/preload/plugin-panel.ts");
 const mainSource = readMainSourceSync();
 const pluginIpcSource = readMainModuleSync("ipc/plugin-ipc.ts");
 const pluginServicesSource = readMainModuleSync("services/plugin-services.ts");
+const pluginHostEventsSource = read("electron/main/services/plugin-host-events.ts");
 const pluginLifecycleSource = `${pluginIpcSource}\n${pluginServicesSource}`;
 
 test("a plugin view is addressed by plugin id and view id", () => {
@@ -178,7 +179,8 @@ test("a docked view is as isolated as a detached panel window", () => {
   assert.match(viewHostSource, /applyPluginEgressPolicy\(ses, \{/);
   // Same persisted partition: a plugin's storage is one thing regardless of
   // where its page is shown.
-  assert.match(panelHostSource, /export function pluginSessionPartition/);
+  assert.match(panelHostSource, /export \{ pluginSessionPartition \} from "\.\/plugin-partition"/);
+  assert.match(read("electron/main/plugin-partition.ts"), /export function pluginSessionPartition/);
   assert.match(viewHostSource, /session\.fromPartition\(pluginSessionPartition\(/);
   assert.match(viewHostSource, /sandbox: true/);
   assert.match(viewHostSource, /contextIsolation: true/);
@@ -238,9 +240,11 @@ test("only one view is attached at a time and the cache is bounded", () => {
 test("views are dropped when the plugin behind them goes away", () => {
   assert.match(viewHostSource, /closePlugin\(pluginId: string\)/);
   for (const reason of ["crash", "reload", "disable", "uninstall"]) {
-    const source = reason === "crash" || reason === "reload"
-      ? pluginServicesSource
-      : pluginIpcSource;
+    const source = reason === "crash"
+      ? pluginHostEventsSource
+      : reason === "reload"
+        ? pluginServicesSource
+        : pluginIpcSource;
     const index = source.indexOf(`reason: "${reason}"`);
     assert.ok(index > 0, `expected a ${reason} notification`);
     const before = source.slice(Math.max(0, index - 900), index);
@@ -309,8 +313,9 @@ test("docked views follow the app's type scale and the window zoom", () => {
   // is rescaled in place, and a window zoom re-asserts the composed factor.
   assert.match(
     lifecycleSource,
-    /pluginViews\.setFontScale\(resolveFontScale\(\{ fontScale: settings\?\.fontScale \}\)\)/,
+    /const fontScale = resolveFontScale\(\{ fontScale: settings\?\.fontScale \}\);/,
   );
+  assert.match(lifecycleSource, /pluginViews\.setFontScale\(fontScale\);/);
   assert.match(lifecycleSource, /function resyncDockedPluginZoom\(target: BrowserWindow\)/);
   assert.match(lifecycleSource, /resyncDockedPluginZoom\(target\);/);
   assert.match(viewHostSource, /setFontScale\(scale: number\): void/);

@@ -393,7 +393,7 @@ test("project-scoped plugins cannot read an out-of-scope session via desktop.con
   );
 });
 
-test("cold durable sessions keep list to get and revisions scope parity", async (t) => {
+test("cold durable sessions keep list and get scope parity", async (t) => {
   const sessions = [
     { id: "cold-allowed", projectPath: "/workspace/allowed" },
     { id: "cold-other", projectPath: "/workspace/other" },
@@ -414,7 +414,7 @@ test("cold durable sessions keep list to get and revisions scope parity", async 
     resolveSessionProjectPath: createPluginSessionProjectResolver(() => host),
     pluginActiveInProject: (_, path) => path === "/workspace/allowed",
     desktopControl: {
-      operations: ["session/list", "session/get", "session/listRevisions"].map(
+      operations: ["session/list", "session/get"].map(
         (id) => ({
           id,
           channel: id,
@@ -425,8 +425,6 @@ test("cold durable sessions keep list to get and revisions scope parity", async 
       invoke: async (input) => {
         calls.push(input);
         if (input.operation === "session/list") return { sessions };
-        if (input.operation === "session/listRevisions")
-          return { revisions: ["r1"] };
         return {
           session: sessions.find((s) => s.id === input.args[0].sessionId),
         };
@@ -454,31 +452,17 @@ test("cold durable sessions keep list to get and revisions scope parity", async 
       (await invoke("session/get", [{ sessionId: session.id }])).result.session,
       session,
     );
-    assert.deepEqual(
-      (await invoke("session/listRevisions", [{ sessionId: session.id }]))
-        .result.revisions,
-      ["r1"],
-    );
   }
   for (const target of ["cold-other", "unknown", "missing"]) {
-    for (const operation of ["session/get", "session/listRevisions"]) {
+    for (const operation of ["session/get"]) {
       assert.deepEqual(await invoke(operation, [{ sessionId: target }]), {
         ok: false,
         code: "PERMISSION_DENIED",
       });
     }
   }
-  assert.equal(calls.length, 3, "denied targets never reach the controller");
-  assert.deepEqual(metadataReads, [
-    "cold-allowed",
-    "cold-allowed",
-    "cold-other",
-    "cold-other",
-    "unknown",
-    "unknown",
-    "missing",
-    "missing",
-  ]);
+  assert.equal(calls.length, 2, "denied targets never reach the controller");
+  assert.deepEqual(metadataReads, ["cold-allowed", "cold-other", "unknown", "missing"]);
 });
 
 test("an unscoped plugin keeps full desktop.control session reads", async (t) => {

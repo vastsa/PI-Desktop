@@ -17,7 +17,7 @@ function remoteRelativePath(raw, workspace) {
 }
 
 /** No Node filesystem or child-process access: the public Host gateway owns remote reads. */
-async function invokeRemote(api, workspace, channel, payload, { isDenied, maxListEntries }) {
+async function invokeRemote(api, workspace, channel, payload, { isDenied }) {
   if (!workspace.remote?.path || workspace.remote.readOnly !== true) {
     throw fail("REMOTE_UNSUPPORTED", "Upgrade Desktop and pi-host to browse remote files");
   }
@@ -38,8 +38,8 @@ async function invokeRemote(api, workspace, channel, payload, { isDenied, maxLis
     // 与本地列目录同一套黑名单：Host 只跳过 .git / node_modules 这类目录，不会隐藏 .env、*.pem、.ssh/
     // 这些条目，所以在这里按「父目录 + 条目名」再过一遍——凭据路径连名字都不出现在树里。
     const entries = result.filter((entry) => !isDenied(ref ? `${ref}/${entry?.name ?? ""}` : String(entry?.name ?? ""), "read"));
-    return { ok: true, path: ref, entries: entries.slice(0, maxListEntries),
-      truncated: entries.length > maxListEntries, ignoreActive: false, git: { available: false } };
+    return { ok: true, path: ref, entries, nextCursor: null,
+      truncated: false, ignoreActive: false, git: { available: false } };
   }
   if (!result || !Number.isFinite(result.mtimeMs) || !Number.isSafeInteger(result.size) || result.size < 0) {
     throw fail("INVALID_RESPONSE", "Host returned invalid remote file metadata");

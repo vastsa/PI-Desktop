@@ -57,26 +57,70 @@ test("remote plugin metadata preserves the opaque identity and separates the dis
 
 test("a workspace inside a group reports every folder, primary first", () => {
   resetTo([group]);
-  const payload = workspaceRootsFor("C:\\work\\alpha");
-  assert.equal(payload.projectId, "grp-1");
-  assert.deepEqual(payload.roots, [
+  const expectedRoots = [
     { path: "C:\\work\\alpha", name: "alpha", primary: true },
     { path: "C:\\work\\beta", name: "beta", primary: false },
     { path: "C:\\work\\gamma", name: "gamma", primary: false },
-  ]);
+  ];
+  for (const path of [group.primaryPath, group.roots[1].path]) {
+    assert.deepEqual(workspaceRootsFor(path), { projectId: group.id, roots: expectedRoots });
+  }
 });
 
-test("any folder of the group resolves to the same group", () => {
-  resetTo([group]);
-  // The visible workspace is the primary root, but a session's path can be any
-  // registered folder, and both must describe the same project.
-  assert.equal(workspaceRootsFor("C:\\work\\beta").projectId, "grp-1");
-  assert.equal(workspaceRootsFor("C:\\work\\gamma").roots?.length, 3);
-  // Spelling differences must not lose the group: separators, a trailing
-  // slash, and Windows' case-insensitivity.
-  assert.equal(workspaceRootsFor("C:/work/alpha").projectId, "grp-1");
-  assert.equal(workspaceRootsFor("C:\\work\\alpha\\").projectId, "grp-1");
-  assert.equal(workspaceRootsFor("c:\\WORK\\Beta").projectId, "grp-1");
+test("shared membership never selects another project's workspace scope", () => {
+  const owner = {
+    ...group,
+    id: "owner",
+    primaryPath: "C:\\work\\beta",
+    roots: [{ path: "C:\\work\\beta", name: "beta", position: 0 }],
+  };
+  const otherBorrower = {
+    ...group,
+    id: "borrower",
+    primaryPath: "C:\\other",
+    roots: [{ path: "C:\\other", name: "other", position: 0 }, { ...group.roots[2], position: 1 }],
+  };
+  for (const groups of [[group, owner, otherBorrower], [otherBorrower, owner, group]]) {
+    resetTo(groups);
+    assert.equal(workspaceRootsFor("c:\\WORK\\Beta").projectId, "owner");
+    assert.deepEqual(projectFolderPaths("C:\\work\\beta"), ["C:\\work\\beta"]);
+    assert.deepEqual(workspaceRootsFor("C:\\work\\gamma"), {});
+    assert.equal(workspaceRootsFor("C:/work/alpha").projectId, "grp-1");
+    assert.equal(workspaceRootsFor("C:\\work\\alpha\\").projectId, "grp-1");
+  }
+});
+
+test("an ambiguous Windows spelling cannot select a group's containment roots", () => {
+  const uppercase = {
+    ...group,
+    id: "uppercase",
+    primaryPath: "C:\\work\\Alpha",
+    roots: [{ path: "C:\\work\\Alpha", name: "Alpha", position: 0 }],
+  };
+  resetTo([group, uppercase]);
+  assert.equal(workspaceRootsFor("C:\\work\\Alpha").projectId, "uppercase");
+  assert.equal(workspaceRootsFor("C:\\work\\alpha").projectId, group.id);
+  assert.deepEqual(workspaceRootsFor("C:\\work\\ALPHA"), {});
+});
+
+test("extended and offline UNC roots retain the registered path and one primary", () => {
+  resetTo([{ ...group, primaryPath: "//?/UNC/NAS/Repo/", roots: [
+    { path: "\\\\NAS\\Repo", name: "Repo", position: 0 },
+    { path: "//?/D:/Work", name: "Work", position: 1 },
+  ] }]);
+  const payload = workspaceRootsFor("\\\\?\\UNC\\nas\\repo");
+  assert.equal(payload.projectId, group.id);
+  assert.deepEqual(payload.roots?.map(root => root.primary), [true, false]);
+  assert.deepEqual(projectFolderPaths("D:/Work/"), ["\\\\NAS\\Repo", "//?/D:/Work"]);
+});
+
+test("exact spelling wins and ambiguous Windows aliases do not guess a group", () => {
+  const single = (path) => ({ ...group, id: path, primaryPath: path, roots: [{ path, name: path, position: 0 }] });
+  resetTo(["C:/Code", "C:/code", "/work/Repo", "remote-project:ID"].map(single));
+  assert.equal(workspaceRootsFor("//?/C:/code").projectId, "C:/code");
+  assert.deepEqual(workspaceRootsFor("c:/CODE"), {});
+  assert.deepEqual(workspaceRootsFor("/work/repo"), {});
+  assert.deepEqual(workspaceRootsFor("remote-project:id"), {});
 });
 
 test("an ungrouped or unknown workspace stays the pre-group payload", () => {
@@ -90,9 +134,9 @@ test("an ungrouped or unknown workspace stays the pre-group payload", () => {
 
 test("the plugin payload keeps path and name and adds the folders", () => {
   resetTo([group]);
-  assert.deepEqual(pluginWorkspaceInfo("C:\\work\\beta"), {
-    path: "C:\\work\\beta",
-    name: "beta",
+  assert.deepEqual(pluginWorkspaceInfo("C:\\work\\alpha"), {
+    path: "C:\\work\\alpha",
+    name: "alpha",
     projectId: "grp-1",
     roots: [
       { path: "C:\\work\\alpha", name: "alpha", primary: true },
@@ -128,7 +172,7 @@ test("roots are ordered by position, not by their order in the record", () => {
 
 test("containment family is the group, or the workspace alone", () => {
   resetTo([group]);
-  assert.deepEqual(projectFolderPaths("C:\\work\\beta"), [
+  assert.deepEqual(projectFolderPaths("C:\\work\\alpha"), [
     "C:\\work\\alpha",
     "C:\\work\\beta",
     "C:\\work\\gamma",
@@ -171,4 +215,18 @@ test("refresh replaces the snapshot and reports whether it changed", async () =>
     await refreshProjectGroups({ isAvailable: () => false, call: async () => ({}) }),
     false,
   );
+});
+
+test("a case-distinct registered secondary never inherits a Windows primary's folders", () => {
+  const borrower = {
+    ...group, id: "borrower", primaryPath: "C:/elsewhere",
+    roots: [
+      { path: "C:/elsewhere", position: 0 },
+      { path: "C:/work/Alpha", position: 1 },
+    ],
+  };
+  resetTo([group, borrower]);
+  assert.deepEqual(projectFolderPaths("C:/work/Alpha"), ["C:/elsewhere", "C:/work/Alpha"]);
+  assert.deepEqual(workspaceRootsFor("C:/work/ALPHA"), {});
+  assert.equal(workspaceRootsFor("C:/work/alpha").projectId, group.id);
 });

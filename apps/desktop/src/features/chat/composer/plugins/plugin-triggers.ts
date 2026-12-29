@@ -100,27 +100,37 @@ export function sanitizeTriggerItems(answer: unknown): PluginTriggerRow[] | null
  * collapses is the only trace the user sees.
  */
 export function askPluginTrigger(
-  provider: (query: { trigger: PluginComposerTrigger; query: string }) => unknown,
+  provider: (query: { trigger: PluginComposerTrigger; query: string }, signal: AbortSignal) => unknown,
   match: Pick<PluginTriggerMatch, "trigger" | "query">,
   label: string,
   timeoutMs = PLUGIN_TRIGGER_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<PluginTriggerRow[] | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
+    const controller = new AbortController();
+    const cancel = () => finish(null);
     let settled = false;
     const finish = (rows: PluginTriggerRow[] | null, why?: unknown) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (rows === null) console.warn(`[plugin-slot] ${label} composerTrigger failed`, why);
+      signal?.removeEventListener("abort", cancel);
+      if (rows === null) {
+        controller.abort();
+        if (!signal?.aborted) console.warn(`[plugin-slot] ${label} composerTrigger failed`, why);
+      }
       resolve(rows);
     };
     const timer = setTimeout(
       () => finish(null, new Error(`no answer within ${timeoutMs} ms`)),
       timeoutMs,
     );
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
-      Promise.resolve(provider({ trigger: match.trigger, query: match.query })).then(
+      Promise.resolve(provider({ trigger: match.trigger, query: match.query }, controller.signal)).then(
         (answer) => {
+          if (settled) return;
           try {
             const rows = sanitizeTriggerItems(answer);
             finish(rows, rows ? undefined : new Error("the answer is not an array"));

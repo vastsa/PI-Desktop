@@ -8,6 +8,12 @@ const sidebarSource = await readFile(
   new URL("../src/components/Sidebar.tsx", import.meta.url),
   "utf8",
 );
+const rowSource = await readFile(new URL("../src/components/SidebarSessionRow.tsx", import.meta.url), "utf8");
+// The Recent sessions section is its own component; read both as one surface.
+const recentSessionsSectionSource = await readFile(
+  new URL("../src/components/SidebarRecentSessionsSection.tsx", import.meta.url),
+  "utf8",
+);
 const hoverSource = await readFile(
   new URL("../src/features/sessions/SessionHoverCard.tsx", import.meta.url),
   "utf8",
@@ -50,7 +56,7 @@ test("home sidebar exposes only the supported destination entries", async () => 
   );
   assert.match(primary, /t\("nav\.pluginMarket"\)/);
   assert.match(primary, /usePluginBrowseState\.getState\(\)\.setTab\("market"\)/);
-  assert.match(primary, /settings\?\.scheduledTasksEnabled !== false/);
+  assert.match(primary, /sidebarModuleVisible\(modules, "scheduled"\)/);
   assert.doesNotMatch(sidebarSource + navigationSource, /data-nav="projects"/);
   assert.doesNotMatch(sidebarSource + navigationSource, /t\("nav\.scheduled"\)/);
 });
@@ -132,48 +138,56 @@ test("sidebar shows a bounded Recent session list before retained projects", () 
   const newProjectAction = sidebarSource.match(
     /<div[\s\S]*?className="sidebar-list-toolbar"[\s\S]*?data-action="new-project"[\s\S]*?<\/div>/,
   )?.[0] ?? "";
-  const standaloneSessions = sidebarSource.match(
+  // The section renders through its own component; both files make up the
+  // surface this assertion covers.
+  const recentSection = `${sidebarSource}\n${recentSessionsSectionSource}`;
+  const standaloneSessions = recentSessionsSectionSource.match(
     /data-sidebar-session-section="temporary"[\s\S]*?<\/section>/,
   )?.[0] ?? "";
 
   assert.match(newProjectAction, /t\("nav\.projects"\)/);
   assert.match(newProjectAction, /<IconNewProject/);
   assert.match(newProjectAction, /openProjectPicker\(\)/);
-  assert.match(standaloneSessions, /t\("nav\.recentSessions"\)/);
-  assert.match(standaloneSessions, /data-action="new-standalone-session"/);
-  assert.match(standaloneSessions, /createSession\(\{ projectPath: null \}\)/);
-  assert.match(standaloneSessions, /renderSessionRows\(visibleRecentSessions, \{ global: true, recent: true \}\)/);
+  assert.match(sidebarSource, /<SidebarRecentSessionsSection\b/);
+  assert.match(standaloneSessions, /data-sidebar-session-section="temporary"/);
+  assert.match(sidebarSource, /label=\{t\("nav\.recentSessions"\)\}/);
+  assert.match(sidebarSource, /data-action="new-standalone-session"/);
+  assert.match(sidebarSource, /createSession\(\{ projectPath: null \}\)/);
+  assert.match(sidebarSource, /renderSessionRows\(visibleRecentSessions, \{ global: true, recent: true \}\)/);
   assert.match(standaloneSessions, /data-action="recent-sessions-load-more"/);
+  assert.ok(recentSection.length > 0);
   assert.ok(
-    sidebarSource.indexOf('data-sidebar-session-section="temporary"') <
+    sidebarSource.indexOf("<SidebarRecentSessionsSection") <
       sidebarSource.indexOf('data-action="new-project"'),
   );
   assert.match(
     globalStyles,
     // `[^}]*`, not `[\s\S]*?`: the assertion must read this block, not a
     // `max-height` in some later partial of the concatenated stylesheet.
-    /\.sidebar-session-group-body\.standalone\s*\{[^}]*max-height:\s*291px;[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/,
+    /\.sidebar-session-group-body\.standalone\s*\{[^}]*max-height:\s*146px;[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/,
   );
   assert.doesNotMatch(sidebarSource, /data-sidebar-project-group="temporary"/);
+});
+
+test("project names yield to session actions on hover, focus and while the menu stays open", () => {
+  assert.doesNotMatch(rowSource, /data-project-label/);
+  assert.match(globalStyles, /\.thread-item:hover \.thread-item-project,\s*\.thread-item:focus-within \.thread-item-project,\s*\.thread-item-meta\.is-menu-open \.thread-item-project\s*\{\s*opacity:\s*0;\s*visibility:\s*hidden;/);
+  assert.match(globalStyles, /@media \(hover: none\)\s*\{[^@]*\.thread-item-meta \.thread-item-project\s*\{\s*opacity:\s*0;\s*visibility:\s*hidden;/);
+  assert.match(globalStyles, /\.sidebar\[data-window-blur="true"\] \.thread-item:hover:not\(:has\(\.thread-item-meta\.is-menu-open\)\) \.thread-item-project\s*\{\s*opacity:\s*1;\s*visibility:\s*visible;/);
 });
 
 test("Recent project labels keep their width ahead of long session titles", () => {
   const recentRows = sidebarSource.match(
     /renderSessionRows\(visibleRecentSessions, \{[^}]*\}\)/,
   )?.[0] ?? "";
-  const rowClass = sidebarSource.match(
-    /className=\{`thread-item \$\{active[\s\S]*?\n        data-sidebar-session-row/,
-  )?.[0] ?? "";
-  const projectLabel = sidebarSource.match(
-    /<span\s+className="thread-item-project"\s+title=\{options\?\.recent && normalizedProjectPath \? owningProject : undefined\}/,
-  )?.[0] ?? "";
-
   assert.match(recentRows, /recent:\s*true/);
-  assert.match(rowClass, /options\?\.recent && normalizedProjectPath/);
-  assert.match(projectLabel, /title=\{options\?\.recent && normalizedProjectPath \? owningProject : undefined\}/);
+  assert.match(sidebarSource, /recentProject=\{Boolean\(options\.recent && normalizedProjectPath\)\}/);
+  assert.match(rowSource, /recentProject \? "recent-project-session"/);
+  assert.match(rowSource, /className="thread-item-project" title=\{recentProject \? owningProject : undefined\}/);
+  assert.match(globalStyles, /\.thread-item-meta\s*\{[^}]*flex:\s*0 0 auto;/s);
   assert.match(
     globalStyles,
-    /\.thread-item\.recent-project-session \.thread-item-project\s*\{[^}]*flex:\s*0 0 auto;/,
+    /\.thread-item-meta:has\(\.thread-item-project\)\s*\{\s*grid-template-columns:\s*minmax\(24px, auto\);\s*max-width:\s*40%;\s*\}/,
   );
   assert.match(
     sidebarSource,
@@ -210,13 +224,14 @@ test("pinned project rows replace the folder glyph with a filled star", () => {
 });
 
 test("sidebar section toolbars open create actions from context menus", () => {
-  assert.match(sidebarSource, /data-sidebar-section=\"sessions\"/);
-  assert.match(sidebarSource, /data-sidebar-section=\"projects\"/);
-  assert.match(sidebarSource, /openSectionMenu\(\"sessions\"/);
-  assert.match(sidebarSource, /openSectionMenu\(\"projects\"/);
+  assert.match(recentSessionsSectionSource, /data-sidebar-section="sessions"/);
+  assert.match(sidebarSource, /data-sidebar-section="projects"/);
+  assert.match(sidebarSource, /openSectionMenu\("sessions"/);
+  assert.match(sidebarSource, /openSectionMenu\("projects"/);
   assert.match(sidebarSource, /className="sidebar-section-menu"/);
   assert.doesNotMatch(sidebarSource, /data-sidebar-section-menu=\{sectionMenu\}/);
-  assert.match(sidebarSource, /e\.button === 2/);
+  // The Recent section keeps its secondary-click guard inside its component.
+  assert.match(recentSessionsSectionSource, /event\.button === 2/);
   assert.match(sidebarSource, /addEventListener\("pointerdown"/);
 });
 
@@ -363,11 +378,7 @@ test("sidebar row menus omit project reassignment and switching actions", () => 
 });
 
 test("session title buttons use hover cards without native title tooltips", () => {
-  const sessionMainStart = sidebarSource.indexOf('className="thread-item-main"');
-  const sessionMainEnd = sidebarSource.indexOf(">\n          {sessionPinned", sessionMainStart);
-  const sessionMain = sessionMainStart >= 0 && sessionMainEnd >= 0
-    ? sidebarSource.slice(sessionMainStart, sessionMainEnd)
-    : "";
+  const sessionMain = rowSource.match(/className="thread-item-main"[\s\S]*?\n\s*>/)?.[0] ?? "";
 
   assert.match(sessionMain, /showSessionHoverCard\(/);
   assert.doesNotMatch(sessionMain, /\btitle=\{/);
@@ -377,7 +388,7 @@ test("session title buttons use hover cards without native title tooltips", () =
   assert.match(sessionMain, /aria-describedby=/);
   assert.match(hoverHookSource, /\}, 500\)/);
   assert.match(hoverHookSource, /event\.key === "Escape"/);
-  assert.match(hoverHookSource, /addEventListener\("scroll", hide, true\)/);
+  assert.ok(hoverHookSource.includes('addEventListener("scroll", onScroll, true)'));
   assert.match(hoverHookSource, /addEventListener\("visibilitychange", onVisibility\)/);
 });
 
@@ -390,7 +401,7 @@ test("session hover cards expose readable models and keyboard-navigable session 
   assert.doesNotMatch(hoverSource, /sessionCollaboration\.provider/);
   assert.doesNotMatch(hoverSource, /nav\.hoverCardLocalTask/);
   assert.match(hoverSource, /data-session-link=\{summary\.createdBySession\.sessionId\}/);
-  assert.match(hoverSource, /summary\.createdSessions\.slice\(0, 8\)/);
+  assert.ok(hoverSource.includes("summary.createdSessions.map("));
   assert.match(hoverSource, /type="button"/);
   assert.match(hoverSource, /onClick=\{\(\) => openSessionReference/);
   assert.match(hoverSource, /useHoverCardSelection\(elementRef, keepVisible, scheduleHide, registerDismissGuard\)/);
@@ -431,7 +442,7 @@ test("hidden row actions stay out of the row's click path", () => {
   // The row itself stays clickable where the hidden control used to swallow
   // the click, and spelled-out controls never double-fire the row.
   assert.match(sidebarSource, /if \(target\?\.closest\("button, \[data-action\]"\)\) return;/);
-  assert.match(sidebarSource, /className=\{`thread-item[\s\S]*?onClick=\{\(event\) => \{/);
+  assert.match(rowSource, /onClick=\{event => \{[\s\S]*?target\.closest\("button, \[data-action\]"\)/);
 });
 
 test("a blurred window releases latched row hover and actions", () => {

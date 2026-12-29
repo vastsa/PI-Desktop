@@ -87,6 +87,7 @@ test("bulk tab closing retains the target and releases Browser resources", () =>
   const file = workPanelTabs.fileWorkPanelTab("src/App.tsx");
   set({
     workPanelOpen: true,
+    workPanelWidth: 420,
     workPanelTabs: [browserA, review, browserB, file],
     activeWorkPanelTabId: file.id,
   });
@@ -111,7 +112,9 @@ test("bulk tab closing retains the target and releases Browser resources", () =>
 
   assert.deepEqual(get().workPanelTabs, []);
   assert.equal(get().activeWorkPanelTabId, null);
-  assert.equal(get().workPanelOpen, true);
+  assert.equal(get().workPanelOpen, false);
+  assert.equal(get().workPanelContexts.A.open, false);
+  assert.equal(get().workPanelWidth, 420);
   assert.equal(get().workPanelFileRequest, null);
   assert.deepEqual(get().workPanelContexts.A.tabs, []);
   assert.deepEqual(closedBrowserTabs[2], {

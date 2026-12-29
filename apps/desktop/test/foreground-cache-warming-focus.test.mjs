@@ -35,7 +35,7 @@ test("view selection controls idle warming while the active window allows waitin
   assert.deepEqual(last(), ["agent.invalidateCacheWarming", { sessionId: "second" }]);
   controller.noteTurnStarted("first");
   assert.deepEqual(last(), ["agent.invalidateCacheWarming", { sessionId: "first" }]);
-  for (const reason of ["scope", "skill", "subagent", "loadDev", "crash", "hostRestart", "restore"]) {
+  for (const reason of ["scope", "skill", "subagent", "loadDev", "crash", "recover", "hostRestart", "restore"]) {
     const previous = calls.length;
     controller.notePluginChanged({ reason });
     assert.equal(calls.length, previous + 1);

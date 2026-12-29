@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  explicitSessionTargets,
   formatSessionLink,
   isSessionLinkToken,
   MAX_SESSION_LINKS_PER_MESSAGE,
@@ -14,6 +15,31 @@ describe("session links", () => {
     const link = formatSessionLink(id);
     expect(link).toBe(`pi-desktop://session/${id}`);
     expect(parseSessionLinks(`please look at ${link} first`)).toEqual([id]);
+  });
+
+  it("keeps prose around fenced examples and ignores unclosed or mismatched fences", () => {
+    const hidden = formatSessionLink("example");
+    const text = [
+      formatSessionLink("before"), "````js", hidden, "```", hidden, "~~~", hidden, "````",
+      formatSessionLink("between"), "  ~~~txt", hidden, "  ~~~~  ",
+      formatSessionLink("after"), "> " + hidden, "`" + hidden + "`", "~~~", hidden,
+    ].join("\r\n");
+    expect(explicitSessionTargets(text)).toEqual(["before", "between", "after"]);
+  });
+
+  it("ignores multi-backtick inline code spans and keeps unmatched backticks as prose", () => {
+    const hidden = formatSessionLink("example");
+    expect(explicitSessionTargets("`` `" + hidden + "` `` " + formatSessionLink("real"))).toEqual(["real"]);
+    expect(explicitSessionTargets("```" + hidden + "``` " + formatSessionLink("inline"))).toEqual(["inline"]);
+    expect(explicitSessionTargets("``inside `code` " + hidden + "``")).toEqual([]);
+    expect(explicitSessionTargets("unmatched ` " + formatSessionLink("kept"))).toEqual(["kept"]);
+  });
+
+  it("normalizes standalone UUIDs without changing case-sensitive link tokens", () => {
+    const id = "acf45b8e-c537-45f5-a447-456613651fde";
+    expect(explicitSessionTargets(id.toUpperCase())).toEqual([id]);
+    expect(explicitSessionTargets("读取会话 " + id.toUpperCase())).toEqual([id]);
+    expect(explicitSessionTargets(formatSessionLink("AbC"))).toEqual(["AbC"]);
   });
 
   it("keeps first-mention order and drops duplicates", () => {

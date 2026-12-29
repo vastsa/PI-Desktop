@@ -116,7 +116,6 @@ async function type(text) {
   const el = editor();
   el.textContent = text;
   setEditorCaret(el, text.length);
-  await settle();
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   await settle();
 }
@@ -185,7 +184,7 @@ window.deepFileSearchProbe = async () => {
     "accepting the Unicode row changed the file reference");
   await type("@nothing");
   await new Promise((resolve) => setTimeout(resolve, 400));
-  check(searches.length === 5, "a complete index must not search");
+  check(searches.length === 5, "a complete index must not search: " + searches.map(search => search.query).join(", "));
   check(!noteShown(), "a complete index has no truncation note");
 
   flushSync(() => rootNode.unmount());

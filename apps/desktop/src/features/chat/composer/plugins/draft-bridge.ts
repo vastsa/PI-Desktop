@@ -21,7 +21,8 @@ import {
   type PluginDraftWriteResult,
   type PluginRendererErrorCode,
 } from "@pi-desktop/plugin-sdk";
-import type { ComposerPasteFile, ComposerPastedFile } from "@pi-desktop/shared";
+import type { ComposerReferenceRequest, ComposerPasteFile, ComposerPastedFile } from "@pi-desktop/shared";
+import { placePluginMark } from "./plugin-marks";
 import { PluginRendererError } from "../../../../plugins/renderer-error";
 import { createFileReference, nextChipToken } from "../editor";
 import type { ComposerFileReference } from "../model";
@@ -39,6 +40,7 @@ import {
 export type ComposerDraftHandle = {
   /** The draft as the composer holds it, or `null` while input is blocked. */
   read(): LiveDraft | null;
+  readForAppend?(): LiveDraft | null;
   /** Whether the user is in the composer's input. */
   focused(): boolean;
   /** The selection in the draft text; the end of it when outside. */
@@ -84,7 +86,8 @@ export class ComposerDraftBridge {
   private readonly handles: ComposerDraftHandle[] = [];
   private readonly subscribers = new Set<Subscriber>();
   private pending: (Live & { readonly caret: number }) | null = null;
-  private signature = "";
+  private observed = false;
+  private last: ReturnType<typeof draftSignature> | undefined;
   private generation = 0;
   private readonly warn: (message: string, error: unknown) => void;
 
@@ -95,19 +98,24 @@ export class ComposerDraftBridge {
   /** Lend the bridge a composer; the returned call takes it back. */
   register(handle: ComposerDraftHandle): () => void {
     this.handles.push(handle);
-    this.sync();
+    if (this.observed) this.sync();
     return () => {
       const index = this.handles.lastIndexOf(handle);
       if (index === -1) return;
       this.handles.splice(index, 1);
       if (this.pending?.handle === handle) this.pending = null;
-      this.sync();
+      if (this.observed) this.sync();
     };
   }
 
   /** The composer's word that it rendered a change of its draft. */
-  publish(handle: ComposerDraftHandle): void {
+  publish(handle: ComposerDraftHandle, rendered?: LiveDraft | null): void {
     if (this.pending?.handle === handle) this.pending = null;
+    if (this.handles.at(-1) !== handle || !this.observed) return;
+    if (!this.subscribers.size && rendered !== undefined) {
+      this.advance(rendered);
+      return;
+    }
     this.sync();
   }
 
@@ -157,6 +165,25 @@ export class ComposerDraftBridge {
     const plan = planDraftReplacement(live.draft, pluginId, input.text, input.marks);
     if ("code" in plan) refuse(plan.code, plan.message);
     return this.commit(live, plan.text, plan.references, plan.text.length, false);
+  }
+
+  isCurrent(handle: ComposerDraftHandle): boolean {
+    return this.handles.at(-1) === handle;
+  }
+
+  /** Append only to the top live composer. Never splice at a stale selection. */
+  appendReference(handle: ComposerDraftHandle, request: ComposerReferenceRequest): boolean {
+    if (!this.isCurrent(handle) || !request.sessionId || Date.now() >= request.expiresAt) return false;
+    const draft = handle.readForAppend ? handle.readForAppend() : this.live()?.draft;
+    if (!draft || request.sessionId !== draft.sessionId) return false;
+    const placement = placePluginMark(draftReferences(draft), draft.text, request, draft.sessionId);
+    // A fold changes an existing chip rather than appending the requested label.
+    if (!placement.token || draft.text.includes(placement.token)) return false;
+    const mark = placement.references.at(-1);
+    if (!mark || mark.token !== placement.token || mark.plugin?.kind !== "mark") return false;
+    const text = draft.text + placement.token;
+    this.commit({ handle, draft }, text, [...draft.references, mark], text.length, false);
+    return true;
   }
 
   listAttachments(pluginId: string): PluginAttachment[] {
@@ -225,17 +252,37 @@ export class ComposerDraftBridge {
     const handle = this.handles.at(-1);
     const read = handle?.read() ?? null;
     if (!handle || !read) return null;
+    const pending = this.pending;
+    if (pending?.handle === handle && (pending.draft.sessionId !== read.sessionId || pending.draft.draftKey !== read.draftKey)) {
+      this.pending = null;
+    }
     return { handle, draft: this.pending?.handle === handle ? this.pending.draft : read };
   }
 
-  /** Bring the generation up to the live draft and tell subscribers of a change. */
+  private advance(draft: LiveDraft | null): boolean {
+    const previous = this.last;
+    if (!draft && !previous) return false;
+    if (draft) {
+      const next = draftSignature(draft);
+      if (previous?.key === next.key && previous.text === next.text && previous.references === next.references) return false;
+      this.last = next;
+    } else {
+      this.last = undefined;
+    }
+    this.generation++;
+    return true;
+  }
+
   private sync(): Live | null {
+    this.observed = true;
     const live = this.live();
-    const signature = draftSignature(live?.draft ?? null);
-    if (signature !== this.signature) {
-      this.signature = signature;
-      this.generation += 1;
-      for (const subscriber of [...this.subscribers]) this.notify(subscriber, live);
+    if (this.advance(live?.draft ?? null) && this.subscribers.size) {
+      const generation = this.generation;
+      const views = new Map<string, PluginDraftSnapshot>();
+      for (const subscriber of [...this.subscribers]) {
+        if (generation !== this.generation) break;
+        this.notify(subscriber, live, views);
+      }
     }
     return live;
   }
@@ -261,10 +308,15 @@ export class ComposerDraftBridge {
     return { ...pluginDraftView(draft, pluginId), generation: this.generation };
   }
 
-  private notify(subscriber: Subscriber, live: Live | null): void {
+  private notify(subscriber: Subscriber, live: Live | null, views?: Map<string, PluginDraftSnapshot>): void {
     if (!this.subscribers.has(subscriber)) return;
     try {
-      subscriber.listener(live ? this.snapshot(live.draft, subscriber.pluginId) : null);
+      if (!live) return subscriber.listener(null);
+      const { pluginId } = subscriber;
+      const view = views?.get(pluginId) ?? this.snapshot(live.draft, pluginId);
+      if (!views) return subscriber.listener(view);
+      views.set(pluginId, view);
+      subscriber.listener({ ...view, marks: view.marks.map((mark) => ({ ...mark })) });
     } catch (error) {
       this.warn(`[plugin-renderer] ${subscriber.pluginId} draft listener failed`, error);
     }

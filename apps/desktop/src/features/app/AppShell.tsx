@@ -29,6 +29,7 @@ import { workPanelLayout } from "../../lib/work-panel-resize";
 import { useAppStore } from "../../stores/app-store";
 import { LiveVoiceStatusHost } from "../voice/live/LiveVoiceStatusHost";
 import { AppOverlayHost } from "../startup/AppOverlayHost";
+import { UpdateCardsHost } from "../updates/UpdateCardsHost";
 import { CollapsedTitlebarActions, RoutePending } from "./chrome";
 import { useAppShellRuntime } from "./useAppShellRuntime";
 
@@ -101,6 +102,7 @@ export function AppShell() {
     sidebarToggleShortcut,
     workPanelToggleTooltip,
     requestedWorkPanelWidth,
+    commitWidth,
   } = useAppShellRuntime();
   const pluginViewRef = useAppStore((s) => s.pluginViewRef);
   const [toastAnchor, setToastAnchor] = useState<HTMLElement | null>(null);
@@ -321,6 +323,8 @@ export function AppShell() {
                   finishWorkPanelExit(workPanelExitGeneration.current)
                 }
                 containerWidth={shellWidth}
+                requestedWidth={requestedWorkPanelWidth}
+                onCommitWidth={commitWidth}
                 sidebarWidth={sidebarWidth}
                 sidebarCollapsed={sidebarCollapsed}
                 sidebarExiting={sidebarExiting}
@@ -347,6 +351,7 @@ export function AppShell() {
           </TooltipButton>
         </div>
         <AppOverlayHost active={!showSplash} />
+        <UpdateCardsHost active={!showSplash} />
         <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
         <ToastHost anchorElement={toastAnchor} />
         <LiveVoiceStatusHost />

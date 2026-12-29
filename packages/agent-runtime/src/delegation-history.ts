@@ -44,6 +44,7 @@ import { isRecord, timestampMs, toJsonObject, toJsonValue, usageToPi } from "./a
 import { restoredToolResultContent } from "./tool-result-content.js";
 import type { ContextBudgetLimits } from "./context-budget.js";
 import { composeDelegateBrief } from "./delegation-brief.js";
+import { nextFailureStreak, type FailureStreak } from "./delegation-retry.js";
 import { readDelegationModel, readDelegationPolicy, type DelegationModelSelection, type DelegationPolicy } from "./delegation-policy.js";
 import {
   apiBindingForProviderModel,
@@ -81,6 +82,7 @@ export type DelegationChain = {
    * resumability gate so pruning finished delegation records cannot make a
    * stopped chain look reusable (ADR 0279). */
   latestStatus?: string;
+  failureStreak?: FailureStreak;
   /** Latest activity timestamp, used for LRU eviction. */
   lastActivityAt: number;
 };
@@ -102,13 +104,40 @@ export function isReadOnlyToolName(name: string): boolean {
  * targets are deliberately excluded: the parent needs to know what a delegate
  * *saw*, and write serialization is already the path lock's job.
  */
-export function extractReadFiles(rows: readonly UiMessage[]): {
+export type DelegationReadSummary = {
+  target?: string;
+  lineCount: number;
+};
+
+/**
+ * Extract lightweight read metadata from a single delegate read-only tool row
+ * so archive status indexing can drop the raw `toolResult` body immediately.
+ */
+export function summarizeReadToolRow(row: UiMessage): DelegationReadSummary | undefined {
+  if (row.role !== "tool" || !row.toolName || !READ_TOOLS.has(row.toolName)) {
+    return undefined;
+  }
+  const target = readToolTarget(row);
+  const lineCount = readToolLineCount(row);
+  return { ...(target ? { target } : {}), lineCount };
+}
+
+export function extractReadFiles(
+  rows: readonly UiMessage[],
+  summaries?: ReadonlyMap<string, DelegationReadSummary>,
+): {
   files: string[];
   lineCount: number;
 } {
   const files: string[] = [];
   let lineCount = 0;
   for (const row of rows) {
+    const summary = summaries?.get(row.id);
+    if (summary) {
+      if (summary.target) files.push(summary.target);
+      lineCount += summary.lineCount;
+      continue;
+    }
     if (row.role !== "tool" || !row.toolName || !READ_TOOLS.has(row.toolName)) {
       continue;
     }
@@ -508,6 +537,7 @@ export type RebuiltTaskCall = {
   createdAt: number;
   /** Settled status this call's `Task` row recorded, when it recorded one. */
   status?: string;
+  errorCode?: string;
 };
 /**
  * Status a rebuilt chain carries after a restart (ADR 0279 §12). The settled
@@ -539,11 +569,12 @@ function chainStatusFromDetail(
  */
 export function rebuildChainsFromTranscript(
   transcript: readonly UiMessage[],
+  readSummaries?: ReadonlyMap<string, DelegationReadSummary>,
 ): DelegationChain[] {
   const calls: RebuiltTaskCall[] = [];
   const callIndexByToolCallId = new Map<string, number>();
   for (const row of transcript) {
-    if (row.role !== "tool" || row.toolName !== "Task" || !row.toolCallId) {
+    if (row.role !== "tool" || row.toolName !== "Task" || !row.toolCallId || row.parentToolCallId || row.nestedParentToolCallId) {
       continue;
     }
     const args = isRecord(row.toolArgs) ? row.toolArgs : undefined;
@@ -568,7 +599,8 @@ export function rebuildChainsFromTranscript(
           : "",
     );
     if (!agentName) continue;
-    const resume = typeof args?.resume === "string" ? args.resume.trim() : "";
+    const resume = typeof args?.resume === "string" ? args.resume.trim()
+      : typeof details?.resumedFrom === "string" ? details.resumedFrom.trim() : "";
     const task = briefFromTaskArgs(args);
     const policy = readDelegationPolicy(details?.delegationPolicy);
     const model = readDelegationModel(details?.delegationModel);
@@ -587,6 +619,7 @@ export function rebuildChainsFromTranscript(
       ...(model ? { model } : {}),
       ...(incompleteSnapshot ? { incompleteSnapshot } : {}),
       status: chainStatusFromDetail(details, row),
+      errorCode: isRecord(details?.error) && typeof details.error.code === "string" ? details.error.code : undefined,
       createdAt: timestampMs(row.createdAt) || Date.now(),
     };
     // Settling a delegation rewrites its `Task` row in place, so a transcript
@@ -596,46 +629,58 @@ export function rebuildChainsFromTranscript(
     if (seenAt === undefined) {
       callIndexByToolCallId.set(row.toolCallId, calls.length);
       calls.push(call);
-    } else {
+    } else if (calls[seenAt].status === "interrupted" || !calls[seenAt].status) {
       calls[seenAt] = call;
     }
   }
 
-  const byDelegationId = new Map(calls.map((call) => [call.delegationId, call]));
-  const children = new Map<string, RebuiltTaskCall[]>();
-  const roots: RebuiltTaskCall[] = [];
+  // A resume can name ANY prior run, not necessarily the previous one.
+  // Group in transcript order; walking a tree of links changes that order.
+  const grouped = new Map<string, RebuiltTaskCall[]>();
+  const byDelegationId = new Map<string, RebuiltTaskCall[]>();
   for (const call of calls) {
-    if (!call.resume) {
-      roots.push(call);
-      continue;
+    if (byDelegationId.has(call.delegationId)) continue;
+    const group = call.resume ? byDelegationId.get(call.resume) : [];
+    if (!group || (group.length && group[0].agentName !== call.agentName)) continue;
+    if (!call.resume) grouped.set(call.delegationId, group);
+    group.push(call);
+    byDelegationId.set(call.delegationId, group);
+  }
+
+  // Index child rows once by parentToolCallId so rebuilding many chains stays
+  // O(transcript.length) instead of O(chains * transcript.length).
+  const rowsByParentCallId = new Map<string, Array<{ index: number; row: UiMessage }>>();
+  for (let index = 0; index < transcript.length; index++) {
+    const row = transcript[index];
+    if (typeof row.parentToolCallId !== "string") continue;
+    let bucket = rowsByParentCallId.get(row.parentToolCallId);
+    if (!bucket) {
+      bucket = [];
+      rowsByParentCallId.set(row.parentToolCallId, bucket);
     }
-    const parent = byDelegationId.get(call.resume);
-    if (!parent) {
-      // A resume whose parent is gone is not a chain; skip it.
-      continue;
-    }
-    const siblings = children.get(parent.delegationId) ?? [];
-    siblings.push(call);
-    children.set(parent.delegationId, siblings);
+    bucket.push({ index, row });
   }
 
   const chains: DelegationChain[] = [];
-  for (const root of roots) {
-    const ordered: RebuiltTaskCall[] = [];
-    const walk = (call: RebuiltTaskCall) => {
-      ordered.push(call);
-      for (const child of children.get(call.delegationId) ?? []) {
-        if (child.agentName !== root.agentName) continue;
-        walk(child);
-      }
-    };
-    walk(root);
+  for (const ordered of grouped.values()) {
+    const root = ordered[0];
+    let failureStreak: FailureStreak | undefined;
+    for (const call of ordered) failureStreak = nextFailureStreak(failureStreak, call.status, call.errorCode);
     const toolCallIds = ordered.map((call) => call.toolCallId);
-    const rows = selectChainRows(transcript, {
-      toolCallIds,
-      agentName: root.agentName,
-    });
-    const reads = extractReadFiles(rows);
+    const uniqueCallIds = new Set(toolCallIds);
+    const indexedRows: Array<{ index: number; row: UiMessage }> = [];
+    for (const callId of uniqueCallIds) {
+      const bucket = rowsByParentCallId.get(callId);
+      if (!bucket) continue;
+      for (const entry of bucket) {
+        if (entry.row.agentName === root.agentName) indexedRows.push(entry);
+      }
+    }
+    if (uniqueCallIds.size > 1 && indexedRows.length > 1) {
+      indexedRows.sort((left, right) => left.index - right.index);
+    }
+    const rows = indexedRows.map((entry) => entry.row);
+    const reads = extractReadFiles(rows, readSummaries);
     const latest = ordered[ordered.length - 1];
     chains.push({
       delegateSessionId: root.delegationId,
@@ -652,6 +697,7 @@ export function rebuildChainsFromTranscript(
       latestModel: latest?.model,
       incompleteSnapshot: ordered.some((call) => call.incompleteSnapshot),
       latestStatus: latest?.status,
+      ...(failureStreak ? { failureStreak } : {}),
       lastActivityAt: latest?.createdAt ?? root.createdAt,
     });
   }

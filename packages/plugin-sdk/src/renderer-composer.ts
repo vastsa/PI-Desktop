@@ -63,6 +63,8 @@ export const PLUGIN_ATTACHMENTS_MAX = 20;
 export type PluginTriggerQuery = {
   readonly trigger: PluginComposerTrigger;
   readonly query: string;
+  /** Session owning this draft, if one has been selected. */
+  readonly sessionId?: string;
 };
 
 /**
@@ -88,6 +90,7 @@ export type PluginComposerTriggerRegistration = {
   readonly trigger: string;
   readonly items: (
     query: PluginTriggerQuery,
+    signal?: AbortSignal,
   ) => readonly PluginTriggerItem[] | Promise<readonly PluginTriggerItem[]>;
 };
 

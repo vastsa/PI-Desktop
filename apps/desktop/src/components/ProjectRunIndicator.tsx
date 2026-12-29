@@ -54,31 +54,6 @@ export function ProjectRunBadge({ summary }: { summary: ProjectRunSummary }) {
   );
 }
 
-/**
- * Activity rail (B): a 2px track down the group's left edge with a comet
- * pulse travelling along it. Rendered as a sibling of the header inside the
- * group so it spans the opened body too, and pinned to the header height
- * while the group is collapsed.
- */
-export function ProjectRunRail({ summary }: { summary: ProjectRunSummary }) {
-  const { t } = useTranslation();
-  if (!projectRunSummaryIsLive(summary)) return null;
-  const label = runLabel(t, summary);
-  return (
-    <span className="project-run-rail" aria-label={label} role="img">
-      <span className="project-run-rail-pulse" aria-hidden />
-    </span>
-  );
-}
-
-/**
- * The "n" figure that accompanies the rail: a coloured pip per kind, so the
- * colour ties the number to its meaning instead of leaving a bare count.
- *
- * It is the badge's stand-in, not an addition to it: callers gate it on
- * `railCount`, so it appears only while the badge is switched off and the same
- * figure never renders twice on one header.
- */
 export function ProjectRunCount({ summary }: { summary: ProjectRunSummary }) {
   const { t } = useTranslation();
   if (!projectRunSummaryIsLive(summary)) return null;

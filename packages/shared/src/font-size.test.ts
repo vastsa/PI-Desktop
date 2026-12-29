@@ -7,6 +7,7 @@ import {
   fontScaleFromLegacyFontSize,
   normalizeFontScale,
   resolveFontScale,
+  resolveFontScaleReply,
 } from "./font-size.js";
 
 describe("font scale", () => {
@@ -43,5 +44,14 @@ describe("font scale", () => {
     expect(resolveFontScale({ fontScale: 1.25, fontSize: 12 })).toBe(1.25);
     expect(resolveFontScale({ fontSize: 12 })).toBe(0.85);
     expect(resolveFontScale({})).toBe(1);
+  });
+
+  it("keeps the reply scale independent of the interface scale", () => {
+    const interfaceOnly = { fontScale: 1.5 };
+    const both = { fontScale: 1.5, fontScaleReply: 1.15 };
+    expect(resolveFontScaleReply({})).toBe(1);
+    expect(resolveFontScaleReply(interfaceOnly)).toBe(1);
+    expect(resolveFontScaleReply(both)).toBe(1.15);
+    expect(resolveFontScaleReply({ fontScaleReply: 1.13 })).toBe(1.125);
   });
 });

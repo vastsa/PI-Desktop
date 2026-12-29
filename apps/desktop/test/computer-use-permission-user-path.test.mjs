@@ -14,11 +14,14 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
+import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
 import { ComputerUseSettings } from "../../apps/desktop/src/features/settings/computer-use/ComputerUseSettings";
+import { ComputerUseIndicator } from "../../apps/desktop/src/features/computer-use/ComputerUseIndicator";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
-await i18n.init({ lng: "en", keySeparator: false,
+await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
   resources: { en: { translation: flattenCatalog(catalogs.en) } },
   interpolation: { escapeValue: false } });
 const initial = { platform: "darwin", backend: "macos-ax", fidelity: "full",
@@ -168,11 +171,46 @@ window.computerPermissionProbe = async () => {
   check(permissionTimers.size === 0, "unmounted settings retained a poll timer");
   await settle();
   check(readCount === afterUnmount, "unmounted settings retained focus listeners");
+
+  let grantChanged, initialRead;
+  let stopped = false;
+  let aborted = false;
+  window.piDesktop = {
+    on(channel, listener) {
+      check(channel === IPC.event.computerGrantChanged, "wrong grant event");
+      grantChanged = listener;
+      return () => { grantChanged = undefined; };
+    },
+    async invoke(channel) {
+      if (channel === IPC.invoke.computerGrantDescribe) return new Promise(resolve => { initialRead = resolve; });
+      check(channel === IPC.invoke.computerGrantRevoke, "unexpected indicator request");
+      stopped = true;
+      return { ok: true, data: { revoked: true } };
+    },
+  };
+  useAppStore.setState({ settings: { computerUse: { enabled: true } } });
+  const indicator = createRoot(document.getElementById("root"));
+  flushSync(() => indicator.render(React.createElement(ComputerUseIndicator, {
+    sessionId: "owner", abort: async () => { aborted = true; },
+  })));
+  const grant = { state: "active", targetLabel: "Editor", sessionId: "owner", remainingBudget: 40 };
+  await until(() => !!initialRead && !!grantChanged, "indicator did not subscribe");
+  grantChanged({ grant });
+  await until(() => message()?.textContent.includes("Actions left: 40"), "initial budget missing");
+  grantChanged({ grant: { ...grant, remainingBudget: 39, targetLabel: "Inbox" } });
+  await until(() => message()?.textContent.includes("Actions left: 39"), "debit missing");
+  initialRead({ ok: true, data: { grant } });
+  await settle();
+  check(message()?.textContent.includes("Inbox") && message().textContent.includes("39"), "stale read restored the old grant");
+  message().querySelector("button").click();
+  await until(() => !message() && stopped && aborted, "Stop did not end the owning turn");
+  flushSync(() => indicator.unmount());
+  check(!grantChanged, "unmounted indicator retained its listener");
   return { passed: true, requestCount };
 };
 `;
 
-test("computer-use Settings explicitly requests permission, refreshes, retries and cleans up", {
+test("computer-use Settings handles permissions and the live grant follows debits, rebinds and Stop", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "computer-permission-ui-"));

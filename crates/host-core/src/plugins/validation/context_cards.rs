@@ -36,11 +36,18 @@ pub(super) fn validate(map: &Map<String, Value>, manifest: &PluginManifest) -> R
             .filter(|v| is_contrib_id(v))
             .ok_or_else(bad)?;
         let label = &entry["title"];
+        let inline = group.get("layout").and_then(Value::as_str) == Some("inlineList");
         if !seen.insert(id)
             || group.keys().any(|k| {
                 !matches!(
                     k.as_str(),
-                    "id" | "title" | "previewCount" | "order" | "onAction"
+                    "id" | "title"
+                        | "previewCount"
+                        | "order"
+                        | "onAction"
+                        | "layout"
+                        | "maxVisibleRows"
+                        | "rowStyle"
                 )
             })
             || !(title(label)
@@ -56,6 +63,27 @@ pub(super) fn validate(map: &Map<String, Value>, manifest: &PluginManifest) -> R
             || group
                 .get("onAction")
                 .is_some_and(|v| !v.as_str().is_some_and(is_contrib_id))
+            || (group.contains_key("layout") && !inline)
+            || group.get("maxVisibleRows").is_some_and(|v| {
+                !inline
+                    || !v
+                        .as_f64()
+                        .is_some_and(|n| (3.0..=8.0).contains(&n) && (n * 2.0).fract() == 0.0)
+            })
+            || group.get("rowStyle").is_some_and(|v| {
+                !inline
+                    || !matches!(
+                        v.as_str(),
+                        Some(
+                            "compact"
+                                | "collaboration"
+                                | "fileChange"
+                                | "activity"
+                                | "checklist"
+                                | "keyValue"
+                        )
+                    )
+            })
         {
             return Err(bad());
         }
@@ -89,12 +117,20 @@ mod tests {
         assert!(accepts(json!([]), json!([])));
         assert!(!accepts(json!([group]), json!(["ui.view"])));
         assert!(!accepts(json!([group, group]), perms.clone()));
+        assert!(accepts(
+            json!([{ "id":"list", "title":"T", "layout":"inlineList", "maxVisibleRows":5.5, "rowStyle":"activity" }]),
+            perms.clone()
+        ));
         for invalid in [
             json!({"id":"x","title":"T","entry":"main.js"}),
             json!({"id":"x","title":"T","previewCount":0}),
             json!({"id":"x","title":{"en":"T"}}),
             json!({"id":"x","title":"字".repeat(90)}),
             json!({"id":"x","title":"T","onAction":"shell.run"}),
+            json!({"id":"x","title":"T","maxVisibleRows":5.5}),
+            json!({"id":"x","title":"T","layout":"inlineList","maxVisibleRows":5.2}),
+            json!({"id":"x","title":"T","layout":"inlineList","maxVisibleRows":9}),
+            json!({"id":"x","title":"T","layout":"inlineList","rowStyle":"custom"}),
         ] {
             assert!(!accepts(json!([invalid]), perms.clone()));
         }

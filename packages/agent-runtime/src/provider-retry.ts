@@ -9,11 +9,13 @@ import {
   type Model,
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
-import { PROVIDER_RETRY_MAX_RETRIES } from "@pi-desktop/shared";
+import { matchesProviderRetryRule, PROVIDER_RETRY_MAX_RETRIES, type ProviderRetryRule } from "@pi-desktop/shared";
 import {
   classifyAgentError,
+  CLIENT_REQUEST_FAILURE,
   type ClassifiedAgentError,
 } from "./agent-errors.js";
+import { jsRuntimeErrorName } from "./client-request-errors.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
 import {
   describeProviderFetchFailure,
@@ -40,6 +42,21 @@ export const PROVIDER_SETUP_MAX_RETRY_DELAY_MS = 8_000;
  * per phase.
  */
 export const PROVIDER_TRANSIENT_MAX_RETRIES = PROVIDER_RETRY_MAX_RETRIES;
+
+/** Only supplement provider failures; never re-arm client errors or context recovery. */
+export function matchesAdditionalProviderRetry(
+  error: ClassifiedAgentError,
+  rules: readonly ProviderRetryRule[] | undefined,
+  providerId: string,
+  responseStatus?: number,
+): boolean {
+  if (!rules?.length || error[CLIENT_REQUEST_FAILURE] || error.details?.origin === "local" ||
+      error.details?.origin === "host" || error.code === "TURN_ABORTED" ||
+      error.code === "CONTEXT_TOO_LARGE" || error.code === "INTERNAL") return false;
+  const status = responseStatus !== undefined && responseStatus >= 400
+    ? responseStatus : error.details?.providerStatus;
+  return matchesProviderRetryRule(rules, providerId, typeof status === "number" ? status : undefined, error.message);
+}
 
 export type ProviderRetryPhase = "request" | "stream";
 
@@ -106,21 +123,20 @@ export function stripOutputLimitFields(payload: unknown): unknown {
   return rest;
 }
 
-/**
- * Request options for the one repair attempt: the outgoing payload keeps every
- * caller- and catalog-derived field except the output limit, and any caller
- * `onPayload` hook still runs (its result is what gets stripped).
- */
-export function withoutDerivedOutputLimit(
+function withOutputLimitPayload(
   options: SimpleStreamOptions,
+  transform: (payload: unknown) => unknown,
 ): SimpleStreamOptions {
   return {
     ...options,
-    onPayload: async (payload, model) => {
-      const rewritten = await options.onPayload?.(payload, model);
-      return stripOutputLimitFields(rewritten ?? payload);
-    },
+    onPayload: async (payload, model) =>
+      transform((await options.onPayload?.(payload, model)) ?? payload),
   };
+}
+
+/** Drop the auto-derived output-limit fields, leaving the provider's own default in effect. */
+export function withoutDerivedOutputLimit(options: SimpleStreamOptions): SimpleStreamOptions {
+  return withOutputLimitPayload(options, stripOutputLimitFields);
 }
 
 /**
@@ -210,13 +226,7 @@ export function withClampedOutputLimit(
   options: SimpleStreamOptions,
   ceiling: number,
 ): SimpleStreamOptions {
-  return {
-    ...options,
-    onPayload: async (payload, model) => {
-      const rewritten = await options.onPayload?.(payload, model);
-      return clampOutputLimitFields(rewritten ?? payload, ceiling);
-    },
-  };
+  return withOutputLimitPayload(options, (payload) => clampOutputLimitFields(payload, ceiling));
 }
 
 export type ProviderResponseSnapshot = {
@@ -236,6 +246,7 @@ export type ProviderRetryController = {
   status?: () => number | undefined;
   /** Cause captured for the attempt that just failed, when the fetch rejected. */
   failure?: () => ProviderFetchFailure | undefined;
+  localFailure?: () => Error | undefined;
   onRetry?: (input: {
     error: ClassifiedAgentError;
     phase: ProviderRetryPhase;
@@ -304,22 +315,19 @@ function serverRetryDelayMs(
   maxDelayMs: number,
   now: number,
 ): number | undefined {
-  const retryAfterMs = headerValue(headers, "retry-after-ms");
-  if (retryAfterMs !== undefined && retryAfterMs.trim() !== "") {
+  const retryAfterMs = headerValue(headers, "retry-after-ms")?.trim();
+  if (retryAfterMs) {
     const parsed = Number.parseFloat(retryAfterMs);
     if (!Number.isNaN(parsed)) return boundedServerDelay(parsed, maxDelayMs);
   }
-
-  const retryAfter = headerValue(headers, "retry-after");
-  if (retryAfter !== undefined && retryAfter.trim() !== "") {
+  const retryAfter = headerValue(headers, "retry-after")?.trim();
+  if (retryAfter) {
     const seconds = Number.parseFloat(retryAfter);
     if (!Number.isNaN(seconds)) {
       return boundedServerDelay(seconds * 1_000, maxDelayMs);
     }
     const dateMs = Date.parse(retryAfter) - now;
-    if (!Number.isNaN(dateMs)) {
-      return boundedServerDelay(dateMs, maxDelayMs);
-    }
+    if (!Number.isNaN(dateMs)) return boundedServerDelay(dateMs, maxDelayMs);
   }
   return undefined;
 }
@@ -398,7 +406,7 @@ export function delayWithAbort(
     const onAbort = () => {
       if (timeout) clearTimeout(timeout);
       signal?.removeEventListener("abort", onAbort);
-      reject(Object.assign(new Error("Request aborted"), { name: "AbortError" }));
+      reject(requestAbortedError());
     };
     timeout = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -464,10 +472,11 @@ export function captureProviderResponse(
 }
 
 function normalizeRateLimitMessage(message: AssistantMessage): AssistantMessage {
-  // A previous HTTP response is not evidence about a later local failure.
+  // A previous HTTP response is not evidence about a later local or terminal failure.
   if (readLocalRequestErrorDetails(message)) return message;
   const errorMessage = message.errorMessage ?? "";
   if (/^\s*429\b/.test(errorMessage)) return message;
+  if (!classifyAgentError(message).retriable) return message;
   return {
     ...message,
     errorMessage: `429: ${errorMessage || "provider rate limited"}`,
@@ -480,6 +489,7 @@ function setupErrorMessage(
   aborted: boolean,
 ): AssistantMessage {
   const local = readLocalRequestErrorDetails(error);
+  const jsName = jsRuntimeErrorName(error);
   const message: AssistantMessage = {
     role: "assistant",
     content: [],
@@ -497,12 +507,42 @@ function setupErrorMessage(
     stopReason: aborted ? "aborted" : "error",
     errorMessage: local
       ? (aborted ? "Request aborted" : local.message)
-      : error instanceof Error ? error.message : String(error),
+      : error instanceof Error
+        ? error.message.trim() ? error.message : error.name
+        : String(error),
     ...(!aborted && local ? { errorDetails: local } : {}),
     timestamp: Date.now(),
   };
-  // Preserve the original exception for local diagnostics, not JSON/UI events.
-  return local ? Object.defineProperty(message, "cause", { value: error }) : message;
+  // Preserve explicit local markers verbatim; for non-retriable JS runtime
+  // throws, retain only a shallow name/message stub with the canonical built-in
+  // error name so arbitrary Error graphs (and nested `.cause.status`) are never
+  // pinned in session history.
+  if (local) return Object.defineProperty(message, "cause", { value: error });
+  if (
+    !aborted &&
+    jsName &&
+    error instanceof Error &&
+    !classifyAgentError(error).retriable
+  ) {
+    const stub = Object.assign(new Error(error.message), { name: jsName });
+    return Object.defineProperty(message, "cause", { value: stub });
+  }
+  return message;
+}
+
+function endStreamWithError(
+  outer: AssistantMessageEventStream,
+  model: Model<Api>,
+  error: unknown,
+  aborted: boolean,
+): void {
+  const message = setupErrorMessage(model, error, aborted);
+  outer.push({
+    type: "error",
+    reason: message.stopReason === "aborted" ? "aborted" : "error",
+    error: message,
+  });
+  outer.end(message);
 }
 
 type StreamFactory = (
@@ -548,12 +588,15 @@ export function createProviderRetryStream(
       });
       const inner = opened instanceof Promise ? await opened : opened;
       let sawStart = false;
+      let preStreamTerminal = false;
       let retry:
         | { error: ClassifiedAgentError; attempt: number }
         | undefined;
       let opaqueLimitRejection: ClassifiedAgentError | undefined;
 
       for await (const event of inner) {
+        const localFailure = controller.localFailure?.();
+        if (localFailure) throw localFailure;
         if (event.type === "start") sawStart = true;
         if (
           !sawStart &&
@@ -578,6 +621,7 @@ export function createProviderRetryStream(
             opaqueLimitRejection = error;
             break;
           }
+          if (!error.retriable) preStreamTerminal = true;
           const attempt = error.details?.origin === "local"
             ? undefined : controller.claim(error, "request");
           if (attempt !== undefined) {
@@ -586,6 +630,7 @@ export function createProviderRetryStream(
           }
         }
         const forwardedEvent =
+          !preStreamTerminal &&
           event.type === "error" &&
           event.reason === "error" &&
           controller.status?.() === 429
@@ -606,7 +651,9 @@ export function createProviderRetryStream(
       if (!retry) {
         const result = await inner.result();
         const finalResult =
-          result.stopReason === "error" && controller.status?.() === 429
+          !preStreamTerminal &&
+          result.stopReason === "error" &&
+          controller.status?.() === 429
             ? normalizeRateLimitMessage(result)
             : result;
         outer.end(finalResult);
@@ -639,13 +686,7 @@ export function createProviderRetryStream(
     const aborted =
       options.signal?.aborted ||
       (error instanceof Error && error.name === "AbortError");
-    const message = setupErrorMessage(model, error, Boolean(aborted));
-    outer.push({
-      type: "error",
-      reason: message.stopReason === "aborted" ? "aborted" : "error",
-      error: message,
-    });
-    outer.end(message);
+    endStreamWithError(outer, model, error, Boolean(aborted));
   });
 
   return outer;
@@ -714,27 +755,17 @@ export function withStreamIdleTimeout(
     for (;;) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const idle = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(streamIdleTimeoutMessage(timeoutMs))),
-          timeoutMs,
-        );
+        timer = setTimeout(() => reject(new Error()), timeoutMs);
       });
       let step: IteratorResult<AssistantMessageEvent>;
       try {
         step = await Promise.race([iterator.next(), idle]);
       } catch {
         clearTimeout(timer);
-        // Stop the abandoned request before exposing the failure to its
-        // retry owner. Draining alone would leave network work running.
+        // Stop the abandoned request before exposing the failure to its retry owner.
         onStall?.();
         drainAbandonedStream(iterator);
-        const message = setupErrorMessage(
-          model,
-          new Error(streamIdleTimeoutMessage(timeoutMs)),
-          false,
-        );
-        outer.push({ type: "error", reason: "error", error: message });
-        outer.end(message);
+        endStreamWithError(outer, model, new Error(streamIdleTimeoutMessage(timeoutMs)), false);
         return;
       }
       clearTimeout(timer);
@@ -743,17 +774,9 @@ export function withStreamIdleTimeout(
         return;
       }
       outer.push(step.value);
-      if (step.value.type === "done" || step.value.type === "error") {
-        return;
-      }
+      if (step.value.type === "done" || step.value.type === "error") return;
     }
-  })().catch((error) => {
-    // The driver only rejects on a programming error; surface it the way the
-    // retry adapter does so a consumer never waits on a dead wrapper.
-    const message = setupErrorMessage(model, error, false);
-    outer.push({ type: "error", reason: "error", error: message });
-    outer.end(message);
-  });
+  })().catch((error) => endStreamWithError(outer, model, error, false));
 
   return outer;
 }

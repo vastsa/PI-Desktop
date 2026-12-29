@@ -636,6 +636,27 @@
   app-region: drag;
 }
 
+/*
+ * The clamp above ends the bar short of the fixed window-controls band, so
+ * on Windows/Linux the strip between the two would stay uncovered and let
+ * transcript rows scrolling underneath peek through as clipped text
+ * fragments (issue #2759). Paint that strip opaque from a pseudo-element:
+ * it stays outside the drag rectangle, and it is gated on "no work panel"
+ * because an open dock owns that lane with its own header tone.
+ */
+.app-shell:not(:has(.work-panel)) .conversation-topbar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: calc(
+    var(--ds-work-panel-toggle-right) + var(--ds-work-panel-toggle-size) +
+      8px - var(--ct-inline-padding) - var(--ds-window-controls-width)
+  );
+  background: var(--ds-bg-primary);
+}
+
 .conversation-topbar.ct-collapsed {
   /* The out-of-flow .ct-lead reserves no space of its own, so the title's
    * offset is the inset plus the 28px button and .ct-left's 8px gap. */

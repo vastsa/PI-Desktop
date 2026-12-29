@@ -1,4 +1,5 @@
 /** Host-owned provenance and delivery projections for durable session collaboration. */
+import type { SessionThinkingLevel, ThinkingLevel } from "./types/models.js";
 export type SessionMessageKind = "task" | "message" | "completion";
 export type CompletionSource = { messageId: string; sourceSessionId: string; sourceTitle: string; replyToMessageId: string };
 export type SessionMessageStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -46,6 +47,8 @@ export type SessionCollaborationSummary = {
   status: "idle" | "waiting_permission" | SessionMessageStatus;
   observedAt: string;
   modelKey?: string;
+  /** Persisted effective session setting, verified from host-owned state. */
+  thinkingLevel?: SessionThinkingLevel;
   providerName?: string;
   modelName?: string;
   createdBySession?: SessionReference;
@@ -104,6 +107,8 @@ export type SessionCollaborationSpawnRequest = {
   task: string;
   title?: string;
   modelKey?: string;
+  /** Explicit session thinking level; omitted preserves the source-session inheritance behavior. */
+  thinkingLevel?: ThinkingLevel;
   notifyOnCompletion?: boolean;
   idempotencyKey?: string;
 };
@@ -113,6 +118,9 @@ export type SessionCollaborationDelivery = {
   messageId: string;
   status: SessionMessageStatus;
   turnId?: string;
+  /** Effective values reported by the host for a spawned session. */
+  modelKey?: string;
+  thinkingLevel?: SessionThinkingLevel;
 };
 
 /** The same framing is used for live prompts and restored model history. */

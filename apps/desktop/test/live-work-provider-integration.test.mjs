@@ -166,6 +166,7 @@ for (const profile of profiles) {
             updatedAt: "2026-09-29T00:00:00.000Z",
           };
         },
+        async containsMessage() { return false; },
         async history() { return { items: [], hasMore: false }; },
       },
       approvals: {

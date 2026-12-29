@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PluginViewScope } from "@pi-desktop/shared";
+import type { PluginViewOpenIntent } from "../../lib/plugin-view-open-request";
 import { api } from "../../lib/api";
 import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
 import { useAppStore } from "../../stores/app-store";
@@ -12,6 +13,7 @@ export type PluginViewSurfaceInput = {
   sessionId?: string;
   location?: string;
   tabId?: string;
+  openRequest?: PluginViewOpenIntent;
   scope?: PluginViewScope;
 };
 
@@ -38,6 +40,7 @@ export function usePluginViewSurface({
   sessionId,
   location,
   tabId,
+  openRequest,
   scope = "global",
 }: PluginViewSurfaceInput) {
   const projectPath = useAppStore((state) =>
@@ -51,6 +54,8 @@ export function usePluginViewSurface({
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const locationRef = useRef(location);
   locationRef.current = location;
+  const requestRef = useRef(openRequest);
+  requestRef.current = openRequest;
   const viewLocation = pluginId === "pi.browser" && viewId === "browser" ? undefined : location;
   const [failed, setFailed] = useState(false);
   /** Bumped by `retry` to open the view again after a failure. */
@@ -85,8 +90,16 @@ export function usePluginViewSurface({
   useEffect(() => {
     let current = true;
     const open = () => {
-      void api.pluginViewOpen(pluginId, viewId, { sessionId: sessionRef.current, location: locationRef.current, tabId }).then(
+      const owner = sessionRef.current;
+      const request = requestRef.current;
+      void api.pluginViewOpen(pluginId, viewId, {
+        sessionId: owner, location: locationRef.current, tabId,
+        ...(request ? { requestId: request.id, restoreOnly: request.handled === true } : {}),
+      }).then(
         () => {
+          if (owner && tabId && request) {
+            useAppStore.getState().acknowledgePluginViewOpen(owner, tabId, request.id);
+          }
           if (current) setFailed(false);
         },
         () => {
@@ -103,7 +116,7 @@ export function usePluginViewSurface({
       current = false;
       off();
     };
-  }, [pluginId, viewId, page, viewLocation, tabId, attempt]);
+  }, [pluginId, viewId, page, viewLocation, tabId, openRequest?.id, attempt]);
 
   useEffect(() => {
     const surface = surfaceRef.current;

@@ -71,6 +71,9 @@ test("launcher renderer supports keyboard selection and has no window controls",
   // Opening goes through the launcher channels, which can carry a payload.
   assert.match(launcher, /api\.launcherOpenPlugin\(/);
   assert.match(launcher, /api\.launcherOpenApp\(/);
+  assert.match(launcher, /formatLauncherShortcut\(/);
+  assert.match(launcher, /resolveLauncherBrowseView\(/);
+  assert.doesNotMatch(launcher, /platform === "darwin" \? "⌥ Space" : "Alt \+ Space"/);
   assert.match(launcher, /loadPromiseRef/);
   assert.match(launcher, /inputRef\.current\?\.focus\(\)/);
   assert.doesNotMatch(launcher, /requestAnimationFrame\(\(\) => inputRef/);

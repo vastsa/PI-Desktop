@@ -310,16 +310,14 @@ fn elapsed_schema_29_upgrade_preserves_populated_runs_queue_and_backup() {
     assert_eq!(version, SCHEMA_VERSION);
     for state in LEGACY_STATES {
         let run = repository::owned(db.conn(), state, state).unwrap();
-        assert_eq!(run.state.as_str(), state);
-        assert_eq!(
-            (
-                run.revision,
-                run.tokens_used,
-                run.created_at,
-                run.updated_at
-            ),
-            (7, 321, 1, 2)
-        );
+        let expected_state =
+            if matches!(state, "running" | "waiting" | "paused" | "budget_exhausted") {
+                "stopped"
+            } else {
+                state
+            };
+        assert_eq!(run.state.as_str(), expected_state);
+        assert_eq!((run.revision, run.tokens_used, run.created_at), (7, 321, 1));
         assert_eq!(run.input, "saved objective");
         assert_clock(&db, &run, 0, None);
     }
@@ -354,6 +352,7 @@ fn elapsed_schema_29_upgrade_preserves_populated_runs_queue_and_backup() {
         .unwrap();
     assert_eq!(count, 6);
     let mut legacy = repository::owned(db.conn(), "running", "running").unwrap();
+    legacy.state = RunState::Running;
     repository::save_at(db.conn(), &mut legacy, 50_000).unwrap();
     assert_clock(&db, &legacy, 0, Some(50_000));
     legacy.set_state(RunState::Paused);

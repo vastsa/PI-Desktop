@@ -46,7 +46,7 @@ export function useLanWebUiAdmin() {
     };
   }, [refresh]);
 
-  const running = view?.running === true;
+  const running = view?.running === true || view?.publicAccess?.running === true;
   useEffect(() => {
     if (!running) return;
     // Keep relative activity times and expired requests fresh without fast polling.
@@ -66,9 +66,13 @@ export function useLanWebUiAdmin() {
       setView(next);
       setLoadFailed(false);
       setError(next.error);
-      return next.error === null;
+      return action.kind === "public" ? next.publicAccess?.error === null : next.error === null;
     } catch {
-      if (active.current && ticket === generation.current) setError("FAILED");
+      if (active.current && ticket === generation.current) {
+        if (action.kind === "public") {
+          setView((current) => current?.publicAccess ? { ...current, publicAccess: { ...current.publicAccess, error: "FAILED" } } : current);
+        } else setError("FAILED");
+      }
       return false;
     } finally {
       acting.current = false;

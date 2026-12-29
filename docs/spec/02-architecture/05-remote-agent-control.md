@@ -1,7 +1,7 @@
 # Remote Agent Control Target Architecture
 
 - Status: Target specification; post-MVP
-- Decision: D373 / ADR 0205, amended by D374 and D375
+- Decision: D373 / ADR 0205, amended by D374, D375, D696 and D697
 - Scope: Remote observation and control of a PI-Desktop Agent Host
 - Source of truth: `03-runtime/19-remote-agent-control-protocol.md`
 
@@ -34,6 +34,12 @@ issues #176 and #140. The second is an outbound messaging integration that
 runs beside the Host (issue #100). Gateway routing and browser access remain
 fully specified here and in the protocol, but they are unscheduled until a
 demand signal or product decision schedules them.
+
+D696 schedules a third topology: the user's own browser or app connects directly
+to Desktop, which becomes a Host over the same `AgentHost` module
+([unified control](../../adr/racp-unified-control.md)). The listener is opt-in,
+and it supersedes the statements below that leave browser access unscheduled or
+assign it to `RACP-HTTP`. The Gateway stays unscheduled.
 
 ## 2. Design principles
 
@@ -186,13 +192,15 @@ descriptors without a Host ID remain readable. Disconnect does not kill a Host
 that other clients may use. Readiness is used for offline browse/files/shell
 discovery; tool execution itself never reconnects and replays a failed call.
 
-**Version realignment.** A paired Host is pinned to the release that installed
-it, so a desktop upgrade leaves it behind. Readiness therefore compares the
-running Host against *this desktop's* release — never against the version
-recorded at pairing time — and the RACP handshake is checked for the additive
-workspace services a remote project needs. On a mismatch the desktop re-runs the
-same verified SSH install from the stored SSH descriptor and the encrypted login
-password, adopts the forward it opened, and re-pairs in place (ADR 0327).
+**Live pairing and version realignment.** Under the deployment lock, an active
+Host issues one fresh token per device over the owner-only admin socket. A
+`pairingProtocol: 1` Host can serve multiple Desktop releases after identity,
+RACP protocol and workspace capability checks. Legacy readiness still requires
+a matching release. A busy, incompatible or legacy owner is never stopped by
+pairing or realignment. Schedule its upgrade during an idle maintenance window.
+Only an idle installation may be replaced, after checking the SQLite schema
+read-only with the verified runtime. Realignment uses the stored SSH descriptor
+and encrypted login password and checks the saved identity before pairing.
 Automatic attempts are limited to one per release per host with a cooldown after
 a failure, an explicit user reconnect may retry, and a realignment that does not
 help surfaces the original mismatch instead of hiding it. A direct URL pairing,
@@ -226,6 +234,19 @@ is independently enforced. No failed remote call falls back to the local runner,
 and no mutation is automatically retried. The opaque local project identity is
 never resolved as a directory on either machine.
 
+For [remote project Skills](../../adr/remote-project-skills.md), the paired
+Host serves `workspace/files` operations `skills.list` (canonical workspace
+path) and `skills.read` (path plus a bare Skill ID). The list contains only
+`id`, `name`, optional `description`, relative `path` and `sizeBytes` per
+entry. Read returns the selected metadata and body, or two nulls when absent.
+Remote host-core scans without a Host session or the remote global registry.
+Desktop host-core resolves the local project binding and merges validated
+metadata with locally activated globals. A failed listing is not evidence
+that project activation records should be removed. Older Hosts can reject
+these operations without affecting other workspace file operations; their
+sessions then advertise only local globals with project overrides. Any other
+listing failure advertises no user Skill.
+
 `workspace/files` with `operation: "instructions"` loads only recognized root
 repository instructions, contained by the remote canonical root. Desktop merges
 them after its own local global defaults before launching the local Agent. It
@@ -247,8 +268,11 @@ Existing remote Agent histories remain reachable through their previous backend.
 Their session capabilities and opaque history cursors remain enforced; this does
 not grant them local project paths or change their persisted ownership.
 `remoteHostBrowseProjects` forwards only validated Host/path input to
-`project/browse` and validates returned directory entries. See
-[Local Agent remote workspace tools](../../adr/local-agent-remote-workspace-tools.md).
+`project/browse` and validates returned directory entries. The Host's canonical
+browse root defaults to the login user's home. It has no selectable parent.
+Browsing and typed-path creation both preserve `REMOTE_PATH_FORBIDDEN` and
+`REMOTE_PATH_NOT_FOUND` as localized errors without exposing Host diagnostics.
+See [Local Agent remote workspace tools](../../adr/local-agent-remote-workspace-tools.md).
 The broader R2 target below is not an acceptance claim for every transport feature.
 
 Reconnect rebuilds SSH forwarding and RACP subscriptions, acknowledges durable
@@ -593,6 +617,9 @@ fix the Gateway identity source to the PI account service.
 D385 (2026-09-10) made remote control user-local by construction: no
 project-operated identity or account service, Host-issued device credentials
 everywhere, and a Gateway only as a self-hosted relay.
+
+D696 and D697 (2026-12-29) added the direct Desktop Host topology, one `RACP-WS`
+contract for every client, and the Noise channel for native clients.
 
 ### Unpublished SSH target feedback (#1707)
 

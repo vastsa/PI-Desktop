@@ -15,7 +15,8 @@ import { subagentModelBinding } from "./subagent-model-binding.js";
  * Pi 1.5.1 Anthropic message threads keep one continuation slot per session
  * id. Desktop's side requests share the conversation's session id for gateway
  * affinity, so they must neither continue nor replace that slot, and the
- * runtime must release it when the session's runtime is disposed.
+ * runtime must release it when the session's runtime is disposed, but not when
+ * an idle runtime is released to be rebuilt (#2798).
  */
 
 type ThreadField = { type: "create" } | { type: "continue"; previous_message_id: string };
@@ -159,5 +160,30 @@ describe("Anthropic message threads with Desktop side requests", () => {
     await second.prompt("Third question");
     expect(requests).toHaveLength(3);
     expect(threadType(requests[2])).toBe("create");
+  });
+  it("keeps the session's thread when an idle runtime is released and rebuilt", async () => {
+    const { baseUrl, requests } = await anthropicGateway();
+    const provider = anthropicProvider(baseUrl);
+    const first = createRuntime("released-session", provider);
+    await first.prompt("First question");
+    await first.prompt("Second question");
+    expect(threadType(requests[1])).toBe("continue");
+    await first.dispose({ keepProviderState: true });
+
+    // The rebuilt runtime continues where the released one left off, as the
+    // released one would have.
+    const createdAt = "2026-11-18T10:00:00.000Z";
+    const history: UiMessage[] = [
+      { id: "u1", role: "user", content: "First question", createdAt, status: "complete" },
+      { id: "a1", role: "assistant", content: "Reply 1.", createdAt, status: "complete" },
+      { id: "u2", role: "user", content: "Second question", createdAt, status: "complete" },
+      { id: "a2", role: "assistant", content: "Reply 2.", createdAt, status: "complete" },
+    ];
+    const second = createRuntime("released-session", provider, history);
+    cleanups.push(async () => { await second.dispose(); });
+    await second.prompt("Third question");
+    expect(requests).toHaveLength(3);
+    expect(requests[2].thread).toEqual({ type: "continue", previous_message_id: "msg_2" });
+    expect(requests[2].messages).toHaveLength(1);
   });
 });

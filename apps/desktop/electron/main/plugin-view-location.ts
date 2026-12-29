@@ -20,13 +20,14 @@ import { applyPluginViewContext, type PluginViewContext } from "./plugin-view-sc
 
 /** Query parameter carrying the initial location into a view's entry URL. */
 export const PLUGIN_VIEW_LOCATION_PARAM = "piViewOpen";
+export const PLUGIN_VIEW_REQUEST_PARAM = "piViewOpenRequestId";
 
 /** Event carrying a later location into an already loaded view. */
 export const PLUGIN_VIEW_LOCATION_EVENT = "view:open";
 
 /** What a request for a location means for the view that receives it. */
 export type PluginViewLocationDelivery =
-  /** Nothing to do: no location, or the view already shows this one. */
+  /** No location, a duplicate identity, or an unchanged legacy location. */
   | { kind: "none" }
   /** The document has not run yet, so restart it against the new URL. */
   | { kind: "reload"; location: string }
@@ -52,10 +53,14 @@ export function viewEntryUrl(
   htmlPath: string,
   location: string | null,
   context?: PluginViewContext,
+  requestId?: string,
 ): string {
   const url = pathToFileURL(htmlPath);
   applyPluginViewContext(url, context);
-  if (location) url.searchParams.set(PLUGIN_VIEW_LOCATION_PARAM, location);
+  if (location) {
+    url.searchParams.set(PLUGIN_VIEW_LOCATION_PARAM, location);
+    if (requestId) url.searchParams.set(PLUGIN_VIEW_REQUEST_PARAM, requestId);
+  }
   return url.toString();
 }
 
@@ -70,8 +75,11 @@ export function planLocationDelivery(
   previous: string | null,
   next: string | null,
   loaded: boolean,
+  identity?: { previousRequestId?: string; requestId?: string },
 ): PluginViewLocationDelivery {
-  if (!next || next === previous) return { kind: "none" };
+  if (!next || (identity?.requestId
+    ? identity.requestId === identity.previousRequestId
+    : next === previous)) return { kind: "none" };
   if (!loaded) return { kind: "reload", location: next };
   return { kind: "event", location: next };
 }

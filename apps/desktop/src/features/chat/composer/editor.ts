@@ -4,19 +4,13 @@ import {
   formatFileInsert,
 } from "@pi-desktop/shared";
 import type { ComposerPluginPart } from "../../../lib/composer-smart-stop";
+import { chatNodeKind, chatNodeMonogram, localFileLabel, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { ComposerFileReference } from "./model";
 import { fileLineLabel, type FileLineRange } from "@pi-desktop/shared";
 
 export { type ComposerFileReference } from "./model";
 
 let composerFileReferenceSequence = 0;
-
-const CODE_FILE_PATTERN =
-  /\.(cjs|css|go|java|js|json|jsx|kt|mjs|php|py|rb|rs|sh|sql|svelte|swift|toml|ts|tsx|vue|ya?ml)$/i;
-const ARCHIVE_FILE_PATTERN = /\.(7z|bz2|gz|jar|rar|tar|zip)$/i;
-const SHEET_FILE_PATTERN = /\.(csv|ods|xls|xlsx)$/i;
-const AUDIO_FILE_PATTERN = /\.(flac|m4a|mp3|ogg|wav|webm)$/i;
-const VIDEO_FILE_PATTERN = /\.(avi|mkv|m4v|mov|mp4|webm)$/i;
 
 /** Paste/scratch files keep absolute paths; `@` entries are workspace-relative. */
 export function isPersistedScratchReference(path: string): boolean {
@@ -55,9 +49,13 @@ export function createFileReference(
     id: `composer-file-${composerFileReferenceSequence}`,
     sessionId,
     path,
-    // Catalog and plugin labels are not filenames.
+    // Catalog, task, and plugin labels are not filenames.
     name:
-      isPluginMark(metadata) || metadata?.kind === "session" || metadata?.kind === "agent" || metadata?.kind === "skill"
+      isPluginMark(metadata) ||
+      metadata?.kind === "session" ||
+      metadata?.kind === "agent" ||
+      metadata?.kind === "skill" ||
+      metadata?.kind === "task"
         ? (preferredName ?? "")
         : fileReferenceLabel(path, preferredName),
     kind: metadata?.kind ?? (isImageFilePath(path) ? "image" : "file"),
@@ -342,27 +340,45 @@ const CHIP_ICON_SVG: Record<string, string> = {
   agent:
     '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   skill: '<path d="M12 7c-2-2-6-3-10-2v14c4-1 8 0 10 2 2-2 6-3 10-2V5c-4-1-8 0-10 2Zm0 0v14"/>',
+  plan: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+  goal: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  task: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   fold: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
 };
 
+/** The node family a chip belongs to; the stylesheet maps each to one hue. */
+export type ChipKind = ChatNodeKind;
+
+/**
+ * The node family a reference belongs to. Position does not change it: a
+ * positioned code file (`editor.ts (320:470)`) is still a code file, so the
+ * chip's hue and badge describe what the node is rather than how it opens.
+ * Classification is shared with the transcript chips (lib/chat-node-kind).
+ */
+export function chipKind(reference: ComposerFileReference): ChipKind {
+  return chatNodeKind({
+    kind: reference.kind,
+    name: reference.name,
+    mimeType: reference.mimeType,
+    plugin: reference.plugin,
+  });
+}
+
+/**
+ * The glyph key. A positioned reference reads as a text range rather than a
+ * preview target, so it never takes the image glyph.
+ */
 function chipIconKey(reference: ComposerFileReference): string {
-  if (reference.plugin?.kind === "mark") return "plugin";
-  if (reference.plugin?.kind === "fold") return "fold";
-  if (reference.kind === "session") return "session";
-  if (reference.kind === "agent" || reference.kind === "skill") return reference.kind;
-  if (reference.kind === "directory") return "dir";
-  if (reference.lineRange) return "file";
-  const mime = reference.mimeType ?? "";
-  if (reference.kind === "image" || mime.startsWith("image/")) return "image";
-  const name = reference.name;
-  if (CODE_FILE_PATTERN.test(name) || /javascript|typescript|json|python/i.test(mime)) {
-    return "code";
+  if (reference.kind === "task") {
+    return reference.path === "goal" ? "goal" : "plan";
   }
-  if (ARCHIVE_FILE_PATTERN.test(name) || /zip|compressed|tar$/i.test(mime)) return "archive";
-  if (SHEET_FILE_PATTERN.test(name) || /csv|spreadsheet/i.test(mime)) return "sheet";
-  if (AUDIO_FILE_PATTERN.test(name) || mime.startsWith("audio/")) return "audio";
-  if (VIDEO_FILE_PATTERN.test(name) || mime.startsWith("video/")) return "video";
-  return "file";
+  const kind = chipKind(reference);
+  return reference.lineRange && kind === "image" ? "file" : kind;
+}
+
+/** The extension monogram a file chip wears instead of a glyph (`TS`, `MD`, `ZIP`). */
+export function chipMonogram(reference: ComposerFileReference): string | null {
+  return chatNodeMonogram(chipKind(reference), reference.name);
 }
 
 function chipSvg(key: string, size = 13): string {
@@ -370,8 +386,16 @@ function chipSvg(key: string, size = 13): string {
 }
 
 export function isEditableTextReference(reference: ComposerFileReference): boolean {
-  if (reference.localReference || reference.lineRange) return false;
-  if (isPluginMark(reference) || reference.kind === "directory" || reference.kind === "agent" || reference.kind === "skill") return false;
+  if (reference.localReference || reference.lineRange || reference.path.startsWith("pi-draft-ref:")) return false;
+  if (
+    isPluginMark(reference) ||
+    reference.kind === "directory" ||
+    reference.kind === "agent" ||
+    reference.kind === "skill" ||
+    reference.kind === "task"
+  ) {
+    return false;
+  }
   return reference.mimeType?.toLowerCase() === "text/plain" || /\.txt$/i.test(reference.name);
 }
 
@@ -389,13 +413,19 @@ function buildChipElement(
   chip.className = "composer-chip";
   chip.contentEditable = "false";
   chip.dataset.token = token;
+  // The kind picks the chip's hue and badge: it is the node's type, not its state.
+  chip.dataset.kind = chipKind(reference);
   // A mark names the plugin that put it there where a file names its path.
-  const origin = isPluginMark(reference)
-    ? (reference.plugin?.pluginId ?? "")
-    : composerMentionText(reference) ?? reference.path;
+  const origin =
+    reference.kind === "task"
+      ? `/${reference.path}`
+      : isPluginMark(reference)
+        ? (reference.plugin?.pluginId ?? "")
+        : composerMentionText(reference) ?? reference.path;
   if (isPluginMark(reference)) chip.dataset.pluginMark = reference.plugin?.kind;
   if (reference.kind === "agent") chip.dataset.agent = reference.path;
   if (reference.kind === "skill") chip.dataset.skill = reference.path;
+  if (reference.kind === "task") chip.dataset.taskMode = reference.path;
   chip.title = origin;
   // An image keeps the compact chip and opens its preview, a session chip opens
   // that conversation, and only plain text expands into editable draft text.
@@ -435,17 +465,38 @@ function buildChipElement(
 
   const icon = document.createElement("span");
   icon.className = "composer-chip-icon";
-  icon.innerHTML = chipSvg(chipIconKey(reference), 13);
+  // The glyph or monogram repeats the chip's aria-label; hide it from assistive
+  // technology the way the transcript chip does.
+  icon.setAttribute("aria-hidden", "true");
+  const monogram = chipMonogram(reference);
+  if (monogram) {
+    // A file wears its extension instead of a glyph: `TS`, `MD`, `ZIP`. The
+    // badge is painted from the attribute (`[data-mono]::before`), never a text
+    // node, so selecting and copying across chips never picks it up.
+    icon.dataset.mono = monogram;
+  } else {
+    icon.innerHTML = chipSvg(chipIconKey(reference), 13);
+  }
 
   const nameSpan = document.createElement("span");
   nameSpan.className = "composer-chip-name";
   nameSpan.textContent = label;
   if (reference.localReference && reference.size !== undefined) {
-    const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, reference.size)) / 10));
-    const size = reference.size / 1024 ** unit;
-    nameSpan.textContent += ` · ${Number(size.toFixed(1))} ${["B", "KiB", "MiB", "GiB"][unit]}`;
+    nameSpan.textContent = localFileLabel(reference.name, reference.size);
     chip.title += ` (${reference.size} B)`;
     chip.setAttribute("aria-label", `${reference.name} — ${chip.title}`);
+  }
+
+  // A positioned reference keeps its `(start:end)` suffix as a quieter mono run:
+  // the file name stays the loudest part of the tag.
+  const rangeSuffix =
+    reference.lineRange && !reference.localReference ? label.slice(reference.name.length) : "";
+  if (rangeSuffix) {
+    nameSpan.textContent = reference.name;
+    const extra = document.createElement("span");
+    extra.className = "composer-chip-extra";
+    extra.textContent = rangeSuffix;
+    nameSpan.append(extra);
   }
 
   const remove = document.createElement("button");

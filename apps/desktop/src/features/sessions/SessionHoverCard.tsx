@@ -96,7 +96,8 @@ export function SessionHoverCard({
     return () => observer.disconnect();
   }, [target]);
 
-  const modeKey = session.mode === "plan" ? "chat.modePlan"
+  const modeKey = session.mode === "ptc" ? "chat.modePtc"
+    : session.mode === "plan" ? "chat.modePlan"
     : session.mode === "goal" ? "chat.modeGoal"
       : session.permissionMode === "auto" ? "chat.permissionAuto"
         : session.permissionMode === "accept-edits" ? "chat.permissionAcceptEdits"
@@ -185,7 +186,7 @@ export function SessionHoverCard({
         <div className="sidebar-session-hover-card-section">
           <span className="sidebar-session-hover-card-section-label">{t("sessionCollaboration.createdSessions")}</span>
           <ul className="sidebar-session-hover-card-session-links">
-            {summary.createdSessions.slice(0, 8).map((reference) => (
+            {summary.createdSessions.map((reference) => (
               <li key={reference.sessionId}>
                 {sessionReferenceAvailable(reference) ? (
                   <button

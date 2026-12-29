@@ -10,8 +10,8 @@ import { useEffect, useLayoutEffect } from "react";
 import { sessionAwaitsDecision, useHostSafetySurfaceMounted } from "../../lib/host-safety-layer";
 import { useAppStore } from "../../stores/app-store";
 import { pluginLayers } from "../renderer-layers/layer-stack";
-import { installRendererImportMap } from "./import-map";
 import { rendererLoadSpecs, rendererModules } from "./loader";
+import { syncHostUiSlots } from "./host-ui-slots";
 import "../renderer-slots/slot-shell.css";
 
 export function PluginRendererHost(): null {
@@ -22,12 +22,15 @@ export function PluginRendererHost(): null {
   const suspended = awaitsDecision || safetySurfaceMounted;
 
   useEffect(() => {
-    // Plugin modules import bare `react`: the map must exist before the first.
-    installRendererImportMap();
-    rendererModules.sync(rendererLoadSpecs(plugins, projectPath));
+    const specs = rendererLoadSpecs(plugins, projectPath);
+    syncHostUiSlots(plugins, projectPath);
+    rendererModules.sync(specs);
   }, [plugins, projectPath]);
 
-  useEffect(() => () => rendererModules.sync([]), []);
+  useEffect(() => () => {
+    syncHostUiSlots([], null);
+    rendererModules.sync([]);
+  }, []);
 
   // Before paint, so a decision never shows with a layer over it.
   useLayoutEffect(() => {

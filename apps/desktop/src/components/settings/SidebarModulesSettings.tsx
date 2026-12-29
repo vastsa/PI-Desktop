@@ -36,10 +36,7 @@ export function SidebarModulesSettings({
       {SIDEBAR_MODULES.map((module) => {
         const parent = "parent" in module ? module.parent : undefined;
         const label = t(`settings.sidebarModule.${module.id}`);
-        // The Scheduled entry only exists while scheduled tasks are on.
-        const unavailable =
-          (parent !== undefined && !sidebarModuleEnabled(modules, parent)) ||
-          (module.id === "scheduled" && settings.scheduledTasksEnabled === false);
+        const unavailable = parent !== undefined && !sidebarModuleEnabled(modules, parent);
         return (
           <SettingsRow key={module.id} title={label} nested={parent !== undefined}>
             <SettingsToggle

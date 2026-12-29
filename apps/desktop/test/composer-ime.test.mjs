@@ -81,7 +81,7 @@ test("an ideographic comma opens the slash menu from an empty draft (D405)", () 
   );
   assert.match(
     handler,
-    /pendingEditorCaretRef\.current = caret/,
+    /pendingEditorCaretRef\.current = (?:nextCaret|caret)/,
     "the caret must land after the substituted slash",
   );
 });

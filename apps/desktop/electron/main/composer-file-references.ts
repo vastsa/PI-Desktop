@@ -70,15 +70,7 @@ export async function pasteComposerClipboardFiles(
   paths: string[],
 ): Promise<ComposerPastedFile[]> {
   if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) throw new Error("invalid session id");
-  if (paths.length > 20) throw new Error("too many referenced files (maximum 20)");
-  const sources = await Promise.all(paths.map(async path => {
-    if (!isAbsolute(path)) throw new Error("file reference path must be absolute");
-    const canonical = await realpath(path);
-    const info = await stat(canonical);
-    if (!info.isFile()) throw new Error("selected path is not a file");
-    return { path: canonical, size: info.size };
-  }));
-  const importable = selectImportableComposerImages(sources);
+  const { sources, importable } = await classifyClipboardFiles(paths);
   const referencePaths = sources.filter((_, index) => !importable[index]).map(source => source.path);
   const imagePaths = sources.filter((_, index) => importable[index]).map(source => source.path);
   if (referencePaths.length > 0 && !projectPath) throw new Error("local file references require a local project");
@@ -93,6 +85,18 @@ export async function pasteComposerClipboardFiles(
     if (!file) throw new Error("pasted file result is missing");
     return file;
   });
+}
+
+export async function classifyClipboardFiles(paths: string[]) {
+  if (paths.length > 20) throw new Error("too many referenced files (maximum 20)");
+  const sources = await Promise.all(paths.map(async path => {
+    if (!isAbsolute(path)) throw new Error("file reference path must be absolute");
+    const canonical = await realpath(path);
+    const info = await stat(canonical);
+    if (!info.isFile()) throw new Error("selected path is not a file");
+    return { path: canonical, size: info.size };
+  }));
+  return { sources, importable: selectImportableComposerImages(sources) };
 }
 
 /** Refresh metadata only; reading contents still belongs to normal tool admission. */

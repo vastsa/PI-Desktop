@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { zstdDecompressSync } from "node:zlib";
 import { createModels, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
-import { buildProviderModel } from "../../../packages/agent-runtime/dist/provider-binding.js";
+import { buildProviderModel, createProviderModels } from "../../../packages/agent-runtime/dist/provider-binding.js";
 import {
   apiStyleForAdapter,
   bindingForCustomModelInfo,
@@ -189,6 +190,75 @@ test("GPT-6.2 Sol and Astra launch with bundled limits, prices and Pi transport 
       assert.equal(wire.compat.supportsToolSearch, true, `${vendorKey}/${modelId}`);
     }
   }
+});
+
+test("GPT-6.3 Astra sends a Responses turn with supported reasoning on OpenAI and ChatGPT", async () => {
+  const catalogPath = fileURLToPath(new URL("../resources/models.dev/api.json", import.meta.url));
+  const catalog = new ModelsDevCatalog({ catalogPath });
+  assert.equal(await catalog.ensureLoaded(), true);
+  const modelId = "gpt-6.3-astra";
+  const accountToken = `header.${Buffer.from(JSON.stringify({
+    "https://api.openai.com/auth": { chatgpt_account_id: "fixture" },
+  })).toString("base64url")}.signature`;
+  for (const [vendorKey, baseUrl, api, contextWindow, url] of [
+    ["openai", "https://api.openai.com/v1", "openai-responses", 1_050_000, "https://api.openai.com/v1/responses"],
+    ["openai-codex", "https://chatgpt.com/backend-api", "openai-codex-responses", 272_000, "https://chatgpt.com/backend-api/codex/responses"],
+  ]) {
+    const target = { providerId: "account", vendorKey, modelId, baseUrl, apiStyle: resolveApiStyle(api) };
+    const config = catalog.modelConfigFor(target);
+    assert.equal(config.source, "models.dev", vendorKey);
+    assert.equal(modelInfoFromModelsDev(catalog.findModel(target), "account").contextWindow, contextWindow);
+    assert.equal(config.contextWindow, contextWindow);
+    assert.equal(config.maxTokens, 128_000);
+    assert.equal(config.cost.input, 8);
+    assert.equal(config.cost.output, 40);
+    assert.deepEqual(config.supportedThinkingLevels, ["low", "medium", "high", "xhigh", "max"]);
+    assert.deepEqual(config.transcriptBinding, { modelId, api, baseUrl });
+    const provider = { ...target, id: "account", name: "Fixture", supportsReasoning: true,
+      supportedThinkingLevels: config.supportedThinkingLevels, modelConfig: config,
+      ...(vendorKey === "openai-codex"
+        ? { apiKey: "", authKind: "oauth", resolveAuth: async () => ({ apiKey: accountToken }) }
+        : { apiKey: "fixture", authKind: "api_key" }),
+    };
+    const model = buildProviderModel(provider);
+    assert.equal(model.compat.supportsToolSearch, true);
+    assert.equal(model.compat.supportsMidConvoSystemMessages, true);
+    const models = createProviderModels(provider, model);
+    let request;
+    const result = await models.streamSimple(model, {
+      messages: [{ role: "user", content: "Check the project", timestamp: 1 }],
+    }, {
+      reasoning: "max",
+      transport: "sse",
+      maxRetries: 0,
+      fetch: async (input, init) => {
+        request = new Request(input, init);
+        const item = { id: "msg_fixture", type: "message", role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: "Project checked.", annotations: [] }] };
+        const events = [
+          { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+          { type: "response.output_text.delta", output_index: 0, content_index: 0, delta: "Project checked." },
+          { type: "response.output_item.done", output_index: 0, item },
+          { type: "response.completed", response: { id: "fixture", status: "completed", output: [item] } },
+        ];
+        return new Response(
+          events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    }).result();
+    assert.equal(result.stopReason, "stop", result.errorMessage);
+    assert.equal(result.content.find((block) => block.type === "text")?.text, "Project checked.");
+    assert.equal(request?.url, url);
+    const body = request.headers.get("content-encoding") === "zstd"
+      ? JSON.parse(zstdDecompressSync(Buffer.from(await request.arrayBuffer())).toString("utf8"))
+      : await request.json();
+    assert.equal(body.model, modelId);
+    assert.equal(body.reasoning?.effort, "max");
+    assert.equal(body.input.find((item) => item.role === "user").content[0].text, "Check the project");
+  }
+  assert.equal(catalog.modelConfigFor({ modelId, vendorKey: "openai-codex", baseUrl: "https://relay.invalid/v1" })
+    .contextWindow, 1_050_000);
 });
 
 test("explicit account limits stay pinned over a later models.dev value", async (t) => {

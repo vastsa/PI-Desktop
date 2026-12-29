@@ -56,7 +56,7 @@ test("plan approval exposes only the artifact and follows the session permission
 });
 
 test("approval card omits validity details while the pending gate stays actionable", () => {
-  assert.doesNotMatch(approvalBar, /PLAN_APPROVAL_RECONCILE_RETRY_MS|window\.setTimeout|restorePendingPlan/);
+  assert.doesNotMatch(approvalBar, /PLAN_APPROVAL_RECONCILE_RETRY_MS|window\.setTimeout/);
   assert.doesNotMatch(approvalBar, /plan-approval-question|plan-approval-expiry|plan-approval-status|plan-approval-warning/);
   assert.match(approvalBar, /className="plan-approval-title"/);
   assert.match(approvalBar, /className="plan-approval-artifact"/);

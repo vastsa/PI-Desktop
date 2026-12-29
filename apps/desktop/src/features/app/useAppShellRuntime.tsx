@@ -7,20 +7,26 @@ import {
   keybindingDisplayParts,
   keybindingMatchesEvent,
   resolveFontScale,
+  resolveFontScaleReply,
   resolveKeybinding,
   type ShortcutPlatform,
 } from "@pi-desktop/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { openChatFind } from "../../components/ChatFind";
 import { installRendererApi } from "../../capture/renderer-api";
 import { StartupAnimation } from "../../components/StartupAnimation";
 import { StartupSplash } from "../../components/StartupSplash";
 import { api } from "../../lib/api";
+import { applyRendererPalette } from "../../lib/renderer-palette";
 import { scheduledWorkspaceCache } from "../scheduled/scheduled-workspace-cache";
 import { composerSuggestion } from "../chat/composer/plugins/suggestion-bridge";
+import { mountSuggestionControls } from "../chat/composer/plugins/suggestion-controls";
 import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
+import { startGoalsSync } from "../goals/goals-sync";
+import { startExpertsSync } from "../experts/experts-sync";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
   clampSidebarWidth,
@@ -28,6 +34,7 @@ import {
   saveSidebarWidth,
 } from "../../lib/sidebar-preferences";
 import { DEFAULT_SETTINGS_TAB } from "../../lib/settings-search";
+import { applyFontFamilyOverride } from "../../lib/fonts";
 import { sidebarWidthBudget } from "../../lib/sidebar-resize";
 import { commitWorkPanelPresentation } from "../../lib/work-panel-presentation";
 import {
@@ -40,9 +47,12 @@ import {
   browserPluginTabForReveal,
   pluginWorkPanelTab,
 } from "../../lib/work-panel-tabs";
+import { newPluginViewOpenIntent } from "../../lib/plugin-view-open-request";
+import { requestToggleSessionContext, setContextWorkPanelMaximized } from "../chat/context/context-pane";
 import { useAppStore } from "../../stores/app-store";
 import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
+import { useDockLayout } from "./useDockLayout";
 import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
@@ -56,8 +66,6 @@ const MODIFIER_ONLY_KEYS = new Set([
   "Meta",
   "Shift",
 ]);
-
-const PLUGIN_THEME_STYLE_ID = "pi-plugin-theme";
 
 export function useAppShellRuntime() {
   const { t } = useTranslation();
@@ -75,15 +83,8 @@ export function useAppShellRuntime() {
   const handlePlansChanged = useAppStore((s) => s.handlePlansChanged);
   const abort = useAppStore((s) => s.abort);
   const settings = useAppStore((s) => s.settings);
-  useEffect(() => {
-    if (page === "scheduled" && settings?.scheduledTasksEnabled === false) {
-      useAppStore.getState().setPage("chat", { record: false });
-    }
-  }, [page, settings?.scheduledTasksEnabled]);
   usePluginPageGuard();
   const workPanelOpen = useAppStore((s) => s.workPanelOpen);
-  const workPanelWidth = useAppStore((s) => s.workPanelWidth);
-  const workPanelYieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
   const pluginThemes = useAppStore((s) => s.pluginThemes);
   const refreshPluginThemes = useAppStore((s) => s.refreshPluginThemes);
   const plugins = useAppStore((s) => s.plugins);
@@ -99,6 +100,11 @@ export function useAppShellRuntime() {
       ? (s.sessions.find((session) => session.id === s.activeSessionId)?.projectPath ?? null)
       : null,
   );
+  const activeSessionIsolatedWorktree = useAppStore((s) => {
+    if (!s.activeSessionId) return false;
+    const session = s.sessions.find((item) => item.id === s.activeSessionId);
+    return Boolean(session?.worktree && session.worktree.status !== "merged");
+  });
   const workPanelVisible = workPanelOpen;
 
   useEffect(() => {
@@ -117,28 +123,25 @@ export function useAppShellRuntime() {
   }, [ready, activeSessionId, workPanelOpen]);
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [shellWidth, setShellWidth] = useState(0);
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
+  // A drag preview must never replace the last committed sidebar width.
+  const sidebarPreferredWidthRef = useRef(sidebarWidth);
+  const { sidebarCollapsed, setSidebarCollapsed, workPanelMaximized, setWorkPanelMaximized,
+    autoCollapsedSidebarRef, workPanelWidth, workPanelYieldedWidth, setYielded, commitWidth,
+    toggleLayout } = useDockLayout(shellWidth, sidebarPreferredWidthRef, setSidebarWidth);
   const { sidebarEntering, sidebarExiting, handleSidebarAnimationEnd } = useSidebarTransition(
     sidebarCollapsed,
     ready,
   );
-  const [shellWidth, setShellWidth] = useState(0);
   const appShellRef = useRef<HTMLDivElement>(null);
   const sidebarCollapsedRef = useRef(sidebarCollapsed);
   const sidebarWidthRef = useRef(sidebarWidth);
-  /**
-   * The last width the user actually committed. A drag preview never writes
-   * it, so a drag that collapses the sidebar and a later reopen return the
-   * preferred column instead of the narrow preview the gesture stopped at.
-   */
-  const sidebarPreferredWidthRef = useRef(sidebarWidth);
   const shellWidthRef = useRef(shellWidth);
   const workPanelWidthRef = useRef(workPanelWidth);
   const workPanelYieldedWidthRef = useRef(workPanelYieldedWidth);
   const workPanelOpenRef = useRef(workPanelVisible);
   const workPanelMaximizedRef = useRef(false);
-  const autoCollapsedSidebarRef = useRef(false);
   sidebarCollapsedRef.current = sidebarCollapsed;
   sidebarWidthRef.current = sidebarWidth;
   shellWidthRef.current = shellWidth;
@@ -210,11 +213,7 @@ export function useAppShellRuntime() {
         sidebarWidth: preferredWidth,
         currentPanelWidth,
       });
-      useAppStore
-        .getState()
-        .setWorkPanelYieldedWidth(
-          nextPanelWidth < currentPanelWidth ? nextPanelWidth : null,
-        );
+      setYielded(nextPanelWidth < currentPanelWidth ? nextPanelWidth : null);
     }
     autoCollapsedSidebarRef.current = false;
     setSidebarWidth(preferredWidth);
@@ -243,13 +242,15 @@ export function useAppShellRuntime() {
   // finished collapsing, whichever path collapsed it.
   useEffect(() => {
     if (sidebarCollapsed && !sidebarExiting) {
-      useAppStore.getState().setWorkPanelYieldedWidth(null);
+      setYielded(null);
     }
   }, [sidebarCollapsed, sidebarExiting]);
   const [presentedWorkPanelOpen, setPresentedWorkPanelOpen] = useState(false);
-  const [workPanelMaximized, setWorkPanelMaximized] = useState(false);
   const [workPanelExiting, setWorkPanelExiting] = useState(false);
   workPanelMaximizedRef.current = workPanelMaximized;
+  useLayoutEffect(() => {
+    setContextWorkPanelMaximized(workPanelMaximized);
+  }, [workPanelMaximized]);
   const workPanelReservationRequest = useRef(0);
   const workPanelExitGeneration = useRef(0);
   const workPanelExitClosing = useRef(false);
@@ -300,8 +301,8 @@ export function useAppShellRuntime() {
   // well, so the user can read a wide plugin view or preview. Transient: it is
   // never persisted and it ends with the panel.
   const toggleWorkPanelMaximize = useCallback(() => {
-    setWorkPanelMaximized((current) => !current);
-  }, []);
+    toggleLayout(workPanelMaximizedRef.current);
+  }, [toggleLayout]);
 
   const togglePresentedWorkPanel = useCallback(() => {
     const store = useAppStore.getState();
@@ -442,8 +443,6 @@ export function useAppShellRuntime() {
             store.setSettingsTab(DEFAULT_SETTINGS_TAB);
             break;
           case "openSearch":
-            setSearchOpen(true);
-            break;
           case "openCommandPalette":
             setSearchOpen(true);
             break;
@@ -510,17 +509,18 @@ export function useAppShellRuntime() {
    * a slower invoke must never land after a newer one and restore a session the
    * user already left.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeSessionSeq.current += 1;
     void api
       .setPluginActiveSession({
         sessionId: activeSessionId ?? null,
         projectPath: activeSessionProjectPath,
+        isolatedWorktree: activeSessionIsolatedWorktree,
         seq: activeSessionSeq.current,
         bootId: sessionPushBootId.current,
       })
       .catch(() => undefined);
-  }, [activeSessionId, activeSessionProjectPath]);
+  }, [activeSessionId, activeSessionProjectPath, activeSessionIsolatedWorktree]);
 
   useEffect(() => {
     const acknowledgeFocusedSession = () => {
@@ -591,26 +591,11 @@ export function useAppShellRuntime() {
         ? preference
         : "system";
 
-    let style = document.getElementById(PLUGIN_THEME_STYLE_ID) as HTMLStyleElement | null;
-    if (pluginTheme) {
-      if (!style) {
-        style = document.createElement("style");
-        style.id = PLUGIN_THEME_STYLE_ID;
-        // Appended last so plugin overrides win over the base token sheet.
-        document.head.append(style);
-      }
-      style.textContent = `${pluginTheme.css}\n${pluginTheme.variablesCss ?? ""}`;
-      document.documentElement.dataset.pluginTheme = pluginTheme.id;
-    } else {
-      style?.remove();
-      delete document.documentElement.dataset.pluginTheme;
-    }
-
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
       const resolvedTheme =
         base === "system" ? (mq.matches ? "light" : "dark") : base;
-      document.documentElement.dataset.theme = resolvedTheme;
+      applyRendererPalette(resolvedTheme, pluginTheme);
       // A contributed theme may name the native window background for this
       // palette. Deriving it here (rather than remembering an applied value) is
       // what restores the host default on a switch, a disable, or an uninstall:
@@ -631,25 +616,55 @@ export function useAppShellRuntime() {
     return () => mq.removeEventListener("change", onChange);
   }, [settings?.theme, pluginThemes]);
 
-  // Global UI font: the Settings picker stores a CSS `font-family` stack in
-  // `AppSettings.fontFamily`; absent means the built-in token stack.
+  // Global font: the Settings pickers store CSS `font-family` stacks in
+  // `AppSettings.fontFamily` (interface) and `AppSettings.codeFontFamily`
+  // (code). Each field owns one token and an absent stack means the built-in
+  // one, so the code font can differ from the interface font.
   useEffect(() => {
-    const root = document.documentElement;
-    if (settings?.fontFamily) {
-      root.style.setProperty("--font-sans", settings.fontFamily);
-    } else {
-      root.style.removeProperty("--font-sans");
-    }
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "fontFamily",
+      settings?.fontFamily,
+    );
   }, [settings?.fontFamily]);
 
-  // Global type scale: Settings persists a multiplier in
-  // `AppSettings.fontScale`; the `--text-*` ramp multiplies from `--font-scale`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "codeFontFamily",
+      settings?.codeFontFamily,
+    );
+  }, [settings?.codeFontFamily]);
+
+  // Reading surface font: its own axis, so the transcript and user bubbles can
+  // use a different family from chrome. An empty value clears the override and
+  // `--font-reply` falls back to `var(--font-sans)`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "replyFontFamily",
+      settings?.replyFontFamily,
+    );
+  }, [settings?.replyFontFamily]);
+
+  // Interface type scale: `AppSettings.fontScale` drives the `--text-*` ramp on
+  // `:root`, which is every piece of chrome.
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--font-scale",
       String(resolveFontScale(settings ?? {})),
     );
   }, [settings?.fontScale, settings?.fontSize]);
+
+  // Reply type scale: the reply token scope re-declares the `--text-*` ramp
+  // against this value (styles/tokens.css), so body copy moves without moving
+  // chrome, and the interface scale never moves the transcript.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--font-scale-reply",
+      String(resolveFontScaleReply(settings ?? {})),
+    );
+  }, [settings?.fontScaleReply]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
@@ -670,16 +685,16 @@ export function useAppShellRuntime() {
     void api.menuRendererReady().catch(() => undefined);
   }, [ready]);
 
-  // Mode catalog (Electron main) and run pushes (host-core) for the picker,
-  // the run status bar and Settings → Modes (ADR mode-definitions).
   useEffect(() => startModesSync(), []);
+  useEffect(() => startGoalsSync(), []);
+  useEffect(() => startExpertsSync(), []);
 
   // The Host owns the prompt queue (D375); mirror it whenever the visible
   // session changes so a reload or a switch shows the durable entries.
   useEffect(() => {
     if (!activeSessionId) return;
     void useAppStore.getState().refreshQueuedPrompts(activeSessionId);
-  }, [activeSessionId]);
+  }, [activeSessionId, page]);
 
   useEffect(() => {
     const offEvent = api.onAgentEvent(handleAgentEvent);
@@ -746,20 +761,18 @@ export function useAppShellRuntime() {
     const offPluginViewReveal = api.onPluginViewReveal((event) => {
       useAppStore.getState().openWorkPanelTabForSession(event.sessionId, {
         ...pluginWorkPanelTab(event.pluginId, event.viewId),
-        ...(event.location ? { location: event.location } : {}),
+        ...(event.location ? { location: event.location, openRequest: newPluginViewOpenIntent() } : {}),
       });
     });
     // The renderer owns the composer; only it can answer a target probe or offer.
+    const unmountSuggestionControls = mountSuggestionControls();
     const offComposerSuggestion = api.onPluginComposerSuggestion((event) => {
       if (event.kind === "clear") {
-        composerSuggestion.clear({
-          ...(event.pluginId ? { pluginId: event.pluginId } : {}),
-          ...(event.sessionId ? { sessionId: event.sessionId } : {}),
-        });
+        composerSuggestion.clear(event);
         return;
       }
       if (event.kind === "target") {
-        const revision = composerSuggestion.getTarget(event.sessionId);
+        const revision = composerSuggestion.getTarget(event.sessionId, event);
         void api.pluginComposerSuggestionResult({
           requestId: event.requestId,
           shown: revision !== null,
@@ -767,12 +780,7 @@ export function useAppShellRuntime() {
         });
         return;
       }
-      const outcome = composerSuggestion.offer(event);
-      void api.pluginComposerSuggestionResult({
-        requestId: event.requestId,
-        shown: outcome.shown === true,
-        ...(outcome.shown ? {} : { reason: outcome.reason }),
-      });
+      void api.pluginComposerSuggestionResult({ requestId: event.requestId, ...composerSuggestion.offer(event) });
     });
     const offHostStatus = api.onHostStatus((status) => {
       if (status.component !== "sidecar" && (!status.ok || status.restarted)) scheduledWorkspaceCache.clear();
@@ -925,6 +933,7 @@ export function useAppShellRuntime() {
       ) {
         return;
       }
+      if (shortcut.id === "findInChat") return openChatFind(e);
       if (shortcut.id === "voiceToggle" || shortcut.id === "voiceCancel") {
         if (runLiveVoiceShortcut(shortcut.id)) e.preventDefault();
         return;
@@ -945,8 +954,6 @@ export function useAppShellRuntime() {
             void runMenuCommand(id);
             break;
           case "openSearch":
-            setSearchOpen(true);
-            break;
           case "openCommandPalette":
             setSearchOpen(true);
             break;
@@ -963,6 +970,11 @@ export function useAppShellRuntime() {
             }
             break;
           }
+          case "toggleSessionContext":
+            if (useAppStore.getState().page === "chat") {
+              requestToggleSessionContext();
+            }
+            break;
           case "abort":
             void abort().catch((error) => {
               showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
@@ -1000,6 +1012,7 @@ export function useAppShellRuntime() {
       offHostStatus();
       offNotificationChanged();
       offComposerSuggestion();
+      unmountSuggestionControls();
       offSessionsChanged();
       offRemoteInteractions();
       offLanCatalog();
@@ -1166,6 +1179,7 @@ export function useAppShellRuntime() {
     appShellRef,
     shellWidth,
     requestedWorkPanelWidth,
+    commitWidth,
     runMenuCommand,
     handleSidebarAnimationEnd,
     presentedWorkPanelOpen,

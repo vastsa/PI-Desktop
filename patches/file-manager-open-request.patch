@@ -1,0 +1,427 @@
+diff --git a/tests/electron/verify-doc-tabs.cjs b/tests/electron/verify-doc-tabs.cjs
+index cc336b6..af858b7 100644
+--- a/tests/electron/verify-doc-tabs.cjs
++++ b/tests/electron/verify-doc-tabs.cjs
+@@ -14,12 +14,13 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
+   const disk = file => fs.readFile(path.join(project, file), 'utf8');
+   let app;
+   try {
+-    for (const dir of ['left', 'right']) await fs.mkdir(path.join(project, dir), { recursive: true });
++    for (const dir of ['left', 'right', 'late']) await fs.mkdir(path.join(project, dir), { recursive: true });
+     await fs.writeFile(path.join(project, left), 'left original');
+     await fs.writeFile(path.join(project, right), 'right original');
+     await fs.writeFile(path.join(project, md), '# Synthetic notes');
++    await fs.writeFile(path.join(project, 'late/next.txt'), 'late document');
+     app = await _electron.launch({ executablePath: electron, args: [path.join(__dirname, 'main.cjs')], env: {
+-      ...process.env, PDF_FIXTURE_DIR: project, PDF_PROFILE_DIR: path.join(temp, 'profile'),
++      ...process.env, FM_LOADING_TEST: '1', PDF_FIXTURE_DIR: project, PDF_PROFILE_DIR: path.join(temp, 'profile'),
+       PDF_PLUGIN_DIR: process.env.PDF_PLUGIN_DIR || path.resolve(__dirname, '../..'),
+     } });
+     const page = await app.firstWindow();
+@@ -53,6 +54,17 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
+       assert.equal(await strip.getByRole('tab', { selected: true }).count(), 1);
+     };
+ 
++    const rootGate = JSON.stringify(['fm.list', '']);
++    // The real gate lives in Main. Poll it over Playwright, without renderer test channels.
++    const pendingGate = async key => {
++      const deadline = Date.now() + 10000;
++      while (!(await app.evaluate((_, key) => global.loadingGate.entered(key), key))) {
++        assert(Date.now() < deadline, 'bridge gate was not reached');
++        await page.evaluate(() => new Promise(requestAnimationFrame));
++      }
++    };
++    await pendingGate(rootGate);
++    await app.evaluate((_, key) => global.loadingGate.release(key), rootGate);
+     await row('left').click(); await row(left).click();
+     await edit('left original', 'left draft');
+     await row('right').click(); await row(right).click();
+@@ -111,8 +123,36 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
+     assert.equal(await disk(right), 'right original');
+     await close(right); await choose('Discard');
+     assert.deepEqual(errors, []);
++    // A new host click must reactivate the cached document, retaining both drafts.
++    await row(left).click(); await edit('background save', 'host left draft');
++    await row(right).click(); await edit('right original', 'host right draft');
++    const hostOpen = requestId => app.evaluate(({ BrowserWindow }, payload) => {
++      BrowserWindow.getAllWindows()[0].webContents.send('test:view:open', payload);
++    }, { path: left, requestId });
++    await hostOpen('first-plan-click');
++    await expectActive(left); await expectText('host left draft');
++    await tab(right).click(); await expectText('host right draft');
++    await hostOpen('second-plan-click');
++    await expectActive(left); await expectText('host left draft');
++    await tab(right).click(); await expectText('host right draft');
++    assert.equal(await strip.getByRole('tab').count(), 2);
++    for (const p of [left, right]) await tab(p).locator('.fm-dirty-dot').waitFor();
++    assert.equal(await dialog.count(), 0);
++    assert.equal(await disk(left), 'background save');
++    assert.equal(await disk(right), 'right original');
++    assert.deepEqual(errors, []);
++    await hostOpen('race-plan-current');
++    await expectActive(left); await expectText('host left draft');
++    const lateGate = await app.evaluate(() => global.loadingGate.hold('fm.list', 'late'));
++    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('test:view:open', { path: 'late/next.txt', requestId: 'race-old' }));
++    await pendingGate(lateGate);
++    await hostOpen('race-plan-new');
++    await expectActive(left);
++    await app.evaluate((_, key) => global.loadingGate.release(key), lateGate);
++    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
++    await expectActive(left); await expectText('host left draft');
+     assert.deepEqual(await app.evaluate(() => global.blockedPdfRequests), []);
+-    console.log('DOCUMENT TABS PASSED: independent drafts, duplicate open, path-specific save, Markdown modes, dirty/clean close and neighbor focus');
++    console.log('DOCUMENT TABS PASSED: independent drafts, repeated host requests, duplicate open, path-specific save, Markdown modes, dirty/clean close and neighbor focus');
+   } finally {
+     try { await app?.close(); } finally { await fs.rm(temp, { recursive: true, force: true }); }
+   }
+diff --git a/views-src/package.json b/views-src/package.json
+index 44793d9..6e18347 100644
+--- a/views-src/package.json
++++ b/views-src/package.json
+@@ -24,7 +24,8 @@
+     "verify:file-lines": "node verify-file-lines.mjs",
+     "verify:workbench": "node verify-workbench.mjs",
+     "verify:context-card": "node verify-context-card.mjs",
+-    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
++    "verify:host-open": "node --test verify-host-open.mjs",
++    "verify": "node --test verify-host-open.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
+   },
+   "dependencies": {
+     "@codemirror/autocomplete": "^6.18.4",
+diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
+index f2b3ed7..a5a2729 100644
+--- a/views-src/src/App.tsx
++++ b/views-src/src/App.tsx
+@@ -143,6 +143,7 @@ export default function App() {
+   const dirsRef = useRef(directories);
+   const revisionRef = useRef(0);
+   const openTokenRef = useRef(0);
++  const hostOpenGenerationRef = useRef(0);
+   const watchReadToken = useRef(0);
+   const searchTokenRef = useRef(0);
+   // 每次「从磁盘装载」递增，写进 OpenFile.loadToken：编辑器据此区分
+@@ -712,6 +713,12 @@ export default function App() {
+   const applyHostOpen = useCallback(
+     (request: HostOpenRequest) => {
+       const requestedWorkspace = workspaceKey(workspaceRef.current);
++      const generation = ++hostOpenGenerationRef.current;
++      // Even an already-active document supersedes an older directory/read request.
++      ++openTokenRef.current;
++      setOpeningPath(null);
++      const currentRequest = () => generation === hostOpenGenerationRef.current &&
++        workspaceKey(workspaceRef.current) === requestedWorkspace;
+       setView("files");
+       dispatchReview({ type: "document" });
+       const rawPath = request.path;
+@@ -722,7 +729,7 @@ export default function App() {
+       const relPath = contained ? contained.rel : rawPath;
+ 
+       const show = () => {
+-        if (workspaceKey(workspaceRef.current) !== requestedWorkspace) return;
++        if (!currentRequest()) return;
+         const revision = revisionRef.current;
+         // 已经是这个文件：不重装文档，也就不必为脏缓冲再问一遍。
+         if (relPath === openPathRef.current) {
+@@ -741,13 +748,13 @@ export default function App() {
+         setExpanded((prev) => new Set([...prev, ...parents]));
+         void (async () => {
+           for (const parent of parents) {
+-            if (revision !== revisionRef.current) return;
++            if (!currentRequest() || revision !== revisionRef.current) return;
+             await loadDirectory(parent);
+           }
+-          if (revision !== revisionRef.current) return;
++          if (!currentRequest() || revision !== revisionRef.current) return;
+           // Classify from the listing returned by the load, not stale render state.
+           const listing = await loadDirectory(parents.at(-1) ?? "");
+-          if (revision !== revisionRef.current) return;
++          if (!currentRequest() || revision !== revisionRef.current) return;
+           if (listing?.some((entry) => entry.path === relPath && entry.isDirectory)) {
+             setExpanded((prev) => new Set([...prev, relPath]));
+             persistPrefs({ treeCollapsed: false });
+diff --git a/views-src/src/lib/hostOpen.ts b/views-src/src/lib/hostOpen.ts
+index 1c9f278..512f949 100644
+--- a/views-src/src/lib/hostOpen.ts
++++ b/views-src/src/lib/hostOpen.ts
+@@ -1,21 +1,8 @@
+ /**
+- * 宿主「打开这个文件」请求的投递路径。
+- *
+- * 宿主只用两条路径递同一条请求，视图两条都要接住：
+- *   ① 视图入口 URL 的查询串 `?piViewOpen=<encodeURIComponent(path)>`
+- *      ——宿主加载 views/index.html 时附上，挂载时同步读一次；这是唯一不会
+- *        和页面抢跑的通道：还没跑起来的文档收不到事件，但一定读得到自己的 URL。
+- *   ② preload 推送 `pi-plugin-panel-event:view:open`，payload 是 `{ path }`
+- *      ——用于视图已经加载完成之后的实时更新（宿主在页面加载完成前不会推送，
+- *        而是改写 URL 重新加载，所以这里不会漏掉任何一次请求）。
+- *
+- * 两条路径带去重：入口查询串与紧随其后的同一条推送只算一次。重复到达的请求
+- * 不会第二次打开文件，也就不会用脏缓冲守卫再问用户一遍。
+- *
+- * 路径形态只有两种：项目内的 POSIX 相对路径（`src/dir/openimage.js`），或者
+- * 项目之外的**绝对** OS 路径（会话临时目录 / 附件，如
+- * `C:\Users\x\AppData\Roaming\pi-desktop\scratch\<sessionId>\tmp.js`）。绝对
+- * 路径在视图侧不参与目录树展开与选中，读写时带 `external` 标记交给主进程。
++ * Host file-open requests arrive through the cold view URL and live view:open
++ * events. Optional request IDs distinguish fresh clicks on the same path from
++ * duplicate deliveries. Hosts without IDs retain consecutive path deduplication.
++ * Absolute paths still use the existing external-file guards in the view/runtime.
+  */
+ 
+ import { on } from "./bridge";
+@@ -25,9 +12,13 @@ export const HOST_OPEN_EVENT = "view:open";
+ 
+ /** 宿主附加在视图入口 URL 上的一次性载荷名。 */
+ export const HOST_OPEN_QUERY_KEY = "piViewOpen";
++export const HOST_OPEN_REQUEST_ID_QUERY_KEY = "piViewOpenRequestId";
++
++const MAX_REQUEST_ID_LENGTH = 256;
+ 
+ export type HostOpenRequest = {
+   path: string;
++  requestId?: string;
+ };
+ 
+ /**
+@@ -42,24 +33,40 @@ export function isExternalPath(candidate: string): boolean {
+   );
+ }
+ 
+-/** 入口查询串 → 打开路径；没有载荷时返回 null。宿主给的是 encodeURIComponent 后的值。 */
++/** Keep the legacy path-only parser available to existing callers. */
+ export function readInitialOpenPath(search: string): string | null {
++  return readInitialOpenRequest(search)?.path ?? null;
++}
++
++/** Read the cold request without changing URLSearchParams path decoding. */
++export function readInitialOpenRequest(search: string): HostOpenRequest | null {
+   if (!search) return null;
+-  let raw: string | null;
+   try {
+-    raw = new URLSearchParams(search).get(HOST_OPEN_QUERY_KEY);
++    const params = new URLSearchParams(search);
++    return readOpenRequest({
++      path: params.get(HOST_OPEN_QUERY_KEY),
++      requestId: params.get(HOST_OPEN_REQUEST_ID_QUERY_KEY),
++    });
+   } catch {
+     return null;
+   }
+-  return typeof raw === "string" && raw.trim() ? raw : null;
+ }
+ 
+ /** payload → 打开请求；形状不对的一律忽略（宿主加新字段不该弄坏旧视图）。 */
+ export function readOpenRequest(payload: unknown): HostOpenRequest | null {
+   if (!payload || typeof payload !== "object") return null;
+-  const candidate = payload as { path?: unknown };
++  const candidate = payload as { path?: unknown; requestId?: unknown };
+   if (typeof candidate.path !== "string" || !candidate.path.trim()) return null;
+-  return { path: candidate.path };
++  const request: HostOpenRequest = { path: candidate.path };
++  // Invalid optional metadata falls back to the legacy path-only contract.
++  if (
++    typeof candidate.requestId === "string" &&
++    candidate.requestId.length <= MAX_REQUEST_ID_LENGTH &&
++    candidate.requestId.trim()
++  ) {
++    request.requestId = candidate.requestId;
++  }
++  return request;
+ }
+ 
+ /**
+@@ -94,9 +101,16 @@ export function watchHostOpenRequests(
+   onRequest: (request: HostOpenRequest) => void,
+ ): () => void {
+   let lastPath: string | null = null;
++  // Idempotency lasts for this page subscription; unsubscribe releases its receipts.
++  const recentIds = new Set<string>();
+ 
+   const deliver = (request: HostOpenRequest) => {
+-    if (request.path === lastPath) return;
++    if (request.requestId) {
++      if (recentIds.has(request.requestId)) return;
++      recentIds.add(request.requestId);
++    } else if (request.path === lastPath) {
++      return;
++    }
+     lastPath = request.path;
+     onRequest(request);
+   };
+@@ -108,8 +122,8 @@ export function watchHostOpenRequests(
+   });
+ 
+   // ① 查询串同步读掉；它比同一条推送先到，所以推送会被去重挡下。
+-  const fromQuery = readInitialOpenPath(window.location.search);
+-  if (fromQuery) deliver({ path: fromQuery });
++  const fromQuery = readInitialOpenRequest(window.location.search);
++  if (fromQuery) deliver(fromQuery);
+ 
+-  return () => unsubscribe();
++  return () => { unsubscribe(); recentIds.clear(); };
+ }
+diff --git a/views-src/verify-host-open.mjs b/views-src/verify-host-open.mjs
+new file mode 100644
+index 0000000..b19d31b
+--- /dev/null
++++ b/views-src/verify-host-open.mjs
+@@ -0,0 +1,159 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { build } from "esbuild";
++import { fileURLToPath } from "node:url";
++
++const { outputFiles } = await build({
++  entryPoints: [fileURLToPath(new URL("./src/lib/hostOpen.ts", import.meta.url))],
++  bundle: true,
++  format: "esm",
++  write: false,
++});
++const host = await import(
++  "data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64")
++);
++
++function bridge(search, run) {
++  const previous = globalThis.window;
++  const listeners = new Map();
++  globalThis.window = {
++    location: { search },
++    pluginBridge: {
++      on(event, handler) {
++        listeners.set(event, handler);
++        return () => listeners.delete(event);
++      },
++    },
++  };
++  const received = [];
++  const stop = host.watchHostOpenRequests(request => received.push(request));
++  try {
++    run({ received, stop, emit: payload => listeners.get("view:open")?.(payload), listeners });
++  } finally {
++    stop();
++    if (previous === undefined) delete globalThis.window;
++    else globalThis.window = previous;
++  }
++}
++
++const query = (path, requestId) => "?" + new URLSearchParams({
++  piViewOpen: path,
++  ...(requestId === undefined ? {} : { piViewOpenRequestId: requestId }),
++});
++
++test("legacy URL paths retain encoding, whitespace and external path classification", () => {
++  for (const path of ["plans/next step.md", "drafts/计划+100%.md", " padded.md ", "/tmp/plan.md", "C:\\Temp\\plan.md", "\\\\server\\share\\plan.md", "a".repeat(300)]) {
++    assert.equal(host.readInitialOpenPath(query(path)), path);
++  }
++  for (const search of ["", "?other=plan.md", "?piViewOpen=", "?piViewOpen=%20%09"]) {
++    assert.equal(host.readInitialOpenPath(search), null);
++  }
++  for (const path of ["/tmp/plan.md", "C:\\Temp\\plan.md", "C:/Temp/plan.md", "\\\\server\\share\\plan.md"]) {
++    assert.equal(host.isExternalPath(path), true);
++  }
++  for (const path of ["plan.md", "../plan.md", "C:plan.md"]) assert.equal(host.isExternalPath(path), false);
++});
++
++test("live payload parsing retains an opaque optional request identity", () => {
++  const path = "/tmp/计划.md";
++  assert.deepEqual(host.readOpenRequest({ path, requestId: "click-1", extra: true }), { path, requestId: "click-1" });
++  assert.deepEqual(host.readOpenRequest({ path, requestId: "x".repeat(256) }), { path, requestId: "x".repeat(256) });
++  assert.deepEqual(host.readOpenRequest({ path, requestId: " id " }), { path, requestId: " id " });
++  for (const requestId of [undefined, null, false, 123, {}, [], "", " \t", "x".repeat(257)]) {
++    assert.deepEqual(host.readOpenRequest({ path, requestId }), { path });
++  }
++  for (const payload of [null, undefined, false, 123, "plan.md", {}, [], { path: 123 }, { path: " \t" }]) {
++    assert.equal(host.readOpenRequest(payload), null);
++  }
++});
++
++test("cold URL and live event carry the same validated request identity", () => {
++  const path = "/tmp/plan + 计划.md";
++  const requestId = "click + % 计划";
++  bridge(query(path, requestId), ({ received, emit }) => {
++    assert.deepEqual(received, [{ path, requestId }]);
++    emit({ path, requestId });
++    assert.equal(received.length, 1);
++  });
++  for (const requestId of ["", " \t", "x".repeat(257)]) {
++    bridge(query(path, requestId), ({ received, emit }) => {
++      assert.deepEqual(received, [{ path }]);
++      emit({ path });
++      assert.equal(received.length, 1);
++    });
++  }
++  bridge(query(path, "x".repeat(256)), ({ received }) => {
++    assert.deepEqual(received, [{ path, requestId: "x".repeat(256) }]);
++  });
++  bridge("?piViewOpenRequestId=orphan", ({ received }) => assert.deepEqual(received, []));
++});
++
++test("fresh identities reopen the same plan after a tab switch", () => {
++  const path = "/tmp/plan.md";
++  bridge(query(path, "click-1"), ({ received, emit }) => {
++    // Switching tabs is local UI state and sends no host-open event.
++    emit({ path, requestId: "click-2" });
++    emit({ path, requestId: "click-2" });
++    emit({ path, requestId: "click-3" });
++    assert.deepEqual(received.map(request => request.requestId), ["click-1", "click-2", "click-3"]);
++  });
++});
++
++test("duplicate identities stay suppressed across interleaved requests", () => {
++  bridge("", ({ received, emit }) => {
++    emit({ path: "one.md", requestId: "first" });
++    emit({ path: "two.md", requestId: "second" });
++    emit({ path: "one.md", requestId: "first" });
++    emit({ path: "different.md", requestId: "second" });
++    assert.deepEqual(received, [
++      { path: "one.md", requestId: "first" },
++      { path: "two.md", requestId: "second" },
++    ]);
++  });
++});
++
++test("legacy hosts retain consecutive path deduplication and unsubscribe cleanup", () => {
++  bridge(query("one.md"), ({ received, emit, stop, listeners }) => {
++    emit({ path: "one.md" });
++    emit({ path: "two.md" });
++    emit({ path: "two.md", requestId: "" });
++    emit({ path: "one.md" });
++    emit({ path: " " });
++    emit(null);
++    assert.deepEqual(received, [{ path: "one.md" }, { path: "two.md" }, { path: "one.md" }]);
++    stop();
++    assert.equal(listeners.size, 0);
++    emit({ path: "three.md", requestId: "after-stop" });
++    assert.equal(received.length, 3);
++  });
++});
++
++test("identified requests bypass path deduplication while legacy duplicates remain suppressed", () => {
++  bridge(query("plan.md"), ({ received, emit }) => {
++    emit({ path: "plan.md", requestId: "new-click" });
++    emit({ path: "plan.md" });
++    emit({ path: "plan.md", requestId: "next-click" });
++    assert.deepEqual(received, [
++      { path: "plan.md" },
++      { path: "plan.md", requestId: "new-click" },
++      { path: "plan.md", requestId: "next-click" },
++    ]);
++  });
++});
++
++test("request identity state belongs to each view subscription", () => {
++  for (let view = 0; view < 2; view++) {
++    bridge(query("plan.md", "same-id"), ({ received }) => {
++      assert.deepEqual(received, [{ path: "plan.md", requestId: "same-id" }]);
++    });
++  }
++});
++
++
++test("long-lived subscriptions never replay an older identity", () => {
++  bridge(query("plan.md", "original"), ({ received, emit }) => {
++    for (let i = 0; i < 300; i++) emit({ path: "plan.md", requestId: `click-${i}` });
++    emit({ path: "plan.md", requestId: "original" });
++    assert.equal(received.length, 301);
++  });
++});

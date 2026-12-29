@@ -38,6 +38,8 @@ Object.assign(globalThis, {
     for (const [index, card] of cards.entries()) {
       const message = session!.messages.filter(message => message.role === "tool")[index];
       const proposal = message.planHistory!.proposal;
+      assert(proposal.kind === (message.toolName === "SubmitGoal" ? "goal" : "plan"), "history kind did not match the submitted tool");
+      assert(proposal.artifact?.relativePath.startsWith(`.pi/${proposal.kind}/`), "wrong historical artifact directory");
       assert(proposal.status === statuses[index], "host approval status missing");
       assert(card.textContent?.includes(i18n.t(`planHistory.${statuses[index]}`)), "localized status missing");
       const title = card.querySelector<HTMLButtonElement>(".plan-history-title")!;
@@ -45,7 +47,9 @@ Object.assign(globalThis, {
       await painted();
       assert(card.querySelector(".plan-history-body h1")?.textContent === "Exact " + proposal.title, "full Markdown snapshot was capped or missing");
       assert(card.querySelector(".plan-history-body")?.textContent?.includes("END-" + proposal.title), "Markdown tail was lost");
-      flushSync(() => card.querySelector<HTMLButtonElement>(".plan-history-artifact")!.click());
+      const opener = card.querySelector<HTMLButtonElement>(".plan-history-artifact")!;
+      assert(opener.getAttribute("aria-label") === i18n.t(`${proposal.kind}.openArtifactLabel`, { path: proposal.artifact!.relativePath }), "wrong localized artifact action");
+      flushSync(() => opener.click());
       assert(useAppStore.getState().workPanelFileRequest?.path === proposal.artifact!.relativePath, "artifact did not open for its owning session");
       assert(!card.querySelector(".plan-approve") && !card.textContent?.includes("Approve (Ask)"), "history must not offer approval actions");
     }

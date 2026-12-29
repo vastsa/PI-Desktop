@@ -23,6 +23,28 @@ fn live_turn(db: &Database, session_id: &str) -> String {
     sessions::begin_turn(db, session_id, None, None).unwrap()
 }
 
+fn block_task_phase_writes(db: &Database) {
+    db.conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER block_phase BEFORE UPDATE OF task_phase ON sessions
+             BEGIN SELECT RAISE(ABORT, 'injected phase failure'); END;",
+        )
+        .unwrap();
+}
+
+fn accept_edits<'a>(root: &'a Path, proposal: &'a PlanProposal) -> PlanResolveParams<'a> {
+    PlanResolveParams {
+        workspace_root: Some(root),
+        proposal_id: &proposal.id,
+        session_id: &proposal.session_id,
+        turn_id: &proposal.turn_id,
+        tool_call_id: &proposal.tool_call_id,
+        version: Some(proposal.version),
+        action: "approve",
+        target_permission_mode: Some("accept-edits"),
+    }
+}
+
 fn submit(manager: &PlanManager, db: &Database, root: &Path, call: &str) -> PlanProposal {
     let session = plan_session(db, root);
     let turn = live_turn(db, &session.id);
@@ -258,13 +280,13 @@ fn reject_has_no_side_effects_and_allows_new_turn_submission() {
     let manager = PlanManager;
     let proposal = submit(&manager, &db, &root, "call-1");
     let first_artifact_path = proposal.artifact.as_ref().unwrap().relative_path.clone();
-    let first_artifact_bytes = fs::read(root.join(&first_artifact_path)).unwrap();
+    let _first_artifact_bytes = fs::read(root.join(&first_artifact_path)).unwrap();
     let before = sessions::get_session(&db, &proposal.session_id)
         .unwrap()
         .unwrap()
         .summary;
-    let result = manager
-        .resolve(
+    let reject = || {
+        manager.resolve(
             &db,
             PlanResolveParams {
                 workspace_root: Some(&root),
@@ -277,7 +299,12 @@ fn reject_has_no_side_effects_and_allows_new_turn_submission() {
                 target_permission_mode: None,
             },
         )
-        .unwrap();
+    };
+    block_task_phase_writes(&db);
+    assert!(reject().is_err());
+    assert!(manager.resolution_for(&db, &proposal.id).unwrap().is_none());
+    db.conn().execute_batch("DROP TRIGGER block_phase").unwrap();
+    let result = reject().unwrap();
     let after = sessions::get_session(&db, &proposal.session_id)
         .unwrap()
         .unwrap()
@@ -311,13 +338,13 @@ fn reject_has_no_side_effects_and_allows_new_turn_submission() {
     assert_ne!(revised.id, proposal.id);
     assert_eq!(revised.status, STATUS_PENDING);
     assert_eq!(revised.turn_id, next_turn);
-    assert_ne!(
+    assert_eq!(
         revised.artifact.as_ref().unwrap().relative_path,
         first_artifact_path
     );
     assert_eq!(
-        fs::read(root.join(&first_artifact_path)).unwrap(),
-        first_artifact_bytes
+        fs::read_to_string(root.join(&first_artifact_path)).unwrap(),
+        "# Plan\n- revise"
     );
     assert_eq!(
         manager
@@ -353,19 +380,7 @@ fn approval_switches_session_and_creates_outbox_atomically() {
     let manager = PlanManager;
     let proposal = submit(&manager, &db, &root, "call-1");
     let result = manager
-        .resolve(
-            &db,
-            PlanResolveParams {
-                workspace_root: Some(&root),
-                proposal_id: &proposal.id,
-                session_id: &proposal.session_id,
-                turn_id: &proposal.turn_id,
-                tool_call_id: &proposal.tool_call_id,
-                version: Some(proposal.version),
-                action: "approve",
-                target_permission_mode: Some("accept-edits"),
-            },
-        )
+        .resolve(&db, accept_edits(&root, &proposal))
         .unwrap();
     let execution = result.execution.unwrap();
     assert_eq!(result.status, STATUS_APPROVED);
@@ -540,6 +555,13 @@ fn claim_and_finish_are_durable_cas_transitions() {
     let running = manager.claim_execution(&db, &id).unwrap();
     assert_eq!(running.state, EXECUTION_RUNNING);
     assert!(manager.claim_execution(&db, &id).is_err());
+    block_task_phase_writes(&db);
+    assert!(manager
+        .finish_execution(&db, &id, EXECUTION_COMPLETED, None)
+        .is_err());
+    let stored = get_proposal(&db, &proposal.id).unwrap().unwrap();
+    assert_eq!(stored.execution_state.as_deref(), Some(EXECUTION_RUNNING));
+    db.conn().execute_batch("DROP TRIGGER block_phase").unwrap();
     let completed = manager
         .finish_execution(&db, &id, EXECUTION_COMPLETED, None)
         .unwrap();
@@ -885,6 +907,82 @@ fn entering_goal_mode_writes_the_goal_mode_and_kind() {
             .to_string(),
         "PLAN_INVALID_ARGUMENT"
     );
+}
+
+#[test]
+fn mutable_plan_detects_disk_edit_and_requires_ack() {
+    let (dir, db) = test_db();
+    let root = dir.path().join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    let manager = PlanManager;
+    let proposal = submit(&manager, &db, &root, "call-edit");
+    let rel_path = proposal.artifact.as_ref().unwrap().relative_path.clone();
+    let path = root.join(&rel_path);
+    let edited = "# Plan\n- edited on disk by user\n";
+    fs::write(&path, edited).unwrap();
+
+    let approve = |acknowledged: Option<&str>| {
+        manager.resolve_with_ack(&db, accept_edits(&root, &proposal), acknowledged)
+    };
+    let first = approve(None).unwrap();
+    assert_eq!(first.status, "file_modified");
+    let modified = first.file_modified.expect("expected file_modified detail");
+    assert_eq!(modified.relative_path, rel_path);
+    assert_eq!(modified.current_markdown, edited);
+
+    fs::write(&path, &proposal.markdown).unwrap();
+    let restored = approve(Some(&modified.current_sha256)).unwrap();
+    assert_eq!(restored.status, "file_modified");
+    assert_eq!(restored.proposal.status, STATUS_PENDING);
+    assert!(restored.execution.is_none());
+    let restored = restored.file_modified.unwrap();
+    assert_eq!(restored.current_markdown, proposal.markdown);
+    assert_eq!(restored.current_sha256, modified.previous_sha256);
+
+    fs::write(&path, edited).unwrap();
+    let changed_again = approve(Some(&restored.current_sha256)).unwrap();
+    assert_eq!(changed_again.status, "file_modified");
+    assert_eq!(
+        changed_again.file_modified.unwrap().current_markdown,
+        edited
+    );
+
+    let approved = approve(Some(&modified.current_sha256)).unwrap();
+    assert_eq!(approved.status, STATUS_APPROVED);
+    assert_eq!(approved.proposal.markdown, edited);
+    assert_eq!(
+        approved.proposal.artifact.as_ref().unwrap().sha256,
+        modified.current_sha256
+    );
+}
+
+#[test]
+fn mutable_plan_rejects_invalid_disk_edits_without_consuming_approval() {
+    let (dir, db) = test_db();
+    let root = dir.path().join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    let manager = PlanManager;
+    let proposal = submit(&manager, &db, &root, "call-invalid-edit");
+    let path = root.join(&proposal.artifact.as_ref().unwrap().relative_path);
+    let approve = || manager.resolve(&db, accept_edits(&root, &proposal));
+    for (contents, code) in [
+        (
+            "x".repeat(PLAN_MAX_MARKDOWN_BYTES + 1),
+            "PLAN_MARKDOWN_TOO_LARGE",
+        ),
+        (" \n\t".into(), "PLAN_ARTIFACT_INVALID"),
+    ] {
+        fs::write(&path, contents).unwrap();
+        let Err(error) = approve() else {
+            panic!("invalid disk edit was accepted instead of {code}");
+        };
+        assert_eq!(error.to_string(), code);
+        assert!(manager.resolution_for(&db, &proposal.id).unwrap().is_none());
+    }
+    fs::write(&path, "x".repeat(PLAN_MAX_MARKDOWN_BYTES)).unwrap();
+    assert_eq!(approve().unwrap().status, "file_modified");
+    fs::write(&path, &proposal.markdown).unwrap();
+    assert_eq!(approve().unwrap().status, STATUS_APPROVED);
 }
 
 #[path = "history_tests.rs"]

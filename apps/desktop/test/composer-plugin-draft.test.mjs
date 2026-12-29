@@ -92,16 +92,16 @@ test("the signature follows the draft, its key and its own references only", () 
   const file = hostChip("a.ts");
   const base = draftOf(`x${file.token}`, [file]);
   const signature = draftSignature(base);
-  assert.equal(draftSignature(null), "");
-  assert.equal(draftSignature({ ...base, references: [...base.references, hostChip("b", "s2")] }), signature);
-  assert.notEqual(draftSignature({ ...base, text: `y${file.token}` }), signature);
-  assert.notEqual(draftSignature({ ...base, draftKey: "session:s9" }), signature);
-  assert.notEqual(draftSignature({ ...base, references: [{ ...file, name: "renamed" }] }), signature);
-  assert.notEqual(draftSignature({ ...base, references: [file, image("p.png")] }), signature);
+  assert.deepEqual(draftSignature(draftOf("x", [])), draftSignature(draftOf("x", [hostChip("b", "s2")])));
+  assert.deepEqual(draftSignature({ ...base, references: [...base.references, hostChip("b", "s2")] }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, text: `y${file.token}` }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, draftKey: "session:s9" }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, references: [{ ...file, name: "renamed" }] }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, references: [file, image("p.png")] }), signature);
   const folded = fold(1);
   const withFold = draftOf(`x${folded.token}`, [folded]);
   const joined = { ...folded, plugin: { ...folded.plugin, count: 2 } };
-  assert.notEqual(draftSignature({ ...withFold, references: [joined] }), draftSignature(withFold));
+  assert.notDeepEqual(draftSignature({ ...withFold, references: [joined] }), draftSignature(withFold));
 });
 
 test("a replacement moves chips by id, adds the caller's marks and keeps the rest", () => {
@@ -218,6 +218,23 @@ function quietBridge() {
   const warnings = [];
   return { bridge: new ComposerDraftBridge((...args) => warnings.push(args)), warnings };
 }
+
+test("idle drafts skip editor reads and an observed ABA change still invalidates a write", () => {
+  const { bridge } = quietBridge();
+  const composer = fakeComposer({ text: "before" });
+  let reads = 0;
+  const read = composer.handle.read;
+  composer.handle.read = () => { reads++; return read(); };
+  bridge.register(composer.handle);
+  bridge.publish(composer.handle);
+  assert.equal(reads, 0);
+  const before = bridge.readDraft(SELF);
+  composer.state.text = "other";
+  bridge.publish(composer.handle);
+  composer.state.text = "before";
+  bridge.publish(composer.handle);
+  assert.throws(() => bridge.replaceDraft(SELF, { expectedGeneration: before.generation, text: "late" }, true), refused("PLUGIN_DRAFT_STALE"));
+});
 
 test("the generation moves with every change of the live draft, switches included", () => {
   const { bridge } = quietBridge();
@@ -423,4 +440,61 @@ test("attachments.add refuses home, a full plugin, a failed stage and a session 
   }
   await assert.rejects(bridge.addAttachment(SELF, input), refused("PLUGIN_ATTACHMENT_LIMIT"));
   await bridge.addAttachment(OTHER, input);
+});
+
+test("work view appends two native marks before render without reading or replacing the selection", async () => {
+  const { createComposerReferenceRelay } = await import("../electron/main/services/composer-reference.ts");
+  const { bridge } = quietBridge();
+  const file = hostChip("a.ts");
+  const refs = [file, image("b.png"), hostChip("other", "s2")];
+  const text = `keep ${file.token}`;
+  const { state, handle } = fakeComposer({ text, references: refs });
+  state.selection = { start: 0, end: text.length };
+  bridge.register(handle);
+  const permissions = ["renderer.extension", "ui.view"];
+  const loaded = { ready: true, permissions: new Set(permissions),
+    manifest: { permissions, renderer: "entry.js", rendererActions: ["composer.replaceDraft"] } };
+  const page = { isDestroyed: () => false, isLoadingMainFrame: () => false };
+  const events = [];
+  const relay = createComposerReferenceRelay({
+    plugins: { getLoaded: () => loaded }, pluginActiveInProject: () => true,
+    pluginSession: { snapshot: () => ({ sessionId: SID }) },
+  }, () => page, (_, event) => events.push(event));
+  const input = { sessionId: SID, label: "Frame", send: "precise model context" };
+  for (const bad of [{ sessionId: "s2" }, { label: "a\nb" }, { send: " " }, { send: "界".repeat(11000) },
+    { label: MARK }, { send: file.token }, { pluginId: OTHER }, { label: "x".repeat(65) }]) {
+    await assert.rejects(relay.append(SELF, true, { ...input, ...bad }));
+  }
+  await assert.rejects(relay.append(SELF, false, input));
+  for (const permission of permissions) {
+    loaded.permissions.delete(permission);
+    await assert.rejects(relay.append(SELF, true, input));
+    loaded.permissions.add(permission);
+  }
+  loaded.manifest.rendererActions = [];
+  await assert.rejects(relay.append(SELF, true, input));
+  loaded.manifest.rendererActions = ["composer.replaceDraft"];
+  assert.equal(events.length, 0);
+  const calls = [relay.append(SELF, true, input), relay.append(SELF, true, { ...input, label: "Second" })];
+  for (const event of events) assert.equal(bridge.appendReference(handle, event), true);
+  assert.equal(relay.answer({}, events[0].requestId, true), false);
+  for (const event of events.reverse()) {
+    assert.equal(relay.answer(page, event.requestId, true), true);
+    assert.equal(relay.answer(page, event.requestId, true), false);
+  }
+  assert.deepEqual(await Promise.all(calls), [{ ok: true }, { ok: true }]);
+  const { next, nextReferences, focus } = state.writes.at(-1);
+  assert.equal(focus, false);
+  assert.deepEqual(nextReferences.slice(0, 3), refs);
+  assert.deepEqual(nextReferences.slice(3).map(ref => ref.name), ["Frame", "Second"]);
+  assert.equal(nextReferences.at(-1).plugin.send, input.send);
+  assert.equal(next, text + nextReferences.slice(3).map(ref => ref.token).join(""));
+  state.sessionId = "s2";
+  assert.equal(bridge.appendReference(handle, events[0]), false);
+  state.sessionId = SID;
+  state.blocked = true;
+  assert.equal(bridge.appendReference(handle, events[0]), false);
+  state.blocked = false;
+  assert.equal(bridge.appendReference(handle, { ...events[0], expiresAt: 0 }), false);
+  assert.equal(state.writes.length, 2);
 });

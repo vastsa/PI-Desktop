@@ -35,7 +35,7 @@ Three properties are enforced, in this order, before any byte is written:
 | Block ops | tree-sitter; decline when unresolvable, never approximate |
 | Stale tag | recover only when provably unique and safe; otherwise reject |
 | No-op apply | error |
-| Snapshot store | in-memory, per session, bounded, dropped with the session |
+| Snapshot store | in-memory, per session, bounded, dropped with the session; displayed-line provenance persisted per session |
 
 ## 3. Snapshot tags
 
@@ -123,6 +123,16 @@ Read fusion is what makes paginated reading work: reading lines 1–2000 and the
 1800–3600 of an unchanged file produces one tag whose `seen_lines` covers
 1–3600, so a later `Edit` anywhere in that range validates without a third read.
 
+Displayed-line provenance is also durable per session. When a session is first
+touched, the store loads `<data_dir>/hashline-provenance/<session_id>.json`,
+which maps `(canonical_path, SHA-256 of the exact normalized text)` to the lines
+that session has displayed for that text. Recording unions those persisted
+lines into the snapshot's `seen_lines`, so a workspace switch or host restart
+does not turn previously displayed lines into `EDIT_LINES_UNSEEN` (#2931).
+Snapshot text, tags, and registers remain in-memory only: only provenance tied
+to exact live text is restored, never a tag or a snapshot the session would
+otherwise have to re-read.
+
 ### 4.3 Which lines count as seen
 
 A line joins `seen_lines` only when the producer emitted it **in full**:
@@ -150,14 +160,27 @@ distinction is deliberate and must not be collapsed.
 | Retained text per session | 8 MiB | LRU path eviction until under the ceiling |
 | Single-file retention | 2 MiB | file is hashed and tagged but its text is not retained; recovery is unavailable for it |
 
-The store lives in host-core process memory under the existing session state
-lock. It is dropped when the session is deleted, when the workspace is switched,
-and at process exit. It is never persisted: a tag from a previous run is
-unrecognized, which correctly forces a fresh `Read`.
+Snapshot text, tags, and registers live in host-core process memory under the
+existing session state lock. They are dropped when the session is deleted, when
+the workspace is switched, and at process exit. They are never persisted: a tag
+from a previous run is unrecognized, which correctly forces a fresh `Read`.
+
+Displayed-line provenance is persisted at the same bounds (64 paths × 4 versions
+per session, single-file cap 2 MiB, ranges stored compactly) in
+`<data_dir>/hashline-provenance/<session_id>.json`. Entries are keyed by
+canonical path and a SHA-256 digest of the exact normalized text, so changed
+content never inherits another version's `seen_lines`. The file is written
+atomically (temp file + rename), removed with the session, and orphan files are
+swept at host startup alongside scratch and visualization directories. A
+missing, corrupt, or unknown-version file degrades to empty provenance.
+Reading and writing share a session-wide limit of 1,000,000 displayed lines,
+65,536 inclusive ranges and 8 MiB of encoded data. Prefer recent entries,
+skip malformed or over-budget records, and expand only the requested path
+and exact digest when reconstructing a snapshot. No file text or tag is saved.
 
 Eviction is safe by construction. Losing a snapshot loses the ability to
-*recover* from drift and the ability to *validate* provenance; both degrade to a
-rejection or a warning, never to a wrong write.
+*recover* from drift, and losing persisted provenance degrades to a fresh
+`Read`; both end in a rejection or a warning, never in a wrong write.
 
 ## 5. Producer output shapes
 
@@ -292,8 +315,10 @@ an alias rejected by those checks keeps their error (for example,
 
 ### 7.4 Body rows
 
-A body row is `+` followed by the row's final text, with leading whitespace
-preserved. A bare `+` is an empty line.
+A body row is `+TEXT` with **no separator**. Only the first `+` is removed.
+For YAML frontmatter, `+---` writes `---` at column one; `+ ---` writes a
+leading space before `---`. `+  key: value` keeps both spaces. A bare `+` is
+an empty line.
 
 There is no `-old` row and no context row. The range already expresses the
 deletion; the body is only what the file will contain. A literal leading `-` or
@@ -486,6 +511,18 @@ occurrence, because repeating one of those means the model is guessing.
 Counting a grace is per code, not per call, so a stale tag followed by unseen
 lines is two distinct honest failures while the same code twice is not.
 
+One assistant batch counts as one attempt. Every tool call in the same
+assistant message was issued before the model saw any of that message's
+results, so sibling failures on the same key add nothing: the first counted
+failure of a batch spends the strike or the grace, and the rest of that batch
+spends neither. A call prepared outside an assistant message (a direct or
+internal invocation) keeps its own identity and counts alone.
+
+| Same assistant batch on one path | Outcome |
+|---|---|
+| Three `EDIT_TAG_MISMATCH` calls | One grace, no strike; the next batch starts at attempt 1 |
+| Three `EDIT_PARSE_FAILED` calls | One strike; the batch alone cannot reach attempt 3 |
+
 The runtime identifies an existing target by its filesystem canonical path,
 resolved against the session project (or scratch root for a temporary session)
 before the mutation runs. Relative and
@@ -506,7 +543,11 @@ successful-write resets. A new parent prompt resets only the parent's recovery
 state; still-running delegates retain theirs until they settle.
 
 When the count does reach the limit the tool result carries `terminate: true`
-and the agent loop stops after that batch. Stopping there must not leave a turn
+and so does every other result of that same batch: pi stops the loop only when
+all results of a batch terminate, so the siblings end together instead of
+carrying the run forward. A write that lands on the exhausted key clears the
+pending termination and its history, so a turn that already recovered never
+reports the guard stop at its end. Stopping there must not leave a turn
 that merely ends: the runtime finalizes the assistant row with
 `MUTATION_RETRY_BUDGET_EXHAUSTED` — retriable, `details.kind` of `edit` or
 `patch-command`, plus the last error code and a class-specific `details.recovery`
@@ -631,6 +672,9 @@ Two additions are required:
 Rollback's post-tool hash check is unaffected: it uses the full digest, not the
 16-bit tag. After a rollback the session snapshot store must be invalidated for
 that path, or the model would hold a tag for content the rollback replaced.
+Persisted displayed-line provenance is keyed by exact text digest and is not
+dropped: the restored text is content the session already displayed, so it is
+re-unioned when a fresh `Read` records that text again.
 
 ### 13.2 Single-path `Edit`
 
@@ -676,7 +720,7 @@ under a register paste).
 |---|---|
 | Single section per `Edit` call, not a multi-section patch | four PI-Desktop subsystems key on one `args.path` (§13.2); named registers already cover cross-file moves |
 | SHA-256 low 16 bits instead of `xxHash32` | reuses the primitive already in host-core; no new dependency |
-| Snapshot store in-memory only, never persisted | a tag surviving a restart would outlive the reads that justified it |
+| Snapshot text, tags, and registers in-memory only, never persisted | a tag surviving a restart would outlive the reads that justified it; displayed-line provenance is keyed by exact live text and mints no tags, so persisting it only prevents false `EDIT_LINES_UNSEEN` rejections (#2931) |
 | No `apply_patch` / `replace` fallback mode and no per-model exclusion list | ADR 0087 §1: one write contract |
 | No internal URL schemes (`artifact://`, `xd://`, …) as `Edit` targets | out of scope; PI-Desktop's path rules stay as specified in §4 of 03-tools-and-permissions |
 | 64 paths / 8 MiB store bounds instead of 30 / 64 MiB | host-core is a long-lived desktop process holding many sessions, not a per-invocation CLI |

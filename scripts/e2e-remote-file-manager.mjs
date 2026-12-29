@@ -97,7 +97,7 @@ try {
     },
     getWorkspacePath: () => workspace,
     getWorkspaceInfo: () => pluginWorkspaceInfo(workspace),
-    getAppearance: () => ({ theme: "light", base: "light", locale: "en", pluginTheme: null }),
+    getAppearance: () => ({ theme: "light", base: "light", locale: "en", fontScale: 1, pluginTheme: null }),
     readRemoteWorkspaceFiles: createPluginWorkspaceReader({ getHost: () => host, getBoot: () => boot }),
   });
   await runtime.loadFromPath(pluginDir);

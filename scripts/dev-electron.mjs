@@ -160,7 +160,7 @@ function run() {
       electronExecutable: electron.executablePath,
       electronVersion: electron.version,
       iconPath: join(DESKTOP_ROOT, "build", "icon.icns"),
-      trayIconPath: join(DESKTOP_ROOT, "build", "icon.png"),
+      trayIconPath: join(DESKTOP_ROOT, "build", "tray-icon.png"),
       trayIconMacPath: join(DESKTOP_ROOT, "build", "tray-icon-mac.png"),
       cacheRoot: join(ROOT, ".cache", "electron-dev"),
     });

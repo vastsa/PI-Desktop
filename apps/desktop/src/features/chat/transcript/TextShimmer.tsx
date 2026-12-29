@@ -6,6 +6,10 @@ import { memo } from "react";
  * The base layer stays in the layout while the shimmer layer sweeps a narrow
  * gradient across the complete string. It is deliberately not a spinner and not
  * a per-character animation: the same gradient crosses the whole label.
+ *
+ * The Thinking row uses it as the live cue: the excerpt moves with the newest
+ * reasoning, and this keeps the label itself signalling "still working" when a
+ * section of reasoning holds still for a while.
  */
 export const TextShimmer = memo(function TextShimmer({
   text,

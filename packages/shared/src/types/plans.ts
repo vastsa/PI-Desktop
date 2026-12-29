@@ -150,11 +150,23 @@ export type PlanResolveRequest =
   | (PlanResolveIdentity & {
       action: "approve";
       targetPermissionMode: GlobalPermissionMode;
+      /**
+       * When the mutable plan file changed on disk since `SubmitPlan`, the
+       * caller acknowledges the latest file SHA-256 after re-review/re-check.
+       */
+      acknowledgeModifiedSha256?: string;
     })
   | (PlanResolveIdentity & {
       action: "reject";
       targetPermissionMode?: never;
     });
+
+export type PlanFileModifiedDetail = {
+  relativePath: string;
+  previousSha256: string;
+  currentSha256: string;
+  currentMarkdown: string;
+};
 
 export type PlanResolutionResult = {
   ok: boolean;
@@ -163,6 +175,7 @@ export type PlanResolutionResult = {
   action?: PlanApprovalAction;
   targetPermissionMode?: GlobalPermissionMode;
   execution?: PlanExecution;
+  fileModified?: PlanFileModifiedDetail;
 };
 
 /** Current host state for one immutable plan/goal submission in a history page. */

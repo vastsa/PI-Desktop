@@ -20,6 +20,10 @@ const runtimeSrc = readFileSync(
   join(desktopRoot, "electron/main/plugin-runtime.ts"),
   "utf8",
 );
+const devApprovalSrc = readFileSync(
+  join(desktopRoot, "electron/main/plugin-dev-approval.ts"),
+  "utf8",
+);
 const pluginsUiSrc = readPluginsSourceSync();
 const sharedTypesSrc = readSharedTypesSourceSync();
 const protocolSrc = readFileSync(
@@ -126,25 +130,29 @@ test("the approval record is what a reload is measured against", () => {
   assert.match(beyond, /if \(!approval\) \{/);
   assert.match(beyond, /return \{ declared, added: declared\.permissions, widened: \[\] as string\[\] \}/);
   assert.match(beyond, /widened: widenedFsScope\(approval\.fs, declared\.fs\)/);
-  assert.match(runtimeSrc, /export function widenedFsScope\(ceiling: PluginFsPolicy, next: PluginFsPolicy\): string\[\]/);
+  assert.match(devApprovalSrc, /export function widenedFsScope\(ceiling: PluginFsPolicy, next: PluginFsPolicy\): string\[\]/);
 
   // The declaration is read from disk and validated, so a broken manifest is
   // refused before a review can offer it.
-  const declaration = slice(runtimeSrc, "export function readDevPluginDeclaration", "\n}\n");
+  const declaration = slice(devApprovalSrc, "export function readDevPluginDeclaration", "\n}\n");
   assert.match(declaration, /PLUGIN_INVALID: manifest\.json missing/);
   assert.match(declaration, /const validated = validateManifest\(raw\)/);
   assert.match(declaration, /if \(!validated\.ok \|\| !validated\.manifest\)/);
 });
-
 test("the refusal names an action that exists", () => {
   const reload = slice(runtimeSrc, "async reloadDevPlugin(", "\n  async invokePanelBridge");
-  assert.match(reload, /PERMISSION_DENIED: manifest now requests/);
+  const approval = slice(
+    runtimeSrc,
+    "private assertDevApprovalWithinCeiling(",
+    "\n  /**\n   * Re-run a watched development plugin from disk.",
+  );
+  assert.match(approval, /PERMISSION_DENIED: manifest now requests/);
   // The old text pointed at a folder picker that reviewed nothing.
-  assert.doesNotMatch(reload, /load the plugin again to review/);
-  assert.match(reload, /reload it from the Plugins page to review/);
+  assert.doesNotMatch(approval, /load the plugin again to review/);
+  assert.match(approval, /reload it from the Plugins page to review/);
   // The hard refusal itself is unchanged: hot reload still cannot widen.
   assert.ok(
-    reload.indexOf("PERMISSION_DENIED") < reload.indexOf("this.loadFromPath"),
+    reload.indexOf("assertDevApprovalWithinCeiling") < reload.indexOf("this.loadFromPath"),
     "the permission check must precede the load",
   );
 });

@@ -125,7 +125,9 @@ impl PermissionManager {
         match tool_name {
             "Read" | "Glob" | "Grep" | "ScheduledTaskList" | "TodoWrite" => Risk::Low,
             "Write" | "Edit" | "Bash" | "GenerateImages" | "Computer" => Risk::High,
-            name if name.starts_with("plugin_") => match declared {
+            // Opaque MCP and expert private MCP tools ignore self-declared risk.
+            name if name.starts_with("expert_mcp_") || name.starts_with("mcp_") => Risk::Medium,
+            name if name.starts_with("plugin_") || name.starts_with("expert_") => match declared {
                 Some("low") => Risk::Low,
                 Some("high") => Risk::High,
                 Some("medium") => Risk::Medium,
@@ -133,10 +135,6 @@ impl PermissionManager {
                 // low-risk grant. Medium preserves the normal approval path.
                 _ => Risk::Medium,
             },
-            // MCP servers are user-configured but their tools are opaque; a
-            // self-declared annotation comes from the server, so it is not
-            // trusted and never lowers the approval path.
-            name if name.starts_with("mcp_") => Risk::Medium,
             _ => Risk::Medium,
         }
     }
@@ -217,7 +215,9 @@ impl PermissionManager {
         // restriction at execute time. Without the list the plugin tool
         // stays Plan-denied, exactly as ADR 0052 / ADR 0053 require.
         if crate::sessions::is_contract_mode(mode) && !Self::plan_mode_allows(tool_name) {
-            if tool_name.starts_with("plugin_") {
+            let allows_plan_safe = tool_name.starts_with("plugin_")
+                || (tool_name.starts_with("expert_") && !tool_name.starts_with("expert_mcp_"));
+            if allows_plan_safe {
                 if let Some(actions) = plan_safe_actions {
                     if !actions.is_empty() {
                         // Fall through; plugin-runtime will gate the
@@ -392,7 +392,37 @@ impl PermissionManager {
             .map(|(request_id, _)| request_id.clone());
         request_id.is_some_and(|request_id| self.cancel(&request_id))
     }
+
+    pub fn approval_reason(tool_name: &str, external_path_permission: bool) -> &'static str {
+        if external_path_permission {
+            return "Accesses a path outside the session workspace";
+        }
+        match tool_name {
+            "Write" | "Edit" => "Modifies files in your workspace",
+            "Bash" => "Runs a shell command in your workspace",
+            name if name.starts_with("expert_mcp_") => "Expert private MCP tool requires approval",
+            name if name.starts_with("expert_") => "Expert private tool requires approval",
+            name if name.starts_with("mcp_") => "MCP server tool requires approval",
+            name if name.starts_with("plugin_") => "Plugin-provided tool requires approval",
+            _ => "High-risk tool requires approval",
+        }
+    }
+
+    pub fn contract_denial_code(tool_name: &str) -> &'static str {
+        match tool_name {
+            "Write" => "WRITE_DISABLED_IN_PLAN",
+            "Edit" => "EDIT_DISABLED_IN_PLAN",
+            name if name.starts_with("plugin_") || name.starts_with("expert_") => {
+                "PLUGIN_DISABLED_IN_PLAN"
+            }
+            _ => "TOOL_DISABLED_IN_PLAN",
+        }
+    }
 }
+
+#[cfg(test)]
+#[path = "permissions_expert_tests.rs"]
+mod expert_tests;
 
 #[cfg(test)]
 mod tests {

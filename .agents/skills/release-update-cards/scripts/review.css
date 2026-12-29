@@ -1,0 +1,12 @@
+html,body,#review-root { height:100%; }
+/* The original card is the canvas; there is no application wallpaper. */
+.review-toolbar,.review-status {position:fixed;z-index:45;display:flex;align-items:center;gap:8px;padding:5px 10px;color:var(--ds-text-secondary);background:var(--ds-bg-elevated-opaque);border:1px solid var(--ds-border-subtle);border-radius:var(--radius-md);font-size:var(--text-xs)}
+.review-toolbar {top:8px;right:10px}.review-status {bottom:6px;left:10px;max-width:95vw}.review-status:empty {display:none}
+.review-toolbar button,.review-notes button {font:inherit;color:inherit;cursor:pointer}
+.review-notes {position:fixed;inset:0 auto 0 0;z-index:50;max-width:min(460px,92vw);overflow:auto;padding:18px;background:var(--ds-bg-elevated-opaque);color:var(--ds-text-primary);font-size:var(--text-sm)}
+.review-notes p,.review-notes li {margin:8px 0}.review-notes small {color:var(--ds-text-muted)}
+.review-camera {width:100%;min-height:0;position:relative}.is-roomy>.review-camera {height:100%}
+.review-indicator {position:fixed;z-index:42;pointer-events:none;background:var(--ds-accent);border-radius:var(--radius-full)}
+.review-indicator[data-kind=pointer] {width:28px;height:28px;transform:translate(-50%,-50%);background:transparent;border:2px solid var(--ds-accent);box-shadow:0 0 0 1px var(--ds-bg-primary)}.review-indicator[data-kind=line]{height:2px}
+.review-end {position:fixed;inset:40% 0 auto;text-align:center;color:var(--ds-text-primary)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0s!important;transition-duration:0s!important}}

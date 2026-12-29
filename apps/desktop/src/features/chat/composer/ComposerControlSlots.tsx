@@ -21,7 +21,7 @@ export function ComposerControlSlots({ side }: { side: PluginSlotPosition }) {
   return (
     <>
       {entries.map((entry) => (
-        <SlotBoundary key={entry.id} entry={entry}>
+        <SlotBoundary key={entry.sequence} entry={entry}>
           {slotElement(entry, props)}
         </SlotBoundary>
       ))}

@@ -17,7 +17,6 @@ import { AgentBehaviorSettings } from "./pages/AgentBehaviorSettings";
 import { AppearanceSettings } from "./pages/AppearanceSettings";
 import { ConversationSettings } from "./pages/ConversationSettings";
 import { SystemSettings } from "./pages/SystemSettings";
-import { ModesSettingsPage } from "../modes/ModesSettingsPage";
 import { useSettingsPersistence } from "./useSettingsPersistence";
 
 export type SettingsTab = ReturnType<typeof useAppStore.getState>["settingsTab"];
@@ -121,8 +120,6 @@ export function SettingsDestinationContent({
       {tab === "mcp" && <AgentMcpPage />}
 
       {tab === "subagents" && <AgentSubagentsPage />}
-
-      {tab === "modes" && <ModesSettingsPage />}
 
       {tab === "instructions" && <AgentInstructionsSection />}
 

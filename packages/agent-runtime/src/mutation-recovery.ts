@@ -410,3 +410,103 @@ export function mutationTerminationMessage(
     ? `Stopped after ${MAX_MUTATION_RECOVERY_FAILURES} failed Edit attempts on ${target}.${lastError} ${recovery}`
     : `Stopped after ${MAX_MUTATION_RECOVERY_FAILURES} failed patch commands.${lastError} ${recovery}`;
 }
+
+/**
+ * Per-prompt bookkeeping for the repeat guard. One assistant message is one
+ * blind batch: every call it carries was issued before the model saw any of
+ * their results, so the batch spends at most one strike and at most one grace
+ * per failure key. Reaching the limit marks the whole batch for termination,
+ * and a landed write clears that key's history.
+ */
+export class MutationRecoveryGuard {
+  private counts = new Map<string, number>();
+  private graces = new Set<string>();
+  private countedBatches = new Map<string, object | symbol>();
+  private terminatedBatches = new WeakMap<object, string>();
+  private callBatches = new Map<string, object>();
+
+  /** Records which assistant batch a prepared call belongs to. */
+  recordCallBatch(owner: string, toolCallId: string, batch: object): void {
+    this.callBatches.set(`${owner}\0${toolCallId}`, batch);
+  }
+
+  /** Takes the prepared batch once, so its entry never outlives the call. */
+  takeCallBatch(owner: string, toolCallId: string): object | undefined {
+    const key = `${owner}\0${toolCallId}`;
+    const batch = this.callBatches.get(key);
+    this.callBatches.delete(key);
+    return batch;
+  }
+
+  /**
+   * Counts one failed mutation attempt. A direct call without a prepared batch
+   * keeps its own identity and counts alone. True when this attempt exhausts
+   * the budget.
+   */
+  countFailure(
+    failureKey: string,
+    errorCode: string | undefined,
+    batch: object | undefined,
+  ): boolean {
+    const token: object | symbol = batch ?? Symbol(failureKey);
+    if (this.countedBatches.get(failureKey) === token) return false;
+    this.countedBatches.set(failureKey, token);
+    if (errorCode !== undefined && RECOVERABLE_MUTATION_ERROR_CODES.has(errorCode)) {
+      const graceKey = `${failureKey}\0${errorCode}`;
+      if (!this.graces.has(graceKey)) {
+        this.graces.add(graceKey);
+        return false;
+      }
+    }
+    const attempt = (this.counts.get(failureKey) ?? 0) + 1;
+    this.counts.set(failureKey, attempt);
+    return attempt >= MAX_MUTATION_RECOVERY_FAILURES;
+  }
+
+  /** Marks the batch that reached the budget; every sibling result stops too. */
+  terminateBatch(batch: object | undefined, failureKey: string): void {
+    if (batch !== undefined) this.terminatedBatches.set(batch, failureKey);
+  }
+
+  /** Whether this assistant batch already exhausted the mutation budget. */
+  batchTerminated(batch: unknown): boolean {
+    return typeof batch === "object" && batch !== null && this.terminatedBatches.has(batch);
+  }
+
+  /** A landed write clears that key's history and any stop armed for it. */
+  recordSuccess(succeededKey: string, batch: object | undefined): void {
+    this.counts.delete(succeededKey);
+    this.countedBatches.delete(succeededKey);
+    for (const key of this.graces) {
+      if (key.startsWith(`${succeededKey}\0`)) this.graces.delete(key);
+    }
+    if (batch !== undefined && this.terminatedBatches.get(batch) === succeededKey) {
+      this.terminatedBatches.delete(batch);
+    }
+  }
+
+  /** Releases one owner's state: parent prompt reset or delegate settlement. */
+  clearOwner(owner: string): void {
+    const prefix = `${owner}\0`;
+    for (const key of this.counts.keys()) {
+      if (key.startsWith(prefix)) this.counts.delete(key);
+    }
+    for (const key of this.graces) {
+      if (key.startsWith(prefix)) this.graces.delete(key);
+    }
+    for (const key of this.countedBatches.keys()) {
+      if (key.startsWith(prefix)) this.countedBatches.delete(key);
+    }
+    for (const key of this.callBatches.keys()) {
+      if (key.startsWith(prefix)) this.callBatches.delete(key);
+    }
+  }
+
+  dispose(): void {
+    this.counts.clear();
+    this.graces.clear();
+    this.countedBatches.clear();
+    this.callBatches.clear();
+    this.terminatedBatches = new WeakMap<object, string>();
+  }
+}

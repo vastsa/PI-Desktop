@@ -116,3 +116,32 @@ describe("usage ledger ingress", () => {
     expect(writes.at(-1)?.params).toMatchObject({ turnId: "old-turn", usage: { operationId: "late" } });
   });
 });
+
+it("does not confirm steering persistence when the append collides on message id", async () => {
+  const outcomes: boolean[] = [];
+  const emitted: AgentEventEnvelope[] = [];
+  const pipeline = new TurnEventPipeline({
+    getHost: () => ({
+      async call<T>(): Promise<T> {
+        throw new Error("UNIQUE constraint failed: messages.id");
+      },
+    }),
+    ownership: { activeTurnId: () => "turn-1", isStaleTerminalEvent: () => false, finishTurn: async () => undefined },
+    emit: (event) => emitted.push(event),
+    steeringPersistence: (_sessionId, _messageId, persisted) => outcomes.push(persisted),
+    log: () => undefined,
+  });
+  pipeline.handle({
+    sessionId: "s", turnId: "turn-1", ts: 1,
+    event: {
+      type: "message_end",
+      message: {
+        id: "steer-1", role: "user", content: "also", createdAt: "2026-09-30T00:00:00.000Z",
+        status: "complete", steering: true,
+      },
+    },
+  });
+  await pipeline.dispose();
+  expect(outcomes).toEqual([false]);
+  expect(emitted.some((envelope) => envelope.event.type === "user_message_persisted")).toBe(false);
+});

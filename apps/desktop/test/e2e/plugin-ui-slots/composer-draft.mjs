@@ -64,7 +64,8 @@ export async function driveComposerDraft({ renderer, check }) {
   check("the lab follows the live draft", /^\d+$/.test(start.follows ?? ""), JSON.stringify(start.follows));
 
   // --- the `#` trigger ------------------------------------------------------
-  await page(() => {
+  await page(async () => {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     const input = document.querySelector(".composer-input");
     input.focus();
     const range = document.createRange();

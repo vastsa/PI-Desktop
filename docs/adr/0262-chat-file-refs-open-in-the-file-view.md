@@ -2,6 +2,8 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-14
+- **Amendment**: [Explicit open request identity](plugin-view-open-request-identity.md) supersedes decision 3's same-location suppression for identified requests.
+- **Amendment**: [Positioned conversation files](positioned-chat-files-in-file-manager.md) supersedes decision 2's host-only routing for positioned, scratch and attachment files when a compatible File Manager is available.
 - **Related**: [ADR 0104](0104-plugin-contributed-work-panel-views.md) ·
   [ADR 0124](0124-temporary-session-scratch-workspace.md) ·
   [ADR 0163](0163-transcript-file-reference-chips.md) ·
@@ -30,12 +32,12 @@ told which file to show.
    uniquely identifies one safe file: it never degrades, ambiguous matches resolve
    to nothing, the files-panel ignore set applies, and a reference that matches
    nothing opens **nothing** and reports itself.
-2. **The destination follows where the reference resolved.** A project file opens
-   in `pi.file-manager`, except a positioned reference (`:line`, `:line:column`,
-   `:line-range`, `#Lline[-Lend]`), which opens in the host's read-only `file:` tab
-   so the requested source line can be shown — the bundled view has no
-   line-navigation contract. Scratch and attachment files open in the host `file:`
-   tab because they live outside that view's project root. An unpositioned
+2. **The destination follows the resolved file and plugin compatibility.** Local
+   project, scratch, attachment and exact external files prefer `pi.file-manager`.
+   Positioned references (`:line`, `:line:column`, `:line-range`, `#Lline[-Lend]`)
+   use its versioned location protocol, including links labelled only with a
+   filename. Unsupported plugin versions retain the host's read-only `file:`
+   tab for positioned/MIME-dependent requests. An unpositioned
    `.html` / `.htm` file in the session's project group or own scratch directory
    opens in the side browser (ADR 0163), with browser roots resolved from the
    owning session. A direct user click on a project file actively ensures the
@@ -47,7 +49,9 @@ told which file to show.
    view entry URL's `piViewOpen` query parameter on creation and as the `view:open`
    preload event after load. A location that arrives before the first
    `did-finish-load` restarts the load; a loaded view is never navigated, because a
-   plugin may hold unsaved edits, and re-opening the same location does nothing.
+   plugin may hold unsaved edits. Legacy requests deduplicate by location;
+   identified requests follow the amendment above, so a new click can reopen
+   the same file without navigating the live page.
    The payload is opaque to the host, and no permission or SDK method is added.
 4. **The view decides its own presentation.** `pi.file-manager` v0.4.0 opens the
    requested file, expands its ancestors, and collapses its left file list for a

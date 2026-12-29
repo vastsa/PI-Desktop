@@ -37,6 +37,11 @@ instructions, plugin installation intent, scheduled automations,
 and optional project memory. Credentials are opt-in. Provider API keys and MCP
 environment variables/headers are included only when the credential category
 is selected; OAuth access/refresh tokens and cookies are never exported.
+Private skills imported by a custom subagent are device-local. Capture omits
+package contents, ownership metadata and private selection IDs. Apply ignores
+import tickets and remote private IDs, and preserves local exclusions when
+merging public Skill rules. Syncing a role never installs its private packages.
+
 The instruction adapter reads only the fixed global `~/.pi/agent/AGENTS.md`
 and each registered project's root `AGENTS.md`; it does not scan nested
 repositories or arbitrary files. Imported instruction files are written only
@@ -61,11 +66,21 @@ devices register their own projects and groups when those features require a
 local workspace.
 
 Project and workspace bindings are represented by opaque logical identifiers.
-Host-core assigns a persistent logical identity to each registered standalone
-project; project-group roots derive identities from the group identity and
-ordered root position. A device mapping overlays the received logical ID onto
-its local folder, so different absolute paths do not create duplicate
-entities.
+Each registered folder keeps its existing opaque project UUID, whether it is
+standalone, primary or secondary. New root records omit group and position
+hints so older receivers also require a per-folder mapping. Group instructions
+and group memory continue to use the separate group ID. Mapping a group does
+not authorize its root records. Binding a root to a local directory overlays
+its portable identity on subsequent captures.
+
+Legacy position-derived records remain readable. An absent legacy key in a
+new capture is not a deletion: carry the acknowledged record forward without
+reapplying it in sync mode. Backup snapshots contain current keys only.
+Legacy imports require explicit binding and approval for the individual
+change; a previous slot mapping cannot authorize another change or deletion.
+Never infer bindings from order, name, or identical content. Existing remote
+history remains available. Upgrade all devices before reordering roots:
+older clients can still route older records by position.
 Incoming project-scoped executable content stays staged until a local folder
 mapping and approval exist. No local path is written into the encrypted
 portable entity payload. Plugin data that has no supported adapter is reported
@@ -150,6 +165,16 @@ merge by declared entity unit; provider, MCP, skill, and automation records are
 not merged as arbitrary arrays. Tombstones carry deletion state and refreshed
 digests and remain in subsequent baselines. An unselected category is not a
 deletion.
+
+Application capture encodes a local `defaultMode: "ptc"` as `"builtin:ptc"`
+before hashing. Only this portable spelling selects the builtin on import.
+During sync, conflict application and restore, a legacy bare `"ptc"` retains
+its former effective default, Agent. The marker is part of the same scalar
+merge unit, not a second setting. Other defaults are unchanged. Automation
+exports the normalized task `mode`, not `config_json`. Older writers already
+export Agent for unsupported modes. New writers use the same `"builtin:ptc"`
+marker for an explicit PTC task. Both insert and update restore that marker
+to `"ptc"` and treat unmarked legacy `"ptc"` as Agent.
 
 In `backup` mode, a run publishes a local snapshot to `backup-head`. It reads
 head metadata for CAS/history but does not download or apply remote

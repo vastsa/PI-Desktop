@@ -19,8 +19,9 @@ metadata; the browser receives only provider/model IDs and display labels, and
 cannot initiate provider discovery. Validate the selection against the same
 catalog on write. Keep configuration at the Host through `session.configure`;
 a compare-before-write guard rejects a concurrently moved, reconfigured, or
-repurposed session. Mode, reasoning, permissions and global settings are not
-part of the browser request.
+repurposed session. Mode, permissions and global settings are not part of the
+browser request; reasoning has its own request since
+[LAN reasoning level](lan-webui-session-reasoning-level.md).
 
 ## Consequences
 

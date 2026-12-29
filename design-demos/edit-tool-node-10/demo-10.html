@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方案 10 · 内联 Peek · 不离开对话先看一眼</title>
+<style>
+:root{
+  color-scheme:dark;
+  --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"PingFang SC","Microsoft YaHei UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --bg:#181818;--bg-under:#000;--bg-2:#212121;--bg-3:#282828;--bg-inset:#0d0d0d;
+  --text:#fff;--text-2:rgba(255,255,255,.70);--text-3:rgba(255,255,255,.52);--text-4:rgba(255,255,255,.38);
+  --border:rgba(255,255,255,.08);--border-soft:rgba(255,255,255,.05);--border-strong:rgba(255,255,255,.14);
+  --tile:rgba(255,255,255,.035);--tile-hover:rgba(255,255,255,.06);--tile-deep:rgba(255,255,255,.08);
+  --success:#40c977;--warning:#ff8549;--error:#ff6764;
+  --r4:4px;--r6:6px;--r8:8px;--r10:10px;--r12:12px;--r14:14px;
+  --t11:11px;--t115:11.5px;--t12:12px;--t125:12.5px;--t14:14px;
+  --shadow-dialog:0 16px 48px rgba(0,0,0,.55);
+  --shadow-lift:0 1px 4px rgba(0,0,0,.13);
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#fff;--bg-under:#f9f9f9;--bg-2:#fff;--bg-3:#f3f3f3;--bg-inset:#f3f3f3;
+  --text:#1a1c1f;--text-2:rgba(26,28,31,.74);--text-3:#5d5d5d;--text-4:#afafaf;
+  --border:rgba(26,28,31,.08);--border-soft:rgba(26,28,31,.05);--border-strong:rgba(26,28,31,.12);
+  --tile:rgba(26,28,31,.035);--tile-hover:rgba(26,28,31,.06);--tile-deep:rgba(26,28,31,.08);
+  --success:#00a240;--warning:#e25507;--error:#e02e2a;
+  --shadow-dialog:0 16px 48px rgba(0,0,0,.12);
+  --shadow-lift:0 1px 4px rgba(0,0,0,.06);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--text);font-size:var(--t14);line-height:1.55;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:1.5px solid var(--accent,#fff);outline-offset:1px}
+h1,h2,h3,p{margin:0}
+.demo-bar{display:flex;align-items:center;gap:12px;height:46px;padding:0 16px;border-bottom:1px solid var(--border);background:var(--bg-2);flex:0 0 auto}
+.demo-bar .tag{flex:0 0 auto;font:500 var(--t11)/1 var(--font-mono);color:var(--text-3);border:1px solid var(--border);border-radius:var(--r6);padding:4px 7px}
+.demo-bar h1{font-size:var(--t125);font-weight:600;white-space:nowrap}
+.demo-bar .idea{flex:1;min-width:0;color:var(--text-3);font-size:var(--t115);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r8);color:var(--text-3)}
+.icon-btn:hover{background:var(--tile-hover);color:var(--text)}
+.app{display:flex;height:calc(100% - 46px);min-height:520px;background:var(--bg)}
+.side{flex:0 0 200px;min-width:0;display:flex;flex-direction:column;background:var(--bg-under);border-right:1px solid var(--border-soft);padding:10px 8px}
+.side-brand{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-size:var(--t12);font-weight:600;color:var(--text-2)}
+.side-logo{width:16px;height:16px;border-radius:5px;background:linear-gradient(140deg,var(--text-2),var(--text-4))}
+.side-label{padding:8px 6px 4px;font-size:var(--t11);color:var(--text-4);letter-spacing:.04em}
+.side-item{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:var(--r8);color:var(--text-3);font-size:var(--t12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-item:hover{background:var(--tile-hover);color:var(--text-2)}
+.side-item.is-active{background:var(--tile-deep);color:var(--text)}
+.side-spacer{flex:1}
+.side-foot{padding:8px 6px 0;border-top:1px solid var(--border-soft);color:var(--text-4);font-size:var(--t11)}
+.main{flex:1;min-width:0;display:flex;flex-direction:row}
+.chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.chat-head{display:flex;align-items:baseline;gap:10px;height:44px;padding:0 20px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.chat-head b{font-size:var(--t125);font-weight:600}
+.chat-head span{font-size:var(--t115);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.band{flex:1;min-height:0;overflow:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:14px}
+.band-in{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.u-turn{display:flex;justify-content:flex-end}
+.u-msg{max-width:80%;background:var(--tile-deep);border-radius:var(--r14) var(--r14) var(--r4) var(--r14);padding:9px 13px;font-size:var(--t14);color:var(--text)}
+.a-turn{display:flex;flex-direction:column;gap:8px}
+.a-text{color:var(--text-2);font-size:var(--t14)}
+.prose{color:var(--text-2);font-size:var(--t14)}
+.prose b{color:var(--text);font-weight:600}
+.mono{font-family:var(--font-mono);font-size:var(--t115)}
+.composer{flex:0 0 auto;padding:8px 20px 14px}
+.composer-in{width:100%;max-width:760px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;height:44px;padding:0 8px 0 14px;background:var(--bg-2);border-radius:var(--r14);color:var(--text-4);font-size:var(--t14);box-shadow:0 3px 7.5px rgba(0,0,0,.04),0 0 20px rgba(0,0,0,.05)}
+.send{width:28px;height:28px;border-radius:var(--r8);display:flex;align-items:center;justify-content:center;background:var(--tile-deep);color:var(--text-3)}
+.dock{flex:0 0 320px;min-width:0;display:flex;flex-direction:column;background:var(--bg-2);border-left:1px solid var(--border-soft)}
+.dock-tabs{display:flex;align-items:center;gap:2px;height:44px;padding:0 10px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.dock-tab{padding:5px 8px;border-radius:var(--r8);font-size:var(--t12);color:var(--text-3);white-space:nowrap}
+.dock-tab:hover{color:var(--text-2);background:var(--tile-hover)}
+.dock-tab.is-active{color:var(--text);background:var(--tile-deep)}
+.dock-body{flex:1;min-height:0;overflow:auto}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,8px);opacity:0;pointer-events:none;padding:8px 12px;border-radius:var(--r10);background:var(--bg-3);border:1px solid var(--border);box-shadow:var(--shadow-dialog);color:var(--text);font-size:var(--t12);max-width:78vw;transition:opacity .16s,transform .16s}
+.toast.is-on{opacity:1;transform:translate(-50%,0)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:620px){.side{display:none}}
+@media (max-width:790px){.dock{display:none}}
+@media (max-width:790px){.dock.keep{display:flex;flex:1 1 auto;border-left:0}}
+:root{--accent:#fff;--accent-ink:#181818}
+:root[data-theme="light"]{--accent:#1a1c1f;--accent-ink:#fff}
+.ico{display:inline-flex;width:16px;height:16px;flex:0 0 auto;align-items:center;justify-content:center;color:var(--text-3)}
+.p{min-width:0;font-family:var(--font-mono);font-size:var(--t115);line-height:1.5;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;border-radius:var(--r6)}
+.p:hover{color:var(--text);text-decoration:underline;text-underline-offset:2px}
+.p:focus-visible{outline:1.5px solid var(--accent);outline-offset:1px}
+.p[data-outside]{direction:ltr;unicode-bidi:isolate}
+.p b{font-weight:500;color:var(--text)}
+.p>span{display:block;overflow:hidden;text-overflow:ellipsis;direction:ltr;unicode-bidi:isolate}
+.cnt{display:inline-flex;flex:0 0 auto;gap:5px;font-family:var(--font-mono);font-size:var(--t11);line-height:1.5}
+.cnt .a{color:var(--success)}
+.cnt .d{color:var(--error)}
+.cv{display:inline-flex;width:16px;height:16px;flex:0 0 auto;align-items:center;justify-content:center;color:var(--text-3);transition:transform .12s ease}
+.cv svg{display:block}
+.open>.cv,.is-open>.cv{transform:rotate(90deg)}
+.diff{margin:4px 0 6px;border-radius:var(--r10);background:var(--tile);overflow:auto;max-height:320px}
+.diff-hunk{padding:2px 8px;background:color-mix(in oklab,var(--text) 4%,transparent);color:var(--text-3);font-family:var(--font-mono);font-size:var(--t11);line-height:1.7}
+.diff-line{display:flex;font-family:var(--font-mono);font-size:var(--t115);line-height:1.7}
+.diff-line .sg{width:18px;flex:0 0 auto;text-align:center;color:var(--text-3);user-select:none}
+.diff-line .tx{flex:1;min-width:0;padding-right:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff-line.add{background:color-mix(in oklab,var(--success) 12%,transparent)}
+.diff-line.add .sg{color:var(--success)}
+.diff-line.del{background:color-mix(in oklab,var(--error) 12%,transparent)}
+.diff-line.del .sg{color:var(--error)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:var(--r8);font-size:var(--t12);color:var(--text-2);background:var(--tile);white-space:nowrap}
+.btn:hover{background:var(--tile-hover);color:var(--text)}
+.btn.is-primary{background:var(--accent);color:var(--accent-ink)}
+.btn.is-primary:hover{opacity:.88}
+.btn.is-danger:hover{color:var(--error)}
+.btn[disabled]{opacity:.45;cursor:default}
+.mark{width:10px;flex:0 0 auto;text-align:center;font-family:var(--font-mono);font-size:var(--t11);font-weight:500;color:var(--text-3)}
+.mark.is-added{color:var(--success)}
+.mark.is-deleted{color:var(--error)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:var(--r6);background:var(--tile);font-size:var(--t11);color:var(--text-3);white-space:nowrap}
+.pill.is-ok{color:var(--success)}
+.pill.is-err{color:var(--error)}
+.pill.is-warn{color:var(--warning)}
+.kbd{font-family:var(--font-mono);font-size:var(--t11);padding:1px 5px;border-radius:var(--r4);background:var(--tile-deep);color:var(--text-3)}
+.hint{font-size:var(--t11);color:var(--text-4)}
+/* dock 内的文件编辑器（模拟） */
+.ed-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border-soft)}
+.ed-head .fname{font-size:var(--t12);font-weight:500;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-path{padding:8px 12px;border-bottom:1px solid var(--border-soft);font-family:var(--font-mono);font-size:var(--t11);color:var(--text-4);word-break:break-all}
+.ed-code{margin:0;padding:12px;font-family:var(--font-mono);font-size:var(--t115);line-height:1.75;color:var(--text-3);white-space:pre;overflow:auto}
+.ed-code .k{color:var(--text-2)}
+.ed-empty{display:flex;height:100%;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--text-4);font-size:var(--t12)}
+.spin{display:inline-block;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--border-strong);border-top-color:var(--text-2);animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.trow{margin:2px 0}
+.line{display:flex;align-items:center;gap:6px;min-height:26px;padding:2px 6px;margin:0 -6px;border-radius:var(--r10);color:var(--text-2);font-size:var(--t125);cursor:default}
+.line:hover{background:var(--tile-hover);color:var(--text)}
+.nm{white-space:nowrap}
+.line .p{flex:1 1 auto}
+.trow [data-body]{margin-left:22px}
+.peek{display:none;margin:4px 0 8px 22px;border-radius:var(--r12);background:var(--bg-2);border:1px solid var(--border);box-shadow:var(--shadow-lift);overflow:hidden}
+.peek.is-on{display:block}
+.peek-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border-soft)}
+.peek-name{font-size:var(--t12);color:var(--text);font-weight:500}
+.peek-path{font-size:var(--t11);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+.grow{flex:1}
+.peek .diff{margin:0;border-radius:0;background:var(--tile)}
+.peek .err{margin:10px 12px;color:var(--error);font-size:var(--t12)}
+.err{margin:0 0 6px;color:var(--error);font-size:var(--t12)}
+.acts{display:flex;gap:8px;margin-top:6px}
+.hint-key{margin-left:auto;color:var(--text-4);font-size:var(--t11)}
+</style>
+</head>
+<body>
+<header class="demo-bar">
+  <span class="tag">方案 10</span>
+  <h1>内联 Peek · 不离开对话先看一眼</h1>
+  <p class="idea">核心思路：点路径默认不切面板，而是在节点下就地展开一块 Peek 预览（文件名 + 绝对路径 + 改动片段），看完「在编辑器打开」或 Esc 收起，减少来回切面板的成本。</p>
+  <button class="icon-btn" id="theme" title="切换深浅主题">◐</button>
+</header>
+<div class="app">
+<aside class="side">
+  <div class="side-brand"><span class="side-logo"></span>PI-Desktop</div>
+  <div class="side-label">会话</div>
+  <button class="side-item is-active">把编辑路径统一成绝对路径</button>
+  <button class="side-item">重构工作面板标签页</button>
+  <button class="side-item">修复 Windows 路径提示</button>
+  <div class="side-spacer"></div>
+  <div class="side-foot">本地工作区 · F:/PI-Desktop</div>
+</aside>
+  <div class="main">
+    <div class="chat">
+      <div class="chat-head"><b>会话</b><span>本地工作区 · 内联 Peek 预览</span></div>
+      <div class="band"><div class="band-in">
+        <div class="u-turn"><div class="u-msg">别每次都把右侧面板切换走，先让我看一眼。</div></div>
+        <div class="a-turn">
+          <p class="a-text hint-key">点路径 = 就地 Peek；再点一次或按 <span class="kbd">Esc</span> 收起。<span class="hint-key"></span></p>
+          <div class="trow" data-row>
+  <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="b-m">
+    <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="nm">编辑</span>
+    <button class="p" type="button" data-path="F:/PI-Desktop/apps/desktop/src/components/ReviewChangeCard.tsx" data-root="workspace" title="F:/PI-Desktop/apps/desktop/src/components/ReviewChangeCard.tsx"><span>F:/PI-Desktop/apps/desktop/src/components/ReviewChangeCard.tsx</span></button>
+    <span class="cnt"><span class="a">+12</span><span class="d">−4</span></span>
+    <span class="cv"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+  </div>
+  <div data-body id="b-m" hidden><div class="diff"><div class="diff-hunk">@@ -201,7 +201,9 @@</div><div class="diff-line "><span class="sg"> </span><span class="tx">  &lt;span className={cx(&quot;review-change-card-mark&quot;, status)}&gt;</span></div><div class="diff-line del"><span class="sg">-</span><span class="tx">   {STATUS_MARKS[change.status]}</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">   &lt;ReviewStatusMark status={change.status} /&gt;</span></div><div class="diff-line "><span class="sg"> </span><span class="tx">  &lt;/span&gt;</span></div><div class="diff-line del"><span class="sg">-</span><span class="tx">   &lt;span className=&quot;review-change-card-path&quot;&gt;{reviewFilePathLabel(change.path)}&lt;/span&gt;</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">   &lt;ReviewFilePath path={change.path} root={change.root} /&gt;</span></div></div><div class="acts"><button class="btn" data-act data-say="已复制 diff"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7" height="8" rx="1.5"/><path d="M3.5 10.5V4a1.5 1.5 0 011.5-1.5h5"/></svg>复制 diff</button></div></div>
+  <div class="peek" data-peek>
+  <div class="peek-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="peek-name mono">ReviewChangeCard.tsx</span><span class="peek-path mono">F:/PI-Desktop/apps/desktop/src/components/ReviewChangeCard.tsx</span><span class="grow"></span>
+    <button class="btn" data-act data-say="已在内置文件编辑器中打开" data-peek-open><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5H3.5v9h9v-3"/><path d="M9 3.5h3.5V7"/><path d="M8 8l4.5-4.5"/></svg>在编辑器打开</button>
+    <button class="icon-btn" data-peek-close title="关闭">✕</button>
+  </div>
+  <div class="diff"><div class="diff-line "><span class="sg"> </span><span class="tx">  &lt;span className={cx(&quot;review-change-card-mark&quot;, status)}&gt;</span></div><div class="diff-line del"><span class="sg">-</span><span class="tx">   {STATUS_MARKS[change.status]}</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">   &lt;ReviewStatusMark status={change.status} /&gt;</span></div><div class="diff-line "><span class="sg"> </span><span class="tx">  &lt;/span&gt;</span></div></div>
+</div>
+</div>
+<div class="trow" data-row>
+  <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="b-a">
+    <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="nm">编辑</span>
+    <button class="p" type="button" data-path="C:/Users/v_wyxgwang/.pi-desktop/visualizations/a0bab71c/turn-changes.html" data-root="workspace" title="C:/Users/v_wyxgwang/.pi-desktop/visualizations/a0bab71c/turn-changes.html"><span>C:/Users/v_wyxgwang/.pi-desktop/visualizations/a0bab71c/turn-changes.html</span></button>
+    <span class="cnt"><span class="a">+42</span></span>
+    <span class="cv"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+  </div>
+  <div data-body id="b-a" hidden><div class="diff"><div class="diff-hunk">@@ -0,0 +1,3 @@</div><div class="diff-line add"><span class="sg">+</span><span class="tx">&lt;section class=&quot;turn-changes&quot;&gt;</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">  &lt;button class=&quot;turn-changes-file&quot;&gt;…&lt;/button&gt;</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">&lt;/section&gt;</span></div></div><div class="acts"><button class="btn" data-act data-say="已复制 diff"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7" height="8" rx="1.5"/><path d="M3.5 10.5V4a1.5 1.5 0 011.5-1.5h5"/></svg>复制 diff</button></div></div>
+  <div class="peek" data-peek>
+  <div class="peek-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="peek-name mono">turn-changes.html</span><span class="peek-path mono">C:/Users/v_wyxgwang/.pi-desktop/visualizations/a0bab71c/turn-changes.html</span><span class="grow"></span>
+    <button class="btn" data-act data-say="已在内置文件编辑器中打开" data-peek-open><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5H3.5v9h9v-3"/><path d="M9 3.5h3.5V7"/><path d="M8 8l4.5-4.5"/></svg>在编辑器打开</button>
+    <button class="icon-btn" data-peek-close title="关闭">✕</button>
+  </div>
+  <div class="diff"><div class="diff-line add"><span class="sg">+</span><span class="tx">&lt;section class=&quot;turn-changes&quot;&gt;</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">  &lt;button class=&quot;turn-changes-file&quot;&gt;…&lt;/button&gt;</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">&lt;/section&gt;</span></div></div>
+</div>
+</div>
+<div class="trow" data-row>
+  <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="b-x">
+    <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="nm">编辑</span>
+    <button class="p" type="button" data-path="D:/My_ACE_Code/game-config/season-7.yaml" data-root="external" title="D:/My_ACE_Code/game-config/season-7.yaml"><span>D:/My_ACE_Code/game-config/season-7.yaml</span></button>
+    <span class="cnt"><span class="a">+2</span><span class="d">−2</span></span>
+    <span class="cv"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+  </div>
+  <div data-body id="b-x" hidden><div class="diff"><div class="diff-hunk">@@ -12,4 +12,4 @@</div><div class="diff-line del"><span class="sg">-</span><span class="tx">  rewardCap: 1200</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">  rewardCap: 1500</span></div><div class="diff-line "><span class="sg"> </span><span class="tx">   dropRate: 0.06</span></div></div><div class="acts"><button class="btn" data-act data-say="已复制 diff"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7" height="8" rx="1.5"/><path d="M3.5 10.5V4a1.5 1.5 0 011.5-1.5h5"/></svg>复制 diff</button></div></div>
+  <div class="peek" data-peek>
+  <div class="peek-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="peek-name mono">season-7.yaml</span><span class="peek-path mono">D:/My_ACE_Code/game-config/season-7.yaml</span><span class="grow"></span>
+    <button class="btn" data-act data-say="已在内置文件编辑器中打开" data-peek-open><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5H3.5v9h9v-3"/><path d="M9 3.5h3.5V7"/><path d="M8 8l4.5-4.5"/></svg>在编辑器打开</button>
+    <button class="icon-btn" data-peek-close title="关闭">✕</button>
+  </div>
+  <div class="diff"><div class="diff-line del"><span class="sg">-</span><span class="tx">  rewardCap: 1200</span></div><div class="diff-line add"><span class="sg">+</span><span class="tx">  rewardCap: 1500</span></div><div class="diff-line "><span class="sg"> </span><span class="tx">   dropRate: 0.06</span></div></div>
+</div>
+</div>
+<div class="trow" data-row>
+  <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="b-f">
+    <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="nm">编辑</span>
+    <button class="p" type="button" data-path="F:/PI-Desktop/apps/desktop/src/lib/tool-display.ts" data-root="workspace" title="F:/PI-Desktop/apps/desktop/src/lib/tool-display.ts"><span>F:/PI-Desktop/apps/desktop/src/lib/tool-display.ts</span></button>
+    <span class="pill is-err">失败</span>
+    <span class="cv"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+  </div>
+  <div data-body id="b-f" hidden><p class="err">文件已在外部被修改，oldText 不再匹配，未写入任何内容。</p></div>
+  <div class="peek" data-peek>
+  <div class="peek-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="peek-name mono">tool-display.ts</span><span class="peek-path mono">F:/PI-Desktop/apps/desktop/src/lib/tool-display.ts</span><span class="grow"></span>
+    <button class="btn" data-act data-say="已在内置文件编辑器中打开" data-peek-open><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5H3.5v9h9v-3"/><path d="M9 3.5h3.5V7"/><path d="M8 8l4.5-4.5"/></svg>在编辑器打开</button>
+    <button class="icon-btn" data-peek-close title="关闭">✕</button>
+  </div>
+  <p class="err">文件已在外部被修改，oldText 不再匹配，未写入任何内容。</p>
+</div>
+</div>
+<div class="trow" data-row>
+  <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="b-r">
+    <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span><span class="nm">正在编辑</span>
+    <button class="p" type="button" data-path="F:/PI-Desktop/apps/desktop/src/hooks/use-preview-target.ts" data-root="workspace" title="F:/PI-Desktop/apps/desktop/src/hooks/use-preview-target.ts"><span>F:/PI-Desktop/apps/desktop/src/hooks/use-preview-target.ts</span></button>
+    <span class="spin"></span>
+    <span class="cv"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+  </div>
+  <div data-body id="b-r" hidden></div>
+  <div class="peek" data-peek>
+  <div class="peek-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="peek-name mono">use-preview-target.ts</span><span class="peek-path mono">F:/PI-Desktop/apps/desktop/src/hooks/use-preview-target.ts</span><span class="grow"></span>
+    <button class="btn" data-act data-say="已在内置文件编辑器中打开" data-peek-open><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5H3.5v9h9v-3"/><path d="M9 3.5h3.5V7"/><path d="M8 8l4.5-4.5"/></svg>在编辑器打开</button>
+    <button class="icon-btn" data-peek-close title="关闭">✕</button>
+  </div>
+  <p class="err">正在写入…</p>
+</div>
+</div>
+          <p class="a-text">Peek 里可直接跳到内置文件编辑器，或展开节点看完整 diff。</p>
+        </div>
+      </div></div>
+      <div class="composer"><div class="composer-in"><span>给 PI-Desktop 发消息…</span><span class="send">↑</span></div></div>
+    </div>
+    <aside class="dock">
+  <div class="dock-tabs">
+    <button class="dock-tab is-active">文件</button>
+    <button class="dock-tab">审查</button>
+    <span style="flex:1"></span>
+    <button class="icon-btn" data-act data-say="关闭工作面板" title="关闭">✕</button>
+  </div>
+  <div class="dock-body"><div class="ed-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="fname" id="edFile">未打开文件</span></div>
+  <div class="ed-path" id="edPath">点击对话里的路径，在内置文件编辑器中打开</div>
+  <pre class="ed-code" id="edCode">// 内置文件编辑器</pre></div>
+</aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+  var toast=document.getElementById('toast'),timer;
+  function say(m){if(!toast)return;toast.textContent=m;toast.classList.add('is-on');clearTimeout(timer);timer=setTimeout(function(){toast.classList.remove('is-on')},2000)}
+  window.__say=say;
+  var th=document.getElementById('theme');
+  if(th)th.addEventListener('click',function(){var r=document.documentElement;r.setAttribute('data-theme',r.getAttribute('data-theme')==='light'?'dark':'light')});
+  function toggleRow(host,tg){var b=host.querySelector('[data-body]');var open=host.classList.toggle('open');if(b)b.hidden=!open;tg.setAttribute('aria-expanded',String(open))}
+  function openPath(el){
+    var p=el.getAttribute('data-path');
+    if(el.getAttribute('data-root')==='external'){say('用系统默认程序打开 '+p)}else{say('在内置文件编辑器中打开 '+p)}
+    var ep=document.getElementById('edPath'); if(ep) ep.textContent=p;
+    var fn=document.getElementById('edFile'); if(fn) fn.textContent=p.split('/').pop();
+    var code=document.getElementById('edCode'); if(code) code.textContent=el.getAttribute('data-code')||('// '+p.split('/').pop()+String.fromCharCode(10)+'// 内置文件编辑器当前打开的文件');
+    document.dispatchEvent(new CustomEvent('pi-open',{detail:{path:p,root:el.getAttribute('data-root')||'workspace'}}));
+  }
+  window.__openPath=openPath;
+  document.addEventListener('click',function(e){
+    var path=e.target.closest('[data-path]');
+    if(path){e.stopPropagation();openPath(path);return}
+    var tg=e.target.closest('[data-toggle]');
+    if(tg){var host=tg.closest('[data-row]');if(host){toggleRow(host,tg);return}}
+    var act=e.target.closest('[data-act]');
+    if(act){say(act.getAttribute('data-say')||act.textContent.trim())}
+  });
+  document.addEventListener('keydown',function(e){
+    if(e.key!=='Enter'&&e.key!==' ')return;
+    var p=e.target.closest('[data-path],[data-toggle]');
+    if(p){e.preventDefault();p.click()}
+  });
+})();
+(function(){
+  document.addEventListener('click',function(ev){
+    var path=ev.target.closest('[data-path]');
+    if(path){
+      var row=path.closest('[data-row]');
+      var peek=row?row.querySelector('[data-peek]'):null;
+      if(!peek)return;
+      ev.stopPropagation();
+      var willOpen=!peek.classList.contains('is-on');
+      document.querySelectorAll('[data-peek].is-on').forEach(function(p){if(p!==peek)p.classList.remove('is-on')});
+      peek.classList.toggle('is-on',willOpen);
+      if(willOpen){
+        var full=path.getAttribute('data-path');
+        peek.querySelector('.peek-path').textContent=full;
+        peek.querySelector('.peek-name').textContent=full.split('/').pop();
+      }
+      return;
+    }
+    var openBtn=ev.target.closest('[data-peek-open]');
+    if(openBtn){
+      var wrap=openBtn.closest('[data-peek]');
+      var rowEl=wrap.closest('[data-row]');
+      var p=rowEl.querySelector('[data-path]');
+      window.__openPath(p);
+      return;
+    }
+    if(ev.target.closest('[data-peek-close]')){
+      ev.target.closest('[data-peek]').classList.remove('is-on');
+    }
+  },true);
+  document.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape'){
+      document.querySelectorAll('[data-peek].is-on').forEach(function(p){p.classList.remove('is-on')});
+    }
+  });
+})();
+</script>
+</body>
+</html>

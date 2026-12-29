@@ -71,6 +71,19 @@ test("a reply with no entryExtra registration has no slot region", async (t) => 
   assert.doesNotMatch(ssr.turn(ssr.turnOf(conversation())), /pi-entry-extra/);
 });
 
+test("conditions exclude the entire wrapper before plugin code or measurement", async (t) => {
+  const ssr = await outlet(t);
+  let mounts = 0;
+  ssr.register("demo.a", { slot: "entryExtra", when: { hasCode: true, sessionId: "session-1" },
+    component: () => { mounts++; return "chart"; } });
+  assert.equal(ssr.stack(), "");
+  const code = { ...REPLY, content: "```js\ntrue\n```" };
+  assert.equal(ssr.stack(code, { sessionId: "remote:s" }), "");
+  assert.equal(ssr.stack(code, { sessionId: "s2" }), "");
+  assert.match(ssr.stack(code), /chart/);
+  assert.equal(mounts, 1);
+});
+
 test("each registration is one clamped block around its plugin's mount", async (t) => {
   const ssr = await outlet(t);
   ssr.register("demo.a", { slot: "entryExtra", component: propsProbe("extra") });

@@ -166,6 +166,7 @@ async fn isolated_session_user_path_from_create_to_delete() {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         })),
     )

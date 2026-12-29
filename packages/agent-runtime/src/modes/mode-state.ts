@@ -37,8 +37,10 @@ function sameDefinition(left: ModeDefinition | undefined, right: ModeDefinition 
 }
 
 export class RuntimeModeState {
+  readonly goalUsesPtc: boolean;
   private currentModeId: Mode;
   private currentDefinition?: ModeDefinition;
+  private scripts = new AbortController();
   private turn?: ModeTurnContext;
   /** Whether the claimed turn is still running (CompleteStage, injects). */
   private turnActive = false;
@@ -55,7 +57,8 @@ export class RuntimeModeState {
   /** The user edited the run input since this runtime's previous turn of the run. */
   private inputEdited = false;
 
-  constructor(modeId: Mode, definition?: ModeDefinition, options: { compacted?: boolean } = {}) {
+  constructor(modeId: Mode, definition?: ModeDefinition, options: { compacted?: boolean; baseMode?: "agent" | "ptc" } = {}) {
+    this.goalUsesPtc = modeId === "goal" && options.baseMode === "ptc";
     this.currentModeId = modeId;
     this.currentDefinition = ownModeDefinition(modeId, definition);
     this.compacted = options.compacted === true;
@@ -88,7 +91,16 @@ export class RuntimeModeState {
   }
 
   offersAgentModeOnlyTools(): boolean {
-    return offersAgentModeOnlyTools(this.currentModeId);
+    return !this.currentDefinition?.legacyPtc && offersAgentModeOnlyTools(this.currentModeId);
+  }
+
+  usesPtc(): boolean {
+    return (this.currentModeId === "ptc" && !this.currentDefinition?.legacyPtc) ||
+      (this.currentModeId === "goal" && this.goalUsesPtc);
+  }
+
+  get scriptSignal(): AbortSignal {
+    return this.scripts.signal;
   }
 
   /**
@@ -99,6 +111,8 @@ export class RuntimeModeState {
   setMode(modeId: Mode, definition?: ModeDefinition): boolean {
     const own = ownModeDefinition(modeId, definition);
     if (modeId === this.currentModeId && sameDefinition(own, this.currentDefinition)) return false;
+    this.scripts.abort();
+    this.scripts = new AbortController();
     if (modeId !== this.currentModeId) this.dropTurn();
     this.currentModeId = modeId;
     this.currentDefinition = own;

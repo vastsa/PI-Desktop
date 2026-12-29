@@ -35,12 +35,21 @@ export function isActivePlanExecution(
   );
 }
 
+export function isSessionInPlanDrafting(
+  session: Pick<SessionSummary, "mode" | "task"> | undefined | null,
+): boolean {
+  return (
+    session?.mode === "plan" ||
+    (session?.task?.kind === "plan" && session.task.phase !== "executing")
+  );
+}
+
 export function pendingRevisionPlan(
   session: SessionSummary | undefined,
   checkpoint: PlanProposal | undefined,
   pending: PlanProposal | undefined,
 ): PlanProposal | undefined {
-  if (session?.mode !== "plan" || session.source === "pi-native" ||
+  if (!isSessionInPlanDrafting(session) || !session || session.source === "pi-native" ||
       isRemoteSession(session) || !sessionAllows(session, "canPrompt")) return;
   if (checkpoint?.status !== "pending" || checkpoint.kind === "goal" ||
       checkpoint.sessionId !== session.id) return;

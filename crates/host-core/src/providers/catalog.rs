@@ -61,6 +61,10 @@ pub(crate) fn normalize_model_bindings(bindings: &[ModelBinding]) -> Vec<ModelBi
                 context_window_source: normalize_model_limit_source(
                     binding.context_window_source.as_deref(),
                 ),
+                context_window_percent: binding
+                    .context_window_percent
+                    .map(|value| value.max(1))
+                    .filter(|value| *value < 100),
                 max_tokens_source: normalize_model_limit_source(
                     binding.max_tokens_source.as_deref(),
                 ),
@@ -97,6 +101,7 @@ fn legacy_model_binding(model_id: Option<String>) -> Vec<ModelBinding> {
                 id: id.trim().to_string(),
                 alias: None,
                 context_window_source: None,
+                context_window_percent: None,
                 max_tokens_source: None,
                 context_window: DEFAULT_CONTEXT_WINDOW,
                 max_tokens: DEFAULT_MAX_TOKENS,
@@ -526,6 +531,7 @@ mod tests {
             alias: None,
             context_window,
             context_window_source: None,
+            context_window_percent: None,
             max_tokens_source: None,
             max_tokens: DEFAULT_MAX_TOKENS,
             thinking_levels: Vec::new(),

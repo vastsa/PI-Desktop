@@ -1,7 +1,8 @@
-import type { Message } from "@earendil-works/pi-ai";
+import { normalizeContext, type Message } from "@earendil-works/pi-ai";
 import type { UiMessage } from "@pi-desktop/shared";
 import { describe, expect, it } from "vitest";
 import { omitOversizedImages } from "./image-admission.js";
+import { requestTranscript } from "./output-cap.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
 import { toolResultFromUi } from "./runtime.js";
 
@@ -77,5 +78,31 @@ describe("omitOversizedImages", () => {
     const content = outgoing?.content as Array<{ type: string; text?: string }>;
     expect(content.some((block) => block.type === "image")).toBe(false);
     expect(content.at(-1)).toEqual({ type: "text", text: NOTICE });
+  });
+});
+
+describe("many-image request replay", () => {
+  it.each([
+    ["anthropic-messages", 20, false],
+    ["anthropic-messages", 21, true],
+    ["openai-completions", 21, false],
+  ] as const)("projects %s with %i images without changing history", (api, count, omit) => {
+    const image = (width: number, height: number) => ({
+      type: "image" as const, data: pngBase64(width, height), mimeType: "image/png",
+    });
+    const wide = image(3001, 100);
+    const tall = image(100, 3001);
+    const allowed = image(3000, 3000);
+    const messages = convertToLlm([
+      { role: "user", timestamp: 1, content: [wide, ...Array.from({ length: count - 3 }, () => allowed)] },
+      { role: "toolResult", timestamp: 2, toolName: "Read", toolCallId: "call-1",
+        isError: false, content: [tall, allowed] },
+    ]);
+    const request = requestTranscript({ api }, normalizeContext({ messages }));
+    const notice = (size: string) => ({ type: "text", text: expect.stringContaining(`${size} px exceeds the 3000 px`) });
+    expect(request.messages[0].content[0]).toEqual(omit ? notice("3001x100") : wide);
+    expect(request.messages[1].content).toEqual([omit ? notice("100x3001") : tall, allowed]);
+    expect(messages[0].content[0]).toEqual(wide);
+    expect(messages[1].content).toEqual([tall, allowed]);
   });
 });

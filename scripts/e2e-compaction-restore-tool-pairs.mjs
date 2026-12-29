@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { OfflineSidecar, fixtureHost } from "./e2e/hosted-search-sidecar.mjs";
+import { OfflineSidecar, fixtureHost, fixtureRestoreContext } from "./e2e/hosted-search-sidecar.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values } = parseArgs({ options: { bundle: { type: "string" } } });
@@ -83,7 +83,9 @@ async function scenario(boundary) {
     for (let restart = 0; restart < 2; restart++) {
       const baseHost = fixtureHost();
       const host = async (method, args) => {
-        if (method === "session.get") return { session: { id: params.sessionId, ...JSON.parse(await readFile(path, "utf8")) } };
+        if (method === "session.restoreContext") {
+          return fixtureRestoreContext(JSON.parse(await readFile(path, "utf8")), args);
+        }
         if (method === "tools.execute") { toolExecutions++; throw new Error("Historical tools must not execute again"); }
         return baseHost(method, args);
       };

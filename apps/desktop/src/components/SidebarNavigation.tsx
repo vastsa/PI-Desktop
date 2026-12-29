@@ -30,13 +30,9 @@ export function SidebarPrimaryNav({
   const setPage = useAppStore((s) => s.setPage);
   const navBack = useAppStore((s) => s.navBack);
   const canNavBack = useAppStore((s) => s.canNavBack);
-  const scheduledTasksEnabled = useAppStore(
-    (s) => s.settings?.scheduledTasksEnabled !== false,
-  );
   const modules = useAppStore((s) => s.settings?.sidebarModules);
   const showNewTask = sidebarModuleVisible(modules, "newTask");
-  const showScheduled =
-    scheduledTasksEnabled && sidebarModuleVisible(modules, "scheduled");
+  const showScheduled = sidebarModuleVisible(modules, "scheduled");
   const showPluginMarket = sidebarModuleVisible(modules, "pluginMarket");
   const showPluginEntries = useHasSidebarPluginEntries();
   const openPluginMarket = () => {

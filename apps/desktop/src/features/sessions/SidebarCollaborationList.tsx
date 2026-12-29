@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
 import { IconChevronDown, IconChevronRight, IconCircleAlert, IconShield } from "../../components/icons";
@@ -15,9 +15,14 @@ import { useAppStore } from "../../stores/app-store";
 
 export type CollaborationRowParts = {
   attention?: CollaborationAttention;
-  counts?: ReactNode;
-  disclosure?: ReactNode;
+  hasRunningWorker?: boolean;
 };
+
+const CreatorControls = createContext<{ counts: ReactNode; disclosure: ReactNode } | null>(null);
+
+export function CreatorControl({ slot }: { slot: "counts" | "disclosure" }) {
+  return useContext(CreatorControls)?.[slot] ?? null;
+}
 
 type RowProps = {
   activeId: string | null;
@@ -127,6 +132,7 @@ function CollaborationGroup({
 }: RowProps & { parent: SessionSummary; workers: SessionSummary[]; index: SidebarCollaborationIndex }) {
   const { t } = useTranslation();
   const bodyId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const pending = useAppStore((s) => s.pendingPermissions);
   const running = useAppStore((s) => s.runningSessions);
   const activeMember =
@@ -137,6 +143,17 @@ function CollaborationGroup({
   // A manual fold applies to this selection only. Returning to the same worker reveals it again.
   if (foldedMember !== null && foldedMember !== activeMember) setFoldedMember(null);
   const expanded = expandedByUser || (activeMember !== null && activeMember !== foldedMember);
+  const selectedWorker = activeMember !== parent.id ? activeMember : null;
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!expanded || !selectedWorker || !list) return;
+    const row = list.querySelector(`[data-sidebar-session-row="${CSS.escape(selectedWorker)}"]`);
+    if (!row) return;
+    const listBox = list.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    if (rowBox.top < listBox.top) list.scrollTop += rowBox.top - listBox.top;
+    else if (rowBox.bottom > listBox.bottom) list.scrollTop += rowBox.bottom - listBox.bottom;
+  }, [expanded, selectedWorker]);
   const children = workers.map((worker) => ({
     worker,
     attention: collaborationAttention(
@@ -145,6 +162,7 @@ function CollaborationGroup({
       Boolean(running[worker.id]),
     ),
   }));
+  const hasRunningWorker = children.some(({ worker, attention }) => running[worker.id] && attention !== "permission");
   const groupName = `${title(parent.title)} · ${t("sessionCollaboration.createdSessions")} (${workers.length})`;
   const toggle = t(expanded ? "taskDock.collapse" : "taskDock.expand", { label: groupName });
   const counts = (["failed", "permission"] as const).map((status) => {
@@ -180,8 +198,10 @@ function CollaborationGroup({
 
   return (
     <div className="sidebar-collaboration-group" data-collaboration-group={parent.id}>
-      {renderRow(parent, { counts, disclosure })}
-      <div id={bodyId} className="sidebar-collaboration-workers" role="group" aria-label={groupName} hidden={!expanded}>
+      <CreatorControls.Provider value={{ counts, disclosure }}>
+        {renderRow(parent, { hasRunningWorker })}
+      </CreatorControls.Provider>
+      <div ref={listRef} id={bodyId} className="sidebar-collaboration-workers" role="group" aria-label={groupName} hidden={!expanded}>
         {expanded && children.map(({ worker, attention }) => renderRow(worker, { attention }))}
       </div>
     </div>

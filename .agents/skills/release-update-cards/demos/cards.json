@@ -1,0 +1,923 @@
+{
+  "version": "demo-stage-1",
+  "demoPreviewRelease": "0.25.0-beta.3",
+  "locales": {
+    "zh-CN": {
+      "cards": [
+        {
+          "id": "demo-static",
+          "tag": "演示 · 静态",
+          "title": "哪些文件可以编辑",
+          "paragraphs": [
+            "在文件列表中，标记会跟着可编辑的文件显示。",
+            "标记只说明这一行，不代表整个文件夹都能改。"
+          ],
+          "preview": "files"
+        },
+        {
+          "id": "demo-closeup",
+          "tag": "演示 · 特写",
+          "title": "看清当前的思考等级",
+          "paragraphs": [
+            "滑杆上亮起的刻度就是当前等级。",
+            "对比同一条轨道上的 medium 和 high；可选等级取决于模型。"
+          ],
+          "preview": "none"
+        },
+        {
+          "id": "demo-shortcut",
+          "tag": "演示 · 快捷键",
+          "title": "给快捷面板换一组按键",
+          "paragraphs": [
+            "在设置里选中快捷面板的快捷键，再按下新的组合键。",
+            "看这一行如何更新、再恢复默认。示例使用 Mac 键名，不会保存到你的设置。"
+          ],
+          "preview": "none"
+        },
+        {
+          "id": "demo-interaction",
+          "tag": "演示 · 交互",
+          "title": "第一段回复来了，去哪里看耗时？",
+          "paragraphs": [
+            "发送一句提问。回复出现后，再看已经清空的输入框。",
+            "运行指标显示首字延迟和估算的输出速度。这里的回复与耗时均为示例。"
+          ],
+          "preview": "composer",
+          "roomy": true
+        },
+        {
+          "id": "demo-metric",
+          "tag": "演示 · 指标",
+          "title": "一次等待，两组读数",
+          "paragraphs": [
+            "首字延迟在回复开始后固定下来。",
+            "留意同一行的输出速度变化；约等号表示估算，不是精确的令牌计数。"
+          ],
+          "preview": "composer"
+        },
+        {
+          "id": "demo-multi",
+          "tag": "演示 · 多目标",
+          "title": "找到要用的面板，再固定它",
+          "paragraphs": [
+            "跟随选中项，从浏览器看到文件管理器。",
+            "固定标记只属于选中的面板；固定和打开是两个不同的操作。"
+          ],
+          "preview": "none"
+        },
+        {
+          "id": "demo-cross-plugin",
+          "tag": "演示 · 跨插件",
+          "title": "从快捷面板进入浏览器",
+          "paragraphs": [
+            "选中浏览器后，用地址栏和空闲页确认自己到了哪里。",
+            "这里展示随附的插件页面，不会打开原生浏览会话，也不表示插件可以互相启动。"
+          ],
+          "preview": "none",
+          "roomy": true
+        },
+        {
+          "id": "demo-text",
+          "tag": "演示 · 文本",
+          "title": "发布前，留下两项检查",
+          "paragraphs": [
+            "信息只有两层：先看标题，再看要做的事。",
+            "本卡不播放动画。文字本身就是结果。"
+          ],
+          "preview": "none",
+          "roomy": true
+        }
+      ]
+    },
+    "en": {
+      "cards": [
+        {
+          "id": "demo-static",
+          "tag": "Demo · Static",
+          "title": "Files you can edit",
+          "paragraphs": [
+            "Editable files are marked in the file list.",
+            "The badge belongs to one row, not the whole folder."
+          ],
+          "preview": "files"
+        },
+        {
+          "id": "demo-closeup",
+          "tag": "Demo · Closeup",
+          "title": "Choose a reasoning level",
+          "paragraphs": [
+            "The highlighted stop is the current level.",
+            "Compare medium and high on the same rail; available levels depend on the model."
+          ],
+          "preview": "none"
+        },
+        {
+          "id": "demo-shortcut",
+          "tag": "Demo · Shortcut",
+          "title": "Give the launcher a different shortcut",
+          "paragraphs": [
+            "Select its shortcut in Settings, then press the new chord.",
+            "Watch the row change, then reset it. This example uses Mac key names and does not save to your settings."
+          ],
+          "preview": "none"
+        },
+        {
+          "id": "demo-interaction",
+          "tag": "Demo · Interaction",
+          "title": "Where the first token shows up",
+          "paragraphs": [
+            "Send a short question. When the answer appears, look back at the empty input.",
+            "The runtime line shows the wait for the first token and the estimated output speed. The reply and timings here are examples."
+          ],
+          "preview": "composer",
+          "roomy": true
+        },
+        {
+          "id": "demo-metric",
+          "tag": "Demo · Metric",
+          "title": "One wait, a changing speed",
+          "paragraphs": [
+            "First-token latency stays fixed once the answer starts.",
+            "Watch the speed change on the same line. The approximation mark distinguishes an estimate from a measured token count."
+          ],
+          "preview": "composer"
+        },
+        {
+          "id": "demo-multi",
+          "tag": "Demo · Multi-target",
+          "title": "Find a panel and pin it",
+          "paragraphs": [
+            "Follow the active cell from Browser to File Manager.",
+            "The pin marks the panel you chose. It is a separate control from opening the panel."
+          ],
+          "preview": "none"
+        },
+        {
+          "id": "demo-cross-plugin",
+          "tag": "Demo · Cross-plugin",
+          "title": "From the launcher to Browser",
+          "paragraphs": [
+            "Choose Browser in the plugin launcher. The address bar and idle page identify the destination.",
+            "This offline example opens the bundled document, not a native browser session. It does not imply that one plugin can launch another."
+          ],
+          "preview": "none",
+          "roomy": true
+        },
+        {
+          "id": "demo-text",
+          "tag": "Demo · Text",
+          "title": "Two checks before release",
+          "paragraphs": [
+            "Read the heading first, then the two actions.",
+            "This card stays still. The text is the result."
+          ],
+          "preview": "none",
+          "roomy": true
+        }
+      ]
+    }
+  },
+  "meta": {
+    "cards": {
+      "demo-static": {
+        "sources": [],
+        "demoStage": false,
+        "demo": "static",
+        "why": "对照卡：证明没有舞台时卡片长什么样，并走已登记版本的预览与预览文案。",
+        "limits": "不挂 DemoStage，没有 scene；预览自身的循环是产品行为。"
+      },
+      "demo-closeup": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "closeup",
+        "why": "元素特写：镜头推进到一个真实控件，靠取景说明改动，不靠装饰。",
+        "limits": "只做取景；节拍改 level，不模拟指针拖动。",
+        "scene": {
+          "version": 1,
+          "purpose": "把推理档位滑轨推到可读的倍率，并在移动前后各留一次长读。",
+          "beats": [
+            {
+              "id": "establish",
+              "label": "full stage",
+              "enter": "Card is mounted in the chosen language",
+              "exit": "Read “medium” in the current locale",
+              "moveMs": 0,
+              "holdMs": 560,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "level": "medium"
+              },
+              "expect": {
+                "select": "[data-demo-part=\"slider\"] .composer-thinking-tick.active",
+                "text": {
+                  "en": "medium",
+                  "zh-CN": "medium"
+                }
+              }
+            },
+            {
+              "id": "push-in",
+              "label": "push into the rail",
+              "enter": "Read “medium” in the current locale",
+              "exit": "The viewer can locate [data-demo-part=\"slider\"]",
+              "moveMs": 640,
+              "holdMs": 620,
+              "camera": {
+                "select": "[data-demo-part=\"slider\"]",
+                "scale": 1.9
+              }
+            },
+            {
+              "id": "level-high",
+              "label": "commit high",
+              "enter": "The viewer can locate [data-demo-part=\"slider\"]",
+              "exit": "Read “high” in the current locale",
+              "moveMs": 0,
+              "holdMs": 1200,
+              "camera": {
+                "select": "[data-demo-part=\"slider\"] .composer-thinking-ticks",
+                "scale": 1.9
+              },
+              "state": {
+                "level": "high"
+              },
+              "expect": {
+                "select": "[data-demo-part=\"slider\"] .composer-thinking-tick.active",
+                "text": {
+                  "en": "high",
+                  "zh-CN": "high"
+                }
+              }
+            },
+            {
+              "id": "pull-back",
+              "label": "back to the stage",
+              "enter": "Read “high” in the current locale",
+              "exit": "The whole surface is visible again",
+              "moveMs": 560,
+              "holdMs": 1000,
+              "camera": {
+                "scale": 1
+              }
+            }
+          ],
+          "reducedMotion": {
+            "state": {
+              "level": "high"
+            },
+            "camera": {
+              "select": "[data-demo-part=\"slider\"]",
+              "scale": 1
+            }
+          }
+        }
+      },
+      "demo-shortcut": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "shortcut",
+        "why": "动作到结果：真的按下录制、真的按键，行里的绑定随之改写，再重置回默认。",
+        "limits": "写入只落在演示镜像；录制按 darwin 平台显示（⌘/⇧）。",
+        "scene": {
+          "version": 1,
+          "purpose": "让一个真实的快捷键行走完录制、改写、重置三步，并逐帧核对行的文本。",
+          "beats": [
+            {
+              "id": "establish",
+              "label": "full map",
+              "enter": "Card is mounted in the chosen language",
+              "exit": "Read “⌥+Space” in the current locale",
+              "moveMs": 0,
+              "holdMs": 600,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "keybindings": {}
+              },
+              "expect": {
+                "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-keybinding",
+                "text": {
+                  "en": "⌥+Space",
+                  "zh-CN": "⌥+Space"
+                }
+              }
+            },
+            {
+              "id": "push-in",
+              "label": "push into the row",
+              "enter": "Read “⌥+Space” in the current locale",
+              "exit": "The viewer can locate .shortcut-group:first-child .shortcut-row:nth-child(9)",
+              "moveMs": 620,
+              "holdMs": 700,
+              "camera": {
+                "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-recorder",
+                "scale": 1.35,
+                "anchorX": 0.7
+              }
+            },
+            {
+              "id": "record",
+              "label": "record ⌘⇧K",
+              "enter": "The viewer can locate .shortcut-group:first-child .shortcut-row:nth-child(9)",
+              "exit": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-recorder shows aria-pressed=true",
+              "moveMs": 520,
+              "holdMs": 700,
+              "camera": {
+                "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-recorder",
+                "scale": 1.9
+              },
+              "activate": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-recorder",
+              "expect": {
+                "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-recorder",
+                "attribute": "aria-pressed",
+                "value": "true"
+              }
+            },
+            {
+              "id": "chord",
+              "label": "the chord lands",
+              "enter": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-recorder shows aria-pressed=true",
+              "exit": "Read “⌘+⇧+K” in the current locale",
+              "moveMs": 0,
+              "holdMs": 1500,
+              "state": {
+                "press": "Mod+Shift+K"
+              },
+              "expect": {
+                "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-keybinding",
+                "text": {
+                  "en": "⌘+⇧+K",
+                  "zh-CN": "⌘+⇧+K"
+                }
+              },
+              "camera": {}
+            },
+            {
+              "id": "reset",
+              "label": "reset to default",
+              "enter": "Read “⌘+⇧+K” in the current locale",
+              "exit": "Read “⌥+Space” in the current locale",
+              "moveMs": 380,
+              "holdMs": 1100,
+              "camera": {},
+              "activate": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-reset",
+              "expect": {
+                "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-keybinding",
+                "text": {
+                  "en": "⌥+Space",
+                  "zh-CN": "⌥+Space"
+                }
+              }
+            },
+            {
+              "id": "settle",
+              "label": "settle wide",
+              "enter": "Read “⌥+Space” in the current locale",
+              "exit": "The whole surface is visible again",
+              "moveMs": 560,
+              "holdMs": 1000,
+              "camera": {
+                "scale": 1
+              }
+            }
+          ],
+          "reducedMotion": {
+            "state": {
+              "keybindings": {
+                "openPluginLauncher": "Mod+Shift+K"
+              }
+            },
+            "camera": {},
+            "expect": {
+              "select": ".shortcut-group:first-child .shortcut-row:nth-child(9) .shortcut-keybinding",
+              "text": {
+                "en": "⌘+⇧+K",
+                "zh-CN": "⌘+⇧+K"
+              }
+            }
+          }
+        }
+      },
+      "demo-interaction": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "interaction",
+        "why": "旗舰：六个镜头讲完建立、打字、发送、结果、指标、收尾，每一步都有可核对的期望。",
+        "limits": "没有 dock、模型与权限选择器、附件与插件改写；指标用固定时钟，不连 provider。",
+        "scene": {
+          "version": 1,
+          "purpose": "一次真实的发送，按建立、打字、发送、结果、首字延迟、收尾六个镜头呈现。",
+          "beats": [
+            {
+              "id": "establish",
+              "label": "full stage",
+              "enter": "Card is mounted in the chosen language",
+              "exit": "Read “Type / for commands · @ to reference files” in the current locale",
+              "moveMs": 0,
+              "holdMs": 620,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "draft": "",
+                "chars": 0,
+                "elapsedMs": 0
+              },
+              "expect": {
+                "select": ".composer-placeholder",
+                "text": {
+                  "en": "Type / for commands · @ to reference files",
+                  "zh-CN": "输入 / 调用指令 · @ 引用文件"
+                }
+              }
+            },
+            {
+              "id": "type",
+              "label": "type the draft",
+              "enter": "Read “Type / for commands · @ to reference files” in the current locale",
+              "exit": "Read “What should I check before release?” in the current locale",
+              "moveMs": 620,
+              "holdMs": 1500,
+              "camera": {
+                "select": ".composer-input-wrap",
+                "scale": 1.4
+              },
+              "type": {
+                "field": "draft",
+                "text": {
+                  "en": "What should I check before release?",
+                  "zh-CN": "发布前要检查哪两项？"
+                },
+                "unit": "grapheme",
+                "intervalMs": {
+                  "en": 58,
+                  "zh-CN": 118
+                }
+              },
+              "expect": {
+                "select": ".composer-input",
+                "text": {
+                  "en": "What should I check before release?",
+                  "zh-CN": "发布前要检查哪两项？"
+                }
+              }
+            },
+            {
+              "id": "focus-send",
+              "label": "focus the send control",
+              "enter": "Read “What should I check before release?” in the current locale",
+              "exit": "[data-demo-part=\"send\"] shows data-mode=send",
+              "moveMs": 520,
+              "holdMs": 420,
+              "camera": {
+                "select": "[data-demo-part=\"send\"]",
+                "scale": 1.9,
+                "anchorX": 0.77
+              },
+              "expect": {
+                "select": "[data-demo-part=\"send\"]",
+                "attribute": "data-mode",
+                "value": "send"
+              }
+            },
+            {
+              "id": "send",
+              "label": "press send",
+              "enter": "[data-demo-part=\"send\"] shows data-mode=send",
+              "exit": "[data-demo-part=\"send\"] shows data-mode=stop",
+              "moveMs": 0,
+              "holdMs": 640,
+              "activate": "[data-demo-part=\"send\"]",
+              "expect": {
+                "select": "[data-demo-part=\"send\"]",
+                "attribute": "data-mode",
+                "value": "stop"
+              }
+            },
+            {
+              "id": "first-output",
+              "label": "First words appear",
+              "enter": "[data-demo-part=\"send\"] shows data-mode=stop",
+              "exit": "[data-demo-part=\"answer\"] shows data-state=streaming",
+              "moveMs": 640,
+              "holdMs": 520,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "chars": 6,
+                "elapsedMs": 900
+              },
+              "expect": {
+                "select": "[data-demo-part=\"answer\"]",
+                "attribute": "data-state",
+                "value": "streaming"
+              }
+            },
+            {
+              "id": "answer",
+              "label": "read the answer",
+              "enter": "[data-demo-part=\"answer\"] shows data-state=streaming",
+              "exit": "Read “Read both languages. Replay the demo.” in the current locale",
+              "moveMs": 0,
+              "holdMs": 1900,
+              "camera": {},
+              "state": {
+                "phase": "running",
+                "chars": 37,
+                "elapsedMs": 1400
+              },
+              "expect": {
+                "select": "[data-demo-part=\"answer\"]",
+                "text": {
+                  "en": "Read both languages. Replay the demo.",
+                  "zh-CN": "读完中英文文案，再重播演示。"
+                }
+              }
+            },
+            {
+              "id": "ttft",
+              "label": "first token and speed",
+              "enter": "Read “Read both languages. Replay the demo.” in the current locale",
+              "exit": "Read “TTFT 0.8s · TPS ≈9 tokens/s” in the current locale",
+              "moveMs": 600,
+              "holdMs": 2150,
+              "camera": {
+                "select": ".composer-placeholder",
+                "text": true,
+                "scale": 1.7
+              },
+              "state": {
+                "phase": "running",
+                "chars": 60,
+                "elapsedMs": 1600
+              },
+              "expect": {
+                "select": ".composer-placeholder",
+                "text": {
+                  "en": "TTFT 0.8s · TPS ≈9 tokens/s",
+                  "zh-CN": "TTFT 0.8s · TPS ≈9 tokens/s"
+                }
+              }
+            },
+            {
+              "id": "settle",
+              "label": "settle wide",
+              "enter": "Read “TTFT 0.8s · TPS ≈9 tokens/s” in the current locale",
+              "exit": "[data-demo-part=\"answer\"] shows data-state=complete",
+              "moveMs": 600,
+              "holdMs": 1200,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "phase": "done",
+                "chars": 60,
+                "elapsedMs": 1600
+              },
+              "expect": {
+                "select": "[data-demo-part=\"answer\"]",
+                "attribute": "data-state",
+                "value": "complete"
+              }
+            }
+          ],
+          "reducedMotion": {
+            "state": {
+              "phase": "running",
+              "chars": 60,
+              "elapsedMs": 1600
+            },
+            "camera": {},
+            "expect": {
+              "select": ".composer-placeholder",
+              "text": {
+                "en": "TTFT 0.8s · TPS ≈9 tokens/s",
+                "zh-CN": "TTFT 0.8s · TPS ≈9 tokens/s"
+              }
+            }
+          }
+        }
+      },
+      "demo-metric": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "metric",
+        "why": "数据态：同一块输入框只看运行时那一行，数字每一拍都变，靠取景而不是靠动效说明。",
+        "limits": "数字由真实 composerRuntimeMetrics 在固定时钟上算出；不连 provider，也不打字。",
+        "scene": {
+          "version": 1,
+          "purpose": "让一行运行时指标走完三段读数，速度随字符与时长一起变。",
+          "beats": [
+            {
+              "id": "establish",
+              "label": "full stage",
+              "enter": "Card is mounted in the chosen language",
+              "exit": "Read “TTFT 0.8s · TPS ≈19 tokens/s” in the current locale",
+              "moveMs": 0,
+              "holdMs": 700,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "phase": "running",
+                "chars": 60,
+                "elapsedMs": 800
+              },
+              "expect": {
+                "select": ".composer-placeholder",
+                "text": {
+                  "en": "TTFT 0.8s · TPS ≈19 tokens/s",
+                  "zh-CN": "TTFT 0.8s · TPS ≈19 tokens/s"
+                }
+              }
+            },
+            {
+              "id": "read-line",
+              "label": "push into the metric",
+              "enter": "Read “TTFT 0.8s · TPS ≈19 tokens/s” in the current locale",
+              "exit": "Read “TTFT 0.8s · TPS ≈23 tokens/s” in the current locale",
+              "moveMs": 600,
+              "holdMs": 1200,
+              "camera": {
+                "select": ".composer-placeholder",
+                "text": true,
+                "scale": 1.7
+              },
+              "state": {
+                "phase": "running",
+                "chars": 90,
+                "elapsedMs": 1000
+              },
+              "expect": {
+                "select": ".composer-placeholder",
+                "text": {
+                  "en": "TTFT 0.8s · TPS ≈23 tokens/s",
+                  "zh-CN": "TTFT 0.8s · TPS ≈23 tokens/s"
+                }
+              }
+            },
+            {
+              "id": "counter",
+              "label": "the number moves",
+              "enter": "Read “TTFT 0.8s · TPS ≈23 tokens/s” in the current locale",
+              "exit": "Read “TTFT 0.8s · TPS ≈25 tokens/s” in the current locale",
+              "moveMs": 0,
+              "holdMs": 1600,
+              "state": {
+                "phase": "running",
+                "chars": 120,
+                "elapsedMs": 1200
+              },
+              "expect": {
+                "select": ".composer-placeholder",
+                "text": {
+                  "en": "TTFT 0.8s · TPS ≈25 tokens/s",
+                  "zh-CN": "TTFT 0.8s · TPS ≈25 tokens/s"
+                }
+              }
+            },
+            {
+              "id": "pull-back",
+              "label": "back to the stage",
+              "enter": "Read “TTFT 0.8s · TPS ≈25 tokens/s” in the current locale",
+              "exit": "[data-demo-part=\"send\"] shows data-mode=stop",
+              "moveMs": 600,
+              "holdMs": 1100,
+              "camera": {
+                "scale": 1
+              },
+              "expect": {
+                "select": "[data-demo-part=\"send\"]",
+                "attribute": "data-mode",
+                "value": "stop"
+              }
+            }
+          ],
+          "reducedMotion": {
+            "state": {
+              "phase": "running",
+              "chars": 120,
+              "elapsedMs": 1200
+            },
+            "camera": {
+              "scale": 1
+            }
+          }
+        }
+      },
+      "demo-multi": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "multi",
+        "why": "多目标：一排里三个相关入口，镜头平移三次，选中与置顶都是真实控件状态。",
+        "limits": "保留八列网格的真实宽度，因此面板比舞台宽，靠镜头裁切；不打开面板。",
+        "scene": {
+          "version": 1,
+          "purpose": "在一排三格里平移，逐格确认选中，最后退到全景。",
+          "beats": [
+            {
+              "id": "establish",
+              "label": "full stage",
+              "enter": "Card is mounted in the chosen language",
+              "exit": "[data-demo-part=\"tile-1\"] [role=\"option\"] shows aria-selected=true",
+              "moveMs": 0,
+              "holdMs": 700,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "active": 0,
+                "pinned": []
+              },
+              "expect": {
+                "select": "[data-demo-part=\"tile-1\"] [role=\"option\"]",
+                "attribute": "aria-selected",
+                "value": "true"
+              }
+            },
+            {
+              "id": "pan-two",
+              "label": "second panel",
+              "enter": "[data-demo-part=\"tile-1\"] [role=\"option\"] shows aria-selected=true",
+              "exit": "[data-demo-part=\"tile-2\"] [role=\"option\"] shows aria-selected=true",
+              "moveMs": 520,
+              "holdMs": 1000,
+              "camera": {
+                "select": "[data-demo-part=\"tile-2\"]",
+                "scale": 1.8
+              },
+              "state": {
+                "active": 1,
+                "pinned": []
+              },
+              "expect": {
+                "select": "[data-demo-part=\"tile-2\"] [role=\"option\"]",
+                "attribute": "aria-selected",
+                "value": "true"
+              }
+            },
+            {
+              "id": "pan-three",
+              "label": "third panel, pinned",
+              "enter": "[data-demo-part=\"tile-2\"] [role=\"option\"] shows aria-selected=true",
+              "exit": "[data-demo-part=\"tile-3\"] .plugin-launcher-pin shows aria-pressed=true",
+              "moveMs": 520,
+              "holdMs": 1200,
+              "camera": {
+                "select": "[data-demo-part=\"tile-3\"]",
+                "scale": 1.8
+              },
+              "state": {
+                "active": 2,
+                "pinned": [
+                  "plugin:pi.file-manager"
+                ]
+              },
+              "expect": {
+                "select": "[data-demo-part=\"tile-3\"] .plugin-launcher-pin",
+                "attribute": "aria-pressed",
+                "value": "true"
+              }
+            },
+            {
+              "id": "pull-back",
+              "label": "back to the row",
+              "enter": "[data-demo-part=\"tile-3\"] .plugin-launcher-pin shows aria-pressed=true",
+              "exit": "The whole surface is visible again",
+              "moveMs": 600,
+              "holdMs": 1200,
+              "camera": {
+                "scale": 1
+              }
+            }
+          ],
+          "reducedMotion": {
+            "state": {
+              "active": 2,
+              "pinned": [
+                "plugin:pi.file-manager"
+              ]
+            },
+            "camera": {
+              "scale": 1
+            }
+          }
+        }
+      },
+      "demo-cross-plugin": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "cross-plugin",
+        "why": "跨边界：入口是宿主的面板网格，目标是 pi.browser 自己交付的文档，不是截图。",
+        "limits": "评审页没有宿主：文档放在 iframe 里，没有 bridge，因此停在自带的空状态；文件管理器与增强视图的文档离线画不出来，没有使用。",
+        "scene": {
+          "version": 1,
+          "purpose": "在入口上按下一次，把镜头从宿主网格移到插件自己的文档。",
+          "beats": [
+            {
+              "id": "establish",
+              "label": "the entry",
+              "enter": "Card is mounted in the chosen language",
+              "exit": "[data-demo-part=\"entry\"] [role=\"option\"] is visible",
+              "moveMs": 0,
+              "holdMs": 700,
+              "camera": {
+                "scale": 1
+              },
+              "state": {
+                "active": 0,
+                "pinned": []
+              },
+              "expect": {
+                "select": "[data-demo-part=\"entry\"] [role=\"option\"]"
+              }
+            },
+            {
+              "id": "focus-entry",
+              "label": "push into the panel entry",
+              "enter": "[data-demo-part=\"entry\"] [role=\"option\"] is visible",
+              "exit": "The viewer can locate [data-demo-part=\"entry\"]",
+              "moveMs": 560,
+              "holdMs": 800,
+              "camera": {
+                "select": "[data-demo-part=\"entry\"]",
+                "scale": 1.6
+              }
+            },
+            {
+              "id": "open",
+              "label": "open the plugin panel",
+              "enter": "The viewer can locate [data-demo-part=\"entry\"]",
+              "exit": "[data-demo-part=\"entry\"] [role=\"option\"] is visible",
+              "moveMs": 0,
+              "holdMs": 700,
+              "activate": "[data-demo-part=\"entry\"] [role=\"option\"]",
+              "state": {
+                "active": 0,
+                "pinned": []
+              },
+              "expect": {
+                "select": "[data-demo-part=\"entry\"] [role=\"option\"]"
+              },
+              "camera": {}
+            },
+            {
+              "id": "destination",
+              "label": "the plugin's own document",
+              "enter": "[data-demo-part=\"entry\"] [role=\"option\"] is visible",
+              "exit": "[data-demo-part=\"destination\"] shows data-view=pi.browser/browser",
+              "moveMs": 640,
+              "holdMs": 1700,
+              "camera": {
+                "select": "[data-demo-part=\"destination\"]",
+                "scale": 1.5
+              },
+              "expect": {
+                "select": "[data-demo-part=\"destination\"]",
+                "attribute": "data-view",
+                "value": "pi.browser/browser"
+              }
+            },
+            {
+              "id": "pull-back",
+              "label": "back to the stage",
+              "enter": "[data-demo-part=\"destination\"] shows data-view=pi.browser/browser",
+              "exit": "The whole surface is visible again",
+              "moveMs": 600,
+              "holdMs": 1200,
+              "camera": {
+                "scale": 1
+              }
+            }
+          ],
+          "reducedMotion": {
+            "state": {
+              "opened": true
+            },
+            "camera": {
+              "select": "[data-demo-part=\"destination\"]",
+              "scale": 1
+            },
+            "expect": {
+              "select": "[data-demo-part=\"destination\"]",
+              "attribute": "data-view",
+              "value": "pi.browser/browser"
+            }
+          }
+        }
+      },
+      "demo-text": {
+        "sources": [],
+        "demoStage": true,
+        "demo": "text",
+        "why": "文本：把流式回答交给产品自己的 Markdown 渲染器，回流就是 App 里的回流。",
+        "limits": "段落在固定数据里，没有工具行与图片；镜头只取这一段的排版。"
+      }
+    },
+    "excluded": []
+  }
+}

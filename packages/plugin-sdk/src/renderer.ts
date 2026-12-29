@@ -46,18 +46,21 @@ import {
 /** Privileged scheme that serves renderer entry modules. */
 export const PLUGIN_RENDERER_SCHEME = "plugin-renderer";
 
-/** Every slot the host mounts. */
 export const PLUGIN_RENDERER_SLOTS = [
-  "userAction",
-  "assistantAction",
-  "entryExtra",
-  "toolCard",
-  "blockRenderer",
-  "composerControl",
-  "composerTrigger",
+  "userAction", "assistantAction", "entryExtra", "toolCard", "blockRenderer", "composerControl", "composerTrigger",
 ] as const;
 
 export type PluginRendererSlot = (typeof PLUGIN_RENDERER_SLOTS)[number];
+
+export const PLUGIN_SLOT_DEFINITIONS = {
+  userAction: { placement: "sides", message: true },
+  assistantAction: { placement: "sides", message: true },
+  entryExtra: { placement: "stack", message: true },
+  toolCard: { placement: "tool", message: false },
+  blockRenderer: { placement: "language", message: false },
+  composerControl: { placement: "sides", message: false },
+  composerTrigger: { placement: "symbol", message: false },
+} as const satisfies Record<PluginRendererSlot, { placement: "sides" | "stack" | "tool" | "language" | "symbol"; message: boolean }>;
 
 /** Sides of the action bars and of the composer toolbar. */
 export const PLUGIN_SLOT_POSITIONS = ["left", "right"] as const;
@@ -67,12 +70,28 @@ export type PluginSlotPosition = (typeof PLUGIN_SLOT_POSITIONS)[number];
 /** Slots that mount a component; `composerTrigger` hands the host data instead. */
 export type PluginComponentSlot = Exclude<PluginRendererSlot, "composerTrigger">;
 
-/** Slots whose registration takes `positions`. */
-const POSITIONED_SLOTS: readonly PluginRendererSlot[] = [
-  "userAction",
-  "assistantAction",
-  "composerControl",
-];
+export type PluginSlotWhen = {
+  readonly sessionId?: string;
+  readonly messageId?: string;
+  readonly hasCode?: boolean;
+  readonly hasAttachments?: boolean;
+};
+
+export type PluginSlotOptions = {
+  readonly order?: number;
+  readonly when?: PluginSlotWhen;
+  readonly visibility?: "mounted" | "visible";
+};
+
+export type PluginSlotHandle = PluginDisposer & {
+  update(options: PluginSlotOptions): void;
+};
+
+export type PluginResourceScope = {
+  readonly signal: AbortSignal;
+  add(cleanup: PluginDisposer): PluginDisposer;
+  dispose(): void;
+};
 
 /** A message as message-anchored slots see it. */
 export type PluginSlotMessage = {
@@ -170,13 +189,24 @@ export type PluginComposerControlSlotRegistration = {
 };
 
 /** What `pi.slots.register` accepts, discriminated by `slot`. */
-export type PluginSlotRegistration =
+type EagerRegistration =
   | PluginActionSlotRegistration
   | PluginEntryExtraSlotRegistration
   | PluginToolCardSlotRegistration
   | PluginBlockRendererSlotRegistration
-  | PluginComposerControlSlotRegistration
-  | PluginComposerTriggerRegistration;
+  | PluginComposerControlSlotRegistration;
+
+type WithLoader<Registration extends EagerRegistration> = Registration extends EagerRegistration
+  ? Omit<Registration, "component"> & {
+      readonly load: (signal: AbortSignal) => Promise<Registration["component"]>;
+      readonly component?: never;
+    }
+  : never;
+
+export type PluginSlotRegistration = { readonly id?: string } & (
+  | ((EagerRegistration | WithLoader<EagerRegistration>) & PluginSlotOptions)
+  | PluginComposerTriggerRegistration
+);
 
 /**
  * Outbound actions the host implements. A plugin may dispatch only the words
@@ -277,7 +307,9 @@ export type PiRendererApi = {
      * `PluginSlotErrorCode` when the host refuses the registration, or
      * `PLUGIN_UNLOADED` once this load has ended.
      */
-    register(registration: PluginSlotRegistration): PluginDisposer;
+    register(registration: PluginSlotRegistration): PluginSlotHandle;
+    batch<Result>(work: () => Result): Result;
+    createScope(): PluginResourceScope;
   };
   readonly ui: {
     /**
@@ -426,13 +458,37 @@ export function slotRegistrationRefusal(
   if (typeof slot !== "string" || !(PLUGIN_RENDERER_SLOTS as readonly string[]).includes(slot)) {
     return refusal("PLUGIN_SLOT_UNKNOWN", `unknown slot ${describe(slot)}`);
   }
-  if (slot === "composerTrigger") return composerTriggerRefusal(candidate);
-  if (typeof candidate.component !== "function") {
-    return refusal("PLUGIN_SLOT_INVALID_COMPONENT", `${slot} component must be a function`);
+  const definition = PLUGIN_SLOT_DEFINITIONS[slot as PluginRendererSlot];
+  if (candidate.id !== undefined && (typeof candidate.id !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(candidate.id))) {
+    return refusal("PLUGIN_SLOT_INVALID_KEY", "invalid contribution id");
+  }
+  if (slot === "composerTrigger") {
+    if (candidate.when !== undefined || candidate.visibility !== undefined || candidate.order !== undefined) {
+      return refusal("PLUGIN_SLOT_INVALID_KEY", "trigger providers do not take component options");
+    }
+    return composerTriggerRefusal(candidate);
+  }
+  if (candidate.order !== undefined && !Number.isSafeInteger(candidate.order)) {
+    return refusal("PLUGIN_SLOT_INVALID_KEY", "order must be a safe integer");
+  }
+  if (candidate.visibility !== undefined && candidate.visibility !== "visible" && candidate.visibility !== "mounted") {
+    return refusal("PLUGIN_SLOT_INVALID_KEY", "unknown visibility policy");
+  }
+  if (candidate.when !== undefined) {
+    const when = candidate.when;
+    if (!definition.message || !when || typeof when !== "object" || Array.isArray(when) ||
+        !Object.entries(when).every(([key, value]) => {
+          if (key === "messageId" || key === "sessionId") return typeof value === "string" && value.length > 0;
+          return (key === "hasCode" || key === "hasAttachments") && typeof value === "boolean";
+        })) return refusal("PLUGIN_SLOT_INVALID_KEY", "invalid message conditions");
+  }
+  if (candidate.load === undefined ? typeof candidate.component !== "function" :
+      typeof candidate.load !== "function" || candidate.component !== undefined) {
+    return refusal("PLUGIN_SLOT_INVALID_COMPONENT", `${slot} requires one component or loader`);
   }
   const positions = candidate.positions;
   if (positions !== undefined) {
-    if (!(POSITIONED_SLOTS as readonly string[]).includes(slot)) {
+    if (definition.placement !== "sides") {
       return refusal("PLUGIN_SLOT_INVALID_POSITION", `${slot} takes no positions`);
     }
     if (

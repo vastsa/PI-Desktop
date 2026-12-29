@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   pluginMcpToolKey,
   pluginSkillId,
@@ -15,11 +15,124 @@ import {
   PLUGIN_VIEW_ICONS,
   type PluginProviderContrib,
   type PluginManifest,
+  type PluginToolExecContext,
+  type PluginCompleteInput,
+  type PluginCompleteResult,
+  type PluginHostApi,
+  type PluginViewContrib,
+  type PluginViewLayoutRequest,
+  type PluginViewPlacementEvent,
+  type PluginViewPlacementRequest,
+  type PluginRunInput,
+  type PluginRunResult,
+  type PluginRunControl,
+  type PluginRunEvent,
+  type PluginRunStatus,
 } from "./index.js";
 
 const base = { schemaVersion: 1, id: "demo.x", name: "X", version: "0.1.0", main: "main.js" };
 
+it("keeps the plugin policy contract independent of the PTC execution path", () => {
+  expectTypeOf<PluginToolExecContext["mode"]>().toEqualTypeOf<"agent" | "plan" | "goal" | undefined>();
+});
+
+it("exposes the headless run contract without changing one-shot completion", () => {
+  const run = null as unknown as PluginHostApi["agent"]["run"];
+  const input = { modelKey: "test/model", messages: [] } satisfies PluginRunInput;
+  const checkCalls = (background: boolean, control: PluginRunControl) => {
+    expectTypeOf(run(input)).toEqualTypeOf<Promise<PluginRunResult>>();
+    expectTypeOf(run({ ...input, action: "start", background: false })).toEqualTypeOf<Promise<PluginRunResult>>();
+    expectTypeOf(run({ ...input, background: true })).toEqualTypeOf<Promise<PluginRunStatus>>();
+    expectTypeOf(run(control)).toEqualTypeOf<Promise<PluginRunStatus>>();
+    expectTypeOf(run({ action: "send", runId: "run", messages: [{ role: "user", content: "continue" }] }))
+      .toEqualTypeOf<Promise<PluginRunStatus>>();
+    expectTypeOf(run({ ...input, background })).toEqualTypeOf<Promise<PluginRunResult | PluginRunStatus>>();
+  };
+  expectTypeOf(checkCalls).returns.toEqualTypeOf<void>();
+  expectTypeOf<PluginHostApi["agent"]["complete"]>().toEqualTypeOf<
+    (input: PluginCompleteInput) => Promise<PluginCompleteResult>
+  >();
+  expectTypeOf<PluginRunInput["thinkingLevel"]>().toEqualTypeOf<
+    "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | undefined
+  >();
+  expectTypeOf<PluginRunInput["onEvent"]>().toEqualTypeOf<((event: PluginRunEvent) => void) | undefined>();
+  expectTypeOf<PluginRunEvent["type"]>().toEqualTypeOf<"text" | "turn" | "tool" | "state" | "delegate">();
+  expectTypeOf<PluginRunControl["action"]>().toEqualTypeOf<"stop" | "pause" | "resume" | "status" | "send">();
+  expectTypeOf<PluginRunStatus["acceptedMessageIds"]>().toEqualTypeOf<string[] | undefined>();
+  expectTypeOf<PluginRunStatus["state"]>().toEqualTypeOf<"queued" | "running" | "paused" | "stopping" | "finished">();
+  expectTypeOf<
+    Pick<PluginToolExecContext, "agentId" | "agentRole" | "runId" | "projectId" | "toolCallId">
+  >().toEqualTypeOf<{
+    agentId?: string;
+    agentRole?: string;
+    runId?: string;
+    projectId?: string;
+    toolCallId?: string;
+  }>();
+  expectTypeOf<PluginRunResult>().toEqualTypeOf<{
+    runId: string;
+    sessionId?: string;
+    saveError?: string;
+    error?: {
+      code: string;
+      stage: "setup" | "context" | "model" | "validation" | "tool" | "finalize";
+      retryable: boolean;
+      toolName?: string;
+      turn?: number;
+    };
+    recoveredToolErrors?: number;
+    retryCount?: number;
+    pendingMessageCount?: number;
+    undeliveredMessageIds?: string[];
+    text: string;
+    stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
+    turns: number;
+    toolCalls: number;
+    usage: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      incomplete: boolean;
+    };
+  }>();
+});
+
+it("exposes the placement and manifest layout contracts", () => {
+  expectTypeOf<PluginViewLayoutRequest>().toEqualTypeOf<
+    | { mode: "focus" | "split" | "exit" | "trial" }
+    | { mode: "edit"; width?: number }
+  >();
+  expectTypeOf<PluginViewPlacementRequest>().toEqualTypeOf<{ placement: "docked" | "detached" }>();
+  expectTypeOf<PluginViewPlacementEvent>().toEqualTypeOf<{ placement: "docked" | "detached" }>();
+  expectTypeOf<Pick<PluginViewContrib, "layout" | "sidebarEntry" | "dockTarget">>().toEqualTypeOf<{
+    layout?: "focus" | "wideSplit" | "split";
+    sidebarEntry?: boolean;
+    dockTarget?: string;
+  }>();
+  expectTypeOf<Extract<keyof PluginViewContrib, "wideSplit">>().toEqualTypeOf<never>();
+});
+
+it("types fs.projectRoot as a discriminated union", () => {
+  const projectRoot = null as unknown as PluginHostApi["fs"]["projectRoot"];
+  expectTypeOf<Parameters<typeof projectRoot>[0]>().toEqualTypeOf<
+    | { kind: "workspace" }
+    | { kind: "choose" }
+    | { kind: "check"; id: string }
+    | { kind: "release"; id: string }
+  >();
+  expectTypeOf<ReturnType<typeof projectRoot>>().toEqualTypeOf<
+    Promise<{ id: string; path: string } | null>
+  >();
+});
+
 describe("validateManifest", () => {
+  it.each(["modelContext", "sessionContext"])("gates %s behind the model-context grant", (name) => {
+    const input = { ...base, contributes: { [name]: true } };
+    expect(validateManifest(input).error).toMatch(/agent.modelContext/);
+    expect(validateManifest({ ...input, permissions: ["agent.modelContext"] }).ok).toBe(true);
+    expect(validateManifest({ ...input, contributes: { [name]: false } }).ok).toBe(false);
+  });
   it("accepts only an explicit data-free collaboration sidebar opt-in", () => {
     expect(validateManifest(base).ok).toBe(true);
     expect(validateManifest({ ...base, contributes: { sessionCollaborationSidebar: true } }).ok).toBe(true);
@@ -432,6 +545,32 @@ describe("contributes.views", () => {
     })).toMatch(/acceptsTranscriptSelection must be a boolean/);
   });
 
+  it("accepts focus, wideSplit and split layouts only on work panel views", () => {
+    for (const layout of ["focus", "wideSplit", "split"] as const) {
+      expect(validateContributions({ views: [{ ...view, layout }] })).toBeUndefined();
+      expect(
+        validateContributions({ views: [{ ...view, placement: "workPanel", layout }] }),
+      ).toBeUndefined();
+    }
+    const shortcut = { ...view, layout: "focus" as const, sidebarEntry: true };
+    expect(validateContributions({ views: [shortcut] })).toBeUndefined();
+    for (const invalid of [{ layout: "wide" }, { layout: true }, { layout: null }, { sidebarEntry: 1 }]) {
+      expect(validateContributions({ views: [{ ...view, ...invalid } as never] })).toMatch(
+        /layout must be one of|sidebarEntry must be a boolean/,
+      );
+    }
+    for (const invalid of [
+      { placement: "sidebar", layout: "focus" },
+      { placement: "sidebar", layout: "wideSplit" },
+      { placement: "sidebar", layout: "split" },
+      { placement: "sidebar", sidebarEntry: true },
+    ]) {
+      expect(validateContributions({ views: [{ ...view, ...invalid } as never] })).toMatch(
+        /layout and sidebarEntry require workPanel placement/,
+      );
+    }
+  });
+
   it("validates view placement and scope", () => {
     expect(validateContributions({ views: [{ ...view, placement: "sidebar" }] })).toBeUndefined();
     for (const scope of ["global", "project", "session"] as const) {
@@ -453,6 +592,42 @@ describe("contributes.views", () => {
     expect(
       validateContributions({ views: [{ ...view, placement: "workPanel", acceptsTranscriptSelection: true }] }),
     ).toBeUndefined();
+  });
+
+  it("allows dockTarget only on sidebar views, as another local view id", () => {
+    const sidebar = {
+      id: "side",
+      title: "Side",
+      entry: "views/side.html",
+      placement: "sidebar" as const,
+    };
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "changes" }] }),
+    ).toBeUndefined();
+    // The target is resolved by the host, not checked across entries here.
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "notDeclared" }] }),
+    ).toBeUndefined();
+    expect(
+      validateContributions({
+        views: [view, { ...sidebar, placement: "workPanel", dockTarget: "changes" }],
+      }),
+    ).toMatch(/dockTarget is only supported in the sidebar/);
+    expect(
+      validateContributions({
+        views: [view, { ...sidebar, placement: undefined, dockTarget: "changes" }],
+      }),
+    ).toMatch(/dockTarget is only supported in the sidebar/);
+    for (const dockTarget of ["", "1bad", "other/view", "pi.other/view", null, 7]) {
+      expect(
+        validateContributions({
+          views: [view, { ...sidebar, dockTarget: dockTarget as never }],
+        }),
+      ).toMatch(/dockTarget must be a valid view id of this plugin/);
+    }
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "side" }] }),
+    ).toMatch(/dockTarget cannot point to itself/);
   });
 
   it("requires both locales for a localized title", () => {
@@ -749,11 +924,20 @@ describe("PLUGIN_PERMISSIONS", () => {
       "bus.subscribe",
       "agent.prompt.inject",
       "agent.complete",
+      "agent.run.mcp",
+      "agent.run",
+      "agent.run.session",
+      "agent.run.project",
+      "agent.run.project.write",
+      "agent.run.tools",
+      "agent.run.delegate",
       "composer.transform",
       "composer.suggest",
       "models.list",
       "project.create",
       "session.read",
+      "session.artifacts.read",
+      "session.artifacts.preview",
       "session.autoTitle",
       "usage.read",
       "fs.read",
@@ -846,6 +1030,19 @@ describe("validateManifest fs scope", () => {
 
 describe("contributes.agentExtensions", () => {
   const base = { schemaVersion: 1, id: "demo.ax", name: "AX", version: "0.1.0", main: "main.js" };
+
+  it("accepts only versioned, unique context strategies owned by a trusted extension", () => {
+    const strategy = { id: "notes", name: "Notes", apiVersion: 1 };
+    const check = (contextStrategies: unknown, agentExtensions = ["agent.ts"]) => validateManifest({
+      ...base, permissions: ["agent.extension"], contributes: { contextStrategies, agentExtensions },
+    }).ok;
+    expect(check([strategy])).toBe(true);
+    expect(check([strategy], [])).toBe(false);
+    expect(check([strategy, strategy])).toBe(false);
+    for (const patch of [{ apiVersion: 2 }, { id: "x/y" }, { name: " " }, { description: 42 }]) {
+      expect(check([{ ...strategy, ...patch }])).toBe(false);
+    }
+  });
 
   it("accepts relative .ts/.js entries when agent.extension is declared", () => {
     const result = validateManifest({
@@ -1030,8 +1227,18 @@ describe("contributes.providers", () => {
     ).toMatch(/without a valid id/);
   });
 
-  it("rejects malformed thinking-level field shapes", () => {
+  it("validates thinking-level fields and optional reasoning-effort support", () => {
     const perm = { ...base, permissions: ["provider.register"] };
+    for (const supportsReasoningEffort of [undefined, true, false]) {
+      expect(validateContributions({ providers: [{
+        ...provider,
+        models: [{ ...provider.models[0], supportsReasoningEffort }],
+      }] })).toBeUndefined();
+    }
+    expect(validateContributions({ providers: [{
+      ...provider,
+      models: [{ ...provider.models[0], supportsReasoningEffort: "true" as never }],
+    }] })).toMatch(/supportsReasoningEffort must be a boolean/);
     expect(
       validateManifest({
         ...perm,

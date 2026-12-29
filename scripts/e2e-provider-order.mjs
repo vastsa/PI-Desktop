@@ -102,7 +102,7 @@ app.whenReady().then(async () => {
     } });
     window.webContents.on("console-message", (event) => console.error(event.message));
     await window.loadFile(path.join(__dirname, "index.html"));
-    const interactions = await window.webContents.executeJavaScript("globalThis.providerOrderProbe()");
+    const interactions = await window.webContents.executeJavaScript("globalThis.providerOrderProbe(false, ${process.argv.includes('--search-and-order')})");
     const performance = await window.webContents.executeJavaScript("globalThis.cardReorderPerformance()");
     await host.restart();
     await window.loadFile(path.join(__dirname, "index.html"));

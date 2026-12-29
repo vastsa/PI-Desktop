@@ -4,11 +4,12 @@ import { ContextMenu, useContextMenu } from "../ContextMenu";
 import { Select, TooltipButton } from "../ui";
 import { IconMore } from "../icons";
 
-export function ReviewHistoryToolbar({ history, onHistory, count, additions, deletions, context, onContext, wrap, onWrap }: {
+export function ReviewHistoryToolbar({ history, onHistory, count, additions, deletions, context, onContext, wrap, onWrap, highlightCode, onHighlight }: {
   history: boolean; onHistory: (history: boolean) => void;
   count: number; additions: number; deletions: number;
   context: ReviewContextLines; onContext: (context: ReviewContextLines) => void;
   wrap: boolean; onWrap: () => void;
+  highlightCode: boolean; onHighlight: () => void;
 }) {
   const { t } = useTranslation();
   const settingsMenu = useContextMenu();
@@ -26,6 +27,7 @@ export function ReviewHistoryToolbar({ history, onHistory, count, additions, del
       <TooltipButton className="icon-btn review-settings-button" tooltip={t("panel.review.reviewSettings")} aria-haspopup="menu" aria-expanded={!!settingsMenu.contextMenu} onClick={event => {
         settingsMenu.openContextMenu(event, { label: t("panel.review.reviewSettings"), anchor: "bottom-end", items: [
           { id: "review-wrap", label: t("panel.review.wordWrap"), checked: wrap, onSelect: onWrap },
+          { id: "review-highlight", label: t("panel.review.syntaxHighlighting"), checked: highlightCode, onSelect: onHighlight },
           { id: "review-context", label: t("panel.review.contextDisplay"), submenu: ([1, 3, 5] as const).map(lines => ({
             id: `review-context-${lines}`, label: t("panel.review.contextLineOption", { count: lines }), checked: context === lines, onSelect: () => onContext(lines),
           })) },

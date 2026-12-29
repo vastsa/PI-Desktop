@@ -122,11 +122,27 @@ test("sidebar renders global pins once, outside project folding and history limi
       recentSection(html),
       /class="thread-item[^\"]*recent-project-session[^\"]*" data-sidebar-session-row="normal-00"/,
     );
+    const normalRowStart = recentSection(html).indexOf('data-sidebar-session-row="normal-00"');
+    const normalRowNext = recentSection(html).indexOf("data-sidebar-session-row=", normalRowStart + 1);
+    const normalRow = recentSection(html).slice(normalRowStart, normalRowNext === -1 ? undefined : normalRowNext);
     assert.match(
-      recentSection(html),
-      /<span class="thread-item-title">normal-00 with a deliberately long session title that must not crowd its project<\/span><span class="thread-item-project" title="[^"]+">[^<]+<\/span>/,
+      normalRow,
+      /class="thread-item-title">normal-00 with a deliberately long session title that must not crowd its project<\/span><\/button><div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project" title="[^"]+">[^<]+<\/span>[\s\S]*?data-action="session-menu"/,
     );
-    assert.match(recentSection(html), /data-action="session-menu"/);
+    const openPinStart = pinnedHtml.indexOf('data-sidebar-session-row="open-pin"');
+    const openPinNext = pinnedHtml.indexOf("data-sidebar-session-row=", openPinStart + 1);
+    const openPinRow = pinnedHtml.slice(openPinStart, openPinNext === -1 ? undefined : openPinNext);
+    assert.match(
+      openPinRow,
+      /<div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project">[^<]+<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    assert.match(
+      blankPathRow,
+      /<div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project">Temporary<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    assert.doesNotMatch(normalRow, /data-project-label/);
+    assert.doesNotMatch(pinnedHtml, /data-project-label/);
+    assert.doesNotMatch(blankPathRow, /data-project-label/);
     assert.doesNotMatch(pinnedSection(html), /recent-project-session/);
     assert.doesNotMatch(recentSection(html), /recent-project-session[^\"]*" data-sidebar-session-row="temporary-normal"/);
     const openProject =
@@ -145,7 +161,11 @@ test("sidebar renders global pins once, outside project folding and history limi
     const temporaryOnlyRows = recentSection(temporaryOnly);
     assert.deepEqual(rows(temporaryOnlyRows), ["temporary-only"]);
     assert.doesNotMatch(temporaryOnlyRows, /recent-project-session/);
-    assert.match(temporaryOnlyRows, /class="thread-item-project">Temporary<\/span>/);
+    assert.match(
+      temporaryOnlyRows,
+      /<div class="thread-item-meta(?: is-menu-open)?"><span class="thread-item-project">Temporary<\/span>[\s\S]*?data-action="session-menu"/,
+    );
+    assert.doesNotMatch(temporaryOnlyRows, /data-project-label/);
     assert.ok(!rows(html).includes("archived-project-pin"));
 
     const unpinned = render({ sessionMeta: {} });
@@ -163,15 +183,9 @@ test("sidebar renders global pins once, outside project folding and history limi
       collapsedGroup,
       /class="sidebar-session-group-body project collapsed"[^>]*aria-hidden="true"/,
     );
-    // A folded group keeps its rows mounted inside a 0fr grid row, so the same
-    // element has to leave the tab order too: `aria-hidden` alone still lets a
-    // keyboard walk into invisible rows.
     assert.match(collapsedGroup, /inert=""/);
-    assert.match(
-      collapsedGroup,
-      /<div class="sidebar-session-group-clip"><div class="sidebar-session-group-list">/,
-    );
-    assert.deepEqual(rows(collapsedGroup), ["collapsed-pin"], "unpin returns to folded history");
+    assert.deepEqual(rows(collapsedGroup), [], "folded history has no mounted session rows");
+    assert.doesNotMatch(collapsedGroup, /sidebar-load-more|sidebar-session-empty/);
 
     // The same three layers carry an expanded group, which is neither hidden
     // from AT nor inert.

@@ -73,13 +73,18 @@
   <table>
     <thead><tr><th>类型</th><th>槽</th><th>冲突语义</th></tr></thead>
     <tbody>
-       <tr><td>additive 左右位</td><td><code>user-action</code>（<code>userAction</code>） · <code>assistant-action</code>（<code>assistantAction</code>）</td><td>按注册顺序叠；无抢注</td></tr>
+       <tr><td>additive 左右位</td><td><code>userAction</code> · <code>assistantAction</code> · <code>composerControl</code></td><td>按 order 升序，同序按注册先后</td></tr>
        <tr><td>additive 追加位</td><td><code>entry-extra</code>（<code>entryExtra</code>，仅 AI 回复）</td><td>多插件叠放；无抢注</td></tr>
-      <tr><td>自有工具卡</td><td><code>tool-card</code></td><td>无认领：只画自己注册的工具</td></tr>
-      <tr><td>keyed 语言</td><td><code>block-renderer</code></td><td><code>前缀:语言</code>；不得注册已有语言</td></tr>
+      <tr><td>自有工具卡</td><td><code>toolCard</code></td><td>只画自己声明的工具，每个工具一个组件</td></tr>
+      <tr><td>代码块语言</td><td><code>blockRenderer</code></td><td><code>插件 ID:语言</code>；同一语言只能注册一次</td></tr>
+      <tr><td>输入触发符</td><td><code>composerTrigger</code></td><td>每个符号只能有一个候选提供方</td></tr>
     </tbody>
   </table>
-  <div class="callout warn">若出现替换型槽位，冲突码统一 <code>PLUGIN_SLOT_DUPLICATE</code>（先占者赢）。本轮 UI 槽无替换型。</div>
+  <div class="callout warn">声明需求不预占键。独占键以先注册者为准；同一插件的有效注册 ID 也不能重复。冲突返回 <code>PLUGIN_SLOT_DUPLICATE</code>。</div>
+  <h3>按需加载与释放</h3>
+  <p><code>contributes.rendererActivation</code> 可按工具名、代码块语言或输入触发符延迟加载整个渲染器；不填时仍立即加载。主入口不受影响。</p>
+  <p>组件注册在 <code>component</code> 和 <code>load(signal)</code> 中二选一。消息槽可以用 <code>when</code> 筛选；<code>visibility: "visible"</code> 只在视口附近挂载。离开时释放组件资源，返回时复用同一次注册的加载结果。</p>
+  <p><code>pi.slots.batch</code> 合并同步通知；组件句柄的 <code>update</code> 可调整排序、匹配和可见性。调用句柄注销。用 <code>pi.slots.createScope()</code> 管理定时器和监听器，组件卸载时调用 <code>scope.dispose</code>。</p>
 </section>
 
 <section>
@@ -101,22 +106,19 @@
     <thead><tr><th>模型</th><th>契约</th><th>用在哪</th></tr></thead>
     <tbody>
       <tr><td>props-once</td><td>一次给全；重挂载才更新</td><td>块渲染（闭合后）</td></tr>
-      <tr><td><span class="pill core">核心 H</span></td><td><code>composer.acceptTriggerItem</code></td><td>触发符候选选中项回流（<code>label</code> + <code>value</code>）；宿主写入 <code>#label</code> 记号；菜单未开拒绝 <code>PLUGIN_ACTION_UNROUTED</code></td></tr>
-      <tr><td>props-once</td><td>一次给全；重挂载才更新</td><td>块渲染（闭合后）</td></tr>
       <tr><td>props-push</td><td>宿主推整份，插件不订阅</td><td>action · entryExtra · 工具卡</td></tr>
-      <tr><td>request</td><td>问几次答几次</td><td>触发符候选</td></tr>
+      <tr><td>request</td><td><code>items(query, signal)</code> 返回候选，宿主写入选中的 <code>label</code> 与 <code>send</code></td><td>触发符候选</td></tr>
+    </tbody>
   </table>
   <table>
     <thead><tr><th>层</th><th>词</th><th>约束</th></tr></thead>
     <tbody>
-      <tr><td><span class="pill core">核心 H</span></td><td><code>entry.copy</code> · <code>message.mutate</code> · <code>composer.insertText</code> · <code>attachments.add</code></td><td>mutate 宿主确认+必审计；add 只收 <code>content|token</code></td></tr>
+      <tr><td>草稿</td><td><code>composer.insertText</code> · <code>composer.readDraft</code> · <code>composer.replaceDraft</code></td><td>替换需用户手势、正确版本和未聚焦的输入框；不能直接发送消息</td></tr>
+      <tr><td>附件</td><td><code>attachments.add</code> · <code>attachments.list</code> · <code>attachments.remove</code></td><td>不能传入本地裸路径</td></tr>
       <tr><td><span class="pill core">核心 P</span></td><td><code>plugin.call</code></td><td>白名单 · ≤64KB · QPS · 2s 超时熔断 · pluginId 宿主注入</td></tr>
-      <tr><td><span class="pill core">核心 F</span></td><td><code>measureHeight</code> · <code>deriveSummary</code></td><td>同步纯函数 · 禁 I/O · 超时回默认 · F 内禁 H/P</td></tr>
-      <tr><td><span class="pill opt">可选 H</span></td><td><code>ui.toast</code> · <code>ui.ask</code> · <code>clipboard.write</code> · <code>host.open</code> · <code>composer.readDraft</code> · <code>attachments.list/remove</code></td><td>clipboard 同次手势；host.open 只认登记句柄</td></tr>
-      <tr><td><span class="pill no">拒绝</span></td><td>远端来源 <code>replaceDraft</code> · modal/overlay 四动作 · 裸路径附件</td><td>P 返回不得静默改用户数据</td></tr>
     </tbody>
   </table>
-  <div class="callout ok">F = 渲染线程内同步纯函数；H/P = 跨进程异步 dispatch。组件出站唯一出口是 <code>dispatch</code> + 词表。</div>
+  <div class="callout ok">调用 <code>pi.dispatch</code> 的动作须先在 <code>rendererActions</code> 声明。候选选中由宿主处理，不是可派发动作。</div>
 </section>
 
 <section>
@@ -134,18 +136,16 @@
 
 <section>
   <h2><span class="n">5</span>权限</h2>
-  <p>纯展示槽随 <code>renderer.extension</code>。副作用按词表声明并配权限。</p>
+  <p>宿主可直接绘制 <code>contributes.uiSlots</code> 声明的文字、徽标、按钮和菜单，无需渲染器权限。按钮和菜单只能调用本插件声明并注册的命令。自定义组件仍需 <code>renderer.extension</code>。</p>
 </section>
 
  <section>
    <h2><span class="n">6</span>定稿记录（已定稿）</h2>
    <ul>
-     <li>SDK 槽名已定稿：<code>userAction</code> / <code>assistantAction</code> / <code>entryExtra</code>；各槽页只链接本契约，不复述</li>
-     <li>注册走统一判别式联合：<code>{ slot: "userAction" | "assistantAction" | "entryExtra" | "toolCard", ... }</code>；<code>toolCard</code> 项须带 <code>toolName</code> 且命中 manifest <code>contributes.agentTools[].name</code></li>
+     <li>七个插槽的 SDK 名称见第 1 节。<code>toolCard</code> 的 <code>toolName</code> 须命中 manifest <code>contributes.agentTools[].name</code>。</li>
      <li>左右位（userAction / assistantAction）每侧最多 3 个可见项，第 4 个起进宿主「⋯」折叠菜单；entryExtra 单块折叠态 320px / 展开态 600px 内部滚动</li>
      <li>composer 触发符固定 <code>@</code> / <code>#</code> / <code>/</code>；记号单草稿上限 8 个；tool-card 运行中 500ms 节拍合并推送（状态跃迁立即推）</li>
-     <li><code>ui.ask</code> 定名不变：与 agent 侧布尔确认同名不同物，消歧表述以 render/ask 为准</li>
-     <li>SDK 与宿主已实现（7 槽 + self-dialog 指导项；dispatch 词表 <code>plugin.call</code> / <code>composer.insertText</code> / <code>composer.acceptTriggerItem</code>）；示例见 <code>examples/plugins/ui-slots-lab</code>，契约测试见 <code>apps/desktop/test/plugin-*.test.mjs</code></li>
+     <li>示例：<code>examples/plugins/ui-slots-lab</code>、<code>examples/plugins/code-review</code>。多会话基准：<code>pnpm test:e2e:plugin-slot-history --base origin/main</code>。</li>
    </ul>
  </section>
 

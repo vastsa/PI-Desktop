@@ -47,7 +47,7 @@ function select(label: string) {
   assert(button.getAttribute("aria-selected") === "true", `Tab ${label} must be selected`);
 }
 function assertPanel(todo: boolean) {
-  assert(!!document.querySelector(".todo-dock-list") === todo, "Todo panel visibility mismatch");
+  assert(!!document.querySelector(".dock-todo-panel .todo-timeline-list") === todo, "Todo panel visibility mismatch");
   assert(!!document.querySelector(".task-list") === !todo, "Task panel visibility mismatch");
   assert(!!document.querySelector(".task-action.is-stop") === !todo, "Stop belongs only to Tasks");
   assert(document.querySelector(".dock-live")?.textContent === "1 running", "Live count must remain");

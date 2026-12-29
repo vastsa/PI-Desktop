@@ -38,12 +38,15 @@ const group = { id: "local-group", name: "My server app", primaryPath: "remote-p
 window.piDesktop = { platform: "darwin", channels: IPC, on() { return () => {}; },
  async invoke(channel, input) {
   calls.push({ channel, input });
+  if ((channel === IPC.invoke.remoteHostBrowseProjects || channel === IPC.invoke.projectGroupCreateRemote) && input.path === "/home") {
+   return { ok: false, error: { code: "REMOTE_PATH_FORBIDDEN", message: "private diagnostic ppt1.secret" } };
+  }
   const data = await (async () => { switch (channel) {
    case IPC.invoke.remoteHostList: return { hosts: [{ hostKey: "h1", label: "Server 1", connected: true }, { hostKey: "h2", label: "Server 2", connected: true }, { hostKey: "offline", label: "Offline", connected: false }] };
    case IPC.invoke.remoteHostBrowseProjects:
     if (input.hostKey === "h1") return new Promise((resolve) => { releaseOldBrowse = () => resolve({ path: "/old", entries: [{ name: "stale", path: "/old/stale" }] }); });
     if (input.path === "/missing") throw Object.assign(new Error("private diagnostic ppt1.secret"), { errorCode: "REMOTE_PATH_NOT_FOUND" });
-    return { path: input.path ?? "/home/user", parent: input.path === "/home/user/app" ? "/home/user" : "/home", entries: input.path === "/home/user/app" ? [] : [{ name: "app", path: "/home/user/app" }] };
+    return { path: input.path ?? "/home/user", parent: input.path === "/home/user/app" ? "/home/user" : undefined, entries: input.path === "/home/user/app" ? [] : [{ name: "app", path: "/home/user/app" }] };
    case IPC.invoke.projectGroupCreateRemote: return new Promise((resolve) => { releaseCreate = () => resolve({ group: { ...group, name: input.name } }); });
    case IPC.invoke.projectSet: return { workspace: { path: input, name: group.name, remote: group.remote, projectGroup: group } };
    case IPC.invoke.appGetOnboarding: return { completed: true };
@@ -114,6 +117,11 @@ window.remoteProjectProbe = async () => {
  await until(() => picker()?.querySelector(".remote-project-browser-path")?.textContent === "/home/user/app", "directory navigation failed");
  button("Parent directory", picker()).click();
  await until(() => picker()?.querySelector(".remote-project-browser-path")?.textContent === "/home/user", "parent navigation failed");
+ check(button("Parent directory", picker()).disabled, "navigation above the Host browse root was offered");
+ input(picker().querySelector("input"), "/home");
+ picker().querySelector('form').dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+ await until(() => picker()?.querySelector('[role="alert"]')?.textContent === remoteEn.pathForbidden, "browse boundary misreported as connection failure");
+ check(button("Use this folder", picker()).disabled, "forbidden path still selectable");
  input(picker().querySelector("input"), "/missing");
  picker().querySelector('form').dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
  await until(() => picker()?.querySelector('[role="alert"]')?.textContent.includes("remote directory"), "safe directory error missing");
@@ -137,12 +145,15 @@ window.remoteProjectProbe = async () => {
  check(document.querySelector(".remote-project-picker input").value === "/home/user/app", "canceled navigation changed selected project folder");
  input(document.querySelector(".remote-project-picker input"), "relative"); await settle();
  check(document.querySelector('button[type="submit"]').disabled, "relative remote path accepted");
- input(document.querySelector(".remote-project-picker input"), "/home/user/app"); await settle();
  const form = document.querySelector(".project-create-dialog form");
+ input(document.querySelector(".remote-project-picker input"), "/home"); await settle();
+ form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+ await until(() => useAppStore.getState().toasts.at(-1)?.message === remoteEn.pathForbidden, "manual path did not show localized browse denial");
+ input(document.querySelector(".remote-project-picker input"), "/home/user/app"); await settle();
  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
  await until(() => releaseCreate, "local remote-bound project creation did not start");
- const creations = calls.filter((entry) => entry.channel === IPC.invoke.projectGroupCreateRemote);
+ const creations = calls.filter((entry) => entry.channel === IPC.invoke.projectGroupCreateRemote && entry.input.path !== "/home");
  check(creations.length === 1, "duplicate project creation");
  check(creations[0].input.name === "My server app" && creations[0].input.hostKey === "h2" && creations[0].input.path === "/home/user/app", "local name and remote path not saved together");
  releaseCreate();

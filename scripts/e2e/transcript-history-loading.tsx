@@ -306,7 +306,7 @@ declare global { var historyLoadingFixture: { reset: typeof reset; begin: typeof
 await i18n.init({ lng: "en", resources: { en: { translation: en } } });
 useAppStore.setState({ activeSessionId: "history-fixture", messages: [], sessions: [], runningSessions: {},
   pendingPlans: {}, pendingAsks: {}, pendingPermissions: {}, planningStates: {}, latestTurnResults: {},
-  settings: { ...useAppStore.getState().settings, smoothStreaming: false } });
+  settings: { ...useAppStore.getState().settings } });
 globalThis.historyLoadingFixture = { reset, begin, beginAhead, track, release, inspect, growTail, hideAndReveal, inputOwnership, jumpWhileLoading, growMountedWindow, crossAhead, armNativeInput, finishNativeInput, settledLayout,
   prepareSettledLayout, mutateSettledLayout: amount => mutateSettledLayout(amount),
   frames: async () => { for (let n = 0; n < 4; n++) await frame(); } };

@@ -22,7 +22,7 @@ export function visiblePlanningState(
   hostState: PlanningState,
   proposalPending: boolean,
 ): PlanningState {
-  if (planningOwnsMode(mode) || hostState === "inactive") return hostState;
+  if (mode === "ptc" || planningOwnsMode(mode) || hostState === "inactive") return hostState;
   return hostState === "awaiting_approval" && proposalPending ? "awaiting_approval" : "inactive";
 }
 
@@ -36,6 +36,7 @@ export function modeAfterPlanningUpdate(
   projectedMode: () => Mode,
   checkpoint?: Pick<PlanProposal, "kind" | "status">,
 ): Mode {
+  if (mode === "ptc" && hostState !== "inactive" && projectedMode() === "plan") return "plan";
   if (mode === undefined || planningOwnsMode(mode)) return projectedMode();
   if (mode === "goal" && hostState === "inactive" && checkpoint?.kind === "goal" && checkpoint.status === "approved") return "agent";
   return mode;

@@ -5,7 +5,7 @@ import type { ComposerDraftHandle } from "./draft-bridge";
 
 /** An offer from main, without its IPC correlation fields. */
 type OfferMessage = Extract<ComposerSuggestionMessage, { kind: "offer" }>;
-type OfferFields = Pick<OfferMessage, "pluginId" | "sessionId" | "turnId" | "expiresAt">;
+type OfferFields = Pick<OfferMessage, "pluginId" | "sessionId" | "turnId" | "expiresAt" | "retainForSession" | "controls"> & { requestId?: string };
 export type ComposerSuggestionOffer = OfferFields & (
   | { text: string }
   | { candidates: readonly string[]; revision: string; validUntil: number }
@@ -20,19 +20,28 @@ export type ComposerSuggestion = Readonly<OfferFields & {
 
 export type ComposerSuggestionOutcome =
   | { shown: true }
-  | { shown: false; reason: PluginComposerSuggestionRefusal };
+  | { shown: false; reason: PluginComposerSuggestionRefusal; retained?: boolean };
 
 export type ComposerSuggestionFilter = {
   readonly pluginId?: string;
   readonly sessionId?: string;
+  readonly preserveRetained?: boolean;
 };
 
 /** The version is read synchronously from the draft cache, even before React commits. */
 export type ComposerSuggestionHandle = ComposerDraftHandle & {
   draftRevision: () => number;
+  projectPath?: () => string | null;
   canSuggest?: () => boolean;
 };
 type Draft = NonNullable<ReturnType<ComposerDraftHandle["read"]>>;
+type SessionGroup = {
+  draftKey: string;
+  projectPath: string | null;
+  version: number;
+  probe: { pluginId: string; revision: string } | null;
+  group: ComposerSuggestion | null;
+};
 
 export class ComposerSuggestionBridge {
   private readonly handles: ComposerSuggestionHandle[] = [];
@@ -41,11 +50,13 @@ export class ComposerSuggestionBridge {
   private revision: string | null = null;
   private liveStamp: { handle: ComposerSuggestionHandle; draftKey: string; sessionId: string; version: number } | null = null;
   private current: ComposerSuggestion | null = null;
+  private readonly retained = new Map<string, SessionGroup>();
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   register(handle: ComposerSuggestionHandle): () => void {
     this.handles.push(handle);
     this.invalidateRevision();
+    this.live();
     return () => {
       const index = this.handles.lastIndexOf(handle);
       if (index < 0) return;
@@ -60,6 +71,7 @@ export class ComposerSuggestionBridge {
     if (this.selectedSession === sessionId) return;
     this.selectedSession = sessionId;
     this.invalidateRevision();
+    if (sessionId && this.retained.has(sessionId)) this.live();
   }
 
   publish(handle: ComposerSuggestionHandle): void {
@@ -67,9 +79,20 @@ export class ComposerSuggestionBridge {
   }
 
   /** Nothing about a nonempty or inactive draft is returned, even to main. */
-  getTarget(sessionId: string): string | null {
+  getTarget(sessionId: string, options?: { pluginId?: string; retainForSession?: boolean; replaceRequestId?: string }): string | null {
     const live = this.live();
     if (!live || live.draft.sessionId !== sessionId || !this.isEmpty(live.draft)) return null;
+    if (options?.retainForSession && options.pluginId && this.liveStamp) {
+      const { handle, draftKey, version } = this.liveStamp;
+      const group = this.current?.retainForSession ? this.current : null;
+      if (options.replaceRequestId && (group?.pluginId !== options.pluginId || group.requestId !== options.replaceRequestId)) return null;
+      const revision = crypto.randomUUID();
+      this.retained.delete(sessionId);
+      this.retained.set(sessionId, { projectPath: handle.projectPath?.() ?? null, draftKey, version,
+        probe: { pluginId: options.pluginId, revision }, group });
+      if (this.retained.size > 64) this.retained.delete(this.retained.keys().next().value!);
+      return revision;
+    }
     return (this.revision ??= crypto.randomUUID());
   }
 
@@ -84,6 +107,18 @@ export class ComposerSuggestionBridge {
 
   offer(offer: ComposerSuggestionOffer): ComposerSuggestionOutcome {
     const live = this.live();
+    if (offer.retainForSession && "revision" in offer) {
+      const cached = this.retained.get(offer.sessionId);
+      if (!cached?.probe || cached.probe.revision !== offer.revision || cached.probe.pluginId !== offer.pluginId ||
+          offer.validUntil <= Date.now() || offer.expiresAt <= Date.now()) return { shown: false, reason: "stale-turn" };
+      const { pluginId, sessionId, turnId, requestId, revision, controls } = offer;
+      cached.probe = null;
+      cached.group = { pluginId, sessionId, turnId, requestId, revision, controls, retainForSession: true,
+        candidates: [...offer.candidates], index: 0, text: offer.candidates[0]!, expiresAt: Infinity };
+      if (live?.draft.sessionId !== sessionId) return { shown: false, reason: "session-not-visible", retained: true };
+      this.set(cached.group);
+      return { shown: true };
+    }
     if (!live) return { shown: false, reason: "unsupported" };
     if (live.draft.sessionId !== offer.sessionId) return { shown: false, reason: "session-not-visible" };
     if (!this.isEmpty(live.draft)) return { shown: false, reason: "draft-not-empty" };
@@ -92,6 +127,7 @@ export class ComposerSuggestionBridge {
       offer.revision !== this.revision || offer.validUntil <= now
     ))) return { shown: false, reason: "stale-turn" };
     const candidates = "candidates" in offer ? [...offer.candidates] : [offer.text];
+    this.retained.delete(offer.sessionId);
     this.set({
       pluginId: offer.pluginId,
       sessionId: offer.sessionId,
@@ -136,16 +172,28 @@ export class ComposerSuggestionBridge {
       this.dismiss(expected);
       return false;
     }
+    this.retained.delete(suggestion.sessionId);
     this.invalidateRevision();
     handle?.write(suggestion.text, [...draft.references], suggestion.text.length, true);
     return true;
   }
 
   dismiss(expected = this.current): void {
-    if (this.current === expected) this.set(null);
+    if (!expected || this.current !== expected) return;
+    this.retained.delete(expected.sessionId);
+    this.set(null);
   }
 
   clear(filter: ComposerSuggestionFilter = {}): void {
+    if (filter.preserveRetained && this.current?.retainForSession) return;
+    if (!filter.preserveRetained) {
+      for (const [sessionId, record] of this.retained) {
+        if (filter.sessionId && sessionId !== filter.sessionId) continue;
+        if (!filter.pluginId || record.probe?.pluginId === filter.pluginId) record.probe = null;
+        if (!filter.pluginId || record.group?.pluginId === filter.pluginId) record.group = null;
+        if (!record.probe && !record.group) this.retained.delete(sessionId);
+      }
+    }
     if (!filter.pluginId && (!filter.sessionId || filter.sessionId === this.liveStamp?.sessionId)) {
       this.invalidateRevision();
       return;
@@ -154,14 +202,16 @@ export class ComposerSuggestionBridge {
     if (!suggestion) return;
     if (filter.pluginId && filter.pluginId !== suggestion.pluginId) return;
     if (filter.sessionId && filter.sessionId !== suggestion.sessionId) return;
-    this.dismiss();
+    this.set(null);
   }
 
   private set(next: ComposerSuggestion | null): void {
     if (this.current === next) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.current = next;
-    this.timer = next ? setTimeout(() => this.dismiss(next), Math.max(0, next.expiresAt - Date.now())) : null;
+    const cached = next?.retainForSession && this.retained.get(next.sessionId);
+    if (cached && cached.group?.pluginId === next.pluginId) cached.group = next;
+    this.timer = next && !next.retainForSession ? setTimeout(() => this.dismiss(next), Math.max(0, next.expiresAt - Date.now())) : null;
     // Node-based tests do not need this renderer timer to keep their process alive.
     (this.timer as { unref?: () => void } | null)?.unref?.();
     for (const listener of [...this.listeners]) listener();
@@ -170,7 +220,7 @@ export class ComposerSuggestionBridge {
   private invalidateRevision(): void {
     this.revision = null;
     this.liveStamp = null;
-    this.dismiss();
+    this.set(null);
   }
 
   private isEmpty(draft: Draft): boolean {
@@ -197,6 +247,16 @@ export class ComposerSuggestionBridge {
       if (this.current?.revision || !this.isEmpty(draft)) this.dismiss();
     }
     this.liveStamp = { handle, draftKey: draft.draftKey, sessionId: draft.sessionId, version };
+    const cached = this.retained.get(draft.sessionId);
+    if (cached) {
+      if (!this.isEmpty(draft) || cached.version !== version || cached.draftKey !== draft.draftKey ||
+          cached.projectPath !== (handle.projectPath?.() ?? null)) {
+        this.retained.delete(draft.sessionId);
+        if (this.current?.retainForSession) this.set(null);
+      } else if (!this.current && cached.group) {
+        this.set(cached.group);
+      }
+    }
     return { draft };
   }
 }

@@ -14,8 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFinalPathNameByHandleW, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE,
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_TYPE_DISK, FILE_WRITE_DATA, SYNCHRONIZE, VOLUME_NAME_DOS,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_TYPE_DISK, FILE_WRITE_DATA, SYNCHRONIZE, VOLUME_NAME_DOS,
 };
 
 const DIR_ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -80,6 +80,47 @@ impl Parent {
             return Err(io::Error::other("not a single-link regular file"));
         }
         verify_file_address(&file, expected)?;
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: file owns a live DELETE handle and the info buffer is valid
+        // through the call. Disposition applies to that file, not a fresh path.
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&info as *const FILE_DISPOSITION_INFO).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_entry(&self, name: &OsStr) -> io::Result<()> {
+        match self.delete(name, false) {
+            Ok(()) => Ok(()),
+            Err(error) => match self.delete(name, true) {
+                Ok(()) => Ok(()),
+                Err(_) => Err(error),
+            },
+        }
+    }
+
+    pub(super) fn remove_directory(&self, name: &OsStr) -> io::Result<()> {
+        self.delete(name, true)
+    }
+
+    fn delete(&self, name: &OsStr, directory: bool) -> io::Result<()> {
+        // FILE_OPEN_REPARSE_POINT in `native::open_child` opens a link itself,
+        // so the disposition removes the entry and never its target.
+        let file = self.open(
+            name,
+            directory,
+            DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            native::OPEN,
+        )?;
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };
         // SAFETY: file owns a live DELETE handle and the info buffer is valid
         // through the call. Disposition applies to that file, not a fresh path.

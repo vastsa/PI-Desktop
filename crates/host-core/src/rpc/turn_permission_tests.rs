@@ -285,7 +285,7 @@ async fn a_session_created_during_a_ceiling_bound_turn_starts_no_broader() {
 }
 
 #[tokio::test]
-async fn a_ceiling_bound_turn_cannot_arrange_an_automatic_desktop_continuation() {
+async fn ceiling_bound_and_ptc_turns_cannot_arrange_automatic_desktop_continuations() {
     let fixture = Fixture::new().await;
     fixture
         .state
@@ -294,8 +294,19 @@ async fn a_ceiling_bound_turn_cannot_arrange_an_automatic_desktop_continuation()
         .db
         .set_setting("app", &json!({ "backgroundJobContinuationEnabled": true }))
         .unwrap();
-    for ceiling in ["ask", "auto"] {
-        let turn = fixture.begin(Some(ceiling)).await;
+    for (mode, ceiling) in [
+        ("agent", Some("ask")),
+        ("agent", Some("auto")),
+        ("ptc", None),
+    ] {
+        fixture
+            .rpc(
+                "session.configure",
+                json!({ "id": fixture.session_id, "mode": mode }),
+            )
+            .await
+            .unwrap();
+        let turn = fixture.begin(ceiling).await;
         let error = fixture
             .rpc(
                 "tools.execute",

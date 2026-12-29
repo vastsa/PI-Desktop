@@ -1,7 +1,7 @@
 import { LiveWorkOperationLedger, type LiveWorkOperation } from "./operation-ledger.js";
 import { parseLiveWorkIntent, type LiveWorkIntent, type LiveWorkQuestionAnswer } from "./intent.js";
 import type {
-  LiveWorkCancelQueuedOperationResult,
+  BuiltinMode, LiveWorkCancelQueuedOperationResult,
   LiveWorkSelectionOption,
   LiveWorkStopOperationResult,
   SessionSource,
@@ -13,7 +13,7 @@ export function liveWorkUnselectedSessionId(callId: string): string {
 
 export type WorkSnapshot = {
   sessionId: string;
-  mode: "agent" | "plan" | "goal";
+  mode: BuiltinMode;
   state: "idle" | "running" | "waiting-permission" | "waiting-input" | "finalizing" | "unavailable";
   activeTurnId?: string;
   queue: Array<{ queueEntryId: string; position: number; summary: string }>;

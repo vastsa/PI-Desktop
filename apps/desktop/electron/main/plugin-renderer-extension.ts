@@ -85,6 +85,7 @@ export function rendererDescriptorFor(
   return {
     entry: manifest.renderer as string,
     generation: rendererGeneration(plugin),
+    ...(manifest.contributes?.rendererActivation ? { activateOn: manifest.contributes.rendererActivation } : {}),
     actions: [...(manifest.rendererActions ?? [])],
     callMethods: [...(manifest.rendererCallMethods ?? [])],
     tools: (manifest.contributes?.agentTools ?? []).map((tool) => tool.name),

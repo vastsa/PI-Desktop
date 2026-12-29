@@ -16,6 +16,7 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import * as markdownWindowsPaths from "../src/lib/markdown-windows-paths.ts";
 import { readTranscriptSource } from "./helpers/source-contracts.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -100,6 +101,16 @@ const translate = () => ({
   t: (key, values) => `${key}:${values?.name ?? ""}`,
 });
 const sharedPackage = await import("@pi-desktop/shared");
+const fileLocations = loadModule("../src/lib/file-manager-location.ts", {});
+const fileTabs = loadModule("../src/lib/work-panel-tabs.ts", {
+  "./plugin-view-open-request.ts": loadModule("../src/lib/plugin-view-open-request.ts", {}),
+  "./file-manager-location.ts": fileLocations,
+});
+const fileManagerOpen = loadModule("../src/lib/file-manager-open.ts", {
+  "@pi-desktop/shared": sharedPackage,
+  "./work-panel-tabs.ts": fileTabs,
+  "./file-manager-location.ts": fileLocations,
+});
 
 const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
   react: React,
@@ -112,7 +123,8 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
   "../lib/api": {
     api: {
       listPluginViews: async () => state.pluginViews,
-      listPlugins: async () => ({ plugins: [] }),
+      listPlugins: async () => ({ plugins: [{ id: "pi.file-manager", version: "0.14.0-pi.2", enabled: true,
+        bundled: false, permissions: ["ui.view", "fs.read"], scope: { mode: "global", projects: [] } }] }),
       fsOpen: async (path, mimeType, sessionId) =>
         calls.defaultBrowsers.push([path, mimeType, sessionId]),
       fsReveal: async (path, sessionId) => {
@@ -130,10 +142,12 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
     "./chat-link-scanner.ts": loadModule("../src/lib/chat-link-scanner.ts", {
       "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
     }),
+    "./markdown-windows-paths.ts": markdownWindowsPaths,
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },
-  "../lib/work-panel-tabs": loadModule("../src/lib/work-panel-tabs.ts", {}),
+  "../lib/work-panel-tabs": fileTabs,
+  "../lib/file-manager-open": fileManagerOpen,
 });
 
 const nativeCapability = loadModule("../src/hooks/use-chat-session-capability.ts", {
@@ -463,7 +477,11 @@ test("every transcript surface that names a file opens that item", () => {
   assert.match(markdown, /const copyItems: ContextMenuItem\[\] = dataUrl/);
   assert.match(markdown, /id: "copy-image"/);
   assert.match(markdown, /id: "download-image"/);
-  assert.match(markdown, /copyImageDataUrlToClipboard\(dataUrl\)/);
+  assert.match(markdown, /copyMarkdownImage\(dataUrl, t\)/);
+  assert.match(
+    read("../src/components/markdown-image-actions.ts"),
+    /copyImageDataUrlToClipboard\(dataUrl\)/,
+  );
   assert.match(markdown, /\.\.\.leadingItems,/);
 });
 
@@ -516,7 +534,8 @@ test("a directory reference browses the file manager instead of the file view (i
     projectRoot: { primary: true },
   });
   await openWithDestination("examples", undefined);
-  assert.deepEqual(calls.tabs, [{
+  assert.ok(calls.tabs[0].openRequest.id);
+  assert.deepEqual(calls.tabs.map(({ openRequest, ...tab }) => tab), [{
     id: "plugin:pi.file-manager/manager",
     kind: "plugin",
     resource: "pi.file-manager/manager",

@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { AgentHost, type ApprovalPort } from "@pi-desktop/agent-host";
 import {
   AgentSidecar,
+  AttachmentUploads,
   HostProcess,
   PlanExecutionDispatcher,
   RuntimeService,
@@ -11,9 +12,10 @@ import {
   createHostQueueStore,
   createHostSessionPort,
   listPendingToolRequests,
+  readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
 import { DeviceTokenAuthenticator, RacpServer, bindRacpWebSocket, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { APP_VERSION, RACP_DEFAULT_LIMITS, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { PiHostConfig } from "./config.js";
 import { FileCredentialStore, loadOrCreateHostId } from "./credentials.js";
@@ -57,7 +59,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const getSidecar = () => state.sidecar;
 
   const launch = createHeadlessLaunchResolver({ getHost, dataDir: config.dataDir, log: (level, message, data) => log(level, message, data) });
-  const runtime = new RuntimeService({ getHost, getSidecar, launch, log });
+  const runtime = new RuntimeService({ getHost, getSidecar, launch, log, dataDir: config.dataDir });
 
   const approvals: ApprovalPort = {
     async resolveTool(requestId, decision) {
@@ -90,6 +92,8 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     sessions: createHostSessionPort(getHost),
     approvals,
     queueStore: createHostQueueStore(getHost),
+    hasPendingTranscriptMessage: async (sessionId, messageId) =>
+      runtime.hasPendingTranscriptMessage(sessionId, messageId),
     localApprovalLifetimeMs: APPROVAL_REQUEST_TIMEOUT_MS,
   });
   const plans = new PlanExecutionDispatcher({ getHost, getSidecar, launch, runtime, log });
@@ -104,6 +108,15 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     } catch (error) {
       log("warn", "agent host ingest failed", { sessionId: envelope.sessionId, type: envelope.event.type, error: String(error) });
     }
+  });
+  runtime.onSteeringPersistence((sessionId, messageId, persisted) => {
+    if (!persisted) {
+      void agentHost.failPromotedDeliveryPersistence(sessionId, messageId);
+      return;
+    }
+    void agentHost.retryPendingQueueAttachment(sessionId).catch((error: unknown) => {
+      log("warn", "queue attachment after steering persistence failed", { sessionId, error: String(error) });
+    });
   });
   runtime.onTurnEnded((info) => {
     abortingSessions.delete(info.sessionId);
@@ -209,7 +222,17 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   });
 
   // Claim the owner-only channel before spawning the sole SQLite writer.
-  const admin = process.platform === "win32" ? undefined : await startAdminSocket({ dataDir: config.dataDir, getHost, log });
+  let liveAddress: WsBinding["address"] | undefined;
+  const admin = process.platform === "win32" ? undefined : await startAdminSocket({
+    dataDir: config.dataDir, getHost, log,
+    async issuePairing() {
+      if (!liveAddress || state.stopping || !getHost()) throw new Error("Host is unavailable");
+      return {
+        ready: { hostId, host: liveAddress.host, port: liveAddress.port, version: APP_VERSION, pairingProtocol: 1 },
+        pairing: await authenticator.issuePairingToken(config.pairingLifetimeMs),
+      };
+    },
+  });
   try {
     await startHost();
     await startSidecar();
@@ -219,8 +242,9 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     state.stopping = true;
     await admin?.close();
     plans.dispose();
-    await runtime.dispose();
     await state.sidecar?.dispose();
+    await runtime.dispose();
+    agentHost.dispose();
     await state.host?.dispose();
     throw error;
   }
@@ -242,7 +266,16 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     : undefined;
   if (!pty) log("warn", "node-pty is not installed; terminals are disabled");
 
+  const uploads = new AttachmentUploads({ dataDir: config.dataDir, limits: { maxBytes: RACP_DEFAULT_LIMITS.maxAttachmentBytes } });
   const operations: RacpHostOperations = {
+    attachments: {
+      create: (input, owner) => uploads.create(input, owner),
+      append: (id, offset, bytes, owner) => uploads.append(id, offset, bytes, owner),
+      complete: (id, owner) => uploads.complete(id, owner),
+      resolve: (ids, sessionId, owner) => uploads.resolve(ids, sessionId, owner),
+      retain: (ids) => uploads.retain(ids),
+      readBlob: (ref, offset, length) => readAttachmentBlob(config.dataDir, ref, offset, length),
+    },
     ...createHostOperations({
       getHost,
       runtime,
@@ -250,26 +283,30 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       dataDir: config.dataDir,
       disposeSession: async (sessionId) => {
         const sidecar = getSidecar();
-        if (!sidecar) return;
-        sidecar.clearProjectInstructionRoot(sessionId);
-        await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
+        if (sidecar) {
+          sidecar.clearProjectInstructionRoot(sessionId);
+          await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
+        }
+        agentHost.forgetSession(sessionId);
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
     ...(terminal ? { terminal } : {}),
   };
-  const server = new RacpServer({ agentHost, operations, authenticator, hostId, serverVersion: APP_VERSION, log });
+  const server = new RacpServer({ agentHost, operations, authenticator, hostId, kind: "pi-host", serverVersion: APP_VERSION, log });
   let binding: WsBinding;
   try {
     binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log });
+    liveAddress = binding.address;
   } catch (error) {
     state.stopping = true;
     await admin?.close();
     server.close();
     await terminal?.closeAll();
     plans.dispose();
-    await runtime.dispose();
     await state.sidecar?.dispose();
+    await runtime.dispose();
+    agentHost.dispose();
     await state.host?.dispose();
     throw error;
   }
@@ -293,8 +330,9 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       await binding.close();
       await terminal?.closeAll();
       plans.dispose();
-      await runtime.dispose();
       await state.sidecar?.dispose();
+      await runtime.dispose();
+      agentHost.dispose();
       await state.host?.dispose();
       state.sidecar = null;
       state.host = null;

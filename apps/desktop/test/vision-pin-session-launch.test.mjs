@@ -27,17 +27,21 @@ test("session launch honors a binding's image pin even when the catalog misses t
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
   try {
-    const bundle = join(temp, "session-launch.mjs");
+    const bundleDir = join(temp, "bundle");
     await build({
       entryPoints: [join(root, "apps/desktop/electron/main/runtime/session-launch.ts")],
-      outfile: bundle,
+      outdir: bundleDir,
       bundle: true,
       platform: "node",
       format: "esm",
       packages: "external",
+      splitting: true,
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
-    const { createSessionLaunchRuntime } = await import(pathToFileURL(bundle).href);
+    // Split output keeps the Electron certificate-retry chunk lazy: the entry
+    // chunk never imports `electron`, so plain Node can load the production
+    // launch code without an app runtime.
+    const { createSessionLaunchRuntime } = await import(pathToFileURL(join(bundleDir, "session-launch.js")).href);
     const provider = {
       id: "custom-provider",
       name: "Custom",
@@ -115,17 +119,21 @@ test("session launch keeps the catalog answer when no binding is stored", async 
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
   try {
-    const bundle = join(temp, "session-launch.mjs");
+    const bundleDir = join(temp, "bundle");
     await build({
       entryPoints: [join(root, "apps/desktop/electron/main/runtime/session-launch.ts")],
-      outfile: bundle,
+      outdir: bundleDir,
       bundle: true,
       platform: "node",
       format: "esm",
       packages: "external",
+      splitting: true,
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
-    const { createSessionLaunchRuntime } = await import(pathToFileURL(bundle).href);
+    // Split output keeps the Electron certificate-retry chunk lazy: the entry
+    // chunk never imports `electron`, so plain Node can load the production
+    // launch code without an app runtime.
+    const { createSessionLaunchRuntime } = await import(pathToFileURL(join(bundleDir, "session-launch.js")).href);
     const provider = {
       id: "custom-provider",
       name: "Custom",

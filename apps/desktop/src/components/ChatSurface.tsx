@@ -16,6 +16,7 @@ import { headPermission } from "../lib/pending-permissions";
 import { headAsk } from "../lib/pending-asks";
 
 import { isRemoteSession } from "../lib/remote-session-safety";
+import { ResendConfirmDialog } from "../features/chat/transcript/ResendConfirmDialog";
 const StableComposer = memo(Composer);
 
 function i18nHasError(t: (key: string) => string, code: string) {
@@ -64,6 +65,7 @@ export const ChatSurface = memo(function ChatSurface({
   const [hiddenVendorModelKey, setHiddenVendorModelKey] = useState<string | null>(
     null,
   );
+  const [confirmingRetry, setConfirmingRetry] = useState(false);
   const providers = useAppStore((state) => state.providers);
   const activeSession = useAppStore((state) =>
     state.activeSessionId
@@ -156,6 +158,7 @@ export const ChatSurface = memo(function ChatSurface({
       ? "MODEL_NOT_CONFIGURED"
       : null;
   return (
+    <>
     <div
       className={`chat-surface route-surface${sessionSwitching ? " session-switching" : ""}`}
       aria-busy={sessionSwitching}
@@ -255,9 +258,7 @@ export const ChatSurface = memo(function ChatSurface({
               <button
                 type="button"
                 className="chat-error-action"
-                onClick={() =>
-                  void useAppStore.getState().retryLastPrompt()
-                }
+                onClick={() => setConfirmingRetry(true)}
               >
                 {t("errors.action.retry")}
               </button>
@@ -281,5 +282,14 @@ export const ChatSurface = memo(function ChatSurface({
         </div>
       ) : null}
     </div>
+    <ResendConfirmDialog
+      open={confirmingRetry}
+      onConfirm={() => {
+        setConfirmingRetry(false);
+        void useAppStore.getState().retryLastPrompt();
+      }}
+      onCancel={() => setConfirmingRetry(false)}
+    />
+    </>
   );
 });

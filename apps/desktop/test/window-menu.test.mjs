@@ -341,7 +341,7 @@ test("Windows/Linux explicit minimize paths use the native taskbar", () => {
     (resource) => resource.to === "tray-icon.png",
   );
   assert.deepEqual(trayResource, {
-    from: "build/icon.png",
+    from: "build/tray-icon.png",
     to: "tray-icon.png",
   });
   assert.deepEqual(packageJson.build.mac.extraResources, [
@@ -358,10 +358,11 @@ test("Windows/Linux explicit minimize paths use the native taskbar", () => {
   assert.match(iconScriptSource, /ImageChops\.multiply/);
 });
 
-test("Windows taskbar minimize keeps the taskbar entry", () => {
-  const minimizeHandler = mainSource.slice(
-    mainSource.indexOf('window.on("minimize"'),
-    mainSource.indexOf('window.on("minimize"') + 420,
+test("Windows taskbar minimize keeps the taskbar entry", async () => {
+  const windowSource = await readMainModule("bootstrap/window.ts");
+  const minimizeHandler = windowSource.slice(
+    windowSource.indexOf('window.on("minimize"'),
+    windowSource.indexOf('window.on("minimize"') + 420,
   );
   assert.match(
     minimizeHandler,

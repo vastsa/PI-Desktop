@@ -81,6 +81,19 @@ test("project metadata uses normalized paths", () => {
   assert.equal(projectIsCollapsed("/work/app/", meta), true);
 });
 
+test("ordinary and legacy UNC metadata merge without losing the archive flag", () => {
+  const entries = [
+    ["//NAS/Work", { name: "Current", pinned: true }],
+    ["//?/UNC/NAS/Work", { name: "Old", archived: true }],
+  ];
+  for (const order of [entries, entries.toReversed()]) {
+    const loaded = loadSidebarPreferences({ projectMeta: Object.fromEntries(order) });
+    assert.deepEqual(loaded.projectMeta, {
+      "//NAS/Work": { name: "Current", pinned: true, archived: true },
+    });
+  }
+});
+
 test("project display names are trimmed, persisted, and bounded by Unicode characters", () => {
   assert.equal(normalizeProjectName("  API workspace  "), "API workspace");
   assert.equal(normalizeProjectName("界".repeat(80)), "界".repeat(80));

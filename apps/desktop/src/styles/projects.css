@@ -33,7 +33,6 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
 }
 
 /*
@@ -98,11 +97,11 @@
   display: inline-flex;
   height: var(--projects-control-height);
   min-width: 0;
-  flex: 1 1 180px;
-  max-width: 320px;
+  flex: 1 1 220px;
+  max-width: none;
   align-items: center;
-  gap: 6px;
-  border-radius: var(--radius-full);
+  gap: 7px;
+  border-radius: var(--radius-md);
   background: var(--ds-field-inset-bg);
   padding: 0 11px;
   color: var(--ds-text-muted);
@@ -171,7 +170,7 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 0 4px 6px;
+  padding: 0 4px 8px;
 }
 
 .projects-group-label {
@@ -218,7 +217,7 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   outline: none;
 }
 
@@ -230,14 +229,14 @@
 .projects-group-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 /* One project is one tile; selecting it grows the tile into the card that
    carries its detail below the row. */
 .projects-row-block {
   position: relative;
-  border-radius: var(--radius-md-plus);
+  border-radius: var(--radius-lg);
   background: var(--ds-tile);
   transition:
     background var(--motion-duration-fast) var(--motion-ease-out),
@@ -249,15 +248,16 @@
   background: var(--ds-tile-hover);
 }
 
-/* The live project is the deepest tile; the row whose card is open carries a
-   quiet accent ring. Nothing else is highlighted, so a closed index is quiet. */
+/* The live project is the deepest tile; the open card lifts quietly with a
+   subtle border token and soft elevation instead of a harsh bright outline. */
 .projects-row-block.active {
   background: var(--ds-tile-deep);
 }
 
 .projects-row-block.open {
+  margin: 4px 0;
   background: var(--ds-tile-deep);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ds-accent) 34%, transparent);
+  box-shadow: 0 0 0 1px var(--ds-border-strong), 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 
 /* Archived rows stay listed; the section label carries the state, so the row is
@@ -276,9 +276,9 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 8px 14px;
+  padding: 11px 14px;
   text-align: left;
-  border-radius: var(--radius-md-plus);
+  border-radius: var(--radius-lg);
   cursor: pointer;
 }
 
@@ -309,13 +309,31 @@
 
 .projects-glyph {
   display: inline-flex;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-md);
-  color: var(--gray-0);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary);
   flex: 0 0 auto;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.projects-row-block:hover .projects-glyph,
+.projects-row-block.open .projects-glyph {
+  color: var(--ds-text-primary);
+}
+
+.projects-glyph.is-pinned {
+  color: var(--ds-accent);
+}
+
+.projects-row-block.active .projects-glyph {
+  background: color-mix(in oklab, var(--ds-accent) 14%, transparent);
+  color: var(--ds-accent);
 }
 
 .projects-name-copy {
@@ -323,17 +341,17 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .projects-name-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   color: var(--ds-text-primary);
   font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--leading-tight);
 }
 
@@ -380,6 +398,12 @@
   color: var(--ds-text-muted);
 }
 
+.projects-name-sessions::after {
+  content: "·";
+  margin-left: 8px;
+  color: var(--ds-text-faint);
+}
+
 /*
   Muted, not faint: `--ds-text-faint` is #afafaf in light mode, which lands at
   2.2:1 on the card and makes a timestamp the user actually reads unreadable.
@@ -410,11 +434,11 @@
 .projects-tag {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex: 0 0 auto;
   border-radius: var(--radius-full);
-  background: color-mix(in oklab, var(--ds-text-primary) 8%, transparent);
-  color: var(--ds-text-secondary);
+  background: color-mix(in oklab, var(--ds-text-primary) 7%, transparent);
+  color: var(--ds-text-muted);
   font-size: var(--text-3xs);
   font-weight: var(--font-weight-medium);
   padding: 1px 7px;
@@ -422,8 +446,17 @@
 }
 
 .projects-tag.is-active {
-  background: color-mix(in oklab, var(--ds-accent) 16%, transparent);
+  background: color-mix(in oklab, var(--ds-accent) 14%, transparent);
   color: var(--ds-accent);
+}
+
+.projects-tag.is-active::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-round);
+  background: var(--ds-accent);
 }
 
 .projects-tag.is-archived {
@@ -434,15 +467,15 @@
 /* ---------- Selected project card ---------- */
 
 /*
-  The detail panel is inset to the row's text column, so its sections read as
-  children of the project above them rather than as a second surface.
+  The detail panel uses balanced horizontal padding inside the open card so
+  actions and sessions sit comfortably without a wide dead left gutter.
 */
 .projects-inspector {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 8px;
-  padding: 0 14px 12px 54px;
+  gap: 10px;
+  padding: 2px 14px 14px;
   animation: projects-detail-in var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -457,29 +490,73 @@
   }
 }
 
-/* Actions sit on one quiet bar above the read-only facts. */
+/* Single balanced bar: branch & folder context left, direct actions right. */
 .projects-detail-bar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  min-height: 26px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--ds-bg-primary) 38%, transparent);
+}
+
+.projects-detail-context,
+.projects-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
 }
 
-.projects-detail-facts {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
+.projects-detail-actions {
+  margin-left: auto;
+}
+
+.projects-detail-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 4px 12px;
+  gap: 5px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.projects-detail-chip.is-branch {
+  font-family: var(--font-mono);
+}
+
+.projects-detail-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projects-detail-action {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: var(--text-xs-plus);
+  color: var(--ds-text-secondary);
+}
+
+.projects-detail-new {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-xs-plus);
 }
 
 .projects-detail-roots {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 6px;
 }
 
 .projects-detail-root {
@@ -487,12 +564,12 @@
   align-items: center;
   min-width: 0;
   gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ds-bg-primary) 38%, transparent);
   color: var(--ds-text-muted);
-  font-size: var(--text-xs);
-}
-
-.projects-detail-root.is-branch {
   font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .projects-detail-root span {
@@ -501,13 +578,23 @@
   white-space: nowrap;
 }
 
+.projects-detail-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 6px 6px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--ds-bg-primary) 38%, transparent);
+}
+
 .projects-detail-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-height: 20px;
-  margin-top: 2px;
+  padding: 0 8px 2px;
 }
 
 .projects-detail-label {
@@ -518,18 +605,20 @@
   text-transform: uppercase;
 }
 
-.projects-detail-new,
 .projects-detail-more {
-  color: var(--ds-text-secondary);
+  width: 100%;
+  justify-content: center;
+  margin-top: 2px;
+  border-radius: var(--radius-sm);
+  color: var(--ds-text-muted);
 }
 
-.projects-detail-more {
-  align-self: flex-start;
-  margin-top: 2px;
+.projects-detail-more:hover {
+  color: var(--ds-text-primary);
 }
 
 .projects-detail-empty {
-  padding: 2px 2px 4px;
+  padding: 6px 10px 8px;
   color: var(--ds-text-muted);
   font-size: var(--text-sm-plus);
 }
@@ -541,22 +630,23 @@
 }
 
 .projects-detail-task-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
   min-width: 0;
-  border-radius: var(--radius-2xs);
+  border-radius: var(--radius-sm);
 }
 
 .projects-detail-task {
   display: flex;
+  width: 100%;
   min-width: 0;
   flex: 1;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   text-align: left;
-  border-radius: var(--radius-2xs);
-  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
   color: var(--ds-text-secondary);
   font-size: var(--text-sm-plus);
   cursor: pointer;
@@ -571,6 +661,7 @@
 }
 
 .projects-detail-task-title {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -581,10 +672,13 @@
   flex: 0 0 auto;
   margin-left: auto;
   padding-left: 10px;
-  color: var(--ds-text-faint);
+  color: var(--ds-text-muted);
   font-size: var(--text-xs-plus);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-out),
+    visibility var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .projects-detail-task:hover {
@@ -602,6 +696,10 @@
 }
 
 .projects-detail-task-rename {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   width: 26px;
   height: 26px;
@@ -611,6 +709,7 @@
   border-radius: var(--radius-2xs);
   color: var(--ds-text-muted);
   opacity: 0;
+  pointer-events: none;
   cursor: pointer;
   transition:
     background var(--motion-duration-fast) var(--motion-ease-out),
@@ -618,15 +717,34 @@
     opacity var(--motion-duration-fast) var(--motion-ease-out);
 }
 
+.projects-detail-task-row:hover .projects-detail-task-updated,
+.projects-detail-task-row:focus-within .projects-detail-task-updated {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .projects-detail-task-row:hover .projects-detail-task-rename,
 .projects-detail-task-row:focus-within .projects-detail-task-rename,
 .projects-detail-task-rename:focus-visible {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .projects-detail-task-rename:hover {
   background: var(--ds-bg-hover);
   color: var(--ds-text-primary);
+}
+
+@media (hover: none) {
+  .projects-detail-task-updated {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .projects-detail-task-rename {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* ---------- Index menu ---------- */
@@ -794,10 +912,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .projects-row-block,
+  .projects-glyph,
   .projects-icon-btn,
   .projects-search-wrap,
   .projects-row-disclosure,
   .projects-detail-task,
+  .projects-detail-task-updated,
   .projects-detail-task-rename {
     transition: none;
   }

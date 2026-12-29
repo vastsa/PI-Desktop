@@ -17,7 +17,13 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod continuations;
 pub(crate) mod jobs;
+mod launch;
+use launch::resolve_runner_config;
+pub(crate) use launch::Launch;
+pub(crate) mod output;
 pub(crate) mod yielded;
+
+pub use output::BackgroundTaskKind;
 
 use crate::tools;
 use serde::Serialize;
@@ -51,22 +57,31 @@ pub enum BackgroundTaskState {
 /// supervisor writes output and the terminal state; RPC handlers read.
 #[derive(Debug)]
 pub(crate) struct TaskShared {
-    state: BackgroundTaskState,
-    exit_code: Option<i32>,
-    stdout: VecDeque<String>,
-    stderr: VecDeque<String>,
+    pub(crate) state: BackgroundTaskState,
+    pub(crate) artifact_failed: bool,
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) stdout: VecDeque<String>,
+    pub(crate) stderr: VecDeque<String>,
     stdout_bytes: usize,
     stderr_bytes: usize,
-    truncated: bool,
+    pub(crate) stdout_total: u64,
+    pub(crate) stderr_total: u64,
+    pub(crate) truncated: bool,
 }
 
 impl TaskShared {
-    fn push_text(ring: &mut VecDeque<String>, total: &mut usize, text: &str) -> bool {
+    fn push_text(
+        ring: &mut VecDeque<String>,
+        total: &mut usize,
+        written: &mut u64,
+        text: &str,
+    ) -> bool {
         if text.is_empty() {
             return false;
         }
         ring.push_back(text.to_string());
         *total += text.len();
+        *written = written.saturating_add(text.len() as u64);
         let mut dropped = false;
         while *total > RING_MAX_BYTES && ring.len() > 1 {
             if let Some(front) = ring.pop_front() {
@@ -78,15 +93,21 @@ impl TaskShared {
     }
 
     fn push_stdout(&mut self, text: &str) -> bool {
-        Self::push_text(&mut self.stdout, &mut self.stdout_bytes, text)
+        Self::push_text(
+            &mut self.stdout,
+            &mut self.stdout_bytes,
+            &mut self.stdout_total,
+            text,
+        )
     }
 
     fn push_stderr(&mut self, text: &str) -> bool {
-        Self::push_text(&mut self.stderr, &mut self.stderr_bytes, text)
-    }
-
-    fn render(ring: &VecDeque<String>) -> String {
-        ring.iter().map(String::as_str).collect()
+        Self::push_text(
+            &mut self.stderr,
+            &mut self.stderr_bytes,
+            &mut self.stderr_total,
+            text,
+        )
     }
 }
 
@@ -97,6 +118,7 @@ pub struct BackgroundTask {
     pub session_id: String,
     pub command: String,
     pub command_shell_id: String,
+    pub kind: BackgroundTaskKind,
     pub started_at: Instant,
     pub shared: Arc<Mutex<TaskShared>>,
     pub(crate) stop: watch::Sender<bool>,
@@ -119,6 +141,7 @@ pub struct BackgroundTaskSummary {
     pub session_id: String,
     pub command: String,
     pub command_shell_id: String,
+    pub kind: BackgroundTaskKind,
     pub state: BackgroundTaskState,
     /// Milliseconds since the task started, not a wall-clock timestamp.
     pub elapsed_ms: u64,
@@ -200,9 +223,18 @@ impl BackgroundTaskRegistry {
     }
 
     pub fn summaries(&self) -> Vec<BackgroundTaskSummary> {
-        let mut list: Vec<BackgroundTaskSummary> = self
-            .tasks
-            .values()
+        let mut tasks: Vec<&BackgroundTask> = self.tasks.values().collect();
+        let registration = |id: &str| self.order.iter().position(|existing| existing == id);
+        // Newest starts first, regardless of state. Map iteration and UUIDs
+        // (generated independently of creation order) must not set the bar order;
+        // equal timestamps fall back to the later registry insertion.
+        tasks.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| registration(&b.id).cmp(&registration(&a.id)))
+        });
+        tasks
+            .into_iter()
             .map(|task| {
                 let (state, exit_code) = Self::snapshot(task);
                 BackgroundTaskSummary {
@@ -210,25 +242,14 @@ impl BackgroundTaskRegistry {
                     session_id: task.session_id.clone(),
                     command: task.command.clone(),
                     command_shell_id: task.command_shell_id.clone(),
+                    kind: task.kind,
                     state,
                     elapsed_ms: task.elapsed_ms(),
                     exit_code,
                     continuation: self.continuations.get(&task.id).map(|entry| entry.state),
                 }
             })
-            .collect();
-        // Running tasks first, then newest first, so the bar reads naturally.
-        list.sort_by(|a, b| {
-            let rank = |s: &BackgroundTaskSummary| {
-                if s.state == BackgroundTaskState::Running {
-                    0
-                } else {
-                    1
-                }
-            };
-            rank(a).cmp(&rank(b)).then_with(|| b.id.cmp(&a.id))
-        });
-        list
+            .collect()
     }
 }
 
@@ -248,7 +269,7 @@ pub(crate) async fn spawn_background_task_detached(
         command_shell_id,
         workspace,
         scratch,
-        None,
+        Launch::default(),
     )
     .await
 }
@@ -260,11 +281,11 @@ pub(crate) async fn spawn_background_task_with_continuation(
     command_shell_id: &str,
     workspace: &std::path::Path,
     scratch: Option<&std::path::Path>,
-    source_turn: Option<&str>,
+    launch: Launch<'_>,
 ) -> Result<String, (String, String)> {
     let on_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(bump_change_counter);
     let config = resolve_runner_config(command_shell_id, command, workspace, scratch)?;
-    let runner = tools::spawn_tool_runner(&config).await?;
+    let runner = tools::spawn_bash_runner(config, command_shell_id, launch.capture).await?;
     let mut st = state.lock().await;
     // A task started for a session that no longer exists would belong to no
     // visible container and outlive the thing it was started from, so refuse it
@@ -277,9 +298,8 @@ pub(crate) async fn spawn_background_task_with_continuation(
             "cannot start a background task for a session that no longer exists".into(),
         ));
     }
-    if let Some(turn_id) = source_turn {
-        continuations::authorize_registration(&st, session_id, turn_id)?;
-    }
+    // Explicit daemon spawn never fails merely because automatic continuation
+    // is unavailable; abnormal-exit reporting attaches best-effort below.
     let running_here = st.background_tasks.running_count_for(session_id);
     if running_here >= MAX_RUNNING_TASKS_PER_SESSION {
         // Runner dropped here kills its process tree (kill-on-drop / job close).
@@ -312,50 +332,12 @@ pub(crate) async fn spawn_background_task_with_continuation(
         runner,
         on_changed,
     );
-    if let Some(turn_id) = source_turn {
-        st.background_tasks.continuations.insert(
-            task.id.clone(),
-            continuations::Continuation {
-                source_turn_id: turn_id.to_owned(),
-                state: continuations::ContinuationState::Pending,
-            },
-        );
-    }
+    continuations::register(&mut st, &task, launch.source_turn);
     // A start is a state change too. Without this bump the renderer would only
     // learn about the task once it finished, so the running-tasks bar would stay
     // empty for exactly as long as the process was alive.
     bump_change_counter();
     Ok(task.id)
-}
-
-fn resolve_runner_config(
-    command_shell_id: &str,
-    command: &str,
-    workspace: &std::path::Path,
-    scratch: Option<&std::path::Path>,
-) -> Result<tools::ToolRunnerStartConfig, (String, String)> {
-    let resolved = tools::shell::resolve_shell(command_shell_id)
-        .map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-    let invocation = tools::shell::build_invocation_for_platform(
-        tools::shell::current_platform(),
-        command_shell_id,
-        resolved.program,
-        command,
-    )
-    .map_err(|message| ("INVALID_ARGUMENT".to_string(), message))?;
-    Ok(tools::ToolRunnerStartConfig {
-        program: invocation.program,
-        args: invocation.args,
-        workspace: workspace.to_path_buf(),
-        scratch_dir: scratch.map(|path| {
-            tools::shell::format_scratch_dir_for_shell(
-                tools::shell::dialect_for_id(command_shell_id),
-                path,
-            )
-        }),
-        env_path: tools::shell::user_login_path().map(str::to_string),
-        extra_env: Vec::new(),
-    })
 }
 
 fn register_spawned_task(
@@ -371,6 +353,7 @@ fn register_spawned_task(
         session_id,
         command,
         command_shell_id,
+        BackgroundTaskKind::Daemon,
         Instant::now(),
     );
     tokio::spawn(supervise(task.clone(), runner, stop_rx, on_changed));
@@ -382,6 +365,7 @@ fn register_task(
     session_id: &str,
     command: &str,
     command_shell_id: &str,
+    kind: BackgroundTaskKind,
     started_at: Instant,
 ) -> (BackgroundTask, watch::Receiver<bool>) {
     let (stop, stop_rx) = watch::channel(false);
@@ -390,14 +374,18 @@ fn register_task(
         session_id: session_id.to_string(),
         command: command.to_string(),
         command_shell_id: command_shell_id.to_string(),
+        kind,
         started_at,
         shared: Arc::new(Mutex::new(TaskShared {
             state: BackgroundTaskState::Running,
+            artifact_failed: false,
             exit_code: None,
             stdout: VecDeque::new(),
             stderr: VecDeque::new(),
             stdout_bytes: 0,
             stderr_bytes: 0,
+            stdout_total: 0,
+            stderr_total: 0,
             truncated: false,
         })),
         stop,
@@ -408,6 +396,11 @@ fn register_task(
     registry.prune_finished();
     (task, stop_rx)
 }
+
+/// A daemon descendant may keep the launcher's output pipes open long after a
+/// normal exit. Once the launcher has exited and its job is released, output
+/// draining is bounded instead of waiting forever for EOF.
+const OUTPUT_DRAIN_AFTER_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Drain pipes into the shared rings, honour the stop signal, and record the
 /// terminal state. Detached from any turn: only a stop request or host
@@ -421,16 +414,20 @@ async fn supervise(
     let stdout_pipe = runner.stdout.take();
     let stderr_pipe = runner.stderr.take();
     let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<(bool, Vec<u8>)>(64);
-    let stdout_reader = tokio::spawn(drain_pipe(stdout_pipe, true, chunk_tx.clone()));
-    let stderr_reader = tokio::spawn(drain_pipe(stderr_pipe, false, chunk_tx.clone()));
+    let stdout_reader = tokio::spawn(output::drain_pipe(stdout_pipe, true, chunk_tx.clone()));
+    let stderr_reader = tokio::spawn(output::drain_pipe(stderr_pipe, false, chunk_tx.clone()));
     drop(chunk_tx);
 
     let mut wait = runner.wait_task;
     let mut exit = None;
+    // Fixed post-exit drain deadline: set once from the observed exit so
+    // continuous output cannot keep resetting the clock (#2738 review).
+    let mut drain_deadline: Option<tokio::time::Instant> = None;
     let mut output_closed = false;
     let mut stopping = false;
     let mut stop_signal_sent = false;
     let mut lifecycle_failed = false;
+    let mut output_abandoned = false;
     let mut stdout_decoder = tools::Utf8Decoder::default();
     let mut stderr_decoder = tools::Utf8Decoder::default();
     // Reaping the process and draining its output are separate completion
@@ -444,10 +441,31 @@ async fn supervise(
             waited = &mut wait, if exit.is_none() => {
                 let cleanup = if stop_signal_sent && matches!(waited, Ok(Ok(_))) {
                     runner.ownership.cleanup_after_stopped_exit(runner.pid).await
-                } else {
+                } else if stop_signal_sent
+                    || stopping
+                    || lifecycle_failed
+                    || !matches!(waited, Ok(Ok(_)))
+                {
+                    // Only a confirmed normal launcher exit outside any stop
+                    // or failure path may release the containment. A wait
+                    // JoinError/IO error, a failed stop request, or a stop
+                    // already in flight must fail closed instead (#2738
+                    // review): releasing here would drop kill-on-close and
+                    // mark the job Failed with no way to recover it.
                     runner.ownership.terminate_fail_closed(runner.pid)
+                } else {
+                    // A normal exit must not kill detached descendants the
+                    // launcher left behind (daemons, orphaned grandchildren):
+                    // drop the job's kill-on-close containment instead of
+                    // terminating the tree. Stop, host shutdown, and a failed
+                    // stop keep the fail-closed semantics above.
+                    runner.ownership.release()
                 };
                 exit = Some(waited);
+                if drain_deadline.is_none() {
+                    drain_deadline =
+                        Some(tokio::time::Instant::now() + OUTPUT_DRAIN_AFTER_EXIT_TIMEOUT);
+                }
                 if let Err(error) = cleanup {
                     tracing::error!(task_id = %task.id, %error, "background task exit cleanup failed");
                     lifecycle_failed = true;
@@ -465,7 +483,30 @@ async fn supervise(
                     }
                 }
             }
-            chunk = chunk_rx.recv(), if !output_closed => {
+            chunk = async {
+                if exit.is_some() {
+                    // The launcher is gone and its containment settled: a
+                    // daemon descendant may hold the pipes forever, so bound
+                    // the wait instead of blocking the supervisor on EOF.
+                    // The deadline is fixed at the observed exit (#2738
+                    // review): continuous output must not keep resetting the
+                    // clock, and once the deadline has passed it wins over
+                    // further output.
+                    let Some(deadline) = drain_deadline else {
+                        output_abandoned = true;
+                        return None;
+                    };
+                    match tokio::time::timeout_at(deadline, chunk_rx.recv()).await {
+                        Ok(chunk) => chunk,
+                        Err(_) => {
+                            output_abandoned = true;
+                            None
+                        }
+                    }
+                } else {
+                    chunk_rx.recv().await
+                }
+            }, if !output_closed => {
                 let Some((is_stdout, bytes)) = chunk else {
                     output_closed = true;
                     continue;
@@ -485,6 +526,14 @@ async fn supervise(
         }
     }
     for reader in [stdout_reader, stderr_reader] {
+        if output_abandoned {
+            // The readers keep the abandoned pipes' read ends; aborting drops
+            // them so a daemon descendant's next write fails instead of
+            // buffering unbounded. This is an expected post-exit drain give-up,
+            // not a lifecycle failure.
+            reader.abort();
+            continue;
+        }
         match reader.await {
             Ok(Ok(())) => {}
             result => {
@@ -508,6 +557,21 @@ async fn supervise(
         (Some(0), false, false) => BackgroundTaskState::Exited,
         _ => BackgroundTaskState::Failed,
     };
+    if let Some(capture) = runner.artifact_capture {
+        use crate::session_artifacts::Outcome;
+        let outcome = match state {
+            BackgroundTaskState::Exited => Outcome::Completed,
+            BackgroundTaskState::Stopped => Outcome::Stopped,
+            _ => Outcome::Failed,
+        };
+        if capture
+            .finish(Some(task.id.clone()), outcome)
+            .await
+            .is_err()
+        {
+            task.shared.lock().await.artifact_failed = true;
+        }
+    }
     {
         let mut shared = task.shared.lock().await;
         let stdout_dropped = shared.push_stdout(&stdout_decoder.finish());
@@ -515,32 +579,9 @@ async fn supervise(
         shared.truncated |= stdout_dropped || stderr_dropped;
         shared.state = state;
         shared.exit_code = exit_code;
-        task.settled.send_replace(Some(task.started_at.elapsed()));
     }
+    task.settled.send_replace(Some(task.started_at.elapsed()));
     on_changed();
-}
-
-async fn drain_pipe<R>(
-    pipe: Option<R>,
-    is_stdout: bool,
-    tx: tokio::sync::mpsc::Sender<(bool, Vec<u8>)>,
-) -> std::io::Result<()>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let Some(mut pipe) = pipe else { return Ok(()) };
-    let mut buffer = [0u8; 8192];
-    loop {
-        match pipe.read(&mut buffer).await? {
-            0 => break,
-            read => {
-                if tx.send((is_stdout, buffer[..read].to_vec())).await.is_err() {
-                    break;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Registry operations that read or signal a task. Output reads and state
@@ -552,6 +593,7 @@ pub async fn stop_task(registry: &BackgroundTaskRegistry, id: &str) -> Result<bo
     jobs::stop(&task).await
 }
 
+#[cfg(test)]
 pub async fn task_output(
     registry: &BackgroundTaskRegistry,
     id: &str,
@@ -559,15 +601,7 @@ pub async fn task_output(
     let Some(task) = registry.tasks.get(id) else {
         return Ok(None);
     };
-    let shared = task.shared.lock().await;
-    Ok(Some(serde_json::json!({
-        "id": task.id,
-        "state": shared.state,
-        "exitCode": shared.exit_code,
-        "stdout": TaskShared::render(&shared.stdout),
-        "stderr": TaskShared::render(&shared.stderr),
-        "truncated": shared.truncated,
-    })))
+    Ok(Some(output::read_output(task, None, None).await))
 }
 
 /// Best-effort stop used by `AppState::shutdown`, which cannot await. The
@@ -579,34 +613,11 @@ pub fn stop_all_running_sync(registry: &BackgroundTaskRegistry) {
     }
 }
 
-impl BackgroundTaskRegistry {
-    fn prune_finished(&mut self) {
-        let finished: Vec<String> =
-            self.order
-                .iter()
-                .filter(|id| {
-                    !self.continuations.get(*id).is_some_and(|entry| {
-                        entry.state == continuations::ContinuationState::Pending
-                    }) && self
-                        .tasks
-                        .get(*id)
-                        .is_some_and(|task| !BackgroundTaskRegistry::is_running(task))
-                })
-                .cloned()
-                .collect();
-        if finished.len() <= FINISHED_TASK_HISTORY {
-            return;
-        }
-        for id in &finished[..finished.len() - FINISHED_TASK_HISTORY] {
-            self.order.retain(|existing| existing != id);
-            self.tasks.remove(id);
-            self.continuations.remove(id);
-        }
-    }
-}
-
 #[cfg(all(windows, test))]
 mod windows_tests;
+
+#[cfg(test)]
+mod ordering_tests;
 
 #[cfg(test)]
 mod tests {
@@ -667,6 +678,155 @@ mod tests {
             serde_json::json!(registry.summaries()[0].elapsed_ms),
             elapsed
         );
+    }
+
+    #[tokio::test]
+    async fn an_aborted_wait_fails_closed_and_reaps_the_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = crate::tools::shell::default_shell_id();
+        let config = resolve_runner_config(shell, "sleep 30", dir.path(), None).unwrap();
+        let runner = tools::spawn_tool_runner(&config).await.unwrap();
+        let pid = runner.pid;
+        let mut registry = BackgroundTaskRegistry::default();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let notify = changed.clone();
+        let (task, stop_rx) = register_task(
+            &mut registry,
+            "session-wait-failure",
+            "sleep 30",
+            shell,
+            BackgroundTaskKind::Daemon,
+            Instant::now(),
+        );
+        // Simulate the wait failing without a stop signal: the launcher's
+        // wait JoinHandle dies (JoinError). The containment must fail closed
+        // — terminate the tree and settle the task — instead of releasing
+        // the job and leaving it unrecoverable (#2738 review).
+        runner.wait_task.abort();
+        let supervisor = tokio::spawn(supervise(
+            task.clone(),
+            runner,
+            stop_rx,
+            Arc::new(move || notify.notify_one()),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), changed.notified())
+            .await
+            .expect("the task must settle after the wait failed");
+        supervisor.await.unwrap();
+        let output = task_output(&registry, &task.id).await.unwrap().unwrap();
+        assert_eq!(output["state"], "failed");
+        // The fail-closed path must have reclaimed the process, not released
+        // it. The aborted wait means nobody reaps the child, so a surviving
+        // zombie (kernel state Z, SIGKILL delivered) counts as reclaimed.
+        // A vanished /proc/<pid> also counts: ENOENT means the kernel no
+        // longer lists the PID, which only happens after SIGKILL landed and
+        // someone reaped it (tokio's orphan reaper can beat this poll loop
+        // on a loaded CI runner).
+        // Linux only: the kernel state file is the proof; on macOS no
+        // equivalent in-process liveness read exists, so this platform
+        // carries no assertion here (the Windows job-handle paths have their
+        // own tests in background_tasks/windows_tests.rs).
+        #[cfg(target_os = "linux")]
+        {
+            let mut reclaimed = false;
+            for _ in 0..40 {
+                // A failed read only counts as reclaimed when the kernel
+                // reports the PID gone (ENOENT): that is proof the SIGKILL
+                // landed and the entry was reaped. Other read errors prove
+                // nothing and must not count.
+                match std::fs::File::open(format!("/proc/{pid}/stat")) {
+                    Ok(mut file) => {
+                        use std::io::Read as _;
+                        let mut stat = String::new();
+                        if file.read_to_string(&mut stat).is_ok() {
+                            let state = stat.rsplit(')').next().unwrap_or("").trim();
+                            if state.starts_with('Z') || state.starts_with('X') {
+                                reclaimed = true;
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        reclaimed = true;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(
+                reclaimed,
+                "the process must be SIGKILLed after a failed wait"
+            );
+        }
+    }
+
+    /// A detached descendant that keeps writing after a normal launcher exit
+    /// must not keep the supervisor alive forever: the post-exit drain uses a
+    /// deadline fixed at the observed exit, so continuous output cannot reset
+    /// the clock (#2738 review).
+    /// Kills exactly the detached writer PID recorded by the
+    /// continuous-output test — even when an assertion fails before the
+    /// explicit cleanup runs. Killing by recorded PID (not a command-line
+    /// pattern) cannot touch concurrent tests or unrelated processes.
+    struct WriterGuard(std::path::PathBuf);
+    impl Drop for WriterGuard {
+        fn drop(&mut self) {
+            if let Ok(pid) = std::fs::read_to_string(&self.0) {
+                if let Ok(pid) = pid.trim().parse::<u32>() {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-9", &pid.to_string()])
+                        .status();
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn continuous_output_settles_on_the_fixed_post_exit_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = crate::tools::shell::default_shell_id();
+        let pid_path = dir.path().join("writer.pid");
+        let command = format!(
+            "printf started; sh -c 'echo $$ > {}; while :; do echo background-tick; sleep 0.05; done' &",
+            pid_path.display(),
+        );
+        let command = command.as_str();
+        let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
+        let runner = tools::spawn_tool_runner(&config).await.unwrap();
+        let mut registry = BackgroundTaskRegistry::default();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let notify = changed.clone();
+        let task = register_spawned_task(
+            &mut registry,
+            "session-continuous-output",
+            command,
+            shell,
+            runner,
+            Arc::new(move || notify.notify_one()),
+        );
+        // Armed before any assertion: the recorded writer PID is reclaimed
+        // even when a check below panics.
+        let writer = WriterGuard(pid_path.clone());
+        tokio::time::timeout(Duration::from_secs(15), changed.notified())
+            .await
+            .expect("continuous output must not keep the task unsettled past the fixed deadline");
+        let output = task_output(&registry, &task.id).await.unwrap().unwrap();
+        assert_eq!(output["state"], "exited");
+        assert_eq!(output["exitCode"], serde_json::json!(0));
+        assert!(
+            String::from(output["stdout"].as_str().unwrap_or_default()).contains("started"),
+            "pre-exit output must be preserved"
+        );
+        // The detached writer may legitimately outlive the task: a normal
+        // exit releases the job's kill-on-close containment on purpose, so
+        // no supervisor teardown is asserted here. This test only verifies
+        // that the task still settles on the fixed deadline; the writer is
+        // reclaimed solely by the guard on every path (success, assertion
+        // failure, or panic). Abnormal-exit reclamation is covered separately
+        // by an_aborted_wait_fails_closed_and_reaps_the_process.
+        drop(writer);
     }
 
     #[tokio::test]

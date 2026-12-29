@@ -66,18 +66,22 @@ export function registerMcpIpc({
       searchMcpMarket(query ?? "", Array.isArray(sources) ? sources : [], { more: more === true }),
   );
 
-handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => {
+  handle(IPC.invoke.mcpList, async ({ catalogOnly, ...query }: Partial<AgentCapabilityQuery> & { catalogOnly?: boolean } = {}) => {
     if (!host) throw new Error("host unavailable");
     const result = await host.call<{ servers: McpServerRecord[]; statuses?: McpServerStatus[] }>(
       "mcp.list",
       query,
     );
-    // Status belongs to the currently open project's active runtime, while the
-    // list itself must include disabled records for the settings page.
-    const current = currentWorkspacePath();
-    await refreshUserMcp(current);
+    // Status belongs to the project the query names, because the settings page
+    // can view a project other than the one open in the window; the list
+    // itself must include disabled records for the settings page.
+    const projectPath = query.projectPath ?? currentWorkspacePath();
+    if (catalogOnly === true) {
+      return { servers: result.servers ?? [], statuses: userMcp.listStatuses(projectPath) };
+    }
+    await refreshUserMcp(projectPath);
     const statuses = await Promise.all(
-      (await userMcp.refreshStatuses(current)).map(async (status) => ({
+      (await userMcp.refreshStatuses(projectPath)).map(async (status) => ({
         ...status,
         hasOauth: oauth ? await oauth.hasOAuth(status.serverId) : false,
       })),

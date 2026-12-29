@@ -10,6 +10,17 @@ import {
 } from "@earendil-works/pi-ai";
 
 import { SKILL_SECTION_PREFIX } from "./plugin-skills-prompt.js";
+import { INSTRUCTION_PREFIX } from "./extensions/session-instructions.js";
+
+export function usesTranscriptSystemMessages(state: object): boolean {
+  let current: object | null = state;
+  while (current) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, "systemPrompt");
+    if (descriptor) return typeof descriptor.get === "function" && !descriptor.set;
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return false;
+}
 
 function systemMessages(messages: readonly AgentMessage[]): SystemMessage[] {
   return messages.filter((message): message is SystemMessage => message.role === "system");
@@ -35,10 +46,11 @@ function currentSystemMessage(messages: readonly AgentMessage[]): SystemMessage 
 /** Desktop-owned sections retain their order ahead of extension sections. */
 export const CONTEXT_BUDGET_SECTION = "context_budget";
 
-function desktopSectionNames(sections: Record<string, unknown>): string[] {
+function desktopSectionNames(sections: Record<string, unknown>, instructions = true): string[] {
   return ["runtime", TOOL_ACTIVATION_SECTION, "skills", ...Object.keys(sections)
     .filter((name) => name.startsWith(SKILL_SECTION_PREFIX))
-    .sort((a, b) => a.localeCompare(b)), "context"];
+    .sort((a, b) => a.localeCompare(b)), "context",
+    ...(instructions ? Object.keys(sections).filter(name => name.startsWith(INSTRUCTION_PREFIX)).sort() : [])];
 }
 
 export function systemPromptContent(messages: readonly AgentMessage[]): string {
@@ -53,10 +65,11 @@ export function systemPromptContent(messages: readonly AgentMessage[]): string {
 export function syncSystemSections(
   messages: AgentMessage[],
   desired: Record<string, string>,
+  instructionsReady = true,
 ): AgentMessage[] {
   const current = getCurrentSystemMessage(messages)?.sections ?? {};
   const sections: Record<string, string | null> = {};
-  for (const name of desktopSectionNames({ ...current, ...desired })) {
+  for (const name of desktopSectionNames({ ...current, ...desired }, instructionsReady)) {
     const next = desired[name] ?? null;
     if ((current[name] ?? null) !== next) sections[name] = next;
   }
@@ -71,7 +84,7 @@ export function initialSystemTranscript(
   sections: Record<string, string> = { runtime: prompt },
 ): AgentMessage[] {
   if (messages.some((message) => message.role === "system")) {
-    return syncSystemSections(messages, sections);
+    return syncSystemSections(messages, sections, false);
   }
   if (!prompt && tools.length === 0) return messages;
   // Old sessions have no recorded baseline. Declare the current state at the
@@ -113,8 +126,9 @@ export function systemTranscriptCheckpoint(messages: readonly AgentMessage[]): S
   // Use the journal's durable shape, including extension-provided text blocks.
   const checkpoint: SystemMessage = { ...current, content: contentText(current.content),
     ...(current.toolsAdded ? { toolsAdded: current.toolsAdded.map(toToolDeclaration) } : {}) };
-  if (!checkpoint.sections || !(CONTEXT_BUDGET_SECTION in checkpoint.sections)) return checkpoint;
-  const { [CONTEXT_BUDGET_SECTION]: _expired, ...sections } = checkpoint.sections;
+  if (!checkpoint.sections) return checkpoint;
+  const sections = Object.fromEntries(Object.entries(checkpoint.sections)
+    .filter(([name]) => name !== CONTEXT_BUDGET_SECTION && !name.startsWith(INSTRUCTION_PREFIX)));
   return { ...checkpoint, sections };
 }
 

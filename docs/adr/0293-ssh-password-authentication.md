@@ -4,6 +4,7 @@
   no-SSH-secret clause is narrowed to the default key/agent path)
 - Date: 2026-09-19
 - Related: D373, D449, D454, ADR 0205, ADR 0286, ADR 0292
+- Amended by [Windows native SSH askpass](windows-ssh-askpass.md) for the Windows client.
 
 ## Context
 
@@ -19,7 +20,7 @@ decision is what shape that takes.
 1. Password auth is opt-in and a key or agent stays the default: absent credentials the
    argv is byte-for-byte what ADR 0292 produced, `BatchMode=yes` included.
 2. The secret reaches `ssh` through OpenSSH's own askpass helper
-   (`remote/ssh-askpass.ts`): `SSH_ASKPASS` names a generated `/bin/sh` script and
+   (`remote/ssh-askpass.ts`): on POSIX, `SSH_ASKPASS` names a generated `/bin/sh` script and
    `SSH_ASKPASS_REQUIRE=force` makes `ssh` use it without a terminal, with the script
    reading the secret from a `0600` file in a `0700` `mkdtemp` directory, so the secret
    is never an `ssh` argument or environment value.
@@ -40,8 +41,8 @@ decision is what shape that takes.
    encrypt, and `RemoteHostSummary` is unchanged.
 7. A password that cannot work is refused before anything runs: `assertSshPassword`
    rejects a line break with `INVALID_ARGUMENT` because it cannot survive the askpass
-   round trip, Windows is refused with `HOST_BOOTSTRAP_FAILED` naming the remedy, and a
-   host recorded as `auth: "password"` without a usable secret reports as disconnected
+   round trip, and a host recorded as `auth: "password"` without a usable secret
+   reports as disconnected
    rather than as a rejected login.
 8. The Settings SSH form gains an authentication mode with a masked password field and
    reveal toggle, states that the password is saved in the OS keychain so the host

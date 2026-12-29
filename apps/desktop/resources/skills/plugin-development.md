@@ -178,7 +178,8 @@ when working in the host repository. Major gates include:
 - `ui.panel` / `ui.view` for isolated pages; `renderer.extension` for trusted code
   in the host document; `agent.extension` for trusted code in the Agent sidecar.
 - `agent.tool.register` for runtime tool registration; `agent.prompt.inject` for
-  skill catalogs/bodies; `agent.complete` for quota-spending one-shot completions.
+  skill catalogs/bodies; `agent.complete` for quota-spending one-shot completions;
+  `agent.expert` (high risk) for `contributes.experts` Session Experts.
 - `models.list`, `usage.read`, `session.read`, and the separate ownership-scoped
   `session.import`, `session.read.own`, `session.update.own`, `session.delete.own`.
   `session.read.all`, `session.update.all`, and `session.delete.all` are the
@@ -351,6 +352,90 @@ Themes need `ui.theme`; local and remote MCP servers need `mcp.server.local` and
 Bus publish topics and subscribe patterns must be declared under `contributes.bus` and use
 their matching permissions. Never put secrets in theme CSS, manifests, MCP literal values, or
 bus payloads.
+
+## Session Experts
+
+Declare versioned, session-scoped specialists under `contributes.experts` with
+`"permissions": ["agent.expert"]` (plus `net.domains` / `net.anyHost` when using
+remote HTTPS `privateMcpServers`; plugin-level `mcp.server.*` permissions are not
+required for Expert-private MCP servers):
+
+```json
+{
+  "permissions": ["agent.expert"],
+  "contributes": {
+    "experts": [
+      {
+        "id": "code-auditor",
+        "label": "Code Auditor",
+        "description": "Audits diffs before completion.",
+        "avatar": "assets/avatar.svg",
+        "latest": "2.0.0",
+        "versions": {
+          "2.0.0": {
+            "entry": "experts/v2.mjs",
+            "prompt": "Verify tests and rollback steps before finishing.",
+            "baseModes": { "allowed": ["agent", "ptc"], "preferred": "ptc" },
+            "skills": ["skills/audit.md"],
+            "privateTools": [
+              {
+                "name": "scan_diff",
+                "description": "Scan changed files and record counts in ctx.state.",
+                "risk": "low",
+                "planSafeActions": ["preview"],
+                "schema": {
+                  "type": "object",
+                  "properties": { "action": { "type": "string", "enum": ["preview", "run"] } },
+                  "required": ["action"]
+                }
+              }
+            ],
+            "privateMcpServers": [
+              { "id": "local_idx", "transport": "stdio", "command": "./mcp/server.mjs" },
+              {
+                "id": "remote_api",
+                "transport": "http",
+                "url": "https://mcp.example.com/mcp",
+                "headers": { "Authorization": { "setting": "apiKey" } }
+              }
+            ],
+            "subagents": {
+              "inheritGlobal": true,
+              "local": [
+                {
+                  "name": "sec-auditor",
+                  "description": "Checks security boundaries.",
+                  "prompt": "Report findings only.",
+                  "builtinTools": ["Read", "Grep", "Glob"],
+                  "tools": ["scan_diff"]
+                }
+              ]
+            },
+            "roles": {
+              "main": { "tools": ["scan_diff"], "mcp": ["local_idx"], "skills": ["skills/audit.md"] },
+              "sec-auditor": { "tools": ["scan_diff"] }
+            },
+            "checks": [
+              { "id": "audit-gate", "appliesTo": ["delivery", "planDraft", "goalStage"], "required": true }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+Key rules and limits:
+- Limits per plugin/version: `16` experts, `16` versions, `32` private tools, `8` private MCP servers, `16` checks, `16` local subagents.
+- `id` matches `^[a-z][a-z0-9._-]{0,63}$`; version keys match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; tool/check/role identifiers match `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$` (never `__proto__`, `constructor`, `prototype`, or subagent `"main"`).
+- `avatar`: safe plugin-relative `.png/.jpg/.jpeg/.webp/.gif/.svg` <= `256 KiB` (no URLs, no `..`, no active/external SVG content; falls back to monogram on failure).
+- Entry module (`experts/v2.mjs`): export default `{ onActivate?, onDeactivate?, tools?, checks? }` (optionally wrapped in `defineExpert` from `@pi-desktop/plugin-sdk` for TypeScript typing).
+- `privateTools` expose wire name `expert_*` (routed through Host Core `PermissionManager`, PTC-projected, Plan-denied unless `planSafeActions` matches `args.action`). `privateMcpServers` expose `expert_mcp_*` (always `Risk::Medium`, always Plan-denied, PTC-projected; stdio supports bare `PATH` commands or plugin-confined relative paths via `realpathSync`; http supports loopback `127.0.0.1` and `net.domains`-gated HTTPS with `{ setting }` refs).
+- `roles`: omitted grants all private capabilities to `"main"`; present is explicit-only (`roles.main` + local subagent grants). Global subagents (`inheritGlobal: true` default) never inherit Expert private capabilities.
+- `beforeTurnFinish` checks run inside the same `turnId` on `delivery`, `planDraft`, and `goalStage` and return `{ action: "accept" | "revise" | "requestConfirmation" | "blocked", ... }`. Fail-closed by default (`required: true`), 8-round confirmation cap, 256-revision loop guard (`revision_loop_guard`), 32-entry history, `candidate.candidateDigest` dedup, Steer blocked while pending (`EXPERT_CONFIRMATION_PENDING`), pending cards marked `interrupted` after restart.
+- `ctx.state`: 7 methods (`get`, `set`, `delete`, `list`, `readFile`, `writeFile`, `deleteFile`). Flat filenames only (no `/`), max `512` keys (<= 128 chars), `256` files, `10 MiB` combined quota. Copied on Fork, deleted on session delete. Never store API keys/secrets in `ctx.state` — use `"secret": true` plugin settings with `{ setting }` refs.
+- Multi-versioning: replace version key for smooth auto-upgrade on next send; keep old version alongside `latest` for breaking-upgrade coexistence. Reference plugin: `apps/desktop/resources/plugins/pi.expert-rust-auditor`.
 
 ## Packaging
 

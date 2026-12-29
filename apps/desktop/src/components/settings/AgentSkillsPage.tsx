@@ -46,6 +46,7 @@ import {
   IconRefresh,
   IconTrash,
 } from "../icons";
+import { RemoteProjectSkills, useRemoteProjectSkills } from "./RemoteProjectSkills";
 import { SkillMarketPanel } from "./SkillMarketPanel";
 import { AgentSkillImportPanel } from "../../features/settings/imports/AgentSkillImportPanel";
 import { ImportToggleButton } from "../../features/settings/import-workbench";
@@ -79,9 +80,25 @@ const EMPTY_SKILL_COLLECTION: SkillCollection = {
 };
 
 export function AgentSkillsPage() {
+  const projects = useAgentProjects({ includeRemote: true });
+  const [filter, setFilter] = useState<CapabilityFilter>("all");
+  const [search, setSearch] = useState("");
+  return <SkillWorkbench key={projects.selectedProjectPath} {...{ projects, filter, setFilter, search, setSearch }} />;
+}
+
+// Keep pending editor, import and row actions bound to their original project.
+function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
+  projects: ReturnType<typeof useAgentProjects>;
+  filter: CapabilityFilter;
+  setFilter: (filter: CapabilityFilter) => void;
+  search: string;
+  setSearch: (search: string) => void;
+}) {
   const { t } = useTranslation();
   const showToast = useAppStore((state) => state.showToast);
-  const { selectedProjectPath, setSelectedProjectPath, options } = useAgentProjects();
+  const { selectedProjectPath, setSelectedProjectPath, options } = projects;
+  const remotePath = selectedProjectPath?.startsWith("remote-project:") ? selectedProjectPath : null;
+  const remote = useRemoteProjectSkills(remotePath);
   const fetchSkills = useCallback(async (): Promise<SkillCollection> => {
     // The global list omits the selected project on purpose: its rows read the
     // global default, the same scope the switch writes, so the two can never
@@ -91,7 +108,7 @@ export function AgentSkillsPage() {
     const [builtins, global, project, globalEffective] = await Promise.all([
       api.listBuiltinSkills(),
       api.listUserSkills({ level: "global" }),
-      selectedProjectPath
+      selectedProjectPath && !remotePath
         ? api.listUserSkills({ level: "project", projectPath: selectedProjectPath })
         : Promise.resolve({ skills: [] as UserSkillRecord[] }),
       selectedProjectPath
@@ -109,9 +126,9 @@ export function AgentSkillsPage() {
         ? Object.fromEntries(deriveProjectOverrides(global.skills ?? [], globalEffective.skills ?? []))
         : {},
     };
-  }, [selectedProjectPath]);
+  }, [selectedProjectPath, remotePath]);
   const {
-    data: { builtins: builtinSkills, global: globalSkills, project: projectSkills, globalOverrides },
+    data: { builtins: builtinSkills, global: globalSkills, project: localSkills, globalOverrides },
     setData: setSkills,
     loading,
     refreshing,
@@ -119,9 +136,8 @@ export function AgentSkillsPage() {
   } = useHostCollection(fetchSkills, EMPTY_SKILL_COLLECTION, (error) =>
     showToast(error instanceof Error ? error.message : String(error), { variant: "error" }),
   );
-  const [filter, setFilter] = useState<CapabilityFilter>("all");
+  const projectSkills = remotePath ? remote.skills : localSkills;
   const [importOpen, setImportOpen] = useState(false);
-  const [search, setSearch] = useState("");
   const rowBusy = useRowBusy();
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [editor, setEditor] = useState<SkillEditorState | null>(null);
@@ -229,6 +245,7 @@ export function AgentSkillsPage() {
   /** Where a new or imported skill lands: the filtered level, global when both. */
   const targetLevel: AgentCapabilityLevel = filter === "project" ? "project" : "global";
 
+  const readOnly = targetLevel === "project" && !!remotePath;
   const openCreate = () => {
     if (targetLevel === "project" && !selectedProjectPath) {
       showToast(t("settings.selectProjectFirst"), { variant: "error" });
@@ -383,30 +400,18 @@ export function AgentSkillsPage() {
     project: visible.project.length,
   };
 
-  const projectName = useMemo(
-    () =>
-      options.find((project) => project.path === selectedProjectPath)?.name ??
-      (selectedProjectPath ? projectDisplayName(selectedProjectPath) : undefined),
-    [options, selectedProjectPath],
-  );
+  const selected = options.find(option => option.path === selectedProjectPath);
+  const projectName = selected?.name ?? (selectedProjectPath ? projectDisplayName(selectedProjectPath) : undefined);
 
   /** Where a move sends a row, named the way the toast should say it. */
   const moveTarget: Partial<Record<AgentCapabilityLevel, string>> = {
     global: t("settings.globalLevel"),
-    project: selectedProjectPath
+    project: selectedProjectPath && !remotePath
       ? `${t("settings.projectLevel")} · ${projectName ?? projectDisplayName(selectedProjectPath)}`
       : undefined,
   };
 
-  /**
-   * Move one row to the other level. The project picker owns the destination,
-   * so the same action reads "Move into <project>" on a global row and "Move to
-   * Global" on a project one.
-   *
-   * The host moves the document rather than copying it, and a destination that
-   * already holds the id or display name renames the arriving skill, so the
-   * toast reports the new name instead of pretending the id survived.
-   */
+  // The host may rename the moved skill to resolve an id or name collision.
   const move = async (skill: UserSkillRecord, level: AgentCapabilityLevel) => {
     const to: AgentCapabilityLevel = level === "global" ? "project" : "global";
     const target = moveTarget[to];
@@ -605,32 +610,17 @@ export function AgentSkillsPage() {
       ? t("settings.capabilityCreateInProject")
       : t("settings.capabilityCreateInGlobal");
   const importButton = (level: AgentCapabilityLevel) => (
-    <>
+    (["file", "dir"] as const).map((kind) => (
       <CapabilityButton
-        busy={rowBusy.isBusy("import")}
-        title={
-          level === "project"
-            ? t("settings.capabilityImportToProject")
-            : t("settings.capabilityImportToGlobal")
-        }
-        onClick={() => void importSkill(level, "file")}
+        key={kind}
+        busy={rowBusy.isBusy(kind === "dir" ? "import-dir" : "import")}
+        title={t(level === "project" ? "settings.capabilityImportToProject" : "settings.capabilityImportToGlobal")}
+        onClick={() => void importSkill(level, kind)}
       >
         <IconDownload size={14} />
-        {t("settings.importSkillFile")}
+        {t(kind === "file" ? "settings.importSkillFile" : "settings.importSkillDir")}
       </CapabilityButton>
-      <CapabilityButton
-        busy={rowBusy.isBusy("import-dir")}
-        title={
-          level === "project"
-            ? t("settings.capabilityImportToProject")
-            : t("settings.capabilityImportToGlobal")
-        }
-        onClick={() => void importSkill(level, "dir")}
-      >
-        <IconDownload size={14} />
-        {t("settings.importSkillDir")}
-      </CapabilityButton>
-    </>
+    ))
   );
 
   const marketButton = (
@@ -676,7 +666,7 @@ export function AgentSkillsPage() {
               onChange={setSelectedProjectPath}
             />
           }
-          actions={
+          actions={!readOnly && (
             <>
               <ImportToggleButton
                 open={importOpen}
@@ -691,36 +681,38 @@ export function AgentSkillsPage() {
               </CapabilityButton>
               {marketButton}
             </>
-          }
+          )}
         />
       }
     >
-      <section
-        id="agent-skills-import-panel"
-        className="settings-card-block import-inline-section"
-        hidden={!importOpen}
-      >
-        <div className="settings-card-heading-line">
-          <h3 className="settings-card-heading">
-            {t("settings.importAgentSkillsTitle")}
-          </h3>
-        </div>
-        <div className="import-inline-workbench">
-          <AgentSkillImportPanel
-            key={`${targetLevel}:${targetLevel === "project" ? selectedProjectPath ?? "" : ""}`}
-            level={targetLevel}
-            projectPath={targetLevel === "project" ? selectedProjectPath ?? undefined : undefined}
-            onImported={load}
-          />
-        </div>
-      </section>
+      {!readOnly && (
+        <section
+          id="agent-skills-import-panel"
+          className="settings-card-block import-inline-section"
+          hidden={!importOpen}
+        >
+          <div className="settings-card-heading-line">
+            <h3 className="settings-card-heading">
+              {t("settings.importAgentSkillsTitle")}
+            </h3>
+          </div>
+          <div className="import-inline-workbench">
+            <AgentSkillImportPanel
+              key={`${targetLevel}:${targetLevel === "project" ? selectedProjectPath ?? "" : ""}`}
+              level={targetLevel}
+              projectPath={targetLevel === "project" ? selectedProjectPath ?? undefined : undefined}
+              onImported={load}
+            />
+          </div>
+        </section>
+      )}
 
       <CapabilityPanel
         loading={loading}
         refreshing={refreshing}
         loadingLabel={t("settings.loadingCapabilities")}
       >
-        {counts.all === 0 && search.trim() ? (
+        {counts.all === 0 && search.trim() && !(showProject && remotePath) ? (
           <CapabilityEmpty
             message={t("settings.capabilityNoMatches")}
             icon={<IconBookOpen size={18} />}
@@ -756,7 +748,9 @@ export function AgentSkillsPage() {
                 )}
               </>
             ) : null}
-            {showProject ? (
+            {showProject && remotePath ? (
+              <RemoteProjectSkills directory={selected?.remotePath} visible={visible.project} remote={remote} />
+            ) : showProject ? (
               <>
                 <CapabilityGroupHeader
                   label={t("settings.projectLevel")}

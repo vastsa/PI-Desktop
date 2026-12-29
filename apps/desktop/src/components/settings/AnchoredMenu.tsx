@@ -80,6 +80,8 @@ export function AnchoredMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [position, setPosition] = useState<{
     top: number;
     left: number;
@@ -111,7 +113,7 @@ export function AnchoredMenu({
         !anchorRef?.current?.contains(target) &&
         !menuRef.current?.contains(target)
       ) {
-        onClose();
+        onCloseRef.current();
       }
     };
     const onKey = (event: KeyboardEvent) => {
@@ -120,7 +122,7 @@ export function AnchoredMenu({
       // close on the same Escape that dismisses this menu.
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener("mousedown", onPointer);
     window.addEventListener("keydown", onKey, true);
@@ -128,60 +130,70 @@ export function AnchoredMenu({
       window.removeEventListener("mousedown", onPointer);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [anchorRef, onClose, open]);
+  }, [anchorRef, open]);
 
-  const updatePosition = useCallback(() => {
-    const anchor = anchorRef?.current ?? triggerRef.current;
-    const menu = menuRef.current;
-    if (!anchor || !menu) return;
-    const anchorRect = anchor.getBoundingClientRect();
-    // A trigger scrolled out of the settings viewport has no sensible anchor.
-    if (anchorRect.bottom <= 0 || anchorRect.top >= window.innerHeight) {
-      onClose();
-      return;
-    }
-    // getBoundingClientRect includes the menu's entrance scale; anchoring must use its layout box.
-    const menuWidth = menu.offsetWidth;
-    const menuHeight = menu.offsetHeight;
-    const width = matchAnchorWidth ? anchorRect.width : undefined;
-    const surfaceWidth = width ?? menuWidth;
-    const maxLeft = Math.max(MARGIN, window.innerWidth - surfaceWidth - MARGIN);
-    const preferredLeft =
-      align === "end" ? anchorRect.right - surfaceWidth : anchorRect.left;
-    const left = Math.min(Math.max(MARGIN, preferredLeft), maxLeft);
-    const below = anchorRect.bottom + GAP;
-    const above = anchorRect.top - menuHeight - GAP;
-    const maxTop = Math.max(MARGIN, window.innerHeight - menuHeight - MARGIN);
-    const preferredTop = side === "top" ? above : below;
-    const fallbackTop = side === "top" ? below : above;
-    const preferredFits = preferredTop >= MARGIN && preferredTop <= maxTop;
-    const fallbackFits = fallbackTop >= MARGIN && fallbackTop <= maxTop;
-    const top = preferredFits
-      ? preferredTop
-      : fallbackFits
-        ? fallbackTop
-        : Math.min(Math.max(MARGIN, preferredTop), maxTop);
-    setPosition((previous) =>
-      previous &&
-      previous.top === top &&
-      previous.left === left &&
-      previous.width === width
-        ? previous
-        : { top, left, width },
-    );
-  }, [align, anchorRef, matchAnchorWidth, onClose, side]);
+  const updatePosition = useCallback(
+    (closeIfOffscreen = true) => {
+      const anchor = anchorRef?.current ?? triggerRef.current;
+      const menu = menuRef.current;
+      if (!anchor || !menu) return;
+      const anchorRect = anchor.getBoundingClientRect();
+      // A trigger scrolled out of the settings viewport has no sensible anchor.
+      if (anchorRect.bottom <= 0 || anchorRect.top >= window.innerHeight) {
+        if (closeIfOffscreen) onCloseRef.current();
+        return;
+      }
+      // getBoundingClientRect includes the menu's entrance scale; anchoring must use its layout box.
+      const menuWidth = menu.offsetWidth;
+      const menuHeight = menu.offsetHeight;
+      const width = matchAnchorWidth ? anchorRect.width : undefined;
+      const surfaceWidth = width ?? menuWidth;
+      const maxLeft = Math.max(MARGIN, window.innerWidth - surfaceWidth - MARGIN);
+      const preferredLeft =
+        align === "end" ? anchorRect.right - surfaceWidth : anchorRect.left;
+      const left = Math.min(Math.max(MARGIN, preferredLeft), maxLeft);
+      const below = anchorRect.bottom + GAP;
+      const above = anchorRect.top - menuHeight - GAP;
+      const maxTop = Math.max(MARGIN, window.innerHeight - menuHeight - MARGIN);
+      const preferredTop = side === "top" ? above : below;
+      const fallbackTop = side === "top" ? below : above;
+      const preferredFits = preferredTop >= MARGIN && preferredTop <= maxTop;
+      const fallbackFits = fallbackTop >= MARGIN && fallbackTop <= maxTop;
+      const top = preferredFits
+        ? preferredTop
+        : fallbackFits
+          ? fallbackTop
+          : Math.min(Math.max(MARGIN, preferredTop), maxTop);
+      setPosition((previous) =>
+        previous &&
+        previous.top === top &&
+        previous.left === left &&
+        previous.width === width
+          ? previous
+          : { top, left, width },
+      );
+    },
+    [align, anchorRef, matchAnchorWidth, side],
+  );
 
   useLayoutEffect(() => {
     if (!open) return;
-    const frame = window.requestAnimationFrame(updatePosition);
+    // Measure synchronously before paint so an in-viewport menu never stays
+    // hidden at (0, 0) when parent re-renders cancel requestAnimationFrame or
+    // headless windows throttle animation frames; defer offscreen dismissal to
+    // the follow-up frame so synchronous test clicks on scrolled controls keep
+    // their menu mounted until the next frame.
+    updatePosition(false);
+    const frame = window.requestAnimationFrame(() => updatePosition(true));
     return () => window.cancelAnimationFrame(frame);
   }, [open, children, updatePosition]);
 
   useEffect(() => {
     if (!open || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updatePosition);
+    const observer = new ResizeObserver(() => updatePosition(true));
     if (menuRef.current) observer.observe(menuRef.current);
-    if (anchorRef?.current) observer.observe(anchorRef.current);
+    const anchor = anchorRef?.current ?? triggerRef.current;
+    if (anchor) observer.observe(anchor);
     return () => observer.disconnect();
   }, [anchorRef, open, updatePosition]);
 

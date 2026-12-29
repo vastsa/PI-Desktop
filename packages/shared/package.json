@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/shared",
-  "version": "0.24.0",
+  "version": "0.25.2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -13,6 +13,18 @@
     "./protocol": {
       "types": "./dist/protocol.d.ts",
       "import": "./dist/protocol.js"
+    },
+    "./racp": {
+      "types": "./dist/racp.d.ts",
+      "import": "./dist/racp.js"
+    },
+    "./racp-jsonrpc": {
+      "types": "./dist/racp/jsonrpc.d.ts",
+      "import": "./dist/racp/jsonrpc.js"
+    },
+    "./racp-parity": {
+      "types": "./dist/racp/parity.d.ts",
+      "import": "./dist/racp/parity.js"
     },
     "./file-line-reference": {
       "types": "./dist/file-line-reference.d.ts",

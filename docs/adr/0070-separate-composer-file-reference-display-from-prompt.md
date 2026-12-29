@@ -17,7 +17,8 @@ and scratch paths are both valid.
 
 1. A completed file selection and each materialized clipboard file become a
    renderer-owned transient reference while the textarea keeps only ordinary
-   text; directory autocomplete stays literal.
+   text. Browsing directories stays literal; selecting a local directory now
+   uses the same folder card and prompt format as a pasted directory.
 2. Each reference stores its canonical path and a compact leaf label, keeping the
    full relative index path for workspace files and the UUID-backed scratch path
    for pastes while displaying the sanitized leaf name from `composer/pasteFiles`.

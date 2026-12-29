@@ -10,6 +10,8 @@ import type {
   AppVersionInfo,
   AskToolResolution,
   Mode,
+  LiveContextWindowEntry,
+  LiveContextWindowMetadata,
   ModelInfo,
   OnboardingState,
   PermissionMode,
@@ -97,6 +99,12 @@ export type SessionHistoryWindow = {
 export type NavigationOptions = {
   /** Reuse an owning navigation's generation across nested async operations. */
   navigationIntent?: number;
+  /**
+   * Whether a project switch carries the active unsent New Task slot into the
+   * opened scope (the default). Session selection and forking pass `false`:
+   * they replace the active conversation instead of moving it.
+   */
+  carryUnsentDraft?: boolean;
 };
 
 export type RefreshSessionsOptions = {
@@ -157,6 +165,7 @@ export type AppState = {
   isRunning: boolean;
   /** Run state per session id — sessions run independent agents. */
   runningSessions: Record<string, boolean>;
+  requestTurnIds: Record<string, string[] | undefined>;
   /** Runtime-owned phase for explaining quiet intervals in active turns. */
   agentStatuses: Record<string, AgentStatus>;
   /** Latest in-memory result for each session, used by the active transcript. */
@@ -170,6 +179,14 @@ export type AppState = {
   rememberModel: (model: { providerId?: string; modelId?: string }) => void;
   /** Discovered model lists per provider id (composer model menu). */
   providerModels: Record<string, ModelInfo[]>;
+  liveContextWindows: Record<string, LiveContextWindowEntry>;
+  setLiveContextWindow: (
+    providerId: string,
+    modelId: string,
+    contextWindow: number,
+    metadata?: LiveContextWindowMetadata | string,
+    probeStartedAt?: number,
+  ) => void;
   workspace?: ProjectWorkspace | null;
   onboarding?: OnboardingState;
   plugins: PluginSummary[];
@@ -247,13 +264,15 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }) => Promise<void>;
+  }, targetSessionId?: string | null) => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,
     draft?: ComposerDraftSnapshot,
     targetSessionId?: string,
     onAccepted?: (sessionId: string) => void,
+    /** Alt+Enter on an idle draft promotes ahead of waiting rows after normal checks. */
+    immediateSend?: boolean,
   ) => Promise<boolean>;
   sendPlanRevision: (proposal: PlanProposal, content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: (content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
@@ -261,6 +280,7 @@ export type AppState = {
     content: string,
     draft?: ComposerDraftSnapshot,
     sessionId?: string,
+    immediateSend?: boolean,
   ) => Promise<boolean>;
   removeQueuedPrompt: (promptId: string) => void;
   /** Move one waiting row past its neighbour; promoted rows stay locked. */
@@ -286,13 +306,12 @@ export type AppState = {
   retryLastPrompt: () => Promise<void>;
   clearError: () => void;
   dismissAssistantErrorMessage: (messageId: string) => void;
-  activateMessageRevision: (rootUserId: string, revisionIndex: number) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   rollbackWorkspaceChange: (
     messageId: string,
     snapshotId: string,
   ) => Promise<ReviewRollbackResult | null>;
-  abort: () => Promise<void>;
+  abort: (scope?: "turn" | "all") => Promise<void>;
   openProject: (options?: { remoteHostKey?: string }) => Promise<void>;
   closeProjectDialog: () => void;
   createProjectFromRemote: (input: {
@@ -329,11 +348,15 @@ export type AppState = {
    * (such as a path that belongs to a multi-folder project group) propagate to
    * the caller.
    */
-  deleteProject: (path: string) => Promise<void>;
+  deleteProject: (
+    path: string,
+    options?: { deleteGroup?: boolean },
+  ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;
   archiveSession: (id: string) => void;
   restoreSession: (id: string) => void;
+  scanSessionAutoArchive: (options?: { force?: boolean; runningSessionIds?: readonly string[] }) => void;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Move an idle session into an already-known project, preserving history. */
   /** `projectPath: null` moves the session into the temporary group. */
@@ -360,6 +383,8 @@ export type AppState = {
   }) => SessionSummary[];
   getSortedProjects: () => ProjectWorkspace[];
   refreshProviders: () => Promise<void>;
+  setModelContextPercent: (providerId: string, modelId: string, percent: number) => Promise<boolean>;
+  pendingModelContextSave: (sessionId: string) => Promise<boolean> | undefined;
   /** Load a provider's model list into the cache (no-op when cached). */
   loadProviderModels: (providerId: string) => Promise<void>;
   refreshPlugins: () => Promise<void>;
@@ -428,6 +453,8 @@ export type AppState = {
   fileManagerTabReceipts: Record<string, string>;
   /** The user's preferred panel width; persisted, never below the regular minimum. */
   workPanelWidth: number;
+  /** A live editor owns the shared width, never the ordinary panel preference. */
+  workPanelEditor?: { ref: string; trial: boolean };
   /**
    * Runtime-only width a manual sidebar reopen lends to the sidebar. It ends
    * when the sidebar collapses or the user resizes the panel.
@@ -441,12 +468,19 @@ export type AppState = {
     line?: number;
     column?: number;
   } | null;
+  /** Chat- or plan-initiated "preview this remote file" request consumed by the remote workspace view. */
+  remoteFileRequest: {
+    sessionId: string;
+    path: string;
+    seq: number;
+  } | null;
   /** Open (or activate) the transcript tab of one delegated subagent. */
   openSubagentTab: (delegationId: string, agentName?: string) => void;
   /** Abort one session's running turn, visible or not. */
   abortSession: (sessionId: string) => Promise<void>;
   openWorkPanel: () => void;
   toggleWorkPanel: () => void;
+  acknowledgePluginViewOpen: (sessionId: string, tabId: string, requestId: string) => void;
   openWorkPanelTab: (tab: WorkPanelTab) => void;
   /** Create and activate a new blank tool launcher page. */
   openNewWorkPanelTab: () => void;

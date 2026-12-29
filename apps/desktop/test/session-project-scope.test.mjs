@@ -87,20 +87,22 @@ function fixture(t) {
   return { get, set, createRequests, moveRequests };
 }
 
-test("global New Task starts a temporary conversation inside a project", async (t) => {
+test("global New Task opens an unsent draft following the active project without eager DB creation", async (t) => {
   const f = fixture(t);
   await f.get().newSession();
-  assert.equal(f.createRequests.length, 1);
-  assert.equal(f.createRequests[0].projectPath, undefined, "the active project is not inherited");
-  assert.equal(f.get().workspace, null, "the visible project is released");
-  assert.equal(f.get().sessions[0].projectPath, undefined);
+  assert.equal(f.createRequests.length, 0, "newSession stays an unsent draft until first send");
+  assert.equal(f.get().activeSessionId, undefined);
+  assert.equal(f.get().workspace?.path, "/synthetic/project", "unified New Task follows the currently selected project");
+  await f.get().newSession({ projectPath: null });
+  assert.equal(f.get().workspace, null, "explicit Temporary New Task clears the active project");
 });
 
-test("an explicit project target still attaches the new conversation", async (t) => {
+test("an explicit project target activates that workspace on the unsent draft without eager DB creation", async (t) => {
   const f = fixture(t);
   f.set({ workspace: null, activeProjectPath: undefined });
   await f.get().newSession({ projectPath: "/synthetic/other" });
-  assert.equal(f.createRequests[0].projectPath, "/synthetic/other");
+  assert.equal(f.createRequests.length, 0);
+  assert.equal(f.get().activeSessionId, undefined);
   assert.equal(f.get().workspace?.path, "/synthetic/other");
 });
 

@@ -5,8 +5,10 @@ import test from "node:test";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { buildTranscriptEntries } = await import("../src/lib/assistant-turns.ts");
 const { getTranscriptProjection } = await import("../src/lib/transcript-projection.ts");
+const { getAssistantTurnSummary } = await import("../src/lib/transcript-summary.ts");
 const { upsertLiveSessionMessage } = await import("../src/lib/session-transcript.ts");
 const { latestTurnContextInspector } = await import("../src/lib/latest-turn-context.ts");
+const { backgroundBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
 const { buildConversationMinimapMarkers } = await import("../src/lib/conversation-minimap.ts");
 
 const usage = { inputTokens: 20, outputTokens: 5, totalTokens: 25 };
@@ -35,6 +37,64 @@ function assertProjection(messages, compactions) {
   assert.deepEqual(actual.history, expected.entries.slice(0, -1));
   return actual;
 }
+
+test("late usage and background output stay with their owners across a steering boundary", () => {
+  const initial = message("initial", "assistant", "running", { turnId: "root" });
+  const shell = message("launch", "tool", "", { toolName: "Bash", toolCallId: "call", turnId: "root",
+    toolResult: { details: { backgroundTaskId: "job", stdout: "early" } } });
+  const receipt = backgroundBatchCompletionMessage(["job"], "resume", [{ job: { kind: "bash", id: "job" },
+    state: "exited", stdout: "done", exitCode: 0, elapsedMs: 397 }], "root");
+  let rows = [initial, shell, message("more", "user", "more", { steering: true, turnId: "root" }), receipt,
+    message("reply", "assistant", "answer", { turnId: "resume", usage: { ...usage, operationId: "second" } })];
+  const before = assertProjection(rows);
+  const original = getAssistantTurnSummary(before.entries[0]).tools[0];
+  assert.equal(original.toolResult.details.stdout, "done");
+  assert.equal(original.toolDurationMs, 397);
+  assert.equal(shell.toolResult.details.stdout, "early");
+  assert.equal(latestTurnContextInspector(rows, {}, []).turnUsage.totalTokens, 25);
+  rows = upsertLiveSessionMessage(rows, { ...initial, usage: { ...usage, operationId: "first" } });
+  const after = assertProjection(rows);
+  assert.equal(latestTurnContextInspector(rows, {}, []).turnUsage.totalTokens, 50);
+  assert.equal(getAssistantTurnSummary(after.entries.at(-1)).usage.totalTokens, 25);
+  assert.equal(getAssistantTurnSummary(before.entries[0]).usage, undefined);
+  rows = upsertLiveSessionMessage(rows, { ...shell, content: "late progress" });
+  assert.equal(getAssistantTurnSummary(assertProjection(rows).entries[0]).tools[0].toolResult.details.stdout, "done");
+});
+
+test("same-job Bash deltas do not revisit unrelated history", () => {
+  let visits = 0;
+  const history = message("history", "tool", "done", { toolCallId: "past" });
+  Object.defineProperty(history, "toolName", { get() { visits++; return "Read"; } });
+  const launch = message("launch", "tool", "", { toolName: "Bash", toolCallId: "call", turnId: "root",
+    toolResult: { details: { backgroundTaskId: "job" } } });
+  let messages = [history, message("prompt", "user", "run"), launch];
+  getTranscriptProjection(messages);
+  visits = 0;
+  for (const stdout of ["initial", "more", "final"]) {
+    messages = upsertLiveSessionMessage(messages, { ...launch, toolResult: { details: { backgroundTaskId: "job", stdout } } });
+    const projection = getTranscriptProjection(messages);
+    assert.equal(getAssistantTurnSummary(projection.entries.at(-1)).tools[0].toolResult.details.stdout, stdout);
+  }
+  assert.equal(visits, 0);
+  assertProjection(messages);
+});
+
+test("a script child's streaming result updates the parent without mutating the prior projection", () => {
+  const parent = message("script", "tool", "", { toolName: "codemode", toolCallId: "script", turnId: "turn" });
+  const child = message("call", "tool", "", {
+    toolName: "Write", toolCallId: "script/1", nestedParentToolCallId: "script", toolStatus: "running", turnId: "turn",
+  });
+  let rows = [parent, child];
+  const before = assertProjection(rows);
+  const completed = { ...child, toolStatus: "success", content: "Written" };
+  rows = upsertLiveSessionMessage(rows, completed);
+  const after = assertProjection(rows);
+  assert.equal(before.entries[0].parts[0].items[0].nested[0].toolStatus, "running");
+  assert.equal(after.entries[0].parts[0].items[0].nested[0].toolStatus, "success");
+  assert.equal(after.visible.length, 1);
+  rows = upsertLiveSessionMessage(rows, { ...completed, nestedParentToolCallId: "other" });
+  assert.equal(assertProjection(rows).visible.length, 2);
+});
 
 test("appending tool calls does not reread completed parent or delegate text", () => {
   let reads = 0;
@@ -205,6 +265,50 @@ test("deterministic replacement sequences match grouping after each update", () 
     });
     assertProjection(messages);
   }
+});
+
+test("hidden placeholder replies with metrics stay synchronized across incremental updates (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const u1 = { operationId: "op-1", aggregation: "operation", inputTokens: 10, outputTokens: 20, totalTokens: 30 };
+  const u2 = { operationId: "op-2", aggregation: "operation", inputTokens: 15, outputTokens: 40, totalTokens: 55 };
+  let rows = [
+    message("u", "user", "Work"),
+    message("h1", "assistant", "", { thinking: placeholder, status: "streaming" }),
+  ];
+  assert.equal(assertProjection(rows).entries.length, 1);
+
+  // Invisible-without-metrics -> invisible-with-metrics opens a hidden-only turn.
+  rows = upsertLiveSessionMessage(rows, { ...rows[1], usage: u1, responseDurationMs: 500 });
+  const streamingHidden = assertProjection(rows);
+  assert.equal(streamingHidden.entries.length, 2);
+  assert.equal(getAssistantTurnSummary(streamingHidden.entries[1]).usage, undefined);
+
+  // Incremental in-place update while staying hidden-with-metrics (streaming -> complete).
+  rows = upsertLiveSessionMessage(rows, { ...rows[1], status: "complete", responseDurationMs: 1200 });
+  const settledHidden = assertProjection(rows);
+  assert.equal(settledHidden.entries[1].parts, streamingHidden.entries[1].parts);
+  assert.equal(getAssistantTurnSummary(streamingHidden.entries[1]).usage, undefined);
+  assert.equal(getAssistantTurnSummary(settledHidden.entries[1]).usage?.outputTokens, 20);
+  assert.equal(getAssistantTurnSummary(settledHidden.entries[1]).responseDurationMs, 1200);
+
+  // Appending a tool and streaming visible answer keeps both parts and modelMessages updated.
+  rows = upsertLiveSessionMessage(rows, message("t1", "tool", "ok", { toolName: "Read", toolCallId: "c1" }));
+  rows = upsertLiveSessionMessage(rows, message("a1", "assistant", "Draft", { status: "streaming", usage: u2 }));
+  const beforeDelta = assertProjection(rows);
+  rows = upsertLiveSessionMessage(rows, { ...rows[3], content: "Final", status: "complete", responseDurationMs: 800 });
+  const afterDelta = assertProjection(rows);
+  assert.equal(beforeDelta.entries[1].parts.at(-1).message.content, "Draft");
+  assert.equal(beforeDelta.entries[1].modelMessages.at(-1).content, "Draft");
+  assert.equal(afterDelta.entries[1].parts.at(-1).message.content, "Final");
+  assert.equal(afterDelta.entries[1].modelMessages.at(-1).content, "Final");
+  assert.equal(getAssistantTurnSummary(afterDelta.entries[1]).usage?.outputTokens, 60);
+  assert.equal(getAssistantTurnSummary(afterDelta.entries[1]).responseDurationMs, 2000);
+
+  // Hidden-with-metrics -> visible drops modelMessages cleanly.
+  rows = upsertLiveSessionMessage(rows, { ...rows[1], content: "Now visible" });
+  const becameVisible = assertProjection(rows);
+  assert.equal(becameVisible.entries[1].modelMessages, undefined);
+  assert.equal(getAssistantTurnSummary(becameVisible.entries[1]).usage?.outputTokens, 60);
 });
 
 test("the minimap never reads assistant bodies and marks only user messages", () => {

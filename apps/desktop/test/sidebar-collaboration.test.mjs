@@ -88,11 +88,11 @@ test("one-sided, unavailable, deep and cyclic references do not swallow rows", (
   assert.deepEqual(project(sessions, records), [["p", "w"], ["grandchild"], ["lost"], ["unknown"], ["one-way"], ["cycleA"], ["cycleB"]]);
 });
 
-test("workers beyond eight references or the hundred-session host window remain ordinary rows", () => {
-  const workers = Array.from({ length: 9 }, (_, i) => `w${i}`);
+test("all 23 reciprocal workers nest; rows outside the hundred-session host window remain ordinary rows", () => {
+  const workers = Array.from({ length: 23 }, (_, i) => `w${i}`);
   const rows = [session("p"), ...workers.map((id) => session(id))];
   const records = [parent("p", ...workers), ...workers.map((id) => worker(id, "p"))];
-  assert.deepEqual(project(rows, records), [["p", ...workers.slice(0, 8)], ["w8"]]);
+  assert.deepEqual(project(rows, records), [["p", ...workers]]);
   const fillers = Array.from({ length: 99 }, (_, i) => ({ sessionId: `other${i}` }));
   assert.deepEqual(project(rows, [...fillers, ...records]), rows.map(({ id }) => [id]));
 });

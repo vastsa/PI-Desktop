@@ -43,8 +43,8 @@ pub use model::{
     PluginUiMeta, PluginUpdateInfo, PluginYankNotice,
 };
 pub(crate) use progress::{
-    CancelToken, DownloadReport, InstallObserver, InstallPhase, InstallProgress, NoProgress,
-    TriedMirror,
+    CancelToken, DownloadReport, InstallObserver, InstallPhase, InstallProgress, InstallStop,
+    NoProgress, TriedMirror,
 };
 
 /// Locale resolution for plugin/catalog display strings, shared by the

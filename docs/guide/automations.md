@@ -5,14 +5,11 @@ description: Configure recurring local agent tasks and review their results.
 
 # Scheduled tasks
 
-Open the clock in the sidebar footer, or search for **Scheduled** with
-Ctrl/Cmd+K.
-
-Scheduled tasks are enabled by default. Turn them off or back on in
-**Settings → General → Scheduled tasks**. Turning the switch off hides the
-clock and Scheduled search entry, disables the AI task tools, and prevents new
-runs. Existing tasks and history stay saved, and an already-running task can
-finish. Search still finds the settings switch while the feature is off.
+Choose **Scheduled** in the sidebar or search for it with Ctrl/Cmd+K.
+**Settings → Appearance → Sidebar modules → Scheduled** hides or shows these
+shortcuts. Hiding them does not stop runs or change task history. If you turned
+off scheduling globally in a previous version, enabled tasks resume after the
+upgrade. Pause each task you do not want to run.
 
 New tasks start in Manual. Choose a recurring cadence to enable automation.
 
@@ -51,16 +48,20 @@ scheduler or cron-expression support is installed.
 Scheduled tasks now execute while the desktop is running, with hourly intervals and time/weekday
 configuration, per-task project/permission/model choices, editing, pause/resume, a visible clock entry and run history.
 Existing data stays readable; old cadence-only records do not start automatically.
-The default-on Scheduled tasks switch in General settings now lets you turn
-the feature off without deleting task definitions or run history.
 
 ## Manage tasks in a conversation
 
-In Agent mode, ask to create, list, update or delete scheduled tasks in the
+In Agent or [PTC](ptc.md) mode, ask to create, list, update or delete scheduled tasks in the
 conversation's project. For example: “Change the project review to 15:30.”
 The AI uses ScheduledTaskList/Create/Update/Delete through the normal tool
 permission pipeline; Ask mode requests approval for mutations. Plan/Goal
 cannot use these tools. Tasks from another project are not visible or writable.
+
+The conversation manages the schedule, not the task's execution mode. For
+example, asking PTC to “List this project's tasks and pause the nightly review”
+does not change how that review runs. New tasks default to Agent. Only tasks
+explicitly saved with PTC use scripts for ordinary work, both on **Run now**
+and when due. Neither the task form nor the conversation tools select that mode.
 
 An exact time set by AI appears as Custom in the form. Editing the name or
 prompt preserves it; selecting a period explicitly replaces it with that

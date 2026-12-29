@@ -337,3 +337,33 @@ test("inline review cards expose localized accessible labels", () => {
     "该文件在此消息之后又发生了变化，已跳过回退。",
   );
 });
+
+test("Session Expert capability, permission, error, and loop-guard copy is localized in every shipped catalog", () => {
+  const keys = [
+    "plugins.capabilities.experts",
+    "plugins.permissions.agent.expert",
+    "plugins.permissionHelp.agent.expert",
+    "errors.MODES_RETIRED",
+    "errors.EXPERT_CHECK_FAILED",
+    "errors.EXPERT_REVISION_REQUIRED",
+    "errors.PLAN_EXITED_KEEP_FILE",
+    "errors.EPOCH_MIGRATED",
+    "experts.loopGuardTitle",
+    "experts.loopGuardSummary",
+    "experts.loopGuardContinue",
+    "experts.loopGuardStop",
+    "experts.dismissInterrupted",
+    "experts.remoteDraftCleared",
+    "experts.taskSlotBusyHint",
+  ];
+  for (const [id, catalog] of Object.entries(catalogs)) {
+    const flat = flattenCatalog(catalog);
+    for (const key of keys) {
+      assert.equal(typeof flat[key], "string", `${id} ${key}`);
+      assert.notEqual(flat[key].trim(), "", `${id} ${key}`);
+      if (id !== "en") {
+        assert.notEqual(flat[key], english[key], `${id} ${key} must not fall back to English`);
+      }
+    }
+  }
+});

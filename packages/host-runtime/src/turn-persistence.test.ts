@@ -43,9 +43,52 @@ describe("TurnPersistence", () => {
         if (sleeps.length === 3) available = true;
       },
     });
-    await persistence.append({ sessionId: "s", message: row("a") });
+    await expect(persistence.append({ sessionId: "s", message: row("a") })).resolves.toBe(true);
     expect(attempts).toBe(1);
     expect(sleeps).toEqual([100, 250, 500]);
+  });
+
+  it("does not treat a duplicate message id as persisted when steering requires its own row", async () => {
+    const logs: string[] = [];
+    let calls = 0;
+    const persistence = new TurnPersistence({
+      getHost: () => ({
+        async call() {
+          calls += 1;
+          throw new Error("UNIQUE constraint failed: messages.id");
+        },
+      }),
+      log: (_level, message) => logs.push(message),
+    });
+    await expect(persistence.append(
+      { sessionId: "s", message: row("dup-steer") },
+      { duplicateIsSuccess: false },
+    )).resolves.toBe(false);
+    expect(calls).toBe(1);
+    expect(logs).toEqual(["transcript append duplicate message id"]);
+  });
+
+  it("requires host confirmation that the steering message row was inserted", async () => {
+    let receipt: { insertedUserMessageId?: string | null } = { insertedUserMessageId: null };
+    const logs: string[] = [];
+    const persistence = new TurnPersistence({
+      getHost: () => ({
+        async call() {
+          return receipt;
+        },
+      }),
+      log: (_level, message) => logs.push(message),
+    });
+    await expect(persistence.append(
+      { sessionId: "s", message: row("steer") },
+      { duplicateIsSuccess: false },
+    )).resolves.toBe(false);
+    receipt = { insertedUserMessageId: "steer" };
+    await expect(persistence.append(
+      { sessionId: "s", message: row("steer") },
+      { duplicateIsSuccess: false },
+    )).resolves.toBe(true);
+    expect(logs).toEqual(["transcript append did not insert steering message"]);
   });
 
   it("treats a duplicate message id as already written and logs other failures", async () => {
@@ -61,8 +104,8 @@ describe("TurnPersistence", () => {
       }),
       log: (_level, message) => logs.push(message),
     });
-    await persistence.append({ sessionId: "s", message: row("dup") });
-    await persistence.append({ sessionId: "s", message: row("bad") });
+    await expect(persistence.append({ sessionId: "s", message: row("dup") })).resolves.toBe(true);
+    await expect(persistence.append({ sessionId: "s", message: row("bad") })).resolves.toBe(false);
     expect(calls).toBe(2);
     expect(logs).toEqual(["transcript append failed"]);
   });

@@ -28,6 +28,24 @@ function harness(mode, proposal) {
   return { get: () => state, sessions: createSessionSlice(deps), events: createEventsSlice(deps) };
 }
 
+test("rejection refreshes the writing slot without changing the persisted PTC base mode", async context => {
+  const pending = { id: "p", sessionId: "s", kind: "plan", status: "pending", version: 1 };
+  const rejected = { ...pending, status: "rejected", version: 2 };
+  const live = harness("ptc", pending);
+  const row = live.get().sessions[0];
+  row.baseMode = "ptc";
+  row.task = { kind: "plan", phase: "awaiting_approval" };
+  live.get().refreshSessions = async () => {
+    live.get().sessions[0].task = { kind: "plan", phase: "writing" };
+  };
+  live.events.handlePlansChanged({ sessionId: "s", state: "planning", proposal: rejected });
+  assert.equal(live.get().sessions[0].task.phase, "writing");
+  assert.equal(live.get().sessions[0].mode, "ptc");
+  context.mock.method(api, "pendingPlans", async () => ({ state: "planning", plans: [rejected] }));
+  await live.sessions.restorePendingPlan("s");
+  assert.equal(live.get().sessions[0].mode, "ptc");
+});
+
 test("legacy Goal approval changes the visible mode in live events and restoration", async t => {
   const pending = { id: "p", sessionId: "s", kind: "goal", status: "pending", version: 1 };
   const approved = { ...pending, status: "approved", action: "approve", executionState: "queued" };

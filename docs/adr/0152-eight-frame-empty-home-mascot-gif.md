@@ -17,7 +17,8 @@ badly as one recolored raster under a theme change.
 Replace the inline SVG with processed eight-frame GIFs in the existing 100px
 empty-home slot. `HomeMascotLogo` is decorative (`aria-hidden="true"`) and renders
 four images, of which CSS shows one: the light and dark GIF loops, or their
-matching first-frame stills under `prefers-reduced-motion: reduce`. The active
+matching first-frame stills under `prefers-reduced-motion: reduce`, while
+the window is unfocused, or while the document is hidden. The active
 pair follows `document.documentElement[data-theme]`, with anything other than
 `light` using the dark artwork like `BrandLogo`. Playback is native to the GIF,
 with no random selection, JavaScript timer, or hover-dependent cadence.

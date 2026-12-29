@@ -3,8 +3,8 @@
  * module by helpers/browser-cdp-stub-hook.mjs. Tests install per-method
  * behavior: methods named in `hang` never settle (the "page opened a native
  * dialog" case), everything else resolves with a fixture value. Every call
- * is recorded, and `detached` collects the WebContents the deadline handler
- * detached.
+ * is recorded, `detached` collects the WebContents the deadline handler
+ * detached, and `logged` holds the texts a console read answers.
  */
 export class BrowserCdp {
   static current = null;
@@ -13,6 +13,7 @@ export class BrowserCdp {
     this.hang = new Set();
     this.calls = [];
     this.detached = [];
+    this.logged = [];
     BrowserCdp.current = this;
   }
 
@@ -56,6 +57,6 @@ export class BrowserCdp {
   }
 
   console() {
-    return [];
+    return this.logged.map((text) => ({ type: "log", text }));
   }
 }

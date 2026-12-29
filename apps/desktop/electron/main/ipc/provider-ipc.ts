@@ -96,6 +96,7 @@ export function registerProviderIpc({
   enrichProvider,
   listRuntimeProviders,
   enrichProviderList,
+  bindingForModel,
   onProviderInvalidated,
   invalidateCacheWarming,
 }: ProviderIpcDependencies): void {
@@ -112,6 +113,33 @@ export function registerProviderIpc({
   handle(IPC.invoke.providersReorder, async (input: ProviderReorderInput) => {
     if (!host) throw new Error("host unavailable");
     return host.call("providers.reorder", input);
+  });
+  handle(IPC.invoke.providersSetModelContextPercent, async (input: { providerId: string; modelId: string; percent: number }) => {
+    const connection = getHost();
+    if (!connection) throw new Error("host unavailable");
+    const { providerId, modelId, percent } = input;
+    if (typeof providerId !== "string" || !providerId.trim() || typeof modelId !== "string" ||
+        !modelId.trim() || !Number.isInteger(percent) || percent < 1 || percent > 100) {
+      throw new Error("Invalid model context preference");
+    }
+    const { provider } = await connection.call<{ provider?: RuntimeProvider }>("providers.get", { id: providerId });
+    if (!provider) throw new Error("Provider not found");
+    let catalog;
+    const binding = bindingForModel(provider, modelId);
+    if (!binding || !binding.contextWindowSource) {
+      await modelsDevCatalog.ensureLoaded();
+      modelsDevCatalog.configureAccount(provider);
+      const vendor = provider.authKind === OAUTH_AUTH_KIND ? await vendorOAuth.bindingFor(providerId, modelId) : undefined;
+      if (!binding && provider.authKind === OAUTH_AUTH_KIND && !vendor) throw new Error("Model not offered by account");
+      catalog = vendor?.modelConfig ?? catalogModelConfigFor(modelsDevCatalog, {
+        providerId, modelId, vendorKey: provider.vendorKey, baseUrl: provider.baseUrl, apiStyle: provider.apiStyle,
+      });
+    }
+    if (getHost() !== connection) throw new Error("host changed during context update");
+    const result = await connection.call<{ provider: RuntimeProvider }>("providers.setModelContextPercent", {
+      providerId, modelId, percent, catalogWindow: catalog?.contextWindow, catalogOutput: catalog?.maxTokens,
+    });
+    return { provider: enrichProvider(result.provider) };
   });
   handle(IPC.invoke.providersRefreshModelCatalog, async () => {
     const refreshed = await modelsDevCatalog.refresh();

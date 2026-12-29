@@ -53,7 +53,83 @@ pub fn validate_execution_input(input: &Value) -> Result<()> {
             bail!("sessionMode must be perRun, reuse, or null");
         }
     }
+    if let Some(value) = input.get("targetSessionId") {
+        if !value.is_null()
+            && !value
+                .as_str()
+                .is_some_and(|id| !id.trim().is_empty() && id.chars().count() <= 256)
+        {
+            bail!("targetSessionId must be a nonempty string or null");
+        }
+    }
     Ok(())
+}
+
+/// Ensures a workspace-scoped caller cannot target a session in another project.
+pub fn validate_target_session_workspace(
+    db: &Database,
+    input: &Value,
+    workspace: Option<&str>,
+) -> Result<()> {
+    let Some(target_id) = input
+        .get("targetSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(summary) = crate::sessions::session_summary(db, target_id)? else {
+        bail!("targetSessionId does not belong to this workspace");
+    };
+    let expected = workspace.and_then(crate::db::canonical_project_path);
+    let actual = summary
+        .project_path
+        .as_deref()
+        .and_then(crate::db::canonical_project_path);
+    if actual != expected {
+        bail!("targetSessionId does not belong to this workspace");
+    }
+    Ok(())
+}
+
+/// Validates `targetSessionId` during a workspace-scoped update against the
+/// task's effective workspace.
+pub fn validate_update_target_session_workspace(
+    db: &Database,
+    input: &Value,
+    workspace: Option<&str>,
+) -> Result<()> {
+    let id = input.get("id").and_then(Value::as_str).unwrap_or("");
+    let existing = get_task(db, id)?;
+    let effective = existing
+        .as_ref()
+        .filter(|task| task.workspace_bound || task.schedule.is_some())
+        .map(|task| task.workspace_path.as_deref())
+        .unwrap_or(workspace);
+    validate_target_session_workspace(db, input, effective)
+}
+
+/// Resolves the existing session (if any) and ownership flag for a run dispatch.
+/// Returns `(reused_session_id, owns_session)`.
+pub fn resolve_run_session(
+    db: &Database,
+    task: &super::ScheduledTask,
+    project_path: Option<&str>,
+) -> Result<(Option<String>, bool)> {
+    if task.session_mode != "reuse" {
+        return Ok((None, true));
+    }
+    if let Some(target_id) = task.target_session_id.as_deref() {
+        if let Some(session_id) = super::targeted_session(db, target_id, project_path, &task.mode)?
+        {
+            return Ok((Some(session_id), false));
+        }
+    }
+    Ok((
+        super::reusable_session(db, &task.id, project_path, &task.mode)?,
+        true,
+    ))
 }
 
 pub(crate) fn configure_execution(config: &mut Value, input: &Value) {
@@ -88,6 +164,13 @@ pub(crate) fn configure_execution(config: &mut Value, input: &Value) {
             object.remove("sessionMode");
         } else if let Some(mode) = value.as_str() {
             object.insert("sessionMode".into(), json!(mode));
+        }
+    }
+    if let Some(value) = input.get("targetSessionId") {
+        if value.is_null() {
+            object.remove("targetSessionId");
+        } else if let Some(id) = value.as_str() {
+            object.insert("targetSessionId".into(), json!(id.trim()));
         }
     }
 }

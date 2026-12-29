@@ -1,8 +1,9 @@
-import type { UiMessage } from "@pi-desktop/shared";
+import { summarizeMessageUsage, summarizeUsageRows, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
 
 export type SessionTimingMessage = Pick<
   UiMessage,
   | "role"
+  | "usage"
   | "responseDurationMs"
   | "providerWaitMs"
   | "modelStreamDurationMs"
@@ -27,6 +28,8 @@ export type SessionTiming = {
   modelResponsePercent?: number;
 };
 
+export type SessionHistoryTotals = SessionTimingTotals & { usage?: MessageUsage };
+
 export type SessionTimingTotals = {
   providerWaitMs: number;
   hasProviderWait: boolean;
@@ -45,6 +48,9 @@ export type SessionTimingBreakdown = {
   modelResponsePercent?: number;
   toolCallMs?: number;
   toolCallPercent?: number;
+  /** Session elapsed time no timed dimension above covers: idle, waiting for input, untimed work. */
+  otherMs?: number;
+  otherPercent?: number;
 };
 
 const SESSION_TIMING_PAGE_SIZE = 1_000;
@@ -195,6 +201,36 @@ function unionDurationMs(intervals: readonly { start: number; end: number }[]): 
   return total + end - start;
 }
 
+/**
+ * Whole percents over `elapsedMs` that add up to 100 (largest remainder).
+ * Timers that overlap or exceed the elapsed window are scaled to it first, so
+ * the shares never claim more than the whole. Returns `undefined` when the
+ * durations cannot close the split — weights that leave time unaccounted for,
+ * or more rows than the remainder can distribute — so a partial split is
+ * never reported as a closed one.
+ */
+export function apportionPercentages(
+  durations: readonly number[],
+  elapsedMs: number,
+): number[] | undefined {
+  if (!Number.isFinite(elapsedMs) || !(elapsedMs > 0) || durations.length === 0) return undefined;
+  const weights = durations.map((value) => Number.isFinite(value) && value > 0 ? value : 0);
+  const measured = weights.reduce((sum, value) => sum + value, 0);
+  const scale = measured > elapsedMs ? elapsedMs / measured : 1;
+  const exact = weights.map((value) => (value * scale / elapsedMs) * 100);
+  const percents = exact.map((value) => Math.floor(value));
+  let remaining = 100 - percents.reduce((sum, value) => sum + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((left, right) => right.fraction - left.fraction || left.index - right.index);
+  for (const { index } of order) {
+    if (remaining <= 0) break;
+    percents[index] += 1;
+    remaining -= 1;
+  }
+  return remaining === 0 ? percents : undefined;
+}
+
 export function calculateSessionTimingBreakdown({
   elapsedMs,
   messages,
@@ -224,28 +260,59 @@ export function calculateSessionTimingBreakdown({
     totals.toolTimingCount === totals.toolMessageCount
       ? unionDurationMs(totals.toolIntervals) + totals.unplacedToolDurationMs
       : undefined;
-  const percent = (durationMs: number | undefined) =>
-    durationMs !== undefined && elapsedMs > 0
-      ? Math.round((durationMs / elapsedMs) * 100)
-      : undefined;
+  const measured: Array<{ key: "network" | "model" | "tool" | "other"; ms: number }> = [];
+  if (hasNetworkRequest) measured.push({ key: "network", ms: networkRequestMs });
+  if (totals.hasModelResponse) measured.push({ key: "model", ms: totals.modelResponseMs });
+  if (toolCallMs !== undefined) measured.push({ key: "tool", ms: toolCallMs });
+  const coveredMs = measured.reduce((sum, part) => sum + part.ms, 0);
+  // A real timing signal is measured activity. The placeholder zero-length tool
+  // row of a session with no timed work is not one: without any signal there is
+  // no basis for an "other time" share or a closed 100% split.
+  const hasTimingSignal = hasNetworkRequest || totals.hasModelResponse || totals.toolTimingCount > 0;
+  // The untimed remainder closes the split: every dimension plus it covers the
+  // whole session elapsed time, so the shares add up to 100%.
+  const otherMs = hasTimingSignal && elapsedMs > 0
+    ? Math.max(0, elapsedMs - coveredMs)
+    : undefined;
+  const parts = otherMs === undefined
+    ? measured
+    : [...measured, { key: "other" as const, ms: otherMs }];
+  // Without a closed split the measured rows carry no positive time (a signal
+  // would have opened one), so they keep a zero share instead of borrowing the
+  // whole; with no elapsed span there is no share at all.
+  const percents = elapsedMs <= 0
+    ? undefined
+    : otherMs === undefined
+      ? parts.map(() => 0)
+      : apportionPercentages(parts.map((part) => part.ms), elapsedMs);
+  const percentOf = (key: (typeof parts)[number]["key"]) => {
+    const index = parts.findIndex((part) => part.key === key);
+    return index < 0 ? undefined : percents?.[index];
+  };
 
   return {
     ...(hasNetworkRequest
       ? {
           networkRequestMs,
-          networkRequestPercent: percent(networkRequestMs),
+          networkRequestPercent: percentOf("network"),
         }
       : {}),
     ...(totals.hasModelResponse
       ? {
           modelResponseMs: totals.modelResponseMs,
-          modelResponsePercent: percent(totals.modelResponseMs),
+          modelResponsePercent: percentOf("model"),
         }
       : {}),
     ...(toolCallMs !== undefined
       ? {
           toolCallMs,
-          toolCallPercent: percent(toolCallMs),
+          toolCallPercent: percentOf("tool"),
+        }
+      : {}),
+    ...(otherMs !== undefined
+      ? {
+          otherMs,
+          otherPercent: percentOf("other"),
         }
       : {}),
   };
@@ -304,9 +371,10 @@ export async function loadEarlierSessionTiming(
     contentLimit: number;
   }) => Promise<SessionTimingPage | null>,
   signal?: AbortSignal,
-): Promise<SessionTimingTotals> {
+): Promise<SessionHistoryTotals> {
   let before = messageBefore;
-  let totals = emptySessionTimingTotals();
+  let totals: SessionHistoryTotals = emptySessionTimingTotals();
+  const usageRows: MessageUsage[] = [];
 
   while (before > 0) {
     if (signal?.aborted) return totals;
@@ -318,11 +386,13 @@ export async function loadEarlierSessionTiming(
     if (signal?.aborted) return totals;
     if (!page) throw new Error("Session timing history is unavailable");
 
+    const usage = summarizeMessageUsage(page.messages ?? []);
+    if (usage) usageRows.push(usage);
     totals = combineSessionTimingTotals(
       totals,
       sumSessionTiming(page.messages ?? []),
     );
-    if (page.hasMoreBefore !== true) return totals;
+    if (page.hasMoreBefore !== true) break;
 
     const nextBefore = page.messageStart;
     if (
@@ -336,6 +406,7 @@ export async function loadEarlierSessionTiming(
     before = nextBefore;
   }
 
+  if (usageRows.length) totals.usage = summarizeUsageRows(usageRows);
   return totals;
 }
 

@@ -159,11 +159,12 @@ export class NestedToolRunner {
   /** Never rejects for tool failures: those come back as `isError`. */
   async run(
     callerId: string,
-    name: string,
+    binding: AgentTool,
     args: unknown,
     recorder: NestedCallRecorder,
     signal: AbortSignal | undefined,
   ): Promise<NestedToolOutcome> {
+    const { name } = binding;
     const next = (this.nextIds.get(callerId) ?? 0) + 1;
     this.nextIds.set(callerId, next);
     const toolCall: AgentToolCall = {
@@ -174,9 +175,7 @@ export class NestedToolRunner {
       arguments: (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as JsonObject,
     };
     const record = recorder.start(toolCall.id, name, "tool", toolCall.arguments);
-    const tools = this.host.tools();
-    const tool = tools.find((candidate) => candidate.name === name);
-    const exclusive = !CODEMODE_PARALLEL_TOOL_NAMES.has(name) || tool?.executionMode !== "parallel";
+    const exclusive = !CODEMODE_PARALLEL_TOOL_NAMES.has(name) || binding.executionMode !== "parallel";
     let release: (() => void) | undefined;
     if (exclusive) {
       const previous = this.queueTail;
@@ -203,11 +202,24 @@ export class NestedToolRunner {
           this.host.track(toolCall.id, { toolName: name, args: toolCall.arguments, startedAt });
           this.host.emit({ type: "tool_start", toolCallId: toolCall.id, toolName: name, args: toolCall.arguments }, callerId, startedAt);
           started = true;
+          const checkBinding = () => {
+            if (this.host.tools().find(candidate => candidate.name === name) !== binding) {
+              throw new Error(`Tool ${name} changed or was deactivated. Discover it again before retrying.`);
+            }
+          };
+          checkBinding();
+          const guarded: AgentTool = {
+            ...binding,
+            execute: (...params) => {
+              checkBinding();
+              return binding.execute(...params);
+            },
+          };
           const finalized = await runToolCall(toolCall, {
             ...this.host.hooks(),
-            tools,
+            tools: [guarded],
             assistantMessage: message,
-            context: { messages: [], tools: [...tools] },
+            context: { messages: [], tools: [...this.host.tools()] },
             ...(signal ? { signal } : {}),
             onUpdate: (partialResult) => {
               this.host.emit({ type: "tool_update", toolCallId: toolCall.id, partialResult }, callerId);
@@ -233,6 +245,12 @@ export class NestedToolRunner {
           if (message) this.host.settleBatch(message);
         }
         if (started) {
+          if (outcome.isError && signal?.aborted) {
+            const details = outcome.result.details;
+            const classified = details && typeof details === "object" &&
+              (("denied" in details && details.denied === true) || ("errorKind" in details && details.errorKind === "aborted"));
+            if (!classified) outcome.result = { ...outcome.result, details: { errorKind: "aborted", result: details } };
+          }
           this.host.emit({ type: "tool_end", toolCallId: toolCall.id, result: outcome.result, isError: outcome.isError }, callerId);
         }
       }

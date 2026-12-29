@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 
+import {
+  appendPromptFallbackPaths, preparePromptAttachments, sidecarPromptAttachments, type PreparedPromptAttachment,
+} from "./prompt-attachments.js";
 import type { RuntimePort, TurnStartRequest, TurnSteerRequest } from "@pi-desktop/agent-host";
 import {
   ErrorCodes,
@@ -66,6 +69,8 @@ export type RuntimeServiceOptions = {
   launch: LaunchResolver;
   log: RuntimeLogger;
   now?: () => number;
+  /** Root of `scratch/` and `attachments/`; prompts with attachments need it. */
+  dataDir?: string;
   /**
    * Rewrite the prompt text before it is persisted and sent, e.g. slash
    * command expansion. Returns `null` to keep the text as typed.
@@ -79,6 +84,10 @@ export type RuntimeServiceOptions = {
 };
 
 type FinishTurnOptions = { turnId: string; recoverInflight?: boolean };
+
+// Only the latest row ID is needed for turn admission. Checkpoints and
+// session configuration are outside the host's message content cap.
+const SESSION_METADATA_WINDOW = { messageLimit: 1, contentLimit: 1 } as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -117,6 +126,7 @@ export class RuntimeService implements RuntimePort {
   private readonly pendingAbortReasons = new Map<string, TurnEndReason>();
   private readonly sessionOperations = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(envelope: AgentEventEnvelope) => void>();
+  private readonly steeringPersistenceListeners = new Set<(sessionId: string, messageId: string, persisted: boolean) => void>();
   private readonly turnEndListeners = new Set<(info: TurnEndedInfo) => void>();
   private readonly events: TurnEventPipeline;
   private readonly detachers: Array<() => void> = [];
@@ -134,6 +144,9 @@ export class RuntimeService implements RuntimePort {
           this.finishTurn(sessionId, status, errorCode, finishOptions),
       },
       emit: (envelope) => this.emit(envelope),
+      steeringPersistence: (sessionId, messageId, persisted) => {
+        for (const listener of this.steeringPersistenceListeners) listener(sessionId, messageId, persisted);
+      },
       log: options.log,
       now: this.now,
       checkpointIntervalMs: options.checkpointIntervalMs,
@@ -232,6 +245,15 @@ export class RuntimeService implements RuntimePort {
     return () => this.listeners.delete(listener);
   }
 
+  hasPendingTranscriptMessage(sessionId: string, messageId: string): boolean {
+    return this.events.hasPendingMessage(sessionId, messageId);
+  }
+
+  onSteeringPersistence(listener: (sessionId: string, messageId: string, persisted: boolean) => void): () => void {
+    this.steeringPersistenceListeners.add(listener);
+    return () => this.steeringPersistenceListeners.delete(listener);
+  }
+
   onTurnEnded(listener: (info: TurnEndedInfo) => void): () => void {
     this.turnEndListeners.add(listener);
     return () => this.turnEndListeners.delete(listener);
@@ -245,9 +267,10 @@ export class RuntimeService implements RuntimePort {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const detach of this.detachers.splice(0)) detach();
-    await this.events.dispose();
     this.listeners.clear();
     this.turnEndListeners.clear();
+    this.steeringPersistenceListeners.clear();
+    await this.events.dispose();
   }
 
   // -------------------------------------------------------------------------
@@ -260,8 +283,8 @@ export class RuntimeService implements RuntimePort {
     if (sessionId.startsWith("native-pi:")) {
       throw typedError("Native Pi sessions are not available on a headless host", "NATIVE_PI_UNSUPPORTED");
     }
-    if (request.attachments?.length) {
-      throw typedError("Prompt attachments are not supported by the headless runtime yet", ErrorCodes.INVALID_ARGUMENT);
+    if (request.attachments?.length && !this.options.dataDir) {
+      throw typedError("Prompt attachments need a data directory", ErrorCodes.INVALID_ARGUMENT);
     }
     const dispatchId = sessionMessageIdForPrompt(request);
     try {
@@ -292,7 +315,7 @@ export class RuntimeService implements RuntimePort {
     const settings = await host.call<Record<string, unknown>>("settings.get");
     const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", {
       id: sessionId,
-      messageLimit: 1,
+      ...SESSION_METADATA_WINDOW,
     });
     const session = detail.session;
     if (!session) throw typedError("Session not found", ErrorCodes.NOT_FOUND);
@@ -319,6 +342,18 @@ export class RuntimeService implements RuntimePort {
         this.options.log("warn", "slash expansion failed; sending literal text", { sessionId, error: String(error) });
       }
     }
+    let prepared: PreparedPromptAttachment[] = [];
+    if (request.attachments?.length && !sessionMessage) {
+      try {
+        prepared = await preparePromptAttachments(
+          this.options.dataDir!, sessionId, launch.projectPath, request.attachments,
+          launch.sidecarParams.provider.supportsVision === true, content,
+        );
+      } catch (error) {
+        await this.finishTurn(sessionId, "error", errorCodeOf(error), { turnId });
+        throw error;
+      }
+    }
     const existing = Array.isArray(session.messages) ? (session.messages as Array<{ id?: unknown }>) : [];
     const userMessage: UiMessage = {
       id: durableUserMessageId(request.userMessageId, existing),
@@ -327,6 +362,7 @@ export class RuntimeService implements RuntimePort {
       ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
       createdAt: new Date(this.now()).toISOString(),
       status: "complete",
+      ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
       ...(command ? { command } : {}),
     };
     try {
@@ -347,9 +383,10 @@ export class RuntimeService implements RuntimePort {
         // The host-created durable turn is the approval identity used by
         // Rust. The runtime must not replace it with a provider-local UUID.
         turnId,
-        content,
+        content: prepared.length ? appendPromptFallbackPaths(content, prepared) : content,
+        ...(request.immediateSend ? { immediateSend: true } : {}),
         ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
-        attachments: [],
+        attachments: sidecarPromptAttachments(prepared),
         userMessageId: userMessage.id,
       });
     } catch (error) {
@@ -367,23 +404,43 @@ export class RuntimeService implements RuntimePort {
 
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
     const sessionId = request.sessionId.trim();
+    // Attachments need the turn boundary, where they are prepared for the model in use.
+    if (request.attachments?.length) return { accepted: false };
     if (request.sessionMessageId !== undefined || !this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
+    let steerSent = false;
     try {
       const host = this.requireHost();
       const sidecar = this.requireSidecar();
+      const deliveryId = request.deliveryId;
+      if (deliveryId !== undefined) {
+        const occupied = !UUID_PATTERN.test(deliveryId) ||
+          this.hasPendingTranscriptMessage(sessionId, deliveryId) || (
+          await host.call<{ contains?: boolean }>("session.containsMessage", {
+            id: sessionId, messageId: deliveryId,
+          })
+        ).contains === true;
+        if (occupied) {
+          this.options.log("warn", "steering delivery message id unusable", { sessionId, turnId: request.turnId });
+          return { accepted: false };
+        }
+      }
       await sidecar.call("agent.steeringContext", { sessionId, expectedTurnId: request.turnId });
       const detail = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
         id: sessionId,
-        messageLimit: 1,
+        ...SESSION_METADATA_WINDOW,
       });
       const message: UiMessage = {
-        id: durableUserMessageId(request.userMessageId, detail.session?.messages ?? []),
+        // A promoted delivery carries its server-minted steering message id;
+        // the client message id may have been claimed by another write since
+        // admission.
+        id: deliveryId ?? durableUserMessageId(request.userMessageId, detail.session?.messages ?? []),
         role: "user",
         content: request.content,
         status: "complete",
         createdAt: new Date(this.now()).toISOString(),
         steering: true,
       };
+      steerSent = true;
       const result = await sidecar.call<{ accepted?: boolean }>("agent.steer", {
         sessionId,
         expectedTurnId: request.turnId,
@@ -394,7 +451,12 @@ export class RuntimeService implements RuntimePort {
       return { accepted: result?.accepted !== false };
     } catch (error) {
       this.options.log("warn", "steer failed", { sessionId, turnId: request.turnId, error: String(error) });
-      return { accepted: false };
+      const code = errorCodeOf(error);
+      // Context, attachment, and turn-state refusals happen before the steer
+      // RPC can mutate the turn, so the row stays a boundary delivery. Only a
+      // failure of the steer RPC itself has an unknown outcome.
+      if (!steerSent || code === "TURN_NOT_FOUND" || code === "AGENT_BUSY") return { accepted: false };
+      throw error;
     }
   }
 
@@ -445,7 +507,7 @@ export class RuntimeService implements RuntimePort {
     const host = this.requireHost();
     const sidecar = this.requireSidecar();
     const settings = await host.call<Record<string, unknown>>("settings.get");
-    const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", { id: sessionId });
+    const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", { id: sessionId, ...SESSION_METADATA_WINDOW });
     if (!detail.session) throw typedError("Session not found", ErrorCodes.NOT_FOUND);
     const launch = await this.options.launch.resolve(sessionId, detail.session, settings ?? {});
     sidecar.setProjectInstructionRoot(sessionId, launch.projectPath);
@@ -460,6 +522,7 @@ export class RuntimeService implements RuntimePort {
       if (!isRpcTimeoutError(error)) throw error;
       const settled = await host.call<{ session?: Record<string, unknown> | null }>("session.get", {
         id: sessionId,
+        ...SESSION_METADATA_WINDOW,
       });
       const landed = compactionRecordId(settled.session);
       if (landed === startedWith) throw error;

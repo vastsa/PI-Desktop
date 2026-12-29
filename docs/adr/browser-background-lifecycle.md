@@ -46,8 +46,10 @@ migration or restart DOM persistence.
 
 - Users can collapse the panel, switch conversations, and reload the shell while
   the browser stays usable.
-- Memory stays allocated until the page's explicit owner closes it, and restart or
-  guest-crash recovery does not promise unsaved DOM.
+- Memory stays allocated until the page's explicit owner closes it, or until it
+  sits hidden and unused for 30 minutes
+  ([idle page release](browser-idle-page-release.md)); restart or guest-crash
+  recovery does not promise unsaved DOM.
 
 ## Alternatives
 

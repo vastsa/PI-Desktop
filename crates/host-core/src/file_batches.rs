@@ -12,6 +12,9 @@ use crate::file_resources::{is_file_tool, is_write, FileResources};
 const MAX_CALLS: usize = 512;
 const MAX_BATCH_CALLS: usize = 128;
 const MAX_ARGUMENT_BYTES: usize = 32 * 1024 * 1024;
+/// Provider-issued tool-call ids are opaque tokens (e.g. OpenAI Responses
+/// composites `call_<id>|<item_id>`), not Host identifiers.
+const MAX_TOOL_CALL_ID_BYTES: usize = 64 * 1024;
 const UNUSED_TTL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -56,9 +59,11 @@ impl FileBatches {
         self.sweep();
         if !is_file_tool(&call.tool_name)
             || call.ordinal > 100_000
-            || [&call.session_id, &call.batch_id, &call.tool_call_id]
+            || [&call.session_id, &call.batch_id]
                 .iter()
                 .any(|s| s.is_empty() || s.len() > 256)
+            || call.tool_call_id.is_empty()
+            || call.tool_call_id.len() > MAX_TOOL_CALL_ID_BYTES
             || call
                 .delegation_id
                 .as_ref()
@@ -67,9 +72,12 @@ impl FileBatches {
         {
             return Err("invalid file batch call");
         }
+        // The retained-bytes budget also covers the provider id, so a larger
+        // id bound cannot grow resident memory past MAX_ARGUMENT_BYTES.
         let bytes = serde_json::to_vec(&call.args)
             .map_err(|_| "invalid arguments")?
-            .len();
+            .len()
+            + call.tool_call_id.len();
         if self.slots.len() >= MAX_CALLS
             || self.argument_bytes.saturating_add(bytes) > MAX_ARGUMENT_BYTES
         {
@@ -388,5 +396,65 @@ mod tests {
         assert!(r.register(call(0, "Write")).is_err());
         r.seal("b", "s").unwrap();
         assert!(r.register(call(1, "Write")).is_err());
+    }
+
+    fn call_with_id(ordinal: u32, id: String) -> BatchCall {
+        BatchCall {
+            tool_call_id: id,
+            ..call(ordinal, "Read")
+        }
+    }
+
+    #[test]
+    fn provider_tool_call_ids_are_not_bound_by_the_internal_id_budget() {
+        let mut r = FileBatches::default();
+        // OpenAI Responses-style composite: `call_<id>|<item_id>`, 458 bytes.
+        let composite = format!("call_{}|{}", "c".repeat(32), "i".repeat(420));
+        assert_eq!(composite.len(), 458);
+        let ticket = r.register(call_with_id(0, composite.clone())).unwrap();
+        r.register(call_with_id(1, "x".repeat(257))).unwrap();
+        r.register(call_with_id(2, "y".repeat(MAX_TOOL_CALL_ID_BYTES)))
+            .unwrap();
+        r.seal("b", "s").unwrap();
+        let args = json!({"path":"a"});
+        r.begin(&ticket, "s", None, &composite, "Read", &args)
+            .unwrap();
+    }
+
+    #[test]
+    fn provider_tool_call_ids_must_be_non_empty_and_bounded() {
+        let mut r = FileBatches::default();
+        assert!(r.register(call_with_id(0, String::new())).is_err());
+        assert!(r
+            .register(call_with_id(0, "z".repeat(MAX_TOOL_CALL_ID_BYTES + 1)))
+            .is_err());
+        let internal = BatchCall {
+            batch_id: "b".repeat(257),
+            ..call(0, "Read")
+        };
+        assert!(r.register(internal).is_err());
+        assert!(r.slots.is_empty());
+    }
+
+    #[test]
+    fn retained_provider_tool_call_ids_count_toward_the_registry_byte_budget() {
+        let mut r = FileBatches::default();
+        let per_call =
+            MAX_TOOL_CALL_ID_BYTES + serde_json::to_vec(&json!({"path":"a"})).unwrap().len();
+        let fit = MAX_ARGUMENT_BYTES / per_call;
+        assert!(
+            fit < MAX_CALLS,
+            "the byte budget, not the call count, must bind"
+        );
+        for index in 0..fit {
+            let mut id = format!("{index}|");
+            id.extend(std::iter::repeat_n('x', MAX_TOOL_CALL_ID_BYTES - id.len()));
+            let mut c = call_with_id(index as u32, id);
+            c.batch_id = format!("b{}", index / MAX_BATCH_CALLS);
+            r.register(c).unwrap();
+        }
+        let mut overflow = call_with_id(fit as u32, "o".repeat(MAX_TOOL_CALL_ID_BYTES));
+        overflow.batch_id = format!("b{}", fit / MAX_BATCH_CALLS);
+        assert_eq!(r.register(overflow), Err("file batch registry is full"));
     }
 }

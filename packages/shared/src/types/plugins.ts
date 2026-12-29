@@ -141,8 +141,13 @@ export type PluginViewMeta = {
   icon?: string;
   order: number;
   acceptsTranscriptSelection?: boolean;
+  /** Optional sibling work-panel view for this sidebar shortcut in a local chat. */
+  dockTarget?: string;
   /** `"sidebar"` views are full pages opened from the sidebar, not work panel tabs. */
   placement: PluginViewPlacement;
+  /** Initial work-panel presentation. */
+  layout?: "focus" | "wideSplit" | "split";
+  sidebarEntry?: boolean;
   /** One live instance for the app, per project, or per conversation. */
   scope: PluginViewScope;
 };
@@ -153,7 +158,10 @@ export type ContextCardGroup = {
   id: string;
   title: string;
   previewCount: number;
-  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string }[];
+  layout?: "inlineList";
+  maxVisibleRows?: number;
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue";
+  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string; additions?: number; deletions?: number; value?: string }[];
   onAction?: string;
   generation: string;
 };
@@ -250,6 +258,8 @@ export type PluginCapability =
   | "bus"
   /** `contributes.agentExtensions`: ExtensionAPI modules in the agent process. */
   | "agentExtension"
+  /** `contributes.experts`: Session Experts with private tools/MCP/skills and turn checks. */
+  | "experts"
   /** `manifest.renderer`: the plugin ships a renderer slot entry (`docs/plugin-plan/ui/`). */
   | "rendererUi"
   /** A plugin contributes explicit Composer text actions. */
@@ -262,6 +272,7 @@ export type PluginCapability =
  * it from the next plugin list.
  */
 export type PluginRendererDescriptor = {
+  activateOn?: { slot: "toolCard" | "blockRenderer" | "composerTrigger"; key: string }[];
   /** Renderer module path relative to the plugin root. */
   entry: string;
   /**
@@ -348,7 +359,19 @@ export type PluginServiceStatus = {
   updatedAt: number;
 };
 
+export type HostUiSlot = {
+  id: string;
+  slot: "userAction" | "assistantAction" | "composerControl";
+  position: "left" | "right";
+  title: string | PluginLocalizedString;
+  order?: number;
+  command?: string;
+  items?: { title: string | PluginLocalizedString; command: string }[];
+  tone?: "neutral" | "success" | "warning" | "error";
+};
+
 export type PluginSummary = {
+  uiSlots?: HostUiSlot[];
   id: string;
   name: string;
   version: string;
@@ -398,6 +421,7 @@ export type PluginSummary = {
   /** Live state of the plugin's `contributes.agentExtensions` modules, from
    * the most recent session that loaded them (spec 07-plugins/16 §11). */
   agentExtension?: PluginAgentExtensionStatus;
+  contextStrategies?: import("../trusted-extensions.js").ContextStrategyDescriptor[];
 };
 
 /** What the agent process reported for one plugin's ExtensionAPI modules. */

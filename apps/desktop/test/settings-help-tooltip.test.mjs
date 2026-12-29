@@ -113,19 +113,13 @@ test("the help tooltip wraps instead of running off its anchor", () => {
   );
 });
 
-test("the row explanations survive the move into the tooltip", () => {
-  for (const key of [
-    "settings.permissionModeDesc",
-    "settings.modeDesc",
-    "settings.enterToSendDesc",
-    "settings.feedbackDesc",
-  ]) {
-    assert.match(
-      destinationPages,
-      new RegExp(`description=\\{t\\("${key.replace(/\./g, "\\.")}"\\)\\}`),
-      `${key} should still be the row's explanation`,
-    );
-  }
+test("explanations stay on complex settings while direct controls need no extra help", () => {
+  assert.match(destinationPages, /description=\{t\("settings\.permissionModeDesc"\)\}/);
+  assert.match(destinationPages, /<SettingsRow title=\{t\("settings\.mode"\)\}>\s*<SegmentedControl/);
+  assert.match(destinationPages, /<SettingsRow title=\{t\("settings\.feedback"\)\}>\s*<Button/);
+  assert.match(destinationPages, /<SettingsRow title=\{t\("settings\.enterToSend"\)\}>\s*<SegmentedControl/);
+  assert.match(destinationPages, /value=\{settings\.enterToSend \? "enter" : "mod-enter"\}/);
+  assert.match(destinationPages, /saveSettings\(\{ enterToSend: value === "enter" \}\)/);
   assert.match(
     primitives,
     /description=\{t\("settings\.largePasteThresholdDesc"\)\}/,

@@ -26,6 +26,7 @@ import type { AppUpdater, UpdateInfo, ProgressInfo } from "electron-updater";
 import {
   formatChangelogNotes,
   IPC,
+  type UpdateChannel,
   type UpdatePreference,
   type UpdateState,
 } from "@pi-desktop/shared";
@@ -45,7 +46,9 @@ import {
 import {
   resolveDefaultUpdatePreference,
   resolveEffectiveUpdatePreference,
+  resolveStoredUpdateChannel,
   resolveStoredUpdatePreference,
+  resolveUpdateChannelPolicy,
   resolveUpdateMode as resolveUpdateModePolicy,
   supportsAutomaticUpdates,
   type WindowsDistribution,
@@ -83,6 +86,7 @@ export const MANUAL_CHECK_TIMEOUT_MS = 15_000;
 
 export type UpdaterSettings = {
   updatePreference?: unknown;
+  updateChannel?: unknown;
   lastNotifiedUpdateVersion?: unknown;
   updateDismissedVersion?: unknown;
 };
@@ -132,16 +136,29 @@ export class AppUpdaterController {
   private readonly manualReminderTracker = new ManualUpdateReminderTracker();
   private preference: UpdatePreference;
   private preferenceRevision = 0;
+  private channel: UpdateChannel;
+  /** Bumped on a channel switch so a late settings read cannot undo it. */
+  private channelRevision = 0;
+  /** Settles with the running check so a channel switch can wait for it. */
+  private checkInFlight: Promise<void> | null = null;
   private settingsReady: Promise<void> | null = null;
   private autoCheckStarted = false;
   private disposed = false;
   private state: UpdateState;
   /** Version whose notice the user dismissed; cleared when a new one appears. */
   private dismissedVersion?: string;
+  /**
+   * Version whose notice was hidden for this session only (#2725). Separate
+   * from the persisted `dismissedVersion` so a session dismissal survives
+   * `update-downloaded` for the same version without ever blocking installs.
+   */
+  private sessionDismissedVersion?: string;
   private activeDownloadCancellation?: {
     version: string;
     cancel: () => void;
+    settled: Promise<void>;
   };
+  private cancelledDownload: Promise<void> | null = null;
   private manualRequested = false;
   private initialTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
@@ -206,6 +223,7 @@ export class AppUpdaterController {
       distribution,
     );
     this.preference = this.defaultPreference;
+    this.channel = "stable";
     this.automaticSupported = supportsAutomaticUpdates(
       platform,
       isPackaged,
@@ -257,6 +275,7 @@ export class AppUpdaterController {
       mode,
       preference: this.preference,
       defaultPreference: this.defaultPreference,
+      channel: this.channel,
       automaticSupported: this.automaticSupported,
       manualReminder: false,
       status: "idle",
@@ -275,6 +294,7 @@ export class AppUpdaterController {
   private ensureSettingsLoaded(): Promise<void> {
     if (this.settingsReady) return this.settingsReady;
     const preferenceRevision = this.preferenceRevision;
+    const channelRevision = this.channelRevision;
     this.settingsReady = (async () => {
       if (!this.readUpdateSettings) {
         this.applyPreference(this.preference, false);
@@ -308,6 +328,10 @@ export class AppUpdaterController {
         );
         if (preferenceRevision === this.preferenceRevision) {
           this.applyPreference(preference, false);
+        }
+        const channel = resolveStoredUpdateChannel(settings.updateChannel);
+        if (channelRevision === this.channelRevision) {
+          void this.applyChannel(channel, false);
         }
       } catch (error) {
         this.logger.app("updater", "warn", "update preferences unavailable", {
@@ -379,6 +403,9 @@ export class AppUpdaterController {
       }
     }
     this.setState(patch);
+    if (mode === "manual") {
+      this.cancelAutomaticDownload();
+    }
     if (
       checkImmediately &&
       previousMode === "manual" &&
@@ -395,6 +422,89 @@ export class AppUpdaterController {
   }
 
   /**
+   * Sets the release channel. Resolves once the follow-up check settled, so a
+   * settings write and its tests can observe the discovery it produced.
+   */
+  setChannel(channel: UpdateChannel): Promise<void> {
+    if (channel !== "stable" && channel !== "beta") return Promise.resolve();
+    return this.applyChannel(channel, true);
+  }
+
+  private applyChannel(
+    channel: UpdateChannel,
+    checkImmediately: boolean,
+  ): Promise<void> {
+    const changed = channel !== this.channel;
+    const downloadInFlight = this.state.status === "downloading";
+    this.channel = channel;
+    this.applyChannelPolicy();
+    if (!changed) return Promise.resolve();
+    this.channelRevision += 1;
+    const patch: Partial<UpdateState> = { channel };
+    // A release discovered on the previous channel is not a discovery for this
+    // one. A running or staged download keeps its state (#2725); only a notice
+    // that never started downloading is dropped here.
+    if (this.state.status === "available") {
+      patch.status = "idle";
+      patch.availableVersion = undefined;
+      patch.releaseNotes = undefined;
+      patch.progressPercent = undefined;
+      patch.manualReminder = false;
+      patch.dismissed = false;
+    }
+    this.setState(patch);
+    if (!checkImmediately) return Promise.resolve();
+    return this.recheckAfterChannelChange(downloadInFlight);
+  }
+
+  /** Push the channel into electron-updater, including the downgrade reset. */
+  private applyChannelPolicy(): void {
+    const policy = resolveUpdateChannelPolicy(this.channel);
+    this.autoUpdater.allowPrerelease = policy.allowPrerelease;
+    this.autoUpdater.channel = policy.channel;
+    // electron-updater's channel setter forces allowDowngrade, and Host data
+    // does not migrate backwards: an older stable must never replace a newer
+    // prerelease install.
+    this.autoUpdater.allowDowngrade = false;
+  }
+
+  /**
+   * Re-discovers after a channel switch.
+   *
+   * electron-updater runs one check at a time, so a check started on the
+   * previous channel has to settle first: the download it started belongs to
+   * that channel and is cancelled. A download that was already running before
+   * the switch is left alone, and so is a staged installer — both apply from
+   * the next check instead.
+   */
+  private async recheckAfterChannelChange(
+    downloadInFlight: boolean,
+  ): Promise<void> {
+    if (downloadInFlight) return;
+    const inFlight = this.checkInFlight;
+    if (inFlight) await inFlight;
+    if (this.disposed) return;
+    if (this.state.status === "downloading") {
+      this.cancelAutomaticDownload();
+      this.setState({
+        status: this.state.availableVersion ? "available" : "idle",
+        progressPercent: undefined,
+      });
+    }
+    if (this.state.status === "available") {
+      this.setState({
+        status: "idle",
+        availableVersion: undefined,
+        releaseNotes: undefined,
+        progressPercent: undefined,
+        manualReminder: false,
+        dismissed: false,
+      });
+    }
+    await this.check().catch(() => undefined);
+  }
+
+  /**
    * Records the user's decision to stop nudging about `availableVersion`
    * until a newer version is detected (#1317). The banner hides itself from
    * the pushed `dismissed` flag, so the decision survives restarts.
@@ -402,24 +512,47 @@ export class AppUpdaterController {
   async dismiss(): Promise<void> {
     const version = this.state.availableVersion;
     if (!version) return;
+    // Closing a banner for an in-flight (or finished) download must not abort
+    // the update or persist a dismissal (#2725): that permanently locked the
+    // client out of installing that release. Hide the banner for this session
+    // only; a restart or manual check re-surfaces it.
+    if (
+      this.state.status === "downloading" ||
+      this.state.status === "downloaded"
+    ) {
+      // Remember the dismissal per session so a later `update-downloaded`
+      // for the same version does not re-surface the banner mid-session,
+      // while Settings can still install the staged release (#2725).
+      this.sessionDismissedVersion = version;
+      this.setState({ dismissed: true });
+      return;
+    }
     this.dismissedVersion = version;
     if (this.state.mode === "in-app") {
       this.autoUpdater.autoDownload = false;
       this.autoUpdater.autoInstallOnAppQuit = false;
     }
     this.setState({
-      status:
-        this.state.status === "downloading" || this.state.status === "downloaded"
-          ? "available"
-          : this.state.status,
       progressPercent: undefined,
       dismissed: true,
     });
     if (this.activeDownloadCancellation?.version === version) {
-      this.activeDownloadCancellation.cancel();
-      this.activeDownloadCancellation = undefined;
+      this.cancelAutomaticDownload();
     }
     await this.persistDismissedVersionInOrder(version);
+  }
+
+  private cancelAutomaticDownload(): void {
+    const cancellation = this.activeDownloadCancellation;
+    this.activeDownloadCancellation = undefined;
+    if (!cancellation) return;
+    this.cancelledDownload = cancellation.settled;
+    void cancellation.settled.then(() => {
+      if (this.cancelledDownload === cancellation.settled) {
+        this.cancelledDownload = null;
+      }
+    });
+    cancellation.cancel();
   }
 
   private persistDismissedVersionInOrder(version: string | null): Promise<void> {
@@ -441,15 +574,18 @@ export class AppUpdaterController {
     const downloadPromise = result?.downloadPromise;
     const cancellationToken = result?.cancellationToken;
     if (!downloadPromise || !cancellationToken) return;
+    // electron-updater emits `error` or `update-cancelled` before rejecting
+    // this promise. The event handlers own diagnostics and state transitions.
     this.activeDownloadCancellation = {
       version: result.updateInfo.version,
       cancel: () => cancellationToken.cancel(),
+      settled: downloadPromise.then(() => undefined, () => undefined),
     };
-    // electron-updater emits `error` or `update-cancelled` before rejecting
-    // this promise. The event handlers own diagnostics and state transitions.
-    void downloadPromise.catch(() => undefined);
-    if (this.dismissedVersion === result.updateInfo.version) {
-      cancellationToken.cancel();
+    if (
+      this.state.mode !== "in-app" ||
+      this.dismissedVersion === result.updateInfo.version
+    ) {
+      this.cancelAutomaticDownload();
     }
   }
 
@@ -460,12 +596,10 @@ export class AppUpdaterController {
     // Do not let cached updates download or install before Host preferences load.
     this.autoUpdater.autoDownload = false;
     this.autoUpdater.autoInstallOnAppQuit = false;
-    // electron-updater defaults allowPrerelease=true when the installed
-    // version has a prerelease component (e.g. 0.2.0-rc.6). That pins the
-    // GitHub provider to the same custom channel ("rc") and never offers a
-    // newer stable release such as 0.2.2. Always track GitHub's latest
-    // stable release so RC installs can graduate to stable.
-    this.autoUpdater.allowPrerelease = false;
+    // Channel configuration owns allowPrerelease, channel, and allowDowngrade:
+    // the beta channel has to offer prereleases, while the stable channel still
+    // tracks GitHub's latest published release so prerelease installs graduate.
+    this.applyChannelPolicy();
     // Only automatic mode may install on quit; manual mode never hands an
     // installer a no-install/portable directory.
     this.autoUpdater.logger = {
@@ -496,8 +630,16 @@ export class AppUpdaterController {
         this.dismissedVersion = undefined;
         void this.persistDismissedVersionInOrder(null);
       }
-      const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      if (this.sessionDismissedVersion !== info.version) {
+        this.sessionDismissedVersion = undefined;
+      }
+      const dismissed =
+        this.dismissedVersion === info.version ||
+        this.sessionDismissedVersion === info.version;
+      // A session banner dismissal (#2725) only hides the notice; it must not
+      // stop automatic download or install-on-quit for a re-detected version.
+      const automatic =
+        this.state.mode === "in-app" && this.dismissedVersion !== info.version;
       this.autoUpdater.autoDownload = automatic;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({
@@ -528,6 +670,7 @@ export class AppUpdaterController {
     });
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
+      if (this.cancelledDownload) return;
       if (this.dismissedVersion === this.state.availableVersion) return;
       this.setState({
         status: "downloading",
@@ -538,15 +681,31 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
-      const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      const sessionDismissed = this.sessionDismissedVersion === info.version;
+      const dismissed =
+        this.dismissedVersion === info.version || sessionDismissed;
+      // Install-on-quit follows the automatic-update policy only: a session
+      // banner dismissal (#2725) hides the ready banner but must not disable
+      // installing the completed release at quit. Only a legacy persisted
+      // opt-out (or manual mode) keeps install-on-quit off.
+      const automatic =
+        this.state.mode === "in-app" &&
+        this.dismissedVersion !== info.version &&
+        !this.cancelledDownload;
       this.activeDownloadCancellation = undefined;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
+      // A session dismissal (#2725) keeps the banner hidden but must not
+      // downgrade the staged release: Settings can still install it, while
+      // a persisted dismissal stays on the available/manual path.
+      const staged =
+        this.state.mode === "in-app" &&
+        (automatic || sessionDismissed) &&
+        !this.cancelledDownload;
       this.setState({
-        status: automatic ? "downloaded" : "available",
+        status: staged ? "downloaded" : "available",
         availableVersion: info.version,
         releaseNotes: this.notesFor(info.version),
-        progressPercent: automatic ? 100 : undefined,
+        progressPercent: staged ? 100 : undefined,
         dismissed,
         manualReminder: automatic
           ? false
@@ -596,6 +755,7 @@ export class AppUpdaterController {
   /** User- or schedule-triggered check. Resolves with the settled state. */
   async check(options: { manual?: boolean } = {}): Promise<UpdateState> {
     await this.ensureSettingsLoaded();
+    await this.cancelledDownload;
     if (this.state.mode === "disabled") {
       throw new Error("updates are disabled in development builds");
     }
@@ -604,9 +764,30 @@ export class AppUpdaterController {
       this.state.status === "downloading" ||
       this.state.status === "downloaded"
     ) {
+      // A download is already in flight or staged, so there is nothing to
+      // re-check. But an explicit manual check is still an explicit request
+      // to reconsider a dismissed release (#2725): clear a session-only
+      // banner dismissal so the banner comes back once the download
+      // settles, without touching the staged download or install-on-quit.
+      // Only the session flag is cleared here: nothing is persisted and no
+      // download is restarted.
+      if (options.manual && this.sessionDismissedVersion) {
+        this.sessionDismissedVersion = undefined;
+        this.setState({ dismissed: false });
+      }
       return this.state;
     }
     this.manualRequested = Boolean(options.manual);
+    // A manual check is an explicit request to reconsider a dismissed release,
+    // so clear the banner dismissal (#2725) instead of staying locked out.
+    if (options.manual && (this.dismissedVersion || this.sessionDismissedVersion)) {
+      this.dismissedVersion = undefined;
+      void this.persistDismissedVersionInOrder(null);
+      this.sessionDismissedVersion = undefined;
+      this.autoUpdater.autoDownload = this.state.mode === "in-app";
+      this.autoUpdater.autoInstallOnAppQuit = this.state.mode === "in-app";
+      this.setState({ dismissed: false });
+    }
     const timeoutMs = this.manualRequested
       ? MANUAL_CHECK_TIMEOUT_MS
       : AUTO_CHECK_TIMEOUT_MS;
@@ -615,6 +796,14 @@ export class AppUpdaterController {
       // first-window path. The race only bounds *our* wait; electron-updater
       // may still finish later and emit available/up-to-date.
       const checkPromise = this.autoUpdater.checkForUpdates();
+      const tracked = checkPromise.then(
+        () => undefined,
+        () => undefined,
+      );
+      this.checkInFlight = tracked;
+      void tracked.then(() => {
+        if (this.checkInFlight === tracked) this.checkInFlight = null;
+      });
       void checkPromise.then(
         (result) => this.trackAutomaticDownload(result),
         () => undefined,
@@ -647,11 +836,19 @@ export class AppUpdaterController {
 
   /** Explicit download for in-app installs when a check was manual-only. */
   async download(): Promise<UpdateState> {
+    await this.cancelledDownload;
     if (this.state.mode !== "in-app") {
       throw new Error("in-app download is not supported on this install");
     }
     if (this.state.status === "downloading" || this.state.status === "downloaded") {
       return this.state;
+    }
+    // An explicit download overrides any banner dismissal (#2725).
+    if (this.dismissedVersion || this.sessionDismissedVersion) {
+      this.dismissedVersion = undefined;
+      void this.persistDismissedVersionInOrder(null);
+      this.sessionDismissedVersion = undefined;
+      this.setState({ dismissed: false });
     }
     await this.autoUpdater.downloadUpdate();
     return this.state;

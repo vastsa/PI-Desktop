@@ -54,3 +54,28 @@ test("a local session still resolves the visualize skill", async () => {
     assert.equal(resolution.command.skillId, "pi-desktop/visualize");
   });
 });
+
+test("switching remote host while resolving refuses a late command from the previous binding", async () => {
+  const original = api.composerCommands;
+  const activate = hostKey => useAppStore.setState({
+    workspace: { path: "remote-project:group" },
+    activeSessionId: "target",
+    sessions: [{ id: "target", projectPath: "remote-project:group", remoteWorkspace: { hostKey, path: "/same" } }],
+  });
+  const pending = [];
+  api.composerCommands = query => new Promise(resolve => pending.push({ query, resolve }));
+  try {
+    activate("one");
+    const first = resolveComposerCommand(MINE.name);
+    activate("two");
+    const second = resolveComposerCommand(MINE.name);
+    assert.equal(pending.length, 2);
+    assert.equal(pending[1].query.sessionId, "target");
+    pending[1].resolve({ commands: [] });
+    assert.equal((await second).status, "unknown");
+    pending[0].resolve({ commands: [MINE] });
+    assert.equal((await first).status, "unavailable");
+  } finally {
+    api.composerCommands = original;
+  }
+});

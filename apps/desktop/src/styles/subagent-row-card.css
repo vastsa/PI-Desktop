@@ -111,7 +111,7 @@
   color: var(--ds-error);
 }
 
-.subagent-row-card[data-status="timed_out"] .subagent-row-card-status {
+.subagent-row-card:is([data-status="timed_out"], [data-status="unconfirmed"]) .subagent-row-card-status {
   color: var(--ds-warning);
 }
 

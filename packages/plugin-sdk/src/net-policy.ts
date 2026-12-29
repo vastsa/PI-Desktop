@@ -145,13 +145,101 @@ export function isNetSocketUrlAllowed(url: string, domains: readonly string[]): 
 }
 
 /**
+ * Parse an IPv6 literal (with optional trailing dotted IPv4) into 8 16-bit groups.
+ */
+function parseIpv6Groups(host: string): number[] | undefined {
+  if (!host.includes(":")) return undefined;
+  const halves = host.split("::");
+  if (halves.length > 2) return undefined;
+  const hasCompression = halves.length === 2;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = hasCompression && halves[1] ? halves[1].split(":") : [];
+  const tokens = [...head, ...tail];
+  if (tokens.some((token) => !token)) return undefined;
+
+  const expanded: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token.includes(".")) {
+      if (i !== tokens.length - 1) return undefined;
+      const ipv4 = parseIpv4Octets(token);
+      if (!ipv4) return undefined;
+      expanded.push(
+        (((ipv4[0]! << 8) | ipv4[1]!) >>> 0).toString(16),
+        (((ipv4[2]! << 8) | ipv4[3]!) >>> 0).toString(16),
+      );
+    } else {
+      expanded.push(token);
+    }
+  }
+
+  if (hasCompression) {
+    const fill = 8 - expanded.length;
+    if (fill < 1) return undefined;
+    expanded.splice(head.length, 0, ...Array.from({ length: fill }, () => "0"));
+  } else if (expanded.length !== 8) {
+    return undefined;
+  }
+
+  if (expanded.length !== 8) return undefined;
+  const groups: number[] = [];
+  for (const part of expanded) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
+    groups.push(parseInt(part, 16));
+  }
+  return groups;
+}
+
+function parseIpv4Octets(host: string): [number, number, number, number] | undefined {
+  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return undefined;
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])] as const;
+  if (octets.some((n) => n < 0 || n > 255)) return undefined;
+  return [octets[0], octets[1], octets[2], octets[3]];
+}
+
+/**
  * Whether `host` is a cloud metadata endpoint. The `net.anyHost` grant never
  * reaches these: their answers are instance credentials, and wide egress
  * exists to keep a plugin from exfiltrating exactly that. A declared allowlist
  * entry keeps today's behavior — tooling warns about it, it stays valid.
  */
 export function isMetadataNetHost(host: string): boolean {
-  return CLOUD_METADATA_HOSTS.has(host.trim().toLowerCase().replace(/\.$/, ""));
+  const raw = host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!raw) return false;
+  if (CLOUD_METADATA_HOSTS.has(raw)) return true;
+
+  const directIpv4 = parseIpv4Octets(raw);
+  if (directIpv4) {
+    return directIpv4[0] === 169 && directIpv4[1] === 254;
+  }
+
+  const groups = parseIpv6Groups(raw);
+  if (!groups) return false;
+
+  // AWS EC2 IPv6 metadata endpoint fd00:ec2::254 in any compressed/expanded form.
+  if (
+    groups[0] === 0xfd00 &&
+    groups[1] === 0x0ec2 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0 &&
+    groups[6] === 0 &&
+    groups[7] === 0x0254
+  ) {
+    return true;
+  }
+
+  // IPv4-mapped (::ffff:a.b.c.d / ::ffff:aabb:ccdd) and IPv4-compatible (::a.b.c.d / ::aabb:ccdd).
+  const isZeroPrefix =
+    groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0;
+  if (isZeroPrefix && (groups[5] === 0xffff || groups[5] === 0)) {
+    const first = (groups[6]! >> 8) & 0xff;
+    const second = groups[6]! & 0xff;
+    return first === 169 && second === 254;
+  }
+  return false;
 }
 
 /** What a plugin's egress decision needs: its allowlist plus the anyHost grant. */

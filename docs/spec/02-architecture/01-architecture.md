@@ -32,7 +32,7 @@ PI-Desktop uses a layered desktop architecture:
 ## 2. Design principles
 
 1. **UI and privileged runtime are separated**
-2. **Rust owns host/system capabilities, durable mode, and approval policy**
+2. **Rust owns host/system capabilities, durable three-axis session state, and approval policy**
 3. **pi owns model/agent loop semantics**
 4. **Renderer is unprivileged**
 5. **All cross-boundary contracts are typed**
@@ -64,8 +64,11 @@ not pass through Rust host-core or the agent sidecar (D120 / ADR 0022).
 - workspace path enforcement
 - builtin tool execution
 - permission policy evaluation
-- durable session mode resolution (`agent | plan`)
-- plan approval records, requests, and atomic Plan → Agent transition
+- durable three-axis [session state](../03-runtime/10-session-state-machine.md)
+  resolution (`BaseMode` `agent | ptc`, `SessionExpertBinding`, and exclusive
+  `SessionTaskSlot` `none | plan | goal`)
+- plan approval records, requests, and atomic Plan approval-to-execution
+  transitions preserving Base Mode (`Agent` or `PTC`)
 - plugin install/registry/lifecycle services
 - sqlite adapters / secure storage glue
 - audit logs
@@ -127,33 +130,38 @@ specified but unscheduled.
 4. UI renders text deltas
 5. On tool call:
  5.1 pi requests tool execution via host bridge
-  5.2 Rust resolves the durable session mode and evaluates the authoritative
-      Plan/Goal/Agent tool policy before permission modes
-  5.3 UI confirms if required, including a separate Plan/Goal approval request and
-      the selected shell identity for Bash
+ 5.2 Rust resolves the durable three-axis session state (`BaseMode`
+     `agent | ptc`, `SessionExpertBinding`, and exclusive `SessionTaskSlot`
+     `none | plan | goal`) and evaluates the authoritative tool policy
+     (including PTC's Agent policy or the active stage) before permission modes
+ 5.3 UI confirms if required, showing the selected shell identity for Bash.
+     Plan submission has a separate approval. New Goal runs use stage gates.
  5.4 Rust resolves the durable session's project and executes the tool in that
      workspace sandbox (never whichever sidebar tab is currently active)
  5.5 result returns to pi runtime
 6. turn ends; session persistence updates
 ```
 
-When the same Agent calls `SubmitPlan`, host-core preserves the exact Markdown
-bytes in a new immutable `<workspaceRoot>/.pi/plan/*.md` artifact, records its
-relative path/hash/size and structured title/question in `plan_approvals`, and
-waits for `plans.resolve`. The approval card opens that artifact. Approval
-atomically changes the durable session to Agent with the selected permission
-mode and queues a fresh execution turn. Reject, expiry, host/sidecar crash, and
-persistence failure grant no execution capability. A startup transaction
-interrupts pending approvals and queued/running execution fields before RPC
-service, with no replay; an already-approved interrupted execution leaves the
-session in Agent.
+When the same Agent calls `SubmitPlan`, host-core writes or updates the
+session's single `<workspaceRoot>/.pi/plan/*.md` file in place, records its
+relative path plus an immutable per-approval snapshot/hash/size and structured
+title/question in `plan_approvals`, and waits for `plans.resolve`. The approval
+card opens that file. Approval atomically preserves the session's Base Mode
+(`Agent` or `PTC`), advances the Plan task slot to executing with the selected
+permission mode, and queues a fresh execution turn. Reject, expiry,
+host/sidecar crash, and persistence failure grant no execution capability. A
+startup transaction interrupts pending approvals and queued/running execution
+fields before RPC service, with no replay; an already-approved interrupted
+execution preserves the session's Base Mode (`Agent` or `PTC`) and releases the
+task slot to `none`.
 
 The renderer may display Plan state and approval UI, but it is only a projection
 of live host/runtime events for the current renderer lifetime. It retains the
 latest proposal/execution snapshot per session in renderer memory; a renderer
 reload rehydrates only a still-pending row through `plans.pending`, not a
-terminal approval or execution card. It cannot authorize a tool or choose a mode
-for host policy by sending a conflicting request field.
+terminal approval or execution card. It cannot authorize a tool or override the
+durable Base Mode, Expert binding, or Task Slot for host policy by sending a
+conflicting request field.
 
 The renderer may retain several project tabs, but this does not create several
 host workspace singletons. One project supplies visible shell context;

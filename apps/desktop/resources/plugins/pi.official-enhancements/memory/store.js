@@ -7,7 +7,7 @@ const { DEFAULTS, LIMITS, fail, validateDocument } = require("./model.js");
 
 /** The one document shape this build reads and writes. */
 function emptyDocument() {
-  return { schemaVersion: 3, settings: { ...DEFAULTS }, entries: [], proposals: [] };
+  return { schemaVersion: 3, settings: { ...DEFAULTS }, entries: [] };
 }
 
 // The service serializes operations. Only rename publishes a new snapshot.

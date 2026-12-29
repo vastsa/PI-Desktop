@@ -505,7 +505,9 @@ function fauxModelRuntime() {
 }
 
 describe("native continuation review regressions", () => {
-  it.each([true, false])("uses the native SDK telemetry preference for 1.5 attribution (%s)", async (enabled) => {
+  // Pi 1.7 removed the install-telemetry setting; a leftover value no longer
+  // changes the SDK-managed attribution of native sessions.
+  it.each([true, false])("uses the native SDK identity regardless of a legacy telemetry setting (%s)", async (enabled) => {
     const f = await configuredFixture();
     const settingsPath = join(f.agentDir, "settings.json");
     const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
@@ -524,8 +526,8 @@ describe("native continuation review regressions", () => {
       expect(identities).toHaveLength(1);
       expect(identities[0]).toMatchObject({
         userAgent: "detailed",
-        version: "1.5.2",
-        attribution: enabled ? PI_ATTRIBUTION : null,
+        version: "1.11.0",
+        attribution: PI_ATTRIBUTION,
       });
     } finally {
       service.disposeAll();
@@ -852,12 +854,17 @@ describe("native fork children", () => {
         void gate.then(() => { const message = response(); stream.push({ type: "done", reason: "stop", message }); stream.end(message); });
         return stream;
       });
-      await service.prompt(summary.id, "hold the turn", () => {});
+      expect(service.hasActiveTurn()).toBe(false);
+      const opening = service.prompt(summary.id, "hold the turn", () => {});
+      expect(service.hasActiveTurn()).toBe(true);
+      await opening;
       await expect.poll(() => service.status(summary.id).status.isRunning).toBe(true);
+      expect(service.hasActiveTurn()).toBe(true);
       expect(errorCode(() => service.fork({ id: summary.id }))).toBe("AGENT_BUSY");
       expect(groupEntries(f.group)).toEqual(before);
       release();
       await expect.poll(() => service.status(summary.id).status.isRunning).toBe(false);
+      expect(service.hasActiveTurn()).toBe(false);
     } finally { service.disposeAll(); }
 
 

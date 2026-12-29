@@ -50,7 +50,7 @@ function start(directory = dataDir) {
   const childHost = new HostProcess({ binaryPath, dataDir: directory, onStderr: (text) => process.stderr.write(text) });
   const call = childHost.call.bind(childHost);
   childHost.call = (method, params, ...rest) => {
-    if (["session.deleteMessage", "session.retractPendingPrompt", "session.activateRevision"].includes(method)) {
+    if (["session.deleteMessage", "session.retractPendingPrompt"].includes(method)) {
       const bytes = Buffer.byteLength(JSON.stringify({ method, params }));
       largestMutationBytes = Math.max(largestMutationBytes, bytes);
       assert.ok(bytes < 512, "existing-history operations must contain IDs, never image history");
@@ -132,7 +132,6 @@ try {
   }
   const largeCount = expected.length;
   console.log(JSON.stringify({ phase: "large-history-built", uniqueBytes, images: largeCount - 1 }));
-  await host.call("session.saveActiveRevision", { sessionId: largeId });
   const tip = { id: "delete-tip", role: "assistant", content: "Delete only this row", createdAt };
   await append(largeId, tip);
   assert.equal((await harness.deleteMessage({ sessionId: largeId, messageId: tip.id })).deletedCount, 1);
@@ -142,23 +141,18 @@ try {
   await host.call("session.endTurn", { turnId, status: "aborted", createNotification: false });
   assert.equal((await harness.retractPendingPrompt({ sessionId: largeId, userMessageId: pending.id, turnId })).retracted, true);
   assert.equal((await harness.retractPendingPrompt({ sessionId: largeId, userMessageId: pending.id, turnId })).retracted, false);
-  // A late user turn has a small branch but a >64 MiB image prefix. Switch
-  // its revisions without uploading that prefix, then remove only that turn.
+  // A late user turn has a small tail but a >64 MiB image prefix. Regenerate
+  // it without uploading that prefix: the discarded answer is gone for good and
+  // the rewrite response carries no answer-version metadata.
   const branchUser = { id: "branch-user", role: "user", content: "Regenerate this turn", createdAt };
   const branchAnswer = { id: "branch-answer", role: "assistant", content: "original answer", createdAt };
   await append(largeId, branchUser); await append(largeId, branchAnswer);
-  const archived = await host.call("session.truncateFrom", { sessionId: largeId, fromMessageId: branchUser.id });
-  assert.ok(archived.revision, "regenerate must archive the removed branch");
-  await append(largeId, { ...branchUser, id: "new-branch-user", revisionRootId: branchUser.id, revisionCount: archived.revision.revisionCount, activeRevision: archived.revision.activeRevision });
+  const truncatedBranch = await host.call("session.truncateFrom", { sessionId: largeId, fromMessageId: branchUser.id });
+  assert.equal(truncatedBranch.discardedCount, 2);
+  assert.equal(truncatedBranch.revision, undefined, "no answer-version archive is exposed");
+  await append(largeId, { ...branchUser, id: "new-branch-user", content: "Regenerated prompt" });
   await append(largeId, { ...branchAnswer, id: "new-branch-answer", content: "new answer" });
-  const saved = await host.call("session.saveActiveRevision", { sessionId: largeId });
-  assert.ok(saved.saved, "automatic archival remains Host-owned");
-  const revisions = await host.call("session.listRevisions", { sessionId: largeId, rootUserId: branchUser.id });
-  const selected = await harness.activateRevision({ sessionId: largeId, rootUserId: branchUser.id, revisionIndex: revisions.revisions[0].revisionIndex, requireCanonicalPrefix: true });
-  assert.equal(selected.messages.at(-1).content, branchAnswer.content);
-  assert.deepEqual(selected.messages.find((m) => m.id === expected[1].id).toolResult, expected[1].toolResult);
-  assert.equal((await harness.deleteMessage({ sessionId: largeId, messageId: branchUser.id })).deletedCount, 2);
-  await assert.rejects(harness.activateRevision({ sessionId: largeId, rootUserId: "missing-root", revisionIndex: 0, requireCanonicalPrefix: true }));
+  assert.equal((await harness.deleteMessage({ sessionId: largeId, messageId: "new-branch-user" })).deletedCount, 2);
   const fork = await host.call("session.fork", { sessionId: largeId, throughMessageId: expected.at(-1).id });
   assert.equal(fork.session.messages.length, largeCount);
   await host.dispose(); host = start(); await host.handshake();

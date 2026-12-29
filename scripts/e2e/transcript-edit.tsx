@@ -90,8 +90,18 @@ export async function transcriptEditProbe() {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
       setter.call(editor, revised);
       flushSync(() => editor.dispatchEvent(new Event("input", { bubbles: true })));
+      const sentBefore = sent.length;
       host.querySelector<HTMLButtonElement>(".message-edit-submit")!.click();
       await painted();
+      await painted();
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      assert(dialog, `${scenario}: resend must ask for confirmation`);
+      const confirm = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent?.trim() === i18n.t("chat.resendConfirmAction"),
+      );
+      assert(confirm, `${scenario}: confirmation must expose its continue action`);
+      confirm.click();
+      for (let attempt = 0; attempt < 10 && sent.length === sentBefore; attempt++) await painted();
       await painted();
       const request = sent.at(-1);
       assert(request?.content === revised && request.truncateFromMessageId === full.id,

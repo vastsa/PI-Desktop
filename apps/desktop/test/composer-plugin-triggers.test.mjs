@@ -144,6 +144,25 @@ test("a throwing, rejecting, silent or malformed provider collapses to null and 
   }
 });
 
+test("a superseded query aborts the provider, drops late output and does not warn", async () => {
+  const request = new AbortController();
+  let signal;
+  let answer;
+  const match = { trigger: "#", query: "old" };
+  const { value, warnings } = await quietly(() => {
+    const pending = askPluginTrigger((_, active) => {
+      signal = active;
+      return new Promise((resolve) => { answer = resolve; });
+    }, match, "demo.lab", undefined, request.signal);
+    request.abort();
+    return pending;
+  });
+  assert.equal(value, null);
+  assert.equal(signal.aborted, true);
+  assert.equal(warnings.length, 0);
+  answer([{ label: "late" }]);
+});
+
 test("an answer after the timeout is ignored", async () => {
   let answer;
   const { value } = await quietly(() =>

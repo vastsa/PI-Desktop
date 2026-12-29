@@ -46,24 +46,43 @@ export function CopyGeneratedImageButton({ dataUrl, onCopied }: {
   );
 }
 
+type ImageContextMenuOptions = {
+  /** Portal target for the menu; the modal viewer passes its `<dialog>`. */
+  container?: HTMLElement | null;
+  onCopied?: GeneratedImageCopyReporter;
+};
+
 /**
  * Right-click menu for a generated image (card and viewer). It replaces the
  * enclosing turn's menu on the image itself, so a right-click on the picture
  * offers the picture's own actions, as in a browser.
  */
-export function useGeneratedImageContextMenu(dataUrl: string | null, index: number, options: {
-  /** Portal target for the menu; the modal viewer passes its `<dialog>`. */
-  container?: HTMLElement | null;
-  onCopied?: GeneratedImageCopyReporter;
-} = {}) {
+export function useGeneratedImageContextMenu(
+  dataUrl: string | null,
+  index: number,
+  options: ImageContextMenuOptions = {},
+) {
+  const { t } = useTranslation();
+  return useImageContextMenu(dataUrl, {
+    ...options,
+    label: t("settings.generatedImage", { index: index + 1 }),
+    downloadName: generatedImageDownloadName(dataUrl, index),
+  });
+}
+
+/** Copy and download for any image whose bytes are loaded; inert otherwise. */
+export function useImageContextMenu(dataUrl: string | null, options: ImageContextMenuOptions & {
+  label: string;
+  downloadName: string | null;
+}) {
   const { t } = useTranslation();
   const copy = useCopyGeneratedImage(options.onCopied);
   const { contextMenu, openContextMenu, closeContextMenu } = useContextMenu();
-  const downloadName = generatedImageDownloadName(dataUrl, index);
+  const { downloadName } = options;
   const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     if (!dataUrl || !downloadName) return;
     openContextMenu(event, {
-      label: t("settings.generatedImage", { index: index + 1 }),
+      label: options.label,
       items: [
         {
           id: "copy-image",

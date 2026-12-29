@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "pi.expert-release-guard",
+  "name": "Release Guard",
+  "version": "1.2.0",
+  "description": "Second independent multi-version Session Expert plugin demonstrating multi-plugin coexistence, Agent-only baseMode enforcement, isolated per-session ctx.state, and blocked pre-completion checks.",
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "permissions": ["agent.expert"],
+  "engines": { "piDesktop": ">=0.25.0-beta.5" },
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "experts": [
+      {
+        "id": "release-checklist",
+        "label": "Release Checklist",
+        "description": "Agent-only release readiness verifier with coexisting v1.0.0 and v1.2.0.",
+        "avatar": "assets/release-checklist.svg",
+        "latest": "1.2.0",
+        "versions": {
+          "1.0.0": {
+            "entry": "experts/checklist-v1.mjs",
+            "promptFile": "experts/v1_0/prompt.md",
+            "baseModes": {
+              "allowed": ["agent"],
+              "preferred": "agent"
+            },
+            "privateTools": [
+              {
+                "name": "check_changelog",
+                "description": "Check CHANGELOG.md (v1.0.0 schema).",
+                "risk": "low",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "release": { "type": "string" }
+                  }
+                }
+              }
+            ],
+            "roles": {
+              "main": {
+                "tools": ["check_changelog"]
+              }
+            },
+            "checks": [
+              {
+                "id": "release-gate",
+                "appliesTo": ["delivery"],
+                "required": true,
+                "timeoutMs": 15000
+              }
+            ]
+          },
+          "1.2.0": {
+            "entry": "experts/checklist-v1_2.mjs",
+            "promptFile": "experts/v1_2/prompt.md",
+            "baseModes": {
+              "allowed": ["agent"],
+              "preferred": "agent"
+            },
+            "skills": ["skills/release-policy.md"],
+            "privateTools": [
+              {
+                "name": "check_changelog",
+                "description": "Inspect workspace CHANGELOG.md and persist release audit state.",
+                "risk": "low",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "release": { "type": "string" }
+                  },
+                  "required": ["release"]
+                }
+              }
+            ],
+            "roles": {
+              "main": {
+                "tools": ["check_changelog"],
+                "skills": ["skills/release-policy.md"]
+              }
+            },
+            "checks": [
+              {
+                "id": "release-gate",
+                "appliesTo": ["delivery"],
+                "required": true,
+                "timeoutMs": 15000
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -228,6 +228,28 @@ describe("check", () => {
     expect(called.some((m) => m.includes('"net.websocket"'))).toBe(true);
   });
 
+  it("flags headless run grants as high risk and hints at pi.agent.run", async () => {
+    const dir = join(await tempDir(), "agent-run");
+    const grants = ["agent.run", "agent.run.mcp", "agent.run.session", "agent.run.project",
+      "agent.run.project.write", "agent.run.tools", "agent.run.delegate"];
+    await scaffold({ dir, template: "panel-basic" });
+    await editManifest(dir, (m) => { m.permissions = [...(m.permissions ?? []), ...grants]; });
+
+    const result = await check(dir);
+    expect(result.ok).toBe(true);
+    const highRisk = result.warnings.find((w) => w.code === "permission.high-risk");
+    for (const grant of grants) {
+      expect(highRisk?.message).toContain(grant);
+      expect(result.warnings.some((w) => w.code === "permission.unused"
+        && w.message.includes(`"${grant}"`) && w.message.includes("agent.run"))).toBe(true);
+    }
+
+    await writeFile(join(dir, "main.js"),
+      'export async function onLoad() { await pi.agent.run({ modelKey: "demo/model", messages: [] }); }\n', "utf8");
+    const called = await check(dir);
+    expect(called.warnings.some((w) => w.code === "permission.unused" && w.message.includes("agent.run"))).toBe(false);
+  });
+
   it("fails theme assets the installer rejects: package-relative paths (ADR 0255)", async () => {
     const dir = join(await tempDir(), "theme-assets");
     await scaffold({ dir, template: "panel-basic" });

@@ -1,14 +1,14 @@
-import type { AnnouncementRecord } from "./app-overlay-model";
-
 /*
- * Renderer-local memory for the startup guide and the release announcement.
- * Both are presentation state of this window — whether a hint was already
- * seen — so they live in localStorage, like the sidebar width, and never in
- * host-owned settings. A blocked or corrupt store degrades to "not seen".
+ * Renderer-local memory for the startup guide. Whether a hint was already seen
+ * is presentation state of this window, so it lives in localStorage, like the
+ * sidebar width, and never in host-owned settings. A blocked or corrupt store
+ * degrades to "not seen".
+ *
+ * Release update cards keep their own record (features/updates/
+ * update-card-preferences) under the key this module used to own.
  */
 
 export const STARTUP_GUIDE_STORAGE_KEY = "pi.desktop.startupGuide";
-export const ANNOUNCEMENT_STORAGE_KEY = "pi.desktop.announcement";
 
 function storage(): Storage | null {
   try {
@@ -46,20 +46,4 @@ export function loadStartupGuideCompletedVersion(): number {
 
 export function saveStartupGuideCompletedVersion(version: number): void {
   write(STARTUP_GUIDE_STORAGE_KEY, { completedVersion: version });
-}
-
-export function loadAnnouncementRecord(): AnnouncementRecord {
-  const value = read(ANNOUNCEMENT_STORAGE_KEY);
-  const ids = value && typeof value === "object"
-    ? (value as { shownIds?: unknown }).shownIds
-    : undefined;
-  return {
-    shownIds: Array.isArray(ids)
-      ? ids.filter((id): id is string => typeof id === "string")
-      : [],
-  };
-}
-
-export function saveAnnouncementRecord(record: AnnouncementRecord): void {
-  write(ANNOUNCEMENT_STORAGE_KEY, record);
 }

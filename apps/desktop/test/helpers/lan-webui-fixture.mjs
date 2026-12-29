@@ -102,6 +102,45 @@ export function desktop({ dataDir } = {}) {
           },
         };
       }
+      if (method === "worktree.sessionContext") {
+        const session = sessions.find((s) => s.id === params.sessionId);
+        if (!session?.projectPath || params.sessionId === "s-plan") return null;
+        return params.sessionId === "s-a1"
+          ? { branch: "feat/lan-webui-session-context", head: "a5ac0b39de51cc4b902d2c8d9d5e980c8f522d1d" }
+          : { branch: "main", head: "b".repeat(40) };
+      }
+      if (method === "review.sessionFiles") {
+        if (params.sessionId === "s-a1") {
+          return { total: 5, files: [
+            { id: "snap-1", path: "apps/desktop/resources/lan-webui/context.js", root: "workspace", additions: 186, deletions: 0, snapshotIds: ["snap-1"] },
+            { id: "snap-2", path: "apps/desktop/resources/lan-webui/styles.css", root: "/work/a", additions: 214, deletions: 2, snapshotIds: ["snap-2"] },
+            { id: "snap-3", path: "../outside/notes.md", root: "workspace", additions: 1, deletions: 0, snapshotIds: ["snap-3"] },
+            { id: "snap-4", path: "README.md", additions: 2, deletions: 1, snapshotIds: ["snap-4"] },
+            { id: "snap-5", path: "docs/spec/01-product/03-lan-webui-mvp.md", root: "workspace", additions: 5, deletions: 0, snapshotIds: ["snap-5"] },
+          ] };
+        }
+        if (params.sessionId === "s-b1") {
+          return { total: 1, files: [
+            { id: "snap-b1", path: "src/index.ts", root: "workspace", additions: 3, deletions: 1, snapshotIds: ["snap-b1"] },
+          ] };
+        }
+        return { total: 0, files: [] };
+      }
+      if (method === "todos.get") {
+        if (params.sessionId !== "s-a1" && params.sessionId !== "s-b1") {
+          throw Object.assign(new Error("session has no checklist"), { errorCode: "NOT_FOUND" });
+        }
+        if (params.sessionId === "s-b1") {
+          return { sessionId: "s-b1", revision: 0, updatedAt: 0, todos: [] };
+        }
+        return { sessionId: "s-a1", revision: 3, updatedAt: 1, todos: [
+          { content: "Map the session context projection", status: "completed", priority: "high" },
+          { content: "Build the responsive context card", status: "completed", priority: "high" },
+          { content: "Check phone, tablet and desktop layouts", status: "in_progress", priority: "medium" },
+          { content: "Run validation and open the pull request", status: "pending", priority: "medium" },
+          { content: "Drop the placeholder experiment", status: "cancelled", priority: "low" },
+        ] };
+      }
       throw new Error(`unexpected host call ${method}`);
     },
   };
@@ -144,6 +183,13 @@ export function desktop({ dataDir } = {}) {
     channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort", toolResolvePermission: "resolveTool" },
     acquireSessionOperation: async () => () => {},
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
+    // Unpinned sessions run the saved default, Steady; Swift has no reasoning control.
+    async readThinkingTarget({ providerId, modelId }) {
+      const target = providerId ? { providerId, modelId } : { providerId: "local-ai", modelId: "steady-chat" };
+      return target.modelId === "steady-chat"
+        ? { ...target, supportsReasoning: true, supportedThinkingLevels: ["low", "medium", "high"], defaultThinkingLevel: "medium" }
+        : { ...target, supportsReasoning: false, supportedThinkingLevels: ["off"], defaultThinkingLevel: null };
+    },
     activeTurns,
     isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
@@ -154,9 +200,9 @@ export function desktop({ dataDir } = {}) {
         return { session: { id } };
       }
       if (channel === "configure") {
-        const [id, { providerId, modelId }] = args;
+        const [id, { providerId, modelId, thinkingLevel }] = args;
         const session = sessions.find((s) => s.id === id);
-        Object.assign(session, { providerId, modelId });
+        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
         return { session };
       }
       if (channel === "rename") {
@@ -188,7 +234,7 @@ export function desktop({ dataDir } = {}) {
     organization,
     notifyDesktop: (sessionId) => calls.push(["notify", sessionId ?? null]),
   });
-  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission, recorded };
+  return { workspace, workspaceDeps, host, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission, recorded };
 }
 
 /** A tiny cookie-keeping browser against the real HTTP listener. */

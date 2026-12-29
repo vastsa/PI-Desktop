@@ -196,8 +196,11 @@ export function providerEndpointDefinitionForUrl(
 export function canonicalEndpointUrl(value: string | undefined): string {
   const raw = value?.trim();
   if (!raw) return "";
+  // Scheme-less saved URLs must go through the same parser as endpoint
+  // resolution; `new URL("localhost:8080")` otherwise sees a fake scheme.
+  const parsedInput = parseEndpointInput(raw);
   try {
-    const parsed = new URL(raw);
+    const parsed = parsedInput ? new URL(parsedInput.normalizedInput) : new URL(raw);
     const pathname = parsed.pathname.replace(/\/+$/, "");
     return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}`;
   } catch {
@@ -266,6 +269,32 @@ export function parseEndpointInput(value: string): ParsedEndpointInput | undefin
     origin: url.origin,
     pathname,
   };
+}
+
+const LOCAL_ENGINE_HOSTNAMES: ReadonlySet<string> = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "0:0:0:0:0:0:0:1",
+]);
+
+/**
+ * True when a saved Base URL addresses a loopback engine (llama.cpp, vLLM,
+ * Infernix, ...) instead of a remote service.
+ *
+ * The hostname is parsed, never matched by prefix: saved URLs usually carry a
+ * scheme (`http://127.0.0.1:8196/v1`), and IPv6 arrives bracketed
+ * (`http://[::1]:8080/v1`). A scheme-less prefix test misses both and would
+ * freeze a local engine's discovery at its first answer. Scheme-less input
+ * goes through the same normalization as endpoint resolution.
+ */
+export function isLocalEngineBaseUrl(value: string | undefined | null): boolean {
+  const parsed = parseEndpointInput(value ?? "");
+  if (!parsed) return false;
+  const hostname = new URL(parsed.normalizedInput)
+    .hostname.replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  return LOCAL_ENGINE_HOSTNAMES.has(hostname);
 }
 
 /** The operation a pasted URL points at, with the base endpoint it implies. */

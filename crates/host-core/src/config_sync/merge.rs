@@ -295,7 +295,7 @@ pub fn snapshot_with_tombstones(
         if selected.contains(&key(entity)) {
             continue;
         }
-        if entity.deleted {
+        if entity.deleted || entity.retired_root_key() {
             // Tombstones are part of the merge input even when the local
             // filesystem no longer has a live entity. Keeping them in the
             // acknowledged baseline prevents a deleted item from being
@@ -386,6 +386,47 @@ mod tests {
             .entities
             .iter()
             .any(|item| item.entity_id.ends_with(":remote")));
+    }
+
+    #[test]
+    fn upgrading_identical_roots_is_not_a_delete_but_real_deletes_still_propagate() {
+        let instruction = |id: &str| {
+            let mut record = entity(&format!("instructions:project:{id}"), "same");
+            record.domain = super::super::domains::DOMAIN_INSTRUCTIONS.into();
+            record.payload = serde_json::json!({"projectLogicalId":id,"content":"same"});
+            refresh_digest(&mut record);
+            record
+        };
+        let mut task = entity("automation:task", "old");
+        task.domain = super::super::domains::DOMAIN_AUTOMATION.into();
+        task.payload = serde_json::json!({"workspaceProjectLogicalId":"project-root:one"});
+        let base = manifest(vec![
+            instruction("project-root:one"),
+            instruction("project-root:two"),
+            instruction("project:removed"),
+            task,
+        ]);
+        let mut local = LocalSnapshot {
+            manifest: manifest(vec![
+                instruction("project:first"),
+                instruction("project:second"),
+            ]),
+            resources: BTreeMap::new(),
+        };
+        snapshot_with_tombstones(Some(&base), &mut local, &CategorySelection::all_selected());
+        let merged = three_way(Some(&base), &local.manifest, Some(&base)).unwrap();
+        assert!(merged.conflicts.is_empty());
+        assert_eq!(merged.entities.len(), 6);
+        let removed = merged
+            .entities
+            .iter()
+            .filter(|item| item.deleted)
+            .map(|item| item.entity_id.as_str())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            removed,
+            BTreeSet::from(["automation:task", "instructions:project:project:removed"])
+        );
     }
 
     #[test]

@@ -98,6 +98,13 @@ export function rpcTimeoutMs(
     return WORKTREE_DELEGATE_RPC_TIMEOUT_MS;
   }
   if (method === "configSync.syncNow") return undefined;
+  // The Host bounds admission and download, then returns the actual write outcome.
+  if (method === "market.install") return undefined;
   if (method === "tools.execute" || method === "tools.workspaceExecute") return undefined;
+  // Human confirmation waits can exceed the default 130s transport timeout.
+  if (method === "experts.confirmations.request") return undefined;
+  // Electron Main bounds check execution (timeoutMs <= 120s) with abort/cancel;
+  // keep the proxy transport unbounded to avoid racing nested confirmations.
+  if (method === "experts.beforeTurnFinish") return undefined;
   return DEFAULT_RPC_TIMEOUT_MS;
 }

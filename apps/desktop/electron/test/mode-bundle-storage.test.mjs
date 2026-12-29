@@ -593,6 +593,7 @@ test("the catalog service loads a bundle, reports diagnostics and copies it", as
     catalog.modes.map((entry) => [entry.id, entry.available, entry.source]),
     [
       ["agent", true, "builtin"],
+      ["ptc", true, "builtin"],
       ["plan", true, "builtin"],
       ["goal", true, "builtin"],
       ["reviewer", true, "user"],

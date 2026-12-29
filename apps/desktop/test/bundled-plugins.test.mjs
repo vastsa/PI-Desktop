@@ -30,8 +30,17 @@ test("the file view ships as an ordinary plugin, not a privileged one", () => {
   assert.equal(manifest.id, "pi.file-manager");
   assert.deepEqual(manifest.contributes.views.map((v) => v.id), ["manager"]);
   // Exactly the permissions a third party would have to declare for the same
-  // capability — nothing host-only.
-  assert.deepEqual([...manifest.permissions].sort(), ["fs.read", "ui.view"]);
+  // capability — nothing host-only. `ui.contextCards` and `shell.openExternal`
+  // arrived with the 0.14.0 re-vendor (ADR 0348); the host still gates and
+  // re-validates both.
+  assert.deepEqual(
+    [...manifest.permissions].sort(),
+    ["fs.read", "session.artifacts.preview", "session.artifacts.read", "shell.openExternal", "ui.contextCards", "ui.view"],
+  );
+  // The context-card contribution only exists because the permission is
+  // declared, so the two cannot drift apart.
+  assert.equal(manifest.contributes.contextCards.length, 1);
+  assert.equal(manifest.contributes.contextCards[0].id, "history");
   assert.equal(manifest.fs.read.root, "workspace");
   assert.deepEqual(manifest.fs.read.scope, ["**"]);
   // A localized title, because the panel menu shows it to the user.
@@ -73,9 +82,15 @@ test("the file manager search panel remains readable in both themes", () => {
 
 test("the vendored copy stays traceable to its pinned upstream commit and Desktop patches", () => {
   assert.match(upstream, /github\.com\/Tioit-Wang\/pi-desktop-plugin-file-manager/);
-  assert.match(upstream, /Source commit \| `6466e52bfd329ba961e81d2537753522ce664fb7`/);
-  assert.match(upstream, /Bundled version \| `0\.13\.0`/);
-  assert.equal(manifest.version, "0.13.0");
+  assert.match(upstream, /Source commit \| `14bdb838647c3b5821b4d3d85e376579d4f117b4`/);
+  assert.match(upstream, /Bundled version \| `0\.16\.0-pi\.2`/);
+  assert.equal(manifest.version, "0.16.0-pi.2");
+  for (const channel of ["session.artifacts.list", "session.artifacts.preview", "session:artifactsChanged"]) {
+    assert.ok(viewBundle.includes(channel), channel);
+  }
+  for (const marker of ["art-layout-switch", "artifactTreeView", "artifactListView"]) {
+    assert.ok(viewBundle.includes(marker), marker);
+  }
   // Every upstream or locally rebuilt file hashes to its recorded value.
   for (const file of [
     "main.js",

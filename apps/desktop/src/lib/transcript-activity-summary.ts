@@ -6,6 +6,7 @@ import {
   type ActivityBucketId,
 } from "./activity-group-label";
 import { getToolAction } from "./tool-display";
+import { activeThinkingItem } from "./turn-process";
 import { messageContentFacts } from "./transcript-summary";
 
 const actionCache = new WeakMap<UiMessage, ActivityBucketId>();
@@ -18,6 +19,23 @@ function cachedAction(message: UiMessage): ActivityBucketId {
   const action = getToolAction(message.toolName);
   actionCache.set(message, action);
   return action;
+}
+
+function countCalls(counts: Map<ActivityBucketId, number>, calls: readonly UiMessage[]) {
+  for (const call of calls) {
+    const id = cachedAction(call);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+}
+
+function actionBuckets(counts: Map<ActivityBucketId, number>) {
+  return ACTIVITY_BUCKET_ORDER.map(id => ({ id, count: counts.get(id) ?? 0 }));
+}
+
+export function scriptActionBuckets(calls: readonly UiMessage[]) {
+  const counts = new Map<ActivityBucketId, number>();
+  countCalls(counts, calls);
+  return actionBuckets(counts);
 }
 
 /**
@@ -42,13 +60,18 @@ export function cachedActivitySummary(items: readonly AssistantActivityItem[]): 
       thinking += 1;
       continue;
     }
+    if (item.kind === "tool" && item.nested?.length) {
+      tools += item.nested.length;
+      countCalls(counts, item.nested);
+      continue;
+    }
     tools += 1;
     // A hosted search is a search even though it carries no tool name.
     const id = item.kind === "hostedSearch" ? "search" : cachedAction(item.message);
     counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   return {
-    buckets: ACTIVITY_BUCKET_ORDER.map((id) => ({ id, count: counts.get(id) ?? 0 })),
+    buckets: actionBuckets(counts),
     tools,
     thinking,
   };
@@ -70,19 +93,20 @@ export function activityTimingInputs(items: readonly AssistantActivityItem[]) {
   return { startedAt, recordedEnd, missingStartDuration };
 }
 export function cachedVisibleActivityItems(items: readonly AssistantActivityItem[], hideThinking: boolean, active: boolean) {
-  return items.filter((item) => item.kind !== "thinking" || !hideThinking ||
-    (active && item.message.status === "streaming" && !messageContentFacts(item.message).hasContent));
+  const liveThinking = activeThinkingItem(items, active);
+  return items.filter((item) => item.kind !== "thinking" || !hideThinking || item === liveThinking);
 }
 
 export function cachedVisibleProcessSteps(parts: readonly AssistantTurnPart[], hideThinking: boolean, active: boolean) {
+  const tail = parts.at(-1);
+  const liveThinking = tail?.kind === "activity" ? activeThinkingItem(tail.items, active) : undefined;
   let count = 0;
   for (const part of parts) {
     if (part.kind === "message") {
       if (messageContentFacts(part.message).hasContent) count += 1;
     } else {
       for (const item of part.items) {
-        if (item.kind !== "thinking" || !hideThinking ||
-          (active && item.message.status === "streaming" && !messageContentFacts(item.message).hasContent)) count += 1;
+        if (item.kind !== "thinking" || !hideThinking || item === liveThinking) count += 1;
       }
     }
   }

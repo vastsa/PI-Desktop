@@ -15,6 +15,14 @@ export type MessageAppend = {
   turnId?: string;
 };
 
+export type MessageAppendOptions = {
+  /**
+   * Ordinary rows treat an existing id as an idempotent write. Steering
+   * delivery confirmation requires its own row, so a collision stays unknown.
+   */
+  duplicateIsSuccess?: boolean;
+};
+
 type HostAvailability = HostRpc & { isAvailable?(): boolean };
 
 /** Bounded wait between retries while host-core is restarting. */
@@ -32,12 +40,15 @@ function isDuplicateMessageIdError(error: unknown): boolean {
  * Transcript appends for the headless Host. Rows of one session are written
  * in order, a write that only failed because host-core was restarting is
  * retried with a bounded backoff, and a duplicate message id counts as
- * written (the host already has the row). The queue is process memory: the
- * desktop keeps a file-backed outbox because a window can close mid-turn,
- * whereas a `pi-host` process ends only with its supervisor.
+ * written for ordinary rows (the host already has the row). Steering
+ * confirmations opt out because a collision cannot prove that row is theirs.
+ * The queue is process memory: the desktop keeps a file-backed outbox because
+ * a window can close mid-turn, whereas a `pi-host` process ends only with its
+ * supervisor.
  */
 export class TurnPersistence {
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly chains = new Map<string, Promise<boolean>>();
+  private readonly pendingMessages = new Map<string, number>();
   private pendingCount = 0;
   private disposed = false;
 
@@ -54,15 +65,26 @@ export class TurnPersistence {
     return this.pendingCount;
   }
 
-  /** Queue one append behind the session's earlier ones; resolves once it landed or was given up. */
-  append(entry: MessageAppend): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+  hasPendingMessage(sessionId: string, messageId: string): boolean {
+    return (this.pendingMessages.get(JSON.stringify([sessionId, messageId])) ?? 0) > 0;
+  }
+
+  /** Queue one append behind the session's earlier ones; true means Host acknowledged it. */
+  append(entry: MessageAppend, options: MessageAppendOptions = {}): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
     this.pendingCount += 1;
-    const previous = this.chains.get(entry.sessionId) ?? Promise.resolve();
+    const messageKey = entry.message ? JSON.stringify([entry.sessionId, entry.message.id]) : undefined;
+    if (messageKey) this.pendingMessages.set(messageKey, (this.pendingMessages.get(messageKey) ?? 0) + 1);
+    const previous = this.chains.get(entry.sessionId) ?? Promise.resolve(true);
     const run = previous
-      .then(() => this.write(entry))
+      .then(() => this.write(entry, options))
       .finally(() => {
         this.pendingCount -= 1;
+        if (messageKey) {
+          const remaining = this.pendingMessages.get(messageKey)! - 1;
+          if (remaining) this.pendingMessages.set(messageKey, remaining);
+          else this.pendingMessages.delete(messageKey);
+        }
         if (this.chains.get(entry.sessionId) === run) this.chains.delete(entry.sessionId);
       });
     this.chains.set(entry.sessionId, run);
@@ -78,27 +100,50 @@ export class TurnPersistence {
     this.disposed = true;
   }
 
-  private async write(entry: MessageAppend): Promise<void> {
+  private async write(entry: MessageAppend, options: MessageAppendOptions): Promise<boolean> {
     for (let attempt = 0; ; attempt += 1) {
-      if (this.disposed) return;
+      if (this.disposed) return false;
       const host = this.deps.getHost();
       if (host && (host.isAvailable?.() ?? true)) {
         try {
-          await host.call(entry.usage ? "session.recordUsage" : "session.appendMessage", {
-            sessionId: entry.sessionId,
-            ...(entry.usage ? { usage: entry.usage } : { message: entry.message }),
-            ...(entry.turnId ? { turnId: entry.turnId } : {}),
-          });
-          return;
+          const receipt = await host.call<{ insertedUserMessageId?: string | null }>(
+            entry.usage ? "session.recordUsage" : "session.appendMessage",
+            {
+              sessionId: entry.sessionId,
+              ...(entry.usage ? { usage: entry.usage } : { message: entry.message }),
+              ...(entry.turnId ? { turnId: entry.turnId } : {}),
+            },
+          );
+          if (
+            options.duplicateIsSuccess === false &&
+            receipt?.insertedUserMessageId !== entry.message?.id
+          ) {
+            this.deps.log("warn", "transcript append did not insert steering message", {
+              sessionId: entry.sessionId,
+              messageId: entry.message?.id,
+              insertedUserMessageId: receipt?.insertedUserMessageId ?? null,
+            });
+            return false;
+          }
+          return true;
         } catch (error) {
-          if (isDuplicateMessageIdError(error)) return;
+          if (isDuplicateMessageIdError(error)) {
+            if (options.duplicateIsSuccess === false) {
+              this.deps.log("warn", "transcript append duplicate message id", {
+                sessionId: entry.sessionId,
+                messageId: entry.message?.id,
+              });
+              return false;
+            }
+            return true;
+          }
           if (!isHostUnavailable(error)) {
             this.deps.log("warn", "transcript append failed", {
               sessionId: entry.sessionId,
               messageId: entry.message?.id,
               error: String(error),
             });
-            return;
+            return false;
           }
         }
       }
@@ -108,7 +153,7 @@ export class TurnPersistence {
           sessionId: entry.sessionId,
           messageId: entry.message?.id,
         });
-        return;
+        return false;
       }
       await (this.deps.sleep ?? defaultSleep)(delay);
     }

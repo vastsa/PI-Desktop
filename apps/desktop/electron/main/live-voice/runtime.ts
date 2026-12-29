@@ -42,7 +42,7 @@ export function createLiveCallService(input: {
     sessionId: string,
     session: Record<string, unknown>,
     settings: unknown,
-    overrides: { providerId?: string; modelId?: string; thinkingLevel?: ThinkingLevel },
+    overrides: { providerId?: string; modelId?: string; thinkingLevel?: ThinkingLevel; registerSession?: false },
   ) => Promise<{
     providerId: string;
     sidecarParams: { provider: import("@pi-desktop/agent-runtime").RuntimeProviderConfig };

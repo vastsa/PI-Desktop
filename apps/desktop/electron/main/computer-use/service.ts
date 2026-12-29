@@ -180,6 +180,7 @@ export function createComputerUseTool(options: {
     const capture = options.capture ?? captureGrantedWindow;
 
     const active = grant;
+    let observedGrant = active;
     const observe = async (targetId?: string): Promise<Observation> => {
       signal.throwIfAborted();
       try {
@@ -201,6 +202,9 @@ export function createComputerUseTool(options: {
             code: "COMPUTER_GRANT_EXPIRED",
           });
         }
+        signal.throwIfAborted();
+        observedGrant = live;
+        options.onGrant?.(live);
         // A window grant sees only itself; a desktop grant is shown the rest of
         // the screen, refusals included, so a switch is an informed choice.
         const windows =
@@ -230,12 +234,16 @@ export function createComputerUseTool(options: {
     const act = async (action: Parameters<typeof host.call>[1], expectedRevision: number) => {
       signal.throwIfAborted();
       try {
-        return await host.call<ComputerActResult>("computer.act", {
+        const result = await host.call<ComputerActResult>("computer.act", {
           grantId: active.grantId,
           sessionId,
           expectedRevision,
           action,
         });
+        if (!signal.aborted && result.grantId === observedGrant.grantId && result.remainingBudget > 0) {
+          options.onGrant?.({ ...observedGrant, remainingBudget: result.remainingBudget });
+        }
+        return result;
       } catch (error) {
         throw coded(error);
       }
@@ -299,6 +307,9 @@ export function createComputerUseTool(options: {
         : undefined,
       result.outcome === "step-limit"
         ? "Call Computer again only if the user still wants the task finished."
+        : undefined,
+      result.outcome === "budget-exhausted"
+        ? "Do not retry automatically. Tell the user what was completed and wait for their instruction."
         : undefined,
     ].filter((line): line is string => Boolean(line));
 

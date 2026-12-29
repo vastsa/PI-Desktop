@@ -1,11 +1,75 @@
 # E2E Scenarios: Providers and Models
 
+## E2E-MODEL-active-request-switch
+
+- **Context preference coverage (#3124)**: Configure A at 1000K and B at
+  400K. Drag B to 50%, exercise the wheel, keyboard and double-click reset,
+  and verify A remains selected. During A's blocked tool, press Home on A;
+  check the 13% floor, unchanged user ceiling and output limit, queued
+  status and chip. Switch to B before releasing the tool. Then start a new
+  session on A: 118,010 occupied tokens leave 9% of 130K. The next send
+  produces one summary before the next ordinary request. The runtime matrix
+  also checks locked small windows and the exact trigger boundary for both
+  built-in strategies.
+
+- **Preconditions**: Build Desktop with the Pi dependencies pinned in
+  `pnpm-lock.yaml` and a native Host that supports paginated context restore.
+  Use an isolated temporary home, data directory and Chromium profile, an
+  empty MCP/agent catalog, and a simulated provider on localhost. Do not use
+  the installed app or real provider credentials.
+- **Steps**: Submit through the real Composer. A returns a Bash tool call that
+  blocks at the fixture's loopback HTTP barrier. While that tool is running,
+  open the actual model menu, select the provider section and B, and observe
+  Queued. Release the tool; B must receive the original prompt, A's tool call,
+  and its real result. Wait for completion and read durable session messages.
+- **Expected**: Exactly A then B, one tool execution, one durable turn, applied
+  status before completion, actual A/B message identities and 101/11 versus
+  202/22 usage. Saved B persists; completion sends no extra request. When
+  Electron is still running at teardown, Windows terminates the owned tree
+  and verifies that all captured PIDs have exited before deleting the successful
+  profile. POSIX signals the process group and waits for Electron to exit;
+  it does not independently verify descendant exit.
+- **Specs linked**: [Session model binding](../../03-runtime/13-model-catalog-and-selection.md#4-session-model-binding),
+  [Agent runtime](../../03-runtime/02-agent-runtime.md),
+  [Composer controls](../../04-ux/08-component-spec.md), and the
+  [request-boundary switching ADR](../../../adr/desktop-request-boundary-model-switching.md).
+- **Acceptance criterion**: B (model configuration), C (sessions and streaming chat)
+- **Milestone**: M6+
+- **Status**: Automated
+- **Command:** `PI_DESKTOP_HOST_BIN=<built-host> node scripts/e2e-model-hot-switch.mjs`.
+  `PI_SCRATCH_DIR` isolates temporary state; optional
+  `PI_MODEL_SWITCH_EVIDENCE_DIR` retains the receipt and Desktop log.
+- **Boundary coverage:** Runtime integration tests cover B→C, inner/outer retry
+  binding, target credentials/no-auth/OAuth, cross-API tool history, thinking,
+  fast mode and target 401. Handler/store tests cover malformed input, exact ACK
+  tuple, lost ACK without replay, failed save, applied-before-ACK, navigation
+  and old-turn ACK after finalization/new launch. Runtime tests also cover a
+  summary on B that persists with B's attribution while C receives the next
+  request and the steering accepted during preparation. Local budget, checkpoint
+  and plugin validation failures report `failed` before dispatch; Stop does not.
+  A late queued ACK cannot overwrite failure. Reverse-auth tests verify that a
+  rejected choice restores the previous release target without revoking active
+  child or replacement-turn grants. The runtime fixtures restore an excluded
+  checkpoint anchor across pages before switching and verify that lazy archive
+  loading after compaction preserves the active child binding and chain.
+
 ## E2E-provider-refresh-remote-identity
 
 Render the normal Composer toolbar for an active remote session that denies Stop/local tools, then refresh providers while session inventory omits the Host. Verify the remote identity and capability restrictions remain, and the Stop control remains disabled. Return an authoritative summary and verify its updated capabilities replace the retained value. Coverage: `provider-refresh-remote-identity.test.mjs`, remote project regressions and `scripts/e2e-provider-refresh-remote-identity.mjs` with production ComposerToolbar/useAppStore in Electron.
 
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
+
+## E2E-PROVIDER-tool-argument-replay-order
+
+- Use a loopback Chat Completions provider that returns a tool call with
+  deliberately unsorted keys, including objects inside a two-element array.
+  Capture the next request while the runtime is live.
+- Restart the runtime, resume the same session, and capture the next request.
+  Compare the earlier call's `tool_calls[].function.arguments` strings byte
+  for byte. Verify both array elements stay in order and the historical tool
+  call is paired with its result without running again.
+- The focused wire regression is in `transcript-payload.test.ts`.
 
 ## E2E-PROVIDER-foreground-cache-warming
 
@@ -39,8 +103,9 @@ Render the normal Composer toolbar for an active remote session that denies Stop
   warming. Check that a short wait sends nothing and a long wait stops by the
   original 30-minute limit.
 - Select a conversation while its first response is streaming. Verify it
-  qualifies for idle warming after a local prefix check. Verify unchanged
-  nested instructions allow warming and an edit stops it. Verify SDK session
+  qualifies for idle warming after a local prefix check. Verify nested
+  instructions, unchanged or edited, allow warming because they are not part of
+  the system prompt, and a root instruction edit stops it. Verify SDK session
   deletion, an offscreen new turn, and successful project memory, group
   instruction, or MCP configuration writes discard the old request.
 - Verify Copilot sends no refresh. In an isolated worktree using Host-owned
@@ -67,7 +132,8 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 Hold the first idle configuration response, select a second model, then release
 both responses. Assert a single in-flight write and the final newest model.
 Coverage: `session-model-write-order.test.mjs`, using real slice/coordination
-with only Host API controlled. Running-turn configuration remains queued.
+with only Host API controlled. Mode/permission changes remain queued while running;
+Desktop model-only changes use E2E-MODEL-active-request-switch.
 
 ## E2E-PROVIDER-DASHSCOPE-terminal-parameter-error
 
@@ -102,6 +168,51 @@ with only Host API controlled. Running-turn configuration remains queued.
   `providerStatus`. A structured `status` field still wins over the prefix.
 - **Automated coverage:** `packages/agent-runtime/src/agent-errors.test.ts`.
 - **Specs:** `03-runtime/08-error-codes.md` §3.2.
+
+## E2E-PROVIDER-non-retriable-client-request-errors
+
+- **Preconditions:** Isolated Agent runtime classifier, retry stream, and
+  `completeOneShot` with stubbed transports; no credentials, network, or user
+  history.
+- **Steps:** Surface deterministic adapter/binding validation errors (such as
+  an invalid Google `thinkingLevelMap` for `gemini-3.1-pro-preview`, missing
+  Vertex project/location, invalid/missing Azure OpenAI base URL, or missing
+  API implementation/provider registration), missing local provider
+  credentials, and non-network JavaScript runtime errors (`TypeError`,
+  `RangeError`, `ReferenceError`, `URIError`, `EvalError`, both as native
+  instances and flattened strings, including SDK `"Connection error.: <msg>"`
+  wrappers, keyword-shadowed names, loose mid-string `(503)` /
+  `Invalid status code: 500`, messages containing `stream` or `upstream`, empty
+  `errorMessage` with `cause` or `errorDetails`, and via `completeOneShot`).
+  Separately surface `TypeError` fetch transport failures (`fetch failed`,
+  `Failed to fetch`, `Load failed`, `NetworkError`, `Network request failed`,
+  `error sending request for url`, socket connection/close failures,
+  `"Connection error."`, `"Connection error.: ECONNRESET"`, `"other side
+  closed"`, `"connection reset by peer"`), `TypeError: terminated`, `TypeError:
+  Premature close`, `TypeError: request timed out`, `SyntaxError`, generic
+  stream errors (`stream error`, `SSE stream error`, `upstream unavailable`),
+  statusless upstream failures, a genuine HTTP 429 whose body contains
+  `"is not defined"`, and HTTP 502 with a `TypeError` message.
+- **Expected:** Deterministic adapter validation errors and non-network JS
+  runtime errors end immediately on the first attempt as non-retriable
+  `PROVIDER_ERROR` (without entering retry backoff, attaching a `"429: "`
+  prefix, reporting a loose `providerStatus`, or claiming
+  `details.origin: "local"`), and missing local credentials map to
+  non-retriable `PROVIDER_UNAUTHORIZED`. Empty `errorMessage` falls back to a
+  non-empty `cause.message`, the built-in error name on thrown runtime errors,
+  or `"Completion failed."` in `completeOneShot` (and an own `cause: undefined`
+  with no `errorMessage` stays retryable `PROVIDER_ERROR`). Transport
+  `TypeError`s stay retryable `NETWORK_ERROR`; `terminated`, `Premature close`,
+  timeouts, `SyntaxError`, generic stream failures, unrecognized statusless
+  upstream messages, HTTP 429 `"is not defined"` bodies (with the `"429: "`
+  prefix preserved), and HTTP 502 responses remain retryable.
+- **Coverage:** `packages/agent-runtime/src/agent-errors.test.ts`,
+  `packages/agent-runtime/src/provider-retry.test.ts`, and
+  `packages/agent-runtime/src/one-shot-complete.test.ts`.
+- **Specs:** [Error codes](../../03-runtime/08-error-codes.md) §3.2 and §4.
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime classifier/retry/one-shot regression coverage added.
 
 ## E2E-PROVIDER-anthropic-oauth-claude-code-identity
 
@@ -290,6 +401,174 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Acceptance:** Persisted user configuration and second-request replay.
 - **Milestone:** Maintenance.
 - **Status:** Candidate regression coverage added.
+
+## E2E-PROVIDER-gemini3-synthetic-tool-thought-signature
+
+- **Preconditions:** A Gemini 3+ provider using Google Generative AI or Google
+  Vertex behind a stubbed transport, with no live credentials or external API
+  calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior turn has
+  real Base64 `thoughtSignature` values. Rebuild the runtime with an assistant
+  row carrying a real `textSignature` followed by a persisted `TaskReport` tool
+  row. Also convert parallel unsigned calls, sequential unsigned steps,
+  cross-provider/cross-model tool calls, real Base64 / URL-safe signatures, and
+  non-Gemini-3+ / non-Gemini Vertex models through `google-shared`.
+- **Expected:** Real Base64 signatures are preserved verbatim, and parallel
+  sibling `functionCall` parts after the first remain unsigned. On Gemini 3+
+  (including rolling `-latest` aliases and versionless Gemini models with
+  `thinkingLevelMap`), the first unsigned `functionCall` in each `model` step
+  emits `thoughtSignature: "skip_thought_signature_validator"` without
+  mutating the in-memory carrier entry. Gemini < 3 and non-Gemini Vertex models
+  (`claude-*`, `gpt-oss-*`) emit no sentinel.
+- **Coverage:** `packages/agent-runtime/src/google-thought-signature.test.ts`
+  and `packages/agent-runtime/src/assistant-provider-replay.test.ts`. Live
+  Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`,
+  `pnpm test:e2e:background-continuation`, `pnpm test:e2e:async-scheduling`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
+## E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level
+
+- **Preconditions:** Google Generative AI or Google Vertex Gemini models using
+  the bundled `models.dev` snapshot or generic custom bindings behind a stubbed
+  transport, with no live credentials or external API calls.
+- **Steps:** Exercise `googleWireCompat` (including rolling
+  `gemini-(pro|flash|flash-lite)-latest` aliases), `googleThinkingLevelMap`
+  (effort-ladder, hybrid, explicit override, `budget_tokens`, `compat`,
+  `reasoning: false`, malformed `effort.values`, narrow/unmapped extended
+  `supportedThinkingLevels`, and two-digit major versions), `completeOneShot`
+  and disabled-thinking `streamSimple` on catalog `gemini-3.1-pro-preview`,
+  custom `gemini-3-pro-preview` / `gemini-3.1-pro-preview` /
+  `gemini-4-pro-preview` / `gemini-pro-latest`, `gemini-3-flash-preview`,
+  `gemini-2.5-pro`, and `gemini-2.5-flash`, and call `createPluginCompletion`
+  with omitted `thinkingLevel` (the `pi.official-enhancements` default) on
+  catalog `gemini-3.1-pro-preview`, `gemini-3-pro-preview`,
+  `gemini-3-pro-custom`, and `gemini-3-flash-preview`.
+- **Expected:** On Google wire APIs, omitted base levels (`off`, `minimal`,
+  `low`, `medium`, `high`) on effort-ladder models are pinned to `null` in
+  `thinkingLevelMap` when another usable level exists, while `budget_tokens`
+  models keep their existing map. Catalog and custom Gemini 3+ Pro models send
+  `thinkingConfig.thinkingLevel: "LOW"` and never `"MINIMAL"` or
+  `thinkingBudget: 0` (even with legacy bindings or a `["minimal"]`-only custom
+  binding, while respecting explicit map entries and never emptying supported
+  levels). `gemini-3-flash-preview` continues sending `"MINIMAL"`, and
+  `gemini-2.5-pro` / `gemini-2.5-flash` keep `thinkingBudget`. Non-Google wire
+  APIs and `models.dev` entries are untouched.
+- **Coverage:** `packages/agent-runtime/src/google-compat.test.ts` and
+  `apps/desktop/test/plugin-complete.test.mjs` (which stubs
+  `resolveAgentRuntimeLaunch` rather than loading `pi.official-enhancements`).
+  Live Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
+## E2E-PROVIDER-gemini-tool-schema-required-ref-loops
+
+- **Preconditions:** A Google Generative AI, Google Vertex, or Google
+  Interactions Gemini provider behind a stubbed transport, with no live
+  credentials or external API calls, alongside non-Google provider fixtures
+  (`openai-completions`, `openai-responses`, `anthropic-messages`) and the
+  installed `validateToolArguments` (`@earendil-works/pi-schema`) validator.
+- **Steps:** Convert and send generic synthetic tool JSON Schemas containing
+  direct self-recursion through a required property, indirect recursion through
+  `anyOf` + `additionalProperties` + nested required properties, multi-hop
+  mutual recursion, duplicate `required` entries, overlapping mandatory cycles,
+  shared JS object references across optional/required edges, non-empty cyclic
+  array `items` / tuple `prefixItems` / `additionalItems` / `unevaluatedItems`
+  (`minItems > 0`) and `contains`, pure `additionalProperties` cycles, root
+  self-references (`#`), Draft-07 `definitions`, non-`$defs` pointers,
+  `allOf`-split and `allOf`+`$ref` inherited `required`, RFC 6901 §6
+  whole-fragment percent-decoded pointers (`#/%24defs%2FNode`,
+  `#%2F$defs%2FNode`, `%2520`, `a%2Fb`, `%7E01b`, `%7E1`, `~0`, `~1`, `%20`,
+  empty keys, malformed `%` rejection, and literal-equivalence checks), and
+  alias / `anyOf` self-cycles. Also activate an MCP-shaped recursive tool inside
+  `DesktopAgentRuntime` on a Gemini 3+ provider for a turn that does not invoke
+  the tool. Test already-safe recursive schemas (optional property, nullable
+  `anyOf`/`oneOf`, `type` null union, `nullable: true`, `const: null`, `enum:
+  [null]`, unconstrained `{}` / boolean `true` (literal and via `$ref`,
+  including nested refs), neutral `allOf` conjunctions, `not: false` /
+  `not: { $ref }` to `false`, `if`/`then`/`else`, indirect `$ref` to nullable
+  defs, zero-length-capable array `items`, and nullable array `items` / tuple
+  `prefixItems` / `additionalItems` / `unevaluatedItems` / `contains` exits
+  alongside wire-vs-local `validateToolArguments` parity checks), contradictory
+  non-nullable combinators (including `not: {}` / `not: true` / `not: { $ref }`
+  to `true`, literal and referenced `boolean false`, and multi-null `oneOf`),
+  non-cyclic diamonds, deep DAGs, deep acyclic/cyclic/nullable `$ref` chains,
+  thousands of independent cycles (including required-alias cycles beneath
+  required root properties), coupled next-before-self `allOf` / owner-loss /
+  `properties`-container / `additionalProperties` / ancestor-ref / reverse-order
+  `contains` / reverse-order `contains`+`not` chains, stale container
+  `required-property` controls, cascading `not` secondary cycles, `oneOf` with
+  cyclic `allOf` branches, shared `allOf` DAGs under `required`,
+  `dependentSchemas`, required owners crossing `$ref` into `anyOf`, `oneOf`,
+  `if`/`then`/`else`, `dependentSchemas`, and object-form `dependencies`
+  (with referenced-vs-inline equivalence, optional/nullable isolation controls,
+  and shared-branch fan-in scaling), literal keyword-named properties,
+  unresolvable/external/proto refs, and `const` to `enum` rewriting.
+- **Expected:** Google wire payloads break only mandatory `$ref` cycles
+  (Phase 1 breaks pure-structural `$ref` cycles first, then Phase 2 drops the
+  deepest required back-edge property first, then positive `minItems`, then a
+  `$ref` back-edge as fallback) across
+  `google-generative-ai`, `google-vertex`, `google-interactions`, and
+  `DesktopAgentRuntime` without mutating input schemas or the runtime's
+  in-memory `toolCatalog`. Percent-encoded URI fragments resolve identically to
+  their literal RFC 6901 JSON Pointers, nullable array-item/tuple/`contains`
+  exits keep wire schemas aligned with local `validateToolArguments`, and
+  already-safe recursive schemas, non-cyclic schemas, unresolvable/external
+  refs, `const` rewriting, and non-Google provider tool schemas remain
+  untouched.
+- **Coverage:** `packages/agent-runtime/src/google-tool-schema-ref-loops.test.ts`,
+  `packages/agent-runtime/src/google-tool-schema-ref-loops-wire.test.ts`, and
+  `packages/agent-runtime/src/google-tool-schema-ref-loops-scale.test.ts`.
+  Live Gemini API / Vertex / Interactions verification and Host-backed E2E
+  (`pnpm test:e2e`) remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
+## E2E-PROVIDER-anthropic-thinking-synthetic-completion
+
+- **Preconditions:** An `anthropic_messages` provider with thinking enabled,
+  behind a stubbed transport with no live credentials or external API calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior assistant
+  turns carry signed thinking blocks. Rebuild the runtime from a persisted
+  history that ends with a signed assistant row followed by a host-synthesized
+  automatic completion row, then run a manual follow-up turn. Also run a
+  continuation with thinking off, a plugin/MCP tool result whose details copy the
+  completion marker, and a completion-shaped row whose stored text lacks the
+  framing header. Restore a session with a completion row under thinking off,
+  queue a thinking-level switch (and separately a provider switch to an
+  `anthropic_messages` provider) while the first request is in flight, return a
+  real tool call, and capture the next serialized request.
+- **Expected:** With thinking on, the completion reaches the model as the final
+  `user` message carrying the untrusted tool-data framing rebuilt at the
+  projection boundary; no fabricated
+  `tool_use`/`tool_result` pair for the synthetic call is sent, no `:carrier`
+  entry enters the live model context, the previous signed assistant row is
+  replayed unmutated, and its thinking signatures are preserved verbatim. A
+  plugin/MCP tool result with a copied `details` marker stays an ordinary
+  `tool_result`. With
+  thinking off, the tool pair carrier projection is kept. A queued thinking or
+  provider switch re-projects the completion for the outgoing request: the
+  second request carries no fabricated carrier, keeps signed thinking and the
+  real tool call, and delivers the completion as framed user text. Other
+  providers keep the Gemini 3+ sentinel behavior unchanged.
+- **Coverage:** `packages/agent-runtime/src/anthropic-synthetic-completion.test.ts`.
+  Live Anthropic Messages / Anthropic-format gateway verification and Host-backed
+  E2E (`pnpm test:e2e`, `pnpm test:e2e:background-continuation`,
+  `pnpm test:e2e:async-scheduling`) remain separate from these offline unit tests.
+- **Specs:** [Agent runtime](../../03-runtime/02-agent-runtime.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime regression coverage added.
 
 ## Provider & Key
 
@@ -1139,10 +1418,11 @@ with only Host API controlled. Running-turn configuration remains queued.
 
 - **Preconditions**: Provider configured with known pi-ai context/output
   limits; a fixture can produce repeated tool turns and large capped tool
-  results without finishing the agent run. Automatic protection is always on
-  and has no settings.
+  results without finishing the agent run. Automatic protection is always on.
+  Use the default global pi-desktop compression strategy for this scenario.
 - **Steps**:
-  1. Start one agent task whose tool loop grows past the hard budget.
+  1. Search Settings for `Compression strategy` and verify the global choice.
+     Start one agent task whose tool loop grows past the hard budget.
   2. Let at least three `turn_end` events occur before `agent_end`; observe the
      composer/session controls, processing rows, transcript, and toasts.
   3. Continue until a checkpoint is installed, then allow the task to finish.
@@ -1204,7 +1484,7 @@ with only Host API controlled. Running-turn configuration remains queued.
   - At the hard boundary a durable checkpoint is created before the next model
     request. The complete visible transcript is unchanged, and the continued
     task stays below the model-aware safe budget.
-  - After a checkpoint the next provider request contains no assistant or tool
+  - With the default pi-desktop strategy, the next provider request after a checkpoint contains no assistant or tool
     message from before the boundary — only the summary and, while an active
     turn continues, its latest user message, which may carry the
     checkpoint-truncation marker. A completed-turn checkpoint has an empty
@@ -1228,23 +1508,16 @@ with only Host API controlled. Running-turn configuration remains queued.
     replaced the failed assistant with a summary or retained user message, the
     retry keeps that current compacted transcript and calls `continue()`; it
     does not surface the missing-assistant guard error (issue #1768).
-  - If automatic summary generation fails, a durable retained-tail fallback
-    checkpoint is appended, the run stays active, and one warning explains
-    that older model context was reduced; the transcript row for that
-    checkpoint reads "summary generation failed · recent context retained",
-    never `summary ≈N tokens` (ADR 0282). Before that fallback, the summary
-    request retries transient provider failures up to three times with
-    2s/4s/8s backoff, Stop cancels the backoff, deterministic failures do not
-    retry, and an input whose serialized prompt exceeds the window is sent
-    once more with tool results cut to a short prefix rather than skipping the
-    model. If fallback persistence or the safe budget guard fails,
-    `CONTEXT_COMPACTION_FAILED` is emitted once.
-    The fallback's recovery notice precedes the retained window even when it
-    contains only the active request.
-  - If the newest checkpoint is already the transcript leaf when a follow-up
-    prompt crosses the hard budget, the runtime rebuilds a smaller tail from
-    the full transcript and carries the existing summary forward instead of
-    reporting that there is no new context to compact.
+  - Summary requests retry transient provider failures up to three times with
+    2s/4s/8s backoff. Stop cancels the backoff. Deterministic failures do not
+    retry. Oversized summary inputs are reduced and, if necessary, chunked.
+    If compaction still fails, the turn ends with `CONTEXT_COMPACTION_FAILED`.
+    No new checkpoint, successful recovery toast or follow-up request appears.
+  - If the latest checkpoint is already the transcript leaf and a follow-up
+    cannot fit, the turn stops rather than replacing the valid checkpoint
+    with a smaller window. Reopening a pre-upgrade retained-tail checkpoint
+    still shows the historical failed-summary label and replays its recovery
+    notice before the retained window.
   - The budget reminders appear at most once each per checkpoint window, never
     in the transcript, and never in a persisted system prompt. On a model
     without mid-conversation system messages (for example a local OpenAI
@@ -1255,8 +1528,22 @@ with only Host API controlled. Running-turn configuration remains queued.
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
     toasts.
-  - Settings contains no context-management card and Settings search returns no
-    compaction rows.
+  - The guard that ends a turn with a local `CONTEXT_TOO_LARGE` when automatic
+    compaction is disabled has no E2E step because the desktop has no
+    user-reachable switch to disable protection (construction-time override
+    only, see `03-runtime/02-agent-runtime.md`). Its three request surfaces —
+    first-prompt preflight, approved-plan first-request preflight, and the
+    in-loop follow-up request after tool results — are each covered by a
+    runtime test in `packages/agent-runtime/src/runtime.test.ts`: one terminal
+    local `CONTEXT_TOO_LARGE` error and no follow-up provider request or
+    transient retry (issue #2879). `agent-errors.test.ts` and
+    `model-request-context.test.ts` cover the thrown marker and that repeated
+    guard wording from provider text grants no local origin.
+  - Settings search finds **Conversation → Context management**. It contains
+    exactly one global **Compression strategy** selector, with pi-desktop
+    selected and Codex style available. There is no session or project override
+    and no switch to disable protection. See `E2E-HOOKS-context-strategy` for
+    switching between native and plugin strategies.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/03-tools-and-permissions.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/06-host-rpc-protocol.md`,
@@ -1344,13 +1631,21 @@ with only Host API controlled. Running-turn configuration remains queued.
      single terminal failed assistant remains durable.
   10. Open Settings → Behavior → Execution, enable infinite provider retry, and repeat
       a network fixture that fails beyond ten attempts before recovering. Stop the
-      turn during backoff and verify no later request starts; disable the setting
+      turn during backoff and verify no later request starts; disable infinite retry
       and verify a fresh persistent outage stops after ten retries.
-  11. Alternate one socket failure and one successful tool-call response for
+  11. Keep infinite retry off. Configure a rule for the fixture provider with
+      HTTP 402 and `insufficient credits`. Return that error once, then succeed.
+      Only the matching provider and message should trigger a second request.
+      Remove the rule and repeat in the same session: expect one request only.
+      Run `node scripts/e2e-provider-retry-rules.mjs` with the built sidecar.
+  12. Restore the rule. A persistent matching 402 should exhaust ten retries.
+      Enable infinite retry, continue beyond ten retries, then stop during
+      backoff and verify no later request starts. Restore defaults.
+  13. Alternate one socket failure and one successful tool-call response for
       eleven actual Read calls, then fail once and return a final answer.
       Verify all twelve independent failures recover in the same user turn,
       each beginning at retry 1, with no repeated tool execution.
-  12. After a recovered tool response, keep the next response failing. Verify
+  14. After a recovered tool response, keep the next response failing. Verify
       it receives ten fresh retries and terminates once with `retryAttempt: 10`.
       Restore the fixture, click Continue, and verify completion in the UI.
 - **Expected**:
@@ -1745,6 +2040,9 @@ with only Host API controlled. Running-turn configuration remains queued.
      mappings.
   6. On an unrecognized relay, discover and look up Sonnet 4.5 by its exact
      IDs with the owner records absent; repeat after a catalog refresh.
+  7. Sign in to the ChatGPT fixture and discover `gpt-6.3-astra` from a versioned
+     `/codex/models` response. Select Astra for OpenAI and ChatGPT, then send a
+     turn at `max` thinking through each real adapter to intercepted HTTP.
 - **Expected**: models.dev fields prefill known model bindings and remain the
   published metadata source. Provider keys are never included in the fixed
   models.dev request. Custom IDs without metadata retain generic defaults.
@@ -1756,6 +2054,10 @@ with only Host API controlled. Running-turn configuration remains queued.
   relay without borrowing prices or routing, inventing variants, or adding IDs
   to a named provider's model list. Current catalog matches and endpoint-reported
   limits still take precedence.
+  GPT-6.3 Astra is offered when the account lists it. Both routes send the exact
+  model ID and `max` effort without offering `off` or `minimal`. The OpenAI API
+  shows its published 1.05M token window and the native ChatGPT deployment
+  shows its 272k default window.
 - **Specs linked**: `03-runtime/11-provider-model-system.md` §6.2 and §8a,
   `03-runtime/13-model-catalog-and-selection.md` §11.1–§12, ADR 0134
 - **Acceptance**: B (model config), C (conversation & stream), Security
@@ -2216,6 +2518,11 @@ with only Host API controlled. Running-turn configuration remains queued.
   unmarked record, and the dropped unknown marker. The end-to-end settings journey
 ## E2E-PROVIDER-ORDER: Reorder configured AI services
 
+- Search by a secondary model ID, then by a shared base URL. Verify only
+  matching services appear in saved order and arrow keys cannot move them.
+  Enter an unmatched query, verify the no-match message, then clear the search
+  and verify the full list returns before dragging.
+
 - Open Model configuration with three providers and drag the last before the
   first, then after the last; verify pointer-following cards, live slot preview,
   and saved order. Check movement threshold, action-button exclusion, edge
@@ -2570,3 +2877,69 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Acceptance:** Offline runtime/contract validation.
 - **Milestone:** Maintenance.
 - **Status:** Candidate validation recorded in `docs/project/pi-152-adoption.md`.
+
+## E2E-PI-180-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.8.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, image-generation,
+  and patch-gate suites against the installed 1.8.0 packages. Generate through
+  fixture transports with a catalogued OpenRouter `/images` model, a
+  catalogued chat-route model, and an uncatalogued OpenRouter id. Continue a
+  native Pi session whose Pi settings still carry `enableInstallTelemetry`.
+  Run the offline hosted-search scenarios against a freshly built sidecar.
+- **Expected:** `/images` models post to `{baseUrl}/images`; chat-route and
+  uncatalogued models post to `{baseUrl}/chat/completions`; no image request
+  is retried. Native sessions send pi-coding-agent's identity with Pi
+  attribution and report 1.8.0, while Desktop-owned paths keep
+  `attribution: null`. DeepSeek Flash keeps mid-conversation system updates
+  from the installed catalog. Hosted-search capture, replay, and local
+  request-error mapping from the Desktop patches remain intact. No provider
+  credentials or live services are used.
+- **Coverage:** `pi-images.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`, `flash-transcript.test.ts`,
+  `pi-ai-provider-sync.test.ts`, `anthropic-oauth-retry.test.mjs`,
+  `vendor-oauth-login.test.mjs`, `scripts/pi-patch-hash.test.mjs`,
+  `pnpm check:pi-patches`, `pnpm check:pi-dependencies`, plus the existing
+  `test:e2e:hosted-search`, `test:e2e:images`, and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md),
+  [image generation](../../03-runtime/21-image-generation.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-180-adoption.md`.
+
+## E2E-PI-1110-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.11.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, and patch-gate
+  suites against the installed 1.11.0 packages. Send a Desktop-owned turn and
+  an Anthropic OAuth token request through fixture transports, then compute the
+  identity headers for OpenRouter, NVIDIA, OpenCode, Anthropic, and a pi.dev
+  (Radius) target. Send one turn each for Gemini Helium (models.dev effort
+  options) and Gemini 2.5 Pro (token-budget options) through the Desktop
+  binding to intercepted Google HTTP. Run the offline hosted-search and
+  trusted-extension scenarios against a freshly built sidecar.
+- **Expected:** Desktop-owned paths keep `attribution: null` and `client: ""`.
+  Every request, including pi.dev targets and Anthropic OAuth token requests,
+  carries only `User-Agent: pi/1.11.0 (<platform>; <runtime>; <arch>)` with no
+  client token or attribution headers. Gemini Helium sends `thinkingLevel`
+  without `thinkingBudget`; Gemini 2.5 Pro keeps `thinkingBudget`. Native sessions send
+  pi-coding-agent's identity with Pi attribution and report 1.11.0. Existing
+  Radius credentials without an issuing gateway keep working. Hosted-search
+  capture, replay, local request-error mapping, and the Gemini 3+
+  `thoughtSignature` fallback from the Desktop patches remain intact. No
+  provider credentials or live services are used.
+- **Coverage:** `google-compat.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`,
+  `runtime.test.ts` (Pi client identity), `anthropic-oauth-retry.test.mjs`,
+  `scripts/pi-patch-hash.test.mjs`, `pnpm check:pi-patches`,
+  `pnpm check:pi-dependencies`, plus the existing `test:e2e:hosted-search` and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-1110-adoption.md`.

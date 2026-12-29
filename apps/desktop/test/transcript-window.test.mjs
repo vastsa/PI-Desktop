@@ -11,6 +11,7 @@ import {
   TRANSCRIPT_WINDOW_STEP,
   growTranscriptWindow,
   reduceTranscriptWindow,
+  transcriptBookmarkWindow,
 } from "../src/lib/transcript-window.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -93,6 +94,15 @@ test("the window budget never drops below the steady-state floor", () => {
   const result = window({ windowSize: 1 });
 
   assert.equal(result.mounted, TRANSCRIPT_WINDOW_MIN);
+});
+
+test("a pinned bookmark records the floor, a reading bookmark its window", () => {
+  // Pinned means the reader is at the live tail; that pane remounts the newest
+  // rows, so carrying a window grown while reading above it would remount all
+  // of it on the next reveal.
+  const grown = TRANSCRIPT_WINDOW_MIN + TRANSCRIPT_WINDOW_STEP * 3;
+  assert.equal(transcriptBookmarkWindow(true, grown), TRANSCRIPT_WINDOW_MIN);
+  assert.equal(transcriptBookmarkWindow(false, grown), grown);
 });
 
 /* ---------- growing the window ---------- */

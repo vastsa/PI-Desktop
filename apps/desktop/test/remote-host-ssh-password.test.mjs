@@ -250,17 +250,6 @@ test("assertSshPassword refuses what OpenSSH could never receive", () => {
   assert.throws(() => assertSshPassword("x".repeat(4097)), /at most/);
 });
 
-test("createSshAskpass refuses Windows instead of writing a helper that cannot run", async (t) => {
-  const dir = await tmpDir(t);
-  await assert.rejects(
-    createSshAskpass(PASSWORD, { dir, platform: "win32" }),
-    (error) => error.errorCode === "HOST_BOOTSTRAP_FAILED" && /Windows/.test(error.message),
-  );
-  // Nothing may have been created on the way to that refusal.
-  const { readdir } = await import("node:fs/promises");
-  assert.deepEqual(await readdir(dir), []);
-});
-
 test("createSshAskpass writes a 0600 secret in a 0700 directory and cleans up", async (t) => {
   const parent = await tmpDir(t);
   const material = await createSshAskpass(PASSWORD, { dir: parent });

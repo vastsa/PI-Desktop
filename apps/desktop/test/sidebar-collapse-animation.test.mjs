@@ -107,12 +107,18 @@ test("a collapsed sidebar keeps the preferred chat band and only changes motion"
 
   const threadContentBlock =
     globalStyles.match(/^\.thread-content\s*\{[\s\S]*?\}/m)?.[0] ?? "";
-  assert.match(threadContentBlock, /width:\s*min\(100%,\s*var\(--chat-content-max-width\)\)/);
+  assert.match(
+    threadContentBlock,
+    /width:\s*min\(\s*calc\(100% - 2 \* var\(--chat-width-handle-gutter, 24px\)\),\s*var\(--chat-content-max-width\)\s*\)/,
+  );
   assert.match(threadContentBlock, /transition:\s*width var\(--chat-width-transition\)/);
 
   const homeStackBlock =
     globalStyles.match(/^\.home-stack-inner\s*\{[\s\S]*?\}/m)?.[0] ?? "";
-  assert.match(homeStackBlock, /width:\s*min\(100%,\s*var\(--chat-composer-max-width\)\)/);
+  assert.match(
+    homeStackBlock,
+    /width:\s*min\(\s*calc\(100% - 2 \* var\(--chat-width-handle-gutter, 24px\)\),\s*var\(--chat-composer-max-width\)\s*\)/,
+  );
   assert.match(homeStackBlock, /transition:\s*width var\(--chat-width-transition\)/);
 
   const composerBlock =
@@ -264,26 +270,10 @@ test("the clip closes the 0fr row and the list owns the group inset", () => {
   assert.match(rule(String.raw`\.sidebar-session-groups`), /gap:\s*1px/);
 });
 
-test("the project body renders the grid, clip, and list layers", () => {
-  assert.match(
-    sidebarSource,
-    /className=\{`sidebar-session-group-body project \$\{collapsedProject \? "collapsed" : ""\}`\}/,
-  );
-  assert.match(sidebarSource, /aria-hidden=\{collapsedProject\}/);
-  // `inert` is the React 19 boolean form, and only while folded: the rows stay
-  // mounted inside the 0fr row, so they must leave the tab order as well as the
-  // accessibility tree.
-  assert.match(sidebarSource, /inert=\{collapsedProject \? true : undefined\}/);
-  assert.match(
-    sidebarSource,
-    /<div className="sidebar-session-group-clip">\s*<div className="sidebar-session-group-list">/,
-  );
-  // The list layer has to be innermost, or the rows sit outside the inset the
-  // fold is supposed to carry away.
-  assert.match(
-    sidebarSource,
-    /sidebar-session-group-list">\s*\{entry\.sessions\.length > 0 \? renderProjectSessions\(visibleSessions\) : \(/,
-  );
+test("local and remote projects share the same accessible fold", async () => {
+  const remote = await readFile(new URL("../src/components/remote/RemoteProjectGroups.tsx", import.meta.url), "utf8");
+  assert.match(sidebarSource, /<SidebarProjectBody[^>]*collapsed=\{collapsedProject\}/);
+  assert.match(remote, /<SidebarProjectBody[^>]*collapsed=\{collapsed\}/);
 });
 
 test("reduced motion keeps the fold's endpoints and drops its travel", () => {

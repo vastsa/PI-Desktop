@@ -1,0 +1,54 @@
+.stable-find {
+  display: grid;
+  gap: 22px;
+  width: 85%;
+  font-size: var(--text-md);
+}
+.stable-find .chat-find {
+  position: relative;
+  inset: auto;
+  justify-self: end;
+  width: min(308px, 100%);
+}
+.stable-question {
+  justify-self: end;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--ds-raised);
+}
+.stable-answer { padding-inline: 10px; }
+.stable-find .search-hit {
+  background: color-mix(in oklab, var(--ds-accent) 24%, transparent);
+  color: inherit;
+  border-radius: var(--radius-sm);
+}
+.stable-find:has(.stable-question mark) .chat-find button:first-of-type {
+  outline: 2px solid var(--ds-accent);
+}
+
+.stable-budget.composer-model-menu { position: relative; width: 78%; padding: 9px; }
+.stable-example[data-step="1"] .stable-budget .composer-model-row:first-child .model-context-value-window {
+  border-bottom: 2px solid var(--ds-accent);
+}
+
+.stable-schedule {
+  width: 78%;
+  transform: translateY(-24px);
+  padding: 9px 17px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-md-plus);
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--ds-scrim) 15%, transparent);
+  font-size: var(--text-md);
+  line-height: var(--leading-compact);
+}
+.stable-schedule > div { display: flex; align-items: center; min-height: 34px; }
+.stable-schedule-title {
+  justify-content: space-between;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  font-weight: var(--font-weight-semibold);
+}
+.stable-schedule-target { color: var(--ds-text-secondary); }
+.stable-schedule .settings-menu-select-anchor { position: relative; }
+.stable-schedule .settings-menu-select-menu { position: absolute; inset: 100% 0 auto; min-width: 100%; }

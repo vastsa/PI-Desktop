@@ -11,12 +11,14 @@
  * host-core binary (target/debug or PI_DESKTOP_HOST_BIN).
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RacpClient, wsClientTransport } from "../packages/racp/dist/index.js";
+import { wsClientTransport } from "../packages/racp/dist/index.js";
+import { RacpClient } from "../packages/racp-client/dist/index.js";
 import { assert, errorCodeOf, shortJson } from "./e2e/assert.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
@@ -30,7 +32,7 @@ for (const [label, path] of [["pi-host cli", cli], ["sidecar bundle", sidecar]])
   }
 }
 const hostBin = resolveHostBinary();
-const dataDir = mkdtempSync(join(tmpdir(), "pi-host-e2e-"));
+const dataDir = mkdtempSync(join(realpathSync(tmpdir()), "pi-host-e2e-"));
 const project = join(dataDir, "project");
 mkdirSync(project, { recursive: true });
 writeFileSync(join(project, "README.md"), "# remote project\n");
@@ -46,7 +48,7 @@ let stderr = "";
 function startHost(extraArgs = []) {
   child = spawn(process.execPath, [cli, "--data-dir", dataDir, "--port", "0", "--host-core", hostBin, "--sidecar", sidecar, "--browse-root", dataDir, "--log-level", "warn", ...extraArgs], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env },
+    env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir },
   });
   child.stderr.on("data", (chunk) => {
     stderr += String(chunk);
@@ -104,6 +106,12 @@ const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)
 
 let exitCode = 0;
 try {
+  mkdirSync(join(dataDir, ".agents/skills"), { recursive: true });
+  writeFileSync(join(dataDir, ".agents/skills/global.md"), "not a project Skill");
+  const skillFile = join(project, ".agents/skills/package/SKILL.md");
+  mkdirSync(dirname(skillFile), { recursive: true });
+  const header = "---\nname: Remote Check\ndescription: Project only\n---\n";
+  writeFileSync(skillFile, header + "remote body");
   const ready = await startHost(["--pair"]);
   const url = `ws://127.0.0.1:${ready.info.port}/v1/racp/ws`;
   record("host-boots-on-loopback", ready.info.host === "127.0.0.1" && ready.info.port > 0 && typeof ready.info.hostId === "string", shortJson(ready.info));
@@ -127,6 +135,16 @@ try {
   const ownerInit = await owner.client.connect();
   record("device-token-authenticates-as-owner", ownerInit.principal.roles.includes("owner") && ownerInit.capabilities.remoteHostProfile === true);
 
+  const listSkills = { path: project, operation: "skills.list" };
+  const readSkill = { path: project, operation: "skills.read", id: "remote-check" };
+  const catalog = await owner.client.request("workspace/files", listSkills);
+  record("skill-list-is-project-metadata-only", catalog.skills.length === 1 && catalog.skills[0].id === readSkill.id
+    && catalog.skills[0].path === ".agents/skills/package/SKILL.md" && !JSON.stringify(catalog).includes("remote body"));
+  const loaded = await owner.client.request("workspace/files", readSkill);
+  record("skill-read-by-derived-id", loaded.skill.id === readSkill.id && loaded.body === "remote body");
+  const global = await owner.client.request("workspace/files", { ...readSkill, id: "global" });
+  record("skill-read-excludes-home", global.skill === null && global.body === null);
+
   const registered = await owner.client.request("project/register", { path: project });
   record("project-registers-on-host", typeof registered.project.id === "string" && registered.project.label === "project", shortJson(registered));
   let missing = null;
@@ -138,6 +156,16 @@ try {
   record("project-register-validates-path-on-host", missing === "REMOTE_PATH_NOT_FOUND", String(missing));
   const browsed = await owner.client.request("project/browse", { path: dataDir });
   record("project-browse-lists-directories", browsed.entries.some((entry) => entry.name === "project"));
+  const nested = await owner.client.request("project/browse", { path: project });
+  record("project-browse-stops-at-host-root", nested.parent === browsed.path && browsed.parent === undefined);
+  let outside = null;
+  try {
+    await owner.client.request("project/browse", { path: dirname(browsed.path) });
+  } catch (error) {
+    outside = errorCodeOf(error);
+  }
+  record("project-browse-denies-parent-without-disconnecting", outside === "REMOTE_PATH_FORBIDDEN" &&
+    (await owner.client.request("project/browse", {})).path === browsed.path, String(outside));
 
   await owner.client.request("events/subscribe", { scope: "host" });
   const created = await owner.client.request("session/create", { title: "Remote E2E", projectId: registered.project.id });
@@ -160,6 +188,20 @@ try {
   record("workspace-read-refuses-escape", escape === "REMOTE_PATH_FORBIDDEN", String(escape));
   const diff = await owner.client.request("workspace/diff", { sessionId: created.session.id });
   record("workspace-diff-runs-on-host", typeof diff.repo === "boolean");
+
+  // Attachments travel in chunks over the same socket and survive a repeated chunk.
+  const note = Buffer.from("remote note ".repeat(60_000));
+  const { attachment } = await owner.client.call("attachment/create", {
+    sessionId: created.session.id, name: "note.txt", mimeType: "text/plain", sizeBytes: note.length,
+    sha256: createHash("sha256").update(note).digest("hex"),
+  });
+  for (let offset = 0; offset < note.length; offset += 512 * 1024) {
+    const chunk = { attachmentId: attachment.id, offset, data: note.subarray(offset, offset + 512 * 1024).toString("base64") };
+    await owner.client.call("attachment/append", chunk);
+    await owner.client.call("attachment/append", chunk);
+  }
+  const uploaded = await owner.client.call("attachment/complete", { attachmentId: attachment.id });
+  record("attachment-uploads-in-chunks", uploaded.attachment.status === "ready" && uploaded.attachment.sizeBytes === note.length);
 
   // No provider is configured: the turn must fail closed with a typed code and leave the session idle.
   let turnError = null;
@@ -209,11 +251,39 @@ try {
 
   // Restart: identity and the paired device survive; a fresh epoch resyncs.
   await stopHost();
-  const again = await startHost();
+  writeFileSync(skillFile, header + "updated while offline");
+  const again = await startHost(["--pair"]);
   record("host-identity-is-stable-across-restarts", again.info.hostId === ready.info.hostId, `${ready.info.hostId} vs ${again.info.hostId}`);
   const owner3 = client(`ws://127.0.0.1:${again.info.port}/v1/racp/ws`, paired.deviceToken);
   const init3 = await owner3.client.connect();
   record("device-credential-survives-restart", init3.principal.roles.includes("owner"));
+
+  // Revocation ends a second device's live connection and refuses its return.
+  const url3 = `ws://127.0.0.1:${again.info.port}/v1/racp/ws`;
+  const phonePairing = client(url3, again.pairing.token);
+  await phonePairing.client.connect();
+  const phonePaired = await phonePairing.client.request("connection/pair", { deviceLabel: "e2e phone" });
+  await phonePairing.client.close();
+  const phone = client(url3, phonePaired.deviceToken);
+  await phone.client.connect();
+  const revocation = await owner3.client.request("session/revoke", { deviceId: phonePaired.deviceId });
+  for (let i = 0; i < 100 && phone.client.state === "connected"; i += 1) await sleep(20);
+  record("revoke-closes-live-device", revocation.revoked === true && phone.client.state === "disconnected", phone.client.state);
+  const refused = await client(url3, phonePaired.deviceToken).client.connect().then(() => "connected", errorCodeOf);
+  record("revoked-device-cannot-reconnect", refused === "REMOTE_AUTH_FAILED", String(refused));
+  record("revoke-leaves-other-devices-connected", (await owner3.client.request("connection/ping")).ok === true);
+
+  const updated = await owner3.client.request("workspace/files", readSkill);
+  record("skill-reread-after-restart", updated.body === "updated while offline");
+  rmSync(skillFile);
+  const removed = await owner3.client.request("workspace/files", readSkill);
+  record("deleted-skill-is-not-cached", removed.skill === null && removed.body === null);
+  writeFileSync(skillFile, header + "other workspace");
+  const other = join(dataDir, "other");
+  renameSync(project, other);
+  symlinkSync(other, project, "junction");
+  const redirected = await owner3.client.request("workspace/files", readSkill).catch(errorCodeOf);
+  record("skill-read-rejects-redirected-workspace", redirected === "REMOTE_PATH_FORBIDDEN");
   await owner3.client.close();
 } catch (error) {
   record("headless-remote-host-e2e", false, `${error?.message ?? error}\n${stderr.slice(-3000)}`);

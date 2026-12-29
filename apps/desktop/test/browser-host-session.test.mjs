@@ -249,7 +249,7 @@ test("unscoped plugin browser operations still require a visible Browser view", 
   assert.throws(() => h.host.getStateForPlugin(), unavailable);
   assert.throws(() => h.host.action("reload"), unavailable);
   assert.throws(() => h.host.openExternal(), unavailable);
-  assert.throws(() => h.host.console(), unavailable);
+  await assert.rejects(h.host.console(), unavailable);
   await assert.rejects(h.host.navigate({ url: "https://fixture.invalid/hidden" }), unavailable);
   await assert.rejects(h.host.snapshot(), unavailable);
   await assert.rejects(h.host.screenshot(), unavailable);

@@ -3,7 +3,7 @@
 ## 1. Purpose
 
 `asktool` lets the model pause a turn and ask the user one or more bounded
-questions. It is available in Agent, Plan, and Goal mode and is separate from
+questions. It is available in Agent, PTC, Plan, and Goal mode and is separate from
 permission approval: it does not authorize an operation and has no validity
 deadline.
 

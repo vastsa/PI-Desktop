@@ -31,6 +31,19 @@ import { appendFileSync } from "node:fs";
 const log = (line: string) => appendFileSync(${JSON.stringify(hookLog)}, line + "\\n");
 type P = { a: number; b: number };
 export default function (pi: any) {
+  pi.registerContextStrategy({
+    id: "notes",
+    activate() { log("strategy active"); },
+    deactivate() { log("strategy retired"); },
+    async project(request, context) {
+      const count = Number(await context.state.get("count") ?? "0") + 1;
+      const page = await context.history.read();
+      if (!page.messages.length) throw Error("Missing history");
+      await context.state.set("count", String(count));
+      const first = request.entries.find(entry => entry.removable && entry.kind === "user");
+      return { operations: first ? [{ kind: "summarize", ids: [first.id], text: "FIXTURE-NOTES-" + count }] : [] };
+    },
+  });
   pi.registerTool(defineTool({
     name: "fx_add", label: "Add", description: "Adds two numbers",
     parameters: Type.Object({ a: Type.Number(), b: Type.Number() }),
@@ -187,6 +200,7 @@ module.exports = {
   writeFileSync(join(dir, "main.js"), mainSource);
   const permissions = ["agent.extension"];
   const contributes = { agentExtensions: [`src/${name}.ts`] };
+  if (name === "fx") contributes.contextStrategies = [{ id: "notes", name: "Fixture notes", apiVersion: 1 }];
   // The agent fixture also declares a provider row (ADR 0259): the declaration
   // materializes in the native provider list, owned by this plugin.
   if (name === "agent") {

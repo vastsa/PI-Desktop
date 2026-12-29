@@ -11,6 +11,7 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { ComposerSuggestionBridge } = await import(
   "../src/features/chat/composer/plugins/suggestion-bridge.ts"
 );
+const { parseSuggestionMessage } = await import("../src/lib/composer-suggestion-message.ts");
 const { composerSuggestionKeyAction } = await import(
   "../src/features/chat/composer/plugins/suggestion-keys.ts"
 );
@@ -65,6 +66,46 @@ function offer(overrides = {}) {
     ...overrides,
   };
 }
+
+test("opted-in groups survive selection, not edits, dismissal, acceptance or plugin removal", () => {
+  const bridge = new ComposerSuggestionBridge();
+  const handle = makeHandle();
+  let version = 1;
+  handle.draftRevision = () => version;
+  bridge.register(handle);
+  const select = (sessionId) => {
+    bridge.selectSession(sessionId);
+    handle.state.sessionId = sessionId;
+    bridge.publish(handle);
+  };
+  select(SESSION);
+  const options = { retainForSession: true, pluginId: "demo.suggestion" };
+  const begin = () => parseSuggestionMessage({ ...offer(), text: undefined, kind: "offer", ...options, requestId: "request", candidates: ["first", "second"],
+    revision: bridge.getTarget(SESSION, options), validUntil: Date.now() + 1000 });
+  const pending = begin();
+  select("other");
+  bridge.offer(pending);
+  assert.equal(bridge.get(), null);
+  select(SESSION);
+  assert.equal(bridge.get()?.text, "first");
+  bridge.cycle(1);
+  select("other");
+  assert.equal(bridge.get(), null);
+  select(SESSION);
+  assert.equal(bridge.get()?.text, "second");
+  const regeneration = begin();
+  assert.equal(bridge.accept(), true);
+  assert.equal(handle.state.text, "second");
+  handle.state.text = "";
+  assert.equal(bridge.offer(regeneration).shown, false);
+  for (const action of [() => bridge.dismiss(), () => version++, () => bridge.clear({ pluginId: options.pluginId }), () => bridge.clear({ sessionId: SESSION })]) {
+    assert.equal(bridge.offer(begin()).shown, true);
+    action();
+    select("other");
+    select(SESSION);
+    assert.equal(bridge.get(), null);
+  }
+});
 
 test("an offer shows only in the empty draft of the session it names", () => {
   const bridge = new ComposerSuggestionBridge();
@@ -234,6 +275,35 @@ test("the completion list keeps Tab, and the first Escape closes it", () => {
   assert.equal(composerSuggestionKeyAction({ key: "Tab", metaKey: true }, showing), null);
   assert.equal(composerSuggestionKeyAction({ key: "Enter" }, showing), null);
   assert.equal(composerSuggestionKeyAction({ key: "Escape", altKey: true }, showing), null);
+});
+
+test("a competing probe cannot evict a retained group, and a stale refresh cannot revive it", () => {
+  const bridge = new ComposerSuggestionBridge();
+  const handle = makeHandle();
+  handle.projectPath = () => "/one";
+  bridge.register(handle);
+  const owner = { pluginId: "demo.suggestion", retainForSession: true };
+  const start = (requestId, replaceRequestId) => {
+    const target = parseSuggestionMessage({ kind: "target", ...owner, sessionId: SESSION, requestId, replaceRequestId });
+    const revision = bridge.getTarget(SESSION, target);
+    return parseSuggestionMessage({ kind: "offer", ...owner, revision, requestId, sessionId: SESSION, turnId: TURN,
+      candidates: ["first", "second"], controls: { navigate: true, regenerate: true }, expiresAt: Date.now() + 5000, validUntil: Date.now() + 1000 });
+  };
+  bridge.offer(start("first"));
+  assert.equal(bridge.get()?.controls?.regenerate, true);
+  bridge.getTarget(SESSION, { ...owner, pluginId: "competitor" });
+  bridge.clear({ pluginId: "competitor" });
+  bridge.selectSession("other");
+  bridge.selectSession(SESSION);
+  assert.equal(bridge.get()?.requestId, "first");
+  for (const invalidate of [() => bridge.dismiss(), () => { handle.state.references = [{ id: "file" }]; }, () => { handle.projectPath = () => "/two"; }]) {
+    const refresh = start("next", "first");
+    invalidate();
+    assert.equal(bridge.offer(refresh).shown, false);
+    assert.equal(bridge.get(), null);
+    handle.state.references = [];
+    bridge.offer(start("first"));
+  }
 });
 
 function group(bridge, overrides = {}) {

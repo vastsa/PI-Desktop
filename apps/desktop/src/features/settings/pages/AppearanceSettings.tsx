@@ -8,15 +8,14 @@
  */
 import type { AppSettings, ShortcutPlatform } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
-import { SettingsToggle } from "../../../components/ui";
 import { FontFamilyRow } from "../../../components/settings/FontFamilyRow";
 import { FontSizeRow } from "../../../components/settings/FontSizeRow";
 import { LanguageRow } from "../../../components/settings/LanguageRow";
 import { MacosWindowTranslucencyRow } from "../../../components/settings/MacosWindowTranslucencyRow";
-import { RadialMenuSettings } from "../../../components/settings/RadialMenuSettings";
 import { SidebarModulesSettings } from "../../../components/settings/SidebarModulesSettings";
 import { StartupAnimationRows } from "../../../components/settings/StartupAnimationRows";
 import { ThemeRow } from "../../../components/settings/ThemeRow";
+import { SettingsToggle } from "../../../components/ui";
 import { SettingsCard, SettingsRow } from "../primitives";
 
 export function AppearanceSettings({
@@ -34,8 +33,30 @@ export function AppearanceSettings({
       <SettingsCard title={t("settings.interface")}>
         <ThemeRow settings={settings} saveSettings={saveSettings} />
         <LanguageRow settings={settings} saveSettings={saveSettings} />
-        <FontFamilyRow settings={settings} saveSettings={saveSettings} />
+        <FontFamilyRow
+          field="fontFamily"
+          labelKey="settings.font"
+          settings={settings}
+          saveSettings={saveSettings}
+        />
+        {/* Replies have their own family so the transcript can be set
+            in something other than chrome without moving every button. */}
+        <FontFamilyRow
+          field="replyFontFamily"
+          labelKey="settings.replyFont"
+          settings={settings}
+          saveSettings={saveSettings}
+        />
+        {/* The code font is independent of both on purpose; absent means the
+            bundled JetBrains Mono stack. */}
+        <FontFamilyRow
+          field="codeFontFamily"
+          labelKey="settings.codeFont"
+          settings={settings}
+          saveSettings={saveSettings}
+        />
         <FontSizeRow settings={settings} saveSettings={saveSettings} />
+        <FontSizeRow target="reply" settings={settings} saveSettings={saveSettings} />
         {platform === "darwin" && (
           <MacosWindowTranslucencyRow settings={settings} saveSettings={saveSettings} />
         )}
@@ -54,11 +75,6 @@ export function AppearanceSettings({
             })}
           />
         </SettingsRow>
-        {/*
-          The two sub-switches are gated by the master switch. They keep
-          their stored value while disabled, so turning the master back
-          on restores the previous choice instead of resetting it.
-        */}
         <SettingsRow title={t("settings.sidebarRunningBadge")} nested>
           <SettingsToggle
             checked={settings.sidebarRunningBadge === true}
@@ -66,16 +82,6 @@ export function AppearanceSettings({
             disabled={settings.sidebarRunningIndicators !== true}
             onChange={() => void saveSettings({
               sidebarRunningBadge: settings.sidebarRunningBadge !== true,
-            })}
-          />
-        </SettingsRow>
-        <SettingsRow title={t("settings.sidebarRunningRail")} nested>
-          <SettingsToggle
-            checked={settings.sidebarRunningRail === true}
-            label={t("settings.sidebarRunningRail")}
-            disabled={settings.sidebarRunningIndicators !== true}
-            onChange={() => void saveSettings({
-              sidebarRunningRail: settings.sidebarRunningRail !== true,
             })}
           />
         </SettingsRow>
@@ -91,8 +97,6 @@ export function AppearanceSettings({
       </SettingsCard>
 
       <SidebarModulesSettings settings={settings} saveSettings={saveSettings} />
-
-      <RadialMenuSettings settings={settings} saveSettings={saveSettings} />
 
       <SettingsCard title={t("settings.startup")}>
         <StartupAnimationRows settings={settings} saveSettings={saveSettings} />

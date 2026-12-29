@@ -24,16 +24,17 @@ mod repository;
 
 pub use approval::{expire_pending_approvals, gate_session_configure};
 pub use model::{
-    kind_for_mode, normalize_kind, PlanArtifact, PlanExecution, PlanHistoryEntry, PlanManager,
-    PlanProposal, PlanResolution, PlanResolveParams, PlanSubmitParams, EXECUTION_COMPLETED,
-    EXECUTION_INTERRUPTED, EXECUTION_QUEUED, EXECUTION_RUNNING, KIND_GOAL, KIND_PLAN,
-    PLAN_MAX_MARKDOWN_BYTES, STATUS_APPROVED, STATUS_EXPIRED, STATUS_INTERRUPTED, STATUS_PENDING,
-    STATUS_REJECTED,
+    kind_for_mode, normalize_kind, PlanArtifact, PlanExecution, PlanFileModifiedDetail,
+    PlanHistoryEntry, PlanManager, PlanProposal, PlanResolution, PlanResolveParams,
+    PlanSubmitParams, EXECUTION_COMPLETED, EXECUTION_INTERRUPTED, EXECUTION_QUEUED,
+    EXECUTION_RUNNING, KIND_GOAL, KIND_PLAN, PLAN_MAX_MARKDOWN_BYTES, STATUS_APPROVED,
+    STATUS_EXPIRED, STATUS_INTERRUPTED, STATUS_PENDING, STATUS_REJECTED,
 };
 
 pub(crate) use approval::plan_error;
 pub(crate) use artifact::{
-    plan_filename, publish_artifact, safe_artifact_path, title_slug, verify_artifact,
+    check_artifact_for_approval, plan_filename, publish_artifact, safe_artifact_path, title_slug,
+    verify_artifact, write_mutable_or_publish_artifact, ArtifactCheckOutcome,
 };
 pub(crate) use execution::{execution_from_proposal, resolution_from_proposal};
 pub(crate) use repository::{

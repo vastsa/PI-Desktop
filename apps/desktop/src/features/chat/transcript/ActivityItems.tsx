@@ -4,11 +4,13 @@ import { isDelegationActivityItem, type DelegationActivityItem, type SubagentOut
 import { reviewChangeFromMessage } from "../../../lib/workspace-review";
 import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
 import { thinkingRowStartsOpen } from "../../../lib/activity-group-folding";
-import { ThinkingRow } from "./shared";
+import { activeThinkingItem } from "../../../lib/turn-process";
+import { ThinkingRow } from "./ThinkingRow";
 import { HostedSearchRow } from "./HostedSearchRow";
 import { SubagentTopology } from "./SubagentDetail";
 import { SubagentRowCard } from "./SubagentRowCard";
 import { ToolRow } from "./ToolRow";
+import { ScriptActivityRow } from "./ScriptActivityRow";
 import { useRenderBlocks, type RenderBlock } from "./render-blocks";
 
 function itemKey(item: AssistantActivityItem) {
@@ -34,6 +36,7 @@ type ActivityItemsProps = {
 type ActivityItemBlockProps = Omit<ActivityItemsProps, "items" | "delegateItems" | "delegationStatuses" | "delegationTimings"> & {
   block: RenderBlock<AssistantActivityItem>;
   groupDelegates: boolean;
+  activeThinking?: Extract<AssistantActivityItem, { kind: "thinking" }>;
   topologyItem?: AssistantActivityItem;
   delegateItems?: DelegationActivityItem[];
   delegationStatuses?: ReadonlyMap<string, SubagentOutcome>;
@@ -41,7 +44,7 @@ type ActivityItemBlockProps = Omit<ActivityItemsProps, "items" | "delegateItems"
 };
 
 const ActivityItemBlock = memo(function ActivityItemBlock({
-  block, isActive, groupDelegates, delegateCards, topologyItem,
+  block, isActive, groupDelegates, delegateCards, topologyItem, activeThinking,
   delegateItems, delegationStatuses, delegationTimings, onUserInteraction,
   collapseThinking,
 }: ActivityItemBlockProps) {
@@ -64,6 +67,9 @@ const ActivityItemBlock = memo(function ActivityItemBlock({
     // already a complete tool-level row (file header + diff body), so rendering
     // the generic tool row above it would repeat the file header.
     if (item.kind === "tool") {
+      if (item.message.toolName === "codemode" && !item.message.parentToolCallId) {
+        return <ScriptActivityRow key={item.message.id} message={item.message} calls={item.nested} onUserInteraction={onUserInteraction} />;
+      }
       // Single-row style: each delegation is its own card, never an
       // expandable tool row; its transcript opens in the Work panel.
       if (delegateCards && delegation) {
@@ -105,7 +111,7 @@ const ActivityItemBlock = memo(function ActivityItemBlock({
     return <ThinkingRow
       key={`thinking-${item.message.id}`}
       message={item.message}
-      streaming={streaming}
+      active={item === activeThinking}
       autoOpen={thinkingRowStartsOpen({ streaming, collapseSettled: collapseThinking })}
       onUserInteraction={onUserInteraction}
     />;
@@ -115,6 +121,7 @@ const ActivityItemBlock = memo(function ActivityItemBlock({
 export const ActivityItems = memo(function ActivityItems({ items, ...context }: ActivityItemsProps) {
   const blocks = useRenderBlocks(items, itemKey);
   const topologyItem = context.delegateItems[0];
+  const activeThinking = activeThinkingItem(items, context.isActive);
   return <>{blocks.map((block) => {
     const ownsTopology = topologyItem !== undefined && block.items.includes(topologyItem);
     // A single card reads its own delegation from the turn-wide maps, so only
@@ -126,6 +133,7 @@ export const ActivityItems = memo(function ActivityItems({ items, ...context }: 
       block={block}
       isActive={context.isActive}
       live={context.live}
+      activeThinking={activeThinking && block.items.at(-1) === activeThinking ? activeThinking : undefined}
       groupDelegates={topologyItem !== undefined}
       delegateCards={context.delegateCards}
       topologyItem={ownsTopology ? topologyItem : undefined}

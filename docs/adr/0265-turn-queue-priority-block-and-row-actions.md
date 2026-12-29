@@ -44,15 +44,17 @@ reordered at all.
    `composerPrefill`. The token-stripped `content` never rebuilds the prompt, and
    the action is refused while the live editor is non-empty.
 6. **The promoted block is delivered into the active turn.** Promotion uses
-   steering so the parent handles user input while delegates keep working (issue
-   #1607): an active `TaskWait` yields to accepted steering while ordinary tools
-   keep their boundaries. Immediate delivery accepts only the paired caller's own
+   steering so the parent handles user input while background delegates keep
+   working (issue #1607). Immediate delivery accepts only the paired caller's own
    input under the active turn's permission mode — external Desktop turns use the
    stored session mode, module-admitted turns their principal ceiling — and other
    input keeps turn-boundary delivery. Without an active turn the first promoted
-   entry starts the turn and later ones join as steering in click order; refusals
-   are retried within a bounded budget, and an injected entry's own RACP turn is
-   canceled.
+   entry starts the turn and later ones join as steering in click order. The Host
+   keeps promoted rows until transcript persistence is acknowledged and holds
+   unmatched restored rows that entered steering for manual removal. Rows that
+   never started steering (boundary-only deliveries and refused attempts) keep
+   their queue position and run at the next turn boundary. An injected entry's
+   own RACP turn is canceled.
 7. **The turn's owner is authoritative about its end.** A runtime terminal event
    is not a reliable release: Main drops one naming a turn it no longer owns
    (`isStaleTerminalEvent`), and an abort need not produce one at all. A turn left

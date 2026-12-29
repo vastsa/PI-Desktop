@@ -156,11 +156,11 @@ test("the view host routes every request through those rules", () => {
   // The decision is the pure one, taken against the view's own load state.
   assert.match(
     viewHostSource,
-    /planLocationDelivery\(entry\.location, location, entry\.loaded\)/,
+    /planLocationDelivery\(entry\.location, location, entry\.loaded, \{/,
   );
   assert.match(
     viewHostSource,
-    /loadURL\(viewEntryUrl\(entry\.htmlPath, entry\.location, entry\.context\)\)/,
+    /loadURL\(viewEntryUrl\(entry\.htmlPath, entry\.location, entry\.context, entry\.requestId\)\)/,
   );
 
   const deliver = viewHostSource.slice(
@@ -197,7 +197,7 @@ test("pi.browser keeps its own location channel", () => {
   );
   assert.match(
     body,
-    /\.\.\.\(isBrowserView \|\| !location \? \{\} : \{ location \}\),/,
+    /\.\.\.\(isBrowserView \|\| !location \? \{\} : \{ location, requestId, restoreOnly: payload\?\.restoreOnly \}\),/,
   );
   assert.match(body, /browserHost\.setChromeSession\(sessionId,.*location\)/);
   assert.doesNotMatch(body, /browserHost\.navigate\(/);

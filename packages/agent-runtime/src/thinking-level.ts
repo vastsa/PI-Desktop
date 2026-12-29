@@ -67,6 +67,7 @@ export type ModelConfig = {
   input: Array<"text" | "image">;
   /** Published context window retained as a safety ceiling for user overrides. */
   catalogContextWindow?: number;
+  ceilingContextWindow?: number;
   contextWindow: number;
   maxTokens: number;
   /**

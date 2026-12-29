@@ -269,6 +269,7 @@ export function createInteractionSlice({
       const request = (async () => {
         try {
           const result = await api.resolvePlan(resolution);
+          if (result.ok === false) return result;
           get().handlePlansChanged({
             sessionId: resolution.sessionId,
             state: result.state,

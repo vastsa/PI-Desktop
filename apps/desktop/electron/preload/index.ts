@@ -3,6 +3,8 @@ import { IPC, IPC_WHITELIST } from "@pi-desktop/shared/protocol";
 // Narrow subpath, not the package barrel: the preload is a single bundled file
 // for a sandboxed renderer, so it must not pull the whole shared surface in.
 import { decodeStartupAnimationArgument } from "@pi-desktop/shared/startup-animation";
+import { attachRendererHealthPort, RENDERER_HEALTH_PORT } from "../shared/renderer-health";
+import { onBrowserElement } from "./browser-element";
 
 const LOCALE_ARGUMENT_PREFIX = "--pi-desktop-locale=";
 
@@ -19,6 +21,7 @@ function assertChannel(channel: string) {
 }
 
 const api = {
+  onBrowserElement,
   invoke: async <T = unknown>(channel: string, ...args: unknown[]): Promise<T> => {
     assertChannel(channel);
     return ipcRenderer.invoke(channel, ...args) as Promise<T>;
@@ -63,6 +66,10 @@ const api = {
     }
   },
 };
+
+ipcRenderer.on(RENDERER_HEALTH_PORT, ({ ports }) => {
+  if (ports.length === 1) attachRendererHealthPort(ports[0], window);
+});
 
 contextBridge.exposeInMainWorld("piDesktop", api);
 

@@ -43,20 +43,17 @@ fn invalid(message: &str) -> JsonRpcError {
 }
 
 fn execute_inner(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpcError> {
-    super::scheduled_settings::require_enabled(st)?;
     // The index row answers both questions this needs — does the session exist,
     // and what is its project? — so no transcript is materialized here.
     let summary = sessions::session_summary(&st.db, &p.session_id)
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
         .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
-    if sessions::session_mode(&st.db, &p.session_id)
+    if !crate::mode_runs::allows_builtin_agent_tools(&st.db, &p.session_id)
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-        .as_deref()
-        != Some("agent")
     {
         return Err(rpc_err(
             1002,
-            "scheduled tools require Agent mode",
+            "scheduled tools require Agent or PTC mode",
             "TOOL_DISABLED_IN_PLAN",
         ));
     }

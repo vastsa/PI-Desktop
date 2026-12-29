@@ -169,11 +169,12 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
+        // v40->v41 Epoch 2 normalizes legacy plan/goal modes to base_mode `agent`.
         assert_eq!(
             modes,
             vec![
-                ("goal-session".into(), "goal".into(), None),
-                ("plan-session".into(), "plan".into(), None)
+                ("goal-session".into(), "agent".into(), None),
+                ("plan-session".into(), "agent".into(), None)
             ]
         );
         let turns: i64 = db

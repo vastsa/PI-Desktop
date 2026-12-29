@@ -16,6 +16,7 @@ export type ComposerSuggestionView = {
   /** `Tab` / `Esc` hint drawn beside the line, in the shell's language. */
   readonly hint: string;
   readonly navigation?: {
+    readonly inlineButtons: boolean;
     readonly count: number;
     readonly position: string;
     readonly previousLabel: string;
@@ -50,6 +51,7 @@ export function useComposerSuggestion(): ComposerSuggestionView | null {
       hint,
       ...(count > 1 ? {
         navigation: {
+          inlineButtons: !suggestion.retainForSession,
           count, position, previousLabel, nextLabel,
           cycle: (delta: -1 | 1) => composerSuggestion.cycle(delta, suggestion),
         },

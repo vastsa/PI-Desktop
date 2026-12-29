@@ -4,6 +4,9 @@
 # it looks like the same problem. The run posts no comment unless it finds a
 # duplicate.
 #
+# A group marked `replace: true` may also remove labels: the run then deletes
+# the labels of that group the model did not choose.
+#
 # Two rules cannot be configured away: `labels.type.options` must contain `bug`,
 # and `duplicate.label` must name an existing label. Every label listed here must
 # already exist on the repository — check with:
@@ -13,6 +16,10 @@ labels:
   # Exactly one is applied.
   type:
     required: true
+    # The decision wins over a label the opener arrived with: the bug form
+    # pre-applies `bug`, so a feature request filed through it would otherwise
+    # keep `bug` next to the `enhancement` triage chose.
+    replace: true
     options:
       - { name: bug, description: 功能损坏、报错、崩溃 }
       - { name: enhancement, description: 新功能或体验改进 }

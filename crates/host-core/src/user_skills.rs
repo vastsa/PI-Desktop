@@ -505,7 +505,15 @@ fn package_root(
     Ok(Some(root.to_path_buf()))
 }
 
-fn package_relative_path(root: &Path, path: &Path) -> Result<String> {
+pub(crate) fn parse_import_document(
+    path: &Path,
+    raw: &str,
+) -> Option<(String, Option<String>, String)> {
+    let (metadata, body) = workspace::parse_document(path, raw, &mut HashSet::new())?;
+    Some((metadata.name, metadata.description, body))
+}
+
+pub(crate) fn package_relative_path(root: &Path, path: &Path) -> Result<String> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| anyhow::anyhow!("SKILL_INVALID: package path escapes its root"))?;
@@ -822,42 +830,25 @@ impl UserSkillRegistry {
                 Ok(raw) if raw.len() <= MAX_SKILL_BYTES => raw,
                 _ => continue,
             };
-            let (front, body) = parse_front_matter(&raw);
-            if body.trim().is_empty() {
+            let Some((skill, _)) = workspace::parse_document(&path, &raw, &mut seen) else {
                 continue;
-            }
-            let fallback = path_stem_for_id(&path);
-            let name = clip(
-                front.get("name").map(String::as_str).unwrap_or(&fallback),
-                MAX_NAME_CHARS,
-            );
-            if name.is_empty() {
-                continue;
-            }
-            let id = capability_id(&name, &path, 64);
-            if !valid_id(&id) || !seen.insert(id.clone()) {
-                continue;
-            }
+            };
             let scope = scope_for(level, owner_project_path.as_deref());
             let enabled = self
                 .state
-                .enabled(SKILL_KIND, level, &id, effective_project);
-            let description = front
-                .get("description")
-                .map(|value| clip(value, MAX_DESCRIPTION_CHARS))
-                .filter(|value| !value.is_empty());
+                .enabled(SKILL_KIND, level, &skill.id, effective_project);
             let updated_at = file_timestamp(&path);
             records.push(UserSkillRecord {
-                id,
-                name,
+                id: skill.id,
+                name: skill.name,
                 level: Some(level.as_str().to_string()),
                 project_path: owner_project_path.clone(),
-                description,
+                description: skill.description,
                 enabled,
                 scope,
                 source: "imported".into(),
-                path: path.to_string_lossy().to_string(),
-                size_bytes: raw.len() as u64,
+                path: skill.path,
+                size_bytes: skill.size_bytes,
                 created_at: updated_at.clone(),
                 updated_at,
             });
@@ -1367,6 +1358,9 @@ mod package_sync;
 /// rust file-size limit, and these tests share one fixture.
 #[cfg(test)]
 mod package_tests;
+pub(crate) mod workspace;
+#[cfg(test)]
+mod workspace_tests;
 
 #[cfg(test)]
 mod tests;

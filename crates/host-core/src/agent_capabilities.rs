@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -145,6 +146,34 @@ impl CapabilityState {
         self.save()
     }
 
+    /// A subagent save needs activation to either commit fully or leave both
+    /// the in-memory index and activation file unchanged for rollback.
+    pub(crate) fn set_global_enabled_atomic(
+        &mut self,
+        kind: &str,
+        id: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        let mut values = self.values.clone();
+        let key = Self::key(kind, CapabilityLevel::Global, id, None);
+        if enabled {
+            values.remove(&key);
+        } else {
+            values.insert(key, false);
+        }
+        let parent = self
+            .path
+            .parent()
+            .context("capability state has no directory")?;
+        fs::create_dir_all(parent)?;
+        let file = StateFile { values };
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(&serde_json::to_vec_pretty(&file)?)?;
+        staged.persist(&self.path)?;
+        self.values = file.values;
+        Ok(())
+    }
+
     /// Every id of `kind` at `level` whose stored value is an explicit `false`.
     ///
     /// Global records default on, so the state file holds only what a user
@@ -262,6 +291,10 @@ impl CapabilityState {
 pub const AGENTS_DIR_ENV: &str = "PI_DESKTOP_AGENTS_DIR";
 
 pub fn global_agents_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = test_support::global_agents_override() {
+        return path;
+    }
     if let Ok(configured) = std::env::var(AGENTS_DIR_ENV) {
         let trimmed = configured.trim();
         if !trimmed.is_empty() {
@@ -285,6 +318,9 @@ pub fn capability_dir(
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("CAPABILITY_INVALID: projectPath is required"))?;
+            if leaf == "skills" && path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
+                anyhow::bail!("CAPABILITY_INVALID: remote project is not a local directory");
+            }
             Ok(PathBuf::from(path).join(AGENTS_DIR).join(leaf))
         }
     }
@@ -729,26 +765,28 @@ pub fn sorted_files(dir: &Path, extension: &str) -> Vec<PathBuf> {
 /// Test-only seams shared by every capability module.
 #[cfg(test)]
 pub(crate) mod test_support {
-    use std::path::Path;
-    use std::sync::Mutex;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
 
-    static AGENTS_ENV_LOCK: Mutex<()> = Mutex::new(());
+    thread_local! {
+        static AGENTS_OVERRIDE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
 
-    /// Point the global capability root at `dir` for the duration of `f`.
-    ///
-    /// `PI_DESKTOP_AGENTS_DIR` is process-global and the test harness runs
-    /// tests in parallel threads, so every repointing test takes this one lock:
-    /// per-module locks would not exclude each other, and two tests would end up
-    /// reading each other's directory.
+    pub(super) fn global_agents_override() -> Option<PathBuf> {
+        AGENTS_OVERRIDE.with(|path| path.borrow().clone())
+    }
+
+    /// Scope the synchronous fixture to its own test thread. Process env is
+    /// never mutated, so unrelated tests keep their configured capability root.
     pub fn with_global_agents<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
-        let _guard = AGENTS_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        // Safety: test-only process env mutation, serialized by the lock above.
-        unsafe { std::env::set_var(super::AGENTS_DIR_ENV, dir) };
-        let outcome = f();
-        unsafe { std::env::remove_var(super::AGENTS_DIR_ENV) };
-        outcome
+        struct Restore(Option<PathBuf>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                AGENTS_OVERRIDE.with(|path| path.replace(self.0.take()));
+            }
+        }
+        let _restore = Restore(AGENTS_OVERRIDE.with(|path| path.replace(Some(dir.to_path_buf()))));
+        f()
     }
 }
 

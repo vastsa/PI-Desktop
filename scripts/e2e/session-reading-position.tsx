@@ -21,8 +21,9 @@ const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => r
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
 }
-async function until(predicate: () => boolean, label: string) {
-  for (let i = 0; i < 240; i++) {
+async function until(predicate: () => boolean, label: string, minimumBudgetMs = 0) {
+  const deadline = performance.now() + minimumBudgetMs;
+  for (let i = 0; i < 240 || performance.now() < deadline; i++) {
     if (predicate()) return;
     await frame();
   }
@@ -104,7 +105,7 @@ globalThis.sessionReadingPositionProbe = async () => {
       sessionCompactions: {}, providers: [], providerModels: {}, pendingPlans: {}, pendingAsks: {},
       pendingPermissions: {}, planningStates: {}, runningSessions: {}, isRunning: false,
       workspace: undefined, queuedPrompts: {}, notifications: [], page: "chat",
-      settings: { ...initial.settings, smoothStreaming: false },
+      settings: { ...initial.settings },
     });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Panes /></I18nextProvider>));
     await select("A");
@@ -174,11 +175,13 @@ globalThis.sessionReadingPositionProbe = async () => {
       "exercise a loaded historical prefix connected to the live tail");
     const jump = host.querySelector<HTMLButtonElement>('[data-visible="true"] .jump-latest-btn')!;
     flushSync(() => jump.click());
+    // Native travel can continue after late row layout extends the target.
+    // Preserve the 240-frame budget at 60 Hz even on a 120 Hz display.
     await until(() => {
       const latest = useAppStore.getState().transcriptViews["real-A"];
       return latest?.messages === connected.messages && !latest.focus && !latest.restored && !latest.loading &&
         Math.abs(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop) < 2;
-    }, "return to latest exits historical ownership while retaining connected pages");
+    }, "return to latest exits historical ownership while retaining connected pages", 4_000);
     assert(useAppStore.getState().transcriptViews["real-A"]?.messageStart === connected.messageStart,
       "latest arrival must retain the loaded page cursor");
     assert(useAppStore.getState().messages === live, "retained history must not replace model input");

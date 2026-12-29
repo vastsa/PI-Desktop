@@ -44,3 +44,13 @@ outrank supervision by cancelling timers and clearing attempt counters.
   restart work it does not know about.
 - An open pub/sub with permissions only: rejected, a grant would mean "talk to
   every plugin about anything" and be unreviewable.
+
+## Amendment (2026-12-21)
+
+A plugin host can also leave with status `75` (EX_TEMPFAIL) when its pings go
+unanswered for the keepalive budget. The parent may only have been stalled, so
+the broker treats that exit as recoverable and reloads the plugin through the
+same bounded backoff and attempt cap, even when it declares no resident
+service. Other exit codes keep the service-only restart policy. Unload,
+disable, and app shutdown cancel pending and in-flight recovery, and a
+successful reload emits `pluginChanged` (`reason: "recover"`).

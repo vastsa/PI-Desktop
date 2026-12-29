@@ -3,18 +3,20 @@ import { useTranslation } from "react-i18next";
 import { Button, Input, SettingsToggle, cx } from "../../components/ui";
 import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
 import { IconPlus, IconSmartphone, IconWifi } from "../../components/icons";
-import { formatUpdated } from "../../lib/project-archive";
+import { WebUiDevices } from "./WebUiDevices";
+import { PublicWebUiSection } from "./PublicWebUiSection";
 import { SettingsCard, SettingsRow } from "../settings/primitives";
-import { CopyButton, LanPairDialog } from "./LanPairDialog";
+import { CopyButton, LanPairDialog, type PairTarget } from "./LanPairDialog";
 import { LAN_DEFAULT_PORT, useLanWebUiAdmin } from "./use-lan-webui-admin";
 
 export function LanWebUiSection() {
-  const { t, i18n } = useTranslation("lan");
+  const { t } = useTranslation("lan");
   const { view, busy, error, loadFailed, run, refresh, clearError } = useLanWebUiAdmin();
   const [preferredAddress, setPreferredAddress] = useState("");
   const [port, setPort] = useState(String(LAN_DEFAULT_PORT));
   const [portError, setPortError] = useState(false);
   const [pairing, setPairing] = useState<ReadonlySet<string> | null>(null);
+  const [target, setTarget] = useState<PairTarget>("browser");
   const portErrorId = useId();
   const addDeviceRef = useRef<HTMLButtonElement>(null);
   const restoreAddFocus = useRef(false);
@@ -26,7 +28,7 @@ export function LanWebUiSection() {
   const address = running ? view?.address
     : selectedAddress ? interfaces.find((entry) => entry.address === selectedAddress)?.address : interfaces[0]?.address;
   const localOnly = address === "127.0.0.1";
-  const paired = pairing && !busy && view?.code === null && view.devices.some((entry) => !pairing.has(entry.id));
+  const paired = pairing && !busy && view?.[target === "app" ? "appPairing" : "code"] == null && view?.devices.some((entry) => !pairing.has(entry.id));
 
   useEffect(() => {
     if (view?.address) setPreferredAddress(view.address);
@@ -47,6 +49,10 @@ export function LanWebUiSection() {
     clearError();
     setPairing(null);
   };
+  const issue = (next: PairTarget) => {
+    setTarget(next);
+    void run({ kind: next === "app" ? "issueAppPairing" : "issueCode" });
+  };
   const start = () => {
     const parsed = Number(port);
     const invalid = !Number.isInteger(parsed) || parsed < 1024 || parsed > 65535;
@@ -60,7 +66,6 @@ export function LanWebUiSection() {
 
   const errorText = error ? t(`lan:errors.${error}`, { defaultValue: t("lan:errors.FAILED") }) : null;
   const portErrorText = portError ? t("lan:errors.INVALID_PORT") : error === "PORT_IN_USE" ? errorText : null;
-  const time = (ts: number) => formatUpdated(ts, i18n.language);
   const status = loadFailed ? t("statusUnavailable") : !view ? t("statusLoading")
     : running ? t("statusOn", { count: view.devices.length }) : enabled ? t("statusNotRunning") : t("statusOff");
 
@@ -69,7 +74,6 @@ export function LanWebUiSection() {
       <SettingsCard title={t("title")} caption={t("caption")}>
         <SettingsRow
           title={t("enable")}
-          description={t("enableHelp")}
           detail={(
             <span className="lan-status" role="status">
               <span className={cx("settings-remote-host-pulse", running && !loadFailed && "is-online")} aria-hidden="true" />
@@ -88,15 +92,16 @@ export function LanWebUiSection() {
           <div className="lan-address">
             <span className="lan-address-icon" aria-hidden="true"><IconWifi size={18} /></span>
             <div className="lan-address-copy">
-              <div className="lan-address-label">{t("address")}</div>
               <code className="lan-address-url">{view.origin}</code>
-              <div className="lan-address-hint">{t(localOnly ? "localOnly" : "addressHint")}</div>
+              {localOnly ? (
+                <div className="lan-address-hint">{t("localOnly")}</div>
+              ) : null}
             </div>
             <CopyButton text={view.origin} />
           </div>
         ) : view ? (
           <>
-            <SettingsRow nested title={t("network")} description={t("networkHelp")}>
+            <SettingsRow nested title={t("network")}>
               <SettingsMenuSelect
                 label={t("network")}
                 value={address ?? ""}
@@ -138,13 +143,13 @@ export function LanWebUiSection() {
       {running && view ? (
         <SettingsCard
           title={t("devices")}
-          caption={view.devices.length ? t("toolApprovalsHelp") : undefined}
+          caption={view.devices.length ? t("accessHelp") : undefined}
           action={(
             <Button ref={addDeviceRef} type="button" variant="primary" disabled={busy} onClick={() => {
               clearError();
               restoreAddFocus.current = true;
               setPairing(new Set(view.devices.map((entry) => entry.id)));
-              void run({ kind: "issueCode" });
+              issue("browser");
             }}>
               <IconPlus size={14} aria-hidden="true" />
               {t("addDevice")}
@@ -152,29 +157,9 @@ export function LanWebUiSection() {
           )}
         >
           {view.devices.length ? (
-            <ul className="lan-devices" role="list" aria-label={t("devices")}>
-              {view.devices.map((entry) => (
-                <li key={entry.id} className="lan-device">
-                  <span className="lan-device-icon" aria-hidden="true"><IconSmartphone size={16} /></span>
-                  <div className="lan-device-copy">
-                    <div className="lan-device-name">{entry.label}</div>
-                    <div className="lan-device-meta">{t("activeAt", { time: time(entry.lastActiveAt) })}</div>
-                  </div>
-                  <div className="lan-device-actions">
-                    <div className="lan-device-approval">
-                      <span>{t("toolApprovals")}</span>
-                      <SettingsToggle
-                        checked={entry.toolApprovals === true}
-                        label={t("deviceToolApprovals", { name: entry.label })}
-                        disabled={busy}
-                        onChange={() => void run({ kind: "setToolApprovals", id: entry.id, enabled: entry.toolApprovals !== true })}
-                      />
-                    </div>
-                    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: "revoke", id: entry.id })}>{t("remove")}</Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <WebUiDevices devices={view.devices} busy={busy} label={t("devices")}
+              revoke={(id) => void run({ kind: "revoke", id })}
+              setRoles={(id, roles) => void run({ kind: "setRoles", id, roles })} />
           ) : (
             <div className="lan-devices-empty" role="status">
               <IconSmartphone size={18} aria-hidden="true" />
@@ -184,13 +169,19 @@ export function LanWebUiSection() {
         </SettingsCard>
       ) : null}
 
+      {view?.publicAccess && <PublicWebUiSection view={view.publicAccess} busy={busy} run={run} />}
+
       {pairing && !paired && view?.origin ? (
         <LanPairDialog
           origin={view.origin}
           code={view.code}
+          appPairing={view.appPairing}
+          target={target}
+          setTarget={issue}
+          resetApps={() => void run({ kind: "resetAppKey" }).then((done) => { if (done) issue("app"); })}
           busy={busy}
           error={errorText}
-          issueCode={() => void run({ kind: "issueCode" })}
+          issueCode={() => issue(target)}
           onClose={close}
         />
       ) : null}

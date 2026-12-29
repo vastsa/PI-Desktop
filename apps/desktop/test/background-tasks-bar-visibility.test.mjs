@@ -61,6 +61,19 @@ test("a running task is visible whether or not its output is open", () => {
   assert.deepEqual(ids(selectVisibleTasks([running], "a")), ["a"]);
 });
 
+test("visible rows keep the host's newest-first start order across states", () => {
+  const rows = [
+    task("newer-running", "running"),
+    task("middle-pending", "exited", { exitCode: 0, continuation: "pending" }),
+    task("older-pinned", "exited", { exitCode: 0 }),
+  ];
+  assert.deepEqual(ids(selectVisibleTasks(rows, "older-pinned")), [
+    "newer-running",
+    "middle-pending",
+    "older-pinned",
+  ]);
+});
+
 /*
  * The pin on a row being read, driven the way the hook composes it: the rows
  * carry the pin, the sides describe them, `isReading` says whether the preview

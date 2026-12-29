@@ -4,6 +4,9 @@ import {
   readReviewContextLines,
   rememberReviewContextLines,
   REVIEW_CONTEXT_STORAGE_KEY,
+  readReviewSyntaxHighlighting,
+  rememberReviewSyntaxHighlighting,
+  REVIEW_SYNTAX_STORAGE_KEY,
 } from "../src/lib/review-preferences.ts";
 
 function storageFixture(t, store) {
@@ -55,4 +58,30 @@ test("storage access, read and quota failures do not escape to review UI", t => 
   Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw new Error("Access denied"); } });
   assert.equal(readReviewContextLines(), 3);
   assert.doesNotThrow(() => rememberReviewContextLines(1));
+});
+
+test("syntax highlighting defaults on and preserves explicit choices independently of context", t => {
+  const values = new Map([[REVIEW_CONTEXT_STORAGE_KEY, "5"]]);
+  storageFixture(t, {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  });
+  assert.equal(readReviewSyntaxHighlighting(), true);
+  assert.equal(values.has(REVIEW_SYNTAX_STORAGE_KEY), false, "Loading the default must not write");
+  values.set(REVIEW_SYNTAX_STORAGE_KEY, "invalid");
+  assert.equal(readReviewSyntaxHighlighting(), true);
+  for (const enabled of [false, true]) {
+    rememberReviewSyntaxHighlighting(enabled);
+    assert.equal(readReviewSyntaxHighlighting(), enabled);
+    assert.equal(readReviewContextLines(), 5);
+  }
+});
+
+test("blocked storage never prevents changing syntax highlighting", t => {
+  storageFixture(t, {
+    getItem: () => { throw new Error("Storage blocked"); },
+    setItem: () => { throw new Error("Quota exceeded"); },
+  });
+  assert.equal(readReviewSyntaxHighlighting(), true);
+  assert.doesNotThrow(() => rememberReviewSyntaxHighlighting(false));
 });

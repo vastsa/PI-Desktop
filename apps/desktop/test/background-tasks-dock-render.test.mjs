@@ -141,7 +141,7 @@ test("an expanded task shows the complete multiline command above its output", a
     });
     const detail = html.match(/<code class="task-command-detail">([\s\S]*?)<\/code>/);
     assert.equal(detail?.[1], command);
-    const output = html.indexOf('<pre class="task-output">—</pre>');
+    const output = html.indexOf('<pre class="task-output"');
     assert.ok(output > html.indexOf(detail[0]), "the command appears above its empty output");
   });
 });
@@ -163,7 +163,7 @@ test("a finished row the container still shows raises no live count", async () =
   });
 });
 
-test("an open Goal run hides the container; the checklist returns once the run ends", async () => {
+test("Goal runs keep the dock visible only while it has content", async () => {
   await withDockRender(({ render }) => {
     const running = task("t-running", "running");
     const fixture = {
@@ -171,10 +171,13 @@ test("an open Goal run hides the container; the checklist returns once the run e
       sessionTasks: [running],
       todos: [{ content: "ship the dock fix", status: "in_progress", priority: "high" }],
     };
-    assert.equal(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "running" } }), "");
-    assert.equal(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "paused" } }), "");
-    assert.match(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "finished" } }), /ship the dock fix/);
-    // Only the builtin Goal takes the dock's place.
+    for (const state of ["running", "waiting", "paused", "budget_exhausted", "finished"]) {
+      const run = { id: "run-1", modeId: "goal", state };
+      const html = render({ ...fixture, run });
+      assert.match(html, /ship the dock fix/, state);
+      assert.match(html, /pnpm dev t-running/, state);
+      assert.equal(render({ tasks: [], sessionTasks: [], run }), "", state);
+    }
     assert.match(render({ ...fixture, run: { id: "run-2", modeId: "review", state: "running" } }), /ship the dock fix/);
   });
 });
@@ -186,7 +189,7 @@ test("a checklist keeps the container without inventing an empty task panel", as
       sessionTasks: [task("t-stopped", "stopped")],
       todos: [{ content: "ship the dock fix", status: "in_progress", priority: "high" }],
     });
-    assert.match(html, /class="todo-dock-list"/);
+    assert.match(html, /class="todo-timeline-list"/);
     assert.match(html, /ship the dock fix/);
     assert.doesNotMatch(html, /class="task-list"/, "no renderable row means no task panel");
     assert.doesNotMatch(
@@ -211,11 +214,11 @@ for (const activeTab of ["todo", "tasks"]) {
       assert.match(html, /role="tablist"/);
       assert.match(html, /1 running/, "the shared header still reports live work");
       if (activeTab === "todo") {
-        assert.match(html, /class="todo-dock-list"/);
+        assert.match(html, /class="todo-timeline-list"/);
         assert.doesNotMatch(html, /class="task-list"/, "tasks must not leak into Todo");
       } else {
         assert.match(html, /class="task-list"/);
-        assert.doesNotMatch(html, /class="todo-dock-list"/, "todos must not leak into Tasks");
+        assert.doesNotMatch(html, /class="todo-timeline-list"/, "todos must not leak into Tasks");
       }
     });
   });
@@ -247,7 +250,7 @@ test("the working step sweeps only while its session runs, so an idle window sto
 });
 
 
-test("task actions distinguish stopping, dismissing, and cancelling continuation", async () => {
+test("task actions expose only Stop for running tasks and Dismiss for finished tasks (no manual continuation buttons)", async () => {
   await withDockRender(({ render }) => {
     for (const state of ["running", "exited", "failed", "stopped"]) {
       for (const continuation of [undefined, "pending", "cancelled"]) {
@@ -255,11 +258,8 @@ test("task actions distinguish stopping, dismissing, and cancelling continuation
         const html = render({ tasks: [row], sessionTasks: [row] });
         const context = `${state}, continuation=${continuation}`;
         assert.equal(/>Stop<\/button>/.test(html), state === "running", context);
-        assert.equal(/>Dismiss<\/button>/.test(html), state !== "running" && continuation !== "pending", context);
-        assert.equal(/>Cancel continuation<\/button>/.test(html), continuation === "pending", context);
-        if (state !== "running" && continuation === "pending") {
-          assert.match(html, /Waiting to resume/, context);
-        }
+        assert.equal(/>Dismiss<\/button>/.test(html), state !== "running", context);
+        assert.equal(/>Cancel continuation<\/button>/.test(html), false, context);
       }
     }
   });

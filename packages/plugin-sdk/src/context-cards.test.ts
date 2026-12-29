@@ -15,6 +15,20 @@ describe("context cards", () => {
       expect(manifest([declaration], permissions).ok).toBe(false);
     }
   });
+  it("admits only bounded inline presets and their plain data", () => {
+    for (const rowStyle of ["compact", "collaboration", "fileChange", "activity", "checklist", "keyValue"]) {
+      expect(manifest([{ ...declaration, layout: "inlineList", rowStyle, maxVisibleRows: 6.5 }]).ok).toBe(true);
+    }
+    for (const update of [{ layout: "custom" }, { rowStyle: "compact" }, { layout: "inlineList", rowStyle: "custom" },
+      ...[2.5, 6.25, 8.5, "6.5"].map(maxVisibleRows => ({ layout: "inlineList", maxVisibleRows }))]) {
+      expect(manifest([{ ...declaration, ...update }]).ok).toBe(false);
+    }
+    const item = { id: "file", title: "README.md", additions: 7, deletions: 2, value: "ready" };
+    expect(parseContextCardItems([item])).toEqual([item]);
+    for (const update of [{ additions: -1 }, { deletions: 1.25 }, { value: "x".repeat(257) }, { value: {} }]) {
+      expect(() => parseContextCardItems([{ ...item, ...update }])).toThrow("Invalid context card items");
+    }
+  });
   it("strictly validates declarations and their bounds", () => {
     for (const update of [{ title: " " }, { title: { en: "Hello" } }, { title: "a\nb" },
       { title: "中".repeat(86) }, { title: { ...declaration.title, href: "link" } }, { order: 10_001 },

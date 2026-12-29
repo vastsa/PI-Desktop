@@ -3,12 +3,14 @@ import test from "node:test";
 import {
   INITIAL_VISIBLE_SESSION_COUNT,
   buildProjectIndex,
+  countProjectSessions,
   displayedProjectSessions,
   filterArchiveItems,
   groupArchiveRows,
   neighborPath,
   nextArchiveOpenPath,
   projectBucket,
+  projectDeletionPaths,
   projectMatchesQuery,
   sessionMatchesIndexProject,
   sessionMatchesQuery,
@@ -157,4 +159,82 @@ test("one row click opens that row's card and closes the open one", () => {
   // missing: the click re-selected the row and the card stayed up.
   assert.equal(nextArchiveOpenPath("/a", "/a"), null);
   assert.equal(nextArchiveOpenPath(null, "/a"), "/a");
+});
+
+test("a shared root contributes to search and counts while its owner keeps the session rows", () => {
+  const owner = {
+    id: "owner", name: "Owner", primaryPath: "/shared", lastOpenedAt: 0,
+    roots: [{ path: "/shared", name: "Shared", position: 0 }],
+  };
+  const borrower = {
+    id: "borrower", name: "Borrower", primaryPath: "/borrower", lastOpenedAt: 0,
+    roots: [
+      { path: "/borrower", name: "Borrower", position: 0 },
+      { path: "/shared", name: "Shared", position: 1 },
+    ],
+  };
+  const sharedSession = { id: "s1", title: "Find this conversation", projectPath: "/shared" };
+  const sessions = [sharedSession];
+  for (const durableProjects of [[borrower, owner], [owner, borrower]]) {
+    const items = buildProjectIndex({
+      durableProjects, recents: [], sessionProjects: [{ path: "/shared", updatedAt: 50 }],
+      projectMeta: {},
+    });
+    const ownerItem = items.find((item) => item.groupId === owner.id);
+    const borrowerItem = items.find((item) => item.groupId === borrower.id);
+    assert.equal(ownerItem.openedAt, 50);
+    assert.equal(borrowerItem.openedAt, 0);
+    assert.equal(countProjectSessions(items, sessions).get("/borrower"), 1);
+    assert.equal(filterArchiveItems(items, sessions, "Find this conversation").length, 2);
+    assert.equal(filterArchiveItems(items, [], "/shared").length, 2);
+    const owned = projectDeletionPaths(ownerItem, durableProjects);
+    const borrowed = projectDeletionPaths(borrowerItem, durableProjects);
+    assert.deepEqual([...borrowed], ["/borrower"]);
+    assert.deepEqual(displayedProjectSessions(sessions, ownerItem, "", owned).displayed, sessions);
+    assert.deepEqual(displayedProjectSessions(sessions, borrowerItem, "", borrowed).displayed, []);
+  }
+});
+
+test("a folder two projects share without an owner keeps its chats out of both cards", () => {
+  // The Host refuses to create this state with chats, so it only describes data
+  // saved before that rule: the folder has no primary owner, so neither group's
+  // card claims its sessions while counts and search still see the folder.
+  const first = {
+    id: "first", name: "First", primaryPath: "/first", lastOpenedAt: 0,
+    roots: [
+      { path: "/first", name: "First", position: 0 },
+      { path: "/shared", name: "Shared", position: 1 },
+    ],
+  };
+  const second = {
+    id: "second", name: "Second", primaryPath: "/second", lastOpenedAt: 0,
+    roots: [
+      { path: "/second", name: "Second", position: 0 },
+      { path: "/shared", name: "Shared", position: 1 },
+    ],
+  };
+  const durableProjects = [first, second];
+  const sessions = [{ id: "s1", title: "Ownerless conversation", projectPath: "/shared" }];
+  const items = buildProjectIndex({
+    durableProjects, recents: [], sessionProjects: [{ path: "/shared", name: "Shared", updatedAt: 10 }],
+    projectMeta: {},
+  });
+  const groupItems = items.filter((item) => !item.legacy);
+  assert.equal(groupItems.length, 2);
+  for (const item of groupItems) {
+    const owned = projectDeletionPaths(item, durableProjects);
+    assert.equal(owned.has("/shared"), false);
+    assert.deepEqual(displayedProjectSessions(sessions, item, "", owned).displayed, []);
+  }
+  // The chats stay reachable through the standalone row the folder itself gets,
+  // so an ownerless shared folder never hides a conversation completely.
+  const standalone = items.find((item) => item.legacy);
+  assert.equal(standalone.path, "/shared");
+  assert.deepEqual(
+    displayedProjectSessions(sessions, standalone, "", projectDeletionPaths(standalone, durableProjects))
+      .displayed,
+    sessions,
+  );
+  assert.equal(countProjectSessions(items, sessions).get("/first"), 1);
+  assert.equal(filterArchiveItems(items, sessions, "Ownerless").length, 3);
 });

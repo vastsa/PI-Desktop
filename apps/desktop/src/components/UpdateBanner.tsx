@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { UpdateState } from "@pi-desktop/shared";
 import { api } from "../lib/api";
@@ -40,26 +40,58 @@ export function UpdateBanner() {
     shownManualReminderVersions.add(manualReminderVersion);
   }, [manualReminderVersion]);
   const [dismissedState, setDismissedState] = useState<string | null>(null);
+  const hostDismissed = update?.dismissed === true;
+  const [prevHostDismissed, setPrevHostDismissed] = useState(hostDismissed);
+  if (prevHostDismissed !== hostDismissed) {
+    setPrevHostDismissed(hostDismissed);
+    // Main cleared the dismissal (explicit check/download, #2725): drop the
+    // local close so the banner can re-surface for the same version/status.
+    if (!hostDismissed) setDismissedState(null);
+  }
 
-  if (!update?.availableVersion) return null;
-  const stateKey = `${update.availableVersion}:${update.status}`;
-  if (stateKey === dismissedState || update.dismissed === true) return null;
-
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const stateKey = update?.availableVersion
+    ? `${update.availableVersion}:${update.status}`
+    : null;
+  const suppressed =
+    !update?.availableVersion ||
+    stateKey === dismissedState ||
+    update.dismissed === true;
   const visible =
-    update.status === "downloaded" ||
-    update.status === "downloading" ||
-    (update.status === "available" &&
-      update.mode === "manual" &&
-      update.manualReminder === true &&
-      presentedManualReminder !== update.availableVersion);
-  if (!visible) return null;
+    !suppressed &&
+    (update.status === "downloaded" ||
+      update.status === "downloading" ||
+      (update.status === "available" &&
+        update.mode === "manual" &&
+        update.manualReminder === true &&
+        presentedManualReminder !== update.availableVersion));
+  const message = visible && update ? bannerMessage(update, t) : "";
+  const progress = visible && update ? Math.max(0, Math.min(100, update.progressPercent ?? 0)) : 0;
+  const notes = visible && update ? update.releaseNotes?.trim() || null : null;
 
-  const message = bannerMessage(update, t);
-  const progress = Math.max(0, Math.min(100, update.progressPercent ?? 0));
-  const notes = update.releaseNotes?.trim() || null;
+  // Publish banner height onto `.main-pane` so SessionContextCard clears it cleanly.
+  useLayoutEffect(() => {
+    const el = noticeRef.current;
+    const host = el?.closest<HTMLElement>(".main-pane");
+    if (!visible || !el || !host) return;
+    const updateOffset = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      host.style.setProperty("--update-banner-offset", h > 0 ? `${h + 8}px` : "0px");
+    };
+    updateOffset();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateOffset) : null;
+    observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      host.style.removeProperty("--update-banner-offset");
+    };
+  }, [visible, message, notes]);
+
+  if (!visible || !update || !stateKey) return null;
 
   return (
     <div
+      ref={noticeRef}
       role="status"
       aria-live="polite"
       aria-atomic="true"
