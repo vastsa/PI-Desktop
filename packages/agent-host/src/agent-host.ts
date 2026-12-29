@@ -1166,6 +1166,11 @@ export class AgentHost {
     });
   }
 
+  /** The active turn by this module's own id, as `turn/stop` expects it. */
+  activeTurnId(sessionId: string): string | undefined {
+    return findActiveTurn(this.states.get(sessionId))?.id;
+  }
+
   /** The runtime id of a live turn, optionally limited to its admitting principal. */
   activeRuntimeTurnId(sessionId: string, subject?: string): string | undefined {
     const turn = findActiveTurn(this.states.get(sessionId));

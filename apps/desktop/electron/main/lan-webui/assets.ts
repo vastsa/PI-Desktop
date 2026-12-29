@@ -10,6 +10,7 @@ import thinkingPickerJs from "../../../resources/lan-webui/thinking-picker.js?ra
 import attachmentsJs from "../../../resources/lan-webui/attachments.js?raw";
 import railJs from "../../../resources/lan-webui/rail.js?raw";
 import composeJs from "../../../resources/lan-webui/compose.js?raw";
+import racpJs from "virtual:lan-webui-client";
 import contextJs from "../../../resources/lan-webui/context.js?raw";
 // The Desktop home mascot, shared with the new-conversation page.
 import mascotDark from "../../../src/assets/home-mascot-dark.gif?inline";
@@ -25,6 +26,7 @@ export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
   return new Map<string, LanAsset>([
     ["/index.html", { type: "text/html; charset=utf-8", body: indexHtml }],
     ["/app.js", { type: "text/javascript; charset=utf-8", body: appJs }],
+    ["/racp.js", { type: "text/javascript; charset=utf-8", body: racpJs }],
     ["/locale.js", { type: "text/javascript; charset=utf-8", body: localeJs }],
     ["/kit.js", { type: "text/javascript; charset=utf-8", body: kitJs }],
     ["/markdown.js", { type: "text/javascript; charset=utf-8", body: markdownJs }],

@@ -14,7 +14,8 @@ import {
   withSessionProjectIds,
   type HostSessionRecord,
 } from "@pi-desktop/host-runtime";
-import type { RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
+import { LanError } from "../lan-webui/ports";
+import type { RacpCatalogAccess, RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import { IPC, RACP_DEFAULT_LIMITS, type RacpProjectSummary } from "@pi-desktop/shared";
 
 export type RacpHostLink = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
@@ -26,6 +27,10 @@ export type DesktopOperationsDeps = {
   invoke(channel: string, args: readonly unknown[]): Promise<unknown>;
   devices: RacpDeviceAccess;
   revokeDevice(deviceId: string): Promise<boolean>;
+  catalog?: RacpCatalogAccess;
+  admitTurn?: RacpHostOperations["admitTurn"];
+  /** Resolves an id from `project/catalog`. */
+  projectPath?(projectId: string): Promise<string>;
   browseRoot?: string;
 };
 
@@ -34,6 +39,7 @@ type ProjectRow = { id: number | string; path: string; name?: string };
 /** Desktop handlers throw `errorCode`; the wire needs a RACP code. */
 function wireError(error: unknown): never {
   if (error instanceof RacpError) throw error;
+  if (error instanceof LanError) throw new RacpError(error.code, error.code);
   const source = error as { errorCode?: string; data?: { errorCode?: string } } | null;
   const code = source?.data?.errorCode ?? source?.errorCode;
   const message = error instanceof Error ? error.message : String(error);
@@ -41,6 +47,13 @@ function wireError(error: unknown): never {
   if (code?.startsWith("PLAN_")) throw new RacpError("CONFLICT", message, { details: { code } });
   if (code === "HOST_UNAVAILABLE") throw new RacpError("AGENT_UNAVAILABLE", message, { retriable: true });
   throw new RacpError(code ?? "INTERNAL", message);
+}
+
+/** Views refuse with their own codes; every caller sees them as RACP errors. */
+function wireCatalog(catalog: RacpCatalogAccess): RacpCatalogAccess {
+  return Object.fromEntries(Object.entries(catalog).map(([name, run]) => [
+    name, (...args: Parameters<typeof run>) => (run as (...input: typeof args) => Promise<unknown>)(...args).catch(wireError),
+  ])) as RacpCatalogAccess;
 }
 
 export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOperations {
@@ -78,9 +91,10 @@ export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOp
     sessions: {
       list,
       async create({ projectId, permissionMode, ...input }) {
-        const project = projectId ? (await projectRows()).find((row) => String(row.id) === projectId) : undefined;
-        if (projectId && !project) throw new RacpError("NOT_FOUND", `project ${projectId} is unknown`);
-        const id = await created(await invoke(IPC.invoke.sessionCreate, { ...input, projectPath: project?.path ?? null }));
+        const known = projectId ? (await projectRows()).find((row) => String(row.id) === projectId)?.path : null;
+        const projectPath = known === undefined && deps.projectPath ? await deps.projectPath(projectId!).catch(wireError) : known;
+        if (projectPath === undefined) throw new RacpError("NOT_FOUND", `project ${projectId} is unknown`);
+        const id = await created(await invoke(IPC.invoke.sessionCreate, { ...input, projectPath }));
         return permissionMode ? configure(id, { permissionMode }) : summary(id);
       },
       configure,
@@ -119,6 +133,8 @@ export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOp
       retain: (ids) => uploads.retain(ids),
       readBlob: (ref, offset, length) => readAttachmentBlob(deps.dataDir, ref, offset, length),
     },
+    ...(deps.catalog ? { catalog: wireCatalog(deps.catalog) } : {}),
+    ...(deps.admitTurn ? { admitTurn: (sessionId: string) => deps.admitTurn!(sessionId).catch(wireError) } : {}),
     devices: deps.devices,
     revokeDevice: deps.revokeDevice,
   };

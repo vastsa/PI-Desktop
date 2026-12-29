@@ -45,6 +45,9 @@ export const COVERED_CHANNELS = {
   sessionConfigureModel: "session/configure",
   toolResolvePermission: "approval/respond",
   workspaceDiff: "workspace/diff",
+  sessionGitContext: "session/context",
+  sessionContextFiles: "session/context",
+  todosGet: "session/context",
   lanWebUiAdmin: "device/list",
 } as const satisfies Partial<Record<InvokeChannel, RacpOperation>>;
 
@@ -233,8 +236,6 @@ export const PENDING_CHANNELS = {
   sessionMoveProject: "session/moveProject",
   sessionSearch: "session/search",
   sessionSearchContext: "session/searchContext",
-  sessionGitContext: "session/gitContext",
-  sessionContextFiles: "session/contextFiles",
   sessionCollaboration: "session/collaboration",
   sessionCollaborationList: "session/collaborationList",
   sessionUsageCost: "session/usageCost",
@@ -285,7 +286,6 @@ export const PENDING_CHANNELS = {
   taskEnterPlan: "task/enterPlan",
   taskExitPlan: "task/exitPlan",
   taskStartGoal: "task/startGoal",
-  todosGet: "todo/get",
   updatesGetState: "update/getState",
   updatesCheck: "update/check",
   updatesDownload: "update/download",

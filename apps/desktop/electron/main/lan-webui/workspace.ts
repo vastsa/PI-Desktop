@@ -4,6 +4,7 @@ import {
   LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
   isTaskSlotOccupied,
+  mayApprove,
   modelWireIdsEqual,
   trustedExtensionAgentKeyFromProviderId,
   type AgentEventEnvelope,
@@ -19,6 +20,7 @@ import {
   type PendingInteractiveRequests,
   type ToolPermissionRequest,
 } from "@pi-desktop/shared";
+import type { RacpCatalogAccess } from "@pi-desktop/racp";
 import { PERMISSION_CEILING_UNAVAILABLE } from "@pi-desktop/host-runtime";
 import { readLanSessionContext } from "./context";
 import { projectLanAttachments, saveLanAttachmentBatch, type LanAttachmentBatch } from "./attachments";
@@ -32,7 +34,7 @@ import { findLanToolApproval, lanSubject, parseLanToolDecision } from "./tool-ap
 
 export type LanHost = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type LanBridge = {
-  agentHost: Pick<AgentHost, "startTurn" | "activeRuntimeTurnId">;
+  agentHost: Pick<AgentHost, "startTurn" | "activeRuntimeTurnId" | "activeTurnId">;
   queue: {
     list(sessionId: string): Array<{ id: string; content: string; attachments?: AgentPromptAttachment[] }>;
     remove(turnId: string): Promise<void>;
@@ -103,6 +105,9 @@ function oneOrganizeField(body: Record<string, unknown>): ["name", string] | ["p
   if (typeof value !== "boolean") throw new LanError(400, "INVALID_ARGUMENT");
   return [field, value];
 }
+
+/** The device a view is made for. */
+type LanViewer = Pick<LanRequest, "deviceId" | "canApproveTools">;
 
 export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();
@@ -358,7 +363,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return { items, nextCursor: detail.hasMoreBefore && start > 0 ? String(start) : null };
   }
 
-  async function conversation(request: LanRequest, sessionId: string): Promise<LanConversation> {
+  async function conversation(request: LanViewer, sessionId: string): Promise<LanConversation> {
     const local = await requireLocalSession(sessionId);
     const { session, view } = local;
     const runtime = deps.getBridge();
@@ -408,7 +413,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   }
 
   function toolApprovalFor(
-    request: LanRequest, local: LocalSession, runtime: LanBridge | null,
+    request: LanViewer, local: LocalSession, runtime: LanBridge | null,
     pending: readonly ToolPermissionRequest[], requestId?: string,
   ) {
     if (!pending.length || !request.canApproveTools() || writableAgentRestriction(local) || archivedNow(local)) return null;
@@ -562,13 +567,9 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   async function createSession(body: Record<string, unknown>) {
     const projectId = body.projectId === null ? null : stringField(body, "projectId");
     if (projectId === undefined) throw new LanError(400, "INVALID_ARGUMENT");
-    let projectPath: string | undefined;
-    if (projectId !== null) {
-      const { group, view } = await requireLocalProject(projectId);
-      if (view.archived) throw new LanError(409, "ARCHIVED");
-      projectPath = group.primaryPath;
-    }
-    const created = (await deps.invoke(deps.channels.sessionCreate, [projectPath ? { projectPath } : {}])) as {
+    let path: string | undefined;
+    if (projectId !== null) path = await projectPath(projectId);
+    const created = (await deps.invoke(deps.channels.sessionCreate, [path ? { projectPath: path } : {}])) as {
       session?: { id?: string } | null;
     };
     const id = created?.session?.id;
@@ -687,6 +688,60 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     }
   }
 
+  /** Where a new session of a catalog project runs. */
+  async function projectPath(projectId: string): Promise<string> {
+    const { group, view } = await requireLocalProject(projectId);
+    if (view.archived) throw new LanError(409, "ARCHIVED");
+    return group.primaryPath;
+  }
+
+  /** Counts a remote send as busy from its archive check until it is admitted. */
+  async function admitTurn(sessionId: string): Promise<() => void> {
+    // The Agent Host decides whether the session exists; this list omits sessions outside every project.
+    const local = await requireLocalSession(sessionId).catch((error: unknown) => {
+      if (error instanceof LanError && error.code === "NOT_FOUND") return null;
+      throw error;
+    });
+    if (local && archivedNow(local)) throw new LanError(409, "ARCHIVED");
+    admitting.set(sessionId, (admitting.get(sessionId) ?? 0) + 1);
+    return () => {
+      const pending = (admitting.get(sessionId) ?? 1) - 1;
+      if (pending > 0) admitting.set(sessionId, pending);
+      else admitting.delete(sessionId);
+    };
+  }
+
+  const listQuery = ({ query, archived, cursor }: { query?: string; archived?: boolean; cursor?: string }, projectId?: string) =>
+    new URLSearchParams({
+      q: query ?? "", ...(archived ? { archived: "1" } : {}), ...(cursor ? { cursor } : {}), ...(projectId ? { projectId } : {}),
+    });
+
+  /** The same views and rules over RACP. Subjects are `lan:` device ids. */
+  const catalog: RacpCatalogAccess = {
+    "project/catalog": (input) => listProjects(listQuery(input)),
+    "project/organize": ({ projectId, ...body }) => organizeProject(projectId, body),
+    "session/catalog": ({ projectId, ...input }) => listSessions(listQuery(input, projectId)),
+    "session/organize": ({ sessionId, ...body }) => organizeSession(sessionId, body),
+    "session/conversation": async ({ sessionId }, principal) => {
+      const view = await conversation({
+        deviceId: principal.subject.slice(lanSubject("").length), canApproveTools: () => mayApprove(principal.roles),
+      }, sessionId);
+      // Stop addresses the Agent Host's turn, which may differ from the runtime's.
+      return { ...view, activeTurnId: view.activeTurnId && (deps.getBridge()?.agentHost.activeTurnId(sessionId) ?? view.activeTurnId) };
+    },
+    "session/transcript": async ({ sessionId, cursor }) => {
+      await requireLocalSession(sessionId);
+      return history(sessionId, cursor);
+    },
+    "session/models": ({ sessionId }) => listSessionModels(sessionId),
+    "session/selectModel": ({ sessionId, ...body }) => setSessionModel(sessionId, body),
+    "session/selectThinking": ({ sessionId, ...body }) => setSessionThinking(sessionId, body),
+    "session/context": async ({ sessionId }) => {
+      await requireLocalSession(sessionId);
+      return readLanSessionContext(host(), sessionId);
+    },
+  };
+
   async function interrupt(turnId: string, body: Record<string, unknown>) {
     const sessionId = stringField(body, "sessionId") ?? "";
     await requireLocalSession(sessionId);
@@ -707,6 +762,9 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   }
 
   return {
+    catalog,
+    admitTurn,
+    projectPath,
     async handle(request: LanRequest, key: string | null): Promise<unknown> {
       const { method, path, query, body } = request;
       const parts = path.split("/").filter(Boolean).map(decodeURIComponent); // ["v1", ...]

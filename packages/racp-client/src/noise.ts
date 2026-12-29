@@ -7,7 +7,7 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { concatBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 
 const PROTOCOL_NAME = "Noise_NK_25519_ChaChaPoly_SHA256";
 const KEY_BYTES = 32;
@@ -39,6 +39,9 @@ class CipherState {
     return chacha20poly1305(this.key, this.nonce(), ad).decrypt(ciphertext);
   }
 }
+
+/** Attachment digests; `crypto.subtle` is missing on plain HTTP pages. */
+export const sha256Hex = (bytes: Uint8Array): string => bytesToHex(sha256(bytes));
 
 const split2 = (bytes: Uint8Array): [Uint8Array, Uint8Array] => [bytes.slice(0, 32), bytes.slice(32, 64)];
 

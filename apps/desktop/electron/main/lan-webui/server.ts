@@ -40,7 +40,9 @@ const MAX_CONCURRENT_UPLOADS = 2;
 const HEARTBEAT_MS = 25_000;
 const SESSION_COOKIE = "pi_lan";
 const PUBLIC_COOKIE = "__Host-pi_web";
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** Some browsers do not let `'self'` cover WebSockets, so the serving host is named. */
+const csp = (socketOrigin: string) =>
+  `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${socketOrigin}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 type Device = LanPairedDevice & {
   authority?: string;
@@ -290,7 +292,7 @@ export function createLanServer(options: {
     const { device, token } = paired;
     device.lastActiveAt = now();
     const method = request.method === "POST" ? "POST" : "GET";
-    if (url.pathname === "/v1/me" && method === "GET") {
+    if ((url.pathname === "/session" || url.pathname === "/v1/me") && method === "GET") {
       // Compatibility metadata for already-open browser tabs; not per-device grants.
       const access = { deviceId: device.id, projectScope: "all-local", temporary: true, chat: true, organize: true };
       return sendJson(response, 200, { csrf: csrfFor(token), access, label: device.label });
@@ -299,7 +301,7 @@ export function createLanServer(options: {
       const csrf = String(request.headers["x-csrf-token"] ?? "");
       if (!sameSecret(csrfFor(token), csrf)) throw new LanError(403, "CSRF");
     }
-    const signingOut = url.pathname === "/v1/logout";
+    const signingOut = url.pathname === "/logout" || url.pathname === "/v1/logout";
     if (method === "POST" && !signingOut && !device.roles.some((role) => role === "controller" || role === "owner")) throw new LanError(403, "FORBIDDEN");
     if (signingOut && method === "POST") {
       removeDevice(device);
@@ -389,7 +391,7 @@ export function createLanServer(options: {
         response.writeHead(200, {
           "Content-Type": asset.type,
           "Cache-Control": "no-cache",
-          "Content-Security-Policy": CSP,
+          "Content-Security-Policy": csp(`${login ? "wss" : "ws"}://${request.headers.host}`),
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",
         });
@@ -397,14 +399,14 @@ export function createLanServer(options: {
         return;
       }
     }
-    if (login && url.pathname === "/v1/me") response.setHeader("X-PI-WebUI-Auth", "password");
+    if (login && (url.pathname === "/session" || url.pathname === "/v1/me")) response.setHeader("X-PI-WebUI-Auth", "password");
     if (url.pathname === (login ? "/login" : "/pair") && request.method === "POST") return enroll(request, response);
     // Older pages poll this route after pairing. It only checks the live cookie now.
     if (url.pathname === "/pair/status" && request.method === "GET") {
       if (!deviceFor(request)) throw new LanError(401, "UNAUTHORIZED");
       return sendJson(response, 200, { state: "paired" });
     }
-    if (url.pathname.startsWith("/v1/")) return api(request, response, url);
+    if (url.pathname === "/session" || url.pathname === "/logout" || url.pathname.startsWith("/v1/")) return api(request, response, url);
     throw new LanError(404, "NOT_FOUND");
   }
 

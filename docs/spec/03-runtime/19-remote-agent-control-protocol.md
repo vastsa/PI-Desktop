@@ -618,6 +618,12 @@ session root as working directory and stream through `terminal.output`.
 | `session/deriveTitle` | controller | Apply the Host's deterministic first-prompt title to a still-untitled session; returns `{ updated }` and never overrides a rename |
 | `session/delete` | owner | Delete a session and its transcript on the Host |
 | `session/compact` | controller | Run a manual context checkpoint on the active session |
+| `project/catalog`, `session/catalog` | viewer | Paged, searchable lists of active or archived projects and sessions, with labels, flags and a revision |
+| `project/organize`, `session/organize` | controller | Apply one rename, pin or archive change against the revision the client saw; `CONFLICT` when it moved, `BUSY` when archiving running work |
+| `session/conversation`, `session/transcript` | viewer | The conversation as a page shows it, and its earlier messages by cursor |
+| `session/models` | viewer | Configured model choices for an idle session, with a revision |
+| `session/selectModel`, `session/selectThinking` | controller | Set the next turn's model or reasoning level against that revision while the session is idle |
+| `session/context` | viewer | Branch, changed files and checklist; a failed source sets `failed` |
 | `workspace/list` | viewer | List entries under the session root, bounded, honoring the Host ignore rules |
 | `workspace/read` | viewer | Read one bounded file under the session root; images as data URLs |
 | `workspace/diff` | viewer | Return the working-tree diff of the session root |

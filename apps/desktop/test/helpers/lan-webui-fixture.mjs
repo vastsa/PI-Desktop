@@ -4,6 +4,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "ts-import-hooks.mjs")));
+const { createAgentHostBridge } = await import("../../electron/main/agent-host-bridge.ts");
+const { createDesktopRacpHost } = await import("../../electron/main/racp-host/index.ts");
+const { IPC } = await import("@pi-desktop/shared");
 const { createLanWorkspace } = await import("../../electron/main/lan-webui/workspace.ts");
 export const { createLanServer } = await import("../../electron/main/lan-webui/server.ts");
 
@@ -36,7 +39,7 @@ const richTranscript = [
 ];
 
 /** A fake Desktop: host-core catalog, Agent Host bridge and internal IPC. */
-export function desktop({ dataDir } = {}) {
+export function desktop({ dataDir, racp = false } = {}) {
   const groups = [
     { id: "g-a", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], pinned: false, lastOpenedAt: 2, createdAt: 0, updatedAt: 0 },
     { id: "g-b", name: "Beta", primaryPath: "/work/b", roots: [{ path: "/work/b", name: "b", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }], pinned: false, lastOpenedAt: 1, createdAt: 0, updatedAt: 0 },
@@ -67,7 +70,9 @@ export function desktop({ dataDir } = {}) {
       turnId: activeTurns.get(sessionId),
     };
     permissions.set(sessionId, [...(permissions.get(sessionId) ?? []), request]);
-    workspace.ingest({ sessionId, event: { type: "tool_permission_request", request } });
+    const envelope = { sessionId, turnId: request.turnId, ts: Date.now(), event: { type: "tool_permission_request", request } };
+    if (racp) bridge.ingest(envelope);
+    workspace.ingest(envelope);
     return requestId;
   }
   const recorded = new Map();
@@ -83,6 +88,12 @@ export function desktop({ dataDir } = {}) {
   const host = {
     async call(method, params) {
       if (method === "project.groups.list") return { groups };
+      if (method === "projects.list") return { projects: [] };
+      if (method === "permissions.pending") return { requests: permissions.get(params.sessionId) ?? [] };
+      if (method === "session.containsMessage") return { exists: false, contains: false };
+      if (method === "session.queueList") return { entries: [] };
+      if (method === "session.queuePush") return { entry: { ...params, position: 1, steerAttempted: false, createdAt: new Date().toISOString() } };
+      if (method === "session.queueRemove") return { removed: true };
       if (method === "session.list") return { sessions };
       if (method === "providers.list") return { providers };
       if (method === "settings.get") return { imageGeneration: { providerId: "local-ai", modelId: "gpt-image-1" } };
@@ -144,7 +155,40 @@ export function desktop({ dataDir } = {}) {
       throw new Error(`unexpected host call ${method}`);
     },
   };
-  const bridge = {
+  /** The shipped Agent Host over a runtime that only records what it was asked to do. */
+  function agentHostBridge() {
+    let started = 0;
+    const live = createAgentHostBridge({
+      channels: IPC.invoke, getHost: () => host, log: () => {}, isSessionBusy: (sessionId) => activeTurns.has(sessionId),
+      async invoke(channel, [request]) {
+        if (channel === IPC.invoke.agentPrompt) {
+          const turnId = `run-turn-${++started}`;
+          activeTurns.set(request.sessionId, turnId);
+          const envelope = { sessionId: request.sessionId, turnId, ts: Date.now(), event: { type: "agent_start" } };
+          live.ingest(envelope);
+          workspace.ingest(envelope);
+          return { accepted: true, turnId };
+        }
+        if (channel === IPC.invoke.agentAbort) {
+          const turnId = activeTurns.get(request.sessionId);
+          activeTurns.delete(request.sessionId);
+          live.ingest({ sessionId: request.sessionId, turnId, ts: Date.now(), event: { type: "agent_end", messageIds: [] } });
+          return { ok: true };
+        }
+        if (channel === IPC.invoke.toolResolvePermission) return workspaceDeps.invoke("resolveTool", [request]);
+        throw new Error(`unexpected runtime call ${channel}`);
+      },
+    });
+    const { agentHost } = live;
+    const startTurn = agentHost.startTurn.bind(agentHost);
+    agentHost.startTurn = async (principal, params) => {
+      const result = await startTurn(principal, params);
+      turns.push({ principal, params });
+      return result;
+    };
+    return live;
+  }
+  const bridge = racp ? agentHostBridge() : {
     agentHost: {
       async startTurn(principal, params) {
         turns.push({ principal, params });
@@ -232,9 +276,21 @@ export function desktop({ dataDir } = {}) {
     dataDir,
     log: () => {},
     organization,
-    notifyDesktop: (sessionId) => calls.push(["notify", sessionId ?? null]),
+    notifyDesktop: (sessionId) => {
+      calls.push(["notify", sessionId ?? null]);
+      racpHost?.observeEvent(IPC.event.sessionsChanged, { sessionId });
+    },
   });
-  return { workspace, workspaceDeps, host, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission, recorded };
+  const channels = { [IPC.invoke.sessionCreate]: "create", [IPC.invoke.sessionConfigure]: "configure", [IPC.invoke.sessionRename]: "rename" };
+  const racpHost = racp ? createDesktopRacpHost({
+    dataDir, version: "1.0.0", browseRoot: dataDir, log: () => {}, getAgentHost: () => bridge.agentHost, getHost: () => host,
+    invoke: (channel, args) => workspaceDeps.invoke(channels[channel], args),
+    sendToRenderer: (channel, payload) => racpHost.observeEvent(channel, payload),
+    catalog: workspace.catalog, admitTurn: workspace.admitTurn, projectPath: workspace.projectPath,
+    devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
+    apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
+  }) : undefined;
+  return { racpHost, workspace, workspaceDeps, host, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission, recorded };
 }
 
 /** A tiny cookie-keeping browser against the real HTTP listener. */

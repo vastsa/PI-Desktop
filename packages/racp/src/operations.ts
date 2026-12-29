@@ -3,6 +3,7 @@ import { RacpError } from "@pi-desktop/agent-host";
 import {
   RACP_OPERATIONS,
   RacpRequestContextSchema,
+  catalogOperations,
   isWorkspaceSkillList,
   isWorkspaceSkillRead,
   raisesPermissionMode,
@@ -63,6 +64,7 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
   if (!host.workspaceFiles) missing.add("workspace/files");
   if (!host.workspacePluginFiles) missing.add("workspace/pluginFiles");
   if (!host.revokeDevice) missing.add("session/revoke").add("device/revoke");
+  if (!host.catalog) for (const name of Object.keys(catalogOperations)) missing.add(name);
   if (!host.devices) missing.add("device/list").add("device/setRoles");
   if (!host.attachments) for (const name of ["attachment/create", "attachment/append", "attachment/complete", "blob/read"]) missing.add(name);
   return ["connection/initialize" as const, ...(Object.keys(handlers) as BoundOperation[])].filter((operation) =>
@@ -121,8 +123,24 @@ const toolOwner = (context: OperationContext) => ({
   deviceId: context.principal.subject, connectionId: context.connection.id,
 });
 
+const catalog = (context: OperationContext) => offered(context.operations.catalog, "the session catalog");
+
 /** The operation catalog bound to the Agent Host module and the Host operations. */
 const handlers: Handlers = {
+  "project/catalog": (context, input) => catalog(context)["project/catalog"](input, context.principal),
+  "project/organize": (context, input) => catalog(context)["project/organize"](input, context.principal),
+  "session/catalog": (context, input) => catalog(context)["session/catalog"](input, context.principal),
+  "session/organize": async (context, input) => {
+    const result = await catalog(context)["session/organize"](input, context.principal);
+    await publishChanged(context, input.sessionId);
+    return result;
+  },
+  "session/conversation": (context, input) => catalog(context)["session/conversation"](input, context.principal),
+  "session/transcript": (context, input) => catalog(context)["session/transcript"](input, context.principal),
+  "session/models": (context, input) => catalog(context)["session/models"](input, context.principal),
+  "session/selectModel": (context, input) => catalog(context)["session/selectModel"](input, context.principal),
+  "session/selectThinking": (context, input) => catalog(context)["session/selectThinking"](input, context.principal),
+  "session/context": (context, input) => catalog(context)["session/context"](input, context.principal),
   "connection/ping": async (context) => ({ ok: true, serverTime: new Date(context.now()).toISOString() }),
   "connection/pair": async (context, input) => {
     if (context.connection.auth.kind !== "pairing") {
@@ -294,6 +312,7 @@ const handlers: Handlers = {
     const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
     const attachments = uploads?.resolve(ids, input.sessionId, context.principal.subject);
     if (attachments) await requireSession(context, input.sessionId);
+    const release = await context.operations.admitTurn?.(input.sessionId);
     const started = await context.agentHost.startTurn(context.principal, {
       sessionId: input.sessionId,
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
@@ -305,7 +324,7 @@ const handlers: Handlers = {
         ...(attachments ? { attachments } : {}),
       },
       context: input.context,
-    });
+    }).finally(release);
     uploads?.retain(ids);
     return started;
   },

@@ -1,11 +1,13 @@
 import type Type from "typebox";
 
 import type { RacpRole } from "../core.js";
+import { catalogOperations } from "./catalog.js";
 import { connectionOperations } from "./connection.js";
 import type { RacpOperationDefinition } from "./define.js";
 import { sessionOperations, turnOperations } from "./session.js";
 import { terminalOperations, workspaceOperations } from "./workspace.js";
 
+export { catalogOperations } from "./catalog.js";
 export { defineOperation } from "./define.js";
 export type { RacpIdempotency, RacpOperationDefinition, RacpOperationRole } from "./define.js";
 
@@ -13,6 +15,7 @@ export type { RacpIdempotency, RacpOperationDefinition, RacpOperationRole } from
 export const RACP_OPERATIONS = {
   ...connectionOperations,
   ...workspaceOperations,
+  ...catalogOperations,
   ...sessionOperations,
   ...turnOperations,
   ...terminalOperations,
