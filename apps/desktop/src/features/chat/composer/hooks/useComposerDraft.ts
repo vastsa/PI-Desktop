@@ -665,13 +665,9 @@ export function useComposerDraft({
     setValue(nextText);
     setCursor(caret);
     setFileReferences(nextReferences);
-    if (!focus) return;
-    requestAnimationFrame(() => {
-      const element = ref.current;
-      if (!element) return;
-      element.focus();
-      setEditorCaret(element, caret);
-    });
+    // The layout effect places the caret once, after painting the chips.
+    // Replaying it next frame can overwrite a newer native selection/input.
+    if (focus) ref.current?.focus();
   };
 
   expandTextReferenceRef.current = (token: string) => {
