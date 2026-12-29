@@ -555,3 +555,26 @@ scope, file preparation and cleanup), `lan-webui-tool-approvals.test.mjs`
 (isolated Desktop System settings).
 The phone-size Electron Chromium journey runs separately with
 `pnpm test:e2e:lan-webui` on the Electron-equipped CI runner.
+
+## 10. Planned migration to RACP 1.1
+
+Sections 1–9 describe the shipped WebUI and stay normative until the migration
+ships. [Unified control](../../adr/racp-unified-control.md) then changes:
+
+| Area | Now | After migration |
+|---|---|---|
+| Transport | Private `/v1/*` JSON and SSE with refetch | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair` and `/logout` |
+| Access after pairing | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
+| Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
+| Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
+| Provider keys | Never requested | Write-only entry |
+
+- A paired browser stays paired. It moves to the nearest role and gains full
+  control only by an explicit action on Desktop.
+- The pairing dialog states that Full control can run commands and change any
+  setting, and that a LAN browser connection is not encrypted.
+- An outdated page that still calls `/v1/*` receives `410` and asks for a reload.
+- Remote operations still never change the Desktop user's current project,
+  session, draft or scroll position.
+- The migration must keep E2E-269 through E2E-277 passing, updated only where
+  the table above changes the expected result.
