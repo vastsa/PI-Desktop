@@ -6,7 +6,7 @@ import type { MarketSource } from "../../mcp-registry.js";
 import type { SkillCatalogEntry } from "../../skill-catalog.js";
 import type { SubagentDefinition } from "../../subagent-definition.js";
 import type {
-  BuiltinSkillRecord, McpServerInput, McpServerRecord, McpServerStatus, UserSkillInput, UserSkillRecord,
+  BuiltinSkillRecord, McpOAuthLoginEvent, McpServerInput, McpServerRecord, McpServerStatus, UserSkillInput, UserSkillRecord,
   UserSubagentInput, UserSubagentRecord,
 } from "../../types/capabilities.js";
 import type { AgentInstructionFile } from "../../types/filesystem.js";
@@ -67,6 +67,18 @@ export const capabilityOperations = {
   }),
   "mcp/importScan": defineOperation({ ...read, params: Place, result: typed<RacpImportScan>() }),
   "mcp/importRun": defineOperation({ ...create, params: ImportRun, result: typed<RacpImportResult>() }),
+
+  /** The Host opens no browser: the device shows the sign-in page itself. */
+  "mcp/oauthStart": defineOperation({ ...create, params: Named, result: Type.Object({ loginId: Type.String() }) }),
+  /** Progress after the first `after` events, for the device that started the sign-in. */
+  "mcp/oauthEvents": defineOperation({
+    ...read, params: Type.Object({ loginId: Id, after: Type.Integer({ minimum: 0 }) }, strict), result: typed<{ events: McpOAuthLoginEvent[] }>(),
+  }),
+  /** The address the browser was sent to in the end; `false` when it does not belong to this sign-in. */
+  "mcp/oauthRespond": defineOperation({
+    ...write, params: Type.Object({ loginId: Id, url: Type.String({ maxLength: 16_384 }) }, strict), result: OkResult,
+  }),
+  "mcp/oauthCancel": defineOperation({ ...write, params: Type.Object({ loginId: Id }, strict), result: OkResult }),
 
   "skill/list": defineOperation({ ...read, params: Place, result: typed<{ skills: UserSkillRecord[] }>() }),
   "skill/builtinList": defineOperation({ ...read, params: EmptyParams, result: typed<{ builtins: BuiltinSkillRecord[] }>() }),

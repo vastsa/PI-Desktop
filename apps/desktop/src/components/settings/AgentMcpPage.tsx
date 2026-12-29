@@ -8,6 +8,7 @@ import {
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { isRemoteClient } from "../../lib/client-surface";
+import { useRemoteMcpLogin } from "./useRemoteMcpLogin";
 import {
   capabilityQuery,
   deriveProjectOverrides,
@@ -346,8 +347,13 @@ export function AgentMcpPage() {
     }
   };
 
+  const remoteLogin = useRemoteMcpLogin(() => {
+    showToast(t("extensions.mcp.oauthBadge"), { variant: "success" });
+    void load();
+  });
   const authorizeServer = async (server: McpServerRecord, level: AgentCapabilityLevel) => {
     if (authorizingId || pendingOAuthRef.current) return;
+    if (isRemoteClient()) return remoteLogin.start(server, levelQuery(level));
     setAuthorizingId(server.id);
     let activeLoginId: string | null = null;
     let unsubscribed = false;
@@ -529,8 +535,7 @@ export function AgentMcpPage() {
       server.headers &&
       Object.keys(server.headers).some((k) => k.toLowerCase() === "authorization"),
     );
-    // The sign-in opens and answers a page on the computer.
-    const isOAuth = isHttp && !isRemoteClient() && (Boolean(status?.hasOauth) || !hasAuthHeader);
+    const isOAuth = isHttp && (Boolean(status?.hasOauth) || !hasAuthHeader);
     const needsAuth =
       isHttp &&
       !hasAuthHeader &&
@@ -671,7 +676,7 @@ export function AgentMcpPage() {
         description={server.description || t("settings.noCapabilityDescription")}
         actions={
           <>
-            {needsAuth && !isRemoteClient() ? (
+            {needsAuth ? (
               <TooltipButton
                 type="button"
                 className="settings-icon-button is-action-highlight"
@@ -894,6 +899,7 @@ export function AgentMcpPage() {
           }}
         />
       ) : null}
+      {remoteLogin.dialog}
     </AgentCapabilityPage>
   );
 }

@@ -832,6 +832,40 @@ test("McpOAuthManager: a plaintext LAN authorization server follows the opt-in",
 });
 
 
+test("McpOAuthManager: another device pastes the callback address into the real loopback listener", async (t) => {
+  const host = fakeHost();
+  const { mockFetch, tokenRequests } = createMockFetch();
+  const events = [];
+  const opened = [];
+  const manager = new McpOAuthManager({
+    call: host.call, fetchImpl: mockFetch, emit: (event) => events.push(event), openExternal: async (url) => { opened.push(url); },
+  });
+  t.after(() => manager.disposeAll());
+
+  const { loginId } = await manager.start("notion-test", "https://notion.test/mcp", undefined, { openBrowser: false });
+  await waitUntil(() => events.some((event) => event.kind === "authUrl"), 3_000);
+  const authUrl = events.find((event) => event.kind === "authUrl");
+  assert.deepEqual([opened, authUrl.opened], [[], false], "this computer opens no browser");
+  const params = new URL(authUrl.url).searchParams;
+  const callback = new URL(params.get("redirect_uri"));
+  callback.searchParams.set("code", "valid-code");
+  callback.searchParams.set("state", params.get("state"));
+
+  const elsewhere = new URL(callback);
+  elsewhere.host = "evil.example";
+  const otherState = new URL(callback);
+  otherState.searchParams.set("state", "deadbeef");
+  for (const pasted of ["nonsense", elsewhere.href, otherState.href, callback.href.replace("/callback", "/other")]) {
+    assert.equal(await manager.submitCallback(loginId, pasted), false, pasted);
+  }
+  assert.equal(await manager.submitCallback("unknown", callback.href), false);
+  assert.equal(tokenRequests.length, 0);
+
+  assert.equal(await manager.submitCallback(loginId, ` ${callback.href}\n`), true);
+  await waitUntil(() => events.some((event) => event.kind === "done"), 3_000);
+  assert.equal(await manager.getValidAccessToken("notion-test"), "mock-access-token-123");
+});
+
 test("McpOAuthManager: unmatched state does not abort login; replay is rejected", async (t) => {
   const host = fakeHost();
   const { mockFetch, tokenRequests } = createMockFetch();

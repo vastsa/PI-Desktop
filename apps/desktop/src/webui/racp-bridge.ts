@@ -3,7 +3,7 @@
  * call one bridge with a channel name; here each channel they use maps to one
  * RACP operation. A channel without a mapping fails like an unavailable feature.
  */
-import { IPC, type AppSettings, type OAuthLoginEvent, type Result } from "@pi-desktop/shared";
+import { IPC, type AppSettings, type AgentCapabilityQuery, type McpOAuthLoginEvent, type OAuthLoginEvent, type Result } from "@pi-desktop/shared";
 import type { RacpOperation, RacpParams, RacpResult } from "@pi-desktop/shared/racp";
 
 export type RacpCall = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string) => Promise<RacpResult<K>>;
@@ -58,6 +58,8 @@ const routes: Record<string, Route> = {
   [invoke.mcpSetScope]: same("mcp/setScope"),
   [invoke.mcpTransfer]: once("mcp/transfer"),
   [invoke.mcpTest]: same("mcp/test"),
+  [invoke.mcpOauthRespond]: same("mcp/oauthRespond"),
+  [invoke.mcpOauthCancel]: same("mcp/oauthCancel"),
   [invoke.mcpMarketSearch]: same("mcp/marketSearch"),
   [invoke.mcpImportScan]: same("mcp/importScan"),
   [invoke.mcpImportRun]: once("mcp/importRun"),
@@ -107,17 +109,17 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
   const emit = (channel: string, payload: unknown) => { for (const listener of listeners.get(channel) ?? []) listener(payload); };
 
   /** Sign-ins this page started, by how many of their events it has shown. */
-  const logins = new Map<string, number>();
+  const logins = new Map<string, { seen: number; kind: "provider" | "mcp" }>();
   let reading: Promise<void> | null = null;
   let again = false;
 
   async function readLogins(): Promise<void> {
-    for (const [loginId, seen] of logins) {
-      const { events } = await options.call("provider/oauthEvents", { loginId, after: seen });
-      logins.set(loginId, seen + events.length);
+    for (const [loginId, { seen, kind }] of logins) {
+      const { events } = await options.call(`${kind}/oauthEvents`, { loginId, after: seen });
+      logins.set(loginId, { seen: seen + events.length, kind });
       for (const login of events) {
         if (login.kind === "done" || login.kind === "error" || login.kind === "cancelled") logins.delete(loginId);
-        emit(event.providersOauth, forThisDevice(login));
+        emit(kind === "mcp" ? event.mcpOauth : event.providersOauth, forThisDevice(login));
       }
     }
   }
@@ -131,7 +133,7 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
     });
   }
   /** The vendor sends the browser back to the computer, which this device cannot reach. */
-  const forThisDevice = (login: OAuthLoginEvent): OAuthLoginEvent =>
+  const forThisDevice = <T extends OAuthLoginEvent | McpOAuthLoginEvent>(login: T): T =>
     login.kind === "authUrl" && options.signInHint
       ? { ...login, instructions: [login.instructions, options.signInHint()].filter(Boolean).join(" ") } : login;
 
@@ -144,9 +146,15 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
     }
     if (channel === invoke.providersOauthStart) {
       const { loginId } = await options.call("provider/oauthStart", { vendorId: args[0] as string }, crypto.randomUUID());
-      logins.set(loginId, 0);
+      logins.set(loginId, { seen: 0, kind: "provider" });
       setTimeout(followLogins);
       return { loginId };
+    }
+    if (channel === invoke.mcpOauthStart) {
+      const { loginId } = await options.call("mcp/oauthStart", args[0] as { id: string } & Partial<AgentCapabilityQuery>, crypto.randomUUID());
+      logins.set(loginId, { seen: 0, kind: "mcp" });
+      setTimeout(followLogins);
+      return { ok: true, loginId };
     }
     const route = Object.hasOwn(routes, channel) ? routes[channel]! : null;
     if (!route) throw Object.assign(new Error("This is only available on the computer."), { code: "CAPABILITY_UNAVAILABLE" });
@@ -156,7 +164,7 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
   return {
     /** A Host change notice, as the event Desktop's own pages listen for. */
     hostChanged(topic?: string) {
-      if (!topic || topic === "provider") followLogins();
+      if (!topic || topic === "provider" || topic === "mcp") followLogins();
       if (topic === "plugin") emit(event.pluginChanged, {});
     },
     bridge: {

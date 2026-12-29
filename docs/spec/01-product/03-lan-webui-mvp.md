@@ -517,15 +517,15 @@ A device with Full control sees **Settings** in the menu and rail. It opens
 with a bridge that maps each IPC channel they use to one RACP operation. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
 **MCP** and **Subagents**; a destination is added when its operations exist, and a
-control without one is not shown. File dialogs, the file manager and MCP server
-sign-in stay on the computer.
+control without one is not shown. File dialogs and the file manager stay on the
+computer.
 
 - A save sends only the fields that changed. The page re-reads settings and
   services after a Host notice, so changes made on the computer appear.
 - Keys are entered, replaced and tested, never shown. MCP environment and header
   values appear as `********`. Saving keeps them while the server's origin or
   program is unchanged; otherwise they must be entered again.
-- Vendor account sign-in opens the vendor's page on this device. A vendor that
+- Vendor account and MCP server sign-in open the sign-in page on this device. One that
   redirects to the computer's own address cannot reach it from here, so the page
   asks for the final address or code to be pasted. The computer opens no browser
   and stores the credential; the page receives only progress and the account label.

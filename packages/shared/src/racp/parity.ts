@@ -113,6 +113,9 @@ export const COVERED_CHANNELS = {
   agentInstructionsGet: "agent/instructionsGet",
   agentInstructionsSave: "agent/instructionsSave",
   projectGroupList: "projectGroup/list",
+  mcpOauthStart: "mcp/oauthStart",
+  mcpOauthCancel: "mcp/oauthCancel",
+  mcpOauthRespond: "mcp/oauthRespond",
 } as const satisfies Partial<Record<InvokeChannel, RacpOperation>>;
 
 /**
@@ -184,8 +187,6 @@ export const PENDING_CHANNELS = {
   marketReviewSummaries: "market/reviewSummaries",
   marketReviewTickers: "market/reviewTickers",
   marketReviews: "market/reviews",
-  mcpOauthStart: "mcp/oauthStart",
-  mcpOauthCancel: "mcp/oauthCancel",
   mcpImport: "mcp/import",
   modesCatalog: "mode/catalog",
   modesRead: "mode/read",

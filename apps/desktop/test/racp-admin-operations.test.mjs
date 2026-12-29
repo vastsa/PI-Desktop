@@ -4,6 +4,7 @@ import { IPC, JEV_API_KEY_SECRET_REF, RACP_OPERATIONS, REDACTED_PROXY_PASSWORD, 
 import { webui } from "./helpers/lan-webui-fixture.mjs";
 
 const { createRacpBridge } = await import("../src/webui/racp-bridge.ts");
+const { mcpLoginApi } = await import("../src/lib/mcp-login-api.ts");
 const { beginOAuthLogin } = await import("../src/lib/oauth-login-session.ts");
 
 const SENTINEL = "sk-sentinel-9f2c71";
@@ -22,6 +23,7 @@ async function setup(t, { roles, failing = false } = {}) {
   const status = { loaded: true, source: "bundled", catalogPath: "/Users/someone/models.json", providerCount: 1, modelCount: 1 };
   const fixture = await webui(t);
   const login = (event, vendorId = "openai") => fixture.racpHost.observeEvent(IPC.event.providersOauth, { loginId: "login-1", vendorId, ...event });
+  const mcpLogin = (event, serverId = "docs") => fixture.racpHost.observeEvent(IPC.event.mcpOauth, { loginId: "mcp-login", serverId, ...event });
   const quoting = (value) => {
     if (failing) throw Object.assign(new Error(`rejected key ${value}`), { errorCode: "INVALID_PARAMS" });
     return { message: `used ${value}` };
@@ -64,6 +66,9 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.providersOauthRespond]: ({ value }) => { login({ kind: "progress", message: `checking ${value}` }); return { ok: true }; },
     [IPC.invoke.providersOauthCancel]: () => { login({ kind: "cancelled" }); return { ok: true }; },
     [IPC.invoke.providersOauthDelete]: () => ({ ok: true }),
+    [IPC.invoke.mcpOauthStart]: ({ id }) => { mcpLogin({ kind: "authUrl", url: "https://auth.example/authorize", opened: false }, id); return { ok: true, loginId: "mcp-login" }; },
+    [IPC.invoke.mcpOauthRespond]: ({ url }) => { mcpLogin({ kind: "progress", message: `got ${url}` }); return { ok: url.includes("state=right") }; },
+    [IPC.invoke.mcpOauthCancel]: () => { mcpLogin({ kind: "cancelled" }); return { ok: true }; },
     [IPC.invoke.modelConfigImportScan]: () => ({ providers: [] }),
     [IPC.invoke.modelConfigImportRun]: () => ({ imported: 0, skipped: 0, failed: 0 }),
     [IPC.invoke.commandShellList]: () => ({ shells: [] }),
@@ -76,7 +81,7 @@ async function setup(t, { roles, failing = false } = {}) {
   const events = [];
   const client = await (await fixture.pair("Phone", roles)).connect({ onEvent: (event) => events.push(event) });
   await client.call("events/subscribe", { scope: "host" });
-  return { ...fixture, client, events, received, settings, login, server };
+  return { ...fixture, client, events, received, settings, login, mcpLogin, server };
 }
 
 const calls = [
@@ -101,6 +106,10 @@ const calls = [
   ["mcp/setScope", { id: "docs", scope: { mode: "global", projects: [] } }],
   ["mcp/transfer", { id: "docs", from: { level: "global" }, to: { level: "project", projectPath: "/work/a" } }],
   ["mcp/test", { id: "docs" }],
+  ["mcp/oauthStart", { id: "docs", level: "global" }],
+  ["mcp/oauthRespond", { loginId: "mcp-login", url: SENTINEL }],
+  ["mcp/oauthEvents", { loginId: "mcp-login", after: 0 }],
+  ["mcp/oauthCancel", { loginId: "mcp-login" }],
   ["mcp/marketSearch", { query: "git", sources: [] }],
   ["mcp/importScan", {}],
   ["mcp/importRun", { level: "global", items: [{ source: "cursor-global", sourcePath: "/x/mcp.json", rawKey: "git", id: "git", transport: "stdio", command: "npx", env: { TOKEN: REDACTED_VALUE } }] }],
@@ -203,18 +212,29 @@ test("a device can write only the app keys the page manages", async (t) => {
   assert.deepEqual(received, []);
 });
 
-test("a phone signs in to a vendor account while another device sees nothing of it", { timeout: 10_000 }, async (t) => {
-  const { client, pair, received, login } = await setup(t);
-  // The page's own bridge and Desktop's own sign-in dialog logic, over the real connection.
+/** The page's own bridge over the real connection, as the Settings page starts it. */
+async function openPage(pair, label = "Page") {
   let host;
-  const page = await (await pair("Page")).connect({
+  const page = await (await pair(label)).connect({
     onEvent: ({ kind, payload }) => { if (kind === "host.changed") host.hostChanged(payload.topic); },
   });
   await page.call("events/subscribe", { scope: "host" });
   host = createRacpBridge({ call: (operation, params) => page.call(operation, params), savedSettings: () => null, signInHint: () => "HINT" });
-  const invoke = async (channel, ...args) => { const result = await host.bridge.invoke(channel, ...args); if (!result.ok) throw Object.assign(new Error(result.error.message), result.error); return result.data; };
+  return {
+    page, on: host.bridge.on,
+    async invoke(channel, ...args) {
+      const result = await host.bridge.invoke(channel, ...args);
+      if (!result.ok) throw Object.assign(new Error(result.error.message), result.error);
+      return result.data;
+    },
+  };
+}
+
+test("a phone signs in to a vendor account while another device sees nothing of it", { timeout: 10_000 }, async (t) => {
+  const { client, pair, received, login } = await setup(t);
+  const { invoke, on } = await openPage(pair);
   const session = beginOAuthLogin({ vendorId: "openai", api: {
-    onOauthLogin: (listener) => host.bridge.on(IPC.event.providersOauth, listener),
+    onOauthLogin: (listener) => on(IPC.event.providersOauth, listener),
     startOauthLogin: (id) => invoke(IPC.invoke.providersOauthStart, id),
     respondOauthLogin: (input) => invoke(IPC.invoke.providersOauthRespond, input),
     cancelOauthLogin: (id) => invoke(IPC.invoke.providersOauthCancel, id),
@@ -263,4 +283,31 @@ test("an import uses the values found on the computer, and only after a scan", a
   await client.call("mcp/importRun", { level: "global", items: candidates.map(({ warnings: _, ...item }) => item) });
   const [, [payload]] = received.find(([channel]) => channel === IPC.invoke.mcpImportRun);
   assert.equal(payload.items[0].env.TOKEN, IMPORT_KEY);
+});
+
+test("a phone signs in to an MCP server by pasting the last address", { timeout: 10_000 }, async (t) => {
+  const { client, pair, received, mcpLogin } = await setup(t);
+  const { invoke, on } = await openPage(pair);
+  const session = beginOAuthLogin({ vendorId: "docs", api: mcpLoginApi({
+    onMcpOAuth: (listener) => on(IPC.event.mcpOauth, listener),
+    startMcpOAuth: (id, query) => invoke(IPC.invoke.mcpOauthStart, { id, ...query }),
+    respondMcpOAuth: (payload) => invoke(IPC.invoke.mcpOauthRespond, payload),
+    cancelMcpOAuth: (payload) => invoke(IPC.invoke.mcpOauthCancel, payload),
+  }, { level: "global" }, { paste: "PASTE", again: "AGAIN" }) });
+  const seen = [];
+  session.subscribe((event) => seen.push(event));
+  const until = async (match) => { while (!seen.some(match)) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  const asked = (message) => ({ kind, request }) => kind === "prompt" && request.message === message;
+  await until(asked("PASTE"));
+  assert.deepEqual(received.find(([channel]) => channel === IPC.invoke.mcpOauthStart)[1], [{ id: "docs", level: "global", openBrowser: false }]);
+  assert.equal(seen.find(({ kind }) => kind === "authUrl").instructions, "HINT");
+  await assert.rejects(client.call("mcp/oauthRespond", { loginId: "mcp-login", url: "x" }), { code: "NOT_FOUND" });
+
+  await session.respond("paste-1", "http://127.0.0.1:5000/callback?code=abcdefgh&state=wrong");
+  await until(asked("AGAIN"));
+  await session.respond("paste-2", "http://127.0.0.1:5000/callback?code=abcdefgh&state=right");
+  mcpLogin({ kind: "done", status: { serverId: "docs", state: "ready", toolCount: 2, updatedAt: 1 } });
+  await until(({ kind }) => kind === "done");
+  assert.equal(seen.filter(({ kind }) => kind === "prompt").length, 2);
+  assert.doesNotMatch(JSON.stringify(seen.filter(({ kind }) => kind === "progress")), /abcdefgh/);
 });
