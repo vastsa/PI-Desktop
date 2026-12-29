@@ -68,7 +68,7 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    **Phone app** in the same dialog shows a different QR code for the installed
    app. It carries the Host key and a single-use token that expires after five
    minutes, and the app connects through an encrypted channel
-   ([ADR](../adr/racp-native-secure-channel.md)). A paired app stays paired until
+   ([ADR](../../adr/racp-native-secure-channel.md)). A paired app stays paired until
    it is removed or the service is turned off, and keeps its pairing when the
    computer's address changes. **Reset app key** removes every paired app and
    leaves browsers alone.
