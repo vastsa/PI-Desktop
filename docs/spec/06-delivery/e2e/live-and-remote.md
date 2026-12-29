@@ -1136,8 +1136,10 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   password for the same address and asks for it again for another. The second
   device is refused. No key or password appears in a result, event, error or log.
 - **Automation:** `apps/desktop/test/racp-admin-operations.test.mjs` runs every
-  operation over a paired connection with sentinel secrets; the client page is
-  covered when it ships.
+  operation over a paired connection with sentinel secrets.
+  `apps/desktop/test/lan-webui-settings-page.e2e.mjs` opens the built page at phone
+  and desktop widths, edits a service, saves one field, checks for blocked
+  resources and sideways scrolling, and refuses a lower role.
 - **Acceptance:** C, E.
 
 ### E2E-RACP-direct-host: Reach a pi-host without SSH

@@ -510,6 +510,27 @@ truncate incoming files.
   be ≤2 seconds. Initial chat fetch loads at most 100 history items, not the
   entire transcript. Do not count model latency in these targets.
 
+### 7.1 Settings
+
+A device with Full control sees **Settings** in the menu and rail. It opens
+`/settings.html`, a separate page built from Desktop's own Settings components,
+with a bridge that maps each IPC channel they use to one RACP operation. It
+offers **Conversation**, **Behavior** and **Models** first; a destination is added
+when its operations exist, and a control without one is not shown.
+
+- A save sends only the fields that changed. The page re-reads settings and
+  services after a Host notice, so changes made on the computer appear.
+- Keys are entered, replaced and tested, never shown. Vendor account sign-in stays
+  on the computer for now.
+- Below 720 px the rail becomes a row of destinations above the page, dialogs fill
+  the window and fields use 16 px text. Theme follows the browser.
+- A device without Full control gets an explanation and reads nothing. An unpaired
+  browser returns to pairing.
+- The listener serves the page and the renderer files listed in the build's asset
+  directory, nothing else. This page's CSP also allows inline styles and its own
+  fonts; scripts still come only from the serving origin. Running Desktop from the
+  development server has no build, so the page answers `404` there.
+
 ## 8. Delivery and release decision
 
 1. **Boundary (done):** a WebUI-specific edge in Electron Main calls the
@@ -578,7 +599,7 @@ slices. Where a row below is not yet shipped, sections 1–9 stay normative.
 | Access after pairing (shipped) | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
 | Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
 | Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
-| Provider keys | Never requested | Write-only entry |
+| Provider keys (shipped) | Never requested | Write-only entry in Settings |
 
 - A paired browser stays paired. It moves to the nearest role and gains full
   control only by an explicit action on Desktop.
