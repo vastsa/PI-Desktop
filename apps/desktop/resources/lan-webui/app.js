@@ -252,7 +252,14 @@
   const { createDrafts, summary: attachmentSummary, chips: attachmentChips } = window.LanAttachments;
   const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
   // Projects and recent conversations: beside the page when wide, a drawer on phones.
+  const notifications = window.createLanNotifications({
+    t, call, fail,
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    open: (sessionId) => { rail.close(false); go(`#/s/${enc(sessionId)}`); },
+    supports: (operation) => state.link?.supports(operation) ?? false,
+  });
   const rail = window.createLanRail({
+    notifications,
     t, temp: TEMP, home: "#/", search: "#/projects", archived: "#/archived",
     load: async () => {
       const [projects, page] = await Promise.all([loadAll("project/catalog"), call("session/catalog", {})]);
@@ -352,6 +359,7 @@
         if (state.link !== link) return;
         if (connection === "connected") {
           setOffline(false);
+          void notifications.refresh();
           scheduleRefresh();
         } else if (connection !== "connecting") {
           setOffline(true);
@@ -360,6 +368,8 @@
       },
       onChange(change) {
         if (state.link !== link) return;
+        if (!change.sessionId && (!change.topic || change.topic === "notification")) void notifications.refresh();
+        if (change.topic === "notification") return;
         rail.refresh();
         if (state.route.view === "chat" && change.sessionId && change.sessionId !== state.route.sessionId) return;
         scheduleRefresh();

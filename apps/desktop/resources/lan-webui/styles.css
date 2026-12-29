@@ -2773,6 +2773,14 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     background-color var(--motion-duration-fast) var(--motion-ease-out),
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
+button.rail-item {
+  width: 100%;
+  font: inherit;
+  text-align: start;
+}
+button.rail-item[hidden] {
+  display: none;
+}
 .rail-item:focus-visible {
   outline-offset: -2px;
 }
@@ -2897,6 +2905,9 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
   .rail-aside,
   .rail-device {
     font-size: var(--text-md);
+  }
+  .rail-foot .rail-item {
+    min-height: 44px;
   }
 }
 

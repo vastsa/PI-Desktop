@@ -1199,6 +1199,19 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   reconnection. A real update stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-attention: See failures and stop computer use from a phone
+
+- **Preconditions:** A paired phone with Full control, computer use enabled, and a
+  conversation whose last turn failed.
+- **Steps:** Open Notifications, open the failure, then clear the list. Start a turn
+  that operates a window, open Settings on the phone and press Stop.
+- **Expected:** The unread count follows Desktop. Stop ends the grant and the turn,
+  and the agent does not ask for another grant.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for notifications,
+  `lan-webui-settings-page.e2e.mjs` for Stop, `racp-admin-operations.test.mjs` for
+  roles. Operating a real window stays manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

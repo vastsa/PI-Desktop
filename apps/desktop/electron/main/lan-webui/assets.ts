@@ -9,6 +9,7 @@ import markdownJs from "../../../resources/lan-webui/markdown.js?raw";
 import modelPickerJs from "../../../resources/lan-webui/model-picker.js?raw";
 import thinkingPickerJs from "../../../resources/lan-webui/thinking-picker.js?raw";
 import attachmentsJs from "../../../resources/lan-webui/attachments.js?raw";
+import notificationsJs from "../../../resources/lan-webui/notifications.js?raw";
 import railJs from "../../../resources/lan-webui/rail.js?raw";
 import composeJs from "../../../resources/lan-webui/compose.js?raw";
 import racpJs from "virtual:lan-webui-client";
@@ -37,6 +38,7 @@ export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
     ["/model-picker.js", { type: "text/javascript; charset=utf-8", body: modelPickerJs }],
     ["/thinking-picker.js", { type: "text/javascript; charset=utf-8", body: thinkingPickerJs }],
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: attachmentsJs }],
+    ["/notifications.js", { type: "text/javascript; charset=utf-8", body: notificationsJs }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: railJs }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: composeJs }],
     ["/context.js", { type: "text/javascript; charset=utf-8", body: contextJs }],

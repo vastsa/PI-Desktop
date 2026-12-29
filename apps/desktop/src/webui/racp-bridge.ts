@@ -124,6 +124,10 @@ const routes: Record<string, Route> = {
   [invoke.browserCookiesStatus]: same("browserCookie/status"),
   [invoke.browserCookiesImport]: once("browserCookie/import"),
   [invoke.browserCookiesClear]: same("browserCookie/clear"),
+  [invoke.computerCapabilities]: same("computer/capabilities"),
+  [invoke.computerRequestPermission]: same("computer/requestPermission"),
+  [invoke.computerGrantDescribe]: same("computer/grantDescribe"),
+  [invoke.computerGrantRevoke]: (call) => call("computer/grantRevoke", {}),
   [invoke.scheduledList]: same("scheduled/list"),
   [invoke.scheduledCreate]: once("scheduled/create"),
   [invoke.scheduledUpdate]: same("scheduled/update"),
@@ -283,6 +287,7 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
       if (!topic || topic === "provider" || topic === "mcp") followLogins();
       if (topic === "pluginInstall") void followInstalls().catch(() => undefined);
       if (!topic || topic === "update") void call("update/getState", {}).then((state) => emit(event.updatesState, state)).catch(() => undefined);
+      if (!topic || topic === "computer") void call("computer/grantDescribe", {}).then((state) => emit(event.computerGrantChanged, state)).catch(() => undefined);
       if (!topic || topic === "plugin") emit(event.pluginChanged, {});
     },
     bridge: {

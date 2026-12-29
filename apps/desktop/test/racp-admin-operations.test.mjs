@@ -81,7 +81,7 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.pluginList]: () => ({ plugins: [structuredClone(plugin)] }),
     [IPC.invoke.pluginServices]: () => [],
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^scheduled[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
-    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies|computer|notification)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     [IPC.invoke.scheduledExecute]: () => ({ sessionId: "s-run", runId: "run-1" }),
     [IPC.invoke.projectList]: () => ({ projects: [{ id: 1, path: "/work/a", name: "a", pinned: false, createdAt: 0, lastOpenedAt: 0 }] }),
     [IPC.invoke.sessionList]: () => ({ sessions: [
@@ -222,6 +222,10 @@ const calls = [
   ["browserCookie/status", {}],
   ["browserCookie/import", { profile: "Default" }],
   ["browserCookie/clear", {}],
+  ["computer/capabilities", {}],
+  ["computer/requestPermission", {}],
+  ["computer/grantDescribe", {}],
+  ["computer/grantRevoke", {}],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -507,4 +511,22 @@ test("update progress reaches the page as the state it lists", { timeout: 5_000 
   for (percent = 1; percent < 50; percent += 1) racpHost.observeEvent(IPC.event.updatesState, {});
   await seen;
   assert.ok(reads.length <= 2, `one notice covers a burst: ${reads.length}`);
+});
+
+test("any device reads notifications and a controller settles them", async (t) => {
+  const { handlers, pair } = await setup(t);
+  const received = [];
+  handlers.set({
+    [IPC.invoke.notificationList]: () => ({ notifications: [{ id: "n1", kind: "task.failed", sessionId: "s-a1", sessionTitle: "Fix login", turnId: "t1", createdAt: "2026-12-01" }], unreadCount: 1 }),
+    ...Object.fromEntries(["notificationMarkRead", "notificationMarkAllRead", "notificationClear"].map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+  }, received);
+  const viewer = await (await pair("Viewer", ["viewer"])).connect();
+  assert.equal((await viewer.call("notification/list", { limit: 5 })).notifications[0].id, "n1");
+  for (const [name, params] of [["notification/markRead", { id: "n1" }], ["notification/markAllRead", {}], ["notification/clear", {}]]) {
+    await assert.rejects(viewer.call(name, params), { code: "FORBIDDEN" }, name);
+  }
+  const controller = await (await pair("Controller", ["controller"])).connect();
+  await controller.call("notification/markRead", { id: "n1" });
+  await controller.call("notification/clear", {});
+  assert.deepEqual(received.map(([channel]) => channel), [IPC.invoke.notificationList, IPC.invoke.notificationMarkRead, IPC.invoke.notificationClear]);
 });

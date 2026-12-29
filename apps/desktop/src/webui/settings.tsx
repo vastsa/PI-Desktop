@@ -12,6 +12,7 @@ import { IPC, type UpdateState } from "@pi-desktop/shared";
 import { connect } from "../../webui/racp";
 import { ToastHost } from "../components/Toast";
 import { Button } from "../components/ui";
+import { ComputerUseIndicator } from "../features/computer-use/ComputerUseIndicator";
 import { ErrorBoundary } from "../features/app/chrome";
 import { PluginsPage } from "../pages/PluginsPage";
 import { ScheduledPage } from "../pages/ScheduledPage";
@@ -46,7 +47,7 @@ const pickFile = (accept: string) => new Promise<File | null>((resolve) => {
 /** Pages beside Settings, as on Desktop, by their hash. */
 const readPage = () => (location.hash === "#plugins" ? "plugins" : location.hash === "#scheduled" ? "scheduled" : "settings");
 
-function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" }) {
+function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | "denied"; interrupt(sessionId: string): Promise<void> }) {
   const { t } = useTranslation();
   const tab = useAppStore((store) => store.settingsTab);
   const [page, setPage] = useState(readPage);
@@ -72,6 +73,7 @@ function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" })
         )}
         {state === "offline" ? <span role="status">{t("lan:web.offline")}</span> : null}
       </header>
+      {state === "ready" ? <ComputerUseIndicator sessionId={undefined} abort={interrupt} /> : null}
       {state === "denied" ? (
         <div className="webui-settings-notice" role="alert">
           <p>{t("lan:web.ownerOnly")}</p>
@@ -105,7 +107,11 @@ async function start() {
   let ready = false;
   let restarting = false;
   let lost = false;
-  const render = (state: Parameters<typeof Shell>[0]["state"]) => root.render(<StrictMode><Shell state={state} /></StrictMode>);
+  const interrupt = async (sessionId: string) => {
+    const { activeTurnId } = await link.call("session/conversation", { sessionId });
+    if (activeTurnId) await link.call("turn/interrupt", { turnId: activeTurnId });
+  };
+  const render = (state: Parameters<typeof Shell>[0]["state"]) => root.render(<StrictMode><Shell state={state} interrupt={interrupt} /></StrictMode>);
   const link = connect({
     onChange: ({ topic, sessionId }) => {
       if (!sessionId) host.hostChanged(topic);

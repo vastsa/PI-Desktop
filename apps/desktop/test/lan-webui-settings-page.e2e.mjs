@@ -45,7 +45,7 @@ const helpers = String.raw`
 `;
 
 /** Pair in the page, open Settings and run `script` there; `shots` saves pictures for review. */
-async function open(t, script, { roles, width = 390, height = 844 } = {}) {
+async function open(t, script, { roles, prepare, width = 390, height = 844 } = {}) {
   assert.ok(assets.has("/settings.html"), "run electron-vite build first");
   const settings = { theme: "dark", enterToSend: true, defaultMode: "agent", defaultPermissionMode: "ask", defaultProviderId: "local-ai", defaultModelId: "steady-chat" };
   const provider = {
@@ -66,6 +66,7 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
   const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
   const update = { mode: "in-app", preference: "manual", defaultPreference: "manual", automaticSupported: true, channel: "stable", status: "idle", currentVersion: "1.2.3", releasesUrl: "https://example.com/releases" };
+  const computer = { grant: null };
   const storage = { cacheBytes: 5 * 1024 * 1024 };
   const tasks = [{ id: "task-1", title: "Nightly check", prompt: "Look for regressions", cadence: "daily", schedule: { hour: 9, minute: 0, weekday: 0 }, mode: "agent", enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01", nextRunAt: "2030-01-01T09:00:00Z", workspacePath: "/work/a", permissionMode: "ask" }];
   const runs = [{ id: "run-1", taskId: "task-1", sessionId: "s-a1", status: "completed", errorCode: null, startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:01:00Z" }];
@@ -127,6 +128,9 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     // The computer restarts: every connection drops, and the cache is gone afterwards.
     [IPC.invoke.storageClearCache]: () => { setTimeout(() => { storage.cacheBytes = 0; void fixture.racpHost.closeDevice(`lan:${device}`, { revoked: false }); }, 500); },
     [IPC.invoke.browserCookiesStatus]: () => ({ supported: true, profiles: [{ id: "Default", name: "Personal" }] }),
+    [IPC.invoke.computerCapabilities]: () => ({ platform: "darwin", backend: "macos-ax", fidelity: "full", accessibility: "granted", applicationAccessibility: "granted", capture: "granted" }),
+    [IPC.invoke.computerGrantDescribe]: () => ({ grant: computer.grant }),
+    [IPC.invoke.computerGrantRevoke]: () => { computer.grant = null; return { revoked: true }; },
     [IPC.invoke.scheduledList]: () => ({ tasks: structuredClone(tasks) }),
     [IPC.invoke.scheduledListRuns]: () => ({ runs: structuredClone(runs) }),
     [IPC.invoke.scheduledCreate]: (input) => { const task = { ...tasks[0], ...input, id: `task-${tasks.length + 1}` }; tasks.push(task); return { task }; },
@@ -161,6 +165,7 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.agentInstructionsGet]: () => ({ global: instructions }),
     [IPC.invoke.agentInstructionsSave]: ({ content }) => ({ file: Object.assign(instructions, { content }) }),
   }, received);
+  prepare?.({ settings, computer, fixture });
   const { id: device, page } = await fixture.pair("Browser", roles);
   const [name, value] = page.cookie().split("=");
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "webui-settings-"));
@@ -206,7 +211,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { computer, tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -237,7 +242,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");
     assert.match(results[3].text, /Permission mode/);
-    assert.doesNotMatch(results[3].text, /CAPABILITY_UNAVAILABLE|Computer use/, "what a browser cannot do is not shown");
+    assert.doesNotMatch(results[3].text, /CAPABILITY_UNAVAILABLE/, "what a browser cannot do is not shown");
     const writes = channels(received, IPC.invoke.settingsSet);
     assert.equal(writes.length, 1);
     assert.equal(Object.keys(writes[0]).length, 1, `one changed field: ${JSON.stringify(writes[0])}`);
@@ -402,6 +407,27 @@ test("an owner updates the computer and clears its cache from a phone", { timeou
   assert.match(results[0].text, /1\.2\.3/);
   assert.match(results[3].text, /Personal/);
   assert.equal(channels(received, IPC.invoke.storageClearCache).length, 1);
+});
+
+test("a phone sees the agent operating the computer and stops it", { timeout: 60_000 }, async (t) => {
+  const interrupted = [];
+  const { results, problems, received, computer } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); const live = await wait(() => document.querySelector(".computer-use-indicator"), "the indicator");
+     await tab("Behavior"); await wait(() => document.querySelector(".settings-content").innerText.includes("macos-ax"), "the settings");
+     return { overflow: overflow(), covered: covered(), text: live.innerText };`,
+    `document.querySelector(".computer-use-indicator button").click(); await wait(() => !document.querySelector(".computer-use-indicator"), "the stop"); await new Promise((resolve) => setTimeout(resolve, 200)); return { overflow: overflow(), covered: covered(), text: "" };`,
+  ], { prepare({ settings, computer: state, fixture: { activeTurns, bridge } }) {
+    settings.computerUse = { enabled: true };
+    activeTurns.set("s-a1", "turn-live");
+    bridge.agentHost.interruptTurn = async (principal, turnId) => { interrupted.push(turnId); return { id: turnId }; };
+    state.grant = { state: "active", targetLabel: "Mail", sessionId: "s-a1", remainingBudget: 12, capture: "a11y-only" };
+  } });
+  assert.deepEqual(problems, []);
+  for (const { overflow, covered } of results) { assert.ok(overflow <= 0); assert.deepEqual(covered, []); }
+  assert.match(results[0].text, /Mail/);
+  assert.equal(computer.grant, null);
+  assert.equal(channels(received, IPC.invoke.computerGrantRevoke).length, 1);
+  assert.deepEqual(interrupted, ["turn-live"], "the turn cannot ask for another grant");
 });
 
 test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {
