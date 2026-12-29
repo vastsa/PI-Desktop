@@ -292,6 +292,38 @@ test("a turn the coordinator never refused still heals an idle run", async () =>
   assert.deepEqual(continuations, [{ sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT }]);
 });
 
+test("a resumed run with a spent budget starts no Host turn from any entry", async () => {
+  // Resume keeps the run `running` for the user's own turns. The Host admits no
+  // Host-started one until the budget is raised, so no entry may schedule one.
+  const spentTurns = run({ modeId: "goal", activeTurnId: null, maxTurns: 1, roundsCompleted: 1 });
+  const spentTokens = run({ modeId: "goal", activeTurnId: null, maxTurns: null, maxTokens: 500, tokensUsed: 500 });
+  for (const spent of [spentTurns, spentTokens]) {
+    const { coordinator, continuations } = fixture({ open: spent });
+    assert.equal(await coordinator.canContinue("s1"), false, "no durable turn opens for a continuation");
+    await coordinator.settleTurn("s1", "lost", { reason: "aborted" });
+    await coordinator.resumeIfDeferred("s1");
+    await coordinator.continueGoal("s1");
+    await tick();
+    assert.deepEqual(continuations, []);
+  }
+});
+
+test("a run with budget left starts a Host turn from each entry", async () => {
+  const left = run({ modeId: "goal", activeTurnId: null, maxTurns: 2, roundsCompleted: 1, maxTokens: 500, tokensUsed: 499 });
+  const { coordinator, continuations } = fixture({ open: left });
+  assert.equal(await coordinator.canContinue("s1"), true);
+  const expected = { sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT };
+  await coordinator.settleTurn("s1", "lost", { reason: "aborted" });
+  await tick();
+  assert.deepEqual(continuations, [expected]);
+  await coordinator.resumeIfDeferred("s1");
+  await tick();
+  assert.deepEqual(continuations, [expected, expected]);
+  await coordinator.continueGoal("s1");
+  await tick();
+  assert.deepEqual(continuations, [expected, expected, expected]);
+});
+
 test("a goal run the Host resumed is continued from the host", async () => {
   const { coordinator, calls, continuations } = fixture();
   await coordinator.continueResumedGoal("s1", { goal: null, continue: true });

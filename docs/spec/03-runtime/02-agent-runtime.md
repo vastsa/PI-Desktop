@@ -2308,8 +2308,10 @@ The Host owns the persisted Goal status, budget and the staged Goal run state.
 One completed durable turn is one round; model/tool sub-steps are not separate
 rounds. A completed but unmet Goal may continue only when Host settlement allows
 it and the budget remains. Blocked, approval-waiting, paused, aborted, failed,
-stopped and budget-exhausted runs do not dispatch automatically. Null token
-budget means unlimited; zero is a strict zero cap.
+stopped and budget-exhausted runs do not dispatch automatically. Resume on a
+budget-exhausted run returns it to `running` for the user's own turns only: the
+Host answers `continue: false` and Main starts no Host turn until the budget is
+raised. Null token budget means unlimited; zero is a strict zero cap.
 
 The Host returns the persisted acceptance text and its dedicated acceptance
 revision in the same transaction as each successful claim. Main forwards this

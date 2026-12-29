@@ -18,6 +18,7 @@ import type {
   ModeControlRequest,
   ModeDefinition,
   ModeResolveRequest,
+  ModeRun,
   ModeRunResult,
   ModeSettleResult,
   ModeTurnContext,
@@ -69,6 +70,17 @@ function totalTokens(usage: MessageUsage | undefined): number {
   if (!usage) return 0;
   const total = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
   return Number.isSafeInteger(total) && total > 0 ? total : 0;
+}
+
+/** Whether Main may start a Host turn: the run is `running`, holds no turn and
+ * has budget left for one, by the Host's rule. A resumed run with a spent budget
+ * stays open for the user's own turns only; the Host refuses every other. */
+function awaitsHostTurn(run: ModeRun | null | undefined): boolean {
+  if (!run || run.state !== "running" || run.activeTurnId) return false;
+  const spent =
+    (run.maxTurns !== null && run.roundsCompleted >= run.maxTurns) ||
+    (run.maxTokens !== null && run.tokensUsed >= run.maxTokens);
+  return !spent;
 }
 
 /** Sidecar `agent.modeTurnNotice` payload (without session and turn ids). */
@@ -147,16 +159,16 @@ export function createModeRunCoordinator(deps: {
       }
       return definition;
     },
-    /** A Host-started turn may only open while the run waits for one. */
+    /** A Host-started turn may only open while the run waits for one and has budget left for it. */
     async canContinue(sessionId: string): Promise<boolean> {
       const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
-      return Boolean(run && run.state === "running" && !run.activeTurnId);
+      return awaitsHostTurn(run);
     },
 
     /** Resume a Goal already transitioned by the Host status RPC. */
     async continueGoal(sessionId: string): Promise<void> {
       const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
-      if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host");
+      if (run?.modeId === "goal" && awaitsHostTurn(run)) scheduleContinuation(sessionId, "host");
     },
 
     /**
@@ -339,7 +351,7 @@ export function createModeRunCoordinator(deps: {
       if (!entry || entry.sessionId !== sessionId) {
         if (refusedContinuations.delete(turnId)) return;
         const { run } = await this.get(sessionId);
-        if (run && run.state === "running" && !run.activeTurnId) {
+        if (awaitsHostTurn(run)) {
           const stillWaiting =
             typeof deps.hasPendingBackgroundWork === "function" &&
             (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
@@ -476,7 +488,7 @@ export function createModeRunCoordinator(deps: {
     /** Resume a mode run whose continuation was deferred while waiting on background work. */
     async resumeIfDeferred(sessionId: string): Promise<void> {
       const { run } = await this.get(sessionId).catch(() => ({ run: null }));
-      if (!run || run.state !== "running" || run.activeTurnId) return;
+      if (!awaitsHostTurn(run)) return;
       const stillWaiting =
         typeof deps.hasPendingBackgroundWork === "function" &&
         (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
