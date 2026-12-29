@@ -50,6 +50,7 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
   };
   const bash = { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true };
   const mcp = { id: "docs", label: "Docs", transport: "http", url: "https://mcp.example/v1", headers: { "X-Key": "mcp-secret-value" }, enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" };
+  const signIn = (event) => fixture.racpHost.observeEvent(IPC.event.mcpOauth, { loginId: "login", serverId: "docs", ...event });
   const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
   const fixture = await webui(t, { assets });
@@ -71,6 +72,15 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.secretsHas]: () => ({ has: false }),
     [IPC.invoke.projectGroupList]: () => ({ groups: [{ id: "g", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], createdAt: 0, updatedAt: 0, pinned: false, lastOpenedAt: 1 }] }),
     [IPC.invoke.mcpList]: ({ level } = {}) => ({ servers: level === "project" ? [] : [mcp], statuses: [{ serverId: "docs", state: "failed", toolCount: 0, message: "401", authRequired: true, updatedAt: 1 }] }),
+    [IPC.invoke.mcpOauthStart]: () => {
+      setTimeout(() => signIn({ kind: "authUrl", url: "https://auth.example/authorize", opened: false }), 20);
+      return { ok: true, loginId: "login" };
+    },
+    [IPC.invoke.mcpOauthRespond]: ({ url }) => {
+      const ok = url.includes("state=right");
+      if (ok) setTimeout(() => signIn({ kind: "done", status: { serverId: "docs", state: "ready", toolCount: 1, updatedAt: 1 } }), 20);
+      return { ok };
+    },
     [IPC.invoke.mcpUpsert]: (next) => { Object.assign(mcp, next); return { server: mcp }; },
     [IPC.invoke.skillList]: ({ level } = {}) => ({ skills: level === "project" ? [] : [{ id: "review", name: "Review", description: "Reviews a change", enabled: true, source: "created", path: "/x/SKILL.md", sizeBytes: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] }),
     [IPC.invoke.skillBuiltinList]: () => ({ builtins: [{ id: "b", name: "Built in", enabled: true }] }),
@@ -198,6 +208,30 @@ test("an owner manages MCP servers, skills, subagents and instructions from a ph
   assert.equal(mcp.headers["X-Key"], "mcp-secret-value", "saving without touching the key keeps it");
   assert.equal(instructions.content, "Be kind.");
   assert.equal(channels(received, IPC.invoke.agentInstructionsSave).length, 1);
+});
+
+test("a phone signs in to an MCP server by pasting the last address", { timeout: 60_000 }, async (t) => {
+  const paste = (state) => `
+    const field = await wait(() => document.querySelector(".oauth-answer input"), "the paste field");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "http://127.0.0.1:5000/callback?code=abc&state=${state}");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(() => !document.querySelector(".oauth-answer button[type=submit]").disabled, "Submit");
+    document.querySelector(".oauth-answer button[type=submit]").click();`;
+  const { results, problems, received } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("MCP");
+     const authorize = await wait(() => document.querySelector(".settings-icon-button.is-action-highlight"), "the authorize button");
+     authorize.click();
+     await wait(() => document.querySelector(".oauth-answer input"), "the paste field");
+     const rect = document.querySelector('[role="dialog"]').getBoundingClientRect();
+     return { text: document.querySelector('[role="dialog"]').innerText, link: document.querySelector(".oauth-link").href, overflow: overflow(), fits: rect.left >= 0 && rect.right <= innerWidth };`,
+    `${paste("wrong")} await wait(() => /does not belong/.test(document.querySelector('[role="dialog"]')?.innerText ?? ""), "the refusal"); return true;`,
+    `${paste("right")} await wait(() => !document.querySelector('[role="dialog"]'), "the finished sign-in"); return true;`,
+  ]);
+  assert.deepEqual(problems, []);
+  assert.equal(results[0].link, "https://auth.example/authorize");
+  assert.match(results[0].text, /copy its address/);
+  assert.ok(results[0].fits && results[0].overflow <= 0);
+  assert.equal(channels(received, IPC.invoke.mcpOauthStart)[0].openBrowser, false);
 });
 
 test("a device without Full control is told so and reads nothing", { timeout: 60_000 }, async (t) => {

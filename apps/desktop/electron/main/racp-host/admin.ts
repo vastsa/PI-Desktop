@@ -10,6 +10,7 @@ import {
 } from "@pi-desktop/shared";
 
 import { createCapabilityOperations } from "./capabilities";
+import { createMcpLogins } from "./mcp-login";
 import { createVendorLogins } from "./vendor-login";
 
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
@@ -37,6 +38,7 @@ const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { cata
 
 export function createAdminOperations({ invoke, changed }: { invoke: Invoke; changed(): void }) {
   const vendorLogins = createVendorLogins({ invoke, scrub, changed });
+  const mcpLogins = createMcpLogins({ invoke, scrub });
   const settings = () => invoke<AppSettings>(IPC.invoke.settingsGet);
   const proxy = async (incoming: NetworkProxySettings): Promise<NetworkProxySettings> => {
     const restored = restoreNetworkProxy(incoming, (await settings()).networkProxy);
@@ -52,6 +54,7 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
 
   const operations: RacpAdminAccess = {
     ...vendorLogins.operations,
+    ...mcpLogins.operations,
     ...createCapabilityOperations({ invoke, scrub }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
@@ -85,5 +88,5 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
     "secret/has": async ({ secretRef }) => ({ has: (await invoke<{ has: boolean }>(IPC.invoke.secretsHas, secretRef)).has }),
     "jev/test": ({ apiKey }) => withholding(apiKey, () => invoke<JevKeyCheckResult>(IPC.invoke.jevTest, apiKey)),
   };
-  return { operations, observeLogin: vendorLogins.observe };
+  return { operations, observeVendorLogin: vendorLogins.observe, observeMcpLogin: mcpLogins.observe };
 }

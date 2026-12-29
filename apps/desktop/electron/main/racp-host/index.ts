@@ -12,7 +12,7 @@ import {
   type ConnectionAuth, type DeviceTokenAuthenticator, type RacpCatalogAccess, type RacpDeviceAccess, type RacpHostOperations,
 } from "@pi-desktop/racp";
 import { base64urlnopad } from "@pi-desktop/racp-client";
-import { IPC, type OAuthLoginEvent, type RacpRole } from "@pi-desktop/shared";
+import { IPC, type McpOAuthLoginEvent, type OAuthLoginEvent, type RacpRole } from "@pi-desktop/shared";
 import type { EncryptionPort } from "../remote/remote-host-registry";
 import { createAdminOperations } from "./admin";
 import { createChangeFeed } from "./change-feed";
@@ -159,7 +159,8 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
     observeEvent(channel: string, payload: unknown): void {
       if (!current) return;
       // Kept before the notice goes out, so the device that asks finds it.
-      if (channel === IPC.event.providersOauth) admin.observeLogin(payload as OAuthLoginEvent);
+      if (channel === IPC.event.providersOauth) admin.observeVendorLogin(payload as OAuthLoginEvent);
+      if (channel === IPC.event.mcpOauth) admin.observeMcpLogin(payload as McpOAuthLoginEvent);
       feed.observeEvent(channel);
       if (channel !== IPC.event.agentMessage) return;
       const { sessionId, event } = (payload ?? {}) as { sessionId?: string; event?: { type?: string } };

@@ -1525,6 +1525,9 @@ export const api = {
   /** Launch browser-based OAuth 2.1 authorization flow for an HTTP MCP server. */
   startMcpOAuth: (id: string, query?: Partial<AgentCapabilityQuery>) =>
     invoke<{ ok: boolean; loginId: string }>(IPC.invoke.mcpOauthStart, { id, ...query }),
+  /** The address the browser ended on, from a device that could not open it. */
+  respondMcpOAuth: (payload: { loginId: string; url: string }) =>
+    invoke<{ ok: boolean }>(IPC.invoke.mcpOauthRespond, payload),
   cancelMcpOAuth: (payload: { loginId?: string; id?: string }) =>
     invoke<{ ok: boolean }>(IPC.invoke.mcpOauthCancel, payload),
   /** Accept a pasted `mcpServers` block; bad entries are reported, not fatal. */

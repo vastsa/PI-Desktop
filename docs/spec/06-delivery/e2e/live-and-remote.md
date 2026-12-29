@@ -1151,26 +1151,28 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   Edit a subagent and the instructions. Scan other tools and import an MCP server.
 - **Expected:** The computer shows each change. The key is never shown, survives the
   rename and must be entered again for the new address. The import works without
-  the phone seeing its values. Controls for the file manager, file dialogs and MCP
-  sign-in are absent.
+  the phone seeing its values. Controls for the file manager and file dialogs are
+  absent.
 - **Automation:** `racp-admin-operations.test.mjs` for operations and sentinel
   secrets; `lan-webui-settings-page.e2e.mjs` for the phone page.
 - **Acceptance:** C, E.
 
-### E2E-RACP-vendor-login: Sign in to a vendor account from a phone
+### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and
   an account at a vendor that redirects to a local address and one that shows a
-  code.
+  code. An MCP server that requires sign-in.
 - **Steps:** Start a sign-in in Settings on the phone, open the link, approve it,
   return and paste the final address or code. Lock the phone between the steps.
-  Start another and cancel it. Watch the computer and the second device.
+  Start another and cancel it. Sign in to the MCP server, pasting a wrong address
+  first. Watch the computer and the second device.
 - **Expected:** No browser opens on the computer. The phone continues where it left
   off and then lists the account. The second device cannot read or answer the
-  sign-in. Cancel leaves no row. No pasted value or token appears in a result,
+  sign-in. The wrong address is refused and asked for again. Cancel leaves no row. No pasted value or token appears in a result,
   event or log.
 - **Automation:** `racp-admin-operations.test.mjs` runs the page's bridge and the
-  shared sign-in logic over a paired connection; a real vendor stays manual.
+  shared sign-in logic over a paired connection, `mcp-oauth.test.mjs` the pasted
+  callback against a real loopback listener; a real vendor and server stay manual.
 - **Acceptance:** C, E.
 
 ### E2E-RACP-direct-host: Reach a pi-host without SSH
