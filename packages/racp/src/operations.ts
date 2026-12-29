@@ -2,6 +2,7 @@ import type { AgentHost, Principal } from "@pi-desktop/agent-host";
 import { RacpError } from "@pi-desktop/agent-host";
 import {
   RACP_OPERATIONS,
+  RacpRequestContextSchema,
   isWorkspaceSkillList,
   isWorkspaceSkillRead,
   raisesPermissionMode,
@@ -14,10 +15,12 @@ import {
   type RacpResult,
   type RacpServerCapabilities,
 } from "@pi-desktop/shared";
+import type Type from "typebox";
 import * as Value from "typebox/value";
 
 import type { DeviceTokenAuthenticator } from "./auth.js";
 import type { RacpHostOperations } from "./host-operations.js";
+import type { IdempotencyLedger } from "./idempotency.js";
 import type { RacpConnection } from "./server.js";
 
 export type OperationContext = {
@@ -31,7 +34,9 @@ export type OperationContext = {
   traceId: string;
   now: () => number;
   revokeDevice: (deviceId: string) => Promise<boolean>;
-  deliverEvent: (envelope: RacpEventEnvelope) => void;
+  ledger: IdempotencyLedger;
+  /** `false` when a durable event no longer fits the connection's send queue. */
+  deliverEvent: (envelope: RacpEventEnvelope) => boolean;
   closeSubscription: (subscriptionId: string, error: RacpError, lastSafeCursor: RacpCursor) => void;
   log: (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
 };
@@ -64,13 +69,26 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
 
 /** Validate against the catalog and run one operation the Host offers. */
 export async function runOperation(operation: RacpOperation, context: OperationContext, params: unknown): Promise<unknown> {
-  const { params: schema } = RACP_OPERATIONS[operation];
-  if (!Value.Check(schema, params)) {
-    const first = Value.Errors(schema, params)[Symbol.iterator]().next().value as { path?: string; message?: string } | undefined;
-    throw new RacpError("INVALID_ARGUMENT", `invalid params${first?.path ? ` at ${first.path}` : ""}: ${first?.message ?? "schema mismatch"}`);
-  }
+  const definition = RACP_OPERATIONS[operation];
   const handler = handlers[operation as BoundOperation] as (context: OperationContext, params: unknown) => Promise<unknown>;
-  return handler(context, params);
+  if (definition.idempotency !== "key") {
+    validate(definition.params, params);
+    return handler(context, params);
+  }
+  // Keyed operations carry the common request context beside their own fields.
+  const { context: request, ...input } = params as { context?: unknown };
+  validate(definition.params, input);
+  if (request === undefined) return handler(context, input);
+  validate(RacpRequestContextSchema, request);
+  const key = request.idempotencyKey;
+  if (!key) return handler(context, input);
+  return context.ledger.run({ subject: context.principal.subject, operation, key }, input, () => handler(context, input));
+}
+
+function validate<T extends Type.TSchema>(schema: T, value: unknown): asserts value is Type.Static<T> {
+  if (Value.Check(schema, value)) return;
+  const first = Value.Errors(schema, value)[Symbol.iterator]().next().value as { path?: string; message?: string } | undefined;
+  throw new RacpError("INVALID_ARGUMENT", `invalid params${first?.path ? ` at ${first.path}` : ""}: ${first?.message ?? "schema mismatch"}`);
 }
 
 /** Selecting a broader mode replaces approval, so it needs the approver role (security §4.3). */
@@ -210,18 +228,35 @@ const handlers: Handlers = {
         details: { limit: context.limits.maxSubscriptionsPerConnection },
       });
     }
+    let lastSafeCursor = input.after;
+    let subscriptionId: string | undefined;
+    let slow = false;
+    // Replay runs inside `subscribe`, before its id is known.
+    const stop = () => {
+      slow = true;
+      if (!subscriptionId) return;
+      context.agentHost.unsubscribe(subscriptionId, input.sessionId);
+      context.closeSubscription(subscriptionId, new RacpError("CLIENT_TOO_SLOW", "the connection's send queue is full"), lastSafeCursor!);
+    };
     const result = context.agentHost.subscribe(
       context.principal,
       { scope: input.scope, ...(input.sessionId ? { sessionId: input.sessionId } : {}), ...(input.after ? { after: input.after } : {}) },
       {
-        deliver: (envelope) => context.deliverEvent(envelope),
-        close: (error, lastSafeCursor) => context.closeSubscription(result.subscriptionId, error, lastSafeCursor),
+        deliver: (envelope) => {
+          if (slow) return;
+          if (!context.deliverEvent(envelope)) return stop();
+          if (envelope.sequence !== undefined) lastSafeCursor = { epoch: envelope.epoch, sequence: envelope.sequence };
+        },
+        close: (error, cursor) => context.closeSubscription(result.subscriptionId, error, cursor),
       },
     );
     context.connection.subscriptions.set(result.subscriptionId, {
       id: result.subscriptionId,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     });
+    subscriptionId = result.subscriptionId;
+    lastSafeCursor ??= { epoch: result.starting.epoch, sequence: Math.max(0, result.starting.sequence - 1) };
+    if (slow) stop();
     return result;
   },
   "events/unsubscribe": async (context, input) => {

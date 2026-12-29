@@ -64,8 +64,9 @@ export const workspaceOperations = {
 };
 
 export const terminalOperations = {
+  /** Not keyed: output is bound to the connection that opened it. */
   "terminal/open": defineOperation({
-    role: "controller", idempotency: "key",
+    role: "controller", idempotency: "none",
     params: Type.Object({
       sessionId: Id,
       cols: Type.Optional(size),

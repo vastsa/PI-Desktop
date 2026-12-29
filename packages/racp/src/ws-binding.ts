@@ -28,6 +28,7 @@ function wsTransport(socket: WebSocket): ServerConnectionTransport {
   return {
     send: (frame) => socket.send(frame),
     close: (code, reason) => socket.close(code, reason),
+    bufferedBytes: () => socket.bufferedAmount,
     onMessage: (handler) => {
       socket.on("message", (data, isBinary) => {
         if (isBinary) {

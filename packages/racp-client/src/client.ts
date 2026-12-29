@@ -145,9 +145,20 @@ export class RacpClient {
     this.setState("disconnected");
   }
 
-  /** Run one catalog operation with its typed parameters and result. */
-  call<K extends RacpOperation>(operation: K, params: RacpParams<K>, timeoutMs?: number): Promise<RacpResult<K>> {
-    return this.request<RacpResult<K>>(operation, params, timeoutMs);
+  /**
+   * Run one catalog operation with its typed parameters and result. Reuse the
+   * idempotency key when retrying the same intent after a lost reply.
+   */
+  call<K extends RacpOperation>(
+    operation: K, params: RacpParams<K>, options: { timeoutMs?: number; idempotencyKey?: string } = {},
+  ): Promise<RacpResult<K>> {
+    // A 1.0 Host rejects the extra field on strict operations and never deduplicates them.
+    const keyed = options.idempotencyKey !== undefined && RACP_OPERATIONS[operation].idempotency === "key" &&
+      this.initializeResult?.operations !== undefined;
+    const input = keyed
+      ? { ...(params as object), context: { requestId: options.idempotencyKey, idempotencyKey: options.idempotencyKey } }
+      : params;
+    return this.request<RacpResult<K>>(operation, input, options.timeoutMs);
   }
 
   /**

@@ -94,6 +94,23 @@ describe("RACP feed", () => {
     expect(a.errors).toEqual([]);
   });
 
+  it("falls back to a snapshot when it missed more than one subscriber may hold", async () => {
+    const h = await harness({ limits: { replayWindowEvents: 5_000 } });
+    const a = await app(h);
+    await a.feed.watch("s1");
+    a.client.suspend();
+    await flush();
+    emit(h, 1_500);
+    a.client.resume();
+    await flush();
+    await flush();
+    emit(h, 1);
+    await flush();
+    expect(a.errors).toEqual([]);
+    expect(a.snapshots).toHaveLength(2);
+    expect(sequences(a.events)).toEqual([1_501]);
+  });
+
   it("releases the socket in the background and catches up on return", async () => {
     const h = await harness();
     const a = await app(h);

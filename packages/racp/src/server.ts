@@ -10,6 +10,8 @@ import {
   RACP_SUBSCRIPTION_CLOSED_NOTIFICATION,
   RacpInitializeParamsSchema,
   protocolVersionsCompatible,
+  RACP_OPERATIONS,
+  isDurableEventKind,
   rolesAllowOperation,
   isRacpOperation,
   type RacpEventEnvelope,
@@ -24,6 +26,7 @@ import * as Value from "typebox/value";
 
 import type { ConnectionAuth, DeviceTokenAuthenticator } from "./auth.js";
 import type { RacpHostOperations } from "./host-operations.js";
+import { IdempotencyLedger } from "./idempotency.js";
 import {
   encodeFrame,
   errorObjectFrom,
@@ -37,10 +40,15 @@ import {
 } from "@pi-desktop/shared/racp-jsonrpc";
 import { availableOperations, runOperation, type OperationContext } from "./operations.js";
 
+/** Unsent bytes one connection may hold before its subscriptions close (security §9). */
+export const DEFAULT_SEND_QUEUE_BYTES = 4 * 1024 * 1024;
+
 /** One accepted transport connection, as the server drives it. */
 export interface ServerConnectionTransport {
   send(frame: string): void;
   close(code: number, reason: string): void;
+  /** Bytes accepted by `send` that the peer has not taken yet. */
+  bufferedBytes?(): number;
   onMessage(handler: (frame: string, byteLength: number) => void): void;
   onClose(handler: () => void): void;
 }
@@ -57,6 +65,7 @@ export type RacpServerOptions = {
   serverVersion: string;
   limits?: Partial<RacpLimits>;
   policy?: Partial<RacpPolicy>;
+  maxSendQueueBytes?: number;
   log: (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
   now?: () => number;
   /** Deadline for `connection/initialize` after the socket opened (spec §12). */
@@ -90,10 +99,18 @@ export class RacpConnection {
     this.principal = { ...auth.principal, connectionId: this.id };
   }
 
+  get bufferedBytes(): number {
+    return this.transport.bufferedBytes?.() ?? 0;
+  }
+
   send(message: JsonRpcMessage): void {
+    this.sendFrame(encodeFrame(message));
+  }
+
+  sendFrame(frame: string): void {
     if (this.closed) return;
     try {
-      this.transport.send(encodeFrame(message));
+      this.transport.send(frame);
     } catch (error) {
       this.server.log("warn", "racp send failed", { connectionId: this.id, error: String(error) });
     }
@@ -165,12 +182,16 @@ export class RacpServer {
   private readonly now: () => number;
   /** Devices revoked while this server runs; device ids are never reused. */
   private readonly revokedDevices = new Set<string>();
+  private readonly ledger: IdempotencyLedger;
+  private readonly maxSendQueueBytes: number;
   private closed = false;
 
   constructor(private readonly options: RacpServerOptions) {
     this.limits = { ...RACP_DEFAULT_LIMITS, ...options.limits };
     this.policy = { ...RACP_DEFAULT_POLICY, ...options.policy };
     this.now = options.now ?? (() => Date.now());
+    this.ledger = new IdempotencyLedger({ now: this.now });
+    this.maxSendQueueBytes = options.maxSendQueueBytes ?? DEFAULT_SEND_QUEUE_BYTES;
     this.capabilities = {
       eventReplay: true,
       snapshot: true,
@@ -330,8 +351,10 @@ export class RacpServer {
     const traceId = this.traceId();
     try {
       const result = await this.dispatch(connection, message.method, message.params, traceId);
+      this.audit(connection, message.method, message.params, traceId, "ok");
       connection.send({ jsonrpc: "2.0", id: message.id, result });
     } catch (error) {
+      this.audit(connection, message.method, message.params, traceId, error instanceof RacpError ? error.code : "INTERNAL");
       if (!(error instanceof RacpError)) {
         this.options.log("error", "racp operation failed", { method: message.method, traceId, error: String(error) });
       }
@@ -367,6 +390,7 @@ export class RacpServer {
       capabilities: this.capabilities,
       traceId,
       now: this.now,
+      ledger: this.ledger,
       revokeDevice: (deviceId) => this.revokeDevice(connection, deviceId),
       deliverEvent: (envelope) => this.deliverEvent(connection, envelope),
       closeSubscription: (subscriptionId, error, lastSafeCursor) => {
@@ -382,8 +406,38 @@ export class RacpServer {
     return runOperation(operation, context, params ?? {});
   }
 
-  private deliverEvent(connection: RacpConnection, envelope: RacpEventEnvelope): void {
-    connection.notify(RACP_EVENT_NOTIFICATION, envelope);
+  /**
+   * Queue one event. A client that stopped reading first loses ephemeral
+   * events; `false` reports a durable event that no longer fits (spec §8).
+   */
+  private deliverEvent(connection: RacpConnection, envelope: RacpEventEnvelope): boolean {
+    const frame = encodeFrame({ jsonrpc: "2.0", method: RACP_EVENT_NOTIFICATION, params: envelope });
+    const buffered = connection.bufferedBytes;
+    if (!isDurableEventKind(envelope.kind)) {
+      if (buffered <= this.maxSendQueueBytes / 2) connection.sendFrame(frame);
+      return true;
+    }
+    if (buffered > 0 && buffered + frame.length > this.maxSendQueueBytes) return false;
+    connection.sendFrame(frame);
+    return true;
+  }
+
+  /** One record per mutation, without parameters or content (security §10). */
+  private audit(connection: RacpConnection, method: string, params: unknown, traceId: string, outcome: string): void {
+    if (!isRacpOperation(method)) return;
+    const { role, idempotency } = RACP_OPERATIONS[method];
+    if (role === "viewer" || role === "authenticated" || idempotency === "none") return;
+    const { sessionId, turnId } = (params ?? {}) as { sessionId?: unknown; turnId?: unknown };
+    this.options.log("info", "racp mutation", {
+      traceId,
+      connectionId: connection.id,
+      subject: connection.principal.subject,
+      roles: connection.principal.roles,
+      operation: method,
+      outcome,
+      ...(typeof sessionId === "string" ? { sessionId } : {}),
+      ...(typeof turnId === "string" ? { turnId } : {}),
+    });
   }
 
   private initialize(connection: RacpConnection, params: unknown): RacpInitializeResult {

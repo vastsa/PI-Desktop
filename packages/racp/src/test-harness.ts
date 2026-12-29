@@ -14,6 +14,8 @@ export class MemoryLink {
   /** Frames the server sent, for assertions. */
   readonly toClient: string[] = [];
   readonly toServer: string[] = [];
+  /** Set to simulate a peer that stopped reading. */
+  buffered = 0;
 
   get isOpen(): boolean {
     return this.open;
@@ -27,6 +29,7 @@ export class MemoryLink {
         queueMicrotask(() => this.clientHandlers.message?.(frame));
       },
       close: (code, reason) => this.drop(code, reason),
+      bufferedBytes: () => this.buffered,
       onMessage: (handler) => {
         this.serverHandlers.message = handler;
       },
@@ -225,7 +228,7 @@ export type Harness = {
   connect(token: string, options?: Partial<ConstructorParameters<typeof RacpClient>[0]>): Promise<{ client: RacpClient; events: import("@pi-desktop/shared").RacpEventEnvelope[]; link: () => MemoryLink }>;
 };
 
-export async function harness(options: { limits?: Partial<import("@pi-desktop/shared").RacpLimits>; operations?: Partial<RacpHostOperations> } = {}): Promise<Harness> {
+export async function harness(options: { limits?: Partial<import("@pi-desktop/shared").RacpLimits>; operations?: Partial<RacpHostOperations>; log?: ConstructorParameters<typeof RacpServer>[0]["log"] } = {}): Promise<Harness> {
   const { host, runtime, sessions, approvals } = buildHost(options.limits);
   const { store, authenticator } = await credentialStore();
   const operations = { ...fakeOperations(sessions), ...options.operations };
@@ -237,7 +240,7 @@ export async function harness(options: { limits?: Partial<import("@pi-desktop/sh
     kind: "pi-host",
     serverVersion: "0.15.0",
     limits: options.limits,
-    log: () => undefined,
+    log: options.log ?? (() => undefined),
     initializeTimeoutMs: 1_000,
   });
   const links: MemoryLink[] = [];
