@@ -17,6 +17,9 @@ export type RacpBinding = (typeof RACP_BINDINGS)[number];
  * contract does not drift while their milestones are unscheduled. */
 export const RACP_SHIPPED_BINDINGS: readonly RacpBinding[] = ["RACP-WS"];
 
+/** Raw bytes in one attachment or blob chunk; base64 of it fits a frame. */
+export const RACP_CHUNK_BYTES = 512 * 1024;
+
 export const RACP_WS_SUBPROTOCOL = "pi-racp.v1.jsonrpc" as const;
 
 export const RACP_ROLES = ["viewer", "controller", "approver", "owner"] as const;
