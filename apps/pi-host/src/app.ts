@@ -282,7 +282,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     }),
     ...(terminal ? { terminal } : {}),
   };
-  const server = new RacpServer({ agentHost, operations, authenticator, hostId, serverVersion: APP_VERSION, log });
+  const server = new RacpServer({ agentHost, operations, authenticator, hostId, kind: "pi-host", serverVersion: APP_VERSION, log });
   let binding: WsBinding;
   try {
     binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log });

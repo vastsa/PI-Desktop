@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
+import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpRole, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
 
-import { hashToken, newPairingToken } from "./auth.js";
-import { OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
+import { hashToken, newDeviceToken, newPairingToken } from "./auth.js";
+import { RacpClient } from "./client.js";
+import { MemoryLink, OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
 
 function envelope(sessionId: string, turnId: string, event: AgentEventEnvelope["event"]): AgentEventEnvelope {
   return { sessionId, turnId, ts: Date.parse("2026-09-18T00:00:01.000Z"), event };
@@ -55,7 +56,8 @@ describe("RACP-WS handshake and authentication", () => {
     const h = await harness();
     const { client } = await h.connect(OWNER_TOKEN);
     const init = client.initialized as RacpInitializeResult;
-    expect(init.protocolVersion).toBe("1.0");
+    expect(init.protocolVersion).toBe("1.1");
+    expect(init.server.kind).toBe("pi-host");
     expect(init.server.hostId).toBe("host_test");
     expect(init.principal).toEqual({ subject: "dev_owner", roles: ["owner"] });
     expect(init.capabilities.remoteHostProfile).toBe(true);
@@ -358,6 +360,64 @@ describe("RACP-WS reconnect", () => {
       expect(attempts).toBe(1);
       expect(client.state).toBe("error");
     } finally { await client.close(); }
+  });
+});
+
+describe("RACP 1.1 operation list and compatibility", () => {
+  it("advertises exactly the operations this Host performs", async () => {
+    const h = await harness();
+    const { client } = await h.connect(OWNER_TOKEN);
+    const operations = client.initialized?.operations ?? [];
+    expect(operations).toEqual(expect.arrayContaining(["session/list", "turn/start", "workspace/read"]));
+    for (const missing of ["terminal/open", "workspace/toolExecute", "workspace/files", "session/revoke", "session/archive", "attachment/create"]) {
+      expect(operations, missing).not.toContain(missing);
+      await expect(client.request(missing, {}), missing).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    }
+    expect(operations).not.toContain("host/list");
+  });
+
+  it("serves a 1.0 client and connects to a 1.0 Host", async () => {
+    const h = await harness();
+    const auth = (await h.authenticator.authenticate({ authorization: `Bearer ${OWNER_TOKEN}`, urlHasToken: false, connectionId: "pending" }))!;
+    const link = new MemoryLink();
+    h.server.accept(auth, link.serverSide());
+    const old = link.clientSide();
+    old.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "connection/initialize", params: { protocolVersion: "1.0", client: { name: "old", version: "1" }, bindings: ["RACP-WS"], capabilities: {} } }));
+    await flush();
+    expect(JSON.parse(link.toClient[0]!)).toMatchObject({ result: { capabilities: { remoteHostProfile: true }, server: { hostId: "host_test" } } });
+
+    const { server: _server, operations: _operations, ...rest } = JSON.parse(link.toClient[0]!).result;
+    const hostLink = new MemoryLink();
+    const host = hostLink.serverSide();
+    host.onMessage((frame) => {
+      const message = JSON.parse(frame);
+      if (message.id === undefined) return;
+      const result = message.method === "connection/initialize"
+        ? { ...rest, protocolVersion: "1.0", server: { name: "pi-host", version: "0.25.0", hostId: "host_old" } }
+        : { sessions: [] };
+      host.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    const client = new RacpClient({ transport: async () => hostLink.clientSide(), client: { name: "new", version: "1" } });
+    const init = await client.connect();
+    expect(init.operations).toBeUndefined();
+    expect(await client.request("session/list")).toEqual({ sessions: [] });
+    await client.close();
+  });
+
+  it("lets a controller lower but not raise a session's permission mode", async () => {
+    const h = await harness();
+    const token = newDeviceToken();
+    const save = (roles: RacpRole[]) => h.store.saveDevice({ deviceId: "dev_op", label: "phone", roles, tokenHash: hashToken(token), createdAt: "2026-09-18T00:00:00.000Z" });
+    await save(["controller"]);
+    const { client } = await h.connect(token);
+    const raise = { sessionId: "s1", permissionMode: "auto" };
+    await expect(client.request("session/configure", raise)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(client.request("session/create", { permissionMode: "auto" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    h.sessions.set("s1", { ...h.sessions.get("s1")!, permissionMode: "auto" });
+    expect(await client.request("session/configure", { ...raise, permissionMode: "ask" })).toMatchObject({ session: { permissionMode: "ask" } });
+    await save(["controller", "approver"]);
+    const both = await h.connect(token);
+    expect(await both.client.request("session/configure", raise)).toMatchObject({ session: { permissionMode: "auto" } });
   });
 });
 
