@@ -107,7 +107,7 @@ export function InstalledPluginsPanel({
                        * opening the plugin's own panel. A disabled plugin has
                        * neither, so it never carries a primary button.
                        */
-                      const canOpenPanel = plugin.enabled && !!plugin.ui?.panel;
+                      const canOpenPanel = plugin.enabled && !!plugin.ui?.panel && !isRemoteClient();
                       return (
                         <article
                           key={plugin.id}
@@ -202,7 +202,7 @@ export function InstalledPluginsPanel({
                                   ? t("plugins.updating")
                                   : t("plugins.updateTo", { version: update.version })}
                               </Button>
-                            ) : canOpenPanel && !isRemoteClient() ? (
+                            ) : canOpenPanel ? (
                               <Button
                                 variant="secondary"
                                 size="sm"
