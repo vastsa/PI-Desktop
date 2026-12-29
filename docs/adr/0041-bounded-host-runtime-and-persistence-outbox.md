@@ -28,6 +28,10 @@ the JSONL write (D444). `UNIQUE constraint failed: messages.id` is an ack, a
 retried on bounded backoff and then quarantined into an application-owned
 dead-letter file (D656).
 
+A turn ends only after its session's queued rows were acknowledged, so a client
+that sees the turn finish can read the final reply. The wait is bounded to five
+seconds: rows still queued then are delivered later and do not hold the turn.
+
 ## Consequences
 
 - A burst is backpressured instead of exhausting process resources, and one
