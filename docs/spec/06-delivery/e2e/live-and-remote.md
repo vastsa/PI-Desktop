@@ -602,6 +602,24 @@ require a separately authorized target; loopback is not that acceptance.
 - **Milestone**: Post-MVP (rollout R2)
 - **Status**: Draft; remote harness with a Linux SSH target required
 
+## E2E-REMOTE-DEVICE-REVOKE: Revoking a device ends its live access
+
+- **Preconditions**: A headless `pi-host` with two paired devices, both
+  connected over loopback `RACP-WS`.
+- **Steps**: 1) From the first device call `session/revoke` with the second
+  device's id. 2) Observe the second device's connection. 3) Reconnect with the
+  revoked device token. 4) Use the first device again.
+- **Expected**: The second device disconnects at once, without restarting the
+  Host or waiting for the client to drop. Its reconnect is refused with
+  `REMOTE_AUTH_FAILED`. The first device stays connected. Queued turns of the
+  revoked device are canceled and a running turn continues; package tests cover
+  those two, self-revocation, and the in-flight races.
+- **Specs linked**: `03-runtime/19-remote-agent-control-protocol.md` §6.1,
+  `05-security/02-remote-control-security.md` §11
+- **Acceptance**: Security, Recovery
+- **Milestone**: Post-MVP (rollout R2)
+- **Status**: Automated by `pnpm test:e2e:remote-host`
+
 ## E2E-REMOTE-SSH-OPTIMIZATION: Verified deployment, local Agent and recovery
 
 - **Preconditions**: Isolated Desktop profile and a Linux x64/arm64 SSH target
@@ -1101,3 +1119,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   only; Desktop uses its ordinary attachment display and permission policy.
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
+
+### E2E-RACP-app-pairing: Pair the phone app by QR code
+
+- **Preconditions:** Isolated Desktop profile with the LAN service on; the app on
+  a real iOS and Android phone. The protocol steps are automated in
+  `apps/desktop/test/desktop-racp-host.test.mjs` and
+  `packages/racp/src/noise-binding.test.ts`; the phone steps are Draft.
+- **Steps:** Open **Add device → Phone app** and scan the code. Start a turn.
+  Scan the same code again, then one older than five minutes. Lower the app's
+  access, remove it, pair again and restart Desktop. Pair a browser, then use
+  **Reset app key**.
+- **Expected:** The dialog closes when the app pairs, and the device list names
+  it. A used or expired code is refused. Captured traffic shows neither tokens
+  nor messages. Access changes and removal apply at once. The app reconnects
+  after a restart without a new code. After the reset the app asks to pair
+  again, does not accept the new key by itself, and the browser stays paired.
+- **Acceptance:** D697; W01, W06.

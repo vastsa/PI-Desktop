@@ -1,12 +1,16 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import type { LanDevice } from "@pi-desktop/shared";
+import type { Duplex } from "node:stream";
+import { hashToken, isDeviceToken, isPairingToken, newDeviceToken, newPairingToken, offersNoise, refuseUpgrade, urlCarriesCredential } from "@pi-desktop/racp";
+import { formatPairingUri } from "@pi-desktop/racp-client";
+import { RACP_WS_PATH, mayApprove, type LanDevice, type RacpRole } from "@pi-desktop/shared";
 import { isLanMultipartContentType, MAX_MULTIPART_BYTES, readLanAttachmentPrompt, readRequestBytes, UPLOAD_MESSAGE_ID } from "./multipart";
 import { sendOriginErrorPage } from "./origin-error";
 import { LanError, type LanChange, type LanRequest } from "./ports";
 import { clientAddress, createPublicLogin, isProxyRequest, type PasswordVerifier } from "./public-auth";
-import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
+import { LABEL_MAX, MAX_DEVICES, isRoles, savedDevice, type AppPairing, type LanPairedDevice } from "./state";
+import { lanSubject } from "./tool-approvals";
 
 export type LanAsset = { type: string; body: string | Uint8Array };
 export type LanServerHandler = {
@@ -15,8 +19,20 @@ export type LanServerHandler = {
   mayReveal(sessionId: string): Promise<boolean>;
 };
 
+/** The RACP Host behind this listener. Device ids are principal subjects. */
+export type RacpEdge = {
+  accept(request: IncomingMessage, socket: Duplex, head: Buffer, device: { id: string; label: string; roles: readonly RacpRole[] }): boolean;
+  /** An installed app: it authenticates inside its own encrypted channel. */
+  acceptApp(request: IncomingMessage, socket: Duplex, head: Buffer): boolean;
+  appIdentity(): { hostId: string; hostPublicKey: string };
+  rotateAppKey(): void;
+  closeDevice(deviceId: string, options: { revoked: boolean }): Promise<void>;
+};
+
 const CODE_TTL_MS = 5 * 60_000;
 const CODE_ATTEMPTS = 5;
+/** An app keeps its token in secure storage, so it stays paired until removed. */
+const APP_TTL_MS = 10 * 365 * 24 * 60 * 60_000;
 const COOKIE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MAX_BODY = 300 * 1024;
 const MAX_IDEMPOTENT = 200;
@@ -28,7 +44,6 @@ const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-sr
 
 type Device = LanPairedDevice & {
   authority?: string;
-  toolApprovals: boolean;
   streams: Set<ServerResponse>;
   idempotent: Map<string, { fingerprint: string; result: Promise<unknown> }>;
 };
@@ -39,7 +54,6 @@ const tokenHash = (token: string) => createHash("sha256").update(token).digest("
 const csrfFor = (token: string) => createHmac("sha256", token).update("pi-lan-csrf-v1").digest("base64url");
 const liveDevice = (paired: LanPairedDevice): Device => ({
   ...paired,
-  toolApprovals: paired.toolApprovals ?? true,
   streams: new Set(),
   idempotent: new Map(),
 });
@@ -95,6 +109,7 @@ export function createLanServer(options: {
   assets: ReadonlyMap<string, LanAsset>;
   onChange?: () => void;
   now?: () => number;
+  racp?: RacpEdge;
 } & (
   | { publicVerifier: PasswordVerifier; pairings?: never }
   | { publicVerifier?: never; pairings?: { devices: readonly LanPairedDevice[]; save: (devices: LanPairedDevice[]) => void } }
@@ -106,6 +121,7 @@ export function createLanServer(options: {
   let host = "";
   let uploadsInFlight = 0;
   let code: { value: string; expiresAt: number; attempts: number } | null = null;
+  let appPairing: AppPairing | null = null;
   const devices = new Map<string, Device>();
   for (const paired of options.pairings?.devices ?? []) {
     if (paired.expiresAt > now()) devices.set(paired.id, liveDevice(paired));
@@ -140,6 +156,31 @@ export function createLanServer(options: {
     return origin === undefined || origin === `http://${host}`;
   };
 
+  const closeRacp = (device: Device, revoked: boolean) => {
+    void options.racp?.closeDevice(lanSubject(device.id), { revoked }).catch(() => undefined);
+  };
+
+  function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
+    socket.on("error", () => socket.destroy());
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (url.pathname !== RACP_WS_PATH) return refuseUpgrade(socket, 404, "Not Found");
+    if (offersNoise(request)) {
+      // No cookie is involved, so neither Host nor Origin decides anything here.
+      if (urlCarriesCredential(url) || request.headers.authorization !== undefined) return refuseUpgrade(socket, 403, "Forbidden");
+      if (login && !sameOrigin(request)) return refuseUpgrade(socket, 403, "Forbidden");
+      if (!options.racp?.acceptApp(request, socket, head)) refuseUpgrade(socket, 503, "Service Unavailable");
+      return;
+    }
+    // The cookie is sent by any page, so the Origin decides (security §5.2).
+    if (request.headers.origin === undefined || !sameOrigin(request) || urlCarriesCredential(url)) return refuseUpgrade(socket, 403, "Forbidden");
+    const device = deviceFor(request)?.device;
+    if (!device) return refuseUpgrade(socket, 401, "Unauthorized");
+    device.lastActiveAt = now();
+    if (!options.racp?.accept(request, socket, head, { id: lanSubject(device.id), label: device.label, roles: device.roles })) {
+      refuseUpgrade(socket, 503, "Service Unavailable");
+    }
+  }
+
   function closeStreams(device: Device) {
     for (const stream of device.streams) stream.end(login ? "event: revoked\ndata: {}\n\n" : "");
     device.streams.clear();
@@ -151,24 +192,25 @@ export function createLanServer(options: {
       if (device.expiresAt > time) continue;
       devices.delete(device.id);
       closeStreams(device);
+      closeRacp(device, true);
     }
   }
 
   function saveDevices(next: Iterable<LanPairedDevice>) {
-    options.pairings?.save(Array.from(next, ({ id, label, lastActiveAt, tokenHash, expiresAt, toolApprovals }) => (
-      { id, label, lastActiveAt, tokenHash, expiresAt, toolApprovals }
-    )));
+    options.pairings?.save(Array.from(next, savedDevice));
   }
 
   function removeDevice(device: Device) {
     saveDevices([...devices.values()].filter(({ id }) => id !== device.id));
     devices.delete(device.id);
     closeStreams(device);
+    closeRacp(device, true);
     changed();
   }
 
   function expireCode() {
     if (code && code.expiresAt <= now()) code = null;
+    if (appPairing && appPairing.expiresAt <= now()) appPairing = null;
   }
 
   async function enroll(request: IncomingMessage, response: ServerResponse) {
@@ -201,7 +243,8 @@ export function createLanServer(options: {
     const ttl = authenticate ? 12 * 60 * 60 : COOKIE_TTL_SECONDS;
     const device = liveDevice({
       id: randomUUID(), label, lastActiveAt, tokenHash: tokenHash(token), expiresAt: lastActiveAt + ttl * 1000,
-      toolApprovals: !authenticate,
+      // Product decision (D696): a new device gets full control; Desktop can lower it.
+      kind: "browser", roles: ["owner"],
     });
     if (authenticate) device.authority = request.headers.host?.toLowerCase();
     saveDevices([...devices.values(), device]);
@@ -256,7 +299,9 @@ export function createLanServer(options: {
       const csrf = String(request.headers["x-csrf-token"] ?? "");
       if (!sameSecret(csrfFor(token), csrf)) throw new LanError(403, "CSRF");
     }
-    if (url.pathname === "/v1/logout" && method === "POST") {
+    const signingOut = url.pathname === "/v1/logout";
+    if (method === "POST" && !signingOut && !device.roles.some((role) => role === "controller" || role === "owner")) throw new LanError(403, "FORBIDDEN");
+    if (signingOut && method === "POST") {
       removeDevice(device);
       return sendJson(response, 200, { ok: true }, { "Set-Cookie": cookie(sessionCookie, "", 0) });
     }
@@ -291,7 +336,7 @@ export function createLanServer(options: {
         },
         canApproveTools() {
           requireDevice(device);
-          return device.toolApprovals && !response.destroyed;
+          return mayApprove(device.roles) && !response.destroyed;
         },
       };
       const result = method === "POST" && key
@@ -379,6 +424,7 @@ export function createLanServer(options: {
           sendJson(response, safe.status, { code: safe.code }, canDrain ? {} : { Connection: "close" });
         });
       });
+      next.on("upgrade", upgrade);
       next.headersTimeout = 15_000;
       next.requestTimeout = 60_000;
       next.on("connection", (socket) => {
@@ -413,9 +459,13 @@ export function createLanServer(options: {
       unsubscribe = null;
       if (heartbeat) clearInterval(heartbeat);
       heartbeat = null;
-      for (const device of devices.values()) closeStreams(device);
+      for (const device of devices.values()) {
+        closeStreams(device);
+        closeRacp(device, false);
+      }
       devices.clear();
       code = null;
+      appPairing = null;
       host = "";
       if (!current) return;
       const closed = new Promise<void>((resolve) => current.close(() => resolve()));
@@ -440,34 +490,113 @@ export function createLanServer(options: {
       return code ? { value: code.value, expiresAt: code.expiresAt } : null;
     },
 
+    issueAppPairing(): void {
+      if (login) throw new LanError(403, "FORBIDDEN");
+      if (!server || !options.racp) throw new LanError(409, "NOT_RUNNING");
+      let identity: ReturnType<RacpEdge["appIdentity"]>;
+      try {
+        identity = options.racp.appIdentity();
+      } catch {
+        throw new LanError(500, "APP_KEY_UNAVAILABLE");
+      }
+      const pairingToken = newPairingToken();
+      const expiresAt = now() + CODE_TTL_MS;
+      const uri = formatPairingUri({
+        endpoints: [`ws://${host}${RACP_WS_PATH}`], ...identity, pairingToken, expiresAt: new Date(expiresAt).toISOString(),
+      });
+      appPairing = { uri, tokenHash: hashToken(pairingToken), expiresAt };
+      changed();
+    },
+
+    appPairing(): { uri: string; expiresAt: number } | null {
+      expireCode();
+      return appPairing && { uri: appPairing.uri, expiresAt: appPairing.expiresAt };
+    },
+
+    /** Resolve a token received inside an app's encrypted channel. */
+    authenticateApp(token: string) {
+      const hash = hashToken(token);
+      if (isPairingToken(token)) {
+        expireCode();
+        return appPairing && sameSecret(appPairing.tokenHash, hash) ? { pairingTokenHash: hash } : null;
+      }
+      if (!isDeviceToken(token)) return null;
+      pruneExpired();
+      for (const device of devices.values()) {
+        if (device.kind !== "app" || !sameSecret(device.tokenHash, hash)) continue;
+        device.lastActiveAt = now();
+        return { id: lanSubject(device.id), label: device.label, roles: device.roles };
+      }
+      return null;
+    },
+
+    pairApp(pairingTokenHash: string, label: string, roles: RacpRole[]): { deviceId: string; token: string } {
+      expireCode();
+      pruneExpired();
+      if (!appPairing || !sameSecret(appPairing.tokenHash, pairingTokenHash)) {
+        throw Object.assign(new Error("the pairing code was already used or has expired"), { errorCode: "PAIRING_FAILED" });
+      }
+      if (devices.size >= MAX_DEVICES) throw Object.assign(new Error("too many paired devices"), { errorCode: "PAIRING_FAILED" });
+      const token = newDeviceToken();
+      const lastActiveAt = now();
+      const device = liveDevice({
+        id: randomUUID(), label: label.slice(0, LABEL_MAX), lastActiveAt, tokenHash: hashToken(token),
+        expiresAt: lastActiveAt + APP_TTL_MS, kind: "app", roles: [...roles],
+      });
+      // Save before the code is spent, without an async gap.
+      saveDevices([...devices.values(), device]);
+      appPairing = null;
+      devices.set(device.id, device);
+      changed();
+      return { deviceId: lanSubject(device.id), token };
+    },
+
+    /** The Host key changes: forget every app that trusted the old one. */
+    resetApps(): void {
+      const removed = [...devices.values()].filter(({ kind }) => kind === "app");
+      saveDevices([...devices.values()].filter(({ kind }) => kind !== "app"));
+      appPairing = null;
+      for (const device of removed) {
+        devices.delete(device.id);
+        closeRacp(device, true);
+      }
+      options.racp?.rotateAppKey();
+      changed();
+    },
+
     devices(): LanDevice[] {
       pruneExpired();
-      return [...devices.values()].map(({ id, label, lastActiveAt, toolApprovals }) => ({ id, label, lastActiveAt, toolApprovals }));
+      return [...devices.values()].map(({ id, label, lastActiveAt, kind, roles }) => ({ id, label, lastActiveAt, kind, roles: [...roles] }));
     },
 
     changePassword(verifier: PasswordVerifier) {
       if (!login) throw new LanError(403, "FORBIDDEN");
       login = createPublicLogin(verifier, now);
-      for (const device of devices.values()) closeStreams(device);
+      for (const device of devices.values()) {
+        closeStreams(device);
+        closeRacp(device, true);
+      }
       devices.clear();
       changed();
     },
 
-    setToolApprovals(id: string, enabled: boolean): void {
+    setRoles(id: string, roles: RacpRole[]): void {
       pruneExpired();
       const device = devices.get(id);
       if (!device) throw new LanError(404, "NOT_FOUND");
-      if (device.toolApprovals === enabled) return;
-      saveDevices([...devices.values()].map((entry) => entry === device ? { ...entry, toolApprovals: enabled } : entry));
-      device.toolApprovals = enabled;
+      if (!isRoles(roles)) throw new LanError(400, "INVALID_ARGUMENT");
+      saveDevices([...devices.values()].map((entry) => entry === device ? { ...entry, roles } : entry));
+      device.roles = [...new Set(roles)];
+      closeRacp(device, false);
       changed();
       void broadcast({});
     },
 
-    revoke(id: string): void {
+    revoke(id: string): boolean {
       const device = devices.get(id);
-      if (!device) return;
+      if (!device) return false;
       removeDevice(device);
+      return true;
     },
   };
 }

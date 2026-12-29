@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { AgentHost, type ApprovalPort } from "@pi-desktop/agent-host";
 import {
   AgentSidecar,
+  AttachmentUploads,
   HostProcess,
   PlanExecutionDispatcher,
   RuntimeService,
@@ -11,9 +12,10 @@ import {
   createHostQueueStore,
   createHostSessionPort,
   listPendingToolRequests,
+  readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
 import { DeviceTokenAuthenticator, RacpServer, bindRacpWebSocket, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { APP_VERSION, RACP_DEFAULT_LIMITS, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { PiHostConfig } from "./config.js";
 import { FileCredentialStore, loadOrCreateHostId } from "./credentials.js";
@@ -57,7 +59,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const getSidecar = () => state.sidecar;
 
   const launch = createHeadlessLaunchResolver({ getHost, dataDir: config.dataDir, log: (level, message, data) => log(level, message, data) });
-  const runtime = new RuntimeService({ getHost, getSidecar, launch, log });
+  const runtime = new RuntimeService({ getHost, getSidecar, launch, log, dataDir: config.dataDir });
 
   const approvals: ApprovalPort = {
     async resolveTool(requestId, decision) {
@@ -264,7 +266,16 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     : undefined;
   if (!pty) log("warn", "node-pty is not installed; terminals are disabled");
 
+  const uploads = new AttachmentUploads({ dataDir: config.dataDir, limits: { maxBytes: RACP_DEFAULT_LIMITS.maxAttachmentBytes } });
   const operations: RacpHostOperations = {
+    attachments: {
+      create: (input, owner) => uploads.create(input, owner),
+      append: (id, offset, bytes, owner) => uploads.append(id, offset, bytes, owner),
+      complete: (id, owner) => uploads.complete(id, owner),
+      resolve: (ids, sessionId, owner) => uploads.resolve(ids, sessionId, owner),
+      retain: (ids) => uploads.retain(ids),
+      readBlob: (ref, offset, length) => readAttachmentBlob(config.dataDir, ref, offset, length),
+    },
     ...createHostOperations({
       getHost,
       runtime,
@@ -282,7 +293,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     }),
     ...(terminal ? { terminal } : {}),
   };
-  const server = new RacpServer({ agentHost, operations, authenticator, hostId, serverVersion: APP_VERSION, log });
+  const server = new RacpServer({ agentHost, operations, authenticator, hostId, kind: "pi-host", serverVersion: APP_VERSION, log });
   let binding: WsBinding;
   try {
     binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log });

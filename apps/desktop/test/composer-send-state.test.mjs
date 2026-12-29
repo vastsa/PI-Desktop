@@ -33,7 +33,7 @@ const [
   readStoreSource(),
   readComposerSource(),
   readMainSource(),
-  read("../electron/main/prompt-attachments.ts"),
+  read("../../../packages/host-runtime/src/runtime-service.ts"),
   readStoreModule("app-store.ts"),
   readStoreModule("slices/session-slice.ts"),
   readStoreModule("runtime/session-runtime.ts"),

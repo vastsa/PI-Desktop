@@ -19,6 +19,8 @@ export function turnPermissionPolicy(
   // while keeping the durable safeguards of a ceiling-bound turn.
   if (lanWebUi) return { effectivePermissionMode: sessionMode, permissionCeiling: "auto" as const };
 
+  if (principal.local) return { effectivePermissionMode: sessionMode, permissionCeiling: undefined };
+
   const input = {
     policy,
     pairedDevice: principal.pairedDevice ?? false,

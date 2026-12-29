@@ -14,6 +14,18 @@
       "types": "./dist/protocol.d.ts",
       "import": "./dist/protocol.js"
     },
+    "./racp": {
+      "types": "./dist/racp.d.ts",
+      "import": "./dist/racp.js"
+    },
+    "./racp-jsonrpc": {
+      "types": "./dist/racp/jsonrpc.d.ts",
+      "import": "./dist/racp/jsonrpc.js"
+    },
+    "./racp-parity": {
+      "types": "./dist/racp/parity.d.ts",
+      "import": "./dist/racp/parity.js"
+    },
     "./file-line-reference": {
       "types": "./dist/file-line-reference.d.ts",
       "import": "./dist/file-line-reference.js"

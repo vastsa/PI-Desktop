@@ -83,7 +83,11 @@ export const DESKTOP_PRINCIPAL: Principal = {
   subject: "desktop",
   roles: ["owner"],
   pairedDevice: true,
+  local: true,
 };
+
+/** Desktop requests wait for a decision (D005), so the wire deadline is only nominal. */
+const DESKTOP_REQUEST_LIFETIME_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** In-process marker for queue delivery retries; renderer IPC cannot supply it. */
 export const TRUSTED_STEERING_DELIVERY: unique symbol = Symbol("pi-desktop.trustedSteeringDelivery");
@@ -310,6 +314,11 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     approvals,
     queueStore,
     hasPendingTranscriptMessage: options.hasPendingTranscriptMessage,
+    // A device acts with the Desktop user's authority: the live Desktop policy
+    // decides, while the durable `auto` ceiling keeps a remote turn's safeguards.
+    policy: { remoteMaxPermissionMode: "auto", applyCeilingToPairedDevices: true, approvalLifetimeMs: DESKTOP_REQUEST_LIFETIME_MS },
+    localApprovalLifetimeMs: DESKTOP_REQUEST_LIFETIME_MS,
+    allowRemoteSessionGrants: true,
     onQueueChange: (sessionId, entries) => {
       options.onQueueChange?.({ sessionId, entries: entries.map(toQueueSummary) });
     },

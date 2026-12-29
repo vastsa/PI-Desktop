@@ -65,14 +65,22 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    or five failed attempts. Only Desktop can generate a code. The browser accepts
    pasted digits with spaces, dashes or full-width forms and does not consume
    attempts for malformed input or duplicate submits while pairing.
+   **Phone app** in the same dialog shows a different QR code for the installed
+   app. It carries the Host key and a single-use token that expires after five
+   minutes, and the app connects through an encrypted channel
+   ([ADR](../../adr/racp-native-secure-channel.md)). A paired app stays paired until
+   it is removed or the service is turned off, and keeps its pairing when the
+   computer's address changes. **Reset app key** removes every paired app and
+   leaves browsers alone.
 4. Devices shows the label and last activity of each paired browser. **Remove**
    and browser sign-out invalidate that device's cookie and streams. Turning
    off in Settings closes the listener and revokes every pairing. The next
    launch stays off and retains only the last binding for manual enablement.
    Closing a browser tab is not sign-out.
-   **Tool approvals** is on for new pairings and saved devices without a
-   recorded preference. Desktop Settings can turn it off for an individual
-   device. A recorded off setting is preserved on upgrade.
+   Each device has an access level: **View only**, **Operate**, **Operate and
+   approve** or **Full control**. New pairings get Full control, which the pairing
+   dialog states. Desktop can lower it at any time, and an open connection closes
+   at once. Pairings from before access levels move to the nearest one.
 5. Minimizing or hiding Desktop does not stop the service. Phone backgrounding,
    Wi-Fi loss or closing a tab does not stop it. A browser cannot generate a
    pairing code, change its device grant or approve a Plan/Goal. Sleep makes
@@ -109,7 +117,7 @@ The operator supplies a dedicated HTTPS site at `/` and a trusted proxy on
 the Desktop computer. Never publish the LAN pairing port.
 
 The main-window `public` admin actions start, stop, retry, change the password,
-revoke a session or change its tool-approval preference. The optional
+revoke a session or change its access level. The optional
 `publicAccess` view has only enabled/running state, port, devices and error;
 older LAN clients can ignore it. Store the opt-in and password verifier
 separately. Restore the exact loopback binding on restart, never fall back
@@ -119,7 +127,7 @@ Turning access off forgets the verifier and does not touch LAN state.
 `GET /v1/me` advertises `X-PI-WebUI-Auth: password` even on 401 for this
 listener. The HTTPS browser submits `POST /login` with a password and optional
 device label instead of a code. Success returns the same paired state and
-WebUI access as LAN, except that per-device tool approvals start **off**.
+WebUI access as LAN, including Full control by default.
 This is not read-only access and does not override Desktop Auto mode. Public
 sessions last at most 12 hours, do not survive a Desktop restart, and end on
 sign-out, revocation, password change or disable. Only a password change or
@@ -555,3 +563,30 @@ scope, file preparation and cleanup), `lan-webui-tool-approvals.test.mjs`
 (isolated Desktop System settings).
 The phone-size Electron Chromium journey runs separately with
 `pnpm test:e2e:lan-webui` on the Electron-equipped CI runner.
+
+## 10. Planned migration to RACP 1.1
+
+Sections 1–9 describe the shipped WebUI and stay normative until the migration
+ships. [Unified control](../../adr/racp-unified-control.md) then changes:
+
+| Area | Now | After migration |
+|---|---|---|
+| Transport | Private `/v1/*` JSON and SSE with refetch | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair` and `/logout` |
+| Access after pairing | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
+| Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
+| Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
+| Provider keys | Never requested | Write-only entry |
+
+- A paired browser stays paired. It moves to the nearest role and gains full
+  control only by an explicit action on Desktop.
+- The pairing dialog states that Full control can run commands and change any
+  setting, and that a LAN browser connection is not encrypted.
+- An outdated page that still calls `/v1/*` receives `410` and asks for a reload.
+- Remote operations still never change the Desktop user's current project,
+  session, draft or scroll position.
+- **Shipped first:** both listeners already serve `RACP-WS` to paired browsers at
+  `/v1/racp/ws` for sessions, projects, workspace reads, attachments, approvals
+  and devices, beside the `/v1/*` API the page still uses. Desktop's own changes
+  reach these connections as host events.
+- The migration must keep E2E-269 through E2E-277 passing, updated only where
+  the table above changes the expected result.

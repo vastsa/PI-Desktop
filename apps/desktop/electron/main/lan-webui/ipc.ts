@@ -1,6 +1,10 @@
-import { IPC, type LanAdminAction } from "@pi-desktop/shared";
+import { APP_VERSION, IPC, type LanAdminAction } from "@pi-desktop/shared";
+import type { AgentHost } from "@pi-desktop/agent-host";
+import type { EncryptionPort } from "../remote/remote-host-registry";
 import { onConfirmedQuit } from "../bootstrap/confirmed-quit";
 import type { IpcRegistrar } from "../ipc/types";
+import { createDesktopRacpHost } from "../racp-host";
+import { setRacpObserver } from "../racp-host/tap";
 import { lanWebUiAssets } from "./assets";
 import { createLanWebUiService } from "./service";
 import type { LanWorkspaceDeps } from "./workspace";
@@ -10,8 +14,10 @@ export function registerLanWebUiIpc(options: {
   registrar: Pick<IpcRegistrar, "handleWithEvent" | "assertMainWindowSender">;
   dataDir: string;
   workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
+  getAgentHost(): AgentHost | null;
+  encryption: EncryptionPort;
   sendToRenderer(channel: string, payload: unknown): void;
-  log(level: "info" | "warn", message: string, data?: unknown): void;
+  log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
 }): void {
   const service = createLanWebUiService({
     workspace: options.workspace,
@@ -19,6 +25,21 @@ export function registerLanWebUiIpc(options: {
     assets: lanWebUiAssets,
     sendToRenderer: options.sendToRenderer,
     log: options.log,
+    createRacpHost: (access) => {
+      const host = createDesktopRacpHost({
+        ...access,
+        dataDir: options.dataDir,
+        version: APP_VERSION,
+        encryption: options.encryption,
+        getAgentHost: options.getAgentHost,
+        getHost: options.workspace.getHost,
+        invoke: (channel, args) => options.workspace.invoke(channel, [...args]),
+        sendToRenderer: options.sendToRenderer,
+        log: options.log,
+      });
+      setRacpObserver(host);
+      return { ...host, dispose: () => { setRacpObserver(null); host.dispose(); } };
+    },
   });
   options.registrar.handleWithEvent(IPC.invoke.lanWebUiAdmin, async (event, action: LanAdminAction) => {
     options.registrar.assertMainWindowSender(event);

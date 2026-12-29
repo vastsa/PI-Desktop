@@ -1,7 +1,9 @@
 # Remote Agent Control Security Specification
 
 - Status: Target specification; post-MVP
-- Decision: D373 / ADR 0205, amended by D374 and D375
+- Decision: D373 / ADR 0205, amended by D374, D375, D696 and D697
+- Clauses marked **1.1** are accepted targets and apply when the owning change
+  lands. Until then the earlier rule holds.
 - Applies to: RACP-WS over the SSH tunnel and any later binding: RACP-HTTP,
   the reserved RACP-GRPC, and the Host link
 - Does not weaken: local MCP, host-core, plugin, or provider-secret boundaries
@@ -86,6 +88,20 @@ The Gateway and the cookie profile belong to the unscheduled Gateway and
 browser milestones (D375). The first remote topology uses the header profile
 with a device token obtained through the SSH bootstrap pairing in §3.4.
 
+**1.1, direct Host.** Desktop authenticates the user's devices itself:
+
+- a LAN browser exchanges a one-time code, and a public browser the password, for
+  an `HttpOnly`, `SameSite=Strict` cookie, plus `Secure` on HTTPS;
+- a native app exchanges a single-use token from a QR code for a device token,
+  inside the Noise channel only; and
+- every credential resolves to one device record with roles, kind, last activity
+  and revocation state. Only verifiers are stored.
+
+Cookies are not isolated by port: another HTTP service on the same address
+receives the cookie. The exact Origin check stops it from opening a socket
+through the browser, but not from replaying a cookie it received. This is part
+of the LAN risk stated in §5.1.
+
 For the first trusted-device prototype, a one-time pairing code MAY bootstrap
 the identity link. It MUST be short-lived, single-use, displayed out of band,
 and exchanged over TLS. A pairing code MUST NOT become a long-lived API token.
@@ -108,7 +124,7 @@ device credential.
 
 Direct LAN or development connections still use TLS and an expiring device
 token. Plain `ws://`, plain HTTP, and static shared tokens in URLs are not
-supported.
+supported. The exceptions are the LAN browser and native Noise profiles in §5.1.
 
 ### 3.3 Host capability context
 
@@ -314,6 +330,17 @@ than raw SSH stderr, tokens, password/private-key paths or forwarded URLs.
 | Open or use a session terminal | no | policy | policy | yes |
 | Advertise relayed tools | no | no | no | yes |
 
+**1.1 roles.** A device holds a set of roles; `owner` implies the others, and
+`approver` does not imply `controller`. `session/archive` moves to `controller`.
+Configuration of providers, secrets, plugins, MCP, skills, schedules, updates
+and devices is `owner` only.
+
+New devices receive `owner` by default: apps, LAN browsers and public password
+sign-ins. Pairing surfaces MUST state that this allows running commands and
+changing any setting. Devices paired before the upgrade move to
+the nearest role: approvals on becomes `controller + approver`, off becomes
+`controller`. They become `owner` only by an explicit action on Desktop.
+
 Role checks are necessary but not sufficient. The Host MUST additionally check:
 
 - the Session belongs to the requested tenant and Host;
@@ -386,6 +413,15 @@ including the inherited default, and records the ceiling so the turn remains
 bound by the queue, delegation, and continuation safeguards. Only Desktop can
 select the session permission mode. RACP clients stay under their Host policy.
 
+**1.1** replaces the special LAN rule with Host policy. The Desktop Host sets
+`remoteMaxPermissionMode: "auto"` and `applyCeilingToPairedDevices: true`, so
+every remote turn, including an owner's, records an `auto` ceiling and keeps the
+queue, delegation and continuation safeguards. `session/configure` may lower
+the durable session permission mode as `controller`. Raising it, or creating a
+session with a mode above Ask, also requires `approver`; otherwise an
+operator could approve its own tools by selecting Auto. No turn parameter can
+raise the mode.
+
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A
 session grant made remotely is the same by-tool-name grant as a local one
@@ -402,6 +438,16 @@ session grant made remotely is the same by-tool-name grant as a local one
   loopback and a valid device token is presented; the SSH channel provides
   confidentiality, matching the loopback rule of ADR 0203. Any non-loopback
   bind requires TLS.
+- **1.1 native profile.** On any non-loopback bind, a native client MUST use the
+  Noise channel ([ADR](../../adr/racp-native-secure-channel.md)). It provides
+  confidentiality, integrity and Host authentication and satisfies the TLS
+  requirement on a LAN or private VPN. There is no plaintext fallback.
+- **LAN browser exception.** A LAN browser uses plain HTTP and `ws://`. The page
+  itself is unauthenticated, so nothing it runs can fix this. An attacker on the
+  path can read the traffic, take the cookie, or alter the page and act with the
+  device's full role. The product owner accepted this risk on 2026-12-29,
+  including for the default `owner` role. The listener is off by default, binds
+  one chosen address, and the pairing dialog states the risk.
 - The production Host link MUST use mutual TLS or an equivalent device-bound
   authenticated channel.
 - Certificate validation MUST include hostname or service identity validation;
@@ -418,6 +464,10 @@ session grant made remotely is the same by-tool-name grant as a local one
   by ADR 0203.
 - Cookie-profile sessions use `SameSite` protection and a CSRF token on every
   mutation, including mutations sent over an already-open WebSocket.
+- **1.1** checks Origin once, on the WebSocket upgrade, for the direct cookie
+  profile: it MUST be present and equal the serving origin. With
+  `SameSite=Strict` this replaces the CSRF token on socket mutations. HTTP
+  sign-in, pairing and sign-out routes keep Origin and CSRF checks.
 - A bearer token in a URL is always rejected.
 - CORS exposes only the required methods, headers, and response types.
 
@@ -434,7 +484,10 @@ connection fail before they reach the Agent runtime.
 ### 5.4 Public WebUI reverse proxy profile
 
 The [Public WebUI](../../adr/public-webui-reverse-proxy.md) is a dedicated
-direct-to-Desktop browser surface, not a Gateway or RACP endpoint.
+direct-to-Desktop browser surface, not a Gateway. In **1.1** it serves `RACP-WS`
+on the same loopback listener and a password sign-in creates an `owner` device
+by default. The bind, authority, proxy, password, retry and 12-hour session rules
+below are unchanged; the proxy must also forward WebSocket upgrades.
 
 - Bind only `127.0.0.1`. Require a loopback peer, one valid Host authority
   and `X-Forwarded-Proto: https` overwritten by the local TLS terminator.
@@ -502,9 +555,17 @@ NOT expose:
 - raw `host.proxy` calls;
 - raw Rust host-core methods;
 - generic Electron IPC invocation;
-- provider secret get/set/delete methods;
+- reading a provider secret, and in 1.0 also setting or deleting one;
 - arbitrary process spawning; or
 - a remote equivalent of a disabled permission mode.
+
+**1.1** lets an `owner` set, replace, delete and test provider secrets. The Host
+never returns, echoes, publishes or logs a value, including in errors and in
+idempotency records. A sentinel-secret test runs every operation and fails if the
+value appears in any output.
+
+Each operation is bound to its handler explicitly. A generic operation that
+selects an IPC channel, RPC method or tool by name remains forbidden.
 
 Approval requests contain a bounded, redacted summary. The client submits a
 decision for a live request; it does not submit a tool invocation to be
@@ -594,6 +655,9 @@ The Gateway and Host enforce the lower of their configured limits:
 | Event send queue | 4 MiB or 1,000 durable events |
 | Open terminals per Session | 2 |
 
+Connections that have not finished the handshake and authentication are counted
+and timed separately and never use the client allowance.
+
 Rate-limit responses include a retry hint but never disclose another tenant's
 quota. Slow clients lose ephemeral events first and are disconnected with a
 resumable cursor before a durable event is lost. The Host never blocks the
@@ -642,6 +706,11 @@ policy unchanged. A running turn is interrupted only when the revoked scope or
 incident policy explicitly requires it; revocation must not silently replay or
 roll back a completed turn.
 
+A direct Host applies the same rule to `session/revoke`. It also drops frames
+that arrive while a revoked socket closes, refuses an upgrade that was
+authenticated before the revocation, and cancels a turn whose admission was
+still in flight.
+
 Provider credential rotation remains an Agent Host operation. Remote clients
 cannot use the control protocol to export, test, or replace a secret unless a
 separate, explicitly specified credential-management capability is added.
@@ -649,7 +718,8 @@ separate, explicitly specified credential-management capability is added.
 ## 12. Security acceptance gates
 
 1. Plain HTTP and `ws://` are rejected outside an explicitly isolated local
-   test harness.
+   test harness, loopback behind SSH or the user's TLS proxy, the LAN browser
+   exception, and the Noise channel (§5.1).
 2. Rust host-core has no public listener and cannot be addressed by a remote
    client.
 3. A viewer cannot start a turn or resolve an approval.
@@ -681,7 +751,8 @@ separate, explicitly specified credential-management capability is added.
     cannot be exchanged twice or from a non-loopback peer.
 18. A remote session exposes only the remote Host's tool catalog; desktop
     plugin tools and desktop MCP servers never execute against a remote
-    workspace, and provider secrets never cross RACP.
+    workspace, and provider secrets never cross RACP. In **1.1** an `owner` may
+    submit a secret; none is ever returned.
 19. A relayed tool never executes on the Host and never receives a Host
     secret; the Host's approval precedes the relay request; a lost relay
     connection fails the tool without interrupting the turn.
@@ -692,6 +763,12 @@ separate, explicitly specified credential-management capability is added.
 21. An SSH login password is supplied only by the user, reaches `ssh` only
     through the askpass helper, is stored only encrypted, and never appears in
     a process argument list, the renderer, or a log line.
+22. **1.1**: the listener refuses a header token from a non-loopback peer, a
+    cookie upgrade with a missing or foreign Origin, a replayed, altered or
+    wrong-key Noise handshake, and a used or expired pairing code.
+23. **1.1**: an upgrade from an earlier release never makes an already paired
+    device an `owner`.
+
 ## 13. Amendment history
 
 D374 (2026-09-10) added the browser cookie/header authentication profiles,
@@ -720,3 +797,8 @@ D454 (2026-09-19) added SSH password authentication for the bootstrap (§3.4,
 ADR 0293): the credential-handling rules above and gate 21. It relaxes
 `BatchMode=yes` for a password target only, with `NumberOfPasswordPrompts=1`
 and `PubkeyAuthentication=no`, and keeps a key or agent as the default path.
+
+D696 and D697 (2026-12-29) accepted direct control of Desktop by the user's own
+devices: device role sets with an `owner` default, the LAN browser plaintext
+exception, the Noise profile, write-only provider secrets, the Origin check in
+place of socket CSRF tokens, the Desktop ceiling policy, and gates 22–23.
