@@ -16,7 +16,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RacpClient, wsClientTransport } from "../packages/racp/dist/index.js";
+import { wsClientTransport } from "../packages/racp/dist/index.js";
+import { RacpClient } from "../packages/racp-client/dist/index.js";
 import { assert, errorCodeOf, shortJson } from "./e2e/assert.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 

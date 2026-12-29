@@ -34,7 +34,7 @@ import {
   type JsonRpcErrorObject,
   type JsonRpcId,
   type JsonRpcMessage,
-} from "./jsonrpc.js";
+} from "@pi-desktop/shared/racp-jsonrpc";
 import { availableOperations, runOperation, type OperationContext } from "./operations.js";
 
 /** One accepted transport connection, as the server drives it. */
