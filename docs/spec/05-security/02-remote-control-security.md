@@ -416,9 +416,11 @@ select the session permission mode. RACP clients stay under their Host policy.
 **1.1** replaces the special LAN rule with Host policy. The Desktop Host sets
 `remoteMaxPermissionMode: "auto"` and `applyCeilingToPairedDevices: true`, so
 every remote turn, including an owner's, records an `auto` ceiling and keeps the
-queue, delegation and continuation safeguards. An `owner` or `controller` may
-change the durable session permission mode through `session/configure`; that is an
-explicit, audited change. No turn parameter can raise it.
+queue, delegation and continuation safeguards. `session/configure` may lower
+the durable session permission mode as `controller`. Raising it, or creating a
+session above the Desktop default, also requires `approver`; otherwise an
+operator could approve its own tools by selecting Auto. No turn parameter can
+raise the mode.
 
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A

@@ -722,6 +722,8 @@ derive from it.
 
 - Names keep a singular domain: `provider/list`, `mcp/setEnabled`.
 - `session/archive` requires `controller` instead of `owner`.
+- `session/configure` and `session/create` require `approver` in addition to
+  `controller` when they raise the permission mode (security §4.3).
 - `device/list`, `device/setRoles` and `device/revoke` require `owner`.
   `session/revoke` remains as the 1.0 name for revoking a device. Changing a
   device's roles closes its connections, so it returns with the new roles.
@@ -1201,8 +1203,8 @@ A token in the URL is rejected in both profiles.
 - The Noise subprotocol uses binary messages and splits one JSON-RPC frame into
   records ([ADR](../../adr/racp-native-secure-channel.md)). The JSON-RPC
   subprotocol still rejects binary frames.
-- The Host sends `4 MiB` at most per connection before it drops ephemeral events
-  and then closes the subscription with `CLIENT_TOO_SLOW` and a cursor.
+- The Host queues at most 4 MiB per connection. Beyond that it drops ephemeral
+  events first and then closes the subscription with `CLIENT_TOO_SLOW` and a cursor.
 
 First deployment (rollout R2): a `pi-host` binds loopback on the remote
 machine and the desktop reaches it through an SSH port forward on the header
@@ -1246,7 +1248,8 @@ MAY instead consume the stream through `fetch` with header authentication, in
 which case it sends `Last-Event-ID` as a request header itself and implements
 its own reconnect.
 
-The mapping is retained so the contract does not drift, and the binding joins the conformance fixture with `RACP-WS` when
+The mapping is retained so the contract does not drift, and the binding joins
+the conformance fixture with `RACP-WS` when
 it is scheduled.
 
 ### 11.3 gRPC (`RACP-GRPC`, reserved)

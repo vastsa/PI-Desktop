@@ -35,7 +35,8 @@ Desktop listener, and an authorization model for full control.
    Electron-free implementations live in `packages/host-runtime`.
 4. **A device holds a set of roles.** `viewer`, `controller`,
    `controller + approver` and `owner` appear as View only, Operate, Operate and
-   approve, and Full control. `approver` does not imply `controller`.
+   approve, and Full control. `approver` does not imply `controller`. Raising a session's permission mode
+   needs `approver` as well, because Auto replaces approval.
 5. **New devices default to `owner`.** This covers apps, LAN browsers and Public
    WebUI password sign-ins, and is a product owner decision. Existing devices
    move to the nearest role and become `owner` only when the user upgrades them. The user
