@@ -4,6 +4,7 @@ const jobs = new Map([
 ]);
 const desktopPrefix = "Desktop unit tests · ";
 const maxDesktopShards = 8;
+const electronLanes = ["Desktop interactions Electron E2E", "Transcript Electron E2E"];
 const marks = new Map([["✔", "pass"], ["✖", "failed"], ["﹣", "skipped"]]);
 
 function addedTests(files) {
@@ -47,15 +48,16 @@ async function readResults({ github, context }, job) {
 }
 
 function suiteJobs(allJobs, run, suite, name) {
-  const primary = allJobs.filter((job) => job.name === name);
-  if (primary.length !== 1) return [];
-  const shards = suite === "test" ? allJobs.filter((job) => job.name.startsWith(desktopPrefix)) : [];
-  if (shards.length > maxDesktopShards) return [];
-  const names = new Set(shards.map((job) => job.name));
-  for (let index = 1; index <= shards.length; index++) {
-    if (!names.has(`${desktopPrefix}${index}/${shards.length}`)) return [];
+  const expected = new Set([name]);
+  if (suite === "test") {
+    const count = allJobs.filter((job) => job.name.startsWith(desktopPrefix)).length;
+    if (count > maxDesktopShards) return [];
+    for (let index = 1; index <= count; index++) expected.add(`${desktopPrefix}${index}/${count}`);
+  } else if (allJobs.some((job) => electronLanes.includes(job.name))) {
+    for (const lane of electronLanes) expected.add(lane);
   }
-  const matches = [...primary, ...shards];
+  const matches = allJobs.filter((job) => expected.has(job.name));
+  if (matches.length !== expected.size || new Set(matches.map((job) => job.name)).size !== expected.size) return [];
   const current = matches.every((job) => job.head_sha === run.head_sha && job.run_id === run.id &&
     job.run_attempt === run.run_attempt && job.status === "completed" && Number.isSafeInteger(job.id));
   return current ? matches : [];
@@ -84,8 +86,7 @@ async function testEvidence(api, run, files, url) {
       const reports = logs?.filter(({ results }) => results.has(title)) ?? [];
       const report = unique && reports.length === 1 ? reports[0] : undefined;
       const result = report?.results.get(title) ?? "unknown";
-      const evidence = report?.job ?? (matches.length === 1 ? matches[0] : undefined);
-      const link = `${url}/actions/runs/${run.id}` + (evidence ? `/job/${evidence.id}` : "");
+      const link = `${url}/actions/runs/${run.id}` + (report ? `/job/${report.job.id}` : "");
       lines.push(`${url}/blob/${run.head_sha}/${filename}#L${line}: ${result} ${link}`);
     }
   }
