@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -145,7 +145,8 @@ test("ordinary files still read through the same channels", async () => {
 });
 
 test("a session on the previous primary can browse and switch project folders", async () => {
-  const temp = mkdtempSync(join(tmpdir(), "pi-fm-primary-"));
+  // Git actions refuse a root behind a symlink, and the macOS temp directory is one.
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), "pi-fm-primary-")));
   try {
     const previous = join(temp, "previous");
     const primary = join(temp, "primary");

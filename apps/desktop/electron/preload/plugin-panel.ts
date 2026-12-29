@@ -56,9 +56,7 @@ if (composerFileLines) {
   }, true);
   window.addEventListener("dragend", () => { composerDragStart = undefined; }, true);
 }
-// A bridge call made directly from a trusted input handler is a user action
-// the host may use to bring the main window forward. The window closes once
-// the event's task ends, so timers and answer callbacks stay background work.
+// Only the trusted input task may request focus or move a view.
 let gestureResetTimer: ReturnType<typeof setTimeout> | null = null;
 const userGesture = createPluginUserGestureState((reset) => {
   if (gestureResetTimer !== null) clearTimeout(gestureResetTimer);
@@ -76,6 +74,18 @@ for (const type of PLUGIN_USER_GESTURE_EVENTS) {
 }
 const isGestureActive = () => userGesture.active();
 
+// One append per trusted click dispatch. Do not reuse the broader gesture
+// window (which includes keys, pointerdown and a timer) for draft mutations.
+let referenceClick: MouseEvent | undefined;
+window.addEventListener("click", (event) => {
+  referenceClick = event.isTrusted && event.button === 0 ? event : undefined;
+}, true);
+function consumeReferenceClick(): boolean {
+  const click = referenceClick;
+  referenceClick = undefined;
+  return !!click?.isTrusted && !!click.eventPhase;
+}
+
 const bridge = {
   ...(composerFileLines ? {
     capabilities: { composerFileLines: true },
@@ -92,7 +102,8 @@ const bridge = {
   } : {}),
   ...pluginViewTransport,
   invoke: (channel: string, payload?: Record<string, unknown>) =>
-    pluginViewTransport.invoke(channel, payload, isGestureActive()),
+    pluginViewTransport.invoke(channel, payload,
+      channel === "composer.appendReference" ? consumeReferenceClick() : isGestureActive()),
   send: (channel: string, payload?: Record<string, unknown>) =>
     pluginViewTransport.send(channel, payload, isGestureActive()),
   on: (event: string, handler: (...args: unknown[]) => void) => {
@@ -552,8 +563,14 @@ function installWidgetDragMap(dragRegion: HTMLElement): void {
  * `view` — before page scripts run, so CSS can branch on it without a bridge
  * round trip.
  */
+let detachedView = process.argv.includes("--pi-plugin-initial-panel");
+ipcRenderer.on("pi-plugin-panel-event:view:placement", (_, layout) => {
+  if (!isEmbeddedPanel()) return;
+  detachedView = layout?.placement === "detached";
+  publishPanelShape();
+});
 function publishPanelShape(): void {
-  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() ? "view" : "panel";
+  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() && !detachedView ? "view" : "panel";
   document.documentElement?.setAttribute("data-pi-plugin-panel-shape", shape);
 }
 

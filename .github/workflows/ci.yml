@@ -194,6 +194,12 @@ jobs:
           node scripts/e2e-goal-resume-cleanup.mjs
           node scripts/e2e-goal-completion.mjs
 
+      - name: Run remote Host E2E, through loopback and directly
+        run: |
+          pnpm --filter @pi-desktop/pi-host build
+          pnpm test:e2e:remote-host
+          node --test apps/desktop/test/remote-host-direct.e2e.mjs
+
       - name: Run Send now queue/process E2E
         run: pnpm test:e2e:send-now-subagents
 
@@ -231,6 +237,7 @@ jobs:
       - name: Run image model settings Electron tests
         run: |
           xvfb-run --auto-servernum node --test apps/desktop/test/image-generation-row-empty-state.test.mjs
+          xvfb-run --auto-servernum node --test apps/desktop/test/{image-model-disclosure,mermaid-export}-user-path.test.mjs
           xvfb-run --auto-servernum node scripts/e2e-image-generation-ui.mjs
 
       - name: Run browser capture/resize E2E

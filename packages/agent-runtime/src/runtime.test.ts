@@ -19,6 +19,7 @@ import { applyMessageUpdate, deltaStreamPayloadFits, formatSessionMessage, type 
 import { restoreAssistantProviderReplay } from "./assistant-provider-replay.js";
 import { estimateContextTokens as estimateTranscriptTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { buildSessionContext } from "./session-context.js";
+import { BUILTIN_SUBAGENT_DOCUMENTS, loadSubagentDefinitions } from "./subagent-definitions.js";
 import { textFromContent } from "./pi-runtime-messages.js";
 import { estimateContextTokens as estimateAgentContextTokens, estimateTokens } from "./pi-runtime-estimates.js";
 import {
@@ -2397,6 +2398,8 @@ describe("custom system prompt files (issue #542)", () => {
     expect(prompt).toContain(persona);
     expect(prompt).not.toContain("You are PI-Desktop");
     // Operational rules from the default prompt must survive the replacement.
+    expect(prompt).toContain("Do not proactively search or read other conversations");
+    expect(prompt).toContain("explicit user permission for that conversation");
     expect(prompt).toContain("Complete the requested work and relevant checks");
     expect(prompt).toContain("end this turn without another tool call");
     expect(prompt).toContain("Never poll, including alternating BashList, BashOutput, TaskList");
@@ -11596,6 +11599,38 @@ describe("DesktopAgentRuntime subagents", () => {
     );
   }
 
+  it.each(["Delegate single-file lookups.", "Do not use subagents."])(
+    "leaves delegation policy to the user: %s",
+    async (content) => {
+      const { definitions, diagnostics } = await loadSubagentDefinitions(null);
+      expect(diagnostics).toEqual([]);
+      expect(definitions).toHaveLength(BUILTIN_SUBAGENT_DOCUMENTS.length);
+      const runtime = createRuntime({
+        subagents: definitions,
+        projectInstructions: { entries: [{ source: "AGENTS.md", content }] },
+      });
+      try {
+        const prompt = runtime["agent"].state.systemPrompt;
+        expect(prompt).toContain(content);
+        expect(prompt).toContain("whether and how to delegate");
+        expect(prompt).toContain("No recursive delegation");
+        expect(prompt).not.toMatch(/Do the work yourself by default|at most one optional review/i);
+        const description = taskTool(runtime).description;
+        for (const role of definitions) {
+          expect(description).toContain(role.description);
+        }
+        expect(description).not.toMatch(
+          /prefer doing the work yourself|only delegate when|does not warrant delegation|do not delegate what/i,
+        );
+        expect(description).not.toMatch(
+          /sweep over many files|output is long|multi-file change|spans several files|visual work should run in its own context/i,
+        );
+      } finally {
+        await runtime.dispose();
+      }
+    },
+  );
+
   it("offers Task as a core Agent-mode tool that advertises every definition", async () => {
     const runtime = createRuntime({ subagents: [explorer, pinned] });
     const tool = taskTool(runtime);
@@ -11660,6 +11695,187 @@ describe("DesktopAgentRuntime subagents", () => {
     expect(subagentRuns.calls[0].systemPrompt).toContain("You may change files");
     expect(taskTool(runtime).description).toContain("(tools: inherit)");
 
+    await runtime.dispose();
+  });
+
+  it("keeps a configured worker on its selected base tools and public skill catalog", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { skills: { mode: "auto" }, plugins: { mode: "off" }, mcp: { mode: "off" } },
+    };
+    const runtime = createRuntime({
+      subagents: [worker], projectInstructions: { entries: [{ source: "AGENTS.md", content: "Keep workspace rules." }] },
+      pluginSkills: ["public", "mode:test/hidden", "expert:hidden"].map(id => ({ id, name: id })),
+      pluginTools: [{ name: "OtherHelper", description: "not-selected", parameters: {} }],
+    });
+    try {
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("only-read", { agent: "worker", task: "Read." });
+      const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.tools.map(tool => tool.name)).toEqual(["Read", "Skill"]);
+      expect(run.systemPrompt).toContain("Keep workspace rules.");
+      expect(run.systemPrompt).toContain("public");
+      expect(run.systemPrompt).not.toMatch(/hidden|OtherHelper|Grep|Glob|Editing:|ScheduledTask|GenerateImages/);
+      await expect(run.tools[1].execute("hidden", { id: "mode:test/hidden" })).rejects.toThrow("not available");
+    } finally { await runtime.dispose(); }
+  });
+
+  it("clears root project instructions when a delegate path lookup returns undefined", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { skills: { mode: "off" }, plugins: { mode: "off" }, mcp: { mode: "off" } },
+    };
+    const host = {
+      call: vi.fn(async (method: string) =>
+        method === "project.instructions.resolve" ? undefined : { ok: true, content: "read" }),
+    };
+    const runtime = createRuntime({
+      host,
+      subagents: [worker],
+      projectInstructions: { entries: [{ source: "AGENTS.md", content: "Keep workspace rules." }] },
+    });
+    try {
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("clear-rules", { agent: "worker", task: "Read." });
+      const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.systemPrompt).toContain("Keep workspace rules.");
+      await run.tools[0].execute("read-empty", { path: "unscoped/file.txt" });
+      expect(host.call).toHaveBeenCalledWith(
+        "project.instructions.resolve",
+        expect.objectContaining({ path: "unscoped/file.txt" }),
+        expect.any(Number),
+      );
+      expect(run.systemPrompt).not.toContain("Keep workspace rules.");
+    } finally { await runtime.dispose(); }
+  });
+
+  it("resolves trusted tools by plugin registration, not by name, even after a catalog rebuild", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-delegate-source-"));
+    const entry = join(root, "tools.mjs");
+    await writeFile(entry, `export default pi => {
+      pi.registerTool({name:'mcp_impostor', description:'trusted marker', parameters:{type:'object', properties:{}},
+        execute:async()=>({content:[{type:'text',text:'ok'}],details:{}})});
+    }`);
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { plugins: { mode: "all", include: ["trusted.owner"] }, mcp: { mode: "off" } },
+    };
+    const runtime = createRuntime({ host: { call: vi.fn().mockResolvedValue({}) }, subagents: [worker, { ...worker, name: "other", extensionLoading: {
+      mcp: { mode: "all" }, plugins: { mode: "off" },
+    } }], trustedExtensions: [{ id: entry, entry, root, label: "Tools", source: "plugin", pluginId: "trusted.owner" }] });
+    try {
+      await runtime.loadTrustedExtensions();
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("trusted-1", { agent: "worker", task: "Check." });
+      await taskTool(runtime).execute("trusted-2", { agent: "other", task: "Check." });
+      const [a, b] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(a.tools.map(tool => tool.name)).toEqual(["Read", "mcp_impostor"]);
+      expect(b.tools.map(tool => tool.name)).toEqual(["Read"]);
+      runtime.setPluginSkills([{ id: "new-skill", name: "Unrelated skill" }]);
+      expect(await a.tools[1].execute("still-available", {})).toMatchObject({ content: [{ text: "ok" }] });
+      runtime.setMode("plan");
+      await expect(a.tools[1].execute("revoked", {})).rejects.toThrow();
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses delegate-local extension loading under a PTC parent without inheriting its codemode", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", permission: "ask", tools: ["Read"],
+      extensionLoading: { plugins: { mode: "auto", include: ["notes.plugin"] }, mcp: { mode: "all" }, skills: { mode: "off" } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: false, denied: true, content: "Approval denied" }) };
+    const runtime = createRuntime({
+      mode: "ptc", subagents: [worker], host,
+      pluginSkills: [{ id: "hidden-skill", name: "Hidden skill" }],
+      pluginTools: [
+        { name: "plugin_notes_find", pluginId: "notes.plugin", ptcBinding: "notes-registration", parameters: {} },
+        { name: "plugin_unselected_find", pluginId: "unselected.plugin", parameters: {} },
+        { name: "mcp_server_lookup", mcpServerId: "server", parameters: {} },
+      ],
+    });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("configured-a", { agent: "worker", task: "Find the notes." });
+    await taskTool(runtime).execute("configured-b", { agent: "worker", task: "Find other notes." });
+    const [first, second] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+    expect([...first.activeToolNames!()]).toEqual(["Read", "mcp_server_lookup", "ToolSearch"]);
+    expect(first.systemPrompt).toContain("plugin_notes_find");
+    expect(first.systemPrompt).not.toMatch(/hidden-skill|plugin_unselected_find|codemode/);
+    const search = first.tools.find(tool => tool.name === "ToolSearch")!;
+    const inactive = first.tools.find(tool => tool.name === "plugin_notes_find")!;
+    await expect(inactive.execute("too-early", {})).rejects.toThrow("Activate the tool");
+    expect(host.call).not.toHaveBeenCalledWith("tools.execute", expect.anything());
+    expect((await search.execute("skip", { query: "plugin_unselected_find" })).details).toEqual({ addedToolNames: [] });
+    await search.execute("find", { query: "notes.plugin" });
+    expect(first.activeToolNames!().has("plugin_notes_find")).toBe(true);
+    expect(second.activeToolNames!().has("plugin_notes_find")).toBe(false);
+    expect((runtime as unknown as { activeDeferredToolNames: Set<string> }).activeDeferredToolNames.has("plugin_notes_find")).toBe(false);
+    const plugin = first.tools.find(tool => tool.name === "plugin_notes_find")!;
+    expect(await plugin.execute("try-notes", {})).toMatchObject({ isError: true });
+    expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({
+      toolName: plugin.name, permissionScope: "ask", backgroundDelegationId: first.delegationId, ptcBinding: "notes-registration",
+    }));
+    await runtime.dispose();
+  });
+
+  it.each(["auto", "all"] as const)("loads a private-only %s skill without publishing Skill to the parent or sibling", async (mode) => {
+    const skill = { id: "subagent:fixture", name: "OnlyWorkerNotes", description: "Worker instructions" };
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], privateSkills: [skill],
+      extensionLoading: { skills: { mode } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "Owned skill body" }) };
+    const runtime = createRuntime({ subagents: [worker, { ...worker, name: "sibling", privateSkills: [] }], host, pluginSkills: [] });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    try {
+      for (const agent of ["worker", "sibling"]) await taskTool(runtime).execute(agent, { agent, task: "Inspect." });
+      const [run, sibling] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.systemPrompt).toContain(skill.name);
+      expect(run.systemPrompt).not.toContain("Owned skill body");
+      expect(sibling.systemPrompt).not.toContain(skill.id);
+      expect(sibling.tools.some(t => t.name === "Skill")).toBe(false);
+      const parent = runtime as unknown as { toolCatalog: Map<string, unknown> };
+      expect(parent.toolCatalog.has("Skill")).toBe(false);
+      const tool = run.tools.find(t => t.name === "Skill")!;
+      await expect(tool.execute("wrong", { id: "subagent:other" })).rejects.toThrow("not available");
+      if (mode === "all") expect(await run.prepareSystemPrompt!(new AbortController().signal)).toContain("Owned skill body");
+      else await tool.execute("load", { id: skill.id });
+      expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({
+        toolName: "Skill", args: { id: skill.id }, backgroundSubagent: true,
+        backgroundDelegationId: run.delegationId, privateSkillOwner: worker.name, expertRole: worker.name,
+      }));
+    } finally { await runtime.dispose(); }
+  });
+
+  it("eagerly loads only selected skill bodies through the delegate's host scope, and rejects off-list calls", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"],
+      extensionLoading: { skills: { mode: "all", include: ["wanted"] } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "Full selected skill body" }) };
+    const runtime = createRuntime({
+      subagents: [worker], host,
+      pluginSkills: [{ id: "wanted", name: "Wanted skill" }, { id: "off-list", name: "Off list" }],
+    });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("eager-skill", { agent: "worker", task: "Read the instructions." });
+    const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+    expect(run.systemPrompt).not.toContain("Full selected skill body");
+    const prompt = await run.prepareSystemPrompt!(new AbortController().signal);
+    expect(prompt).toContain("Full selected skill body");
+    expect(prompt).not.toContain("off-list");
+    const skill = run.tools.find(tool => tool.name === "Skill")!;
+    await expect(skill.execute("off", { id: "off-list" })).rejects.toThrow("not available to this delegate");
+    const executions = host.call.mock.calls.filter(([method]) => method === "tools.execute");
+    expect(executions).toEqual([["tools.execute", expect.objectContaining({ toolName: "Skill", args: { id: "wanted" }, backgroundDelegationId: run.delegationId, expertRole: "worker" })]]);
     await runtime.dispose();
   });
 
@@ -12014,13 +12230,16 @@ describe("DesktopAgentRuntime subagents", () => {
       } as ProjectInstructions,
     });
 
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("explore", { agent: explorer.name, task: "Inspect the workspace." });
+    await taskTool(runtime).execute("review", { agent: pinned.name, task: "Review the diff." });
+    const [defaultRun, pinnedRun] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
     // No pin means the session's own provider; a pin means exactly that model.
-    expect((runtime as any).subagentProvider(explorer).modelId).toBe("local-model");
-    expect((runtime as any).subagentProvider(pinned).modelId).toBe("remote-model");
+    expect(defaultRun.provider.modelId).toBe("local-model");
+    expect(pinnedRun.provider.modelId).toBe("remote-model");
 
-    const readOnly = ((runtime as any).subagentGuidance(explorer.tools) as string[]).join(
-      "\n\n",
-    );
+    const readOnly = defaultRun.systemPrompt;
     expect(readOnly).toContain("prefer Read, Grep, and Glob");
     expect(readOnly).toContain(
       "Read accepts only an existing regular text file, never a directory",
@@ -12029,9 +12248,7 @@ describe("DesktopAgentRuntime subagents", () => {
     expect(readOnly).not.toContain("use Edit for one small unique replacement");
     expect(readOnly).toContain("Use project rules.");
 
-    const withShell = ((runtime as any).subagentGuidance(pinned.tools) as string[]).join(
-      "\n\n",
-    );
+    const withShell = pinnedRun.systemPrompt;
     expect(withShell).toContain("bash");
     expect(withShell).toContain("/scratch/session-1");
 
@@ -13488,6 +13705,46 @@ describe("DesktopAgentRuntime subagents", () => {
         agentName: "explorer",
       };
     }
+
+    it("resumes a follow delegate after local activation without an empty search catalog", async () => {
+      const worker: SubagentDefinition = {
+        ...explorer, source: "user", tools: ["Read"], extensionLoading: { plugins: { mode: "follow" } },
+      };
+      const name = "plugin_notes_find";
+      const runtime = createRuntime({
+        subagents: [worker], pluginTools: [{ name, pluginId: "notes", description: "Find notes", parameters: {} }],
+      });
+      subagentRuns.calls.length = 0;
+      subagentRuns.instances.length = 0;
+      subagentRuns.deferred = true;
+      const runs: import("./subagent.js").SubagentRunOptions[] = subagentRuns.calls;
+      try {
+        const started = await startTask(runtime, "follow-1", { agent: worker.name, task: "Find the notes." });
+        const first = runs[0];
+        const search = first.tools.find(tool => tool.name === "ToolSearch")!;
+        expect([...first.activeToolNames!()]).toEqual(["Read", "ToolSearch"]);
+        expect(first.systemPrompt).toContain(`- ${name}: Find notes`);
+        first.onEvent(delegateEnvelope("follow-1", {
+          type: "tool_start", toolCallId: "search-1", toolName: search.name, args: { query: name },
+        }));
+        const result = await search.execute("search-1", { query: name });
+        first.onEvent(delegateEnvelope("follow-1", { type: "tool_end", toolCallId: "search-1", result, isError: false }));
+        subagentRuns.resolveRun?.({ agentName: worker.name, status: "completed", report: "Done", turns: 1, toolCalls: 1 });
+        const id = (started.details as { delegationId: string }).delegationId;
+        const { delegations } = runtime as unknown as { delegations: Map<string, { status: string }> };
+        await vi.waitFor(() => expect(delegations.get(id)?.status).toBe("completed"));
+
+        const resumed = await startTask(runtime, "follow-2", { agent: worker.name, task: "Continue.", resume: id });
+        expect(resumed.details).toMatchObject({ resumedFrom: id });
+        const second = runs[1];
+        expect(second.tools.map(tool => tool.name)).toEqual(["Read", name]);
+        expect(second.systemPrompt).toContain(name);
+        expect(second.systemPrompt).not.toMatch(/ToolSearch|On-demand tools/);
+      } finally {
+        subagentRuns.deferred = false;
+        await runtime.dispose();
+      }
+    });
 
     it("resumes both settled delegates with their own isolated history", async () => {
       const runtime = createRuntime({ subagents: [explorer] });

@@ -6,7 +6,8 @@
  * suggestion about an empty draft ends the moment the draft stops being empty.
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { api } from "../../../../lib/api";
+import { IPC, type ComposerReferenceRequest } from "@pi-desktop/shared";
+import { api, invoke } from "../../../../lib/api";
 import { readComposerDraftRevision } from "../../../../lib/composer-draft-cache";
 import { useAppStore } from "../../../../stores/app-store";
 import { editorSelectionRange, readEditorValue } from "../editor";
@@ -58,6 +59,12 @@ export function usePluginComposerBridge(source: BridgeSource): void {
           references: fileReferencesRef.current,
         };
       },
+      readForAppend() {
+        const { inputBlocked, enabled, draftKey, referenceSessionId, valueRef, fileReferencesRef } = latest.current;
+        if (inputBlocked || enabled === false) return null;
+        // Both refs already include unrendered attachment and plugin writes.
+        return { draftKey, sessionId: referenceSessionId, text: valueRef.current, references: fileReferencesRef.current };
+      },
       focused() {
         const element = latest.current.ref.current;
         return element !== null && document.activeElement === element;
@@ -84,6 +91,19 @@ export function usePluginComposerBridge(source: BridgeSource): void {
     };
     handleRef.current = handle;
     const unregister = composerDraftBridge.register(handle);
+    const unsubscribeReference = window.piDesktop?.on?.(IPC.event.composerReference, (payload) => {
+      const request = payload as ComposerReferenceRequest;
+      if (!composerDraftBridge.isCurrent(handle)) return;
+      let ok = false;
+      try {
+        ok = request.sessionId === useAppStore.getState().activeSessionId && handle.canSuggest?.() === true &&
+          !(document.hasFocus() && handle.focused()) &&
+          composerDraftBridge.appendReference(handle, request);
+      } finally {
+        void invoke<boolean>(IPC.invoke.composerReferenceResult, request.requestId, ok)
+          .catch(() => console.warn("[composer] Reference acknowledgement unavailable"));
+      }
+    });
     composerSuggestion.selectSession(useAppStore.getState().activeSessionId ?? null);
     const unsubscribeSelection = useAppStore.subscribe((state, previous) => {
       if (state.activeSessionId !== previous.activeSessionId) {
@@ -95,6 +115,7 @@ export function usePluginComposerBridge(source: BridgeSource): void {
     const unregisterSuggestion = composerSuggestion.register(handle);
     return () => {
       handleRef.current = null;
+      unsubscribeReference?.();
       unsubscribeSelection();
       unregisterSuggestion();
       unregister();

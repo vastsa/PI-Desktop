@@ -7,7 +7,7 @@ export type BackgroundTool = {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  execute: (args: Record<string, unknown>) => Promise<string>;
+  execute: (args: Record<string, unknown>, toolCallId?: string) => Promise<string>;
 };
 
 type Gateway = {
@@ -65,11 +65,11 @@ function bindTool(name: string, pluginId: string, gateway: Gateway, check: () =>
   };
   return {
     name, description: tool.description, parameters: tool.schema,
-    async execute(args) {
+    async execute(args, toolCallId) {
       beforeDispatch();
       history.push(name);
       const value = await tool.execute(args, { signal: channel.signal, background: true, beforeDispatch,
-        runId: channel.runId, agentId, projectId: channel.projectId, sessionId: channel.sessionId });
+        runId: channel.runId, agentId, toolCallId, projectId: channel.projectId, sessionId: channel.sessionId });
       beforeDispatch();
       const result = typeof value === "string" ? value : JSON.stringify(value ?? null);
       if (result.length > 200000) reject("LIMIT_EXCEEDED");

@@ -18,6 +18,7 @@ import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, t
 import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
 import { walkWorkspaceGlob } from "./plugin-fs-glob";
+import { PluginProjectRoots, pickPluginDirectory } from "./plugin-project-roots";
 import {
   childExitHex,
   childExitLabel,
@@ -29,6 +30,8 @@ export { PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE };
 import { readDeclaredAccess, widenedFsScope } from "./plugin-dev-approval";
 export { widenedFsScope, readDevPluginDeclaration } from "./plugin-dev-approval";
 import { getModuleDirectory } from "./module-path";
+import { runtimeThemes } from "./plugin-runtime-themes";
+import { callDeadline, type PendingCall } from "./plugin-call-deadline";
 import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
   SESSION_WRITE_GRANTS,
@@ -107,6 +110,7 @@ import {
   PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS,
   PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS,
   type PluginSkillContrib,
+  type PluginThemePreviewInput,
   type PluginThemeVariableContrib,
   type PluginToolExecContext,
 } from "@pi-desktop/plugin-sdk";
@@ -135,6 +139,7 @@ import {
 import { pluginChildEnv } from "./child-process-env";
 import {
   readThemeAssetBytes,
+  canPreviewThemeAsset,
   resolveAbsoluteThemeAssetPath,
   resolvePackageThemeAssetPath,
   themeAssetGroupWithinBudget,
@@ -398,6 +403,9 @@ export type PluginHostServices = {
    * plugin panel can switch the shell theme without opening Settings.
    */
   setThemePreference?: (theme: string) => Promise<void>;
+  previewTheme?: (owner: string, input: PluginThemePreviewInput, approvedAssets: string[]) => Promise<Record<string, unknown>>;
+  trialTheme?: (theme: string) => Promise<{ confirmed: boolean }>;
+  releaseThemePreview?: (owner: string) => void;
   /**
    * Broadcast that this plugin's contributed themes changed (runtime upsert /
    * remove). Host should notify the renderer and refresh panel appearance.
@@ -629,6 +637,8 @@ const HOST_API_ALLOWLIST = new Set([
   "app.getAppearance",
   "app.getCapabilities",
   "app.setTheme",
+  "themes.preview",
+  "themes.trial",
   "themes.upsert",
   "themes.remove",
   "themes.list",
@@ -860,12 +870,6 @@ const MAX_WRITE_LEDGER_ENTRIES = 2000;
 /** Host-owned file inside the plugin's data dir; the plugin API cannot reach it. */
 const WRITE_LEDGER_FILE = "fs-write-ledger.json";
 
-type PendingCall = {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
-
 export type LoadedPlugin = {
   sessionContextKey?: string;
   sessionContextGeneration?: number;
@@ -880,6 +884,7 @@ export type LoadedPlugin = {
   legacyFs: string[];
   /** Directory the user picked for this plugin's `userSelected` root, if any. */
   userRoot?: string;
+  projectRoots: PluginProjectRoots;
   /** Timestamps of recent deletes, backing the rate brake. */
   deletes: number[];
   /** Memory-only grants created by a real panel drop gesture. */
@@ -1626,11 +1631,12 @@ export class PluginRuntime {
    * The upsert is a message, not a file write, so a theme can pick up a new image
    * without the plugin reloading.
    */
-  private externalThemeAsset(loaded: LoadedPlugin, target: string): string | null {
+  private externalThemeAsset(loaded: LoadedPlugin, target: string, purpose: "upsert" | "preview"): string | null {
     const key = normalizeThemeAssetPath(target);
     if (!key || !isExternalThemeAssetPath(key)) return null;
     const absolute = resolveAbsoluteThemeAssetPath(key);
     if (!absolute) return null;
+    if (purpose === "preview" && !canPreviewThemeAsset(absolute, [loaded.path, this.pluginDataDir(loaded.manifest.id)])) return null;
     let stats: Stats;
     try {
       stats = statSync(absolute);
@@ -2118,8 +2124,9 @@ export class PluginRuntime {
 
   broadcastEvent(event: string, args: unknown[] = [], filter?: (pluginId: string) => boolean): void {
     for (const loaded of this.loaded.values()) {
+      if (event === "workspace:changed" || event === "session:activated") loaded.projectRoots.refresh(this.services);
       if (filter && !filter(loaded.manifest.id)) continue;
-      if ((event === "session:turnStarted" || event === "session:userMessagePersisted") &&
+      if (["session:turnStarted", "session:userMessagePersisted", "session:referencesSubmitted"].includes(event) &&
           (!filter || loaded.disposing || !loaded.permissions.has("session.observe"))) continue;
       try {
         loaded.child?.postMessage({ t: "event", event, args });
@@ -2304,6 +2311,7 @@ export class PluginRuntime {
       legacyFs: access.legacy,
       deletes: [],
       dropGrants: new Map(),
+      projectRoots: new PluginProjectRoots(),
       child,
       mcpClients: [],
       pending: new Map(),
@@ -2683,6 +2691,7 @@ export class PluginRuntime {
     if (artifactChannels.includes(channel)) return this.dispatchHostCall(loaded, channel, [payload]);
     const api = this.hostApi(loaded);
     switch (channel) {
+      case "fs.projectRoot": throw apiError("PERMISSION_DENIED", "Plugin process only");
       case "ui.showToast":
         await api.ui.showToast(String(payload?.message ?? ""), payload?.level as any);
         return { ok: true };
@@ -2888,21 +2897,21 @@ export class PluginRuntime {
         loaded.pending.get(id)?.reject(error);
       };
       const cleanup = () => {
-        clearTimeout(timer);
+        deadline.close();
         clearTimeout(abortFallback);
         abortFallback = undefined;
         loaded.pending.delete(id);
         signal?.removeEventListener("abort", abort);
       };
-      const timer = setTimeout(() => {
+      const deadline = callDeadline(message.method === "panel.invoke", timeoutMs, () => {
         const error = apiError("TIMEOUT", `plugin ${loaded.manifest.id} did not answer ${String(message.t)}`);
         loaded.pending.get(id)?.reject(error);
         cancelChild(error);
-      }, timeoutMs);
+      });
       loaded.pending.set(id, {
         resolve: (value) => { cleanup(); resolvePromise(value); },
         reject: (error) => { cleanup(); rejectPromise(error); },
-        timer,
+        deadline,
       });
       signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -2923,8 +2932,6 @@ export class PluginRuntime {
     if (message.t === "res") {
       const entry = loaded.pending.get(message.id);
       if (!entry) return;
-      loaded.pending.delete(message.id);
-      clearTimeout(entry.timer);
       if (message.ok) entry.resolve(message.value);
       else entry.reject(apiError(message.error?.code ?? "UNKNOWN", message.error?.message ?? "plugin call failed"));
       return;
@@ -2956,7 +2963,10 @@ export class PluginRuntime {
             if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
             return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
           }
-          return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
+          const parent = message.api === "themes.trial" && typeof message.panelCallId === "string"
+            ? loaded.pending.get(message.panelCallId) : undefined;
+          const result = this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
+          return parent ? parent.deadline.waitForTrial(result) : result;
         })
           .then((value) =>
             loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
@@ -2991,6 +3001,15 @@ export class PluginRuntime {
       this.assertPermission(loaded, permission);
     });
     switch (api) {
+      case "fs.projectRoot": {
+        const verify = () => {
+          if (this.disposed || loaded.disposing || this.loaded.get(pluginId) !== loaded) throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
+          this.assertPermission(loaded, "fs.read");
+          this.assertPermission(loaded, "fs.write");
+        };
+        return loaded.projectRoots.invoke(args, loaded, this.services, verify,
+          path => this.isProtectedPath(path) || isDeniedFsPath(path), this.inFlightTool(pluginId)?.sessionId);
+      }
       case "commands.register": {
         const descriptor = (args[0] ?? {}) as {
           id?: string;
@@ -3280,8 +3299,11 @@ export class PluginRuntime {
                       name,
                       args: toolArgs,
                       sessionId,
-                      ...(ctx?.background ? { runId: ctx.runId, agentId: ctx.agentId, projectId: ctx.projectId } : {}),
+                      ...(ctx?.background ? { runId: ctx.runId, projectId: ctx.projectId } : {}),
                       turnId: ctx?.turnId,
+                      agentId: ctx?.agentId,
+                      agentRole: ctx?.agentRole,
+                      toolCallId: ctx?.toolCallId,
                       mode: ctx?.mode,
                       modelKey: ctx?.modelKey,
                       thinkingLevel: ctx?.thinkingLevel,
@@ -3705,7 +3727,6 @@ export class PluginRuntime {
   }
   private rejectPending(loaded: LoadedPlugin, error: Error): void {
     for (const entry of loaded.pending.values()) {
-      clearTimeout(entry.timer);
       entry.reject(error);
     }
     loaded.pending.clear();
@@ -3867,6 +3888,7 @@ export class PluginRuntime {
   }
 
   private clearContributions(pluginId: string): void {
+    this.services.releaseThemePreview?.(pluginId);
     for (const [id, cmd] of this.commands) {
       if (cmd.pluginId === pluginId) this.commands.delete(id);
     }
@@ -5853,70 +5875,13 @@ export class PluginRuntime {
         },
       },
       themes: {
-        upsert: async (input: {
-          id: string;
-          label: string;
-          base: "light" | "dark";
-          css: string;
-        }) => {
-          this.assertPermission(loaded, "ui.theme");
-          const themeId = String(input?.id ?? "").trim();
-          if (!THEME_LOCAL_ID_PATTERN.test(themeId)) {
-            throw apiError(
-              "INVALID_ARGUMENT",
-              `theme id must match [a-zA-Z][a-zA-Z0-9_-]{0,63}: ${themeId}`,
-            );
-          }
-          const base = input?.base === "light" ? "light" : "dark";
-          const label = String(input?.label ?? "").trim() || themeId;
-          const rawCss = String(input?.css ?? "");
-          const sanitized = sanitizeThemeCss(rawCss, THEME_CSS_MAX_BYTES, (target) =>
-            this.externalThemeAsset(loaded, target),
-          );
-          if (!sanitized.ok) {
-            throw apiError("INVALID_ARGUMENT", sanitized.error);
-          }
-          const id = pluginThemeId(pluginId, themeId);
-          const previous = this.themes.get(id);
-          this.themes.set(id, {
-            id,
-            pluginId,
-            themeId,
-            label,
-            base,
-            css: sanitized.css,
-            ...(previous?.windowBackground ? { windowBackground: previous.windowBackground } : {}),
-            ...(previous?.windowCornerRadius !== undefined
-              ? { windowCornerRadius: previous.windowCornerRadius }
-              : {}),
-          });
-          this.services.onPluginThemesChanged?.(pluginId);
-          this.services.audit?.({
-            pluginId,
-            api: "themes.upsert",
-            ok: true,
-            themeId,
-            ts: Date.now(),
-          });
-        },
-        remove: async (themeId: string) => {
-          this.assertPermission(loaded, "ui.theme");
-          const local = String(themeId ?? "").trim();
-          const id = local.startsWith("plugin:") ? local : pluginThemeId(pluginId, local);
-          const existing = this.themes.get(id);
-          if (!existing || existing.pluginId !== pluginId) {
-            throw apiError("NOT_FOUND", `theme not found: ${local}`);
-          }
-          this.themes.delete(id);
-          this.services.onPluginThemesChanged?.(pluginId);
-          this.services.audit?.({
-            pluginId,
-            api: "themes.remove",
-            ok: true,
-            themeId: existing.themeId,
-            ts: Date.now(),
-          });
-        },
+        ...runtimeThemes({
+          pluginId, themes: this.themes, services: () => this.services,
+          localId: THEME_LOCAL_ID_PATTERN, error: apiError,
+          authorize: () => this.assertPermission(loaded, "ui.theme"),
+          asset: target => this.externalThemeAsset(loaded, target, "upsert"),
+          previewAsset: target => this.externalThemeAsset(loaded, target, "preview"),
+        }),
         list: async () => {
           this.assertPermission(loaded, "ui.theme");
           return this.getThemes()
@@ -6676,29 +6641,15 @@ export class PluginRuntime {
         },
         requestDirectory: async () => {
           this.assertPermission(loaded, "fs.read");
-          const picker = this.services.pickDirectory;
-          if (!picker) throw apiError("UNSUPPORTED", "no directory picker is available");
-          const picked = await picker({ pluginId, pluginName: loaded.manifest.name });
+          const picked = await pickPluginDirectory(this.services, loaded.manifest);
           if (!picked) {
-            this.services.audit?.({
-              pluginId,
-              api: "fs.requestDirectory",
-              ok: false,
-              errorCode: "CANCELLED",
-              ts: Date.now(),
-            });
+            this.services.audit?.({ pluginId, api: "fs.requestDirectory", ok: false, errorCode: "CANCELLED", ts: Date.now() });
             return null;
           }
           // Replaces any earlier pick: one root at a time keeps what the plugin
           // can reach the same thing the user last pointed at.
           loaded.userRoot = resolve(picked);
-          this.services.audit?.({
-            pluginId,
-            api: "fs.requestDirectory",
-            ok: true,
-            ts: Date.now(),
-            path: loaded.userRoot,
-          });
+          this.services.audit?.({ pluginId, api: "fs.requestDirectory", ok: true, ts: Date.now(), path: loaded.userRoot });
           return { path: loaded.userRoot, name: basename(loaded.userRoot) };
         },
       },

@@ -37,6 +37,11 @@ instructions, plugin installation intent, scheduled automations,
 and optional project memory. Credentials are opt-in. Provider API keys and MCP
 environment variables/headers are included only when the credential category
 is selected; OAuth access/refresh tokens and cookies are never exported.
+Private skills imported by a custom subagent are device-local. Capture omits
+package contents, ownership metadata and private selection IDs. Apply ignores
+import tickets and remote private IDs, and preserves local exclusions when
+merging public Skill rules. Syncing a role never installs its private packages.
+
 The instruction adapter reads only the fixed global `~/.pi/agent/AGENTS.md`
 and each registered project's root `AGENTS.md`; it does not scan nested
 repositories or arbitrary files. Imported instruction files are written only

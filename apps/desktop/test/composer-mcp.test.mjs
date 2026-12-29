@@ -27,6 +27,22 @@ test("slash source lists only ready MCP servers in the current project without c
   assert.doesNotMatch(JSON.stringify(mcp), /secret|private.invalid/);
 });
 
+test("subagent skill picker reads skill metadata without connecting MCP servers", async () => {
+  const handlers = new Map();
+  registerComposerIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    optionalWorkspaceRoot: async () => "/repo",
+    plugins: { listLoaded: () => [], getSkills: () => [{ pluginId: "docs", id: "docs/read", name: "Read" }] },
+    activeUserSkills: async () => [], pluginActiveInProject: () => true,
+    refreshUserMcp: () => assert.fail("catalog must not refresh MCP"),
+    userMcp: { toolsForProject: () => assert.fail("catalog must not start MCP") },
+  });
+  const { IPC: channels } = await import("@pi-desktop/shared");
+  const { commands } = await handlers.get(channels.invoke.composerCommands)({ skillsOnly: true });
+  assert.ok(commands.every(command => command.kind === "skill"));
+  assert.ok(commands.some(command => command.skillId === "docs/read"));
+});
+
 const { expandMcpInvocation } = await import("../electron/main/composer-mcp.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY } = await import("../electron/main/agent-host-bridge.ts");

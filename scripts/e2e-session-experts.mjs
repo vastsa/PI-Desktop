@@ -35,12 +35,7 @@ import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin
 import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { startSessionExpertsStub, TOOLS } from "./e2e/session-experts-stub.mjs";
-import {
-  hasSettledParent,
-  readMessagesWithReply,
-  readSessionExpertKv,
-  waitForTurnRelease,
-} from "./e2e/session-experts-fixtures.mjs";
+import { hasSettledParent, readSessionExpertKv, waitForTurnRelease } from "./e2e/session-experts-fixtures.mjs";
 
 const root = repositoryRoot();
 const runRoot = mkdtempSync(join(realpathSync(tmpdir()), "pi-experts-e2e-"));
@@ -302,6 +297,19 @@ function upgradeCargoReleasePluginOnDisk() {
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 }
 
+/** The transcript once Main released the turn and its final reply is stored. */
+async function settledMessages(renderer, control, sessionId, beforeCount = 0) {
+  await waitForTurnRelease(renderer, sessionId);
+  let msgs = [];
+  const flushDeadline = Date.now() + 5_000;
+  while (Date.now() < flushDeadline) {
+    msgs = await control.messages(sessionId);
+    if (hasSettledParent(msgs.slice(beforeCount))) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return msgs;
+}
+
 async function runPromptAndWait(renderer, control, sessionId, content, expectError = false) {
   const beforeMsgs = await control.messages(sessionId).catch(() => []);
   const beforeCount = beforeMsgs.length;
@@ -318,15 +326,7 @@ async function runPromptAndWait(renderer, control, sessionId, content, expectErr
     throw new Error(`agent.prompt failed: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, 45_000, res?.data?.turnId);
-  await waitForTurnRelease(renderer, sessionId);
-  let msgs = [];
-  const flushDeadline = Date.now() + 5_000;
-  while (Date.now() < flushDeadline) {
-    msgs = await control.messages(sessionId);
-    if (hasSettledParent(msgs.slice(beforeCount))) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return { ok: true, res, messages: msgs };
+  return { ok: true, res, messages: await settledMessages(renderer, control, sessionId, beforeCount) };
 }
 
 async function startApp(electronBinary, hostBin) {
@@ -551,7 +551,7 @@ async function main() {
     );
     await control.waitForTurn(rustV2SessionId, 45_000);
 
-    const rustV2Msgs = await readMessagesWithReply(() => control.messages(rustV2SessionId), "V2-VERIFIED");
+    const rustV2Msgs = await settledMessages(renderer, control, rustV2SessionId);
     const ptcRequests = stub.requests.filter((r) => r.prompt.includes("SCENARIO:RUST_V2_PTC"));
     const directToolExpanded = ptcRequests.some((r) => r.directTools.includes(TOOLS.rustV2Scan));
     const ffiLeakedToMain = ptcRequests.some((r) => r.directTools.includes(TOOLS.rustV2Ffi));

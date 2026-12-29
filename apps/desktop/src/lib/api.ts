@@ -123,6 +123,7 @@ import type {
   BuiltinSkillRecord,
   UserSkillInput,
   UserSkillRecord,
+  SubagentPrivateSkill,
   UserSubagentInput,
   UserSubagentRecord,
   SubagentDefinition,
@@ -362,6 +363,8 @@ declare global {
       onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
+      /** Set in a browser on another device: this computer's file manager and dialogs are out of reach. */
+      remote?: boolean;
       /** Authoritative OS locale passed from the main process at window creation. */
       locale?: string;
       /**
@@ -1490,7 +1493,7 @@ export const api = {
     invoke<{ plugin?: PluginSummary }>(IPC.invoke.pluginSetScope, { id, scope }),
 
   // --- MCP servers the user owns -------------------------------------------
-  listMcpServers: (query?: AgentCapabilityQuery) =>
+  listMcpServers: (query?: AgentCapabilityQuery & { catalogOnly?: boolean }) =>
     invoke<{ servers: McpServerRecord[]; statuses: McpServerStatus[] }>(
       IPC.invoke.mcpList,
       query,
@@ -1522,6 +1525,9 @@ export const api = {
   /** Launch browser-based OAuth 2.1 authorization flow for an HTTP MCP server. */
   startMcpOAuth: (id: string, query?: Partial<AgentCapabilityQuery>) =>
     invoke<{ ok: boolean; loginId: string }>(IPC.invoke.mcpOauthStart, { id, ...query }),
+  /** The address the browser ended on, from a device that could not open it. */
+  respondMcpOAuth: (payload: { loginId: string; url: string }) =>
+    invoke<{ ok: boolean }>(IPC.invoke.mcpOauthRespond, payload),
   cancelMcpOAuth: (payload: { loginId?: string; id?: string }) =>
     invoke<{ ok: boolean }>(IPC.invoke.mcpOauthCancel, payload),
   /** Accept a pasted `mcpServers` block; bad entries are reported, not fatal. */
@@ -1664,6 +1670,8 @@ export const api = {
       diagnostics: string[];
       projectPath: string | null;
     }>(IPC.invoke.subagentCatalog, query),
+  previewSubagentSkill: (sourceKind: "file" | "dir") =>
+    invoke<{ canceled: true } | { skill: SubagentPrivateSkill }>(IPC.invoke.subagentSkillPreview, { sourceKind }),
   createUserSubagent: (subagent: UserSubagentInput) =>
     invoke<{ subagent: UserSubagentRecord }>(IPC.invoke.subagentCreate, subagent),
   updateUserSubagent: (id: string, subagent: Omit<UserSubagentInput, "id">) =>
@@ -1906,7 +1914,7 @@ export const api = {
    * The merged `/` source. `mode` asks for that mode's private skills too, so a
    * mode switch in the composer shows the skills the new mode actually offers.
    */
-  composerCommands: (query?: { mode?: string; sessionId?: string }) =>
+  composerCommands: (query?: { mode?: string; sessionId?: string; skillsOnly?: boolean }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
       query,

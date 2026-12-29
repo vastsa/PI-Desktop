@@ -1,9 +1,8 @@
 import { createWorkspaceFiles } from "./workspace-files.js";
 import { createWorkspacePluginFiles } from "./plugin-workspace-files.js";
 import { createWorkspaceTools } from "./workspace-tools.js";
-import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import {
   RacpError,
@@ -11,9 +10,9 @@ import {
   type SessionSummary,
 } from "@pi-desktop/agent-host";
 import {
-  collectWorkspaceDiff,
-  listDir,
-  readWorkspaceFile,
+  browseDirectories,
+  canonicalDirectory,
+  sessionWorkspaceAccess,
   withSessionProjectIds,
   type HostRpc,
   type HostSessionRecord,
@@ -29,15 +28,6 @@ import type { RacpProjectSummary } from "@pi-desktop/shared";
 
 /** A project row as host-core lists it. */
 type ProjectRow = { id: number; path: string; name: string; pinned?: boolean };
-
-/** Directory names never offered by the folder picker. */
-const HIDDEN_BROWSE_NAMES = new Set([
-  ".git",
-  "node_modules",
-  "__pycache__",
-  ".Trash",
-]);
-const MAX_BROWSE_ENTRIES = 500;
 
 function hostError(error: unknown): never {
   const code =
@@ -236,21 +226,6 @@ export function createSessionCatalog(
   };
 }
 
-async function canonicalDirectory(path: string): Promise<string> {
-  if (!isAbsolute(path))
-    throw new RacpError("INVALID_ARGUMENT", "path must be absolute");
-  let real: string;
-  try {
-    real = await realpath(path);
-  } catch {
-    throw new RacpError("REMOTE_PATH_NOT_FOUND", `no such directory: ${path}`);
-  }
-  const info = await stat(real).catch(() => null);
-  if (!info?.isDirectory())
-    throw new RacpError("REMOTE_PATH_NOT_FOUND", `not a directory: ${path}`);
-  return real;
-}
-
 /** Projects over host-core: registration canonicalizes on the Host (D448). */
 export function createProjectCatalog(
   deps: HostOperationsDeps,
@@ -277,85 +252,19 @@ export function createProjectCatalog(
         throw new RacpError("INTERNAL", "projects.create returned no project");
       return { ...projectSummary(result.project), path: result.project.path };
     },
-    async browse(path) {
-      const target = await canonicalDirectory(path ?? browseRoot);
-      const rootReal = await realpath(browseRoot).catch(() => browseRoot);
-      if (
-        target !== rootReal &&
-        !target.startsWith(rootReal.endsWith("/") ? rootReal : `${rootReal}/`)
-      ) {
-        throw new RacpError(
-          "REMOTE_PATH_FORBIDDEN",
-          "path is outside the browsable root",
-        );
-      }
-      const dirents = await readdir(target, { withFileTypes: true }).catch(
-        () => {
-          throw new RacpError("REMOTE_PATH_FORBIDDEN", `cannot read ${target}`);
-        },
-      );
-      const entries = dirents
-        .filter(
-          (dirent) =>
-            dirent.isDirectory() &&
-            !HIDDEN_BROWSE_NAMES.has(dirent.name) &&
-            !dirent.name.startsWith("."),
-        )
-        .map((dirent) => ({
-          name: dirent.name,
-          path: join(target, dirent.name),
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .slice(0, MAX_BROWSE_ENTRIES);
-      const parent = target === rootReal ? undefined : dirname(target);
-      return { path: target, ...(parent ? { parent } : {}), entries };
-    },
+    browse: (path) => browseDirectories(path, browseRoot),
   };
 }
 
 /** Workspace reads against the session's durable root, on the Host's filesystem. */
-export function createWorkspaceAccess(
-  deps: HostOperationsDeps,
-): RacpWorkspaceAccess {
-  const { getHost } = deps;
-  async function sessionRoot(sessionId: string): Promise<string> {
-    const host = requireHost(getHost);
-    const result = await host
-      .call<{ session?: HostSessionRecord | null }>("session.get", {
-        id: sessionId,
-        messageLimit: 1,
-      })
+export function createWorkspaceAccess(deps: HostOperationsDeps): RacpWorkspaceAccess {
+  return sessionWorkspaceAccess(async (sessionId) => {
+    const { session } = await requireHost(deps.getHost)
+      .call<{ session?: HostSessionRecord | null }>("session.get", { id: sessionId, messageLimit: 1 })
       .catch(hostError);
-    if (!result.session)
-      throw new RacpError("NOT_FOUND", `session ${sessionId} is unknown`);
-    const root = result.session.projectPath?.trim();
-    if (!root)
-      throw new RacpError("CONFLICT", "the session has no project root");
-    return root;
-  }
-  const forbidden = (error: unknown): never => {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/escapes workspace root|outside allowed roots/.test(message))
-      throw new RacpError("REMOTE_PATH_FORBIDDEN", message);
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT")
-      throw new RacpError("REMOTE_PATH_NOT_FOUND", message);
-    if (/not a file/.test(message))
-      throw new RacpError("INVALID_ARGUMENT", message);
-    throw new RacpError("INTERNAL", message);
-  };
-  return {
-    async list(sessionId, path) {
-      const root = await sessionRoot(sessionId);
-      return { entries: await listDir(root, path).catch(forbidden) };
-    },
-    async read(sessionId, path) {
-      const root = await sessionRoot(sessionId);
-      return readWorkspaceFile(root, path).catch(forbidden);
-    },
-    async diff(sessionId) {
-      return collectWorkspaceDiff(await sessionRoot(sessionId));
-    },
-  };
+    if (!session) throw new RacpError("NOT_FOUND", `session ${sessionId} is unknown`);
+    return session;
+  });
 }
 
 export function createHostOperations(

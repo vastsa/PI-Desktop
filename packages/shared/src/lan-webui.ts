@@ -2,6 +2,7 @@
  * The direct-to-Desktop LAN browser profile (proposed WebUI MVP).
  * No native paths, host RPC or provider secrets cross this boundary.
  */
+import type { RacpDevice, RacpRole } from "./racp.js";
 import type { SessionThinkingLevel } from "./types.js";
 
 export const LAN_TEMPORARY_PROJECT = "__temporary__";
@@ -133,9 +134,26 @@ export interface LanDevice {
   id: string;
   label: string;
   lastActiveAt: number;
-  /** Whether this device can decide one-time approvals for its own turns. */
-  toolApprovals?: boolean;
+  kind: RacpDevice["kind"];
+  roles: RacpRole[];
 }
+/** The access levels Settings offers, as role sets (ADR racp-unified-control). */
+export const DEVICE_ACCESS_LEVELS = {
+  view: ["viewer"],
+  operate: ["controller"],
+  approve: ["controller", "approver"],
+  full: ["owner"],
+} as const satisfies Record<string, readonly RacpRole[]>;
+export type DeviceAccessLevel = keyof typeof DEVICE_ACCESS_LEVELS;
+
+export function deviceAccessLevel(roles: readonly RacpRole[]): DeviceAccessLevel {
+  if (roles.includes("owner")) return "full";
+  if (roles.includes("controller")) return roles.includes("approver") ? "approve" : "operate";
+  return "view";
+}
+
+export const mayApprove = (roles: readonly RacpRole[]): boolean => roles.includes("owner") || roles.includes("approver");
+
 export interface LanInterface {
   address: string;
   name: string;
@@ -154,7 +172,7 @@ export type PublicWebUiAction =
   | { kind: "public"; action: "password"; password: string }
   | { kind: "public"; action: "stop" | "retry" }
   | { kind: "public"; action: "revoke"; id: string }
-  | { kind: "public"; action: "setToolApprovals"; id: string; enabled: boolean };
+  | { kind: "public"; action: "setRoles"; id: string; roles: RacpRole[] };
 export interface LanAdminView {
   publicAccess?: PublicWebUiView;
   /** Saved preference; a failed bind can leave the service enabled but not running. */
@@ -165,16 +183,20 @@ export interface LanAdminView {
   address: string | null;
   port: number | null;
   code: { value: string; expiresAt: number } | null;
+  /** The QR payload an installed app scans. It holds a single-use secret. */
+  appPairing?: { uri: string; expiresAt: number } | null;
   devices: LanDevice[];
   interfaces: LanInterface[];
   error: string | null;
 }
 export type LanAdminAction =
   | PublicWebUiAction
-  | { kind: "state" | "stop" | "issueCode" }
+  | { kind: "state" | "stop" | "issueCode" | "issueAppPairing" }
+  /** New Host key: every paired app is removed and must scan again. */
+  | { kind: "resetAppKey" }
   | { kind: "start"; address: string; port: number }
   | { kind: "revoke"; id: string }
-  | { kind: "setToolApprovals"; id: string; enabled: boolean }
+  | { kind: "setRoles"; id: string; roles: RacpRole[] }
   /** The renderer applied organization patches up to `seq`. */
   | { kind: "ack"; seq: number };
 
