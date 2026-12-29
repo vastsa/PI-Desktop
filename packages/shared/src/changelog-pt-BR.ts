@@ -2,6 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Abra um editor de plugin compatível em uma janela separada e encaixe-o novamente sem perder suas alterações.",
+      "Experimente um tema de plugin por 15 segundos. Se você não confirmar, o tema anterior será restaurado automaticamente.",
+      "Cole na mensagem o link de uma sessão de outro projeto local para compartilhar um trecho da conversa.",
+      "Veja uma prévia da habilidade antes de importá-la para um único subagente personalizado. As outras funções não a herdam.",
+      "Gerencie modelos e altere as configurações de conversa e comportamento em um navegador pareado com controle total.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

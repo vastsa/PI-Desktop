@@ -2209,7 +2209,13 @@ route:
 - opening it records a history entry with the view, so back / forward reopen
   the same plugin page; activating the open entry again goes back, like the
   marketplace entry, and returning to the conversation keeps its draft, work
-  panel, and selection (no new conversation is created).
+  panel, and selection (no new conversation is created). The host header's
+  Close button returns using the same history action (or the conversation
+  when no back history exists). With the sidebar collapsed, the page header
+  leaves the expand-sidebar and new-task controls unobstructed; on Windows
+  and Linux its drag rectangle also leaves the window controls clear. On all
+  platforms the fixed work-panel toggle and the page Close button have
+  separate hit rectangles, whether the sidebar is open or collapsed.
 - a page whose view is no longer offered (plugin disabled or uninstalled, view
   grant revoked, plugin not active in the current project) returns to the
   conversation and leaves the history, so back / forward cannot reopen it.

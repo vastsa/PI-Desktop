@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
+  the shell controls clear and provide a Close action in the page header (#3279).
+
 - Fixed plugin agent runs stopping on correctable tool errors, losing track of
   queued follow-ups, or reporting a settled answer as cancelled during save.
   Runs now report sanitized failures and bound retries for safe model requests.
