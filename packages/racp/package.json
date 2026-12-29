@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@pi-desktop/agent-host": "workspace:*",
+    "@pi-desktop/racp-client": "workspace:*",
     "@pi-desktop/shared": "workspace:*",
     "typebox": "^1.3.13",
     "ws": "8.21.1"

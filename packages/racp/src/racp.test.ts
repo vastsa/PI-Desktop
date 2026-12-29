@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpRole, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
 
 import { hashToken, newDeviceToken, newPairingToken } from "./auth.js";
-import { RacpClient } from "./client.js";
+import { RacpClient } from "@pi-desktop/racp-client";
 import { MemoryLink, OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
 
 function envelope(sessionId: string, turnId: string, event: AgentEventEnvelope["event"]): AgentEventEnvelope {

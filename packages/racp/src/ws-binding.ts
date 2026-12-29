@@ -6,7 +6,7 @@ import { RACP_WS_PATH, RACP_WS_SUBPROTOCOL } from "@pi-desktop/shared";
 import { WebSocket, WebSocketServer } from "ws";
 
 import { isLoopbackAddress, type DeviceTokenAuthenticator } from "./auth.js";
-import type { ClientTransport, ClientTransportFactory } from "./client.js";
+import type { ClientTransport, ClientTransportFactory } from "@pi-desktop/racp-client";
 import type { RacpServer, ServerConnectionTransport } from "./server.js";
 
 export type WsBindingOptions = {
