@@ -37,13 +37,13 @@ type Upload = {
 };
 
 /** The client's label, safe as part of a file name. The bytes decide the extension. */
-export function storedAttachmentName(name: string, extension: string): string {
+function storedAttachmentName(name: string, extension: string): string {
   const original = basename(name, extname(name));
   return `${[...original].slice(0, 48).join("").replace(/[^\p{L}\p{N}_-]+/gu, "_") || "file"}${extension}`;
 }
 
 /** A client-supplied MIME type cannot turn arbitrary bytes into model image input. */
-export function classifyUpload(name: string, head: Uint8Array): { extension: string; kind: "image" | "file" } {
+function classifyUpload(name: string, head: Uint8Array): { extension: string; kind: "image" | "file" } {
   if (!isSvgAttachment(undefined, name) && probeImageDimensions(head)) {
     const first = head[0];
     return { extension: first === 0x89 ? ".png" : first === 0xff ? ".jpg" : first === 0x47 ? ".gif" : ".webp", kind: "image" };
@@ -63,7 +63,7 @@ async function safeDirectory(parent: string, name: string): Promise<string> {
 }
 
 /** `scratch/<sessionId>` under the data root, created without following links. */
-export async function sessionScratchDirectory(dataDir: string, sessionId: string): Promise<string> {
+async function sessionScratchDirectory(dataDir: string, sessionId: string): Promise<string> {
   if (!SAFE_SESSION_ID.test(sessionId)) throw new RacpError("INVALID_ARGUMENT", "invalid session id");
   return safeDirectory(await safeDirectory(await realpath(dataDir), "scratch"), sessionId);
 }

@@ -391,10 +391,9 @@ async function reverseProxy(t, origin, cert) {
 async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
-  const fake = desktop({ dataDir: temp, racp: true });
+  const fake = desktop({ dataDir: temp });
   prepare?.(fake);
   const server = createLanServer({
-    handler: fake.workspace,
     racp: fake.racpHost,
     assets: await assets(),
     publicVerifier: password ? await makeVerifier(password) : undefined,

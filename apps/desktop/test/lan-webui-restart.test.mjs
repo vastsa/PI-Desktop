@@ -7,7 +7,7 @@ import { text } from "node:stream/consumers";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { browser, desktop } from "./helpers/lan-webui-fixture.mjs";
+import { browser, connectPage, desktop } from "./helpers/lan-webui-fixture.mjs";
 
 const { createLanWebUiService } = await import("../electron/main/lan-webui/service.ts");
 const { clientAddress, createPublicLogin, makeVerifier, PUBLIC_LOGIN_MAX_CLIENTS } = await import("../electron/main/lan-webui/public-auth.ts");
@@ -24,11 +24,12 @@ async function setup(t, { now } = {}) {
   const { port } = reservation;
   await reservation.close();
   const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-restart-"));
-  const fixture = desktop();
-  const launch = () => createLanWebUiService({ workspace: fixture.workspaceDeps, dataDir, assets: () => new Map(), sendToRenderer: () => {}, log: () => {}, now });
+  const fixture = desktop({ dataDir });
+  const launch = () => createLanWebUiService({ createRacpHost: fixture.createRacpHost, workspace: fixture.workspaceDeps, dataDir, assets: () => new Map(), sendToRenderer: () => {}, log: () => {}, now });
   let service = launch();
   t.after(async () => {
     await service.dispose();
+    fixture.racpHost.dispose();
     fixture.workspace.dispose();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -53,9 +54,9 @@ async function setup(t, { now } = {}) {
       const [cookie] = response.headers.getSetCookie()[0].split(";");
       const auth = { Cookie: cookie, Connection: "close" };
       // Keep the original cookie even after logout to test host-side revocation.
-      const me = await fetch(`${origin}/v1/me`, { headers: auth }).then((response) => response.json());
+      const me = await fetch(`${origin}/session`, { headers: auth }).then((response) => response.json());
       const phone = browser(origin);
-      return { id: me.access.deviceId, auth, csrf: me.csrf, request: (method, path, body, extra) => phone.request(method, path, body, { ...auth, "X-CSRF-Token": me.csrf, ...extra }) };
+      return { id: me.access.deviceId, auth, csrf: me.csrf, connect: () => connectPage(t, origin, cookie), request: (method, path, body, extra) => phone.request(method, path, body, { ...auth, "X-CSRF-Token": me.csrf, ...extra }) };
     },
   };
 }
@@ -155,7 +156,8 @@ test("public access accepts changing HTTPS hosts but isolates sessions, credenti
     assert.equal((await publicRequest(lan, host, "/login", { body: { password }, headers })).status, 403);
   }
   assert.equal((await publicRequest(lan, host, "/pair", { body: { code: "123456" } })).status, 404);
-  assert.equal((await publicRequest(lan, host, "/v1/projects")).status, 401);
+  assert.equal((await publicRequest(lan, host, "/session")).status, 401);
+  assert.equal((await publicRequest(lan, host, "/v1/projects")).status, 410);
   assert.equal((await login("incorrect password")).status, 401);
   const signedIn = await login(password);
   assert.equal(signedIn.status, 200);
@@ -163,44 +165,45 @@ test("public access accepts changing HTTPS hosts but isolates sessions, credenti
   for (const flag of ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"]) assert.ok(signedIn.cookie.includes(flag));
   const cookie = signedIn.cookie.split(";")[0];
   const call = (path, options = {}) => publicRequest(lan, host, path, { cookie, ...options });
-  const me = (await call("/v1/me")).body;
+  const me = (await call("/session")).body;
   assert.equal(me.label, "Phone");
   assert.equal((await lan.state()).publicAccess.devices[0].roles.join(), "owner");
   const lowered = await lan.admin({ kind: "public", action: "setRoles", id: me.access.deviceId, roles: ["controller"] });
   assert.deepEqual(lowered.publicAccess.devices[0].roles, ["controller"]);
-  assert.equal((await publicRequest(lan, "work.example", "/v1/me", { cookie })).status, 401);
-  assert.equal((await publicRequest(lan, "other.example", "/v1/me", { cookie })).status, 401);
-  assert.equal((await call("/v1/me", { headers: { Origin: "https://elsewhere.example" } })).status, 403);
-  assert.equal((await call("/v1/sessions", { body: { projectId: "g-a" } })).body.code, "CSRF");
-  const created = await call("/v1/sessions", { body: { projectId: "g-a" }, headers: { "X-CSRF-Token": me.csrf } });
-  assert.equal(created.status, 200);
+  assert.equal((await publicRequest(lan, "work.example", "/session", { cookie })).status, 401);
+  assert.equal((await publicRequest(lan, "other.example", "/session", { cookie })).status, 401);
+  assert.equal((await call("/session", { headers: { Origin: "https://elsewhere.example" } })).status, 403);
+  assert.equal((await call("/logout", { body: {} })).body.code, "CSRF");
+  /** The page's socket as the HTTPS proxy forwards it. */
+  const connect = (cookie, origin = `https://${host}`) => connectPage(context, lan.origin, cookie, { headers: { Host: host, Origin: origin, "X-Forwarded-Proto": "https" } });
+  await assert.rejects(connect(cookie, "https://elsewhere.example"));
+  const page = await connect(cookie);
+  assert.deepEqual(page.initialized.principal.roles, ["controller"]);
+  assert.ok((await page.call("session/create", { projectId: "g-a" })).session.id);
   assert.equal((await login(password, "203.0.113.22")).status, 200);
   assert.equal((await lan.state()).publicAccess.devices.length, 2);
   assert.equal((await lan.state()).devices.length, 0);
   await lan.admin({ kind: "public", action: "revoke", id: me.access.deviceId });
-  assert.equal((await call("/v1/me")).status, 401);
+  assert.equal((await call("/session")).status, 401);
+  await assert.rejects(page.call("project/catalog", {}));
   const next = (await login(password)).cookie.split(";")[0];
-  const stream = request(lan.origin + "/v1/events", { headers: { Host: host, Cookie: next, "X-Forwarded-Proto": "https" } });
-  stream.end();
-  const [events] = await once(stream, "response");
-  assert.equal(events.statusCode, 200);
-  const ended = text(events);
+  const open = await connect(next);
   const replacement = "new password for this fixture";
   const rotated = await lan.admin({ kind: "public", action: "password", password: replacement });
-  assert.match(await ended, /event: revoked/);
+  await assert.rejects(open.call("project/catalog", {}), "changing the password closes open pages");
   assert.equal(rotated.publicAccess.devices.length, 0);
-  assert.equal((await call("/v1/me", { cookie: next })).status, 401);
+  assert.equal((await call("/session", { cookie: next })).status, 401);
   assert.equal((await login(password)).status, 401);
   const beforeRestart = (await login(replacement)).cookie.split(";")[0];
   assert.equal((await lan.restart()).publicAccess.running, true);
-  assert.equal((await call("/v1/me", { cookie: beforeRestart })).status, 401);
+  assert.equal((await call("/session", { cookie: beforeRestart })).status, 401);
   assert.equal((await login(replacement, "new.example")).status, 200);
   await lan.admin({ kind: "public", action: "stop" });
   assert.equal((await lan.restart()).publicAccess.enabled, false);
   await assert.rejects(readFile(lan.publicFile), { code: "ENOENT" });
   await lan.start();
   assert.equal((await login(replacement)).status, 403);
-  assert.equal((await (await lan.pair("LAN phone")).request("GET", "/v1/me")).status, 200);
+  assert.equal((await (await lan.pair("LAN phone")).request("GET", "/session")).status, 200);
 });
 
 test("public login failures block only the forwarded client address", { timeout: 30_000 }, async (context) => {
@@ -230,7 +233,7 @@ test("a public session expires after twelve hours and leaves the device list", {
   const signedIn = await publicRequest(lan, host, "/login", { body: { password, label: "Phone" } });
   assert.equal(signedIn.status, 200);
   const cookie = signedIn.cookie.split(";")[0];
-  const me = () => publicRequest(lan, host, "/v1/me", { cookie });
+  const me = () => publicRequest(lan, host, "/session", { cookie });
   assert.equal((await me()).status, 200);
   assert.equal((await lan.state()).publicAccess.devices.length, 1);
   now += 12 * 60 * 60 * 1000 - 1;
@@ -266,10 +269,10 @@ test("the proxy listener recovers its own port without borrowing a LAN pairing o
   const upstream = { origin: `http://${address}:${port}` };
   assert.equal((await start(port)).publicAccess.running, true);
   const host = "[2001:db8::1]:8080";
-  assert.equal((await publicRequest(upstream, host, "/v1/me", { cookie: phone.auth.Cookie })).status, 401);
+  assert.equal((await publicRequest(upstream, host, "/session", { cookie: phone.auth.Cookie })).status, 401);
   const login = await publicRequest(upstream, host, "/login", { body: { password } });
   assert.equal(login.status, 200);
-  assert.equal((await publicRequest(lan, `${address}:${lan.port}`, "/v1/me", { cookie: login.cookie.split(";")[0] })).status, 401);
+  assert.equal((await publicRequest(lan, `${address}:${lan.port}`, "/session", { cookie: login.cookie.split(";")[0] })).status, 401);
   let occupied;
   const restored = await lan.restart(async () => { occupied = await reserve(port); });
   await occupied.close();
@@ -278,7 +281,7 @@ test("the proxy listener recovers its own port without borrowing a LAN pairing o
   assert.equal(restored.publicAccess.error, "PORT_IN_USE");
   assert.equal((await lan.admin({ kind: "public", action: "retry" })).publicAccess.running, true);
   await lan.admin({ kind: "public", action: "stop" });
-  assert.equal((await phone.request("GET", "/v1/me")).status, 200);
+  assert.equal((await phone.request("GET", "/session")).status, 200);
   await writeFile(lan.publicFile, JSON.stringify({ version: 1, port }));
   const invalid = await lan.restart();
   assert.equal(invalid.publicAccess.running, false);
@@ -294,8 +297,9 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   const tablet = await lan.pair("Tablet");
   assert.deepEqual((await lan.state()).devices.map(({ roles }) => roles), [["owner"], ["owner"]]);
   await lan.admin({ kind: "setRoles", id: tablet.id, roles: ["viewer"] });
-  assert.equal((await tablet.request("GET", "/v1/projects")).status, 200);
-  assert.equal((await tablet.request("POST", "/v1/sessions", { projectId: "g-a" })).status, 403, "a view-only device cannot change anything");
+  const viewer = await tablet.connect();
+  assert.equal((await viewer.call("project/catalog", {})).items.length, 2);
+  await assert.rejects(viewer.call("session/create", { projectId: "g-a" }), { code: "FORBIDDEN" }, "a view-only device cannot change anything");
   await lan.admin({ kind: "setRoles", id: tablet.id, roles: ["controller"] });
   const { code } = await lan.admin({ kind: "issueCode" });
 
@@ -305,19 +309,20 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.deepEqual(restored.devices.map(({ id, label }) => [id, label]), [[phone.id, "iPhone"], [tablet.id, "Tablet"]]);
   assert.deepEqual(restored.devices.map(({ roles }) => roles), [["owner"], ["controller"]]);
   assert.equal((await phone.request("GET", "/pair/status")).status, 200);
-  assert.deepEqual((await phone.request("GET", "/v1/projects")).body.items.map(({ id }) => id), ["g-a", "g-b"]);
-  assert.equal((await phone.request("POST", "/v1/sessions", { projectId: "g-a" }, { "X-CSRF-Token": "" })).body.code, "CSRF");
-  assert.equal((await phone.request("POST", "/v1/sessions", { projectId: "g-a" })).status, 200, "the already-open page can still mutate");
-  assert.equal((await browser(lan.origin).request("POST", "/pair", { code: code.value })).body.code, "PAIRING_CLOSED");
+  const page = await phone.connect();
+  assert.deepEqual((await page.call("project/catalog", {})).items.map(({ id }) => id), ["g-a", "g-b"]);
+  assert.ok((await page.call("session/create", { projectId: "g-a" })).session.id);
+  assert.equal((await phone.request("POST", "/logout", {}, { "X-CSRF-Token": "" })).body.code, "CSRF");
+  assert.equal((await browser(lan.origin).request("POST", "/pair", { code: code.value }, { Connection: "close" })).body.code, "PAIRING_CLOSED");
   const saved = await readFile(lan.file, "utf8");
   assert.equal(saved.includes(phone.auth.Cookie.split("=")[1]), false, "the browser bearer credential is not stored on disk");
   assert.equal(saved.includes(phone.csrf), false, "CSRF tokens are not stored on disk");
 
   await lan.admin({ kind: "revoke", id: phone.id });
-  assert.equal((await tablet.request("POST", "/v1/logout", {})).status, 200);
+  assert.equal((await tablet.request("POST", "/logout", {})).status, 200);
   assert.equal((await lan.restart()).devices.length, 0);
-  assert.equal((await phone.request("GET", "/v1/me")).status, 401);
-  assert.equal((await tablet.request("GET", "/v1/me")).status, 401, "even the old cookie cannot sign back in");
+  assert.equal((await phone.request("GET", "/session")).status, 401);
+  assert.equal((await tablet.request("GET", "/session")).status, 401, "even the old cookie cannot sign back in");
 
   const replacement = await lan.pair("New phone");
   await lan.admin({ kind: "stop" });
@@ -326,7 +331,7 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.equal(stopped.enabled, false);
   assert.equal(stopped.port, lan.port);
   assert.equal((await lan.start()).origin, lan.origin);
-  assert.equal((await replacement.request("GET", "/v1/me")).status, 401, "explicit disable forgets all pairings");
+  assert.equal((await replacement.request("GET", "/session")).status, 401, "explicit disable forgets all pairings");
 });
 
 test("pairings from before roles move to the nearest role and never to full control", async (t) => {
@@ -341,7 +346,7 @@ test("pairings from before roles move to the nearest role and never to full cont
     await writeFile(lan.file, JSON.stringify(saved));
   });
   assert.deepEqual(restored.devices.map(({ roles }) => roles), [["controller", "approver"], ["controller"]]);
-  assert.equal((await phone.request("GET", "/v1/me")).status, 200);
+  assert.equal((await phone.request("GET", "/session")).status, 200);
 });
 
 test("a blocked restore retains the exact binding for retry and can be turned off", async (t) => {
@@ -362,7 +367,7 @@ test("a blocked restore retains the exact binding for retry and can be turned of
     blocker = null;
   }
   assert.equal((await lan.start()).origin, lan.origin);
-  assert.equal((await remembered.request("GET", "/v1/me")).status, 200);
+  assert.equal((await remembered.request("GET", "/session")).status, 200);
   try {
     assert.equal((await lan.restart(blockPort)).error, "PORT_IN_USE");
     assert.equal((await lan.admin({ kind: "stop" })).enabled, false, "an enabled but unavailable listener can be turned off");
@@ -392,11 +397,11 @@ test("expired pairings cannot reopen a session after restart", async (t) => {
   const phone = await lan.pair("iPhone");
   now += 29 * 86_400_000;
   assert.equal((await lan.restart()).devices.length, 1);
-  assert.equal((await phone.request("GET", "/v1/me")).status, 200);
+  assert.equal((await phone.request("GET", "/session")).status, 200);
   now += 86_400_000;
-  assert.equal((await phone.request("GET", "/v1/me")).status, 401);
+  assert.equal((await phone.request("GET", "/session")).status, 401);
   assert.equal((await lan.restart()).devices.length, 0);
-  assert.equal((await phone.request("GET", "/v1/me")).status, 401);
+  assert.equal((await phone.request("GET", "/session")).status, 401);
 });
 
 test("a pairing is not issued if it cannot be saved", async (t) => {

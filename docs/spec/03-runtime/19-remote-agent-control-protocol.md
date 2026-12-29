@@ -1227,8 +1227,8 @@ with the unscheduled browser milestone.
 ### 11.2 HTTP/JSON + SSE (`RACP-HTTP`, browser profile)
 
 D696 reserves this binding: browser clients use `RACP-WS`, and no client is
-planned for the mapping below. The WebUI's private `/v1/*` routes are not this
-binding and are removed when the page migrates.
+planned for the mapping below. The WebUI's former private `/v1/*` routes
+were not this binding and are gone.
 
 | Operation family | HTTP mapping |
 |---|---|

@@ -407,14 +407,7 @@ withhold nothing. Its turns report the session's own mode as
 (default off) re-applies the ceiling to paired devices for an operator who
 wants every remote turn to start at `ask`.
 
-For the [direct LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06),
-the authenticated Desktop edge uses the maximum `auto` ceiling for new,
-eligible local Agent turns. Host-core applies the live Desktop policy,
-including the inherited default, and records the ceiling so the turn remains
-bound by the queue, delegation, and continuation safeguards. Only Desktop can
-select the session permission mode. RACP clients stay under their Host policy.
-
-**1.1** replaces the special LAN rule with Host policy. The Desktop Host sets
+In **1.1** the Desktop Host, which serves the LAN and Public WebUI, sets
 `remoteMaxPermissionMode: "auto"` and `applyCeilingToPairedDevices: true`, so
 every remote turn, including an owner's, records an `auto` ceiling and keeps the
 queue, delegation and continuation safeguards. `session/configure` may lower
@@ -516,8 +509,8 @@ below are unchanged; the proxy must also forward WebSocket upgrades.
   12 hours. Revoke streams with the session. Rotation invalidates outstanding
   logins and all public sessions without affecting LAN devices.
 - Apply the same local-project, attachment and permission boundaries as the
-  LAN WebUI. Public devices start without the ability to answer tool approvals;
-  Desktop may grant it per session. Auto remains subject to Desktop policy.
+  LAN WebUI. Public devices hold the same roles; Desktop
+  may lower one per session. Auto remains subject to Desktop policy.
 
 ## 6. Workspace, file, and attachment security
 
@@ -540,13 +533,11 @@ below are unchanged; the proxy must also forward WebSocket upgrades.
    chunks, deletes its copy when `attachment/complete` succeeds or the upload
    expires, and never inspects, persists, or serves those bytes elsewhere.
 
-The direct-to-Desktop [LAN WebUI](../01-product/03-lan-webui-mvp.md) does not
-reserve RACP upload slots or accept URLs. It accepts bounded bytes only as
-part of an authenticated turn submission to an eligible local session. Main
-uses exclusive generated files under that session's existing scratch root,
-checks raster headers before considering image inlining, and does not serve
-the stored files to the browser. The turn's existing permission ceiling and
-path checks still apply; uploads never add a workspace root.
+The direct-to-Desktop [LAN WebUI](../01-product/03-lan-webui-mvp.md) uses the
+same RACP uploads. Main writes exclusive generated files under the session's
+existing scratch root and checks raster headers before considering image
+inlining. The turn's existing permission ceiling and path checks still apply;
+uploads never add a workspace root.
 
 ## 7. Tool and approval security
 
@@ -594,13 +585,11 @@ restarts the turn. The first valid decision wins across local and remote
 clients; later valid responses receive the stored result.
 
 The [LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06) is a
-direct-to-Desktop profile. Pairing enables `allow-once` and `deny` by default
-for `Bash`, `Write`, and `Edit` on the device's own active local Agent turns.
-Desktop can turn off this capability per device. The LAN edge rechecks the
-device preference, expiry, revocation, session scope, current turn ownership
-and the Host's originating request identity before dispatch. The browser sees
-a bounded operation label and can decide only that request. Host-core applies
-the existing local request lifetime and settles the request at most once.
+direct-to-Desktop profile. A paired device answers with `approval/respond` under
+the `approver` or `owner` role, and Desktop can lower or revoke it at any time.
+The page shows a card, with a bounded operation label and no arguments, only for
+`Bash`, `Write`, and `Edit` requests of the device's own active turn. Host-core
+applies the existing local request lifetime and settles the request at most once.
 
 A remote session's catalog contains the remote Host's tools plus the tools
 the paired desktop advertised for relay: its user-configured MCP servers and

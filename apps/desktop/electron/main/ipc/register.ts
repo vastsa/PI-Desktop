@@ -711,12 +711,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
           defaultThinkingLevel: bindingForModel(target.provider, target.modelId)?.defaultThinkingLevel };
       },
       channels: {
-        sessionCreate: IPC.invoke.sessionCreate,
         sessionConfigure: IPC.invoke.sessionConfigure,
         sessionRename: IPC.invoke.sessionRename,
         projectGroupRename: IPC.invoke.projectGroupRename,
-        agentAbort: IPC.invoke.agentAbort,
-        toolResolvePermission: IPC.invoke.toolResolvePermission,
       },
       activeTurns,
       isTurnDispatchable,

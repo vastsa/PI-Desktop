@@ -47,7 +47,7 @@ export function listLanInterfaces(source = networkInterfaces()): LanInterface[] 
 }
 
 export function createLanWebUiService(deps: {
-  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
+  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "log">;
   dataDir: string;
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
@@ -60,17 +60,12 @@ export function createLanWebUiService(deps: {
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
   const workspace = createLanWorkspace({
     ...deps.workspace,
-    dataDir: deps.dataDir,
     log: deps.log,
     organization,
-    notifyDesktop: (sessionId, reason = "lan.webui") =>
-      deps.sendToRenderer(IPC.event.sessionsChanged, { reason, ...(sessionId ? { sessionId } : {}) }),
+    notifyDesktop: (sessionId) =>
+      deps.sendToRenderer(IPC.event.sessionsChanged, { reason: "lan.webui", ...(sessionId ? { sessionId } : {}) }),
   });
-  const offAgent = onLanAgentEvent((event) => {
-    if ("approvalResolved" in event) workspace.invalidateSession(event.sessionId);
-    else workspace.ingest(event);
-  });
-  const offWrites = organization.onRendererWrite(() => workspace.catalogChanged());
+  const offAgent = onLanAgentEvent((event) => workspace.ingest(event));
   let server: LanServer | null = null;
   const store = createLanStateStore(deps.dataDir);
   let saved: LanSavedState = { enabled: false, binding: null, devices: [] };
@@ -105,7 +100,7 @@ export function createLanWebUiService(deps: {
   });
   const publicAccess: ReturnType<typeof createPublicWebUi> = createPublicWebUi({
     racp,
-    dataDir: deps.dataDir, handler: workspace, assets: deps.assets, onChange: notifyAdmin,
+    dataDir: deps.dataDir, assets: deps.assets, onChange: notifyAdmin,
     disposing: () => disposal !== null,
     warn: (code) => deps.log("warn", "public webui action failed", { code }),
     now: deps.now,
@@ -130,7 +125,7 @@ export function createLanWebUiService(deps: {
     // A cookie belongs to one address; an app knows this Host by its key.
     const devices = saved.enabled ? saved.devices.filter(({ kind }) => sameBinding || kind === "app") : [];
     const next = createLanServer({
-      handler: workspace, assets: deps.assets(), onChange: notifyAdmin, racp, now: deps.now,
+      assets: deps.assets(), onChange: notifyAdmin, racp, now: deps.now,
       pairings: { devices, save: (devices) => save({ ...saved, devices }) },
     });
     try {
@@ -253,7 +248,6 @@ export function createLanWebUiService(deps: {
     dispose(): Promise<void> {
       if (disposal) return disposal;
       offAgent();
-      offWrites();
       disposal = enqueue(async () => {
         try {
           await Promise.all([close(), publicAccess.close()]);

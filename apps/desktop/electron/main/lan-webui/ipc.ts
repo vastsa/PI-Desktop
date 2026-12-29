@@ -13,7 +13,7 @@ import type { LanWorkspaceDeps } from "./workspace";
 export function registerLanWebUiIpc(options: {
   registrar: Pick<IpcRegistrar, "handleWithEvent" | "assertMainWindowSender">;
   dataDir: string;
-  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
+  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "log">;
   getAgentHost(): AgentHost | null;
   encryption: EncryptionPort;
   sendToRenderer(channel: string, payload: unknown): void;
