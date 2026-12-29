@@ -9,7 +9,7 @@ export const CANVAS_SCHEME: CustomScheme = {
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
 };
 const origin = `${CANVAS_SCHEME.scheme}://studio`;
-const installed = new WeakSet<Electron.Session>();
+const installed = new Map<string, Electron.Session>();
 const policy = [
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data: plugin-asset:", "img-src 'self' data: blob: plugin-asset:",
@@ -19,8 +19,8 @@ const policy = [
 // Install only in an authorized author's partition. Never proxy arbitrary URLs,
 // renderer HTML routes, development servers, source maps or plugin files.
 export function enableThemeCanvas(owner: string) {
-  const partition = session.fromPartition(pluginSessionPartition(owner));
-  if (!installed.has(partition)) {
+  if (!installed.has(owner)) {
+    const partition = session.fromPartition(pluginSessionPartition(owner));
     const root = join(getModuleDirectory(import.meta.url), "../renderer");
     partition.protocol.handle('plugin-asset', async request => {
       const url = new URL(request.url);
@@ -30,7 +30,7 @@ export function enableThemeCanvas(owner: string) {
       // The default session's existing asset handler rechecks the registered path.
       return net.fetch(request.url);
     });
-    partition.protocol.handle(CANVAS_SCHEME.scheme, async request => {
+    const canvas = async (request: Request) => {
       const url = new URL(request.url);
       const entry = request.url === `${origin}/index.html?themeCanvas=1`;
       if (request.method !== "GET" || url.host !== "studio" || url.username || url.password ||
@@ -45,8 +45,23 @@ export function enableThemeCanvas(owner: string) {
         headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()");
         return new Response(resource.body, { status: resource.status, headers });
       } catch { return new Response(null, { status: 404 }); }
-    });
-    installed.add(partition);
+    };
+    try {
+      partition.protocol.handle(CANVAS_SCHEME.scheme, canvas);
+    } catch (error) {
+      partition.protocol.unhandle('plugin-asset');
+      throw error;
+    }
+    installed.set(owner, partition);
   }
   return { version: 1, url: `${origin}/index.html?themeCanvas=1` };
+}
+
+// A persistent partition can outlive the authorized plugin and its views.
+export function disableThemeCanvas(owner: string) {
+  const partition = installed.get(owner);
+  if (!partition) return;
+  installed.delete(owner);
+  try { partition.protocol.unhandle(CANVAS_SCHEME.scheme); }
+  finally { partition.protocol.unhandle('plugin-asset'); }
 }

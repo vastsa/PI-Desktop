@@ -1,5 +1,9 @@
 # DS-04: Append a native composer reference
 
+Accepting a chip must not replay a stale selection after subsequent input.
+A non-breaking space inserted beside a chip is a slash and mention boundary;
+the source draft itself is not rewritten.
+
 Call synchronously during a trusted primary click in a visible work view
 (docked or detached), once per click:
 
