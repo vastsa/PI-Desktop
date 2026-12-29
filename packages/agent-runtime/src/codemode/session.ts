@@ -14,7 +14,7 @@ import { NestedToolRunner, type NestedToolHost } from "./nested-calls.js";
 import { createRuntimeModelHost } from "./runtime-models.js";
 import { createCodemodeTool } from "./tool.js";
 
-export type ActiveSessionToolCall = { toolName: string; args: unknown; startedAt: number; scripted?: true };
+export type ActiveSessionToolCall = { toolName: string; args: unknown; startedAt: number; callerId?: string };
 
 export type SessionCodemodeBindings = {
   sessionId: string;
@@ -72,7 +72,7 @@ export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): Ag
       });
     },
     track: (toolCallId, info) => {
-      bindings.activeToolCalls.set(toolCallId, { ...info, scripted: true });
+      bindings.activeToolCalls.set(toolCallId, info);
     },
     untrack: (toolCallId) => {
       bindings.activeToolCalls.delete(toolCallId);

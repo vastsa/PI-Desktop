@@ -3847,11 +3847,20 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: A session where `Edit` on one path fails with a
   non-recoverable code every time.
 - **Steps**:
-  1. Emit three failing `Edit` calls on the same path within one prompt.
+  1. Emit one failing `Edit` on the same path in each of three assistant
+     messages within one prompt.
   2. Observe the transcript after the agent loop stops.
   3. Send a follow-up prompt in the same session.
   4. Repeat with three failing `apply_patch` shell commands instead of `Edit`.
-- **Expected**: The third call carries the termination hint and the loop stops,
+  5. In PTC, make the first message issue three failing edits in one script
+     or one failing edit in each of three scripts. Catch each error. Verify
+     all three failures are recorded and only the third message exhausts
+     the budget. A successful edit before this sequence clears earlier failures.
+  6. In Agent with scripts enabled, fail one scripted edit in each of the
+     first two replies. In the third, fail a scripted and a direct edit on
+     the same path in both orders. Both results must terminate without a
+     fourth model request.
+- **Expected**: The third counted attempt carries the termination hint and the loop stops,
   but the turn does not merely complete: the transcript ends on an assistant
   error row with `MUTATION_RETRY_BUDGET_EXHAUSTED`, marked retriable, naming the
   path and the next action, and the same code arrives as an error event. When the

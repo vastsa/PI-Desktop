@@ -229,7 +229,10 @@ filesystem, network, timer, or module access.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are
-  unchanged. Read, Glob and Grep may overlap; other tools, including Write and
+  unchanged. For mutation recovery (ADR 0207), all scripts in one assistant
+  message share one attempt per owner and target until a successful mutation
+  resets that target. Each nested call keeps its own result and execution batch.
+  Read, Glob and Grep may overlap; other tools, including Write and
   Edit, run one at a time. A script that follows a writable `Task` in the same
   assistant message waits for that delegate before any nested call, as a direct
   read does. A failed nested call always rejects inside the script.

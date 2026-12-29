@@ -3900,7 +3900,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         signal,
         onUpdate,
       ) => {
-        const scripted = this.activeToolCalls.get(toolCallId)?.scripted;
+        const callerId = this.activeToolCalls.get(toolCallId)?.callerId;
+        const scripted = callerId !== undefined;
         if (scripted && plugin && !plugin.ptcBinding) {
           throw new Error(`Tool ${toolName} is missing its script binding. Refresh the tool catalog.`);
         }
@@ -4191,7 +4192,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           this.mutationRecovery.countFailure(
             failureKey,
             typeof result.errorCode === "string" ? result.errorCode : undefined,
-            mutationBatch,
+            // Share the issuing reply for counting only. Each nested call
+            // keeps its own batch for execution and termination.
+            scripted ? this.scriptMessage(callerId) ?? mutationBatch : mutationBatch,
           );
         // The guard counts consecutive failures. A write that landed is
         // progress, so it clears that path's history instead of leaving one
@@ -6615,6 +6618,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     for (const entry of pending) {
       entry.resolve(entry.request.questions.map(() => null));
     }
+  }
+
+  private scriptMessage(callerId: string): AssistantMessage | undefined {
+    const messages = this.agent?.state.messages ?? [];
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.role === "assistant" && Array.isArray(message.content) &&
+          message.content.some(block => block.type === "toolCall" && block.name === CODEMODE_TOOL_NAME && block.id === callerId)) {
+        return message;
+      }
+    }
+    return undefined;
   }
 
   private pathLockKey(params: unknown): string {
