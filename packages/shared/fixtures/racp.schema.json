@@ -8070,6 +8070,1088 @@
         }
       }
     },
+    "projectGroup/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "mcp/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "catalogOnly": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "mcp/upsert": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "server"
+        ],
+        "properties": {
+          "server": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "mcp/remove": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "mcp/setEnabled": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "mcp/setScope": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "mcp/transfer": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "from": {
+            "type": "object",
+            "required": [
+              "level"
+            ],
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "global"
+                  },
+                  {
+                    "type": "string",
+                    "const": "project"
+                  }
+                ]
+              },
+              "projectPath": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "required": [
+              "level"
+            ],
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "global"
+                  },
+                  {
+                    "type": "string",
+                    "const": "project"
+                  }
+                ]
+              },
+              "projectPath": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "mcp/test": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "mcp/marketSearch": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "query",
+          "sources"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 32
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "mcp/importScan": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "mcp/importRun": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "copy"
+              },
+              {
+                "type": "string",
+                "const": "link"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/builtinList": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "skill/builtinSetEnabled": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/read": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/create": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "skill"
+        ],
+        "properties": {
+          "skill": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/update": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "skill"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skill": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/remove": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "skill/setEnabled": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "skill/setScope": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "skill/transfer": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "from": {
+            "type": "object",
+            "required": [
+              "level"
+            ],
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "global"
+                  },
+                  {
+                    "type": "string",
+                    "const": "project"
+                  }
+                ]
+              },
+              "projectPath": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "required": [
+              "level"
+            ],
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "global"
+                  },
+                  {
+                    "type": "string",
+                    "const": "project"
+                  }
+                ]
+              },
+              "projectPath": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/marketSearch": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "query",
+          "sources"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/marketFetch": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "entry"
+        ],
+        "properties": {
+          "entry": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/importScan": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "skill/importRun": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "copy"
+              },
+              {
+                "type": "string",
+                "const": "link"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagent/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "subagent/catalog": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagent/read": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagent/create": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "subagent"
+        ],
+        "properties": {
+          "subagent": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagent/update": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "subagent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subagent": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagent/remove": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "subagent/setEnabled": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "subagent/setBuiltinEnabled": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagent/setScope": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "agent/instructionsGet": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "agent/instructionsSave": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "scope",
+          "content"
+        ],
+        "properties": {
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "global"
+              },
+              {
+                "type": "string",
+                "const": "project"
+              }
+            ]
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
     "provider/list": {
       "role": "owner",
       "idempotency": "none",

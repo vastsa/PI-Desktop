@@ -9,6 +9,7 @@ import {
   type AppSettings, type CommandShellCatalog, type JevKeyCheckResult, type NetworkProxySettings, type RacpModelCatalogStatus,
 } from "@pi-desktop/shared";
 
+import { createCapabilityOperations } from "./capabilities";
 import { createVendorLogins } from "./vendor-login";
 
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
@@ -51,6 +52,7 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
 
   const operations: RacpAdminAccess = {
     ...vendorLogins.operations,
+    ...createCapabilityOperations({ invoke, scrub }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
     "provider/create": (input) => withholding(input.secretValue, () => changing(invoke(IPC.invoke.providersCreate, input))),

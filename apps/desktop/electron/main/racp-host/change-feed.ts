@@ -14,6 +14,7 @@ const TOPIC_OF_CHANNEL = new Map<string, string>([
     IPC.invoke.providersCreate, IPC.invoke.providersUpdate, IPC.invoke.providersDelete, IPC.invoke.providersReorder, IPC.invoke.providersSetSecret,
     IPC.invoke.providersSetModelContextPercent, IPC.invoke.providersOauthDelete, IPC.invoke.modelConfigImportRun,
   ].map((channel) => [channel, "provider"] as const),
+  [IPC.invoke.agentInstructionsSave, "instruction"],
 ]);
 /** Desktop saves names, pins and archives with its sidebar, not in the session list. */
 const ORGANIZE_CHANNEL: string = IPC.invoke.sidebarPreferencesSet;

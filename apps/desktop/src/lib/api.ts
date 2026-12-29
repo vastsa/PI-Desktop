@@ -363,6 +363,8 @@ declare global {
       onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
+      /** Set in a browser on another device: this computer's file manager and dialogs are out of reach. */
+      remote?: boolean;
       /** Authoritative OS locale passed from the main process at window creation. */
       locale?: string;
       /**

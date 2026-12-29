@@ -14,6 +14,9 @@ const same = <K extends RacpOperation>(operation: K): Route =>
   (call, params?: RacpParams<K>) => call(operation, (params ?? {}) as RacpParams<K>);
 const byId = <K extends "provider/delete" | "provider/testConnection">(operation: K): Route =>
   (call, id: string) => call(operation, { id } as RacpParams<K>);
+/** As `same`, for an operation that must not run twice when a reply is lost. */
+const once = <K extends RacpOperation>(operation: K): Route =>
+  (call, params: RacpParams<K>) => call(operation, params, crypto.randomUUID());
 const nothing = (value: unknown): Route => async () => value;
 
 const { invoke, event } = IPC;
@@ -42,6 +45,47 @@ const routes: Record<string, Route> = {
   [invoke.secretsDelete]: (call, secretRef: RacpParams<"secret/delete">["secretRef"]) => call("secret/delete", { secretRef }),
   [invoke.secretsHas]: (call, secretRef: RacpParams<"secret/has">["secretRef"]) => call("secret/has", { secretRef }),
   [invoke.jevTest]: (call, apiKey: string) => call("jev/test", { apiKey }),
+  [invoke.projectGroupList]: same("projectGroup/list"),
+  // The folders project-level lists can name.
+  [invoke.projectList]: async (call) => ({
+    projects: (await call("projectGroup/list", {})).groups.filter((group) => !group.remote)
+      .flatMap((group) => group.roots.map(({ path, name }) => ({ path, name: path === group.primaryPath ? group.name : name }))),
+  }),
+  [invoke.mcpList]: same("mcp/list"),
+  [invoke.mcpUpsert]: (call, server: RacpParams<"mcp/upsert">["server"]) => call("mcp/upsert", { server }),
+  [invoke.mcpRemove]: same("mcp/remove"),
+  [invoke.mcpSetEnabled]: same("mcp/setEnabled"),
+  [invoke.mcpSetScope]: same("mcp/setScope"),
+  [invoke.mcpTransfer]: once("mcp/transfer"),
+  [invoke.mcpTest]: same("mcp/test"),
+  [invoke.mcpMarketSearch]: same("mcp/marketSearch"),
+  [invoke.mcpImportScan]: same("mcp/importScan"),
+  [invoke.mcpImportRun]: once("mcp/importRun"),
+  [invoke.skillList]: same("skill/list"),
+  [invoke.skillBuiltinList]: same("skill/builtinList"),
+  [invoke.skillBuiltinSetEnabled]: same("skill/builtinSetEnabled"),
+  [invoke.skillRead]: same("skill/read"),
+  [invoke.skillCreate]: (call, skill: RacpParams<"skill/create">["skill"]) => call("skill/create", { skill }, crypto.randomUUID()),
+  [invoke.skillUpdate]: (call, { id, ...skill }: { id: string } & RacpParams<"skill/update">["skill"]) => call("skill/update", { id, skill }),
+  [invoke.skillRemove]: same("skill/remove"),
+  [invoke.skillSetEnabled]: same("skill/setEnabled"),
+  [invoke.skillSetScope]: same("skill/setScope"),
+  [invoke.skillTransfer]: once("skill/transfer"),
+  [invoke.skillMarketSearch]: same("skill/marketSearch"),
+  [invoke.skillMarketFetch]: same("skill/marketFetch"),
+  [invoke.skillImportScan]: same("skill/importScan"),
+  [invoke.skillImportRun]: once("skill/importRun"),
+  [invoke.subagentList]: async (call) => call("subagent/list", {}),
+  [invoke.subagentCatalog]: same("subagent/catalog"),
+  [invoke.subagentRead]: (call, id: string) => call("subagent/read", { id }),
+  [invoke.subagentCreate]: (call, subagent: RacpParams<"subagent/create">["subagent"]) => call("subagent/create", { subagent }, crypto.randomUUID()),
+  [invoke.subagentUpdate]: (call, { id, ...subagent }: { id: string } & RacpParams<"subagent/update">["subagent"]) => call("subagent/update", { id, subagent }),
+  [invoke.subagentRemove]: (call, id: string) => call("subagent/remove", { id }),
+  [invoke.subagentSetEnabled]: same("subagent/setEnabled"),
+  [invoke.subagentSetBuiltinEnabled]: same("subagent/setBuiltinEnabled"),
+  [invoke.subagentSetScope]: same("subagent/setScope"),
+  [invoke.agentInstructionsGet]: same("agent/instructionsGet"),
+  [invoke.agentInstructionsSave]: same("agent/instructionsSave"),
   // The shared store reads these beside services; the page shows none of them.
   [invoke.sessionList]: nothing({ sessions: [] }),
   [invoke.appGetOnboarding]: nothing({ showChecklist: false, steps: [] }),
@@ -130,6 +174,7 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
         return () => { set.delete(listener); };
       },
       channels: IPC,
+      remote: true,
       platform: "linux" as NodeJS.Platform,
       locale: navigator.language,
     },

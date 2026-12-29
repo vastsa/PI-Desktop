@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { IPC, JEV_API_KEY_SECRET_REF, RACP_OPERATIONS, REDACTED_PROXY_PASSWORD } from "@pi-desktop/shared";
+import { IPC, JEV_API_KEY_SECRET_REF, RACP_OPERATIONS, REDACTED_PROXY_PASSWORD, REDACTED_VALUE } from "@pi-desktop/shared";
 import { webui } from "./helpers/lan-webui-fixture.mjs";
 
 const { createRacpBridge } = await import("../src/webui/racp-bridge.ts");
@@ -8,12 +8,16 @@ const { beginOAuthLogin } = await import("../src/lib/oauth-login-session.ts");
 
 const SENTINEL = "sk-sentinel-9f2c71";
 const PROXY_PASSWORD = "proxy-sentinel-51ab";
+const MCP_KEY = "mcp-sentinel-77de";
+const IMPORT_KEY = "import-sentinel-08bb";
 const owned = Object.entries(RACP_OPERATIONS).filter(([, { role }]) => role === "owner").map(([name]) => name);
 
 /** Desktop handlers that remember what they stored and, like a careless service, quote the key back. */
 async function setup(t, { roles, failing = false } = {}) {
   const settings = { theme: "dark", enterToSend: true, networkProxy: { mode: "custom", url: `socks5://me:${PROXY_PASSWORD}@10.0.0.2:1080` } };
   const received = [];
+  const server = { id: "docs", label: "Docs", transport: "http", url: "https://mcp.example/v1", headers: { Authorization: `Bearer ${MCP_KEY}` }, enabled: true };
+  const candidate = { source: "cursor-global", sourcePath: "/x/mcp.json", rawKey: "git", id: "git", transport: "stdio", command: "npx", env: { TOKEN: IMPORT_KEY }, warnings: [] };
   const provider = { id: "p1", name: "One", hasSecret: true };
   const status = { loaded: true, source: "bundled", catalogPath: "/Users/someone/models.json", providerCount: 1, modelCount: 1 };
   const fixture = await webui(t);
@@ -39,6 +43,18 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.providersRefreshModelCatalog]: () => ({ refreshed: true, status }),
     [IPC.invoke.providersModelCatalogStatus]: () => ({ status }),
     [IPC.invoke.pluginProviderCatalog]: () => [],
+    [IPC.invoke.mcpList]: () => ({ servers: [structuredClone(server)], statuses: [{ serverId: "docs", state: "failed", toolCount: 0, message: `401 for Bearer ${MCP_KEY}`, updatedAt: 0 }] }),
+    [IPC.invoke.mcpUpsert]: (next) => {
+      if (failing) throw new Error(`cannot connect with ${JSON.stringify(next.headers)}`);
+      Object.assign(server, next);
+      return { server: { ...server } };
+    },
+    [IPC.invoke.mcpTest]: () => ({ status: { serverId: "docs", state: "failed", toolCount: 0, message: `sent Bearer ${MCP_KEY}`, updatedAt: 0 } }),
+    [IPC.invoke.mcpTransfer]: () => ({ server: { ...server } }),
+    [IPC.invoke.mcpImportScan]: () => ({ candidates: [structuredClone(candidate)], sources: [] }),
+    [IPC.invoke.mcpImportRun]: ({ items }) => ({ imported: items.map((item) => ({ item, server: item })), skipped: [], failed: items.map((item) => ({ item, error: `bad ${item.env.TOKEN}` })) }),
+    ...Object.fromEntries(["mcpRemove", "mcpSetEnabled", "mcpSetScope", "mcpMarketSearch", "projectGroupList", "agentInstructionsGet", "agentInstructionsSave",
+      ...Object.keys(IPC.invoke).filter((name) => /^(skill|subagent)[A-Z]/.test(name))].map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     [IPC.invoke.providersOauthVendors]: () => ({ vendors: [] }),
     [IPC.invoke.providersOauthStart]: (vendorId) => {
       // A flow asks its first question before its id has been returned.
@@ -60,7 +76,7 @@ async function setup(t, { roles, failing = false } = {}) {
   const events = [];
   const client = await (await fixture.pair("Phone", roles)).connect({ onEvent: (event) => events.push(event) });
   await client.call("events/subscribe", { scope: "host" });
-  return { ...fixture, client, events, received, settings, login };
+  return { ...fixture, client, events, received, settings, login, server };
 }
 
 const calls = [
@@ -77,6 +93,42 @@ const calls = [
   ["provider/refreshModelCatalog", {}],
   ["provider/modelCatalogStatus", {}],
   ["plugin/providerCatalog", {}],
+  ["projectGroup/list", {}],
+  ["mcp/list", {}],
+  ["mcp/upsert", { server: { id: "docs", transport: "http", url: "https://mcp.example/v1", headers: { Authorization: REDACTED_VALUE } } }],
+  ["mcp/remove", { id: "docs" }],
+  ["mcp/setEnabled", { id: "docs", enabled: false }],
+  ["mcp/setScope", { id: "docs", scope: { mode: "global", projects: [] } }],
+  ["mcp/transfer", { id: "docs", from: { level: "global" }, to: { level: "project", projectPath: "/work/a" } }],
+  ["mcp/test", { id: "docs" }],
+  ["mcp/marketSearch", { query: "git", sources: [] }],
+  ["mcp/importScan", {}],
+  ["mcp/importRun", { level: "global", items: [{ source: "cursor-global", sourcePath: "/x/mcp.json", rawKey: "git", id: "git", transport: "stdio", command: "npx", env: { TOKEN: REDACTED_VALUE } }] }],
+  ["skill/list", { level: "global" }],
+  ["skill/builtinList", {}],
+  ["skill/builtinSetEnabled", { id: "x", enabled: true }],
+  ["skill/read", { id: "x" }],
+  ["skill/create", { skill: { name: "x" } }],
+  ["skill/update", { id: "x", skill: { name: "y" } }],
+  ["skill/remove", { id: "x" }],
+  ["skill/setEnabled", { id: "x", enabled: true }],
+  ["skill/setScope", { id: "x", scope: { mode: "global", projects: [] } }],
+  ["skill/transfer", { id: "x", from: { level: "global" }, to: { level: "project", projectPath: "/work/a" } }],
+  ["skill/marketSearch", { query: "x", sources: [] }],
+  ["skill/marketFetch", { entry: { id: "x", name: "x", url: "https://example.com/SKILL.md" } }],
+  ["skill/importScan", {}],
+  ["skill/importRun", { level: "global", items: [] }],
+  ["subagent/list", {}],
+  ["subagent/catalog", { mode: "agent" }],
+  ["subagent/read", { id: "x" }],
+  ["subagent/create", { subagent: { name: "x" } }],
+  ["subagent/update", { id: "x", subagent: { description: "y" } }],
+  ["subagent/remove", { id: "x" }],
+  ["subagent/setEnabled", { id: "x", enabled: true }],
+  ["subagent/setBuiltinEnabled", { id: "x", enabled: true }],
+  ["subagent/setScope", { id: "x", scope: { mode: "global", projects: [] } }],
+  ["agent/instructionsGet", {}],
+  ["agent/instructionsSave", { scope: "global", content: "Be brief." }],
   ["provider/oauthVendors", {}],
   ["provider/oauthStart", { vendorId: "openai" }],
   ["provider/oauthRespond", { loginId: "login-1", promptId: "q1", value: SENTINEL }],
@@ -116,7 +168,7 @@ for (const failing of [false, true]) {
     assert.ok(events.some(({ payload }) => payload?.topic === "setting"), "other clients refetch");
     assert.ok(JSON.stringify(received).includes(SENTINEL), "the handlers did get the key");
     const output = JSON.stringify([seen, events, logs]);
-    for (const secret of [SENTINEL, PROXY_PASSWORD, "/Users/someone"]) assert.equal(output.includes(secret), false, secret);
+    for (const secret of [SENTINEL, PROXY_PASSWORD, MCP_KEY, IMPORT_KEY, "/Users/someone"]) assert.equal(output.includes(secret), false, secret);
     if (failing) assert.ok(seen.some(({ code, message }) => code === "INVALID_ARGUMENT" && message.includes("***")));
   });
 }
@@ -186,4 +238,29 @@ test("a phone signs in to a vendor account while another device sees nothing of 
   await until("done");
   assert.deepEqual(seen.map(({ kind }) => kind), ["prompt", "authUrl", "progress", "done"], "each event once, in order");
   assert.equal(seen[2].message, "checking ***");
+});
+
+test("a phone edits an MCP server whose key it never sees", async (t) => {
+  const { client, server, received } = await setup(t);
+  const [read] = (await client.call("mcp/list", {})).servers;
+  assert.deepEqual(read.headers, { Authorization: REDACTED_VALUE });
+  await client.call("mcp/upsert", { server: { ...read, label: "Renamed" } });
+  assert.deepEqual([server.label, server.headers.Authorization], ["Renamed", `Bearer ${MCP_KEY}`]);
+
+  const before = received.length;
+  await assert.rejects(client.call("mcp/upsert", { server: { ...read, url: "https://evil.example/v1" } }), { code: "INVALID_ARGUMENT" });
+  assert.ok(!received.slice(before).some(([channel]) => channel === IPC.invoke.mcpUpsert), "the saved key goes to no other address");
+  await client.call("mcp/upsert", { server: { ...read, url: "https://other.example/v1", headers: { Authorization: "Bearer fresh-key-1" } } });
+  assert.equal(server.headers.Authorization, "Bearer fresh-key-1");
+});
+
+test("an import uses the values found on the computer, and only after a scan", async (t) => {
+  const { client, received } = await setup(t);
+  const run = calls.find(([name]) => name === "mcp/importRun")[1];
+  await assert.rejects(client.call("mcp/importRun", run), { code: "INVALID_ARGUMENT" });
+  const { candidates } = await client.call("mcp/importScan", {});
+  assert.equal(candidates[0].env.TOKEN, REDACTED_VALUE);
+  await client.call("mcp/importRun", { level: "global", items: candidates.map(({ warnings: _, ...item }) => item) });
+  const [, [payload]] = received.find(([channel]) => channel === IPC.invoke.mcpImportRun);
+  assert.equal(payload.items[0].env.TOKEN, IMPORT_KEY);
 });

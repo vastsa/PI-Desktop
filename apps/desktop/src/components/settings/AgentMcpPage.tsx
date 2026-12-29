@@ -7,6 +7,7 @@ import {
   type McpServerStatus,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import {
   capabilityQuery,
   deriveProjectOverrides,
@@ -528,7 +529,8 @@ export function AgentMcpPage() {
       server.headers &&
       Object.keys(server.headers).some((k) => k.toLowerCase() === "authorization"),
     );
-    const isOAuth = isHttp && (Boolean(status?.hasOauth) || !hasAuthHeader);
+    // The sign-in opens and answers a page on the computer.
+    const isOAuth = isHttp && !isRemoteClient() && (Boolean(status?.hasOauth) || !hasAuthHeader);
     const needsAuth =
       isHttp &&
       !hasAuthHeader &&
@@ -669,7 +671,7 @@ export function AgentMcpPage() {
         description={server.description || t("settings.noCapabilityDescription")}
         actions={
           <>
-            {needsAuth ? (
+            {needsAuth && !isRemoteClient() ? (
               <TooltipButton
                 type="button"
                 className="settings-icon-button is-action-highlight"
