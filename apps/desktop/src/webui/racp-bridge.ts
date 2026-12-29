@@ -128,6 +128,23 @@ const routes: Record<string, Route> = {
   [invoke.computerRequestPermission]: same("computer/requestPermission"),
   [invoke.computerGrantDescribe]: same("computer/grantDescribe"),
   [invoke.computerGrantRevoke]: (call) => call("computer/grantRevoke", {}),
+  [invoke.configSyncGetState]: same("configSync/getState"),
+  [invoke.configSyncSyncNow]: same("configSync/syncNow"),
+  [invoke.configSyncPause]: same("configSync/pause"),
+  [invoke.configSyncUnlock]: same("configSync/unlock"),
+  [invoke.configSyncDisconnect]: same("configSync/disconnect"),
+  [invoke.configSyncListHistory]: async (call) => (await call("configSync/listHistory", {})).history,
+  [invoke.configSyncConfigure]: (call, input: RacpParams<"configSync/configure">["input"]) => call("configSync/configure", { input }),
+  [invoke.configSyncTest]: (call, input: RacpParams<"configSync/test">["input"]) => call("configSync/test", { input }),
+  [invoke.configSyncApprove]: (call, input: RacpParams<"configSync/approve">["input"]) => call("configSync/approve", { input }),
+  [invoke.configSyncReject]: (call, input: RacpParams<"configSync/reject">["input"]) => call("configSync/reject", { input }),
+  [invoke.configSyncRestore]: (call, input: RacpParams<"configSync/restore">["input"]) => call("configSync/restore", { input }),
+  [invoke.configSyncChangePassword]: (call, input: RacpParams<"configSync/changePassword">["input"]) => call("configSync/changePassword", { input }),
+  [invoke.remoteHostList]: same("remoteHost/list"),
+  [invoke.remoteHostReconnect]: same("remoteHost/reconnect"),
+  [invoke.remoteHostRemove]: same("remoteHost/remove"),
+  [invoke.remoteHostPair]: (call, input: RacpParams<"remoteHost/pair">["input"]) => call("remoteHost/pair", { input }, crypto.randomUUID()),
+  [invoke.remoteHostBootstrap]: (call, input: RacpParams<"remoteHost/bootstrap">["input"]) => call("remoteHost/bootstrap", { input }, crypto.randomUUID()),
   [invoke.scheduledList]: same("scheduled/list"),
   [invoke.scheduledCreate]: once("scheduled/create"),
   [invoke.scheduledUpdate]: same("scheduled/update"),
@@ -159,7 +176,8 @@ const REQUEST_MS = 60_000;
 const INSTALL_MS = 15 * 60_000;
 const TARGETS_MS = 60_000;
 /** Downloads, and an import that waits for the computer's keychain prompt. */
-const LONG = new Set<RacpOperation>(["market/applyUpdates", "update/download", "browserCookie/import"]);
+const LONG = new Set<RacpOperation>(["market/applyUpdates", "update/download", "browserCookie/import",
+  "configSync/configure", "configSync/syncNow", "configSync/restore", "configSync/changePassword", "remoteHost/bootstrap"]);
 /** The Host answers, then restarts. */
 const RESTARTS = new Map<string, RacpOperation>([
   [invoke.updatesInstall, "update/install"], [invoke.storageClearCache, "storage/clearCache"], [invoke.storageRemoveBackup, "storage/removeBackup"],
@@ -287,6 +305,9 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
       if (!topic || topic === "provider" || topic === "mcp") followLogins();
       if (topic === "pluginInstall") void followInstalls().catch(() => undefined);
       if (!topic || topic === "update") void call("update/getState", {}).then((state) => emit(event.updatesState, state)).catch(() => undefined);
+      if (!topic || topic === "configSync") void call("configSync/getState", {}).then((state) => emit(event.configSyncChanged, state)).catch(() => undefined);
+      if (topic === "configSyncProgress") void call("configSync/progress", {}).then(({ progress }) => progress && emit(event.configSyncProgress, progress)).catch(() => undefined);
+      if (!topic || topic === "remoteHost") emit(event.sessionsChanged, {});
       if (!topic || topic === "computer") void call("computer/grantDescribe", {}).then((state) => emit(event.computerGrantChanged, state)).catch(() => undefined);
       if (!topic || topic === "plugin") emit(event.pluginChanged, {});
     },

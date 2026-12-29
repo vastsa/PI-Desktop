@@ -165,6 +165,7 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
       if (channel === IPC.event.providersOauth) admin.observeVendorLogin(payload as OAuthLoginEvent);
       if (channel === IPC.event.mcpOauth) admin.observeMcpLogin(payload as McpOAuthLoginEvent);
       if (channel === IPC.event.pluginInstallProgress) admin.observeInstall(payload as PluginInstallProgress);
+      admin.observeSync(channel, payload);
       feed.observeEvent(channel);
       if (channel !== IPC.event.agentMessage) return;
       const { sessionId, event } = (payload ?? {}) as { sessionId?: string; event?: { type?: string } };

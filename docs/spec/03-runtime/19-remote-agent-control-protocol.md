@@ -765,6 +765,11 @@ derive from it.
   permission page on the Host. A `computer` notice follows each grant change.
 - `notification/list` requires `viewer`; `markRead`, `markAllRead` and `clear` require
   `controller`. A `notification` notice follows each change.
+- `configSync/*` and `remoteHost/*` require `owner`. Storage keys, backup passwords,
+  SSH passwords and pairing codes are write-only and removed from errors. A client
+  rereads `configSync/getState` after a `configSync` notice and
+  `configSync/progress` after a `configSyncProgress` notice; reading announces
+  nothing. Projects and sessions of a remote host are not offered yet.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

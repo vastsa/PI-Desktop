@@ -21,13 +21,14 @@ import { settingsWritePayload } from "../lib/api";
 import { initLanguageSync } from "../lib/app-language";
 import type { SettingsTabId } from "../lib/settings-search";
 import { lanEn, lanZh } from "../locales/lan";
+import { remoteEn, remoteZh } from "../locales/remote";
 import { useAppStore } from "../stores/app-store";
 import { createRacpBridge } from "./racp-bridge";
 import "../styles/globals.css";
 import "./settings.css";
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
-const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "system", "about"];
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "system", "sync", "remoteHosts", "about"];
 const REFRESH_GAP_MS = 300;
 
 function followSystemTheme() {
@@ -90,8 +91,8 @@ async function start() {
   await i18n.use(initReactI18next).init({
     lng: "en", fallbackLng: "en", interpolation: { escapeValue: false },
     resources: {
-      en: { lan: lanEn, translation: flattenCatalog(en as unknown as Record<string, unknown>) },
-      "zh-CN": { lan: lanZh }, "zh-TW": { lan: lanZh },
+      en: { remote: remoteEn, lan: lanEn, translation: flattenCatalog(en as unknown as Record<string, unknown>) },
+      "zh-CN": { remote: remoteZh, lan: lanZh }, "zh-TW": { remote: remoteZh, lan: lanZh },
     },
   });
   // A signed-out browser belongs on the pairing page.

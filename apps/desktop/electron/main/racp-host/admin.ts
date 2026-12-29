@@ -14,6 +14,7 @@ import { createCapabilityOperations } from "./capabilities";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
 import { createScheduledOperations } from "./scheduled";
+import { createSyncOperations } from "./sync";
 import { createSystemOperations } from "./system";
 import { createVendorLogins } from "./vendor-login";
 
@@ -46,6 +47,7 @@ export function createAdminOperations({ invoke, uploads, changed }: { invoke: In
   const vendorLogins = createVendorLogins({ invoke, scrub, changed });
   const mcpLogins = createMcpLogins({ invoke, scrub });
   const plugins = createPluginOperations({ invoke, scrub, uploads });
+  const sync = createSyncOperations({ invoke, scrub });
   const settings = () => invoke<AppSettings>(IPC.invoke.settingsGet);
   const proxy = async (incoming: NetworkProxySettings): Promise<NetworkProxySettings> => {
     const restored = restoreNetworkProxy(incoming, (await settings()).networkProxy);
@@ -65,6 +67,7 @@ export function createAdminOperations({ invoke, uploads, changed }: { invoke: In
     ...plugins.operations,
     ...createScheduledOperations(invoke),
     ...createSystemOperations(invoke),
+    ...sync.operations,
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
@@ -98,5 +101,5 @@ export function createAdminOperations({ invoke, uploads, changed }: { invoke: In
     "secret/has": async ({ secretRef }) => ({ has: (await invoke<{ has: boolean }>(IPC.invoke.secretsHas, secretRef)).has }),
     "jev/test": ({ apiKey }) => withholding(apiKey, () => invoke<JevKeyCheckResult>(IPC.invoke.jevTest, apiKey)),
   };
-  return { operations, observeVendorLogin: vendorLogins.observe, observeMcpLogin: mcpLogins.observe, observeInstall: plugins.observe };
+  return { operations, observeVendorLogin: vendorLogins.observe, observeMcpLogin: mcpLogins.observe, observeInstall: plugins.observe, observeSync: sync.observe };
 }

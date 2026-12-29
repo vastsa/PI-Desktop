@@ -516,7 +516,8 @@ A device with Full control sees **Settings** in the menu and rail. It opens
 `/settings.html`, a separate page built from Desktop's own Settings components,
 with a bridge that maps each IPC channel they use to one RACP operation. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
-**MCP**, **Subagents**, **System** and **Info**; a destination is added when its operations exist, and a
+**MCP**, **Subagents**, **System**, **Cloud sync**, **Remote hosts** and
+**Info**; a destination is added when its operations exist, and a
 control without one is not shown. File dialogs and the file manager stay on the
 computer. A switch at the top opens **Extensions** and **Scheduled**, Desktop's own
 pages.
@@ -546,6 +547,11 @@ pages.
   and interrupts its turn. macOS permission is granted at the computer.
 - The menu lists **Notifications**: turns that failed, as in Desktop's inbox. One
   opens its conversation; a device that can send may mark them read or clear them.
+- Cloud sync can be set up, run, paused, unlocked and restored. Mapping a project to
+  a folder stays on the computer.
+- Remote hosts can be paired, installed over SSH with the computer's SSH
+  configuration or a password, reconnected and removed. Choosing a key file and
+  opening their projects stay on the computer.
 - Importing Chrome cookies needs someone at the computer when macOS asks for the
   keychain. Only profile names and counts reach this device.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill

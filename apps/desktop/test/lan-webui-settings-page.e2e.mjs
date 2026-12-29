@@ -25,7 +25,7 @@ const helpers = String.raw`
     }
     throw new Error("timed out waiting for " + label + ": " + document.body.innerText.slice(0, 600));
   };
-  const tab = async (name) => { const item = [...document.querySelectorAll(".settings-nav-item")].find((node) => node.innerText.trim() === name); item.click(); await wait(() => item.classList.contains("active"), name); };
+  const tab = async (name) => { const item = [...document.querySelectorAll(".settings-nav-item")].find((node) => node.innerText.trim().startsWith(name)); item.click(); await wait(() => item.classList.contains("active"), name); };
   const activeTabShown = () => { const rect = document.querySelector(".settings-nav-item.active").getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; };
   /** Where a slide-in ends: a slow machine can still be playing it, and an endless one has no end. */
   const settled = () => { for (const motion of document.getAnimations()) if (Number.isFinite(motion.effect?.getComputedTiming().endTime)) motion.finish(); };
@@ -67,6 +67,13 @@ async function open(t, script, { roles, prepare, width = 390, height = 844 } = {
   const received = [];
   const update = { mode: "in-app", preference: "manual", defaultPreference: "manual", automaticSupported: true, channel: "stable", status: "idle", currentVersion: "1.2.3", releasesUrl: "https://example.com/releases" };
   const computer = { grant: null };
+  const categories = Object.fromEntries(["application", "providers", "credentials", "mcp", "skills", "subagents", "instructions", "plugins", "automation", "memory"].map((name) => [name, true]));
+  const sync = {
+    configured: true, enabled: true, paused: false, locked: false, status: "upToDate", endpoint: "https://s3.example.com", region: "auto", bucket: "pi", prefix: "me", accessKeyId: "AKIA", pathStyle: false,
+    deviceLabel: "Desktop", mode: "sync", categories, includeSecrets: false, includeMemory: true, automaticSync: true, mappings: [],
+    pendingApprovals: [{ id: "a1", domain: "mcp", entityId: "docs", label: "Docs server", reason: "mapping", digest: "d", createdAt: "2026-01-01", mappingKey: "m" }],
+  };
+  const hosts = [{ hostKey: "box", label: "Build box", url: "wss://box.example.com", connected: true, status: "connected", transport: "ssh" }];
   const storage = { cacheBytes: 5 * 1024 * 1024 };
   const tasks = [{ id: "task-1", title: "Nightly check", prompt: "Look for regressions", cadence: "daily", schedule: { hour: 9, minute: 0, weekday: 0 }, mode: "agent", enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01", nextRunAt: "2030-01-01T09:00:00Z", workspacePath: "/work/a", permissionMode: "ask" }];
   const runs = [{ id: "run-1", taskId: "task-1", sessionId: "s-a1", status: "completed", errorCode: null, startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:01:00Z" }];
@@ -131,6 +138,12 @@ async function open(t, script, { roles, prepare, width = 390, height = 844 } = {
     [IPC.invoke.computerCapabilities]: () => ({ platform: "darwin", backend: "macos-ax", fidelity: "full", accessibility: "granted", applicationAccessibility: "granted", capture: "granted" }),
     [IPC.invoke.computerGrantDescribe]: () => ({ grant: computer.grant }),
     [IPC.invoke.computerGrantRevoke]: () => { computer.grant = null; return { revoked: true }; },
+    [IPC.invoke.configSyncGetState]: () => ({ ...sync }),
+    [IPC.invoke.configSyncListHistory]: () => [],
+    [IPC.invoke.configSyncSyncNow]: () => { sync.lastSuccessAt = "2026-12-01T00:00:00Z"; return { ...sync }; },
+    [IPC.invoke.configSyncPause]: ({ paused }) => Object.assign(sync, { paused, status: paused ? "paused" : "upToDate" }),
+    [IPC.invoke.remoteHostList]: () => ({ hosts: structuredClone(hosts) }),
+    [IPC.invoke.remoteHostPair]: ({ url, label }) => { const host = { hostKey: "new", label, url, connected: true, status: "connected", transport: "direct" }; hosts.push(host); return { host }; },
     [IPC.invoke.scheduledList]: () => ({ tasks: structuredClone(tasks) }),
     [IPC.invoke.scheduledListRuns]: () => ({ runs: structuredClone(runs) }),
     [IPC.invoke.scheduledCreate]: (input) => { const task = { ...tasks[0], ...input, id: `task-${tasks.length + 1}` }; tasks.push(task); return { task }; },
@@ -211,7 +224,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { computer, tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { sync, hosts, computer, tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -237,7 +250,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
       `await tab("Behavior"); await new Promise((resolve) => setTimeout(resolve, 600)); return { overflow: overflow(), covered: covered(), text: document.querySelector(".settings-content").innerText.slice(0, 1500) };`,
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
-    assert.equal(results[0].tabs, 9);
+    assert.equal(results[0].tabs, 11);
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");
@@ -428,6 +441,33 @@ test("a phone sees the agent operating the computer and stops it", { timeout: 60
   assert.equal(computer.grant, null);
   assert.equal(channels(received, IPC.invoke.computerGrantRevoke).length, 1);
   assert.deepEqual(interrupted, ["turn-live"], "the turn cannot ask for another grant");
+});
+
+test("an owner manages sync and remote hosts from a phone", { timeout: 60_000 }, async (t) => {
+  const seen = "await new Promise((resolve) => setTimeout(resolve, 300)); return { overflow: overflow(), covered: covered(), text: document.documentElement.innerText };";
+  const type = (label, text) => `{ const field = await wait(() => [...document.querySelectorAll('[role="dialog"] form:not([hidden]) input')].find((input) => new RegExp(${JSON.stringify(label)}, "i").test(input.getAttribute("aria-label"))), ${JSON.stringify(label)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(text)}); field.dispatchEvent(new Event("input", { bubbles: true })); }`;
+  const { results, problems, received, hosts } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("Cloud sync"); await wait(() => document.querySelector(".settings-content").innerText.includes("Docs server"), "the sync state"); ${seen}`,
+    `(await wait(() => [...document.querySelectorAll(".settings-content button")].find((button) => /^sync now/i.test(button.innerText.trim()) && !button.disabled), "Sync now")).click(); ${seen}`,
+    `await tab("Remote hosts"); await wait(() => document.querySelector(".settings-content").innerText.includes("Build box"), "the hosts"); ${seen}`,
+    `document.getElementById("remote-host-add-ssh").click(); await wait(() => document.querySelector('[role="dialog"]'), "the SSH form"); await new Promise((resolve) => setTimeout(resolve, 300)); settled();
+     const rect = document.querySelector('[role="dialog"]').getBoundingClientRect(); const chooser = !!document.querySelector('[role="dialog"] form:not([hidden]) input[type=file]');
+     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(() => !document.querySelector('[role="dialog"]'), "the form to close");
+     return { overflow: overflow(), covered: covered(), text: "", chooser, fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight };`,
+    `document.getElementById("remote-host-add-pair").click(); ${type("name|label", "Lab")} ${type("url|address", "aiuo://pair#code")} (await wait(() => document.querySelector('[role="dialog"] form:not([hidden]) button[type=submit]:not(:disabled)'), "Pair")).click();
+     await wait(() => !document.querySelector('[role="dialog"]') && document.querySelector(".settings-content").innerText.includes("Lab"), "the new host"); ${seen}`,
+  ]);
+  assert.deepEqual(problems, []);
+  for (const [index, { overflow, covered, text }] of results.entries()) {
+    assert.ok(overflow <= 0, `no sideways scroll in step ${index + 1}: ${overflow}`);
+    assert.deepEqual(covered, [], `step ${index + 1}`);
+    assert.doesNotMatch(text, /only available on the computer|Map folder|New project/i);
+  }
+  assert.deepEqual([results[3].fits, results[3].chooser], [true, false], "the form fits, and a key file is not chosen on the phone");
+  assert.equal(channels(received, IPC.invoke.configSyncSyncNow).length, 1);
+  assert.equal(hosts.at(-1).label, "Lab");
+  assert.match(results[2].text, /\bReconnect\b/, "copy, not its key");
 });
 
 test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {

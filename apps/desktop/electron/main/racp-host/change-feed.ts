@@ -5,7 +5,7 @@ import { HOST_EVENT_TOPICS } from "@pi-desktop/shared/racp-parity";
 
 const SETTLE_MS = 150;
 const PROGRESS_GAP_MS = 300;
-const PROGRESS_CHANNELS = new Set<string>([IPC.event.pluginInstallProgress, IPC.event.updatesState]);
+const PROGRESS_CHANNELS = new Set<string>([IPC.event.pluginInstallProgress, IPC.event.updatesState, IPC.event.configSyncProgress]);
 const topics = new Map<string, string>(
   Object.entries(HOST_EVENT_TOPICS).flatMap(([name, topic]) => (topic ? [[IPC.event[name as keyof typeof IPC.event], topic] as const] : [])),
 );
