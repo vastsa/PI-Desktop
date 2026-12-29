@@ -186,6 +186,60 @@ describe("binding attachment capability overrides", () => {
     thinkingLevels: ["medium"] as ThinkingLevel[],
   };
 
+  it("allows images for generic models without a stored image override", () => {
+    const model = genericModelConfig("custom-model");
+    for (const binding of [baseBinding, { ...baseBinding, supportsImages: null }, null, undefined]) {
+      const config = modelConfigWithBinding(model, binding);
+      expect(visionFromModelConfig(config)).toBe(true);
+      expect(config.modalities?.input).toContain("image");
+      expect(config.input).toContain("image");
+    }
+    expect(visionFromModelConfig(model)).toBe(false);
+  });
+
+  it("preserves text-only modalities for unbound generic models with explicit thinking levels", () => {
+    const model: ModelConfig = {
+      ...genericModelConfig("live-only-model"),
+      supportedThinkingLevels: ["medium"],
+    };
+    const config = modelConfigWithBinding(model, null);
+    expect(visionFromModelConfig(config)).toBe(false);
+    expect(config.modalities?.input).toEqual(["text"]);
+    expect(config.input).toEqual(["text"]);
+  });
+
+  it("allows images for bound generic models with explicit thinking levels", () => {
+    const model: ModelConfig = {
+      ...genericModelConfig("live-only-model"),
+      supportedThinkingLevels: ["medium"],
+    };
+    const config = modelConfigWithBinding(model, baseBinding);
+    expect(visionFromModelConfig(config)).toBe(true);
+    expect(config.modalities?.input).toContain("image");
+  });
+
+  it.each([false, true])("honors supportsImages=%s for generic models", (supportsImages) => {
+    const config = modelConfigWithBinding(genericModelConfig("custom-model"), {
+      ...baseBinding,
+      supportsImages,
+    });
+    expect(visionFromModelConfig(config)).toBe(supportsImages);
+    expect(config.modalities?.input.includes("image")).toBe(supportsImages);
+    expect(config.input.includes("image")).toBe(supportsImages);
+  });
+
+  it("keeps catalog text-only models text-only without an image override", () => {
+    const model: ModelConfig = {
+      ...genericModelConfig("catalog-text-only"),
+      source: "models.dev",
+    };
+    expect(modelConfigWithBinding(model, null)).toBe(model);
+    const config = modelConfigWithBinding(model, baseBinding);
+    expect(visionFromModelConfig(config)).toBe(false);
+    expect(config.modalities?.input).toEqual(["text"]);
+    expect(config.input).toEqual(["text"]);
+  });
+
   it("follows the published modalities when no override is stored", () => {
     const config = modelConfigWithBinding(knownModel(), {
       ...baseBinding,

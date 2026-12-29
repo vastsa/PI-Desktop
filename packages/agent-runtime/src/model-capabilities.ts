@@ -1,5 +1,6 @@
 import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
 import {
+  applyContextWindowPercent,
   effectiveContextWindow,
   THINKING_LEVELS,
   type ModelBinding,
@@ -8,6 +9,22 @@ import {
 } from "@pi-desktop/shared";
 import type { ModelConfig, ThinkingCapabilitySet } from "./thinking-level.js";
 export { transcriptConfigFromPi } from "./transcript-compat.js";
+
+export function modelConfigWithContextPercent(model: ModelConfig, preference?: number | null): ModelConfig {
+  const ceiling = Math.min(model.contextWindow, model.catalogContextWindow || model.contextWindow);
+  const { capped, effectiveWindow } = applyContextWindowPercent(ceiling, preference);
+  if (!capped) return model;
+  return {
+    ...model,
+    ceilingContextWindow: ceiling,
+    contextWindow: effectiveWindow,
+    limit: {
+      ...model.limit,
+      context: effectiveWindow,
+      ...(model.limit?.input !== undefined ? { input: Math.min(model.limit.input, effectiveWindow) } : {}),
+    },
+  };
+}
 
 export {
   agentThinkingLevel,
@@ -106,6 +123,16 @@ export function modelConfigWithBinding(
       >
     | null,
 ): ModelConfig {
+  // Default to images for bound generic models and truly unclassified rows.
+  // Unbound live-only models with explicit capabilities keep their modalities.
+  if (
+    model.source === "generic" &&
+    typeof binding?.supportsImages !== "boolean" &&
+    (binding != null ||
+      (!model.supportedThinkingLevels?.length && !model.thinkingLevelMap))
+  ) {
+    model = { ...model, ...modalityOverride(model, { supportsImages: true }) };
+  }
   // A live-only account model may already carry explicit sibling capabilities.
   // Preserve those until a stored user binding overrides them; only a truly
   // unclassified generic row needs the unrestricted defaults below.
@@ -181,6 +208,10 @@ export function modelConfigWithBinding(
     limit: {
       ...(model.limit ?? {}),
       context: contextWindow,
+      ...(model.limit?.input !== undefined &&
+      model.limit.input === model.limit.context
+        ? { input: contextWindow }
+        : {}),
     },
     maxTokens: binding.maxTokens,
     reasoning: model.source === "pi"
