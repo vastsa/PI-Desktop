@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 
+import {
+  appendPromptFallbackPaths, preparePromptAttachments, sidecarPromptAttachments, type PreparedPromptAttachment,
+} from "./prompt-attachments.js";
 import type { RuntimePort, TurnStartRequest, TurnSteerRequest } from "@pi-desktop/agent-host";
 import {
   ErrorCodes,
@@ -66,6 +69,8 @@ export type RuntimeServiceOptions = {
   launch: LaunchResolver;
   log: RuntimeLogger;
   now?: () => number;
+  /** Root of `scratch/` and `attachments/`; prompts with attachments need it. */
+  dataDir?: string;
   /**
    * Rewrite the prompt text before it is persisted and sent, e.g. slash
    * command expansion. Returns `null` to keep the text as typed.
@@ -278,8 +283,8 @@ export class RuntimeService implements RuntimePort {
     if (sessionId.startsWith("native-pi:")) {
       throw typedError("Native Pi sessions are not available on a headless host", "NATIVE_PI_UNSUPPORTED");
     }
-    if (request.attachments?.length) {
-      throw typedError("Prompt attachments are not supported by the headless runtime yet", ErrorCodes.INVALID_ARGUMENT);
+    if (request.attachments?.length && !this.options.dataDir) {
+      throw typedError("Prompt attachments need a data directory", ErrorCodes.INVALID_ARGUMENT);
     }
     const dispatchId = sessionMessageIdForPrompt(request);
     try {
@@ -337,6 +342,18 @@ export class RuntimeService implements RuntimePort {
         this.options.log("warn", "slash expansion failed; sending literal text", { sessionId, error: String(error) });
       }
     }
+    let prepared: PreparedPromptAttachment[] = [];
+    if (request.attachments?.length && !sessionMessage) {
+      try {
+        prepared = await preparePromptAttachments(
+          this.options.dataDir!, sessionId, launch.projectPath, request.attachments,
+          launch.sidecarParams.provider.supportsVision === true, content,
+        );
+      } catch (error) {
+        await this.finishTurn(sessionId, "error", errorCodeOf(error), { turnId });
+        throw error;
+      }
+    }
     const existing = Array.isArray(session.messages) ? (session.messages as Array<{ id?: unknown }>) : [];
     const userMessage: UiMessage = {
       id: durableUserMessageId(request.userMessageId, existing),
@@ -345,6 +362,7 @@ export class RuntimeService implements RuntimePort {
       ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
       createdAt: new Date(this.now()).toISOString(),
       status: "complete",
+      ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
       ...(command ? { command } : {}),
     };
     try {
@@ -365,10 +383,10 @@ export class RuntimeService implements RuntimePort {
         // The host-created durable turn is the approval identity used by
         // Rust. The runtime must not replace it with a provider-local UUID.
         turnId,
-        content,
+        content: prepared.length ? appendPromptFallbackPaths(content, prepared) : content,
         ...(request.immediateSend ? { immediateSend: true } : {}),
         ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
-        attachments: [],
+        attachments: sidecarPromptAttachments(prepared),
         userMessageId: userMessage.id,
       });
     } catch (error) {
@@ -386,6 +404,8 @@ export class RuntimeService implements RuntimePort {
 
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
     const sessionId = request.sessionId.trim();
+    // Attachments need the turn boundary, where they are prepared for the model in use.
+    if (request.attachments?.length) return { accepted: false };
     if (request.sessionMessageId !== undefined || !this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
     let steerSent = false;
     try {

@@ -11,7 +11,7 @@
 
   /**
    * deps: {
-   *   t, state, temp, enc, api, loadAll, show, fail, newKey, openSheet,
+   *   t, state, temp, enc, call, loadAll, show, fail, newKey, openSheet,
    *   menuButton(), replaceRoute(hash), enter(sessionId, "send" | "model" | "thinking"),
    *   attachmentDraft, limits,
    * }
@@ -33,12 +33,12 @@
 
     async function create(projectId) {
       if (pendingCreate?.projectId !== projectId) pendingCreate = { projectId, key: deps.newKey() };
-      const created = await deps.api("POST", "/v1/sessions", { projectId: projectId === temp ? null : projectId }, pendingCreate.key);
-      return created.id;
+      const created = await deps.call("session/create", projectId === temp ? {} : { projectId }, pendingCreate.key);
+      return created.session.id;
     }
 
     async function render(token, routeProject) {
-      const projects = await deps.loadAll("/v1/projects?q=");
+      const projects = await deps.loadAll("project/catalog");
       if (token !== state.renderToken) return undefined;
       state.catalog = projects;
       const projectId = projectFor(projects, routeProject);

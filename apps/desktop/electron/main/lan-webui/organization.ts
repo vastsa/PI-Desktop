@@ -42,7 +42,6 @@ export function createLanOrganization(options: {
 }) {
   let seq = 0;
   const pending: Array<{ seq: number; entry: LanOrganizationPatch }> = [];
-  const writeListeners = new Set<() => void>();
   let notify = options.notify;
 
   const backup = (): SidebarRecord | null => {
@@ -74,16 +73,6 @@ export function createLanOrganization(options: {
   return {
     setNotifier(next: (event: LanCatalogChangedEvent) => void) {
       notify = next;
-    },
-    /** Desktop wrote its sidebar snapshot (organization may have changed). */
-    onRendererWrite(listener: () => void): () => void {
-      writeListeners.add(listener);
-      return () => {
-        writeListeners.delete(listener);
-      };
-    },
-    rendererWrote(): void {
-      for (const listener of writeListeners) listener();
     },
     read(): LanMeta {
       const base = backup() ?? { projectMeta: {}, sessionMeta: {} };

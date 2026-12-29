@@ -2,6 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Öffne unterstützte Plugin-Editoren in einem eigenen Fenster und docke sie wieder an, ohne deine Änderungen zu verlieren.",
+      "Teste ein Plugin-Design für 15 Sekunden. Bestätige es, um es zu behalten, sonst kehrt das bisherige Design automatisch zurück.",
+      "Füge den Sitzungslink aus einem anderen lokalen Projekt in deine Nachricht ein, um einen Gesprächsausschnitt zu teilen.",
+      "Sieh dir einen Skill vor dem Import an und weise ihn einem einzelnen benutzerdefinierten Subagenten zu. Andere Rollen erben ihn nicht.",
+      "Verwalte Modelle und ändere die Einstellungen für Gespräche und Verhalten in einem gekoppelten Browser mit Vollzugriff.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

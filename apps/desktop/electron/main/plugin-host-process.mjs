@@ -126,6 +126,7 @@ const pending = new Map();
 const invocations = new Map();
 const invocationContext = new AsyncLocalStorage();
 const userGestureContext = new AsyncLocalStorage();
+const panelCallContext = new AsyncLocalStorage();
 let nextCallId = 1;
 
 function runWithUserGesture(token, callback) {
@@ -175,6 +176,7 @@ function call(api, args = []) {
           api,
           args,
           ...(invocation ? { invocationId: invocation.id } : {}),
+          ...(api === "themes.trial" && !invocation ? { panelCallId: panelCallContext.getStore() } : {}),
           ...(typeof gestureToken === "string" && gestureToken ? { userGestureToken: gestureToken } : {}),
         },
         // An async delivery failure means the channel to the broker is gone:
@@ -774,7 +776,9 @@ async function handleParentCall(method, payload, invocationId, callId, gestureTo
         error.code = "UNSUPPORTED";
         throw error;
       }
-      return runWithUserGesture(gestureToken, () => invoke(String(payload?.channel ?? ""), payload?.payload ?? {}));
+      return panelCallContext.run(callId, () =>
+        runWithUserGesture(gestureToken, () => invoke(String(payload?.channel ?? ""), payload?.payload ?? {})),
+      );
     }
     case "provider.oauth": {
       const handle = pluginModule?.onProviderOAuth;

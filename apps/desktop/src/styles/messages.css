@@ -1783,6 +1783,17 @@
   color: var(--ds-text-secondary);
 }
 
+/* One line in a narrow pane: the size gives way, and expanding shows it in full. */
+.transcript-compaction-head:has(> .transcript-compaction-toggle) > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transcript-compaction-head:has(> .transcript-compaction-toggle) > .transcript-compaction-label {
+  flex: none;
+}
+
 /* The ghost button is inline copy, not a toolbar-sized control. */
 .btn.transcript-compaction-toggle {
   padding: 0;

@@ -20,6 +20,7 @@
   // Lucide outlines (ISC) on a 24px grid — the icon set Desktop ships.
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICONS = {
+    settings: [["path", { d: "M20 7h-9" }], ["path", { d: "M14 17H5" }], ["circle", { cx: 17, cy: 17, r: 3 }], ["circle", { cx: 7, cy: 7, r: 3 }]],
     back: [["path", { d: "m15 18-6-6 6-6" }]],
     chevron: [["path", { d: "m9 18 6-6-6-6" }]],
     plus: [["path", { d: "M5 12h14" }], ["path", { d: "M12 5v14" }]],

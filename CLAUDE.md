@@ -264,7 +264,8 @@ packages/
   agent-runtime/       pi sidecar wrapper
   agent-host/          headless Agent Host module (admission, queue, approvals, events)
   host-runtime/        Electron-independent runtime (transports, supervisor, turn lifecycle)
-  racp/                RACP-WS server/client and device pairing
+  racp/                RACP-WS server and device pairing
+  racp-client/         portable RACP client (browser, React Native, Node)
   plugin-sdk/          plugin author types/validators
   plugin-devkit/       pi-plugin CLI
 examples/plugins/      sample plugins

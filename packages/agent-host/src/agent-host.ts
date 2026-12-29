@@ -39,7 +39,7 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
+import { turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
@@ -95,7 +95,6 @@ export type StartTurnParams = ComposerReferences & {
   /** In-process only; a Host-started mode run continuation never queues. */
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
-  [TRUSTED_LAN_WEBUI_TURN]?: true;
   sessionId: string;
   idempotencyKey?: string;
   /** Main-private identity captured when authorizing a Live work scope. */
@@ -771,10 +770,7 @@ export class AgentHost {
         details: { expectedRevision: expected, revision: state.revision },
       });
     }
-    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(
-      summary.permissionMode, this.policy, principal,
-      summary.mode === "agent" && params[TRUSTED_LAN_WEBUI_TURN] === true,
-    );
+    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(summary.permissionMode, this.policy, principal);
     const admission: RacpTurnAdmission = forceQueue ? "queue" : params.admission ?? "reject_if_busy";
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];
     const backgroundContinuation = params[TRUSTED_BACKGROUND_CONTINUATION];
@@ -1036,6 +1032,12 @@ export class AgentHost {
     })));
   }
 
+  /** The session an open approval or input request belongs to. */
+  sessionOfRequest(id: string): string | undefined {
+    return this.approvals.get(id)?.sessionId ??
+      [...this.states.keys()].find((sessionId) => this.pendingInputRequests(sessionId).some((entry) => entry.input.id === id));
+  }
+
   /** Remove a collaboration delivery from both the live and durable queue. */
   async cancelSessionMessage(principal: Principal, sessionId: string, messageId: string): Promise<boolean> {
     this.requireRole(principal, "turn/cancel");
@@ -1158,6 +1160,11 @@ export class AgentHost {
       // Pre-v41 rows stay uncertain and require explicit removal.
       return record.steerAttempted === true && record.id === messageId;
     });
+  }
+
+  /** The active turn by this module's own id, as `turn/stop` expects it. */
+  activeTurnId(sessionId: string): string | undefined {
+    return findActiveTurn(this.states.get(sessionId))?.id;
   }
 
   /** The runtime id of a live turn, optionally limited to its admitting principal. */

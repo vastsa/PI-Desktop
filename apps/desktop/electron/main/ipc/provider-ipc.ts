@@ -341,11 +341,11 @@ export function registerProviderIpc({
   handle(IPC.invoke.providersOauthVendors, async () => {
     return { vendors: await vendorOAuth.listVendors() };
   });
-  handle(IPC.invoke.providersOauthStart, async (vendorId: unknown) => {
+  handle(IPC.invoke.providersOauthStart, async (vendorId: unknown, options?: { openBrowser?: boolean }) => {
     if (typeof vendorId !== "string" || !vendorId) {
       throw new Error("vendorId required");
     }
-    return vendorOAuth.start(vendorId);
+    return vendorOAuth.start(vendorId, { openBrowser: options?.openBrowser !== false });
   });
   handle(IPC.invoke.providersOauthRespond, async (input: unknown) => {
     const request = (input ?? {}) as OAuthRespondInput;

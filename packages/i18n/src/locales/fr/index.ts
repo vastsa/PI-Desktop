@@ -1912,7 +1912,7 @@ sklm: {
       "pairFailed": "Échec de l'appariement : {{message}}",
       "fieldLabel": "Libellé",
       "fieldLabelPlaceholder": "Linux maison",
-      "fieldUrl": "URL",
+      "fieldUrl": "URL ou code d’association",
       "fieldUrlPlaceholder": "ws://127.0.0.1:9443/racp",
       "fieldPairingToken": "Jeton",
       "fieldPairingTokenPlaceholder": "ppt1.…",
