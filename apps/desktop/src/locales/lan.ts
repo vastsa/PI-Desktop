@@ -85,6 +85,7 @@ export const lanEn = {
   web: {
     back: "Back to conversations",
     offline: "Reconnecting…",
+    signIn: "Open the link here and sign in. If the last page does not load, copy its address and paste it below.",
     ownerOnly: "This device cannot change settings. Give it Full control on the computer under LAN WebUI or Public WebUI.",
     failed: "Settings could not be loaded. Reload the page.",
   },
@@ -176,6 +177,7 @@ export const lanZh: typeof lanEn = {
   web: {
     back: "返回会话",
     offline: "正在重新连接…",
+    signIn: "请在此设备打开链接并登录。如果最后的页面打不开，请复制它的网址并粘贴到下方。",
     ownerOnly: "此设备不能修改设置。请在电脑的局域网 WebUI 或公网 WebUI 中将其设为“完全控制”。",
     failed: "设置加载失败，请刷新页面。",
   },

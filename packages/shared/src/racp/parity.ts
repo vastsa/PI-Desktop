@@ -72,6 +72,11 @@ export const COVERED_CHANNELS = {
   modelConfigImportScan: "modelConfig/importScan",
   modelConfigImportRun: "modelConfig/importRun",
   commandShellList: "commandShell/list",
+  providersOauthVendors: "provider/oauthVendors",
+  providersOauthStart: "provider/oauthStart",
+  providersOauthRespond: "provider/oauthRespond",
+  providersOauthCancel: "provider/oauthCancel",
+  providersOauthDelete: "provider/oauthDelete",
 } as const satisfies Partial<Record<InvokeChannel, RacpOperation>>;
 
 /**
@@ -212,11 +217,6 @@ export const PENDING_CHANNELS = {
   projectGroupMemorySave: "projectGroup/memorySave",
   projectGroupInstructionsGet: "projectGroup/instructionsGet",
   projectGroupInstructionsSave: "projectGroup/instructionsSave",
-  providersOauthVendors: "provider/oauthVendors",
-  providersOauthStart: "provider/oauthStart",
-  providersOauthRespond: "provider/oauthRespond",
-  providersOauthCancel: "provider/oauthCancel",
-  providersOauthDelete: "provider/oauthDelete",
   remoteHostList: "remoteHost/list",
   remoteHostPair: "remoteHost/pair",
   remoteHostRemove: "remoteHost/remove",
