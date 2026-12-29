@@ -43,7 +43,7 @@ import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
-import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
+import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, type TurnRecord } from "./turn-state.js";
 export type AgentHostOptions = {
   runtime: RuntimePort;
   sessions: SessionPort;
@@ -197,6 +197,7 @@ export class AgentHost {
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
   private readonly admissions = new Map<string, Promise<void>>();
+  private readonly revokedSubjects = new Set<string>();
 
   constructor(options: AgentHostOptions) {
     this.runtime = options.runtime;
@@ -742,6 +743,7 @@ export class AgentHost {
     action: { sendNow?: boolean; onQueued?: () => Promise<void> } = {},
     messageIdReservation?: TranscriptMessageReservation,
   ): Promise<StartTurnResult> {
+    if (this.revokedSubjects.has(principal.subject)) throw racpError("FORBIDDEN", "the principal was revoked");
     const summary = await this.requireSession(params.sessionId);
     if (
       params.expectedWorkspaceIdentity !== undefined &&
@@ -1016,6 +1018,22 @@ export class AgentHost {
     });
     if (hadUncertainDelivery) await this.resumeQueueAfterResolution(state);
     return canceled;
+  }
+
+  /**
+   * Refuse new turns from a revoked principal and cancel its queued ones,
+   * including a turn whose admission was already in flight.
+   */
+  async revokePrincipal(subject: string): Promise<void> {
+    this.revokedSubjects.add(subject);
+    const sessionIds = new Set([...this.queue.sessionIds(), ...this.admissions.keys()]);
+    await Promise.all([...sessionIds].map((sessionId) => this.withAdmission(sessionId, async () => {
+      const state = this.state(sessionId);
+      for (const record of this.queue.list(sessionId).filter((entry) => entry.principalSubject === subject)) {
+        const turn = this.ensureTurn(state, record.id);
+        if (turn.status === "queued" && !turn.deliveryPending && !turn.deliveredIntoTurnId) await this.cancelQueued(state, turn);
+      }
+    })));
   }
 
   /** Remove a collaboration delivery from both the live and durable queue. */
@@ -2006,24 +2024,6 @@ export class AgentHost {
     let state = this.states.get(sessionId);
     if (!state) this.states.set(sessionId, (state = createSessionState(sessionId)));
     return state;
-  }
-}
-
-/** The RACP event kind that publishes one terminal turn state. */
-function turnEventKindForStatus(
-  status: RacpTurn["status"],
-): Parameters<EventHub["publish"]>[0]["kind"] {
-  switch (status) {
-    case "completed":
-      return "turn.completed";
-    case "failed":
-      return "turn.failed";
-    case "interrupted":
-      return "turn.interrupted";
-    case "canceled":
-      return "turn.canceled";
-    default:
-      throw new Error(`turn status ${status} is not terminal`);
   }
 }
 

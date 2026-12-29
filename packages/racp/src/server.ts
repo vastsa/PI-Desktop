@@ -159,6 +159,8 @@ export class RacpServer {
   private readonly connections = new Map<string, RacpConnection>();
   private readonly handlers: Map<RacpOperation, OperationHandler>;
   private readonly now: () => number;
+  /** Devices revoked while this server runs; device ids are never reused. */
+  private readonly revokedDevices = new Set<string>();
   private closed = false;
 
   constructor(private readonly options: RacpServerOptions) {
@@ -205,6 +207,11 @@ export class RacpServer {
       transport.close(1001, "server closing");
       return null;
     }
+    // Revocation can land between the upgrade's credential check and here.
+    if (this.revokedDevices.has(auth.principal.subject)) {
+      transport.close(1008, "TOKEN_REVOKED");
+      return null;
+    }
     if (this.connections.size >= this.limits.maxConnectedClients) {
       this.options.log("warn", "racp connection refused: client limit", { limit: this.limits.maxConnectedClients });
       transport.close(1013, "RATE_LIMITED");
@@ -242,6 +249,30 @@ export class RacpServer {
     return connection;
   }
 
+  /**
+   * Revoke a device and end its live access: its other connections close at
+   * once, the requesting connection closes after its response is sent, and its
+   * queued turns are canceled. A running turn is untouched (security §11).
+   */
+  private async revokeDevice(requester: RacpConnection, deviceId: string): Promise<boolean> {
+    const revoke = this.options.operations.revokeDevice;
+    if (!revoke) throw new RacpError("CAPABILITY_UNAVAILABLE", "device revocation is not offered by this Host");
+    const revoked = await revoke(deviceId);
+    // A repeat call for a device revoked here retries an incomplete cleanup.
+    if (!revoked && !this.revokedDevices.has(deviceId)) return false;
+    this.revokedDevices.add(deviceId);
+    for (const connection of [...this.connections.values()]) {
+      if (connection !== requester && connection.principal.subject === deviceId) this.dropRevoked(connection);
+    }
+    await this.options.agentHost.revokePrincipal(deviceId);
+    return revoked;
+  }
+
+  private dropRevoked(connection: RacpConnection): void {
+    connection.close(1008, "TOKEN_REVOKED");
+    this.release(connection);
+  }
+
   /** Stop accepting and close every connection; running turns are untouched. */
   close(): void {
     this.closed = true;
@@ -273,6 +304,8 @@ export class RacpServer {
   }
 
   private async handleFrame(connection: RacpConnection, frame: string): Promise<void> {
+    // A closing socket still delivers frames the peer sent before it noticed.
+    if (connection.isClosed || this.revokedDevices.has(connection.principal.subject)) return;
     const message = parseFrame(frame);
     if (!message) {
       connection.send({
@@ -300,6 +333,7 @@ export class RacpServer {
       }
       connection.send({ jsonrpc: "2.0", id: message.id, error: errorObjectFrom(error, traceId) });
     }
+    if (this.revokedDevices.has(connection.principal.subject)) this.dropRevoked(connection);
   }
 
   private async dispatch(connection: RacpConnection, method: string, params: unknown, traceId: string): Promise<unknown> {
@@ -327,6 +361,7 @@ export class RacpServer {
       capabilities: this.capabilities,
       traceId,
       now: this.now,
+      revokeDevice: (deviceId) => this.revokeDevice(connection, deviceId),
       deliverEvent: (envelope) => this.deliverEvent(connection, envelope),
       closeSubscription: (subscriptionId, error, lastSafeCursor) => {
         connection.subscriptions.delete(subscriptionId);

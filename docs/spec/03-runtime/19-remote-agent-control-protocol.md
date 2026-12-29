@@ -566,7 +566,7 @@ to this same catalog.
 | `attachment/create` | controller | Reserve a bounded attachment slot |
 | `attachment/complete` | controller | Verify an uploaded attachment hash and size |
 | `tools/advertise` | owner | Advertise client-executed tools for a session; replaces the connection's previous set; cleared on disconnect |
-| `session/revoke` | owner | Revoke a client or session membership |
+| `session/revoke` | owner | Revoke a paired device: its connections close at once (`1008 TOKEN_REVOKED`), its queued turns are canceled, and a running turn continues. A device that revokes itself receives the response before the close |
 | `session/archive` | owner | Archive an idle session |
 
 The server MUST reject unknown operations with `METHOD_NOT_FOUND`. A client

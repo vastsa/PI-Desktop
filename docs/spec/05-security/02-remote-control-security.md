@@ -642,6 +642,11 @@ policy unchanged. A running turn is interrupted only when the revoked scope or
 incident policy explicitly requires it; revocation must not silently replay or
 roll back a completed turn.
 
+A direct Host applies the same rule to `session/revoke`. It also drops frames
+that arrive while a revoked socket closes, refuses an upgrade that was
+authenticated before the revocation, and cancels a turn whose admission was
+still in flight.
+
 Provider credential rotation remains an Agent Host operation. Remote clients
 cannot use the control protocol to export, test, or replace a secret unless a
 separate, explicitly specified credential-management capability is added.
