@@ -443,6 +443,9 @@ describe("RACP attachments", () => {
     expect(client.initialized?.capabilities.attachments).toBe(true);
     await client.call("attachment/create", { sessionId: "s1", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64) });
     await expect(client.call("attachment/create", { sessionId: "gone", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const hostFile = { name: "a.md", mimeType: "text/markdown", sizeBytes: 2, sha256: "0".repeat(64) };
+    await client.call("attachment/create", hostFile);
+    expect(owners.splice(1)).toEqual(["dev_owner"]);
     await client.call("attachment/append", { attachmentId: "att_1", offset: 0, data: Buffer.from("hi").toString("base64") });
     await expect(client.call("attachment/append", { attachmentId: "att_1", offset: 2, data: "not base64!" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     await client.call("attachment/complete", { attachmentId: "att_1" });

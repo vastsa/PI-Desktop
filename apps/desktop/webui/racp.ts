@@ -4,12 +4,12 @@
  */
 import { RacpClient, createRacpFeed, sha256Hex, webSocketTransport, type RacpClientState } from "@pi-desktop/racp-client";
 import {
-  RACP_CHUNK_BYTES, RACP_WS_PATH, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
+  RACP_CHUNK_BYTES, RACP_WS_PATH, rolesAllowOperation, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
 } from "@pi-desktop/shared/racp";
 
 type Options = {
-  /** Something changed; `sessionId` is set when it concerns one session. */
-  onChange(change: { sessionId?: string }): void;
+  /** Something changed: one session, one Host topic, or possibly anything. */
+  onChange(change: { sessionId?: string; topic?: string }): void;
   onState(state: RacpClientState): void;
 };
 
@@ -21,7 +21,10 @@ function base64(bytes: Uint8Array): string {
 
 export function connect({ onChange, onState }: Options) {
   let watched: string | null = null;
-  const changed = ({ scope, sessionId }: RacpEventEnvelope) => onChange(scope === "session" && sessionId ? { sessionId } : {});
+  const changed = ({ scope, sessionId, kind, payload }: RacpEventEnvelope) => {
+    const { topic } = (payload ?? {}) as { topic?: unknown };
+    onChange(scope === "session" && sessionId ? { sessionId } : kind === "host.changed" && typeof topic === "string" ? { topic } : {});
+  };
   const client: RacpClient = new RacpClient({
     transport: webSocketTransport({ url: `${location.origin.replace(/^http/, "ws")}${RACP_WS_PATH}` }),
     client: { name: "webui", version: "1" },
@@ -37,13 +40,13 @@ export function connect({ onChange, onState }: Options) {
     onHostResync: () => onChange({}),
   });
 
-  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string): Promise<RacpResult<K>> =>
-    client.call(operation, params, idempotencyKey ? { idempotencyKey } : {});
+  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number): Promise<RacpResult<K>> =>
+    client.call(operation, params, { ...(idempotencyKey ? { idempotencyKey } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
 
-  async function upload(sessionId: string, file: File, key: string): Promise<string> {
+  async function upload(sessionId: string | undefined, file: File, key: string): Promise<string> {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const { attachment } = await call("attachment/create", {
-      sessionId, name: file.name, mimeType: file.type || "application/octet-stream", sizeBytes: bytes.length, sha256: sha256Hex(bytes),
+      ...(sessionId === undefined ? {} : { sessionId }), name: file.name, mimeType: file.type || "application/octet-stream", sizeBytes: bytes.length, sha256: sha256Hex(bytes),
     }, key);
     for (let offset = 0; offset < bytes.length; offset += RACP_CHUNK_BYTES) {
       await call("attachment/append", { attachmentId: attachment.id, offset, data: base64(bytes.subarray(offset, offset + RACP_CHUNK_BYTES)) });
@@ -54,6 +57,9 @@ export function connect({ onChange, onState }: Options) {
 
   return {
     call,
+    /** Whether this Host offers the operation to this device's roles. */
+    supports: (operation: RacpOperation): boolean =>
+      client.supports(operation) && rolesAllowOperation(client.initialized?.principal.roles ?? [], operation),
     async open(): Promise<void> {
       await client.connect();
       await feed.watchHost();
@@ -65,6 +71,8 @@ export function connect({ onChange, onState }: Options) {
       watched = sessionId;
       if (sessionId) void feed.watch(sessionId).catch(() => undefined);
     },
+    /** Upload a file for the Host itself; the id goes to the operation that takes it. */
+    uploadToHost: (file: File) => upload(undefined, file, crypto.randomUUID()),
     /** Repeating a send with the same key never starts a second turn. */
     async send(sessionId: string, input: { text: string; queue: boolean; key: string; files?: readonly File[] }): Promise<{ id: string }> {
       const attachments: string[] = [];

@@ -363,6 +363,8 @@ declare global {
       onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
+      /** Set in a browser on another device: this computer's file manager and dialogs are out of reach. */
+      remote?: boolean;
       /** Authoritative OS locale passed from the main process at window creation. */
       locale?: string;
       /**
@@ -1464,7 +1466,7 @@ export const api = {
       review?: PluginPermissionReview;
     }>(IPC.invoke.pluginCreateFromTemplate, { template }),
   installPluginFromPath: () => invoke(IPC.invoke.pluginInstallFromPath),
-  installPluginFromPackage: () => invoke(IPC.invoke.pluginInstallFromPackage),
+  installPluginFromPackage: () => invoke<{ canceled?: boolean }>(IPC.invoke.pluginInstallFromPackage),
   enablePlugin: (id: string) => invoke(IPC.invoke.pluginEnable, id),
   disablePlugin: (id: string) => invoke(IPC.invoke.pluginDisable, id),
   uninstallPlugin: (id: string) => invoke(IPC.invoke.pluginUninstall, id),
@@ -1523,6 +1525,9 @@ export const api = {
   /** Launch browser-based OAuth 2.1 authorization flow for an HTTP MCP server. */
   startMcpOAuth: (id: string, query?: Partial<AgentCapabilityQuery>) =>
     invoke<{ ok: boolean; loginId: string }>(IPC.invoke.mcpOauthStart, { id, ...query }),
+  /** The address the browser ended on, from a device that could not open it. */
+  respondMcpOAuth: (payload: { loginId: string; url: string }) =>
+    invoke<{ ok: boolean }>(IPC.invoke.mcpOauthRespond, payload),
   cancelMcpOAuth: (payload: { loginId?: string; id?: string }) =>
     invoke<{ ok: boolean }>(IPC.invoke.mcpOauthCancel, payload),
   /** Accept a pasted `mcpServers` block; bad entries are reported, not fatal. */

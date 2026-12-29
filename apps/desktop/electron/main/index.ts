@@ -1020,9 +1020,12 @@ function registerIpc() {
   return registerIpcHandlers({
     modeServices,
     restartForStorage: () => {
-      shutdownState.quitConfirmed = true;
-      app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== "--pi-managed-storage"), "--pi-managed-storage"] });
-      app.quit();
+      // The job is saved; let the caller, which may be another device, hear so first.
+      setTimeout(() => {
+        shutdownState.quitConfirmed = true;
+        app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== "--pi-managed-storage"), "--pi-managed-storage"] });
+        app.quit();
+      }, 300);
     },
     traySessions: applicationLifecycle!.traySessions,
     ipcMain,

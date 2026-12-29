@@ -184,7 +184,7 @@ export function registerMcpIpc({
 
   handle(
     IPC.invoke.mcpOauthStart,
-    async (payload: { id: string } & Partial<AgentCapabilityQuery>) => {
+    async (payload: { id: string; openBrowser?: boolean } & Partial<AgentCapabilityQuery>) => {
       if (!host) throw new Error("host unavailable");
       if (!oauth) throw new Error("OAuth manager unavailable");
       const query = {
@@ -198,7 +198,7 @@ export function registerMcpIpc({
         throw new Error(`MCP server ${payload.id} is not an HTTP transport server`);
       }
 
-      return oauth.start(server.id, server.url, server);
+      return oauth.start(server.id, server.url, server, { openBrowser: payload.openBrowser !== false });
     },
   );
 
@@ -210,6 +210,10 @@ export function registerMcpIpc({
       return { ok: typeof target === "string" && oauth.cancel(target) };
     },
   );
+
+  // A device that cannot reach this computer's callback address pastes it.
+  handle(IPC.invoke.mcpOauthRespond, async (payload: { loginId: string; url: string }) =>
+    ({ ok: await oauth?.submitCallback(payload.loginId, payload.url) ?? false }));
 
   /**
    * Import a pasted MCP configuration. Servers are saved one at a time so a

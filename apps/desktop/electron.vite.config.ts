@@ -174,6 +174,8 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, "index.html"),
           "computer-cursor": resolve(__dirname, "computer-cursor.html"),
+          // Served to paired browsers by the LAN and Public WebUI listeners.
+          "webui-settings": resolve(__dirname, "webui-settings.html"),
         },
       },
     },

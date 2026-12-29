@@ -3,34 +3,49 @@
  * one fixed Desktop handler. Secrets travel inward only.
  */
 import { RacpError } from "@pi-desktop/agent-host";
+import type { AttachmentUploads } from "@pi-desktop/host-runtime";
 import type { RacpAdminAccess } from "@pi-desktop/racp";
 import {
   IPC, redactNetworkProxy, restoreNetworkProxy,
   type AppSettings, type CommandShellCatalog, type JevKeyCheckResult, type NetworkProxySettings, type RacpModelCatalogStatus,
 } from "@pi-desktop/shared";
 
+import { createCapabilityOperations } from "./capabilities";
+import { createMcpLogins } from "./mcp-login";
+import { createPluginOperations } from "./plugins";
+import { createScheduledOperations } from "./scheduled";
+import { createSystemOperations } from "./system";
+import { createVendorLogins } from "./vendor-login";
+
+/** Files a device uploaded for the Host itself. */
+export type HostUploads = Pick<AttachmentUploads, "consume">;
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
+
+function scrub<T>(value: T, secrets: readonly string[]): T {
+  if (typeof value === "string") return secrets.reduce<string>((text, secret) => text.replaceAll(secret, "***"), value) as T;
+  if (Array.isArray(value)) return value.map((entry) => scrub(entry, secrets)) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrub(entry, secrets)])) as T;
+  return value;
+}
 
 /** A service's reply or a handler's error may quote the key it was just given. */
 async function withholding<T>(secret: string | undefined, run: () => Promise<T>): Promise<T> {
   if (!secret) return run();
-  const scrub = <V>(value: V): V =>
-    typeof value === "string" ? value.replaceAll(secret, "***") as V
-      : Array.isArray(value) ? value.map(scrub) as V
-        : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrub(entry)])) as V
-          : value;
   try {
-    return scrub(await run());
+    return scrub(await run(), [secret]);
   } catch (error) {
     const { code, message } = error as RacpError;
-    throw new RacpError(code ?? "INTERNAL", scrub(message ?? "the request failed"));
+    throw new RacpError(code ?? "INTERNAL", scrub(message ?? "the request failed", [secret]));
   }
 }
 
 /** Where the snapshot lives is this computer's business. */
 const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { catalogPath?: string }): RacpModelCatalogStatus => rest;
 
-export function createAdminOperations({ invoke, changed }: { invoke: Invoke; changed(): void }): RacpAdminAccess {
+export function createAdminOperations({ invoke, uploads, changed }: { invoke: Invoke; uploads: HostUploads; changed(): void }) {
+  const vendorLogins = createVendorLogins({ invoke, scrub, changed });
+  const mcpLogins = createMcpLogins({ invoke, scrub });
+  const plugins = createPluginOperations({ invoke, scrub, uploads });
   const settings = () => invoke<AppSettings>(IPC.invoke.settingsGet);
   const proxy = async (incoming: NetworkProxySettings): Promise<NetworkProxySettings> => {
     const restored = restoreNetworkProxy(incoming, (await settings()).networkProxy);
@@ -44,7 +59,13 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
   };
   const done = async (work: Promise<unknown>) => { await changing(work); return { ok: true }; };
 
-  return {
+  const operations: RacpAdminAccess = {
+    ...vendorLogins.operations,
+    ...mcpLogins.operations,
+    ...plugins.operations,
+    ...createScheduledOperations(invoke),
+    ...createSystemOperations(invoke),
+    ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
     "provider/create": (input) => withholding(input.secretValue, () => changing(invoke(IPC.invoke.providersCreate, input))),
@@ -77,4 +98,5 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
     "secret/has": async ({ secretRef }) => ({ has: (await invoke<{ has: boolean }>(IPC.invoke.secretsHas, secretRef)).has }),
     "jev/test": ({ apiKey }) => withholding(apiKey, () => invoke<JevKeyCheckResult>(IPC.invoke.jevTest, apiKey)),
   };
+  return { operations, observeVendorLogin: vendorLogins.observe, observeMcpLogin: mcpLogins.observe, observeInstall: plugins.observe };
 }

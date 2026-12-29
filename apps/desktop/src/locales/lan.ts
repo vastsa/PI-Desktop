@@ -82,6 +82,16 @@ export const lanEn = {
     APP_KEY_UNAVAILABLE: "The system keychain could not unlock the app key. Unlock it and try again, or reset the app key.",
     FAILED: "The action failed. Try again.",
   },
+  web: {
+    back: "Back to conversations",
+    offline: "Reconnecting…",
+    uploading: "Uploading {{name}}…",
+    signIn: "Open the link here and sign in. If the last page does not load, copy its address and paste it below.",
+    pasteAddress: "Address of the last page:",
+    pasteAgain: "That address does not belong to this sign-in. Copy the full address of the last page and try again:",
+    ownerOnly: "This device cannot change settings. Give it Full control on the computer under LAN WebUI or Public WebUI.",
+    failed: "Settings could not be loaded. Reload the page.",
+  },
 };
 
 export const lanZh: typeof lanEn = {
@@ -166,5 +176,15 @@ export const lanZh: typeof lanEn = {
     SAVE_FAILED: "无法保存更改。请确认桌面端数据目录可写后重试。",
     APP_KEY_UNAVAILABLE: "系统钥匙串无法解锁 App 密钥。请解锁后重试，或重置 App 密钥。",
     FAILED: "操作失败，请重试。",
+  },
+  web: {
+    back: "返回会话",
+    offline: "正在重新连接…",
+    uploading: "正在上传 {{name}}…",
+    signIn: "请在此设备打开链接并登录。如果最后的页面打不开，请复制它的网址并粘贴到下方。",
+    pasteAddress: "最后那个页面的网址：",
+    pasteAgain: "这个网址不属于本次登录。请复制最后那个页面的完整网址后重试：",
+    ownerOnly: "此设备不能修改设置。请在电脑的局域网 WebUI 或公网 WebUI 中将其设为“完全控制”。",
+    failed: "设置加载失败，请刷新页面。",
   },
 };

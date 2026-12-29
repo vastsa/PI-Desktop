@@ -15,7 +15,7 @@ import {
 } from "./parity.js";
 
 /** Lower this when channels gain an operation. Raising it needs a decision (ADR racp-unified-control). */
-const MAX_PENDING_CHANNELS = 245;
+const MAX_PENDING_CHANNELS = 160;
 
 it("classifies every IPC channel exactly once", () => {
   const invoke = [

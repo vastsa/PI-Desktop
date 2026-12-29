@@ -510,6 +510,48 @@ truncate incoming files.
   be ≤2 seconds. Initial chat fetch loads at most 100 history items, not the
   entire transcript. Do not count model latency in these targets.
 
+### 7.1 Settings
+
+A device with Full control sees **Settings** in the menu and rail. It opens
+`/settings.html`, a separate page built from Desktop's own Settings components,
+with a bridge that maps each IPC channel they use to one RACP operation. It
+offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
+**MCP**, **Subagents**, **System** and **Info**; a destination is added when its operations exist, and a
+control without one is not shown. File dialogs and the file manager stay on the
+computer. A switch at the top opens **Extensions** and **Scheduled**, Desktop's own
+pages.
+
+- A save sends only the fields that changed. The page re-reads settings and
+  services after a Host notice, so changes made on the computer appear.
+- Keys are entered, replaced and tested, never shown. MCP environment and header
+  values appear as `********`. Saving keeps them while the server's origin or
+  program is unchanged; otherwise they must be entered again.
+- Vendor account and MCP server sign-in open the sign-in page on this device. One that
+  redirects to the computer's own address cannot reach it from here, so the page
+  asks for the final address or code to be pasted. The computer opens no browser
+  and stores the credential; the page receives only progress and the account label.
+- Plugins can be installed, updated, configured and removed. The permission review
+  is accepted on this device, which then follows the download and can stop it.
+  A package file or a Markdown skill is chosen on this device and uploaded. Loading a
+  folder, creating from a template and plugin panels stay on the computer. A plugin setting whose name says it is a key, token
+  or password appears as `********`; one with an unclear name is shown.
+- Scheduled tasks can be created, edited, paused, run and deleted. Times follow the
+  computer. A run shows its text here and opens as a conversation.
+- Updates can be checked, downloaded and installed; the cache and old storage
+  backups can be removed. The computer restarts for the last three, and the page
+  reloads once it is back. Moving the storage directory, pairing devices, logs and
+  developer tools stay on the computer.
+- Importing Chrome cookies needs someone at the computer when macOS asks for the
+  keychain. Only profile names and counts reach this device.
+- Below 720 px the rail becomes a row of destinations above the page, dialogs fill
+  the window and fields use 16 px text. Theme follows the browser.
+- A device without Full control gets an explanation and reads nothing. An unpaired
+  browser returns to pairing.
+- The listener serves the page and the renderer files listed in the build's asset
+  directory, nothing else. This page's CSP also allows inline styles and its own
+  fonts; scripts still come only from the serving origin. Running Desktop from the
+  development server has no build, so the page answers `404` there.
+
 ## 8. Delivery and release decision
 
 1. **Boundary (done):** a WebUI-specific edge in Electron Main calls the
@@ -578,7 +620,7 @@ slices. Where a row below is not yet shipped, sections 1–9 stay normative.
 | Access after pairing (shipped) | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
 | Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
 | Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
-| Provider keys | Never requested | Write-only entry |
+| Provider keys (shipped) | Never requested | Write-only entry in Settings |
 
 - A paired browser stays paired. It moves to the nearest role and gains full
   control only by an explicit action on Desktop.
