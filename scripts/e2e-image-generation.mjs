@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { register } from "node:module";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { AgentSidecar } from "../packages/host-runtime/dist/agent-sidecar.js";
@@ -21,12 +21,38 @@ const png = Buffer.from(
 // A PNG-signed payload whose base64 (~8.4M chars) overflowed the old validator (#2128).
 const largePng = Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024, 0x5a)]);
 const LARGE_PROMPT = "large upscale";
+const URL_PROMPT = "URL result";
+const RESET_PROMPT = "URL download interrupted";
+const REQUEST_FAILURE_PROMPT = "request interrupted";
 let requests = 0;
+let downloads = 0;
 const server = createServer(async (request, response) => {
+  if (request.url === "/image.png" || request.url === "/interrupted.png") {
+    downloads++;
+    assert.equal(request.headers.authorization, undefined);
+    if (request.url === "/interrupted.png") {
+      request.socket.destroy();
+    } else {
+      response.setHeader("Content-Type", "image/png");
+      response.end(png);
+    }
+    return;
+  }
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   requests++;
-  const image = Buffer.concat(chunks).includes(LARGE_PROMPT) ? largePng : png;
+  const input = Buffer.concat(chunks);
+  if (input.includes(REQUEST_FAILURE_PROMPT)) {
+    request.socket.destroy();
+    return;
+  }
+  if (input.includes(URL_PROMPT) || input.includes(RESET_PROMPT)) {
+    const path = input.includes(RESET_PROMPT) ? "/interrupted.png" : "/image.png";
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data: [{ url: `http://127.0.0.1:${server.address().port}${path}` }] }));
+    return;
+  }
+  const image = input.includes(LARGE_PROMPT) ? largePng : png;
   response.setHeader("Content-Type", "application/json");
   response.end(JSON.stringify({ data: [{ b64_json: image.toString("base64") }] }));
 });
@@ -92,6 +118,20 @@ try {
   assert.equal(large.ok, true, JSON.stringify(large).slice(0, 2000));
   assert.equal(large.content.results[0].status, "succeeded", JSON.stringify(large.content.results[0]));
   assert.ok((await readFile(large.content.results[0].path)).equals(largePng));
+  const urlResult = await execute(session.id, [{ prompt: URL_PROMPT }]);
+  assert.equal(urlResult.ok, true, JSON.stringify(urlResult));
+  assert.deepEqual(await readFile(urlResult.content.results[0].path), png);
+  const savedBeforeFailure = (await readdir(dirname(source))).sort();
+  const interrupted = await execute(session.id, [{ prompt: RESET_PROMPT }]);
+  assert.equal(interrupted.ok, false);
+  console.log(JSON.stringify({ scenario: "URL download interrupted", results: interrupted.content.results, requests, downloads }));
+  assert.deepEqual(interrupted.content.results, [{ index: 0, status: "failed", errorCode: "IMAGE_DOWNLOAD_FAILED" }]);
+  const requestFailure = await execute(session.id, [{ prompt: REQUEST_FAILURE_PROMPT }]);
+  assert.equal(requestFailure.ok, false);
+  console.log(JSON.stringify({ scenario: "generation request interrupted", results: requestFailure.content.results, requests, downloads }));
+  assert.deepEqual(requestFailure.content.results, [{ index: 0, status: "failed", errorCode: "IMAGE_REQUEST_FAILED" }]);
+  assert.equal(downloads, 2);
+  assert.deepEqual((await readdir(dirname(source))).sort(), savedBeforeFailure);
   await host.call("session.appendMessage", {
     sessionId: session.id,
     message: {
@@ -111,7 +151,7 @@ try {
   });
   const denied = await execute(plan.id, [{ prompt: "must not run" }]);
   assert.equal(denied.ok, false);
-  assert.equal(requests, 5);
+  assert.equal(requests, 8);
   await host.restart();
   const restored = await host.call("settings.get");
   assert.deepEqual(restored.imageGeneration, binding);
@@ -124,7 +164,7 @@ try {
     (await execute(session.id, [{ prompt: "unset" }])).errorCode,
     "IMAGE_NOT_CONFIGURED",
   );
-  assert.equal(requests, 5);
+  assert.equal(requests, 8);
   console.log(
     JSON.stringify({
       ok: true,
@@ -133,6 +173,8 @@ try {
         "batch-generation",
         "edit-result",
         "large-image-result",
+        "url-result",
+        "download-error-classification",
         "host-plan-denial",
         "settings-and-transcript-restart",
         "clear-binding",

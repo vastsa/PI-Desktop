@@ -1,3 +1,4 @@
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import {
   classifyIpLiteral,
@@ -98,7 +99,13 @@ export async function downloadGeneratedImage(
     throw imageError("IMAGE_INVALID_URL");
   }
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  const answers = await lookup(hostname, { all: true });
+  let answers: LookupAddress[];
+  try {
+    answers = await lookup(hostname, { all: true });
+  } catch {
+    signal.throwIfAborted();
+    throw imageError("IMAGE_DOWNLOAD_FAILED");
+  }
   signal.throwIfAborted();
   const hasUnsafeAddress = answers.some((answer) => !publicImageAddress(answer.address));
   const hasFakeIp = answers.some((answer) => hasFakeIpAddress(answer.address));
@@ -129,6 +136,12 @@ export async function downloadGeneratedImage(
     const response = await fetchPinned(url, { signal, redirect: "error", dispatcher });
     if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
     return await boundedBytes(response as unknown as Response, MAX_IMAGE_BYTES);
+  } catch (error) {
+    // The provider already returned an image URL. Report transport failures as
+    // download failures, without exposing the URL, socket details or provider data.
+    signal.throwIfAborted();
+    if (error && typeof error === "object" && "errorCode" in error) throw error;
+    throw imageError("IMAGE_DOWNLOAD_FAILED");
   } finally {
     await dispatcher.destroy();
   }
