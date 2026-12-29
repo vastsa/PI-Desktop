@@ -3,21 +3,27 @@
  * The LAN and Public WebUI listeners authenticate a device and hand its socket
  * over; one server then serves both.
  */
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
 import type { Duplex } from "node:stream";
 
 import type { AgentHost } from "@pi-desktop/agent-host";
 import {
-  DeviceTokenAuthenticator, MemoryCredentialStore, RacpServer, createRacpSocketAcceptor, type RacpDeviceAccess,
+  RacpServer, createNoiseAcceptor, createRacpSocketAcceptor,
+  type ConnectionAuth, type DeviceTokenAuthenticator, type RacpDeviceAccess,
 } from "@pi-desktop/racp";
+import { base64urlnopad } from "@pi-desktop/racp-client";
 import { IPC, type RacpRole } from "@pi-desktop/shared";
+import type { EncryptionPort } from "../remote/remote-host-registry";
 import { createChangeFeed } from "./change-feed";
+import { createHostIdentity } from "./identity";
 import { createDesktopOperations, type RacpHostLink } from "./operations";
 
 export type RacpDevice = { id: string; label: string; roles: readonly RacpRole[] };
+
+/** Pairing and tokens of installed apps, kept in the LAN device table. */
+export type AppCredentials = Pick<DeviceTokenAuthenticator, "pair"> & {
+  authenticate(token: string): RacpDevice | { pairingTokenHash: string } | null;
+};
 
 export type DesktopRacpHostDeps = {
   dataDir: string;
@@ -27,27 +33,22 @@ export type DesktopRacpHostDeps = {
   invoke(channel: string, args: readonly unknown[]): Promise<unknown>;
   devices: RacpDeviceAccess;
   revokeDevice(deviceId: string): Promise<boolean>;
+  apps: AppCredentials;
+  /** Protects the app key; without it only file permissions do. */
+  encryption?: EncryptionPort;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>): void;
   browseRoot?: string;
 };
 
-function loadHostId(dataDir: string): string {
-  const path = join(dataDir, "racp-host.json");
-  try {
-    const saved = JSON.parse(readFileSync(path, "utf8")) as { hostId?: unknown };
-    if (typeof saved.hostId === "string" && /^host_[0-9a-f-]{36}$/.test(saved.hostId)) return saved.hostId;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-  }
-  const hostId = `host_${randomUUID()}`;
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  writeFileSync(`${path}.tmp`, JSON.stringify({ version: 1, hostId }), { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
-  return hostId;
-}
+const deviceAuth = ({ id, label, roles }: RacpDevice): ConnectionAuth => ({
+  kind: "device",
+  principal: { subject: id, roles: [...roles], pairedDevice: true },
+  device: { deviceId: id, label, roles: [...roles], tokenHash: "", createdAt: "" },
+});
 
 export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
+  const identity = createHostIdentity(deps.dataDir, deps.encryption);
   const operations = createDesktopOperations(deps);
   const feed = createChangeFeed({
     getAgentHost: deps.getAgentHost,
@@ -57,7 +58,32 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
   /** Sessions with a remote turn: Desktop holds no optimistic row for it, so its end re-reads the transcript. */
   const remoteTurns = new Set<string>();
   let current: { agentHost: AgentHost; server: RacpServer; acceptor: ReturnType<typeof createRacpSocketAcceptor> } | null = null;
+  let apps: { server: RacpServer; acceptor: ReturnType<typeof createNoiseAcceptor> } | null = null;
   let disposed = false;
+
+  function closeApps(): void {
+    apps?.acceptor.close();
+    apps = null;
+  }
+
+  function appAcceptor(server: RacpServer) {
+    if (apps?.server === server) return apps.acceptor;
+    closeApps();
+    const key = identity.appKey();
+    if (!key) return null;
+    const acceptor = createNoiseAcceptor({
+      server, key, hostId: identity.hostId(), log: deps.log,
+      authenticate: async (token) => {
+        const found = deps.apps.authenticate(token);
+        if (!found) return null;
+        if ("id" in found) return deviceAuth(found);
+        const tokenHash = found.pairingTokenHash;
+        return { kind: "pairing", tokenHash, principal: { subject: `pairing:${tokenHash.slice(0, 12)}`, roles: [] } };
+      },
+    });
+    apps = { server, acceptor };
+    return acceptor;
+  }
 
   function runtime() {
     const agentHost = deps.getAgentHost();
@@ -67,9 +93,9 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
     const server = new RacpServer({
       agentHost,
       operations,
-      // Devices are authenticated by the listener; nothing pairs over RACP here yet.
-      authenticator: new DeviceTokenAuthenticator(new MemoryCredentialStore()),
-      hostId: loadHostId(deps.dataDir),
+      // Listeners authenticate devices; only an app pairs over RACP.
+      authenticator: deps.apps,
+      hostId: identity.hostId(),
       kind: "desktop",
       serverName: "PI-Desktop",
       serverVersion: deps.version,
@@ -93,12 +119,29 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
     accept(request: IncomingMessage, socket: Duplex, head: Buffer, device: RacpDevice): boolean {
       const live = runtime();
       if (!live) return false;
-      live.acceptor.accept(request, socket, head, {
-        kind: "device",
-        principal: { subject: device.id, roles: [...device.roles], pairedDevice: true },
-        device: { deviceId: device.id, label: device.label, roles: [...device.roles], tokenHash: "", createdAt: "" },
-      });
+      live.acceptor.accept(request, socket, head, deviceAuth(device));
       return true;
+    },
+    /** Serve an installed app, which proves itself inside its encrypted channel. */
+    acceptApp(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+      const live = runtime();
+      let acceptor: ReturnType<typeof appAcceptor> = null;
+      try {
+        acceptor = live && appAcceptor(live.server);
+      } catch (error) {
+        deps.log("warn", "racp app key is unreadable", { error: String(error) });
+      }
+      acceptor?.accept(request, socket, head);
+      return acceptor !== null;
+    },
+    /** What a pairing QR code says about this Host. The first call creates the key. */
+    appIdentity(): { hostId: string; hostPublicKey: string } {
+      return { hostId: identity.hostId(), hostPublicKey: base64urlnopad.encode(identity.ensureAppKey().publicKey) };
+    },
+    /** Paired apps no longer trust this Host afterwards; the caller revokes them. */
+    rotateAppKey(): void {
+      identity.rotateAppKey();
+      closeApps();
     },
     /** Close a device's connections. Revoking also cancels its queued turns and bars it for good. */
     async closeDevice(deviceId: string, options: { revoked: boolean }): Promise<void> {
@@ -119,6 +162,7 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
     dispose(): void {
       disposed = true;
       feed.dispose();
+      closeApps();
       current?.server.close();
       current = null;
     },

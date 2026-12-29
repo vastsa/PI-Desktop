@@ -29,7 +29,7 @@ export type OperationContext = {
   principal: Principal;
   agentHost: AgentHost;
   operations: RacpHostOperations;
-  authenticator: DeviceTokenAuthenticator;
+  authenticator: Pick<DeviceTokenAuthenticator, "pair">;
   limits: RacpLimits;
   capabilities: RacpServerCapabilities;
   traceId: string;
