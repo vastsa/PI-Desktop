@@ -31,6 +31,7 @@ export type OperationContext = {
   capabilities: RacpServerCapabilities;
   traceId: string;
   now: () => number;
+  revokeDevice: (deviceId: string) => Promise<boolean>;
   deliverEvent: (envelope: RacpEventEnvelope) => void;
   closeSubscription: (subscriptionId: string, error: RacpError, lastSafeCursor: RacpCursor) => void;
   log: (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
@@ -325,9 +326,7 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
 
   handlers.set("session/revoke", async (context, params) => {
     const input = check(Type.Object({ deviceId: Type.String({ minLength: 1 }) }), params);
-    const revoke = context.operations.revokeDevice;
-    if (!revoke) throw new RacpError("CAPABILITY_UNAVAILABLE", "device revocation is not offered by this Host");
-    return { revoked: await revoke(input.deviceId) };
+    return { revoked: await context.revokeDevice(input.deviceId) };
   });
   handlers.set("session/archive", unavailable("session archival"));
 
