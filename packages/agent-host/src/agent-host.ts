@@ -39,11 +39,11 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
+import { turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
-import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
+import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, type TurnRecord } from "./turn-state.js";
 export type AgentHostOptions = {
   runtime: RuntimePort;
   sessions: SessionPort;
@@ -95,7 +95,6 @@ export type StartTurnParams = ComposerReferences & {
   /** In-process only; a Host-started mode run continuation never queues. */
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
-  [TRUSTED_LAN_WEBUI_TURN]?: true;
   sessionId: string;
   idempotencyKey?: string;
   /** Main-private identity captured when authorizing a Live work scope. */
@@ -197,6 +196,7 @@ export class AgentHost {
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
   private readonly admissions = new Map<string, Promise<void>>();
+  private readonly revokedSubjects = new Set<string>();
 
   constructor(options: AgentHostOptions) {
     this.runtime = options.runtime;
@@ -742,6 +742,7 @@ export class AgentHost {
     action: { sendNow?: boolean; onQueued?: () => Promise<void> } = {},
     messageIdReservation?: TranscriptMessageReservation,
   ): Promise<StartTurnResult> {
+    if (this.revokedSubjects.has(principal.subject)) throw racpError("FORBIDDEN", "the principal was revoked");
     const summary = await this.requireSession(params.sessionId);
     if (
       params.expectedWorkspaceIdentity !== undefined &&
@@ -769,10 +770,7 @@ export class AgentHost {
         details: { expectedRevision: expected, revision: state.revision },
       });
     }
-    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(
-      summary.permissionMode, this.policy, principal,
-      summary.mode === "agent" && params[TRUSTED_LAN_WEBUI_TURN] === true,
-    );
+    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(summary.permissionMode, this.policy, principal);
     const admission: RacpTurnAdmission = forceQueue ? "queue" : params.admission ?? "reject_if_busy";
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];
     const backgroundContinuation = params[TRUSTED_BACKGROUND_CONTINUATION];
@@ -1018,6 +1016,28 @@ export class AgentHost {
     return canceled;
   }
 
+  /**
+   * Refuse new turns from a revoked principal and cancel its queued ones,
+   * including a turn whose admission was already in flight.
+   */
+  async revokePrincipal(subject: string): Promise<void> {
+    this.revokedSubjects.add(subject);
+    const sessionIds = new Set([...this.queue.sessionIds(), ...this.admissions.keys()]);
+    await Promise.all([...sessionIds].map((sessionId) => this.withAdmission(sessionId, async () => {
+      const state = this.state(sessionId);
+      for (const record of this.queue.list(sessionId).filter((entry) => entry.principalSubject === subject)) {
+        const turn = this.ensureTurn(state, record.id);
+        if (turn.status === "queued" && !turn.deliveryPending && !turn.deliveredIntoTurnId) await this.cancelQueued(state, turn);
+      }
+    })));
+  }
+
+  /** The session an open approval or input request belongs to. */
+  sessionOfRequest(id: string): string | undefined {
+    return this.approvals.get(id)?.sessionId ??
+      [...this.states.keys()].find((sessionId) => this.pendingInputRequests(sessionId).some((entry) => entry.input.id === id));
+  }
+
   /** Remove a collaboration delivery from both the live and durable queue. */
   async cancelSessionMessage(principal: Principal, sessionId: string, messageId: string): Promise<boolean> {
     this.requireRole(principal, "turn/cancel");
@@ -1140,6 +1160,11 @@ export class AgentHost {
       // Pre-v41 rows stay uncertain and require explicit removal.
       return record.steerAttempted === true && record.id === messageId;
     });
+  }
+
+  /** The active turn by this module's own id, as `turn/stop` expects it. */
+  activeTurnId(sessionId: string): string | undefined {
+    return findActiveTurn(this.states.get(sessionId))?.id;
   }
 
   /** The runtime id of a live turn, optionally limited to its admitting principal. */
@@ -2006,24 +2031,6 @@ export class AgentHost {
     let state = this.states.get(sessionId);
     if (!state) this.states.set(sessionId, (state = createSessionState(sessionId)));
     return state;
-  }
-}
-
-/** The RACP event kind that publishes one terminal turn state. */
-function turnEventKindForStatus(
-  status: RacpTurn["status"],
-): Parameters<EventHub["publish"]>[0]["kind"] {
-  switch (status) {
-    case "completed":
-      return "turn.completed";
-    case "failed":
-      return "turn.failed";
-    case "interrupted":
-      return "turn.interrupted";
-    case "canceled":
-      return "turn.canceled";
-    default:
-      throw new Error(`turn status ${status} is not terminal`);
   }
 }
 

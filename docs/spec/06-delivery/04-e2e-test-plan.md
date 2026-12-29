@@ -162,6 +162,13 @@ prevent pnpm from automatically installing into the linked layout (PowerShell:
 `$env:pnpm_config_verify_deps_before_run='false'`).
 
 Use the root `package.json` as the source of truth for executable commands.
+CI schedules independent Electron probes in extensions, interactions and
+transcript lanes. Each lane builds its own Desktop once; the transcript probes
+need the built renderer and workspace packages but not a running native Host.
+All lanes must pass, including both Session Experts Electron shards. A failing
+shard does not cancel its siblings. This scheduling does not narrow the local
+suite selection or change any scenario's assertions.
+
 The minimum selection is:
 
 - Cross-cutting runtime, host, or IPC: `pnpm test:e2e`.
@@ -408,7 +415,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | Post-MVP | E2E-022A, E2E-022B, E2E-022C, E2E-024I, E2E-024J, E2E-024K, E2E-024L, E2E-024M (plugin roadmap R2/R3/R6) |
 | Post-baseline local automation | E2E-220 |
 | Post-baseline local automation (MCP `pi_session_get` large compaction) | E2E-MCP-session-get-projects-large-compaction |
-| Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-HOST-settings-compact-inventory |
+| Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-DEVICE-REVOKE, E2E-REMOTE-HOST-settings-compact-inventory |
 | [LAN WebUI MVP](../01-product/03-lan-webui-mvp.md) (M6+, partially automated) | [LAN companion scenarios](e2e/live-and-remote.md#lan-webui-mvp-acceptance): E2E-269, E2E-270, E2E-271, E2E-272, E2E-273, E2E-274, E2E-275, E2E-276 |
 | Trusted extensions (R7 v1) | E2E-DIALOG-long-text-boundaries, E2E-241, E2E-242, E2E-HOOKS-prompt-chain, E2E-HOOKS-context-every-request, E2E-HOOKS-context-strategy, E2E-HOOKS-cancel-and-dispose, E2E-TRUSTED-EXTENSION-custom-agent-stream-and-binding, E2E-243, E2E-TRUSTED-EXTENSION-temporary-session-cwd-is-scratch, E2E-244, E2E-245, E2E-PLUGIN-imported-pi-package-skills, E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency, E2E-PLUGIN-declared-provider-appears-in-the-native-provider-list, E2E-PLUGIN-provider-catalog-add-service |
 | Trusted extensions (R7 v1 npm recovery) | E2E-PLUGIN-import-extension-recovers-missing-npm |

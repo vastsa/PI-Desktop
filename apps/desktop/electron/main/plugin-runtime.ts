@@ -31,6 +31,7 @@ import { readDeclaredAccess, widenedFsScope } from "./plugin-dev-approval";
 export { widenedFsScope, readDevPluginDeclaration } from "./plugin-dev-approval";
 import { getModuleDirectory } from "./module-path";
 import { runtimeThemes } from "./plugin-runtime-themes";
+import { callDeadline, type PendingCall } from "./plugin-call-deadline";
 import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
   SESSION_WRITE_GRANTS,
@@ -868,12 +869,6 @@ const GLOB_SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__"])
 const MAX_WRITE_LEDGER_ENTRIES = 2000;
 /** Host-owned file inside the plugin's data dir; the plugin API cannot reach it. */
 const WRITE_LEDGER_FILE = "fs-write-ledger.json";
-
-type PendingCall = {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
 
 export type LoadedPlugin = {
   sessionContextKey?: string;
@@ -2902,21 +2897,21 @@ export class PluginRuntime {
         loaded.pending.get(id)?.reject(error);
       };
       const cleanup = () => {
-        clearTimeout(timer);
+        deadline.close();
         clearTimeout(abortFallback);
         abortFallback = undefined;
         loaded.pending.delete(id);
         signal?.removeEventListener("abort", abort);
       };
-      const timer = setTimeout(() => {
+      const deadline = callDeadline(message.method === "panel.invoke", timeoutMs, () => {
         const error = apiError("TIMEOUT", `plugin ${loaded.manifest.id} did not answer ${String(message.t)}`);
         loaded.pending.get(id)?.reject(error);
         cancelChild(error);
-      }, timeoutMs);
+      });
       loaded.pending.set(id, {
         resolve: (value) => { cleanup(); resolvePromise(value); },
         reject: (error) => { cleanup(); rejectPromise(error); },
-        timer,
+        deadline,
       });
       signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -2937,8 +2932,6 @@ export class PluginRuntime {
     if (message.t === "res") {
       const entry = loaded.pending.get(message.id);
       if (!entry) return;
-      loaded.pending.delete(message.id);
-      clearTimeout(entry.timer);
       if (message.ok) entry.resolve(message.value);
       else entry.reject(apiError(message.error?.code ?? "UNKNOWN", message.error?.message ?? "plugin call failed"));
       return;
@@ -2970,7 +2963,10 @@ export class PluginRuntime {
             if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
             return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
           }
-          return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
+          const parent = message.api === "themes.trial" && typeof message.panelCallId === "string"
+            ? loaded.pending.get(message.panelCallId) : undefined;
+          const result = this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
+          return parent ? parent.deadline.waitForTrial(result) : result;
         })
           .then((value) =>
             loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
@@ -3731,7 +3727,6 @@ export class PluginRuntime {
   }
   private rejectPending(loaded: LoadedPlugin, error: Error): void {
     for (const entry of loaded.pending.values()) {
-      clearTimeout(entry.timer);
       entry.reject(error);
     }
     loaded.pending.clear();

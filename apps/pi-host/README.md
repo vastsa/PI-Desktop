@@ -1,7 +1,9 @@
 # Headless Host and experimental remote SSH MVP
 
 `pi-host` coordinates the RACP server, Agent Host, Node Agent runtime, and Rust
-host-core. Only Rust owns SQLite and provider persistence. RACP binds loopback;
+host-core. Only Rust owns SQLite and provider persistence. RACP binds loopback
+unless `--host <address>` is given, which serves the encrypted channel only;
+`pi-host pair` then prints a single-use code for Desktop.
 SSH supplies the network boundary. No internal host-core RPC is exposed.
 
 ## Try the desktop workflow

@@ -1,4 +1,5 @@
 import { RACP_ACTIVE_TURN_STATUSES, type RacpPermissionMode, type RacpTurn } from "@pi-desktop/shared";
+import type { EventHub } from "./event-log.js";
 import type { ComposerReferences, Principal } from "./ports.js";
 
 export type TurnRecord = RacpTurn & ComposerReferences & {
@@ -32,4 +33,22 @@ export function isTerminal(status: RacpTurn["status"]): boolean {
 export function findActiveTurn(state: { activeTurnId?: string; turns: ReadonlyMap<string, TurnRecord> } | undefined): TurnRecord | undefined {
   const turn = state?.activeTurnId ? state.turns.get(state.activeTurnId) : undefined;
   return turn && isActive(turn.status) ? turn : undefined;
+}
+
+/** The RACP event kind that publishes one terminal turn state. */
+export function turnEventKindForStatus(
+  status: RacpTurn["status"],
+): Parameters<EventHub["publish"]>[0]["kind"] {
+  switch (status) {
+    case "completed":
+      return "turn.completed";
+    case "failed":
+      return "turn.failed";
+    case "interrupted":
+      return "turn.interrupted";
+    case "canceled":
+      return "turn.canceled";
+    default:
+      throw new Error(`turn status ${status} is not terminal`);
+  }
 }

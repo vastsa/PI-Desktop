@@ -5630,3 +5630,23 @@ See ADR 0344.
   error-banner retry) show a confirmation dialog naming the permanent loss
   before dispatching; Cancel leaves transcript and artifacts untouched.
 - See [ADR: Remove answer versions](../../adr/remove-answer-revisions.md).
+
+## 2026-12-29 — One RACP contract for every client (D696)
+
+- Amend D373, D374, D375 and D448: the WebUI, the native app and Desktop use
+  `RACP-WS` `1.1`, an additive version without profiles. Desktop becomes a Host.
+  The WebUI's private REST and SSE surface ends with its migration, and
+  `RACP-HTTP` is reserved.
+- New devices, including LAN browsers and public password sign-ins, receive
+  `owner` by default. Existing devices move to the nearest role until
+  upgraded on Desktop. The product owner accepted the plaintext LAN browser risk.
+- Provider secrets become writable by an `owner` and are never readable.
+- The 28 desktop-shell channels and 6 retired mode channels get no operation.
+- See [ADR: Unified control](../../adr/racp-unified-control.md).
+
+## 2026-12-29 — Noise channel for native clients (D697)
+
+- Native clients authenticate the Host by a key from the pairing QR code and send
+  their token only inside `Noise_NK`. There is no plaintext fallback. Rotating
+  the Host key revokes the devices paired through it.
+- See [ADR: Native secure channel](../../adr/racp-native-secure-channel.md).

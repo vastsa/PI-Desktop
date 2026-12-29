@@ -1,5 +1,5 @@
-import { RacpError } from "@pi-desktop/agent-host";
 import {
+  RACP_OPERATIONS,
   RACP_EVENT_NOTIFICATION,
   RACP_INITIALIZED_NOTIFICATION,
   RACP_PROTOCOL_VERSION,
@@ -9,8 +9,12 @@ import {
   type RacpEventEnvelope,
   type RacpInitializeParams,
   type RacpInitializeResult,
+  type RacpOperation,
+  type RacpParams,
   type RacpRemoteError,
-} from "@pi-desktop/shared";
+  type RacpResult,
+  RacpError,
+} from "@pi-desktop/shared/racp";
 
 import {
   encodeFrame,
@@ -20,7 +24,7 @@ import {
   isResponse,
   parseFrame,
   type JsonRpcId,
-} from "./jsonrpc.js";
+} from "@pi-desktop/shared/racp-jsonrpc";
 
 /** One client-side transport connection: the thing `ws` (or a test pair) provides. */
 export interface ClientTransport {
@@ -80,6 +84,7 @@ export class RacpClient {
   private counter = 0;
   private stateValue: RacpClientState = "disconnected";
   private closedByUser = false;
+  private suspended = false;
   private reconnectAttempt = 0;
   private reconnecting: Promise<void> | null = null;
   private initializeResult: RacpInitializeResult | null = null;
@@ -112,6 +117,7 @@ export class RacpClient {
     if (this.connecting) return this.connecting;
     const generation = ++this.generation;
     this.closedByUser = false;
+    this.suspended = false;
     this.setState("connecting");
     const operation = this.open(generation).then(result => {
       this.assertCurrent(generation);
@@ -139,6 +145,62 @@ export class RacpClient {
     this.setState("disconnected");
   }
 
+  /**
+   * Run one catalog operation with its typed parameters and result. Reuse the
+   * idempotency key when retrying the same intent after a lost reply.
+   */
+  call<K extends RacpOperation>(
+    operation: K, params: RacpParams<K>, options: { timeoutMs?: number; idempotencyKey?: string } = {},
+  ): Promise<RacpResult<K>> {
+    // A 1.0 Host rejects the extra field on strict operations and never deduplicates them.
+    const keyed = options.idempotencyKey !== undefined && RACP_OPERATIONS[operation].idempotency === "key" &&
+      this.initializeResult?.operations !== undefined;
+    const input = keyed
+      ? { ...(params as object), context: { requestId: options.idempotencyKey, idempotencyKey: options.idempotencyKey } }
+      : params;
+    return this.request<RacpResult<K>>(operation, input, options.timeoutMs);
+  }
+
+  /**
+   * Whether the connected Host performs an operation. A 1.0 Host sends no list;
+   * its fixed catalog minus the capabilities it lacks answers instead.
+   */
+  supports(operation: RacpOperation): boolean {
+    const init = this.initializeResult;
+    if (!init) return false;
+    if (init.operations) return init.operations.includes(operation);
+    if (operation.startsWith("terminal/")) return init.capabilities.terminal;
+    if (operation.startsWith("workspace/tool")) return init.capabilities.workspaceTools === true;
+    if (operation === "workspace/files") return init.capabilities.workspaceFiles === true;
+    if (operation === "workspace/pluginFiles") return init.capabilities.workspacePluginFiles === true;
+    if (operation.startsWith("attachment/")) return init.capabilities.attachments;
+    if (operation === "tools/advertise") return init.capabilities.toolRelay;
+    return operation in RACP_OPERATIONS && operation !== "session/archive" && operation !== "host/list";
+  }
+
+  /** Release the socket while an app is in the background; cursors are kept. */
+  suspend(): void {
+    if (this.closedByUser || this.suspended || this.stateValue === "disconnected" || this.stateValue === "error") return;
+    this.suspended = true;
+    this.generation++;
+    this.connecting = null;
+    this.reconnecting = null;
+    const transport = this.transport;
+    this.transport = null;
+    this.rejectPending(new RacpError("HOST_DISCONNECTED", "client suspended", { retriable: true }));
+    transport?.close(1000, "client suspended");
+    this.setState("reconnecting");
+  }
+
+  /** Return to the foreground: reconnect now instead of waiting out a backoff. */
+  resume(): void {
+    if (this.closedByUser || this.stateValue !== "reconnecting") return;
+    this.suspended = false;
+    this.generation++;
+    this.reconnectAttempt = 0;
+    this.startReconnecting(true);
+  }
+
   request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     const transport = this.transport;
     if (!transport || this.stateValue !== "connected") {
@@ -155,7 +217,8 @@ export class RacpClient {
         this.pending.delete(id);
         reject(new RacpError("TIMEOUT", `${method} timed out`, { retriable: true }));
       }, timeoutMs ?? this.options.requestTimeoutMs ?? 15_000);
-      timer.unref?.();
+      // Node only: a pending request must not keep the process alive.
+      (timer as { unref?: () => void }).unref?.();
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer, method });
       try {
         transport.send(encodeFrame({ jsonrpc: "2.0", id, method, params }));
@@ -269,16 +332,18 @@ export class RacpClient {
       return;
     }
     this.setState("reconnecting");
-    if (!this.reconnecting) {
-      const operation = this.reconnectLoop(this.generation).finally(() => {
-        if (this.reconnecting === operation) this.reconnecting = null;
-      });
-      this.reconnecting = operation;
-    }
+    if (!this.reconnecting) this.startReconnecting();
   }
 
-  private async reconnectLoop(generation: number): Promise<void> {
-    const policy = this.options.reconnect!;
+  private startReconnecting(immediate = false): void {
+    const operation = this.reconnectLoop(this.generation, immediate).finally(() => {
+      if (this.reconnecting === operation) this.reconnecting = null;
+    });
+    this.reconnecting = operation;
+  }
+
+  private async reconnectLoop(generation: number, immediate = false): Promise<void> {
+    const policy = this.options.reconnect ?? { enabled: false, maxAttempts: 1 };
     const sleep = this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     while (!this.closedByUser && generation === this.generation) {
       this.reconnectAttempt += 1;
@@ -287,7 +352,7 @@ export class RacpClient {
         return;
       }
       const delay = Math.min((policy.baseDelayMs ?? 500) * 2 ** (this.reconnectAttempt - 1), policy.maxDelayMs ?? 15_000);
-      await sleep(delay);
+      if (!immediate || this.reconnectAttempt > 1) await sleep(delay);
       if (this.closedByUser || generation !== this.generation) return;
       try {
         await this.open(generation);

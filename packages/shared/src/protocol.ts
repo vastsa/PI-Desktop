@@ -11,7 +11,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.2";
+export const APP_VERSION = "0.26.0-beta.1";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -444,6 +444,7 @@ export const IPC = {
     mcpTest: "pi-desktop/mcp/test",
     mcpOauthStart: "pi-desktop/mcp/oauth/start",
     mcpOauthCancel: "pi-desktop/mcp/oauth/cancel",
+    mcpOauthRespond: "pi-desktop/mcp/oauth/respond",
     mcpImport: "pi-desktop/mcp/import",
     mcpImportScan: "pi-desktop/mcp/importScan",
     mcpImportRun: "pi-desktop/mcp/importRun",

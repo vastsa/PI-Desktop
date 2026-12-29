@@ -30,6 +30,15 @@ this directory define the normative contracts and implementation boundaries.
 | [18-plugin-launcher.md](18-plugin-launcher.md) | Plugin launcher surface (`Alt+Space`), triggers, and local applications |
 | [19-session-experts.md](19-session-experts.md) | Multi-version Session Experts, per-role grants, `ctx.state`, `beforeTurnFinish`, and `requestConfirmation` |
 
+Editor plugins must check capabilities, not the displayed version alone.
+The v0.25.2 release predates the editor APIs introduced in `1497c1b4e`;
+development builds sharing its version may provide them. Do not advertise
+that release as a supported minimum for `wideSplit`, `view.setPlacement`,
+`fs.projectRoot`, session-bound reference submission, live canvas or trials.
+Design Studio and Theme Studio target `>=0.26.0` as their first stable
+host range. Verify the 0.26.0 release artifacts when available and align
+the marketplace minimum with the manifests before publishing the plugins.
+
 ## Interactive theme authoring
 
 The desktop owns the preview renderer, native surfaces and theme preference.
@@ -111,6 +120,12 @@ via `plugins.loadDev` and launches Electron with a separate profile. Append
 `--seed-only` after the plugin path to skip Electron. Re-run after rebuilding;
 this is a persistent test environment, not a source watcher. Plugin checkout
 paths, test profiles and development registration must stay out of release builds.
+
+Canvas and asset handlers are scoped to the authorized plugin load. Disposing
+a headless renderer does not end an interactive editor. Unload removes both
+handlers even if no preview exists; a later load must obtain permission anew.
+Exercise enable, capabilities twice, dispose, disable, reload without `ui.theme`,
+then re-grant and reopen the live editor in the same persistent partition.
 
 ## Read the code behind the contract
 

@@ -8,6 +8,11 @@
 > updates the default device preference and LAN ceiling described here. The
 > same device and turn binding governs each approval.
 
+> [Unified control](racp-unified-control.md) replaced this per-device switch with roles. An `approver` or `owner` may then decide any pending request in
+> a session it can access, including Plan and Goal, with the RACP request
+> summary. A saved switch maps to a role: on becomes
+> `controller + approver`, off becomes `controller`.
+
 ## Context
 
 A person who started a task in the paired WebUI had to return to the computer

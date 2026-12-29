@@ -13,7 +13,7 @@ const [composer, api, main, attachments, saver, protocol, history, picker, nodeK
     readComposerSource(),
     read("../src/lib/api.ts"),
     readMainSource(),
-    read("../electron/main/prompt-attachments.ts"),
+    read("../../../packages/host-runtime/src/prompt-attachments.ts"),
     read("../electron/main/composer-paste.ts"),
     read("../../../packages/shared/src/protocol.ts"),
     read("../../../packages/agent-runtime/src/attachment-history.ts"),

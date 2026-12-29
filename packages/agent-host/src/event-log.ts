@@ -234,7 +234,11 @@ export class EventHub {
       outstanding: 0,
       lastDelivered: params.after ?? stream.cursor(),
     };
-    const decision = stream.replay(params.after);
+    let decision = stream.replay(params.after);
+    // A replay larger than one subscriber may hold unacknowledged can never finish.
+    if (decision.status === "replay" && decision.events.length > subscription.maxOutstanding) {
+      decision = { status: "resync", reason: "evicted" };
+    }
     this.subscriptions.set(id, subscription);
     let replayComplete = true;
     let resyncReason: SubscribeResult["resyncReason"];

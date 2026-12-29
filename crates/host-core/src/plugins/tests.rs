@@ -2917,6 +2917,17 @@ fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name()
             .collect()
     };
     assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
+    // Startup reconciles bundled rows (including timestamps). The rejected
+    // installs must not change any byte of the post-restart registry.
+    let after_restart = fs::read_to_string(&registry_path).unwrap();
+    let legacy = |text: &str| {
+        serde_json::from_str::<Vec<serde_json::Value>>(text)
+            .unwrap()
+            .into_iter()
+            .find(|row| row["id"] == "e2e.foo!bar")
+            .unwrap()
+    };
+    assert_eq!(legacy(&registry), legacy(&after_restart));
 
     for alias in ["e2e.foo_bar", "e2e.Foo_Bar"] {
         let second = dir.path().join(format!("src-{alias}"));
@@ -2935,7 +2946,7 @@ fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name()
 
     assert_eq!(fs::read_to_string(installed_main).unwrap(), "// first\n");
     assert_eq!(fs::read_to_string(owner_file).unwrap(), "legacy data");
-    assert_eq!(fs::read_to_string(&registry_path).unwrap(), registry);
+    assert_eq!(fs::read_to_string(&registry_path).unwrap(), after_restart);
     assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
 }
 

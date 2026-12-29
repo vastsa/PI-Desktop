@@ -25,11 +25,13 @@ import {
   type RemoteHostRemoveRequest,
   type RemoteHostSummary,
 } from "@pi-desktop/shared";
+import { parsePairingUri } from "@pi-desktop/racp-client";
 import { app } from "electron";
 import {
   getActiveRemoteHostsBoot,
   type RemoteHostsBoot,
 } from "../bootstrap/remote-hosts";
+import { pairDirectHost } from "../remote/direct-pairing";
 import { exchangePairingToken } from "../remote/racp-remote-host-client";
 import type { IpcRegistrar } from "./types";
 import { registerRemoteSessionIpc } from "./remote-session-ipc.js";
@@ -111,6 +113,12 @@ export function registerRemoteHostIpc(options: RegisterRemoteHostIpcOptions): vo
       const url = trim(request?.url);
       const pairingToken = trim(request?.pairingToken);
       const label = trim(request?.label) || "desktop";
+      const code = parsePairingUri(url);
+      if (code) {
+        const record = await pairDirectHost(code, { label, clientInfo });
+        const hostKey = trim(request?.hostKey) || synthesizeHostKey(record.url, label);
+        return { host: await boot.addHost({ ...record, hostKey }) };
+      }
       if (!url || !pairingToken) {
         throw invalid("url and pairingToken are required");
       }

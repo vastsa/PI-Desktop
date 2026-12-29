@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
+import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpRole, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
 
-import { hashToken, newPairingToken } from "./auth.js";
-import { OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
+import { hashToken, newDeviceToken, newPairingToken } from "./auth.js";
+import { RacpClient } from "@pi-desktop/racp-client";
+import { IdempotencyLedger } from "./idempotency.js";
+import { MemoryLink, OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
 
 function envelope(sessionId: string, turnId: string, event: AgentEventEnvelope["event"]): AgentEventEnvelope {
   return { sessionId, turnId, ts: Date.parse("2026-09-18T00:00:01.000Z"), event };
@@ -55,7 +57,8 @@ describe("RACP-WS handshake and authentication", () => {
     const h = await harness();
     const { client } = await h.connect(OWNER_TOKEN);
     const init = client.initialized as RacpInitializeResult;
-    expect(init.protocolVersion).toBe("1.0");
+    expect(init.protocolVersion).toBe("1.1");
+    expect(init.server.kind).toBe("pi-host");
     expect(init.server.hostId).toBe("host_test");
     expect(init.principal).toEqual({ subject: "dev_owner", roles: ["owner"] });
     expect(init.capabilities.remoteHostProfile).toBe(true);
@@ -358,6 +361,252 @@ describe("RACP-WS reconnect", () => {
       expect(attempts).toBe(1);
       expect(client.state).toBe("error");
     } finally { await client.close(); }
+  });
+});
+
+describe("RACP 1.1 operation list and compatibility", () => {
+  it("advertises exactly the operations this Host performs", async () => {
+    const h = await harness();
+    const { client } = await h.connect(OWNER_TOKEN);
+    const operations = client.initialized?.operations ?? [];
+    expect(operations).toEqual(expect.arrayContaining(["session/list", "turn/start", "workspace/read"]));
+    for (const missing of ["terminal/open", "workspace/toolExecute", "workspace/files", "session/revoke", "session/archive", "attachment/create"]) {
+      expect(operations, missing).not.toContain(missing);
+      await expect(client.request(missing, {}), missing).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    }
+    expect(operations).not.toContain("host/list");
+  });
+
+  it("serves a 1.0 client and connects to a 1.0 Host", async () => {
+    const h = await harness();
+    const auth = (await h.authenticator.authenticate({ authorization: `Bearer ${OWNER_TOKEN}`, urlHasToken: false, connectionId: "pending" }))!;
+    const link = new MemoryLink();
+    h.server.accept(auth, link.serverSide());
+    const old = link.clientSide();
+    old.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "connection/initialize", params: { protocolVersion: "1.0", client: { name: "old", version: "1" }, bindings: ["RACP-WS"], capabilities: {} } }));
+    await flush();
+    expect(JSON.parse(link.toClient[0]!)).toMatchObject({ result: { capabilities: { remoteHostProfile: true }, server: { hostId: "host_test" } } });
+
+    const { server: _server, operations: _operations, ...rest } = JSON.parse(link.toClient[0]!).result;
+    const hostLink = new MemoryLink();
+    const host = hostLink.serverSide();
+    host.onMessage((frame) => {
+      const message = JSON.parse(frame);
+      if (message.id === undefined) return;
+      const result = message.method === "connection/initialize"
+        ? { ...rest, protocolVersion: "1.0", server: { name: "pi-host", version: "0.25.0", hostId: "host_old" } }
+        : { sessions: [] };
+      host.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    const client = new RacpClient({ transport: async () => hostLink.clientSide(), client: { name: "new", version: "1" } });
+    const init = await client.connect();
+    expect(init.operations).toBeUndefined();
+    expect(await client.request("session/list")).toEqual({ sessions: [] });
+    await client.close();
+  });
+
+  it("lets a controller lower but not raise a session's permission mode", async () => {
+    const h = await harness();
+    const token = newDeviceToken();
+    const save = (roles: RacpRole[]) => h.store.saveDevice({ deviceId: "dev_op", label: "phone", roles, tokenHash: hashToken(token), createdAt: "2026-09-18T00:00:00.000Z" });
+    await save(["controller"]);
+    const { client } = await h.connect(token);
+    const raise = { sessionId: "s1", permissionMode: "auto" };
+    await expect(client.request("session/configure", raise)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(client.request("session/create", { permissionMode: "auto" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    h.sessions.set("s1", { ...h.sessions.get("s1")!, permissionMode: "auto" });
+    expect(await client.request("session/configure", { ...raise, permissionMode: "ask" })).toMatchObject({ session: { permissionMode: "ask" } });
+    await save(["controller", "approver"]);
+    const both = await h.connect(token);
+    expect(await both.client.request("session/configure", raise)).toMatchObject({ session: { permissionMode: "auto" } });
+  });
+});
+
+describe("RACP attachments", () => {
+  it("runs a turn with uploaded attachments and keeps them for its device and session", async () => {
+    const owners: string[] = [];
+    const retained: string[] = [];
+    const attachment = { id: "att_1", sessionId: "s1", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64), status: "ready" as const, expiresAt: "2026-09-18T01:00:00.000Z" };
+    const chunks: string[] = [];
+    const h = await harness({ operations: { attachments: {
+      create: async (_input, owner) => { owners.push(owner); return attachment; },
+      append: async (_id, offset, bytes) => { chunks.push(`${offset}:${Buffer.from(bytes).toString()}`); return { receivedBytes: offset + bytes.byteLength }; },
+      complete: async () => attachment,
+      resolve: (ids, sessionId, owner) => {
+        if (ids[0] !== "att_1" || sessionId !== "s1" || owner !== "dev_owner") throw Object.assign(new Error("unknown"), { code: "NOT_FOUND" });
+        return [{ path: "/data/scratch/s1/a.txt", name: "a.txt", kind: "file" }];
+      },
+      retain: (ids) => { retained.push(...ids); },
+      readBlob: async (ref) => ({ data: ref, sizeBytes: 1, eof: true }),
+    } } });
+    const { client } = await h.connect(OWNER_TOKEN);
+    expect(client.initialized?.capabilities.attachments).toBe(true);
+    await client.call("attachment/create", { sessionId: "s1", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64) });
+    await expect(client.call("attachment/create", { sessionId: "gone", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await client.call("attachment/append", { attachmentId: "att_1", offset: 0, data: Buffer.from("hi").toString("base64") });
+    await expect(client.call("attachment/append", { attachmentId: "att_1", offset: 2, data: "not base64!" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await client.call("attachment/complete", { attachmentId: "att_1" });
+    const start = (attachments: string[]) => client.call("turn/start", { sessionId: "s1", input: { text: "read", attachments }, context: context("r1") });
+    await expect(start(["att_2"])).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await start(["att_1"]);
+    expect(h.runtime.prompts[0]?.attachments).toEqual([{ path: "/data/scratch/s1/a.txt", name: "a.txt", kind: "file" }]);
+    expect({ owners, chunks, retained }).toEqual({ owners: ["dev_owner"], chunks: ["0:hi"], retained: ["att_1"] });
+  });
+});
+
+describe("RACP mutations and slow clients", () => {
+  it("runs a keyed mutation once and separates devices, input and failures", async () => {
+    const h = await harness();
+    const { client } = await h.connect(OWNER_TOKEN);
+    const create = (title: string) => client.call("session/create", { title }, { idempotencyKey: "k1" });
+    const [first, second] = await Promise.all([create("One"), create("One")]);
+    expect(second.session.id).toBe(first.session.id);
+    expect((await create("One")).session.id).toBe(first.session.id);
+    expect(h.sessions.size).toBe(2);
+    await expect(create("Two")).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+
+    const fork = () => client.call("session/fork", { sessionId: "later" }, { idempotencyKey: "k2" });
+    await expect(fork()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    h.sessions.set("later", { ...h.sessions.get("s1")!, id: "later" });
+    expect((await fork()).session.id).toBe("later-fork");
+
+    const token = newDeviceToken();
+    await h.store.saveDevice({ deviceId: "dev_other", label: "other", roles: ["owner"], tokenHash: hashToken(token), createdAt: "2026-09-18T00:00:00.000Z" });
+    const other = await h.connect(token);
+    const theirs = await other.client.call("session/create", { title: "One" }, { idempotencyKey: "k1" });
+    expect(theirs.session.id).not.toBe(first.session.id);
+  });
+
+  it("forgets old results within its bounds but never a running one", async () => {
+    let now = 0;
+    let finish!: (value: string) => void;
+    let runs = 0;
+    const ledger = new IdempotencyLedger({ maxEntries: 2, maxAgeMs: 100, now: () => now });
+    const run = (key: string, work: () => Promise<string> = async () => `r${++runs}`) => ledger.run({ subject: "d", operation: "o", key }, {}, work);
+    const running = run("slow", () => new Promise((resolve) => { finish = resolve; }));
+    for (const key of ["a", "b", "c"]) await run(key);
+    expect(await run("c")).toBe("r3");
+    expect(await run("c")).toBe("r3");
+    expect(await run("a")).toBe("r4");
+    const joined = run("slow");
+    finish("done");
+    expect(await Promise.all([running, joined])).toEqual(["done", "done"]);
+    now = 1_000;
+    expect(await run("a")).toBe("r5");
+  });
+
+  it("drops ephemeral events first, then closes the stream of a client that stopped reading", async () => {
+    const h = await harness();
+    const closed: unknown[] = [];
+    const slow = await h.connect(OWNER_TOKEN, { onSubscriptionClosed: (notice) => closed.push(notice) });
+    const healthy = await h.connect(OWNER_TOKEN);
+    for (const { client } of [slow, healthy]) await client.request("events/subscribe", { scope: "session", sessionId: "s1" });
+    const publish = (kind: "session.changed" | "item.delta") => h.host.hub.publish({ scope: "session", sessionId: "s1", kind, revision: 0, payload: {} });
+    publish("session.changed");
+    slow.link().buffered = 3 * 1024 * 1024;
+    publish("item.delta");
+    publish("session.changed");
+    slow.link().buffered = 4 * 1024 * 1024;
+    publish("session.changed");
+    publish("session.changed");
+    await flush();
+    expect(slow.events.map((event) => event.kind)).toEqual(["session.changed", "session.changed"]);
+    expect(closed).toEqual([expect.objectContaining({ error: expect.objectContaining({ code: "CLIENT_TOO_SLOW" }), lastSafeCursor: expect.objectContaining({ sequence: 2 }) })]);
+    expect(healthy.events).toHaveLength(5);
+    slow.link().buffered = 0;
+    await slow.client.request("events/subscribe", { scope: "session", sessionId: "s1", after: slow.client.cursorFor("s1") });
+    await flush();
+    expect(slow.events.map((event) => event.sequence)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("records each mutation without its parameters", async () => {
+    const records: Array<Record<string, unknown>> = [];
+    const h = await harness({ log: (_level, message, data) => { if (message === "racp mutation") records.push(data!); } });
+    const owner = await h.connect(OWNER_TOKEN);
+    const viewer = await h.connect(VIEWER_TOKEN);
+    await owner.client.request("session/list");
+    await owner.client.request("session/rename", { sessionId: "s1", title: "Secret plan" });
+    await viewer.client.request("session/rename", { sessionId: "s1", title: "Secret plan" }).catch(() => undefined);
+    expect(records).toMatchObject([
+      { operation: "session/rename", subject: "dev_owner", outcome: "ok", sessionId: "s1" },
+      { operation: "session/rename", subject: "dev_viewer", outcome: "FORBIDDEN", sessionId: "s1" },
+    ]);
+    expect(JSON.stringify(records)).not.toContain("Secret plan");
+  });
+});
+
+describe("RACP-WS device revocation", () => {
+  const revocable = async () => {
+    const h: Awaited<ReturnType<typeof harness>> = await harness({
+      operations: { revokeDevice: (deviceId) => h.store.revokeDevice(deviceId, "2026-09-18T00:00:00.000Z") },
+    });
+    const { token } = await h.authenticator.issuePairingToken(60_000);
+    const pairing = await h.connect(token);
+    const phone = await pairing.client.request<{ deviceId: string; deviceToken: string }>("connection/pair", { deviceLabel: "phone" });
+    await pairing.client.close();
+    return { h, phone, desktop: await h.connect(OWNER_TOKEN) };
+  };
+
+  it("closes every live connection of the device, cancels its queue, and refuses its return", async () => {
+    const { h, phone, desktop } = await revocable();
+    const first = await h.connect(phone.deviceToken);
+    const second = await h.connect(phone.deviceToken);
+    await first.client.request("events/subscribe", { scope: "session", sessionId: "s1" });
+    await desktop.client.request("turn/start", { sessionId: "s1", input: { text: "run" }, context: context("r1") });
+    const { turn } = await first.client.request<{ turn: RacpTurn }>("turn/start", { sessionId: "s1", admission: "queue", input: { text: "next" }, context: context("r2") });
+    expect(await desktop.client.request("session/revoke", { deviceId: phone.deviceId })).toEqual({ revoked: true });
+    expect(h.server.connectionCount()).toBe(1);
+    await flush();
+    expect([first.client.state, second.client.state, desktop.client.state]).toEqual(["disconnected", "disconnected", "connected"]);
+    expect(await desktop.client.request("turn/get", { turnId: turn.id })).toMatchObject({ turn: { status: "canceled" } });
+    await expect(h.connect(phone.deviceToken)).rejects.toMatchObject({ code: "REMOTE_AUTH_FAILED" });
+    expect(await desktop.client.request("session/revoke", { deviceId: phone.deviceId })).toEqual({ revoked: false });
+  });
+
+  it("answers a device that revokes itself before closing it", async () => {
+    const { h, phone, desktop } = await revocable();
+    const self = await h.connect(phone.deviceToken);
+    expect(await self.client.request("session/revoke", { deviceId: phone.deviceId })).toEqual({ revoked: true });
+    await flush();
+    expect(self.client.state).toBe("disconnected");
+    expect(h.server.connectionCount()).toBe(1);
+    expect(desktop.client.state).toBe("connected");
+  });
+
+  it("ignores frames that arrive while the socket closes and refuses an upgrade that raced revocation", async () => {
+    const { h, phone, desktop } = await revocable();
+    const raced = (await h.authenticator.authenticate({ authorization: `Bearer ${phone.deviceToken}`, urlHasToken: false, connectionId: "pending" }))!;
+    let deliver!: (frame: string, byteLength: number) => void;
+    const sent: string[] = [];
+    const closes: number[] = [];
+    const transport = {
+      send: (frame: string) => { sent.push(frame); },
+      close: (code: number) => { closes.push(code); },
+      onMessage: (handler: typeof deliver) => { deliver = handler; },
+      onClose: () => undefined,
+    };
+    const push = (id: number, method: string, params: unknown) => {
+      const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+      deliver(frame, Buffer.byteLength(frame));
+    };
+    h.server.accept(raced, transport);
+    push(1, "connection/initialize", { protocolVersion: "1.0", client: { name: "raw", version: "1" }, bindings: ["RACP-WS"], capabilities: {} });
+    await flush();
+    expect(JSON.parse(sent[0]!)).toHaveProperty("result");
+    await desktop.client.request("session/revoke", { deviceId: phone.deviceId });
+    const before = sent.length;
+    push(2, "session/rename", { sessionId: "s1", title: "Hijacked" });
+    await flush();
+    expect(sent).toHaveLength(before);
+    expect(h.sessions.get("s1")?.title).toBe("Session s1");
+    expect(h.server.accept(raced, transport)).toBeNull();
+    expect(closes).toEqual([1008, 1008]);
+  });
+
+  it("leaves an unknown subject untouched", async () => {
+    const { desktop } = await revocable();
+    expect(await desktop.client.request("session/revoke", { deviceId: "dev_viewer_unknown" })).toEqual({ revoked: false });
+    expect(desktop.client.state).toBe("connected");
   });
 });
 

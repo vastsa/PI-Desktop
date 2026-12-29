@@ -87,6 +87,16 @@ at pairing, PI operates no Gateway, and the Host connects only to the user's SSH
 hosts, their configured messaging channels, their providers, and the
 checksum-verified `pi-host` download.
 
+## Amendment (D696)
+
+[Unified control](racp-unified-control.md) makes Desktop a direct RACP Host for the user's own
+devices. It replaces the clause that keeps Main's facade development-only, the
+WebUI's separate profile, and the browser role of `RACP-HTTP`: every client uses
+`RACP-WS`. The user may open Main's listener on a chosen LAN address or on
+loopback behind their own TLS proxy; it is off by default. The Gateway remains
+unscheduled. Host-core still binds no port, and D385 still holds: every
+credential, including a browser cookie, is issued by the user's own Host.
+
 ## Alternatives
 
 - Expose the current JSON-RPC stdio endpoint or bind Main on a public port:

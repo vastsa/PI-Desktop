@@ -89,6 +89,12 @@ const initializeResult: RacpInitializeResult = {
 describe("RACP schemas", () => {
   it("accepts the spec initialization result", () => {
     expect(Value.Check(RacpInitializeResultSchema, initializeResult)).toBe(true);
+    expect(Value.Check(RacpInitializeResultSchema, {
+      ...initializeResult,
+      protocolVersion: "1.1",
+      server: { ...initializeResult.server, kind: "desktop" },
+      operations: ["session/list"],
+    })).toBe(true);
   });
 
   it("rejects an initialization result that advertises an unknown binding", () => {
@@ -156,8 +162,8 @@ describe("RACP schemas", () => {
   });
 
   it("keeps every named schema in the generated fixture bundle", () => {
-    const bundle = JSON.stringify(RACP_SCHEMAS, null, 2) + "\n";
-    expect(bundle).toMatchFileSnapshot("../fixtures/racp.schema.json");
+    const bundle = JSON.stringify({ ...RACP_SCHEMAS, operations: RACP_OPERATIONS }, null, 2) + "\n";
+    return expect(bundle).toMatchFileSnapshot("../fixtures/racp.schema.json");
   });
 });
 
@@ -319,7 +325,9 @@ describe("remote permission ceiling", () => {
 
 describe("catalog and roles", () => {
   it("lets owners do everything and keeps approver and controller separate", () => {
-    expect(rolesAllowOperation(["owner"], "session/archive")).toBe(true);
+    expect(rolesAllowOperation(["controller"], "session/archive")).toBe(true);
+    expect(rolesAllowOperation(["viewer"], "session/archive")).toBe(false);
+    expect(rolesAllowOperation(["controller"], "session/revoke")).toBe(false);
     expect(rolesAllowOperation(["viewer"], "turn/start")).toBe(false);
     expect(rolesAllowOperation(["controller"], "turn/start")).toBe(true);
     expect(rolesAllowOperation(["controller"], "approval/respond")).toBe(false);
@@ -337,9 +345,11 @@ describe("catalog and roles", () => {
     expect(RACP_SHIPPED_BINDINGS).toEqual(["RACP-WS"]);
   });
 
-  it("marks every operation with a profile", () => {
-    for (const spec of Object.values(RACP_OPERATIONS)) {
-      expect(["v1", "remote-host"]).toContain(spec.profile);
+  it("defines a role, idempotency class, parameters and result for every operation", () => {
+    for (const [name, operation] of Object.entries(RACP_OPERATIONS)) {
+      expect(["key", "natural", "none"], name).toContain(operation.idempotency);
+      expect(operation.params, name).toBeTypeOf("object");
+      expect(operation.result, name).toBeTypeOf("object");
     }
   });
 });
@@ -397,8 +407,8 @@ describe("SSH repository instruction file contract", () => {
 });
 
 it("declares plugin file browsing as an owner-only read without changing workspace tools", () => {
-  expect(RACP_OPERATIONS["workspace/pluginFiles"]).toEqual({ role: "owner", profile: "remote-host", mutation: false });
-  expect(RACP_OPERATIONS["workspace/files"]).toEqual({ role: "owner", profile: "remote-host", mutation: false });
+  expect(RACP_OPERATIONS["workspace/pluginFiles"]).toMatchObject({ role: "owner", idempotency: "none" });
+  expect(RACP_OPERATIONS["workspace/files"]).toMatchObject({ role: "owner", idempotency: "none" });
 });
 
 it("keeps the plugin file contract closed and requires real preview metadata", () => {
