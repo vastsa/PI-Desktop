@@ -7,8 +7,8 @@
 > [Unified control](racp-unified-control.md) replaces the in-process LAN turn marker with the
 > Desktop Host policy `remoteMaxPermissionMode: "auto"` plus
 > `applyCeilingToPairedDevices: true`, and the per-device approval switch with
-> device roles. The `auto` ceiling and durable safeguards are unchanged. Until
-> the WebUI migrates, this record describes current behavior.
+> device roles. The `auto` ceiling and durable safeguards are unchanged. The
+> WebUI has migrated, so the marker and the switch no longer exist.
 
 ## Context
 

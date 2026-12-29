@@ -8,7 +8,7 @@ import { AgentHost } from "@pi-desktop/agent-host";
 import { RacpClient, createRacpFeed, generateNoiseKeyPair, base64urlnopad, noiseTransport, pairNativeDevice, parsePairingUri, webSocketTransport } from "@pi-desktop/racp-client";
 import { IPC } from "@pi-desktop/shared";
 import { WebSocket } from "ws";
-import { createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
+import { desktop, webui } from "./helpers/lan-webui-fixture.mjs";
 
 const { createLanWebUiService } = await import("../electron/main/lan-webui/service.ts");
 const { createDesktopRacpHost } = await import("../electron/main/racp-host/index.ts");
@@ -62,7 +62,7 @@ async function setup(t, options = {}) {
     approvals: { resolveTool: async (id, decision) => { decisions.push([id, decision]); }, resolveContract: async () => undefined, listPendingTools: async () => [] },
     policy: { remoteMaxPermissionMode: "auto", applyCeilingToPairedDevices: true }, allowRemoteSessionGrants: true,
   });
-  const deps = desktop().workspaceDeps;
+  const deps = desktop({ dataDir }).workspaceDeps;
   let racp;
   const service = createLanWebUiService({
     workspace: deps, dataDir, ...(options.now ? { now: options.now } : {}), assets: () => new Map(), log: () => undefined,
@@ -173,9 +173,10 @@ test("remote views follow changes made on Desktop", async (t) => {
   sessions.delete("local");
   racp().observeInvoke(IPC.invoke.sessionDelete);
   racp().observeEvent(IPC.event.settingsChanged, { secret: "never sent" });
+  racp().observeInvoke(IPC.invoke.sidebarPreferencesSet);
   await settle();
   assert.deepEqual(events.map(({ kind, sessionId, payload }) => [kind, sessionId ?? payload.topic]), [
-    ["session.created", "local"], ["session.changed", "local"], ["host.changed", "setting"], ["session.archived", "local"],
+    ["session.created", "local"], ["session.changed", "local"], ["host.changed", "setting"], ["host.changed", "project"], ["session.archived", "local"],
   ]);
   assert.equal(JSON.stringify(events).includes("never sent"), false);
 });
@@ -307,36 +308,9 @@ test("the app key is sealed by the OS and never replaced when it cannot be read"
   assert.equal(await readFile(join(dataDir, "racp-host.json"), "utf8"), file);
 });
 
-/** The page's own catalog over the shipped listener, Agent Host and RACP server. */
-async function webui(t) {
-  const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "racp-webui-"));
-  const fake = desktop({ dataDir, racp: true });
-  const server = createLanServer({ handler: fake.workspace, racp: fake.racpHost, assets: new Map() });
-  const { port } = await server.start("127.0.0.1", 0);
-  const origin = `http://127.0.0.1:${port}`;
-  const clients = [];
-  t.after(async () => {
-    for (const client of clients) await client.close();
-    await server.stop();
-    fake.racpHost.dispose();
-    fake.workspace.dispose();
-    await rm(dataDir, { recursive: true, force: true });
-  });
-  return { fake, server, async connect(roles) {
-    const response = await fetch(`${origin}/pair`, { method: "POST", headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify({ code: server.issueCode().value, label: "page" }) });
-    const cookie = response.headers.getSetCookie()[0].split(";")[0];
-    if (roles) server.setRoles(server.devices().at(-1).id, roles);
-    const Socket = class extends WebSocket { constructor(url, protocols) { super(url, protocols, { headers: { Cookie: cookie, Origin: origin } }); } };
-    const client = new RacpClient({ transport: webSocketTransport({ url: `${origin.replace("http", "ws")}/v1/racp/ws`, WebSocket: Socket }), client: { name: "page", version: "1" } });
-    clients.push(client);
-    await client.connect();
-    return client;
-  } };
-}
-
 test("the session catalog organizes with revisions and refuses sends to archived work", async (t) => {
-  const { fake, connect } = await webui(t);
-  const client = await connect();
+  const fake = await webui(t);
+  const client = await (await fake.pair()).connect();
   const { items: projects } = await client.call("project/catalog", {});
   assert.deepEqual(projects.map(({ id, label }) => [id, label]), [["g-a", "Alpha"], ["g-b", "Beta"]]);
   assert.deepEqual((await client.call("session/catalog", { projectId: "g-a", query: "login" })).items.map(({ id }) => id), ["s-a1"]);
@@ -358,8 +332,8 @@ test("the session catalog organizes with revisions and refuses sends to archived
 });
 
 test("a view-only device reads the catalog but changes nothing", async (t) => {
-  const { fake, connect } = await webui(t);
-  const client = await connect(["viewer"]);
+  const fake = await webui(t);
+  const client = await (await fake.pair("Viewer", ["viewer"])).connect();
   const { items: [session] } = await client.call("session/catalog", {});
   assert.equal((await client.call("session/conversation", { sessionId: "s-a1" })).session.id, "s-a1");
   await assert.rejects(client.call("session/organize", { sessionId: session.id, revision: session.revision, pinned: true }), { code: "FORBIDDEN" });

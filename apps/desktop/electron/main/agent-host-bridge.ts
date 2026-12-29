@@ -34,7 +34,6 @@ import type {
   RacpPermissionMode,
 } from "@pi-desktop/shared";
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
-import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest, subagentBatchKey } from "./runtime/background-continuations";
 import { modeContinuationRequest } from "./runtime/mode-runs";
 
@@ -580,7 +579,6 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           ...(outcome.decision ? { decision: outcome.decision } : {}),
           ...(permissionMode ? { permissionMode } : {}),
         });
-        if (request?.kind === "tool") publishLanAgentEvent({ sessionId: request.sessionId, approvalResolved: true });
       } catch (error) {
         options.log("warn", "agent host settle failed", { approvalId, error: String(error) });
       }

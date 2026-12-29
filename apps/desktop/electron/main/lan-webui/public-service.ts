@@ -1,12 +1,11 @@
 import { PUBLIC_WEBUI_DEFAULT_PORT, type PublicWebUiAction, type PublicWebUiView } from "@pi-desktop/shared";
 import { LanError } from "./ports";
 import { makeVerifier } from "./public-auth";
-import { createLanServer, type LanAsset, type LanServer, type LanServerHandler, type RacpEdge } from "./server";
+import { createLanServer, type LanAsset, type LanServer, type RacpEdge } from "./server";
 import { createPublicStateStore, type PublicWebUiConfig } from "./state";
 
 export function createPublicWebUi(deps: {
   dataDir: string;
-  handler: LanServerHandler;
   assets: () => ReadonlyMap<string, LanAsset>;
   onChange: () => void;
   disposing: () => boolean;
@@ -36,7 +35,7 @@ export function createPublicWebUi(deps: {
 
   async function open(settings: PublicWebUiConfig, remember: boolean) {
     if (server || deps.disposing()) throw new LanError(409, "NOT_RUNNING");
-    const next = createLanServer({ handler: deps.handler, assets: deps.assets(), onChange: deps.onChange, publicVerifier: settings, now: deps.now, racp: deps.racp });
+    const next = createLanServer({ assets: deps.assets(), onChange: deps.onChange, publicVerifier: settings, now: deps.now, racp: deps.racp });
     try {
       await next.start("127.0.0.1", settings.port);
       if (deps.disposing()) throw new LanError(409, "NOT_RUNNING");

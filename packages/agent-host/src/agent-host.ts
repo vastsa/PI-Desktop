@@ -39,7 +39,7 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
+import { turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
@@ -95,7 +95,6 @@ export type StartTurnParams = ComposerReferences & {
   /** In-process only; a Host-started mode run continuation never queues. */
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
-  [TRUSTED_LAN_WEBUI_TURN]?: true;
   sessionId: string;
   idempotencyKey?: string;
   /** Main-private identity captured when authorizing a Live work scope. */
@@ -771,10 +770,7 @@ export class AgentHost {
         details: { expectedRevision: expected, revision: state.revision },
       });
     }
-    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(
-      summary.permissionMode, this.policy, principal,
-      summary.mode === "agent" && params[TRUSTED_LAN_WEBUI_TURN] === true,
-    );
+    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(summary.permissionMode, this.policy, principal);
     const admission: RacpTurnAdmission = forceQueue ? "queue" : params.admission ?? "reject_if_busy";
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];
     const backgroundContinuation = params[TRUSTED_BACKGROUND_CONTINUATION];

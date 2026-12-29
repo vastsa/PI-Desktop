@@ -22,7 +22,7 @@ Desktop listener, and an authorization model for full control.
 1. **One contract, version `1.1`.** Browser, app and Desktop clients all use
    `RACP-WS`. Changes are additive: a major bump would disconnect Desktops that
    share a running `pi-host` under ADR 0327. The WebUI's `/v1/*` REST and SSE
-   surface is removed once the page has migrated. HTTP keeps static assets,
+   surface is removed; an old page gets `410`. HTTP keeps static assets,
    sign-in, pairing and sign-out.
 2. **No profiles.** The `v1` / `remote-host` split ends.
    `connection/initialize` returns `server.kind` and `operations`, the

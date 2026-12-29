@@ -7,6 +7,8 @@ const SETTLE_MS = 150;
 const topics = new Map<string, string>(
   Object.entries(HOST_EVENT_TOPICS).flatMap(([name, topic]) => (topic ? [[IPC.event[name as keyof typeof IPC.event], topic] as const] : [])),
 );
+/** Desktop saves names, pins and archives with its sidebar, not in the session list. */
+const ORGANIZE_CHANNEL: string = IPC.invoke.sidebarPreferencesSet;
 /** Handlers that change the session list without telling the renderer that called them. */
 const CATALOG_CHANNELS = new Set<string>([
   IPC.invoke.sessionCreate, IPC.invoke.sessionFork, IPC.invoke.sessionDelete, IPC.invoke.sessionRename, IPC.invoke.sessionDeriveTitle,
@@ -77,6 +79,7 @@ export function createChangeFeed(deps: {
     observeInvoke(channel: string): void {
       if (CATALOG_CHANNELS.has(channel)) schedule();
       else if (PROJECT_CHANNELS.has(channel)) { publishTopic("project"); schedule(); }
+      else if (channel === ORGANIZE_CHANNEL) publishTopic("project");
     },
     dispose(): void {
       disposed = true;
