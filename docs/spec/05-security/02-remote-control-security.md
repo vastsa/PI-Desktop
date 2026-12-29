@@ -563,6 +563,9 @@ Plugin manifests do not mark credentials. A text or JSON plugin setting whose ke
 or title names one (key, token, secret, password, cookie) follows the rule above;
 any other plugin setting is visible to an `owner`. An `owner` accepts the same
 permission review for an install as on Desktop, and the plugin sandbox is unchanged.
+An uploaded package grants what its manifest declares, as a package chosen on
+Desktop does. The handlers read only finished uploads inside the Host's own upload
+directory, resolved without following a link out of it.
 
 Each operation is bound to its handler explicitly. A generic operation that
 selects an IPC channel, RPC method or tool by name remains forbidden.

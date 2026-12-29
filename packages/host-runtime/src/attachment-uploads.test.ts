@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { AttachmentUploads, readAttachmentBlob } from "./attachment-uploads.js";
+import { AttachmentUploads, readAttachmentBlob, requireHostUpload } from "./attachment-uploads.js";
 
 let dataDir: string;
 let now = 0;
@@ -91,4 +91,46 @@ it("reads a stored blob in parts and never a path", async () => {
   expect(Buffer.concat([Buffer.from(first.data, "base64"), Buffer.from(rest.data, "base64")])).toEqual(PNG);
   await expect(readAttachmentBlob(dataDir, "attachments/../secret", 0, 1)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   await expect(readAttachmentBlob(dataDir, `attachments/${"0".repeat(64)}`, 0, 1)).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
+it("hands a file for the Host over once, under its own name, and leaves nothing behind", async () => {
+  const root = join(dataDir, "uploads");
+  await mkdir(join(root, "att_old"), { recursive: true });
+  const uploads = make();
+  const { sessionId: _, ...file } = declare(PNG, "../My skill.md");
+  const add = async () => {
+    const created = await uploads.create(file, "phone");
+    expect(created).not.toHaveProperty("sessionId");
+    await uploads.append(created.id, 0, PNG, "phone");
+    await uploads.complete(created.id, "phone");
+    return created.id;
+  };
+  const id = await add();
+  expect(await readdir(root)).toEqual([id]);
+  expect(() => uploads.resolve([id], "s1", "phone")).toThrow(/not ready for this session/);
+  await expect(uploads.consume(id, "laptop", async () => 1)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  const path = await uploads.consume(id, "phone", async (given) => {
+    expect(await readFile(await requireHostUpload(dataDir, given))).toEqual(PNG);
+    return given;
+  });
+  expect(path).toBe(join(root, id, "My_skill.md"));
+  await expect(uploads.consume(id, "phone", async () => 1)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(uploads.consume(await add(), "phone", async () => { throw new Error("bad file"); })).rejects.toThrow("bad file");
+  expect(await readdir(root)).toEqual([]);
+
+  const turnFile = await uploads.create(declare(PNG), "phone");
+  await uploads.append(turnFile.id, 0, PNG, "phone");
+  await uploads.complete(turnFile.id, "phone");
+  await expect(uploads.consume(turnFile.id, "phone", async () => 1)).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
+it("accepts no other path as an upload", async () => {
+  const outside = join(dataDir, "secret.md");
+  await writeFile(outside, "secret");
+  await expect(requireHostUpload(dataDir, outside)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await mkdir(join(dataDir, "uploads"));
+  await symlink(outside, join(dataDir, "uploads", "link.md"), "file");
+  for (const path of [outside, join(dataDir, "uploads", "link.md"), join(dataDir, "uploads", "..", "secret.md"), join(dataDir, "uploads")]) {
+    await expect(requireHostUpload(dataDir, path)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  }
 });

@@ -122,10 +122,11 @@ export const turnOperations = {
   "input/respond": defineOperation({
     role: "controller", idempotency: "natural", params: RacpInputResponseSchema, result: typed<unknown>(),
   }),
+  /** For a turn in `sessionId`. Without one, `owner` only: a file for an operation such as `skill/import`. */
   "attachment/create": defineOperation({
     role: "controller", idempotency: "key",
     params: Type.Object({
-      sessionId: Id, name: Id, mimeType: Id, sizeBytes: Type.Integer({ minimum: 0 }),
+      sessionId: Type.Optional(Id), name: Id, mimeType: Id, sizeBytes: Type.Integer({ minimum: 0 }),
       sha256: Type.String({ pattern: "^[0-9a-fA-F]{64}$" }),
     }),
     result: Type.Object({ attachment: RacpAttachmentSchema }),

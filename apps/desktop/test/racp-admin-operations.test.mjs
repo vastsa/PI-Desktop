@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 import { IPC, JEV_API_KEY_SECRET_REF, RACP_OPERATIONS, REDACTED_PROXY_PASSWORD, REDACTED_VALUE } from "@pi-desktop/shared";
 import { webui } from "./helpers/lan-webui-fixture.mjs";
@@ -177,6 +180,8 @@ const calls = [
   ["plugin/settingsGet", { id: "acme.search" }],
   ["plugin/settingsSet", { id: "acme.search", settings: { apiKey: REDACTED_VALUE, limit: 6 } }],
   ["plugin/settingsSet", { id: "acme.search", settings: { apiKey: SENTINEL } }],
+  ["plugin/installFromPackage", { attachmentId: "att_missing" }],
+  ["skill/import", { attachmentId: "att_missing", level: "global" }],
   ["plugin/reload", { id: "acme.search" }],
   ["plugin/reloadConfirm", { id: "acme.search", grantedPermissions: ["fs.read"] }],
   ["market/refresh", { force: true }],
@@ -396,4 +401,40 @@ test("the page follows its own install and learns which mirrors failed", { timeo
   racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: "acme.other", version: "1.0.0", phase: "download" });
   await new Promise((resolve) => setTimeout(resolve, 400));
   assert.equal(reports.length, before, "another install is not this page's");
+});
+
+test("a phone uploads a plugin package and a skill, which exist only while they are read", async (t) => {
+  const { pair, handlers, dataDir } = await setup(t);
+  const read = [];
+  const take = (result) => async (input) => {
+    read.push({ ...input, text: await readFile(input.uploadPath, "utf8"), uploadPath: input.uploadPath.split("/").at(-1) });
+    return result;
+  };
+  handlers.set({
+    [IPC.invoke.pluginInstallFromPackage]: take({ result: { plugin: { id: "acme", settings: [{ key: "token", type: "string", title: "Token", value: PLUGIN_KEY }] }, upgraded: false, permissionDiff: [] } }),
+    [IPC.invoke.skillImport]: take({ skill: { id: "review", name: "Review" } }),
+  }, []);
+  const { page } = await openPage(pair);
+  const upload = async (client, name, text) => {
+    const bytes = Buffer.from(text);
+    const { attachment } = await client.call("attachment/create", { name, mimeType: "application/octet-stream", sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+    await client.call("attachment/append", { attachmentId: attachment.id, offset: 0, data: bytes.toString("base64") });
+    await client.call("attachment/complete", { attachmentId: attachment.id });
+    return attachment.id;
+  };
+  const picked = [["acme.piplug", "package"], ["review.md", "# Review"], null];
+  const { bridge } = createRacpBridge({ call: page.call.bind(page), savedSettings: () => null, uploadPicked: async () => { const next = picked.shift(); return next && upload(page, ...next); } });
+  const installed = await bridge.invoke(IPC.invoke.pluginInstallFromPackage);
+  assert.equal(installed.data.result.plugin.settings[0].value, REDACTED_VALUE);
+  assert.equal((await bridge.invoke(IPC.invoke.skillImport, { level: "project", projectPath: "/work/a", sourceKind: "file" })).data.skill.id, "review");
+  assert.deepEqual((await bridge.invoke(IPC.invoke.pluginInstallFromPackage)).data, { canceled: true });
+  assert.equal((await bridge.invoke(IPC.invoke.skillImport, { sourceKind: "dir" })).ok, false, "a folder is chosen on the computer");
+  assert.deepEqual(read, [
+    { uploadPath: "acme.piplug", text: "package" },
+    { level: "project", projectPath: "/work/a", sourceKind: "file", mode: "copy", uploadPath: "review.md", text: "# Review" },
+  ]);
+  assert.deepEqual(await readdir(join(dataDir, "uploads")), []);
+
+  const other = await (await pair("Controller", ["controller"])).connect();
+  await assert.rejects(upload(other, "x.md", "x"), { code: "FORBIDDEN" });
 });

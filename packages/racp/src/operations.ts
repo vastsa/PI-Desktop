@@ -350,7 +350,8 @@ const handlers: Handlers = {
 
   "attachment/create": async (context, input) => {
     const uploads = offered(context.operations.attachments, "attachments");
-    await requireSession(context, input.sessionId);
+    if (input.sessionId !== undefined) await requireSession(context, input.sessionId);
+    else if (!context.principal.roles.includes("owner")) throw new RacpError("FORBIDDEN", "a file for the Host itself needs the owner role");
     return { attachment: await uploads.create(input, context.principal.subject) };
   },
   "attachment/append": async (context, input) => {

@@ -135,7 +135,10 @@ export function changedSettings(next: AppSettings, before: AppSettings): Partial
 const REQUEST_MS = 60_000;
 const INSTALL_MS = 15 * 60_000;
 
-export function createRacpBridge({ call: request, ...options }: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string }) {
+export function createRacpBridge({ call: request, ...options }: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string;
+  /** Let the user choose a file on this device and upload it; `null` when they do not. */
+  uploadPicked?(accept: string): Promise<string | null>;
+}) {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const emit = (channel: string, payload: unknown) => { for (const listener of listeners.get(channel) ?? []) listener(payload); };
 
@@ -196,6 +199,18 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
         throw error;
       } finally {
         installing.delete(input.id);
+      }
+    }
+    if (options.uploadPicked && (channel === invoke.pluginInstallFromPackage || channel === invoke.skillImport)) {
+      const { level, projectPath, sourceKind } = (args[0] ?? {}) as AgentCapabilityQuery & { sourceKind?: string };
+      if (sourceKind !== "dir") {
+        const plugin = channel === invoke.pluginInstallFromPackage;
+        // iOS greys out files whose extension it does not know, so a package is not filtered.
+        const attachmentId = await options.uploadPicked(plugin ? "" : ".md,.markdown,text/markdown,text/plain");
+        if (!attachmentId) return { canceled: true };
+        return plugin
+          ? call("plugin/installFromPackage", { attachmentId }, crypto.randomUUID(), INSTALL_MS)
+          : call("skill/import", { attachmentId, ...(level ? { level } : {}), ...(projectPath ? { projectPath } : {}) }, crypto.randomUUID());
       }
     }
     if (channel === invoke.providersOauthStart) {
