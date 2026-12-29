@@ -8,6 +8,9 @@ export type ConfigSyncIpcDependencies = {
   sendToRenderer: (channel: string, payload?: unknown) => void;
 };
 
+/** Reading changes nothing; announcing it would make a client that rereads on a notice read forever. */
+const READS = new Set<string>([IPC.invoke.configSyncGetState, IPC.invoke.configSyncTest, IPC.invoke.configSyncListHistory]);
+
 /** Keep S3 credentials and vault passwords inside transient Host IPC calls. */
 export function registerConfigSyncIpc({
   registrar,
@@ -24,7 +27,7 @@ export function registerConfigSyncIpc({
       const host = getHost();
       if (!host) throw new Error("host unavailable");
       const result = await fn(...args);
-      if (channel !== IPC.invoke.configSyncTest && channel !== IPC.invoke.configSyncListHistory) {
+      if (!READS.has(channel)) {
         sendToRenderer(IPC.event.configSyncChanged, result);
       }
       return result;

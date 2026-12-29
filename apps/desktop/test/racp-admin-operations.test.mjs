@@ -82,6 +82,8 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.pluginServices]: () => [],
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^scheduled[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies|computer|notification)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    // Each quotes what it was given, as a storage server or an SSH client may.
+    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(configSync|remoteHost)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], (input) => quoting(JSON.stringify(input ?? {}))])),
     [IPC.invoke.scheduledExecute]: () => ({ sessionId: "s-run", runId: "run-1" }),
     [IPC.invoke.projectList]: () => ({ projects: [{ id: 1, path: "/work/a", name: "a", pinned: false, createdAt: 0, lastOpenedAt: 0 }] }),
     [IPC.invoke.sessionList]: () => ({ sessions: [
@@ -226,6 +228,25 @@ const calls = [
   ["computer/requestPermission", {}],
   ["computer/grantDescribe", {}],
   ["computer/grantRevoke", {}],
+  ["configSync/getState", {}],
+  ["configSync/progress", {}],
+  ["configSync/configure", { input: { endpoint: "https://s3.example", region: "r", bucket: "b", prefix: "p", accessKeyId: "id", deviceLabel: "PC", secretAccessKey: SENTINEL, sessionToken: SENTINEL, backupPassword: SENTINEL } }],
+  ["configSync/test", { input: { endpoint: "https://s3.example", region: "r", bucket: "b", prefix: "p", accessKeyId: "id", deviceLabel: "PC", secretAccessKey: SENTINEL } }],
+  ["configSync/syncNow", {}],
+  ["configSync/pause", { paused: true }],
+  ["configSync/unlock", { backupPassword: SENTINEL }],
+  ["configSync/approve", { input: { approvalId: "a", digest: "d" } }],
+  ["configSync/reject", { input: { approvalId: "a", digest: "d" } }],
+  ["configSync/listHistory", {}],
+  ["configSync/restore", { input: { revisionId: "r", acknowledgePropagation: true } }],
+  ["configSync/changePassword", { input: { currentPassword: SENTINEL, newPassword: SENTINEL } }],
+  ["configSync/disconnect", {}],
+  ["remoteHost/list", {}],
+  ["remoteHost/pair", { input: { url: "wss://box.example", pairingToken: SENTINEL, label: "Box" } }],
+  ["remoteHost/pair", { input: { url: `aiuo://pair#${SENTINEL}`, pairingToken: "", label: "Box" } }],
+  ["remoteHost/bootstrap", { input: { host: "box", label: "Box", password: SENTINEL } }],
+  ["remoteHost/reconnect", { hostKey: "box" }],
+  ["remoteHost/remove", { hostKey: "box" }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -529,4 +550,27 @@ test("any device reads notifications and a controller settles them", async (t) =
   await controller.call("notification/markRead", { id: "n1" });
   await controller.call("notification/clear", {});
   assert.deepEqual(received.map(([channel]) => channel), [IPC.invoke.notificationList, IPC.invoke.notificationMarkRead, IPC.invoke.notificationClear]);
+});
+
+test("a phone follows a sync without its reads announcing themselves", { timeout: 5_000 }, async (t) => {
+  const { handlers, pair, racpHost } = await setup(t);
+  const { invoke, on } = await openPage(pair);
+  let reads = 0;
+  const { registerConfigSyncIpc } = await import("../electron/main/ipc/config-sync-ipc.ts");
+  const real = {};
+  registerConfigSyncIpc({
+    registrar: { handle: (channel, handler) => { real[channel] = handler; } },
+    getHost: () => ({ call: async (method) => { if (method === "configSync.getState") reads += 1; return { configured: true, status: "upToDate" }; } }),
+    sendToRenderer: (channel, payload) => racpHost.observeEvent(channel, payload),
+  });
+  handlers.set(real, []);
+  const seen = [];
+  on(IPC.event.configSyncProgress, ({ phase }) => seen.push(phase));
+  on(IPC.event.configSyncChanged, ({ status }) => seen.push(status));
+  racpHost.observeEvent(IPC.event.configSyncProgress, { phase: "upload", done: 1, total: 2, bytesDone: 0, bytesTotal: 0 });
+  while (!seen.includes("upload")) await new Promise((resolve) => setTimeout(resolve, 20));
+  await invoke(IPC.invoke.configSyncSyncNow);
+  while (!seen.includes("upToDate")) await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(reads, 1, "one notice, one read");
 });

@@ -1212,6 +1212,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   roles. Operating a real window stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
+
+- **Preconditions:** A paired phone with Full control, a storage bucket and a machine
+  reachable over SSH from the computer.
+- **Steps:** Configure sync with a wrong and then the right key, run it, approve a
+  change and restore a revision. Install a remote host with a password, pair another
+  with its code, reconnect and remove one.
+- **Expected:** Progress moves on the phone and the computer shows each change. No
+  key, password or code appears in a reply, notice, error or log.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, secrets and
+  progress; `lan-webui-settings-page.e2e.mjs` for the phone pages. Real storage and
+  SSH stay manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and
