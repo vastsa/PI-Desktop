@@ -1142,6 +1142,22 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   resources and sideways scrolling, and refuses a lower role.
 - **Acceptance:** C, E.
 
+### E2E-RACP-vendor-login: Sign in to a vendor account from a phone
+
+- **Preconditions:** A paired phone with Full control, a second paired device, and
+  an account at a vendor that redirects to a local address and one that shows a
+  code.
+- **Steps:** Start a sign-in in Settings on the phone, open the link, approve it,
+  return and paste the final address or code. Lock the phone between the steps.
+  Start another and cancel it. Watch the computer and the second device.
+- **Expected:** No browser opens on the computer. The phone continues where it left
+  off and then lists the account. The second device cannot read or answer the
+  sign-in. Cancel leaves no row. No pasted value or token appears in a result,
+  event or log.
+- **Automation:** `racp-admin-operations.test.mjs` runs the page's bridge and the
+  shared sign-in logic over a paired connection; a real vendor stays manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-direct-host: Reach a pi-host without SSH
 
 - **Preconditions:** Two machines on one network, an isolated Desktop profile, and

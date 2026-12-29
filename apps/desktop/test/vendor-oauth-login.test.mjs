@@ -251,6 +251,15 @@ test("vendors are derived from pi-ai, not hardcoded", async () => {
   ]);
 });
 
+test("a login started for another device opens no browser on this computer", async () => {
+  const { events, opened, oauth } = harness();
+  const { loginId } = await oauth.start("anthropic", { openBrowser: false });
+  const authUrl = await waitFor(events, "authUrl");
+  assert.deepEqual([opened, authUrl.opened, authUrl.url], [[], false, "https://claude.ai/oauth/authorize"]);
+  oauth.cancel(loginId);
+  await waitFor(events, "cancelled");
+});
+
 test("a completed login stores the credential and configures the row", async () => {
   const { host, events, opened, oauth } = harness();
   const { loginId } = await oauth.start("anthropic");
