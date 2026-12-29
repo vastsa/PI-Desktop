@@ -77,12 +77,19 @@ const original = fixtureImage("Original", "#315c9b");
 const updated = fixtureImage("Updated", "#397a39");
 let workspaceImage = original;
 let replyNumber = 0;
+let generatedImage = PNG;
+let root;
+let i18n;
+let showOriginal = true;
+let showAttachmentCopy = false;
+const revisions = [];
+const readCount = (ref) => calls.filter((call) => call.channel === IPC.invoke.fsReadImageDataUrl && call.args.ref === ref).length;
 window.piDesktop = { platform: "darwin", on() { return () => {}; }, invoke: async (channel, args) => {
   calls.push({ channel, args });
   if (channel === IPC.invoke.fsReadImageDataUrl) {
     return args.ref.includes("missing") || (args.ref === "/fixture/out/first.png" && !workspaceImage)
       ? { ok: false, error: { code: "FS_NOT_FOUND", message: "missing" } }
-      : { ok: true, data: { kind: "image", dataUrl: args.ref === "/fixture/out/first.png" ? workspaceImage : args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
+      : { ok: true, data: { kind: "image", dataUrl: args.ref === "/fixture/out/first.png" ? workspaceImage : args.ref.endsWith("/generated/one.png") ? generatedImage : args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
   }
   if (channel === IPC.invoke.fsResolveRef) {
     const absolutePath = args.ref.startsWith("/") ? args.ref : "/fixture/" + args.ref;
@@ -95,36 +102,50 @@ window.piDesktop = { platform: "darwin", on() { return () => {}; }, invoke: asyn
 useAppStore.setState({ activeSessionId: sessionId, retainedSessionIds: [sessionId], sessions: [session], messages });
 
 const viewer = () => document.querySelector("dialog.generated-image-viewer[open]");
+function renderTranscript() {
+  flushSync(() => root.render(
+    <I18nextProvider i18n={i18n}><SlotSessionProvider sessionId={sessionId}>
+      <TranscriptDisclosureProvider sessionId={sessionId}>
+        <MessageRow message={user} isRunning={false} />
+        {showAttachmentCopy ? <div id="attachment-copy"><MessageRow message={{ ...user, id: "attachment-copy" }} isRunning={false} /></div> : null}
+        {showOriginal ? <AssistantTurn entry={turn} isActive={false} /> : null}
+        {revisions.map(({ id, entry }) => <div key={id} id={id}><AssistantTurn entry={entry} isActive={false} /></div>)}
+      </TranscriptDisclosureProvider>
+    </SlotSessionProvider></I18nextProvider>,
+  ));
+}
 window.fx = {
   async mount() {
-    const i18n = createInstance();
+    i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: en } } });
-    flushSync(() => createRoot(document.getElementById("root")).render(
-      <I18nextProvider i18n={i18n}><SlotSessionProvider sessionId={sessionId}>
-        <TranscriptDisclosureProvider sessionId={sessionId}>
-          <MessageRow message={user} isRunning={false} />
-          <AssistantTurn entry={turn} isActive={false} />
-        </TranscriptDisclosureProvider>
-      </SlotSessionProvider></I18nextProvider>,
-    ));
+    root = createRoot(document.getElementById("root"));
+    renderTranscript();
   },
-  async appendImageReply(missing = false) {
+  appendImageReply(missing = false) {
     workspaceImage = missing ? null : updated;
+    generatedImage = updated;
     const id = "revision-" + ++replyNumber;
     const newMessage = message(id, "assistant", "![Revised chart " + replyNumber + "](/fixture/out/first.png)");
-    const entry = buildTranscriptEntries([message("prompt-" + id, "user", "Show the revised image"), newMessage]).entries.find((entry) => entry.kind === "assistant-turn");
-    const i18n = createInstance();
-    await i18n.init({ lng: "en", resources: { en: { translation: en } } });
-    const host = document.createElement("div");
-    host.id = id;
-    document.getElementById("root").append(host);
-    flushSync(() => createRoot(host).render(
-      <I18nextProvider i18n={i18n}><SlotSessionProvider sessionId={sessionId}>
-        <TranscriptDisclosureProvider sessionId={sessionId}>
-          <AssistantTurn entry={entry} isActive={false} />
-        </TranscriptDisclosureProvider>
-      </SlotSessionProvider></I18nextProvider>,
-    ));
+    const nextTool = message("tool-" + id, "tool", "", {
+      ...generated, id: "tool-" + id, toolCallId: "tool-" + id,
+    });
+    const entry = buildTranscriptEntries([message("prompt-" + id, "user", "Show the revised image"), nextTool, newMessage]).entries.find((entry) => entry.kind === "assistant-turn");
+    revisions.push({ id, entry });
+    renderTranscript();
+  },
+  hideOriginal() {
+    showOriginal = false;
+    renderTranscript();
+  },
+  restoreOriginal(missing = false) {
+    workspaceImage = missing ? null : updated;
+    showOriginal = true;
+    renderTranscript();
+  },
+  readCount,
+  appendAttachmentCopy() {
+    showAttachmentCopy = true;
+    renderTranscript();
   },
   imageVersions: () => ({ original, updated }),
   inlineImageOffset() {
@@ -371,6 +392,36 @@ app.whenReady().then(async () => {
   await evaluate("window.fx.appendImageReply(true)");
   await wait("Boolean(document.querySelector('#revision-2 .chat-image-chip'))");
   assert.equal(await evaluate("Boolean(document.querySelector('#revision-2 img.chat-image-local'))"), false);
+
+  // The second GenerateImages result is separately scoped even though it
+  // uses the same path, while the earlier, still mounted result stays intact.
+  await wait("document.querySelector('#revision-1 .generated-image-preview img')?.complete");
+  const newGenerated = await evaluate("document.querySelector('#revision-1 .generated-image-preview img')?.src");
+  assert.ok(newGenerated === revisions.updated, "a second generated image gallery loads the updated bytes");
+  const originalGenerated = await evaluate("document.querySelector('.generated-image-thumb img')?.src");
+  assert.ok(originalGenerated !== revisions.updated, "original generated image gallery keeps its own bytes");
+
+  // Unmount and restore the same historical turn in the same tree position.
+  // A replacement must read again; a deleted path falls back to a chip.
+  await evaluate("window.fx.hideOriginal()");
+  await wait("!document.querySelector('img[alt=\\"First chart\\"]')");
+  const beforeRestore = await evaluate("window.fx.readCount('/fixture/out/first.png')");
+  await evaluate("window.fx.restoreOriginal()");
+  await wait("document.querySelector('img[alt=\\"First chart\\"]')?.complete");
+  assert.ok(await evaluate("document.querySelector('img[alt=\\"First chart\\"]').src === window.fx.imageVersions().updated"), "remount reads the overwritten image");
+  assert.equal(await evaluate("window.fx.readCount('/fixture/out/first.png')"), beforeRestore + 1);
+  await evaluate("window.fx.hideOriginal()");
+  await evaluate("window.fx.restoreOriginal(true)");
+  await wait("!document.querySelector('img[alt=\\"First chart\\"]') && document.querySelector('.chat-image-chip')");
+  assert.equal(await evaluate("window.fx.readCount('/fixture/out/first.png')"), beforeRestore + 2);
+
+  // Content-addressed refs still share their immutable bytes across messages.
+  const attachment = "attachments/" + "a".repeat(64);
+  const attachmentReads = await evaluate("window.fx.readCount(" + JSON.stringify(attachment) + ")");
+  assert.equal(attachmentReads, 1);
+  await evaluate("window.fx.appendAttachmentCopy()");
+  await wait("document.querySelector('#attachment-copy .message-attachment-image-chip button')");
+  assert.equal(await evaluate("window.fx.readCount(" + JSON.stringify(attachment) + ")"), attachmentReads);
 
   // Without local tools a remote image stays inert, as before.
   const opened = (await evaluate("window.fx.ipc('browserOpenExternal')")).length;

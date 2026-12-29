@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionAllows } from "./remote-session-safety";
 import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
 import { api } from "./api";
@@ -11,9 +11,12 @@ import { useAppStore } from "../stores/app-store";
  * Keep workspace, session and MIME context in both kinds of cache keys.
  */
 const ImageReadScope = createContext<string | null>(null);
+let nextScope = 0;
 
 export function ReferencedImageScope({ children }: { children: ReactNode }) {
-  const scope = useId();
+  // A cache token must identify this mount, not a React tree position.
+  // Never recycle a token while entries from an earlier mount can survive.
+  const [scope] = useState(() => String(++nextScope));
   return createElement(ImageReadScope.Provider, { value: scope }, children);
 }
 
