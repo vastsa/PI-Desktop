@@ -61,12 +61,28 @@ const messages = [user, generated, answer];
 const turn = buildTranscriptEntries(messages).entries.find((entry) => entry.kind === "assistant-turn");
 const session = { id: sessionId, title: "Fixture", messages };
 const calls = [];
+function fixtureImage(label, color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 180;
+  canvas.height = 80;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "white";
+  ctx.font = "20px sans-serif";
+  ctx.fillText(label, 20, 47);
+  return canvas.toDataURL("image/png");
+}
+const original = fixtureImage("Original", "#315c9b");
+const updated = fixtureImage("Updated", "#397a39");
+let workspaceImage = original;
+let replyNumber = 0;
 window.piDesktop = { platform: "darwin", on() { return () => {}; }, invoke: async (channel, args) => {
   calls.push({ channel, args });
   if (channel === IPC.invoke.fsReadImageDataUrl) {
-    return args.ref.includes("missing")
+    return args.ref.includes("missing") || (args.ref === "/fixture/out/first.png" && !workspaceImage)
       ? { ok: false, error: { code: "FS_NOT_FOUND", message: "missing" } }
-      : { ok: true, data: { kind: "image", dataUrl: args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
+      : { ok: true, data: { kind: "image", dataUrl: args.ref === "/fixture/out/first.png" ? workspaceImage : args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
   }
   if (channel === IPC.invoke.fsResolveRef) {
     const absolutePath = args.ref.startsWith("/") ? args.ref : "/fixture/" + args.ref;
@@ -92,6 +108,25 @@ window.fx = {
       </SlotSessionProvider></I18nextProvider>,
     ));
   },
+  async appendImageReply(missing = false) {
+    workspaceImage = missing ? null : updated;
+    const id = "revision-" + ++replyNumber;
+    const newMessage = message(id, "assistant", "![Revised chart " + replyNumber + "](/fixture/out/first.png)");
+    const entry = buildTranscriptEntries([message("prompt-" + id, "user", "Show the revised image"), newMessage]).entries.find((entry) => entry.kind === "assistant-turn");
+    const i18n = createInstance();
+    await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+    const host = document.createElement("div");
+    host.id = id;
+    document.getElementById("root").append(host);
+    flushSync(() => createRoot(host).render(
+      <I18nextProvider i18n={i18n}><SlotSessionProvider sessionId={sessionId}>
+        <TranscriptDisclosureProvider sessionId={sessionId}>
+          <AssistantTurn entry={entry} isActive={false} />
+        </TranscriptDisclosureProvider>
+      </SlotSessionProvider></I18nextProvider>,
+    ));
+  },
+  imageVersions: () => ({ original, updated }),
   inlineImageOffset() {
     const body = document.querySelector(".message-user-text");
     const chip = body.querySelector(".message-attachment-image-chip button").getBoundingClientRect();
@@ -305,6 +340,37 @@ app.whenReady().then(async () => {
   press("Escape");
   await wait("!window.fx.viewer()");
   assert.equal(await evaluate("document.activeElement.classList.contains('generated-image-preview')"), true);
+
+  // A new assistant reply must resolve a mutable workspace path again, even
+  // when the earlier reply is still mounted and displays the same pathname.
+  win.setContentSize(1000, 800);
+  const previousReads = await evaluate("window.fx.ipc('fsReadImageDataUrl').filter((read) => read.ref === '/fixture/out/first.png').length");
+  await evaluate("window.fx.appendImageReply()");
+  await wait("Boolean(document.querySelector('#revision-1 img.chat-image-local')?.complete)");
+  const revisions = await evaluate("({ old: document.querySelector('img[alt=\\"First chart\\"]').src, latest: document.querySelector('#revision-1 img.chat-image-local').src, ...window.fx.imageVersions() })");
+  // Keep the test failure readable; avoid dumping the full encoded PNG.
+  assert.ok(revisions.old === revisions.original, "the mounted original remains unchanged");
+  assert.ok(revisions.latest === revisions.updated, "new reply reads the updated bytes, not the original cached image");
+
+  assert.equal(await evaluate("window.fx.ipc('fsReadImageDataUrl').filter((read) => read.ref === '/fixture/out/first.png').length"), previousReads + 1);
+
+  // The revised reply's viewer shares its fresh bytes rather than the first
+  // reply's cache, and reopening the older reply still shows its own image.
+  await click(image("Revised chart 1"));
+  await wait("window.fx.viewer()?.loaded");
+  assert.ok((await state()).src === revisions.updated, "the revised message's viewer shows its own bytes");
+  press("Escape");
+  await wait("!window.fx.viewer()");
+  await click(image("First chart"));
+  await wait("window.fx.viewer()?.loaded");
+  assert.ok((await state()).src === revisions.original, "the first message's viewer still shows its own bytes");
+  press("Escape");
+  await wait("!window.fx.viewer()");
+  assert.equal(await evaluate("window.fx.ipc('fsReadImageDataUrl').filter((read) => read.ref === '/fixture/out/first.png').length"), previousReads + 1);
+
+  await evaluate("window.fx.appendImageReply(true)");
+  await wait("Boolean(document.querySelector('#revision-2 .chat-image-chip'))");
+  assert.equal(await evaluate("Boolean(document.querySelector('#revision-2 img.chat-image-local'))"), false);
 
   // Without local tools a remote image stays inert, as before.
   const opened = (await evaluate("window.fx.ipc('browserOpenExternal')")).length;
