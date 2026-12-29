@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Custom models without a catalog record now label the image-input switch
+  "Images (vision)" with a hint explaining it defaults to text-only, so
+  vision-capable custom endpoints can be opted in from model settings.
+
 - Fixed plugin agent runs stopping on correctable tool errors, losing track of
   queued follow-ups, or reporting a settled answer as cancelled during save.
   Runs now report sanitized failures and bound retries for safe model requests.
