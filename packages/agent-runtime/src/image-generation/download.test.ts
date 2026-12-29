@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const resolver = vi.hoisted(() => ({ run: async (): Promise<LookupAddress[]> => [] }));
 vi.mock("node:dns/promises", () => ({ lookup: () => resolver.run() }));
 
-const { downloadGeneratedImage } = await import("./download.js");
+const { downloadGeneratedImage, MAX_IMAGE_BYTES, imageError } = await import("./download.js");
 const png = new Uint8Array([
   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
   0, 0, 0, 1, 0, 0, 0, 1,
@@ -31,6 +31,43 @@ describe("generated image URL downloads", () => {
     const [url, init] = fetchImpl.mock.calls[0] ?? [];
     expect(String(url)).toBe("https://images.example.test/result.png");
     expect(init?.redirect).toBe("error");
+  });
+
+  it.each(["IMAGE_AUTH_FAILED", "IMAGE_HTTP_503", "socket failed"])("classifies fake-IP transport failure %s as a download failure", async (code) => {
+    resolver.run = async () => fakeIpAnswer;
+    const fetchImpl: typeof fetch = async () => {
+      throw code.startsWith("IMAGE_") ? imageError(code) : new Error(code);
+    };
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        allowFakeIp: true, fetchImpl,
+      }),
+    ).rejects.toMatchObject({ message: "IMAGE_DOWNLOAD_FAILED", errorCode: "IMAGE_DOWNLOAD_FAILED" });
+  });
+
+  it("classifies a fake-IP non-success response as a download failure", async () => {
+    resolver.run = async () => fakeIpAnswer;
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        allowFakeIp: true, fetchImpl: async () => new Response("image host failure", { status: 401 }),
+      }),
+    ).rejects.toMatchObject({ errorCode: "IMAGE_DOWNLOAD_FAILED" });
+  });
+
+  it("preserves the fake-IP download size limit and abort signal", async () => {
+    resolver.run = async () => fakeIpAnswer;
+    const url = "https://images.example.test/result.png";
+    await expect(downloadGeneratedImage(url, new AbortController().signal, {
+      allowFakeIp: true, fetchImpl: async () => new Response(png, { headers: { "content-length": String(MAX_IMAGE_BYTES + 1) } }),
+    })).rejects.toMatchObject({ errorCode: "IMAGE_TOO_LARGE" });
+    const controller = new AbortController();
+    const fetchImpl: typeof fetch = async () => {
+      controller.abort();
+      throw new Error("socket failed");
+    };
+    await expect(downloadGeneratedImage(url, controller.signal, {
+      allowFakeIp: true, fetchImpl,
+    })).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("reports DNS errors as download failures without leaking the URL or resolver message", async () => {

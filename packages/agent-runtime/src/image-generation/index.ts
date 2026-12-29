@@ -2,7 +2,7 @@ import { usageFromPi } from "../agent-messages.js";
 import { nativeCostStatus, requestUsageIdentity } from "../request-usage.js";
 import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, type GeneratedImageResult, type MessageUsage } from "@pi-desktop/shared";
 import { boundedBytes, generatedImageType, imageError, MAX_IMAGE_BYTES, type ImageDownloadOptions } from "./download.js";
-import { decodeImageBase64, safeImageError } from "./openai-images.js";
+import { decodeImageBase64, OPENAI_IMAGES_API, safeImageError } from "./openai-images.js";
 import { createImageBinding, type ImageBinding, type ImageEndpoint } from "./binding.js";
 export { generatedImageType, MAX_IMAGE_BYTES } from "./download.js";
 export { createImageBinding, type ImageBinding, type ImageEndpoint } from "./binding.js";
@@ -112,9 +112,15 @@ export async function generateImageBatch(options: {
             output.push({ index, status: "failed", errorCode: safeImageError(error) });
           }
         }
-        if (result.stopReason !== "stop")
-          throw imageError(result.stopReason === "aborted" ? "IMAGE_CANCELLED" : transportError ??
-            (/^IMAGE_[A-Z0-9_]+$/.test(result.errorMessage ?? "") ? result.errorMessage! : "IMAGE_REQUEST_FAILED"));
+        if (result.stopReason !== "stop") {
+          // The compatible adapter knows that a returned URL has advanced to
+          // the download stage. The shared fetch wrapper does not; a 401 from
+          // the image host must not stop queued generation as an account error.
+          const code = binding.model.api === OPENAI_IMAGES_API && result.errorMessage === "IMAGE_DOWNLOAD_FAILED"
+            ? result.errorMessage : transportError ??
+            (/^IMAGE_[A-Z0-9_]+$/.test(result.errorMessage ?? "") ? result.errorMessage! : "IMAGE_REQUEST_FAILED");
+          throw imageError(result.stopReason === "aborted" ? "IMAGE_CANCELLED" : code);
+        }
         if (!output.length) throw imageError("IMAGE_INVALID_RESPONSE");
       } catch (error) {
         const code = options.signal.aborted ? "IMAGE_CANCELLED" : controller.signal.aborted ? "IMAGE_TIMEOUT" : safeImageError(error);

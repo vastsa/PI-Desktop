@@ -24,14 +24,26 @@ const LARGE_PROMPT = "large upscale";
 const URL_PROMPT = "URL result";
 const RESET_PROMPT = "URL download interrupted";
 const REQUEST_FAILURE_PROMPT = "request interrupted";
+const BODY_RESET_PROMPT = "pinned download body interrupted";
+const FAKE_RESET_PROMPT = "fake-IP download interrupted";
+const FAKE_AUTH_PROMPT = "fake-IP download HTTP 401";
+const FAKE_SERVER_PROMPT = "fake-IP download HTTP 503";
+const FAKE_URL_PROMPT = "fake-IP URL result";
 let requests = 0;
 let downloads = 0;
 const server = createServer(async (request, response) => {
-  if (request.url === "/image.png" || request.url === "/interrupted.png") {
+  if (["/image.png", "/interrupted.png", "/body-interrupted.png", "/unauthorized.png", "/unavailable.png"].includes(request.url)) {
     downloads++;
     assert.equal(request.headers.authorization, undefined);
     if (request.url === "/interrupted.png") {
       request.socket.destroy();
+    } else if (request.url === "/body-interrupted.png") {
+      response.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length });
+      response.write(png.subarray(0, 24));
+      setTimeout(() => response.destroy(), 50);
+    } else if (request.url === "/unauthorized.png" || request.url === "/unavailable.png") {
+      response.writeHead(request.url === "/unauthorized.png" ? 401 : 503);
+      response.end("synthetic image host error");
     } else {
       response.setHeader("Content-Type", "image/png");
       response.end(png);
@@ -44,6 +56,20 @@ const server = createServer(async (request, response) => {
   const input = Buffer.concat(chunks);
   if (input.includes(REQUEST_FAILURE_PROMPT)) {
     request.socket.destroy();
+    return;
+  }
+  const urlCases = [
+    [BODY_RESET_PROMPT, "127.0.0.1", "/body-interrupted.png"],
+    [FAKE_RESET_PROMPT, "198.18.0.10", "/interrupted.png"],
+    [FAKE_AUTH_PROMPT, "198.18.0.10", "/unauthorized.png"],
+    [FAKE_SERVER_PROMPT, "198.18.0.10", "/unavailable.png"],
+    [FAKE_URL_PROMPT, "198.18.0.10", "/image.png"],
+  ];
+  const urlCase = urlCases.find(([prompt]) => input.includes(prompt));
+  if (urlCase) {
+    const [, hostname, path] = urlCase;
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data: [{ url: `http://${hostname}:${server.address().port}${path}` }] }));
     return;
   }
   if (input.includes(URL_PROMPT) || input.includes(RESET_PROMPT)) {
@@ -68,7 +94,25 @@ sidecar.setHost({
   onNotification: () => () => {},
   onExit: () => () => {},
 });
-sidecar.setLocalTool("GenerateImages", createImageGenerationTool({ dataDir, getHost: () => host }));
+// Simulate the explicitly enabled fake-IP proxy transport with a local HTTP
+// fixture. Only the fixed benchmark address can be mapped, and no real proxy,
+// DNS configuration or external network is used.
+sidecar.setLocalTool("GenerateImages", createImageGenerationTool({
+  dataDir,
+  getHost: () => host,
+  allowFakeIp: () => true,
+  fetchImpl: (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === "198.18.0.10") {
+      assert.equal(init?.redirect, "error");
+      assert.equal(new Headers(init?.headers).has("Authorization"), false);
+      url.hostname = "127.0.0.1";
+    }
+    assert.equal(url.hostname, "127.0.0.1");
+    assert.equal(url.port, String(server.address().port));
+    return fetch(url, init);
+  },
+}));
 try {
   await host.start();
   const project = join(dataDir, "project");
@@ -132,6 +176,23 @@ try {
   assert.deepEqual(requestFailure.content.results, [{ index: 0, status: "failed", errorCode: "IMAGE_REQUEST_FAILED" }]);
   assert.equal(downloads, 2);
   assert.deepEqual((await readdir(dirname(source))).sort(), savedBeforeFailure);
+  const bodyFailure = await execute(session.id, [{ prompt: BODY_RESET_PROMPT }]);
+  const fakeReset = await execute(session.id, [{ prompt: FAKE_RESET_PROMPT }]);
+  const fakeServer = await execute(session.id, [{ prompt: FAKE_SERVER_PROMPT }]);
+  const fakeBatch = await execute(session.id, [{ prompt: FAKE_AUTH_PROMPT, count: 2 }, { prompt: FAKE_URL_PROMPT }]);
+  console.log(JSON.stringify({ scenario: "download boundaries", bodyFailure: bodyFailure.content.results, fakeReset: fakeReset.content.results, fakeServer: fakeServer.content.results, fakeBatch: fakeBatch.content.results.map(({ status, errorCode }) => ({ status, errorCode })), requests, downloads }));
+  for (const result of [bodyFailure, fakeReset, fakeServer]) {
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.content.results, [{ index: 0, status: "failed", errorCode: "IMAGE_DOWNLOAD_FAILED" }]);
+  }
+  assert.deepEqual(fakeBatch.content.results.slice(0, 2), [
+    { index: 0, status: "failed", errorCode: "IMAGE_DOWNLOAD_FAILED" },
+    { index: 1, status: "failed", errorCode: "IMAGE_DOWNLOAD_FAILED" },
+  ]);
+  assert.equal(fakeBatch.content.results[2].status, "succeeded");
+  assert.deepEqual(await readFile(fakeBatch.content.results[2].path), png);
+  assert.equal(downloads, 8);
+  assert.equal((await readdir(dirname(source))).length, savedBeforeFailure.length + 1);
   await host.call("session.appendMessage", {
     sessionId: session.id,
     message: {
@@ -151,7 +212,7 @@ try {
   });
   const denied = await execute(plan.id, [{ prompt: "must not run" }]);
   assert.equal(denied.ok, false);
-  assert.equal(requests, 8);
+  assert.equal(requests, 14);
   await host.restart();
   const restored = await host.call("settings.get");
   assert.deepEqual(restored.imageGeneration, binding);
@@ -164,7 +225,7 @@ try {
     (await execute(session.id, [{ prompt: "unset" }])).errorCode,
     "IMAGE_NOT_CONFIGURED",
   );
-  assert.equal(requests, 8);
+  assert.equal(requests, 14);
   console.log(
     JSON.stringify({
       ok: true,
@@ -175,6 +236,7 @@ try {
         "large-image-result",
         "url-result",
         "download-error-classification",
+        "fake-ip-download-and-mid-body-interruption",
         "host-plan-denial",
         "settings-and-transcript-restart",
         "clear-binding",

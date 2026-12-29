@@ -19,6 +19,17 @@ export function imageError(code: string): Error & { errorCode: string } {
   return Object.assign(new Error(code), { errorCode: code });
 }
 
+/** An image host can fail after generation succeeded; never expose transport details. */
+function throwDownloadFailure(error: unknown, signal: AbortSignal): never {
+  signal.throwIfAborted();
+  if (error && typeof error === "object" && "errorCode" in error &&
+    (error.errorCode === "IMAGE_TOO_LARGE" || error.errorCode === "IMAGE_EMPTY_RESPONSE" ||
+      error.errorCode === "IMAGE_DOWNLOAD_FAILED")) throw error;
+  // The generation fetch wrapper can also throw IMAGE_AUTH_FAILED or
+  // IMAGE_HTTP_*. Those describe this download, not the generation account.
+  throw imageError("IMAGE_DOWNLOAD_FAILED");
+}
+
 export async function boundedBytes(
   response: Pick<Response, "headers" | "body">,
   max: number,
@@ -116,12 +127,16 @@ export async function downloadGeneratedImage(
   )
     throw imageError("IMAGE_UNSAFE_URL");
   if (options.allowFakeIp === true && hasFakeIp) {
-    const response = await (options.fetchImpl ?? fetch)(url, {
-      signal,
-      redirect: "error",
-    });
-    if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
-    return await boundedBytes(response, MAX_IMAGE_BYTES);
+    try {
+      const response = await (options.fetchImpl ?? fetch)(url, {
+        signal,
+        redirect: "error",
+      });
+      if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
+      return await boundedBytes(response, MAX_IMAGE_BYTES);
+    } catch (error) {
+      throwDownloadFailure(error, signal);
+    }
   }
   const address = answers[0];
   const dispatcher = new Agent({
@@ -137,11 +152,7 @@ export async function downloadGeneratedImage(
     if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
     return await boundedBytes(response as unknown as Response, MAX_IMAGE_BYTES);
   } catch (error) {
-    // The provider already returned an image URL. Report transport failures as
-    // download failures, without exposing the URL, socket details or provider data.
-    signal.throwIfAborted();
-    if (error && typeof error === "object" && "errorCode" in error) throw error;
-    throw imageError("IMAGE_DOWNLOAD_FAILED");
+    throwDownloadFailure(error, signal);
   } finally {
     await dispatcher.destroy();
   }

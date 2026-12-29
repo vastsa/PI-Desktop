@@ -5343,7 +5343,9 @@ clears the query. Cmd/Ctrl+K still opens global search.
   while the assistant confirms completion in text. Edit a generated image,
   inspect partial failures, then restart the host/session. Return a
   URL-backed image, then interrupt the separate HTTP download after a successful
-  generation response and interrupt the generation request itself. Return a
+  generation response (including a body interrupted after headers), interrupt
+  the generation request itself, and inject an explicitly enabled fake-IP
+  transport to the local fixture with a connection failure, 503 and 401. Return a
   multi-megabyte `b64_json` image (well above 5.5M base64 characters, below
   the image size cap). Attempt the tool in a durable Plan session and verify no
   HTTP request occurs.
@@ -5351,7 +5353,10 @@ clears the query. Cmd/Ctrl+K still opens global search.
   generated files, edit sources and transcript references survive restart.
   The URL-backed image is saved byte-for-byte; a disconnected pinned download
   returns `IMAGE_DOWNLOAD_FAILED`, while a disconnected generation request
-  returns `IMAGE_REQUEST_FAILED`. No extra generation request is made.
+  returns `IMAGE_REQUEST_FAILED`. A failed fake-IP download reports
+  `IMAGE_DOWNLOAD_FAILED`, including HTTP errors from the image host. Two 401
+  download failures do not cancel a later successful generation; no extra
+  generation request or failed output file is created.
   The large image is saved byte-for-byte instead of failing with
   `IMAGE_REQUEST_FAILED` (#2128).
   Each successful image appears once in its result card instead of being

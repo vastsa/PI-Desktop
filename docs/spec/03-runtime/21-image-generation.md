@@ -153,11 +153,14 @@ renderer preview.
 
 Each result records index, status (`succeeded`, `failed`, `cancelled`), successful
 path/MIME type or a safe error code. After a compatible provider returns an image
-URL, DNS or pinned HTTP download failures report `IMAGE_DOWNLOAD_FAILED` instead
-of `IMAGE_REQUEST_FAILED`; cancellation, timeout, unsafe URLs and image-size
-errors retain their existing codes. Neither the raw URL nor socket error is
-reported. A failed download does not mean the provider failed to generate the
-image or did not charge for it; do not automatically retry generation. New files get unique names in session scratch;
+URL, DNS and HTTP download failures (including an explicitly enabled fake-IP
+transport) report `IMAGE_DOWNLOAD_FAILED` instead of `IMAGE_REQUEST_FAILED`;
+cancellation, timeout, unsafe URLs and image-size errors retain their existing
+codes. Neither the raw URL nor socket error is reported. An image host's HTTP
+401/403 does not cancel later generation operations as a provider authentication
+failure. A failed download does not mean the provider failed to generate the
+image or did not charge for it; do not automatically retry generation. New files
+get unique names in session scratch;
 editing never overwrites its source. The tool result and transcript retain file
 references, not Base64. Existing bounded image reads and file viewers serve previews.
 Thrown local-tool errors preserve stable `errorCode` values across the real
