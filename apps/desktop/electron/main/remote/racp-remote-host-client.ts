@@ -11,12 +11,8 @@
  * `packages/racp/src/test-harness.ts` so the adapter exercises the real
  * `RacpClient` state machine without a socket.
  */
-import {
-  RacpClient,
-  wsClientTransport,
-  type ClientTransportFactory,
-  type RacpClientState,
-} from "@pi-desktop/racp";
+import { wsClientTransport } from "@pi-desktop/racp";
+import { RacpClient, type ClientTransportFactory, type RacpClientState } from "@pi-desktop/racp-client";
 import { ErrorCodes, type RacpEventEnvelope } from "@pi-desktop/shared";
 import type { RemoteHostClient, RemoteSubscriptionClosed } from "./remote-host-connection.js";
 

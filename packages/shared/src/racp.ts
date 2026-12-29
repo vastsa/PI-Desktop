@@ -14,6 +14,7 @@ export * from "./racp/http.js";
 export * from "./racp/initialize.js";
 export * from "./racp/operations/index.js";
 export * from "./racp/permissions.js";
+export * from "./racp/racp-error.js";
 export * from "./racp/resources.js";
 export * from "./racp/schemas.js";
 export * from "./racp/wire.js";

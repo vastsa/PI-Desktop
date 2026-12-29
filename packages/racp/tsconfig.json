@@ -9,5 +9,5 @@
   },
   "include": ["src/**/*"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../shared" }, { "path": "../agent-host" }]
+  "references": [{ "path": "../shared" }, { "path": "../racp-client" }, { "path": "../agent-host" }]
 }
