@@ -3497,6 +3497,48 @@ describe("DesktopAgentRuntime configuration matching", () => {
       expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(1);
     });
 
+    it.each([
+      { recovery: "script", retry: false },
+      { recovery: "direct", retry: false },
+      { recovery: "script", retry: true },
+      { recovery: "direct", retry: true },
+    ])("continues after mixed Edit recovery via $recovery (retry: $retry)", async ({ recovery, retry }) => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const args = { path: "a", old_string: "x", new_string: "y" };
+      const script = (id: string) => toolCall(id, "codemode", {
+        code: `try { await tools.Edit(${JSON.stringify(args)}); } catch {}`,
+      });
+      const direct = toolCall("direct", "Edit", args);
+      const scriptedSuccess = recovery === "script";
+      const mixed = scriptedSuccess ? [direct, script("c")] : [script("c"), direct];
+      const failure = { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+      const success = { ok: true, content: "edited" };
+      const replies = [
+        [script("a")], [script("b")], mixed,
+        ...(retry ? [[script("d")], [script("e")], [script("f")]] : []),
+      ];
+      const runtime = createRuntime({
+        codemodeEnabled: true,
+        host: mutationHost({
+          "a/1": failure, "b/1": failure, "c/1": scriptedSuccess ? success : failure,
+          direct: scriptedSuccess ? failure : success, "d/1": failure, "e/1": failure, "f/1": failure,
+        }, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(replies, requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(retry ? 6 : 4);
+      const stopped = scriptedSuccess ? ["direct"] : ["c", "c/1"];
+      expect(terminatedIds(events)).toEqual([...stopped, ...(retry ? ["f", "f/1"] : [])]);
+      expect(budgetErrors(events).filter(e => e.type === "message_end")).toHaveLength(retry ? 1 : 0);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(retry ? 1 : 0);
+    });
+
     it.each([false, true])(
       "counts one strike and one grace for a whole assistant batch of Edit mismatches (file batches: %s)",
       async (fileBatches) => {

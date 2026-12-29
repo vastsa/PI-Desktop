@@ -4192,9 +4192,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           this.mutationRecovery.countFailure(
             failureKey,
             typeof result.errorCode === "string" ? result.errorCode : undefined,
-            // Share the issuing reply for counting only. Each nested call
-            // keeps its own batch for execution and termination.
-            scripted ? this.scriptMessage(callerId) ?? mutationBatch : mutationBatch,
+            this.mutationReply(callerId, mutationBatch),
           );
         // The guard counts consecutive failures. A write that landed is
         // progress, so it clears that path's history instead of leaving one
@@ -4212,7 +4210,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? `${mutationOwner ?? "parent"}\0${succeededTarget}`
             : undefined;
           if (succeededKey !== undefined) {
-            this.mutationRecovery.recordSuccess(succeededKey, mutationBatch);
+            // A direct sibling may have armed a stop on the issuing reply.
+            this.mutationRecovery.recordSuccess(succeededKey, this.mutationReply(callerId, mutationBatch));
             if (this.pendingMutationTermination?.key === succeededKey) {
               this.pendingMutationTermination = undefined;
             }
@@ -6620,7 +6619,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
   }
 
-  private scriptMessage(callerId: string): AssistantMessage | undefined {
+  private mutationReply(callerId: string | undefined, batch: object | undefined): object | undefined {
+    if (callerId === undefined) return batch;
     const messages = this.agent?.state.messages ?? [];
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
@@ -6629,7 +6629,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         return message;
       }
     }
-    return undefined;
+    return batch;
   }
 
   private pathLockKey(params: unknown): string {
