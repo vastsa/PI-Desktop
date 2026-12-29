@@ -40,7 +40,7 @@ function deferred() {
 const SESSION = "s1";
 const FIRST_TURN = "initial";
 
-function fixture({ onTurnEnded, hasPendingBackgroundWork } = {}) {
+function fixture({ onTurnEnded, hasPendingBackgroundWork, settleTranscript } = {}) {
   const activeTurns = new Map([[SESSION, FIRST_TURN]]);
   const persistedQueue = new Map();
   const prompts = [];
@@ -175,6 +175,7 @@ function fixture({ onTurnEnded, hasPendingBackgroundWork } = {}) {
     isQuitting: () => quitting,
     onTurnEnded,
     hasPendingBackgroundWork,
+    settleTranscript,
   });
 
   bridge.ingest({
@@ -464,6 +465,23 @@ test("a durable source failure preserves B and C until the host accepts the same
   await setImmediate();
   assert.deepEqual(state.prompts.map(row => row.content), ["B"]);
   assert.deepEqual(state.bridge.queue.list(SESSION).map(row => row.content), ["C"]);
+});
+
+test("a turn stays active until its final reply is stored, and a failed wait still ends it", async () => {
+  const stored = deferred();
+  const f = fixture({ settleTranscript: () => stored.promise });
+  await f.bridge.queue.push({ sessionId: SESSION, content: "follow-up" });
+  const pending = f.finish();
+  await setImmediate();
+  assert.equal(f.activeTurns.get(SESSION), FIRST_TURN);
+  assert.deepEqual([f.writes.length, f.prompts.length], [0, 0]);
+  stored.reject(new Error("disk full"));
+  await setImmediate();
+  assert.equal(f.writes.length, 1);
+  f.writes[0].resolve({ ok: true });
+  await pending;
+  await setImmediate();
+  assert.deepEqual(f.prompts.map(({ content }) => content), ["follow-up"]);
 });
 
 test("a settled persistence failure does not leave the queue asleep", async () => {
