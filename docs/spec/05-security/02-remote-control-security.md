@@ -555,7 +555,9 @@ NOT expose:
 never returns, echoes, publishes or logs a value, including in errors and in
 idempotency records. A sentinel-secret test runs every operation and fails if the
 value appears in any output. A proxy password in app settings follows the same
-rule, and the Host never sends a saved one to a different proxy address.
+rule, and the Host never sends a saved one to a different proxy address. So do
+MCP environment and header values. A secret written into an MCP argument or URL is
+visible to an `owner`; use a header or variable instead.
 
 Each operation is bound to its handler explicitly. A generic operation that
 selects an IPC channel, RPC method or tool by name remains forbidden.

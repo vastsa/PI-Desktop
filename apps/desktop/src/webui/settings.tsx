@@ -2,7 +2,7 @@
  * Desktop's Settings pages for a paired browser, served at `/settings.html`.
  * The components are the Desktop ones; only the bridge differs.
  */
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
@@ -23,7 +23,7 @@ import "../styles/globals.css";
 import "./settings.css";
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
-const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior"];
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents"];
 const REFRESH_GAP_MS = 300;
 
 function followSystemTheme() {
@@ -35,6 +35,11 @@ function followSystemTheme() {
 
 function Shell({ state }: { state: "loading" | "ready" | "offline" | "denied" }) {
   const { t } = useTranslation();
+  const tab = useAppStore((store) => store.settingsTab);
+  // On a phone the destinations are a row that scrolls sideways.
+  useEffect(() => {
+    document.querySelector(".settings-nav-item.active")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [tab, state]);
   return (
     <div className="webui-settings">
       <header className="webui-settings-bar">

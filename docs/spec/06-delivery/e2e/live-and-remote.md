@@ -1142,6 +1142,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   resources and sideways scrolling, and refuses a lower role.
 - **Acceptance:** C, E.
 
+### E2E-RACP-capabilities: Manage MCP, skills, subagents and instructions remotely
+
+- **Preconditions:** A paired phone with Full control; an MCP server with a header
+  key, a project, a skill, a subagent and global instructions on the computer.
+- **Steps:** Open each destination in Settings. Rename the MCP server and save, then
+  change its address and save. Add, edit, switch and remove a skill at both levels.
+  Edit a subagent and the instructions. Scan other tools and import an MCP server.
+- **Expected:** The computer shows each change. The key is never shown, survives the
+  rename and must be entered again for the new address. The import works without
+  the phone seeing its values. Controls for the file manager, file dialogs and MCP
+  sign-in are absent.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and sentinel
+  secrets; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

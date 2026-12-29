@@ -26,6 +26,7 @@ const helpers = String.raw`
     throw new Error("timed out waiting for " + label + ": " + document.body.innerText.slice(0, 600));
   };
   const tab = async (name) => { const item = [...document.querySelectorAll(".settings-nav-item")].find((node) => node.innerText.trim() === name); item.click(); await wait(() => item.classList.contains("active"), name); };
+  const activeTabShown = () => { const rect = document.querySelector(".settings-nav-item.active").getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; };
   const overflow = () => document.documentElement.scrollWidth - innerWidth;
   /** Rows whose control covers their text, measured on the text itself: it can spill out of its box. */
   const covered = () => [...document.querySelectorAll(".settings-row")].filter((row) => {
@@ -48,6 +49,8 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     models: [{ id: "steady-chat", contextWindow: 128000, maxTokens: 8192, thinkingLevels: ["off"], defaultThinkingLevel: null }], defaultModelId: "steady-chat",
   };
   const bash = { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true };
+  const mcp = { id: "docs", label: "Docs", transport: "http", url: "https://mcp.example/v1", headers: { "X-Key": "mcp-secret-value" }, enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" };
+  const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
   const fixture = await webui(t, { assets });
   fixture.handlers.set({
@@ -66,6 +69,15 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.pluginProviderCatalog]: () => [],
     [IPC.invoke.commandShellList]: () => ({ configuredId: null, effective: bash, fallback: false, choices: [bash] }),
     [IPC.invoke.secretsHas]: () => ({ has: false }),
+    [IPC.invoke.projectGroupList]: () => ({ groups: [{ id: "g", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], createdAt: 0, updatedAt: 0, pinned: false, lastOpenedAt: 1 }] }),
+    [IPC.invoke.mcpList]: ({ level } = {}) => ({ servers: level === "project" ? [] : [mcp], statuses: [{ serverId: "docs", state: "failed", toolCount: 0, message: "401", authRequired: true, updatedAt: 1 }] }),
+    [IPC.invoke.mcpUpsert]: (next) => { Object.assign(mcp, next); return { server: mcp }; },
+    [IPC.invoke.skillList]: ({ level } = {}) => ({ skills: level === "project" ? [] : [{ id: "review", name: "Review", description: "Reviews a change", enabled: true, source: "created", path: "/x/SKILL.md", sizeBytes: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] }),
+    [IPC.invoke.skillBuiltinList]: () => ({ builtins: [{ id: "b", name: "Built in", enabled: true }] }),
+    [IPC.invoke.subagentList]: () => ({ subagents: [{ id: "scout", name: "scout", description: "Looks around", enabled: true, tools: ["Read"], path: "/x/scout.md", sizeBytes: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] }),
+    [IPC.invoke.subagentCatalog]: () => ({ subagents: [], builtins: [], diagnostics: [], projectPath: null }),
+    [IPC.invoke.agentInstructionsGet]: () => ({ global: instructions }),
+    [IPC.invoke.agentInstructionsSave]: ({ content }) => ({ file: Object.assign(instructions, { content }) }),
   }, received);
   const { page } = await fixture.pair("Browser", roles);
   const [name, value] = page.cookie().split("=");
@@ -110,7 +122,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { mcp, instructions, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -136,7 +148,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
       `await tab("Behavior"); await new Promise((resolve) => setTimeout(resolve, 600)); return { overflow: overflow(), covered: covered(), text: document.querySelector(".settings-content").innerText.slice(0, 1500) };`,
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
-    assert.equal(results[0].tabs, 3);
+    assert.equal(results[0].tabs, 7);
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");
@@ -148,6 +160,45 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
     assert.equal(settings.theme, "dark");
   });
 }
+
+test("an owner manages MCP servers, skills, subagents and instructions from a phone", { timeout: 90_000 }, async (t) => {
+  const page = (name, text) => `await tab(${JSON.stringify(name)}); await wait(() => document.querySelector(".settings-content").innerText.includes(${JSON.stringify(text)}), ${JSON.stringify(text)});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { overflow: overflow(), covered: covered(), shown: activeTabShown(), text: document.body.innerText };`;
+  const { results, problems, received, mcp, instructions } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); ${page("MCP", "Docs")}`,
+    `document.querySelector('.settings-content [aria-label*="Docs" i][aria-label*="edit" i]').click();
+     const dialog = await wait(() => document.querySelector('[role="dialog"]'), "the server editor");
+     await new Promise((resolve) => setTimeout(resolve, 400));
+     const rect = dialog.getBoundingClientRect();
+     const values = [...dialog.querySelectorAll("input, textarea")].map((field) => field.value).join("|");
+     const save = [...dialog.querySelectorAll("button")].find((button) => /^save/i.test(button.innerText.trim()));
+     return { overflow: overflow(), fits: rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight, values, save: !!save, text: dialog.innerText };`,
+    `[...document.querySelectorAll('[role="dialog"] button')].find((button) => /^save/i.test(button.innerText.trim())).click();
+     await wait(() => !document.querySelector('[role="dialog"]'), "the editor to save"); ${page("Skills", "Review")}`,
+    page("Subagents", "scout"),
+    `await tab("Instructions");
+     const editor = await wait(() => { const area = document.querySelector(".settings-instruction-editor"); return area?.value === "Be brief." && area; }, "the instructions");
+     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(editor, "Be kind.");
+     editor.dispatchEvent(new Event("input", { bubbles: true }));
+     const save = await wait(() => [...document.querySelectorAll(".settings-panel-actions button")].find((button) => !button.disabled), "Save");
+     save.click(); await wait(() => save.disabled, "the save"); return { overflow: overflow(), covered: covered(), text: document.body.innerText };`,
+  ]);
+  assert.deepEqual(problems, []);
+  for (const { overflow, covered = [], shown = true, text } of results) {
+    assert.equal(shown, true, "the current destination is on screen");
+    assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
+    assert.deepEqual(covered, []);
+    assert.doesNotMatch(text, /only available on the computer|mcp-secret-value|Reveal|file manager/i);
+  }
+  assert.ok(results[1].fits, "the server editor fits the phone");
+  assert.doesNotMatch(results[1].values, /mcp-secret-value/);
+  assert.match(results[0].text, /Alpha/, "a project can be chosen");
+  assert.equal(channels(received, IPC.invoke.mcpUpsert).length, 1);
+  assert.equal(mcp.headers["X-Key"], "mcp-secret-value", "saving without touching the key keeps it");
+  assert.equal(instructions.content, "Be kind.");
+  assert.equal(channels(received, IPC.invoke.agentInstructionsSave).length, 1);
+});
 
 test("a device without Full control is told so and reads nothing", { timeout: 60_000 }, async (t) => {
   const { results, received } = await open(t, [

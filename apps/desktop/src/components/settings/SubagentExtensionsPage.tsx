@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { useTranslation } from "react-i18next";
 import { isSubagentExtensionSelected, type SubagentExtensionLoading, type SubagentPrivateSkill } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { useAppStore } from "../../stores/app-store";
 import { IconChevronDown, IconX } from "../icons";
 import { Button, Checkbox, Input, SegmentedControl, SettingsToggle, TooltipButton } from "../ui";
@@ -187,7 +188,7 @@ function SubagentExtensionCategory({ rule, setRule, result, retry, privateSkills
           value={query}
           onChange={(event) => { setQuery(event.target.value); setPage(1); }}
         />
-        {privateSkills ? <PrivateSkillImportMenu busy={importing} onImport={privateSkills.onImport} /> : null}
+        {privateSkills && !isRemoteClient() ? <PrivateSkillImportMenu busy={importing} onImport={privateSkills.onImport} /> : null}
       </div>
       <div className="ext-subagent-extension-controls">
         <Checkbox
