@@ -9818,6 +9818,315 @@
       },
       "result": {}
     },
+    "scheduled/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "scheduled/create": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "cadence": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "hourly",
+              "interval",
+              "daily",
+              "weekly"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspacePath": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "permissionMode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "accept-edits",
+              "auto"
+            ]
+          },
+          "thinkingLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionMode": {
+            "type": "string",
+            "enum": [
+              "perRun",
+              "reuse"
+            ]
+          },
+          "targetSessionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modelId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8192
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200000
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "scheduled/update": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "cadence": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "hourly",
+              "interval",
+              "daily",
+              "weekly"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspacePath": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "permissionMode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "accept-edits",
+              "auto"
+            ]
+          },
+          "thinkingLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionMode": {
+            "type": "string",
+            "enum": [
+              "perRun",
+              "reuse"
+            ]
+          },
+          "targetSessionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modelId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8192
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200000
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "scheduled/delete": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "scheduled/execute": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "scheduled/listRuns": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "latestPerTask": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "scheduled/targets": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
     "provider/list": {
       "role": "owner",
       "idempotency": "none",

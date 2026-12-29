@@ -13,7 +13,7 @@ type Route = (call: RacpCall, ...args: never[]) => Promise<unknown>;
 const same = <K extends RacpOperation>(operation: K): Route =>
   (call, params?: RacpParams<K>) => call(operation, (params ?? {}) as RacpParams<K>);
 type ByIdOperation = "provider/delete" | "provider/testConnection" | "plugin/enable" | "plugin/disable" | "plugin/uninstall" | "plugin/settingsGet"
-  | "plugin/reload" | "market/getDetail";
+  | "plugin/reload" | "market/getDetail" | "scheduled/delete";
 const byId = <K extends ByIdOperation>(operation: K): Route =>
   (call, id: string) => call(operation, { id } as RacpParams<K>);
 /** As `same`, for an operation that must not run twice when a reply is lost. */
@@ -115,8 +115,18 @@ const routes: Record<string, Route> = {
     if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
     return { ok: true };
   },
+  [invoke.scheduledList]: same("scheduled/list"),
+  [invoke.scheduledCreate]: once("scheduled/create"),
+  [invoke.scheduledUpdate]: same("scheduled/update"),
+  [invoke.scheduledDelete]: byId("scheduled/delete"),
+  [invoke.scheduledExecute]: (call, id: string) => call("scheduled/execute", { id }, crypto.randomUUID()),
+  [invoke.scheduledListRuns]: same("scheduled/listRuns"),
+  /** The text of a conversation, as the page of a scheduled run shows it. */
+  [invoke.sessionGet]: async (call, { id: sessionId }: { id: string }) => {
+    const { messages } = await call("session/conversation", { sessionId });
+    return { session: { id: sessionId, messages: messages.items.map(({ id, role, text }) => ({ id, role, content: text })), hasMoreBefore: messages.nextCursor !== null } };
+  },
   // The shared store reads these beside services; the page shows none of them.
-  [invoke.sessionList]: nothing({ sessions: [] }),
   [invoke.appGetOnboarding]: nothing({ showChecklist: false, steps: [] }),
   [invoke.pluginScenicThemesDestinations]: nothing([]),
   [invoke.providersOauthVendors]: same("provider/oauthVendors"),
@@ -134,6 +144,7 @@ export function changedSettings(next: AppSettings, before: AppSettings): Partial
 /** These reach a service, a program or a download, which the client's own limit would cut short. */
 const REQUEST_MS = 60_000;
 const INSTALL_MS = 15 * 60_000;
+const TARGETS_MS = 60_000;
 
 export function createRacpBridge({ call: request, ...options }: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string;
   /** Let the user choose a file on this device and upload it; `null` when they do not. */
@@ -181,7 +192,20 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
     login.kind === "authUrl" && options.signInHint
       ? { ...login, instructions: [login.instructions, options.signInHint()].filter(Boolean).join(" ") } : login;
 
+  /** The scheduled page asks for both lists every few seconds, and they rarely change. */
+  let targets: { at: number; read: Promise<RacpResult<"scheduled/targets">> } | null = null;
+  const readTargets = () => {
+    if (!targets || Date.now() - targets.at > TARGETS_MS) {
+      const read = call("scheduled/targets", {});
+      targets = { at: Date.now(), read };
+      read.catch(() => { targets = null; });
+    }
+    return targets.read;
+  };
+
   async function run(channel: string, args: unknown[]): Promise<unknown> {
+    if (channel === invoke.sessionList) return { sessions: (await readTargets()).sessions };
+    if (channel === invoke.projectList) return { projects: (await readTargets()).projects };
     if (channel === invoke.settingsSet) {
       const next = args[0] as AppSettings;
       const before = options.savedSettings();

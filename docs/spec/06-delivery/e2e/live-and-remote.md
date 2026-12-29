@@ -1174,6 +1174,17 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   install progress; `lan-webui-settings-page.e2e.mjs` for the phone page.
 - **Acceptance:** C, E.
 
+### E2E-RACP-scheduled: Manage scheduled tasks from a phone
+
+- **Preconditions:** A paired phone with Full control and a task with a finished run.
+- **Steps:** Open Scheduled from Settings. Read the run, run the task now, pause it,
+  create another task for a project and open a run as a conversation.
+- **Expected:** The computer shows each change and keeps to its own time zone. The
+  run appears without reloading. A device without Full control is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and roles;
+  `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

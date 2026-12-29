@@ -518,7 +518,8 @@ with a bridge that maps each IPC channel they use to one RACP operation. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
 **MCP** and **Subagents**; a destination is added when its operations exist, and a
 control without one is not shown. File dialogs and the file manager stay on the
-computer. A switch at the top opens **Extensions**, Desktop's own page.
+computer. A switch at the top opens **Extensions** and **Scheduled**, Desktop's own
+pages.
 
 - A save sends only the fields that changed. The page re-reads settings and
   services after a Host notice, so changes made on the computer appear.
@@ -534,6 +535,8 @@ computer. A switch at the top opens **Extensions**, Desktop's own page.
   A package file or a Markdown skill is chosen on this device and uploaded. Loading a
   folder, creating from a template and plugin panels stay on the computer. A plugin setting whose name says it is a key, token
   or password appears as `********`; one with an unclear name is shown.
+- Scheduled tasks can be created, edited, paused, run and deleted. Times follow the
+  computer. A run shows its text here and opens as a conversation.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill
   the window and fields use 16 px text. Theme follows the browser.
 - A device without Full control gets an explanation and reads nothing. An unpaired
