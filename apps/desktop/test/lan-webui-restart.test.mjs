@@ -165,9 +165,9 @@ test("public access accepts changing HTTPS hosts but isolates sessions, credenti
   const call = (path, options = {}) => publicRequest(lan, host, path, { cookie, ...options });
   const me = (await call("/v1/me")).body;
   assert.equal(me.label, "Phone");
-  assert.equal((await lan.state()).publicAccess.devices[0].toolApprovals, false);
-  const allowed = await lan.admin({ kind: "public", action: "setToolApprovals", id: me.access.deviceId, enabled: true });
-  assert.equal(allowed.publicAccess.devices[0].toolApprovals, true);
+  assert.equal((await lan.state()).publicAccess.devices[0].roles.join(), "owner");
+  const lowered = await lan.admin({ kind: "public", action: "setRoles", id: me.access.deviceId, roles: ["controller"] });
+  assert.deepEqual(lowered.publicAccess.devices[0].roles, ["controller"]);
   assert.equal((await publicRequest(lan, "work.example", "/v1/me", { cookie })).status, 401);
   assert.equal((await publicRequest(lan, "other.example", "/v1/me", { cookie })).status, 401);
   assert.equal((await call("/v1/me", { headers: { Origin: "https://elsewhere.example" } })).status, 403);
@@ -244,12 +244,12 @@ test("a public session expires after twelve hours and leaves the device list", {
 test("public device actions report a stopped listener before validating arguments", async (t) => {
   const lan = await setup(t);
   assert.equal((await lan.admin({ kind: "public", action: "revoke" })).publicAccess.error, "NOT_RUNNING");
-  assert.equal((await lan.admin({ kind: "public", action: "setToolApprovals", id: "missing" })).publicAccess.error, "NOT_RUNNING");
+  assert.equal((await lan.admin({ kind: "public", action: "setRoles", id: "missing", roles: ["owner"] })).publicAccess.error, "NOT_RUNNING");
   const password = "fixture for public argument checks";
   assert.equal((await lan.admin({ kind: "public", action: "start", port: lan.port, password })).publicAccess.running, true);
   assert.equal((await lan.admin({ kind: "public", action: "revoke" })).publicAccess.error, "INVALID_ARGUMENT");
-  assert.equal((await lan.admin({ kind: "public", action: "setToolApprovals", id: "missing", enabled: "yes" })).publicAccess.error, "INVALID_ARGUMENT");
-  assert.equal((await lan.admin({ kind: "public", action: "setToolApprovals", id: "missing", enabled: true })).publicAccess.error, "NOT_FOUND");
+  assert.equal((await lan.admin({ kind: "public", action: "setRoles", id: 7, roles: ["owner"] })).publicAccess.error, "INVALID_ARGUMENT");
+  assert.equal((await lan.admin({ kind: "public", action: "setRoles", id: "missing", roles: ["owner"] })).publicAccess.error, "NOT_FOUND");
 });
 
 test("the proxy listener recovers its own port without borrowing a LAN pairing or binding", async (context) => {
@@ -292,15 +292,18 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.equal((await lan.start()).origin, lan.origin);
   const phone = await lan.pair("iPhone");
   const tablet = await lan.pair("Tablet");
-  assert.deepEqual((await lan.state()).devices.map(({ toolApprovals }) => toolApprovals), [true, true]);
-  await lan.admin({ kind: "setToolApprovals", id: tablet.id, enabled: false });
+  assert.deepEqual((await lan.state()).devices.map(({ roles }) => roles), [["owner"], ["owner"]]);
+  await lan.admin({ kind: "setRoles", id: tablet.id, roles: ["viewer"] });
+  assert.equal((await tablet.request("GET", "/v1/projects")).status, 200);
+  assert.equal((await tablet.request("POST", "/v1/sessions", { projectId: "g-a" })).status, 403, "a view-only device cannot change anything");
+  await lan.admin({ kind: "setRoles", id: tablet.id, roles: ["controller"] });
   const { code } = await lan.admin({ kind: "issueCode" });
 
   const restored = await lan.restart();
   assert.equal(restored.origin, lan.origin, "Desktop automatically listens at the same origin");
   assert.equal(restored.code, null, "unused pairing codes do not survive a restart");
   assert.deepEqual(restored.devices.map(({ id, label }) => [id, label]), [[phone.id, "iPhone"], [tablet.id, "Tablet"]]);
-  assert.deepEqual(restored.devices.map(({ toolApprovals }) => toolApprovals), [true, false]);
+  assert.deepEqual(restored.devices.map(({ roles }) => roles), [["owner"], ["controller"]]);
   assert.equal((await phone.request("GET", "/pair/status")).status, 200);
   assert.deepEqual((await phone.request("GET", "/v1/projects")).body.items.map(({ id }) => id), ["g-a", "g-b"]);
   assert.equal((await phone.request("POST", "/v1/sessions", { projectId: "g-a" }, { "X-CSRF-Token": "" })).body.code, "CSRF");
@@ -326,16 +329,18 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.equal((await replacement.request("GET", "/v1/me")).status, 401, "explicit disable forgets all pairings");
 });
 
-test("a legacy pairing with no saved approval preference gets the new default", async (t) => {
+test("pairings from before roles move to the nearest role and never to full control", async (t) => {
   const lan = await setup(t);
   await lan.start();
   const phone = await lan.pair("Phone");
   const restored = await lan.restart(async () => {
     const saved = JSON.parse(await readFile(lan.file, "utf8"));
-    delete saved.devices[0].toolApprovals;
+    assert.equal(saved.devices[0].toolApprovals, true, "an older build can still read the file");
+    const { roles: _roles, kind: _kind, toolApprovals: _approvals, ...old } = saved.devices[0];
+    saved.devices = [old, { ...old, id: crypto.randomUUID(), tokenHash: "a".repeat(64), toolApprovals: false }];
     await writeFile(lan.file, JSON.stringify(saved));
   });
-  assert.equal(restored.devices[0].toolApprovals, true);
+  assert.deepEqual(restored.devices.map(({ roles }) => roles), [["controller", "approver"], ["controller"]]);
   assert.equal((await phone.request("GET", "/v1/me")).status, 200);
 });
 
