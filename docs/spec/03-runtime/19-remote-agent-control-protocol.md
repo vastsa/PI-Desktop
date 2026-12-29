@@ -735,6 +735,15 @@ derive from it.
   device's roles closes its connections, so it returns with the new roles.
 - Provider and secret operations are write-only for secrets: they set, replace,
   delete and test, and return only whether a secret exists.
+- `provider/*`, `modelConfig/*`, `setting/*`, `network/testProxy`,
+  `commandShell/list`, `plugin/providerCatalog`, `secret/*` and `jev/test`
+  require `owner`. Desktop binds them; a Host that does not omits them from
+  `operations`. `secret/*` accepts only the app keys a client manages.
+- `setting/set` takes `patch`, the changed fields only, and the Host merges them,
+  so two open clients do not undo each other. Desktop then re-reads its snapshot.
+- `setting/get` replaces a saved proxy password with a fixed marker. Sending the
+  marker back keeps the password only while scheme, host, port and user are
+  unchanged; otherwise the Host answers `INVALID_ARGUMENT`.
 - Desktop classifies every IPC channel as bound, client-local, desktop-shell
   only, retired or pending. An unclassified channel fails CI.
 

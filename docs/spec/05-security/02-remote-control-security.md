@@ -554,7 +554,8 @@ NOT expose:
 **1.1** lets an `owner` set, replace, delete and test provider secrets. The Host
 never returns, echoes, publishes or logs a value, including in errors and in
 idempotency records. A sentinel-secret test runs every operation and fails if the
-value appears in any output.
+value appears in any output. A proxy password in app settings follows the same
+rule, and the Host never sends a saved one to a different proxy address.
 
 Each operation is bound to its handler explicitly. A generic operation that
 selects an IPC channel, RPC method or tool by name remains forbidden.

@@ -52,7 +52,9 @@ const deviceAuth = ({ id, label, roles }: RacpDevice): ConnectionAuth => ({
 
 export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
   const identity = createHostIdentity(deps.dataDir, deps.encryption);
-  const operations = createDesktopOperations(deps);
+  const operations = createDesktopOperations({
+    ...deps, settingsChanged: () => deps.sendToRenderer(IPC.event.settingsChanged, { refresh: true }),
+  });
   const feed = createChangeFeed({
     getAgentHost: deps.getAgentHost,
     listSessions: () => operations.sessions.list(),
