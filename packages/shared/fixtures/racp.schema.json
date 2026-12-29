@@ -5947,7 +5947,11 @@
               },
               "attachments": {
                 "type": "array",
-                "items": {}
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxItems": 20
               },
               "sessionMessageId": {
                 "type": "string"
@@ -7118,8 +7122,7 @@
           },
           "sha256": {
             "type": "string",
-            "minLength": 64,
-            "maxLength": 64
+            "pattern": "^[0-9a-fA-F]{64}$"
           }
         }
       },
@@ -7189,6 +7192,45 @@
                 "type": "string"
               }
             }
+          }
+        }
+      }
+    },
+    "attachment/append": {
+      "role": "controller",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "attachmentId",
+          "offset",
+          "data"
+        ],
+        "properties": {
+          "attachmentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "data": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 699052
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "receivedBytes"
+        ],
+        "properties": {
+          "receivedBytes": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
@@ -7274,6 +7316,53 @@
                 "type": "string"
               }
             }
+          }
+        }
+      }
+    },
+    "blob/read": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "ref",
+          "offset",
+          "length"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 524288
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "data",
+          "sizeBytes",
+          "eof"
+        ],
+        "properties": {
+          "data": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eof": {
+            "type": "boolean"
           }
         }
       }

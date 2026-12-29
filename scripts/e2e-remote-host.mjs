@@ -11,6 +11,7 @@
  * host-core binary (target/debug or PI_DESKTOP_HOST_BIN).
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -187,6 +188,20 @@ try {
   record("workspace-read-refuses-escape", escape === "REMOTE_PATH_FORBIDDEN", String(escape));
   const diff = await owner.client.request("workspace/diff", { sessionId: created.session.id });
   record("workspace-diff-runs-on-host", typeof diff.repo === "boolean");
+
+  // Attachments travel in chunks over the same socket and survive a repeated chunk.
+  const note = Buffer.from("remote note ".repeat(60_000));
+  const { attachment } = await owner.client.call("attachment/create", {
+    sessionId: created.session.id, name: "note.txt", mimeType: "text/plain", sizeBytes: note.length,
+    sha256: createHash("sha256").update(note).digest("hex"),
+  });
+  for (let offset = 0; offset < note.length; offset += 512 * 1024) {
+    const chunk = { attachmentId: attachment.id, offset, data: note.subarray(offset, offset + 512 * 1024).toString("base64") };
+    await owner.client.call("attachment/append", chunk);
+    await owner.client.call("attachment/append", chunk);
+  }
+  const uploaded = await owner.client.call("attachment/complete", { attachmentId: attachment.id });
+  record("attachment-uploads-in-chunks", uploaded.attachment.status === "ready" && uploaded.attachment.sizeBytes === note.length);
 
   // No provider is configured: the turn must fail closed with a typed code and leave the session idle.
   let turnError = null;

@@ -422,6 +422,38 @@ describe("RACP 1.1 operation list and compatibility", () => {
   });
 });
 
+describe("RACP attachments", () => {
+  it("runs a turn with uploaded attachments and keeps them for its device and session", async () => {
+    const owners: string[] = [];
+    const retained: string[] = [];
+    const attachment = { id: "att_1", sessionId: "s1", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64), status: "ready" as const, expiresAt: "2026-09-18T01:00:00.000Z" };
+    const chunks: string[] = [];
+    const h = await harness({ operations: { attachments: {
+      create: async (_input, owner) => { owners.push(owner); return attachment; },
+      append: async (_id, offset, bytes) => { chunks.push(`${offset}:${Buffer.from(bytes).toString()}`); return { receivedBytes: offset + bytes.byteLength }; },
+      complete: async () => attachment,
+      resolve: (ids, sessionId, owner) => {
+        if (ids[0] !== "att_1" || sessionId !== "s1" || owner !== "dev_owner") throw Object.assign(new Error("unknown"), { code: "NOT_FOUND" });
+        return [{ path: "/data/scratch/s1/a.txt", name: "a.txt", kind: "file" }];
+      },
+      retain: (ids) => { retained.push(...ids); },
+      readBlob: async (ref) => ({ data: ref, sizeBytes: 1, eof: true }),
+    } } });
+    const { client } = await h.connect(OWNER_TOKEN);
+    expect(client.initialized?.capabilities.attachments).toBe(true);
+    await client.call("attachment/create", { sessionId: "s1", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64) });
+    await expect(client.call("attachment/create", { sessionId: "gone", name: "a.txt", mimeType: "text/plain", sizeBytes: 2, sha256: "0".repeat(64) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await client.call("attachment/append", { attachmentId: "att_1", offset: 0, data: Buffer.from("hi").toString("base64") });
+    await expect(client.call("attachment/append", { attachmentId: "att_1", offset: 2, data: "not base64!" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await client.call("attachment/complete", { attachmentId: "att_1" });
+    const start = (attachments: string[]) => client.call("turn/start", { sessionId: "s1", input: { text: "read", attachments }, context: context("r1") });
+    await expect(start(["att_2"])).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await start(["att_1"]);
+    expect(h.runtime.prompts[0]?.attachments).toEqual([{ path: "/data/scratch/s1/a.txt", name: "a.txt", kind: "file" }]);
+    expect({ owners, chunks, retained }).toEqual({ owners: ["dev_owner"], chunks: ["0:hi"], retained: ["att_1"] });
+  });
+});
+
 describe("RACP mutations and slow clients", () => {
   it("runs a keyed mutation once and separates devices, input and failures", async () => {
     const h = await harness();

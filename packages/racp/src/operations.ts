@@ -43,7 +43,7 @@ export type OperationContext = {
 
 /** Catalog operations no Host performs yet; they are never advertised. */
 type UnboundOperation =
-  | "connection/initialize" | "host/list" | "attachment/create" | "attachment/complete" | "tools/advertise" | "session/archive";
+  | "connection/initialize" | "host/list" | "tools/advertise" | "session/archive";
 type BoundOperation = Exclude<RacpOperation, UnboundOperation>;
 
 type Handlers = {
@@ -61,6 +61,7 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
   if (!host.workspaceFiles) missing.add("workspace/files");
   if (!host.workspacePluginFiles) missing.add("workspace/pluginFiles");
   if (!host.revokeDevice) missing.add("session/revoke");
+  if (!host.attachments) for (const name of ["attachment/create", "attachment/append", "attachment/complete", "blob/read"]) missing.add(name);
   return ["connection/initialize" as const, ...(Object.keys(handlers) as BoundOperation[])].filter((operation) =>
     !missing.has(operation) &&
     (host.terminal || !operation.startsWith("terminal/")) &&
@@ -276,10 +277,11 @@ const handlers: Handlers = {
     if (Buffer.byteLength(input.input.text, "utf8") > context.limits.maxPromptBytes) {
       throw new RacpError("PAYLOAD_TOO_LARGE", "prompt exceeds maxPromptBytes");
     }
-    if (input.input.attachments?.length) {
-      throw new RacpError("CAPABILITY_UNAVAILABLE", "attachments are not offered by this Host");
-    }
-    return context.agentHost.startTurn(context.principal, {
+    const ids = input.input.attachments ?? [];
+    const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
+    const attachments = uploads?.resolve(ids, input.sessionId, context.principal.subject);
+    if (attachments) await requireSession(context, input.sessionId);
+    const started = await context.agentHost.startTurn(context.principal, {
       sessionId: input.sessionId,
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
       ...(input.admission ? { admission: input.admission } : {}),
@@ -287,9 +289,12 @@ const handlers: Handlers = {
         text: input.input.text,
         ...(input.input.sessionMessageId ? { sessionMessageId: input.input.sessionMessageId } : {}),
         ...(input.input.messageId ? { userMessageId: input.input.messageId } : {}),
+        ...(attachments ? { attachments } : {}),
       },
       context: input.context,
     });
+    uploads?.retain(ids);
+    return started;
   },
   "turn/get": async (context, input) => ({ turn: context.agentHost.getTurn(input.turnId) }),
   "turn/stop": async (context, input) => ({ turn: await context.agentHost.stopTurn(context.principal, input.turnId) }),
@@ -298,6 +303,21 @@ const handlers: Handlers = {
   "turn/prioritize": async (context, input) => ({ turn: await context.agentHost.prioritizeTurn(context.principal, input.turnId) }),
   "approval/respond": async (context, input) => context.agentHost.respondApproval(context.principal, input),
   "input/respond": async (context, input) => context.agentHost.respondInput(context.principal, input),
+
+  "attachment/create": async (context, input) => {
+    const uploads = offered(context.operations.attachments, "attachments");
+    await requireSession(context, input.sessionId);
+    return { attachment: await uploads.create(input, context.principal.subject) };
+  },
+  "attachment/append": async (context, input) => {
+    const bytes = Buffer.from(input.data, "base64");
+    if (bytes.toString("base64") !== input.data) throw new RacpError("INVALID_ARGUMENT", "data is not base64");
+    return offered(context.operations.attachments, "attachments").append(input.attachmentId, input.offset, bytes, context.principal.subject);
+  },
+  "attachment/complete": async (context, input) => ({
+    attachment: await offered(context.operations.attachments, "attachments").complete(input.attachmentId, context.principal.subject),
+  }),
+  "blob/read": async (context, input) => offered(context.operations.attachments, "attachments").readBlob(input.ref, input.offset, input.length),
 
   "terminal/open": async (context, input) => {
     const terminal = offered(context.operations.terminal, "terminals");
