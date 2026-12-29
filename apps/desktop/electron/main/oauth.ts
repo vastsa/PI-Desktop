@@ -246,6 +246,7 @@ type LoginSession = {
   prompts: Map<string, PendingPrompt>;
   /** Serializes renderer events so `authUrl` cannot overtake an earlier notice. */
   tail: Promise<void>;
+  openBrowser: boolean;
   /** Settles once the attempt has torn down; set as soon as it is running. */
   finished?: Promise<void>;
 };
@@ -260,6 +261,7 @@ type PluginLoginSession = {
   prompts: Map<string, PendingPrompt>;
   controller: AbortController;
   tail: Promise<void>;
+  openBrowser: boolean;
   cancelled: boolean;
   finished?: Promise<void>;
 };
@@ -453,9 +455,10 @@ export class VendorOAuth {
   /**
    * Begin a login. Every attempt gets a fresh provider row and credential
    * store, so signing into the same vendor twice creates two independent
-   * accounts instead of silently replacing the first one.
+   * accounts instead of silently replacing the first one. `openBrowser: false`
+   * leaves the consent page to the device that asked.
    */
-  async start(vendorId: string): Promise<OAuthStartResult> {
+  async start(vendorId: string, { openBrowser = true }: { openBrowser?: boolean } = {}): Promise<OAuthStartResult> {
     const pluginProvider = this.deps
       .getPluginOAuthBridge?.()
       ?.listOAuthProviders()
@@ -468,7 +471,7 @@ export class VendorOAuth {
           candidate.authKind === OAUTH_AUTH_KIND,
       );
       if (!row) throw new Error(`unknown plugin OAuth provider: ${vendorId}`);
-      return this.startPluginLogin(pluginProvider);
+      return this.startPluginLogin(pluginProvider, openBrowser);
     }
     const models = await this.ensureCatalogModels();
     const provider = models.getProvider(vendorId);
@@ -505,13 +508,14 @@ export class VendorOAuth {
       controller: new AbortController(),
       prompts: new Map(),
       tail: Promise.resolve(),
+      openBrowser,
     };
     this.logins.set(session.loginId, session);
     session.finished = this.run(session, provider);
     return { loginId: session.loginId };
   }
 
-  private startPluginLogin(provider: PluginOAuthProvider): OAuthStartResult {
+  private startPluginLogin(provider: PluginOAuthProvider, openBrowser: boolean): OAuthStartResult {
     const superseded = [...this.pluginLogins.values()].filter(
       (running) => running.providerId === provider.providerId,
     );
@@ -527,6 +531,7 @@ export class VendorOAuth {
       controller: new AbortController(),
       tail: Promise.resolve(),
       cancelled: false,
+      openBrowser,
     };
     this.pluginLogins.set(session.loginId, session);
     session.finished = this.runPluginLogin(session);
@@ -635,7 +640,7 @@ export class VendorOAuth {
       if (!isHttpUrl(event.url)) throw new Error("provider OAuth URL must use HTTP or HTTPS");
       const url = event.url.slice(0, 4_096);
       session.tail = session.tail.then(async () => {
-        const opened = await this.deps.openExternal(url).then(() => true, () => false);
+        const opened = session.openBrowser && await this.deps.openExternal(url).then(() => true, () => false);
         this.deps.emit({
           loginId,
           vendorId: session.vendorId,
@@ -1359,7 +1364,7 @@ export class VendorOAuth {
     session.tail = session.tail.then(async () => {
       // Report whether the browser actually opened: when it did not, the
       // renderer has to offer the link for copying instead.
-      const opened = await this.deps.openExternal(url).then(
+      const opened = session.openBrowser && await this.deps.openExternal(url).then(
         () => true,
         () => false,
       );

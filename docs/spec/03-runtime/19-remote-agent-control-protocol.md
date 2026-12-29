@@ -739,6 +739,11 @@ derive from it.
   `commandShell/list`, `plugin/providerCatalog`, `secret/*` and `jev/test`
   require `owner`. Desktop binds them; a Host that does not omits them from
   `operations`. `secret/*` accepts only the app keys a client manages.
+- `provider/oauthStart` runs a vendor sign-in on the Host without opening a
+  browser there. Its progress is read with `provider/oauthEvents { loginId, after }`
+  after a `provider` change notice. Only the device that started a sign-in can
+  read, answer or cancel it. A lost connection does not end it. Answers are
+  write-only.
 - `setting/set` takes `patch`, the changed fields only, and the Host merges them,
   so two open clients do not undo each other. Desktop then re-reads its snapshot.
 - `setting/get` replaces a saved proxy password with a fixed marker. Sending the

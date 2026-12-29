@@ -520,8 +520,11 @@ when its operations exist, and a control without one is not shown.
 
 - A save sends only the fields that changed. The page re-reads settings and
   services after a Host notice, so changes made on the computer appear.
-- Keys are entered, replaced and tested, never shown. Vendor account sign-in stays
-  on the computer for now.
+- Keys are entered, replaced and tested, never shown.
+- Vendor account sign-in opens the vendor's page on this device. A vendor that
+  redirects to the computer's own address cannot reach it from here, so the page
+  asks for the final address or code to be pasted. The computer opens no browser
+  and stores the credential; the page receives only progress and the account label.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill
   the window and fields use 16 px text. Theme follows the browser.
 - A device without Full control gets an explanation and reads nothing. An unpaired

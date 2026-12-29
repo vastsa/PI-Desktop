@@ -3,7 +3,7 @@
  * call one bridge with a channel name; here each channel they use maps to one
  * RACP operation. A channel without a mapping fails like an unavailable feature.
  */
-import { IPC, type AppSettings, type Result } from "@pi-desktop/shared";
+import { IPC, type AppSettings, type OAuthLoginEvent, type Result } from "@pi-desktop/shared";
 import type { RacpOperation, RacpParams, RacpResult } from "@pi-desktop/shared/racp";
 
 export type RacpCall = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string) => Promise<RacpResult<K>>;
@@ -46,7 +46,10 @@ const routes: Record<string, Route> = {
   [invoke.sessionList]: nothing({ sessions: [] }),
   [invoke.appGetOnboarding]: nothing({ showChecklist: false, steps: [] }),
   [invoke.pluginScenicThemesDestinations]: nothing([]),
-  [invoke.providersOauthVendors]: nothing({ vendors: [] }),
+  [invoke.providersOauthVendors]: same("provider/oauthVendors"),
+  [invoke.providersOauthRespond]: same("provider/oauthRespond"),
+  [invoke.providersOauthCancel]: (call, loginId: string) => call("provider/oauthCancel", { loginId }),
+  [invoke.providersOauthDelete]: (call, providerId: string) => call("provider/oauthDelete", { providerId }),
 };
 
 /** Fields this save changed. The rest may be newer on the Host than here. */
@@ -55,9 +58,38 @@ export function changedSettings(next: AppSettings, before: AppSettings): Partial
     JSON.stringify(value) !== JSON.stringify(before[key as keyof AppSettings])));
 }
 
-export function createRacpBridge(options: { call: RacpCall; savedSettings(): AppSettings | null | undefined }) {
+export function createRacpBridge(options: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string }) {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const emit = (channel: string, payload: unknown) => { for (const listener of listeners.get(channel) ?? []) listener(payload); };
+
+  /** Sign-ins this page started, by how many of their events it has shown. */
+  const logins = new Map<string, number>();
+  let reading: Promise<void> | null = null;
+  let again = false;
+
+  async function readLogins(): Promise<void> {
+    for (const [loginId, seen] of logins) {
+      const { events } = await options.call("provider/oauthEvents", { loginId, after: seen });
+      logins.set(loginId, seen + events.length);
+      for (const login of events) {
+        if (login.kind === "done" || login.kind === "error" || login.kind === "cancelled") logins.delete(loginId);
+        emit(event.providersOauth, forThisDevice(login));
+      }
+    }
+  }
+  /** One read at a time, so events keep their order; a notice during one asks for another. */
+  function followLogins(): void {
+    if (!logins.size) return;
+    if (reading) { again = true; return; }
+    reading = readLogins().catch(() => undefined).finally(() => {
+      reading = null;
+      if (again) { again = false; followLogins(); }
+    });
+  }
+  /** The vendor sends the browser back to the computer, which this device cannot reach. */
+  const forThisDevice = (login: OAuthLoginEvent): OAuthLoginEvent =>
+    login.kind === "authUrl" && options.signInHint
+      ? { ...login, instructions: [login.instructions, options.signInHint()].filter(Boolean).join(" ") } : login;
 
   async function run(channel: string, args: unknown[]): Promise<unknown> {
     if (channel === invoke.settingsSet) {
@@ -66,6 +98,12 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
       const patch = before ? changedSettings(next, before) : next;
       return Object.keys(patch).length ? options.call("setting/set", { patch }) : { ok: true };
     }
+    if (channel === invoke.providersOauthStart) {
+      const { loginId } = await options.call("provider/oauthStart", { vendorId: args[0] as string }, crypto.randomUUID());
+      logins.set(loginId, 0);
+      setTimeout(followLogins);
+      return { loginId };
+    }
     const route = Object.hasOwn(routes, channel) ? routes[channel]! : null;
     if (!route) throw Object.assign(new Error("This is only available on the computer."), { code: "CAPABILITY_UNAVAILABLE" });
     return (route as (call: RacpCall, ...input: unknown[]) => Promise<unknown>)(options.call, ...args);
@@ -73,7 +111,8 @@ export function createRacpBridge(options: { call: RacpCall; savedSettings(): App
 
   return {
     /** A Host change notice, as the event Desktop's own pages listen for. */
-    hostChanged(topic: string) {
+    hostChanged(topic?: string) {
+      if (!topic || topic === "provider") followLogins();
       if (topic === "plugin") emit(event.pluginChanged, {});
     },
     bridge: {

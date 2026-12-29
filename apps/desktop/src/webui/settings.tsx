@@ -75,13 +75,14 @@ async function start() {
   const render = (state: Parameters<typeof Shell>[0]["state"]) => root.render(<StrictMode><Shell state={state} /></StrictMode>);
   const link = connect({
     onChange: ({ topic, sessionId }) => {
-      if (topic) host.hostChanged(topic);
+      if (!sessionId) host.hostChanged(topic);
       if (topic === "setting" || topic === "provider" || (!topic && !sessionId)) refresh();
     },
     onState: (state) => { if (ready) render(state === "connected" ? "ready" : "offline"); },
   });
   const host = createRacpBridge({
     call: link.call,
+    signInHint: () => i18n.t("lan:web.signIn"),
     // Compared with what Desktop's own save would write for the same snapshot.
     savedSettings: () => { const { settings } = useAppStore.getState(); return settings && settingsWritePayload(settings); },
   });
