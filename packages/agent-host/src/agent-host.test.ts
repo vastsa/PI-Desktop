@@ -207,6 +207,45 @@ describe("Host-owned delivery previews", () => {
   });
 });
 
+describe("Principal revocation", () => {
+  const start = (host: AgentHost, principal: Principal, text: string) =>
+    host.startTurn(principal, { sessionId: "s1", admission: "queue", input: { text }, context: { requestId: text } });
+
+  it("cancels only the revoked principal's queued turns and leaves the running turn alone", async () => {
+    const { host, runtime, received } = build();
+    const running = await start(host, controller, "running");
+    const mine = await start(host, controller, "mine");
+    const other = await start(host, owner, "other");
+    await host.revokePrincipal(controller.subject);
+    expect(host.getTurn(mine.turn.id).status).toBe("canceled");
+    expect(host.getTurn(other.turn.id)).toMatchObject({ status: "queued", queuePosition: 1 });
+    expect(host.getTurn(running.turn.id).status).toBe("running");
+    expect(runtime.aborts).toEqual([]);
+    expect(received.filter((event) => event.kind === "turn.canceled")).toHaveLength(1);
+    await expect(start(host, controller, "late")).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("cancels a turn whose admission was in flight when the principal was revoked", async () => {
+    const store = new MemoryQueueStore();
+    const { host } = build({ queueStore: store });
+    await start(host, owner, "running");
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const pushing = new Promise<void>((resolve) => { reached = resolve; });
+    const push = store.push.bind(store);
+    store.push = async (record) => { reached(); await gate; return push(record); };
+    const admitted = start(host, controller, "in flight");
+    await pushing;
+    const revoked = host.revokePrincipal(controller.subject);
+    release();
+    const { turn } = await admitted;
+    await revoked;
+    expect(host.getTurn(turn.id).status).toBe("canceled");
+    expect(await store.listAll()).toEqual([]);
+  });
+});
+
 describe("Transcript message reservations", () => {
   it("protects queued steering identities from client message reuse", async () => {
     const steeringId = "550e8400-e29b-41d4-a716-4466554400f1";

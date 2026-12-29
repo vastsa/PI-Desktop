@@ -602,6 +602,24 @@ require a separately authorized target; loopback is not that acceptance.
 - **Milestone**: Post-MVP (rollout R2)
 - **Status**: Draft; remote harness with a Linux SSH target required
 
+## E2E-REMOTE-DEVICE-REVOKE: Revoking a device ends its live access
+
+- **Preconditions**: A headless `pi-host` with two paired devices, both
+  connected over loopback `RACP-WS`.
+- **Steps**: 1) From the first device call `session/revoke` with the second
+  device's id. 2) Observe the second device's connection. 3) Reconnect with the
+  revoked device token. 4) Use the first device again.
+- **Expected**: The second device disconnects at once, without restarting the
+  Host or waiting for the client to drop. Its reconnect is refused with
+  `REMOTE_AUTH_FAILED`. The first device stays connected. Queued turns of the
+  revoked device are canceled and a running turn continues; package tests cover
+  those two, self-revocation, and the in-flight races.
+- **Specs linked**: `03-runtime/19-remote-agent-control-protocol.md` §6.1,
+  `05-security/02-remote-control-security.md` §11
+- **Acceptance**: Security, Recovery
+- **Milestone**: Post-MVP (rollout R2)
+- **Status**: Automated by `pnpm test:e2e:remote-host`
+
 ## E2E-REMOTE-SSH-OPTIMIZATION: Verified deployment, local Agent and recovery
 
 - **Preconditions**: Isolated Desktop profile and a Linux x64/arm64 SSH target
