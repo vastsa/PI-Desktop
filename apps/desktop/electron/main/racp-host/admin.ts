@@ -1,0 +1,80 @@
+/**
+ * Settings of this installation for its owner's devices. Every operation names
+ * one fixed Desktop handler. Secrets travel inward only.
+ */
+import { RacpError } from "@pi-desktop/agent-host";
+import type { RacpAdminAccess } from "@pi-desktop/racp";
+import {
+  IPC, redactNetworkProxy, restoreNetworkProxy,
+  type AppSettings, type CommandShellCatalog, type JevKeyCheckResult, type NetworkProxySettings, type RacpModelCatalogStatus,
+} from "@pi-desktop/shared";
+
+type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
+
+/** A service's reply or a handler's error may quote the key it was just given. */
+async function withholding<T>(secret: string | undefined, run: () => Promise<T>): Promise<T> {
+  if (!secret) return run();
+  const scrub = <V>(value: V): V =>
+    typeof value === "string" ? value.replaceAll(secret, "***") as V
+      : Array.isArray(value) ? value.map(scrub) as V
+        : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrub(entry)])) as V
+          : value;
+  try {
+    return scrub(await run());
+  } catch (error) {
+    const { code, message } = error as RacpError;
+    throw new RacpError(code ?? "INTERNAL", scrub(message ?? "the request failed"));
+  }
+}
+
+/** Where the snapshot lives is this computer's business. */
+const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { catalogPath?: string }): RacpModelCatalogStatus => rest;
+
+export function createAdminOperations({ invoke, changed }: { invoke: Invoke; changed(): void }): RacpAdminAccess {
+  const settings = () => invoke<AppSettings>(IPC.invoke.settingsGet);
+  const proxy = async (incoming: NetworkProxySettings): Promise<NetworkProxySettings> => {
+    const restored = restoreNetworkProxy(incoming, (await settings()).networkProxy);
+    if (!restored) throw new RacpError("INVALID_ARGUMENT", "enter the proxy password again after changing its address");
+    return restored;
+  };
+  const changing = async <T>(work: Promise<T>): Promise<T> => {
+    const result = await work;
+    changed();
+    return result;
+  };
+  const done = async (work: Promise<unknown>) => { await changing(work); return { ok: true }; };
+
+  return {
+    "provider/list": () => invoke(IPC.invoke.providersList),
+    "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
+    "provider/create": (input) => withholding(input.secretValue, () => changing(invoke(IPC.invoke.providersCreate, input))),
+    "provider/update": (input) => withholding(input.secretValue, () => changing(invoke(IPC.invoke.providersUpdate, input))),
+    "provider/setModelContextPercent": (input) => changing(invoke(IPC.invoke.providersSetModelContextPercent, input)),
+    "provider/delete": ({ id }) => done(invoke(IPC.invoke.providersDelete, id)),
+    "provider/setSecret": (input) => withholding(input.secretValue, () => changing(invoke(IPC.invoke.providersSetSecret, input))),
+    "provider/testConnection": ({ id }) => invoke(IPC.invoke.providersTest, id),
+    "provider/listModels": (input) => withholding(input.apiKey, () => invoke(IPC.invoke.providersListModels, input)),
+    "provider/lookupModel": (input) => invoke(IPC.invoke.providersLookupModel, input),
+    "provider/refreshModelCatalog": async () => {
+      const result = await invoke<{ refreshed: boolean; status: RacpModelCatalogStatus }>(IPC.invoke.providersRefreshModelCatalog);
+      return { ...result, status: status(result.status) };
+    },
+    "provider/modelCatalogStatus": async () =>
+      ({ status: status((await invoke<{ status: RacpModelCatalogStatus }>(IPC.invoke.providersModelCatalogStatus)).status) }),
+    "plugin/providerCatalog": async () => ({ entries: await invoke(IPC.invoke.pluginProviderCatalog) }),
+    "modelConfig/importScan": () => invoke(IPC.invoke.modelConfigImportScan),
+    "modelConfig/importRun": ({ items }) => changing(invoke(IPC.invoke.modelConfigImportRun, items)),
+    "setting/get": async () => {
+      const current = await settings();
+      return { settings: current.networkProxy ? { ...current, networkProxy: redactNetworkProxy(current.networkProxy) } : current };
+    },
+    "setting/set": async ({ patch }) =>
+      done(invoke(IPC.invoke.settingsSet, patch.networkProxy ? { ...patch, networkProxy: await proxy(patch.networkProxy) } : patch)),
+    "network/testProxy": async (input) => invoke(IPC.invoke.networkProxyTest, await proxy(input.settings)),
+    "commandShell/list": () => invoke<CommandShellCatalog>(IPC.invoke.commandShellList),
+    "secret/set": (input) => withholding(input.value, () => done(invoke(IPC.invoke.secretsSet, input))),
+    "secret/delete": ({ secretRef }) => done(invoke(IPC.invoke.secretsDelete, secretRef)),
+    "secret/has": async ({ secretRef }) => ({ has: (await invoke<{ has: boolean }>(IPC.invoke.secretsHas, secretRef)).has }),
+    "jev/test": ({ apiKey }) => withholding(apiKey, () => invoke<JevKeyCheckResult>(IPC.invoke.jevTest, apiKey)),
+  };
+}

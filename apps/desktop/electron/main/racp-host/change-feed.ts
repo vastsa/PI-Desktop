@@ -7,6 +7,14 @@ const SETTLE_MS = 150;
 const topics = new Map<string, string>(
   Object.entries(HOST_EVENT_TOPICS).flatMap(([name, topic]) => (topic ? [[IPC.event[name as keyof typeof IPC.event], topic] as const] : [])),
 );
+/** Handlers whose effect only the calling renderer knows about. */
+const TOPIC_OF_CHANNEL = new Map<string, string>([
+  ...[IPC.invoke.settingsSet, IPC.invoke.secretsSet, IPC.invoke.secretsDelete].map((channel) => [channel, "setting"] as const),
+  ...[
+    IPC.invoke.providersCreate, IPC.invoke.providersUpdate, IPC.invoke.providersDelete, IPC.invoke.providersReorder, IPC.invoke.providersSetSecret,
+    IPC.invoke.providersSetModelContextPercent, IPC.invoke.providersOauthDelete, IPC.invoke.modelConfigImportRun,
+  ].map((channel) => [channel, "provider"] as const),
+]);
 /** Desktop saves names, pins and archives with its sidebar, not in the session list. */
 const ORGANIZE_CHANNEL: string = IPC.invoke.sidebarPreferencesSet;
 /** Handlers that change the session list without telling the renderer that called them. */
@@ -77,6 +85,8 @@ export function createChangeFeed(deps: {
       if (channel === IPC.event.sessionsChanged) schedule();
     },
     observeInvoke(channel: string): void {
+      const topic = TOPIC_OF_CHANNEL.get(channel);
+      if (topic) publishTopic(topic);
       if (CATALOG_CHANNELS.has(channel)) schedule();
       else if (PROJECT_CHANNELS.has(channel)) { publishTopic("project"); schedule(); }
       else if (channel === ORGANIZE_CHANNEL) publishTopic("project");

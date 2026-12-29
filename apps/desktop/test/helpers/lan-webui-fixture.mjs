@@ -266,10 +266,21 @@ export function desktop({ dataDir }) {
   });
   const channels = { [IPC.invoke.sessionCreate]: "create", [IPC.invoke.sessionConfigure]: "configure", [IPC.invoke.sessionRename]: "rename" };
   /** `access` is what the listeners' owner supplies: devices and the page's views. */
+  const logs = [];
+  let real = {};
+  let received = [];
+  /** Desktop handlers by their own channel, for operations the page does not use. */
+  const handlers = { set(next, calls) { real = next; received = calls; } };
   function createRacpHost(access) {
     const racp = createDesktopRacpHost({
-      ...access, dataDir, version: "1.0.0", browseRoot: dataDir, log: () => {}, getAgentHost: () => bridge.agentHost, getHost: () => host,
-      invoke: (channel, args) => workspaceDeps.invoke(channels[channel], args),
+      ...access, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
+      invoke: async (channel, args) => {
+        if (!real[channel]) return workspaceDeps.invoke(channels[channel], args);
+        received.push([channel, args]);
+        const result = await real[channel](...args);
+        racp.observeInvoke(channel);
+        return result;
+      },
       sendToRenderer: (channel, payload) => { rendered.push([channel, payload]); racp.observeEvent(channel, payload); },
     });
     return racp;
@@ -279,7 +290,7 @@ export function desktop({ dataDir }) {
     devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
     apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
   });
-  return { racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded };
+  return { racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
 }
 
 /** The page's RACP client: a browser sends its cookie and Origin by itself. */

@@ -3,6 +3,7 @@ import { RacpError } from "@pi-desktop/agent-host";
 import {
   RACP_OPERATIONS,
   RacpRequestContextSchema,
+  adminOperations,
   catalogOperations,
   isWorkspaceSkillList,
   isWorkspaceSkillRead,
@@ -49,8 +50,17 @@ type UnboundOperation =
   | "connection/initialize" | "host/list" | "tools/advertise" | "session/archive";
 type BoundOperation = Exclude<RacpOperation, UnboundOperation>;
 
+type AdminOperation = keyof typeof adminOperations;
+type Handler<K extends BoundOperation> = (context: OperationContext, params: RacpParams<K>) => Promise<RacpResult<K>>;
+
+const adminNames = Object.keys(adminOperations) as AdminOperation[];
+/** Each runs the function the Host bound under the same name. */
+const adminHandlers = Object.fromEntries(adminNames.map((name) => [name, async (context: OperationContext, input: never) =>
+  offered(context.operations.admin?.[name] as ((input: never, principal: Principal) => Promise<unknown>) | undefined, name)(input, context.principal),
+])) as { [K in AdminOperation]: Handler<K> };
+
 type Handlers = {
-  [K in BoundOperation]: (context: OperationContext, params: RacpParams<K>) => Promise<RacpResult<K>>;
+  [K in BoundOperation]: Handler<K>;
 };
 
 function offered<T>(service: T | undefined, name: string): T {
@@ -65,6 +75,7 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
   if (!host.workspacePluginFiles) missing.add("workspace/pluginFiles");
   if (!host.revokeDevice) missing.add("session/revoke").add("device/revoke");
   if (!host.catalog) for (const name of Object.keys(catalogOperations)) missing.add(name);
+  for (const name of adminNames) if (!host.admin?.[name]) missing.add(name);
   if (!host.devices) missing.add("device/list").add("device/setRoles");
   if (!host.attachments) for (const name of ["attachment/create", "attachment/append", "attachment/complete", "blob/read"]) missing.add(name);
   return ["connection/initialize" as const, ...(Object.keys(handlers) as BoundOperation[])].filter((operation) =>
@@ -127,6 +138,7 @@ const catalog = (context: OperationContext) => offered(context.operations.catalo
 
 /** The operation catalog bound to the Agent Host module and the Host operations. */
 const handlers: Handlers = {
+  ...adminHandlers,
   "project/catalog": (context, input) => catalog(context)["project/catalog"](input, context.principal),
   "project/organize": (context, input) => catalog(context)["project/organize"](input, context.principal),
   "session/catalog": (context, input) => catalog(context)["session/catalog"](input, context.principal),

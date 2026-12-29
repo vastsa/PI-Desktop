@@ -1122,6 +1122,24 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
 
+### E2E-RACP-model-settings: Manage models and settings from another device
+
+- **Preconditions:** Desktop with one saved service and a custom proxy that has a
+  password. One device with Full control and one with **Operate and approve**.
+- **Steps:** From the first device list services, add one with a key, replace the
+  key, test it and delete it. Change one app setting while Desktop shows Settings,
+  then change another setting on Desktop. Save the proxy with a new bypass list,
+  then with another host but the old password marker. Repeat a read and a write
+  from the second device.
+- **Expected:** Desktop shows each change without a restart, and neither side undoes
+  the other's field. Services report only whether a key exists. The proxy keeps its
+  password for the same address and asks for it again for another. The second
+  device is refused. No key or password appears in a result, event, error or log.
+- **Automation:** `apps/desktop/test/racp-admin-operations.test.mjs` runs every
+  operation over a paired connection with sentinel secrets; the client page is
+  covered when it ships.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-direct-host: Reach a pi-host without SSH
 
 - **Preconditions:** Two machines on one network, an isolated Desktop profile, and

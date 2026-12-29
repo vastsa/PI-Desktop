@@ -548,6 +548,8 @@ export function useAppShellRuntime() {
     // Host-originated settings writes (plugin `app.setTheme`) must reach the
     // renderer store or the shell keeps painting the previous preference.
     return api.onSettingsChanged((patch) => {
+      // A paired device saved settings: a stale snapshot here would undo them.
+      if (patch.refresh === true) void useAppStore.getState().refreshProviders().catch(() => undefined);
       const style = patch.subagentStyle;
       const stylePatch = isSubagentStyle(style) ? { subagentStyle: style } : undefined;
       if (patch.theme === undefined && !stylePatch) return;

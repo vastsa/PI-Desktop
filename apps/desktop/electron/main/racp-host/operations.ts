@@ -15,6 +15,7 @@ import {
   type HostSessionRecord,
 } from "@pi-desktop/host-runtime";
 import { LanError } from "../lan-webui/ports";
+import { createAdminOperations } from "./admin";
 import type { RacpCatalogAccess, RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import { IPC, RACP_DEFAULT_LIMITS, type RacpProjectSummary } from "@pi-desktop/shared";
 
@@ -32,6 +33,8 @@ export type DesktopOperationsDeps = {
   /** Resolves an id from `project/catalog`. */
   projectPath?(projectId: string): Promise<string>;
   browseRoot?: string;
+  /** A device changed app settings: Desktop must re-read them before its next save. */
+  settingsChanged(): void;
 };
 
 type ProjectRow = { id: number | string; path: string; name?: string };
@@ -135,6 +138,7 @@ export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOp
     },
     ...(deps.catalog ? { catalog: wireCatalog(deps.catalog) } : {}),
     ...(deps.admitTurn ? { admitTurn: (sessionId: string) => deps.admitTurn!(sessionId).catch(wireError) } : {}),
+    admin: createAdminOperations({ invoke, changed: deps.settingsChanged }),
     devices: deps.devices,
     revokeDevice: deps.revokeDevice,
   };

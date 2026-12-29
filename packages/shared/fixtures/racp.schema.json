@@ -8069,6 +8069,684 @@
           }
         }
       }
+    },
+    "provider/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "provider/reorder": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id",
+          "targetId",
+          "placement"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "before"
+              },
+              {
+                "type": "string",
+                "const": "after"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "provider/create": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "vendorKey": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "native"
+              },
+              {
+                "type": "string",
+                "const": "openai_compatible"
+              },
+              {
+                "type": "string",
+                "const": "custom"
+              }
+            ]
+          },
+          "protocol": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "baseUrl": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "authKind": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 2000
+          },
+          "defaultModelId": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "secretValue": {
+            "type": "string",
+            "maxLength": 16384
+          },
+          "apiStyle": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "oauthAccountLabel": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "headers": {
+            "type": "object",
+            "patternProperties": {
+              "^.*$": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            }
+          },
+          "supportsReasoning": {
+            "type": "boolean"
+          },
+          "supportedThinkingLevels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32
+          },
+          "contextWindow": {
+            "type": "number"
+          },
+          "maxOutputTokens": {
+            "type": "number"
+          },
+          "temperature": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/update": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "vendorKey": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "native"
+              },
+              {
+                "type": "string",
+                "const": "openai_compatible"
+              },
+              {
+                "type": "string",
+                "const": "custom"
+              }
+            ]
+          },
+          "protocol": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "baseUrl": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "authKind": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 2000
+          },
+          "defaultModelId": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "secretValue": {
+            "type": "string",
+            "maxLength": 16384
+          },
+          "apiStyle": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "oauthAccountLabel": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "headers": {
+            "type": "object",
+            "patternProperties": {
+              "^.*$": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            }
+          },
+          "supportsReasoning": {
+            "type": "boolean"
+          },
+          "supportedThinkingLevels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32
+          },
+          "contextWindow": {
+            "type": "number"
+          },
+          "maxOutputTokens": {
+            "type": "number"
+          },
+          "temperature": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/setModelContextPercent": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "providerId",
+          "modelId",
+          "percent"
+        ],
+        "properties": {
+          "providerId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modelId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/delete": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "provider/setSecret": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "secretValue": {
+            "type": "string",
+            "maxLength": 16384
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/testConnection": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/listModels": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "providerId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseUrl": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "apiKey": {
+            "type": "string",
+            "maxLength": 16384
+          },
+          "apiStyle": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "headers": {
+            "type": "object",
+            "patternProperties": {
+              "^.*$": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            }
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "cache"
+              },
+              {
+                "type": "string",
+                "const": "refresh"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/lookupModel": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "modelId"
+        ],
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "baseUrl": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "providerId": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "vendorKey": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "provider/refreshModelCatalog": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "provider/modelCatalogStatus": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "plugin/providerCatalog": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "modelConfig/importScan": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "modelConfig/importRun": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "setting/get": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "setting/set": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "patch"
+        ],
+        "properties": {
+          "patch": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "network/testProxy": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "settings"
+        ],
+        "properties": {
+          "settings": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "commandShell/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "secret/set": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "secretRef",
+          "value"
+        ],
+        "properties": {
+          "secretRef": {
+            "type": "string",
+            "const": "secret:app:typesafe-jev"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 16384
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "secret/delete": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "secretRef"
+        ],
+        "properties": {
+          "secretRef": {
+            "type": "string",
+            "const": "secret:app:typesafe-jev"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "secret/has": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "secretRef"
+        ],
+        "properties": {
+          "secretRef": {
+            "type": "string",
+            "const": "secret:app:typesafe-jev"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "has"
+        ],
+        "properties": {
+          "has": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "jev/test": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "apiKey"
+        ],
+        "properties": {
+          "apiKey": {
+            "type": "string",
+            "maxLength": 16384
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
     }
   }
 }
