@@ -1021,7 +1021,7 @@ function LocalWorkPanel({
                         id={`work-panel-tab-${tab.id}`}
                         aria-selected={selected}
                         aria-controls={`work-panel-surface-${tab.id}`}
-                        tabIndex={selected ? 0 : -1}
+                        tabIndex={selected || (activeTabId === null && tabs[0]?.id === tab.id) ? 0 : -1}
                         aria-grabbed={draggingTabId === tab.id}
                         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                         className="work-panel-tab-button"

@@ -89,6 +89,11 @@ Status: Automated (unit / component / Electron E2E):
 - Close the entry locally and switch twice: it stays closed there, not elsewhere.
   Close the final entry in A. A fresh same-project C still gets the tab with a
   collapsed dock; a session in another project does not.
+- Expanding C manually shows the default launcher, with File Manager available
+  but not selected. The inactive tab is keyboard reachable; explicitly choosing
+  it selects one existing tab, and collapsing and reopening C restores that
+  selection. A late plugin catalog likewise adds the entry without activating
+  it.
 - Automated path: `node scripts/e2e-project-file-manager-tab.mjs`.
 
 ## E2E-SIDEBAR-upgrade-layout-recovery
