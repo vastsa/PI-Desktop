@@ -899,3 +899,34 @@ test("delayed consumption of a rejected outbox load stays observed and fails ope
   const child = spawnSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8" });
   assert.equal(child.status, 0, child.stderr || child.stdout);
 });
+
+test("settling a session waits for its rows but never beyond the limit", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const outbox = new PersistenceOutbox(dir, silent);
+  const acknowledge = [];
+  const host = { isAvailable: () => true, call: () => new Promise((resolve) => acknowledge.push(resolve)) };
+  const getHost = () => host;
+  const row = (id) => outbox.enqueue({ key: `message:s:${id}`, sessionId: "s", message: { id } }, getHost);
+  const until = async (ready) => { while (!ready()) await new Promise((resolve) => setTimeout(resolve, 1)); };
+
+  // The row is queued in the same tick, as `message_end` and `agent_end` arrive.
+  void row("final");
+  let settled = false;
+  const settling = outbox.settleSession("s", getHost, 10_000).then(() => { settled = true; });
+  await until(() => acknowledge.length === 1);
+  assert.equal(settled, false);
+  acknowledge[0]({});
+  await settling;
+  assert.equal(outbox.size(), 0);
+
+  await row("stuck");
+  await outbox.settleSession("other", getHost, 10_000);
+  await outbox.settleSession("s", getHost, 5);
+  assert.equal(outbox.size(), 1, "an unacknowledged row stays queued");
+  await until(() => acknowledge.length === 2);
+  acknowledge[1]({});
+  // Also covers the queue file, which is rewritten after the acknowledgement.
+  await outbox.flush(getHost);
+  assert.equal(outbox.size(), 0);
+});
