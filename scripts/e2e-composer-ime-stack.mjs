@@ -72,8 +72,8 @@ app.whenReady().then(async () => {
     const js = expression => window.webContents.executeJavaScript(expression);
     const input = (method, params) => window.webContents.debugger.sendCommand("Input." + method, params);
     const state = () => js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(globalThis.composerImeState()))))");
-    const reset = async (text = "") => {
-      await js("globalThis.composerImeSetDraft(" + JSON.stringify(text) + ")");
+    const reset = async (text = "", withFileChip = false) => {
+      await js("globalThis.composerImeSetDraft(" + JSON.stringify(text) + "," + withFileChip + ")");
       await state();
     };
     const expectText = (snapshot, expected, label) => {
@@ -117,6 +117,24 @@ app.whenReady().then(async () => {
     await reset("、保留");
     await input("insertText", { text: "你" });
     expectText(await state(), "、保留你", "a draft replacement must release the old composition origin");
+    // A new render replaces the editor's text nodes and restores its caret.
+    await reset('Read @"my notes.md"');
+    assert.deepEqual((await state()).mentions, ['@"my notes.md"']);
+    // The file chip is in the middle of a quoted candidate; neither side may paint.
+    await reset('Read @before.md and @"see \uFFFC below"', true);
+    const withChip = await state();
+    assert.match(withChip.dom, /notes\.md/);
+    assert.deepEqual(withChip.mentions, ['@before.md']);
+    // Undo can restore block wrappers. Exercise that DOM shape without relying
+    // on a platform-specific Chromium edit history to produce it.
+    await reset();
+    await js("(() => { const editor = document.querySelector('.composer-input');" +
+      "editor.innerHTML = " + JSON.stringify('<div>First line<div>@"my notes.md"</div></div>') + ";" +
+      "editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' })); })()");
+    const multiline = await state();
+    assert.equal(multiline.value, 'First line\\n@"my notes.md"');
+    assert.deepEqual(multiline.mentions, ['@"my notes.md"']);
+    result.syntaxPaint = true;
     result.nativeComposition = true;
     console.log("COMPOSER_IME_STACK_PROBE " + JSON.stringify(result));
     app.exit(result && result.ok ? 0 : 1);
@@ -161,7 +179,11 @@ app.whenReady().then(async () => {
       `  step ${String(step.label).padEnd(20)} draft=${JSON.stringify(step.draftValue)} composing=${step.composing} -> open=${step.open} hasItems=${step.hasItems} mode=${step.mode} query=${JSON.stringify(step.query)}`,
     );
   }
-  console.log("COMPOSER_IME_STACK_PROBE " + JSON.stringify({ ok: result.ok, nativeComposition: result.nativeComposition }));
+  console.log("COMPOSER_IME_STACK_PROBE " + JSON.stringify({
+    ok: result.ok,
+    nativeComposition: result.nativeComposition,
+    syntaxPaint: result.syntaxPaint,
+  }));
   assert.equal(code, 0, output.slice(-6000));
   assert.equal(result.ok, true, "the slash menu did not reopen after the IME draft was cleared");
 } finally {

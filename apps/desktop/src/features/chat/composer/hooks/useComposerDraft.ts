@@ -47,6 +47,7 @@ import {
   pruneWorkspaceReferences,
 } from "../draft-workspace";
 import type { ComposerPrefill } from "../model";
+import { clearComposerSyntax, paintComposerSyntax } from "../composer-syntax-paint";
 import { useComposerImagePreview, type ComposerImagePreviewController } from "./useComposerImagePreview";
 
 import { attachImageTokens } from "../image-attachments";
@@ -340,6 +341,7 @@ export function useComposerDraft({
       (token) => openSessionReferenceRef.current(token),
     );
     editorValueRef.current = nextValue;
+    paintComposerSyntax(element);
   };
 
   // An empty last line needs a break of its own: Chromium drops the draft's last
@@ -353,13 +355,17 @@ export function useComposerDraft({
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    if (editorValueRef.current === value) return;
-    paintCurrentDraft(element, value);
-    const pendingCaret = pendingEditorCaretRef.current;
-    if (pendingCaret !== null) {
-      pendingEditorCaretRef.current = null;
-      setEditorCaret(element, pendingCaret);
+    if (editorValueRef.current === value) {
+      paintComposerSyntax(element);
+    } else {
+      paintCurrentDraft(element, value);
+      const pendingCaret = pendingEditorCaretRef.current;
+      if (pendingCaret !== null) {
+        pendingEditorCaretRef.current = null;
+        setEditorCaret(element, pendingCaret);
+      }
     }
+    return clearComposerSyntax;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- callback closes over refs
   }, [value, referenceByToken]);
 

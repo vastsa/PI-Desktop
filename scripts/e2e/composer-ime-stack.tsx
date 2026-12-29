@@ -19,17 +19,18 @@ import { useComposerCompletions } from "../../apps/desktop/src/features/chat/com
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
 import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
 import { api } from "../../apps/desktop/src/lib/api";
-import { editorSelectionRange, setEditorCaret } from "../../apps/desktop/src/features/chat/composer/editor";
+import { createFileReference, editorSelectionRange, nextChipToken, setEditorCaret } from "../../apps/desktop/src/features/chat/composer/editor";
 
 declare global {
   var composerImeStackProbe: () => Promise<unknown>;
-  var composerImeSetDraft: (text: string) => void;
+  var composerImeSetDraft: (text: string, withFileChip?: boolean) => void;
   var composerImeState: () => {
     value: string;
     dom: string;
     caret: number;
     composing: boolean;
     open: boolean;
+    mentions: string[];
   };
 }
 
@@ -79,9 +80,15 @@ function Fixture() {
   });
   draftValue = draft.value;
   draftComposing = draft.composing;
-  globalThis.composerImeSetDraft = (text) => {
+  globalThis.composerImeSetDraft = (text, withFileChip) => {
     draft.setComposing(false);
-    draft.applyEditorDraft(text, [], text.length);
+    if (withFileChip) {
+      const token = nextChipToken();
+      const file = createFileReference("notes.md", "notes.md", "s1", { token });
+      draft.applyEditorDraft(text.replace("\uFFFC", token), [file], text.length);
+    } else {
+      draft.applyEditorDraft(text, [], text.length);
+    }
   };
   acState = {
     open: completions.ac.open,
@@ -139,6 +146,7 @@ globalThis.composerImeState = () => ({
   caret: editorSelectionRange(editor()).start,
   composing: draftComposing,
   open: acState.open,
+  mentions: [...(CSS.highlights.get("composer-mention") ?? [])].map(String),
 });
 
 /**

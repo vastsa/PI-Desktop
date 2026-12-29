@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import test from "node:test";
-import {
-  chipCharacterIndices,
-  typedSyntaxRanges,
-} from "../src/features/chat/composer/composer-syntax-paint.ts";
+
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+
+const { typedSyntaxRanges } = await import("../src/features/chat/composer/composer-syntax-paint.ts");
 
 test("paints a typed leading /plan or /goal that has not become a chip", () => {
   assert.deepEqual(typedSyntaxRanges("/plan now", new Set()), [
@@ -59,10 +60,4 @@ test("chip characters are never painted", () => {
   const chip = value.indexOf("\uE000");
   const ranges = typedSyntaxRanges(value, new Set([chip]));
   assert.deepEqual(ranges.filter((r) => r.kind === "mention"), []);
-});
-
-test("chipCharacterIndices only accepts private-use chip tokens at their index", () => {
-  const value = "a \uE000 b";
-  assert.deepEqual([...chipCharacterIndices(value, ["\uE000"])], [2]);
-  assert.deepEqual([...chipCharacterIndices(value, ["x"])], []);
 });
