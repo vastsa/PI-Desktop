@@ -10,6 +10,7 @@ import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
 import { capabilityOperations } from "./capabilities.js";
 import { pluginOperations } from "./plugins.js";
 import { scheduledOperations } from "./scheduled.js";
+import { systemOperations } from "./system.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
@@ -51,6 +52,7 @@ export const adminOperations = {
   ...capabilityOperations,
   ...pluginOperations,
   ...scheduledOperations,
+  ...systemOperations,
   "provider/list": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ providers: ProviderPublic[] }>(),
   }),

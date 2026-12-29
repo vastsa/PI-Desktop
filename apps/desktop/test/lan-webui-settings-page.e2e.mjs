@@ -65,6 +65,8 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
   const installs = (id, more) => fixture.racpHost.observeEvent(IPC.event.pluginInstallProgress, { pluginId: id, version: "2.0.0", phase: "download", attempt: 1, attempts: 2, source: "mirror-a", ...more });
   const instructions = { scope: "global", path: "/x/AGENTS.md", content: "Be brief.", exists: true };
   const received = [];
+  const update = { mode: "in-app", preference: "manual", defaultPreference: "manual", automaticSupported: true, channel: "stable", status: "idle", currentVersion: "1.2.3", releasesUrl: "https://example.com/releases" };
+  const storage = { cacheBytes: 5 * 1024 * 1024 };
   const tasks = [{ id: "task-1", title: "Nightly check", prompt: "Look for regressions", cadence: "daily", schedule: { hour: 9, minute: 0, weekday: 0 }, mode: "agent", enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01", nextRunAt: "2030-01-01T09:00:00Z", workspacePath: "/work/a", permissionMode: "ask" }];
   const runs = [{ id: "run-1", taskId: "task-1", sessionId: "s-a1", status: "completed", errorCode: null, startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:01:00Z" }];
   const uploaded = [];
@@ -107,6 +109,24 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.pluginServices]: () => [],
     [IPC.invoke.projectList]: () => ({ projects: [{ id: 1, path: "/work/a", name: "Alpha", pinned: false, createdAt: 0, lastOpenedAt: 1 }] }),
     [IPC.invoke.sessionList]: () => ({ sessions: [{ id: "s-a1", title: "Fix login", projectPath: "/work/a", mode: "agent", updatedAt: "2026-11-01" }] }),
+    [IPC.invoke.updatesGetState]: () => ({ ...update }),
+    [IPC.invoke.updatesCheck]: () => {
+      Object.assign(update, { status: "available", availableVersion: "2.0.0" });
+      fixture.racpHost.observeEvent(IPC.event.updatesState, update);
+      return { ...update };
+    },
+    [IPC.invoke.updatesDownload]: async () => {
+      Object.assign(update, { status: "downloading", progressPercent: 40 });
+      fixture.racpHost.observeEvent(IPC.event.updatesState, update);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      Object.assign(update, { status: "downloaded" });
+      fixture.racpHost.observeEvent(IPC.event.updatesState, update);
+      return { ...update };
+    },
+    [IPC.invoke.storageGet]: () => ({ dataPath: "/data/pi", browserPath: "/data/pi", managed: true, cacheBytes: storage.cacheBytes, pendingPath: null, lastError: null, backupPaths: [] }),
+    // The computer restarts: every connection drops, and the cache is gone afterwards.
+    [IPC.invoke.storageClearCache]: () => { setTimeout(() => { storage.cacheBytes = 0; void fixture.racpHost.closeDevice(`lan:${device}`, { revoked: false }); }, 500); },
+    [IPC.invoke.browserCookiesStatus]: () => ({ supported: true, profiles: [{ id: "Default", name: "Personal" }] }),
     [IPC.invoke.scheduledList]: () => ({ tasks: structuredClone(tasks) }),
     [IPC.invoke.scheduledListRuns]: () => ({ runs: structuredClone(runs) }),
     [IPC.invoke.scheduledCreate]: (input) => { const task = { ...tasks[0], ...input, id: `task-${tasks.length + 1}` }; tasks.push(task); return { task }; },
@@ -141,7 +161,7 @@ async function open(t, script, { roles, width = 390, height = 844 } = {}) {
     [IPC.invoke.agentInstructionsGet]: () => ({ global: instructions }),
     [IPC.invoke.agentInstructionsSave]: ({ content }) => ({ file: Object.assign(instructions, { content }) }),
   }, received);
-  const { page } = await fixture.pair("Browser", roles);
+  const { id: device, page } = await fixture.pair("Browser", roles);
   const [name, value] = page.cookie().split("=");
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "webui-settings-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
@@ -163,7 +183,9 @@ app.whenReady().then(async () => {
     const steps = ${JSON.stringify(script)};
     const results = [];
     for (const step of steps) {
-      results.push(await webContents.executeJavaScript("(async () => {" + ${JSON.stringify(helpers)} + step + "})()"));
+      const loaded = step.reloads && new Promise((resolve) => webContents.once("did-finish-load", resolve));
+      results.push(await webContents.executeJavaScript("(async () => {" + ${JSON.stringify(helpers)} + (step.reloads ?? step) + "})()"));
+      await loaded;
       const directory = process.env.WEBUI_SHOTS;
       if (directory) writeFileSync(path.join(directory, "settings-${width}-" + ++shot + ".png"), (await webContents.capturePage()).toPNG());
     }
@@ -210,7 +232,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
       `await tab("Behavior"); await new Promise((resolve) => setTimeout(resolve, 600)); return { overflow: overflow(), covered: covered(), text: document.querySelector(".settings-content").innerText.slice(0, 1500) };`,
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
-    assert.equal(results[0].tabs, 7);
+    assert.equal(results[0].tabs, 9);
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");
@@ -358,6 +380,28 @@ test("an owner creates, runs and pauses a scheduled task from a phone", { timeou
   assert.equal(tasks[0].enabled, false);
   assert.deepEqual([tasks[1].title, tasks[1].prompt, tasks[1].workspacePath, tasks[1].permissionMode], ["Weekly report", "Summarise the week", "/work/a", "ask"]);
   assert.equal(channels(received, IPC.invoke.scheduledExecute).length, 1);
+});
+
+test("an owner updates the computer and clears its cache from a phone", { timeout: 60_000 }, async (t) => {
+  const seen = "await new Promise((resolve) => setTimeout(resolve, 300)); return { overflow: overflow(), covered: covered(), text: document.documentElement.innerText };";
+  const press = (label) => `(await wait(() => [...document.querySelectorAll(".settings-content button")].find((button) => new RegExp(${JSON.stringify(label)}, "i").test(button.innerText.trim()) && !button.disabled), ${JSON.stringify(label)})).click();`;
+  const { results, problems, received } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("Info"); await wait(() => document.querySelector(".about-update-panel"), "updates"); ${seen}`,
+    `${press("check")} ${press("^download")} await wait(() => document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "40", "the progress"); ${seen}`,
+    `await wait(() => /restart/i.test(document.querySelector(".about-update-actions").innerText), "the finished download"); ${seen}`,
+    `await tab("System"); await wait(() => document.querySelector(".settings-content").innerText.includes("5 MiB"), "the storage"); ${seen}`,
+    { reloads: `${press("^clear cache")} ${press("restart")} return { overflow: 0, covered: [], text: "" };` },
+    `await wait(() => document.querySelector(".model-provider-row"), "the reloaded page"); await tab("System"); await wait(() => /\\b0 B\\b/.test(document.querySelector(".settings-content").innerText), "the empty cache"); ${seen}`,
+  ]);
+  assert.deepEqual(problems.filter((problem) => !/WebSocket/.test(problem)), []);
+  for (const [index, { overflow, covered, text }] of results.entries()) {
+    assert.ok(overflow <= 0, `no sideways scroll in step ${index + 1}: ${overflow}`);
+    assert.deepEqual(covered, [], `step ${index + 1}`);
+    assert.doesNotMatch(text, /only available on the computer|Choose location|Developer|Open logs|LAN WebUI/i);
+  }
+  assert.match(results[0].text, /1\.2\.3/);
+  assert.match(results[3].text, /Personal/);
+  assert.equal(channels(received, IPC.invoke.storageClearCache).length, 1);
 });
 
 test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {

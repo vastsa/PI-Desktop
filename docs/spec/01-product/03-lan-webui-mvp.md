@@ -516,7 +516,7 @@ A device with Full control sees **Settings** in the menu and rail. It opens
 `/settings.html`, a separate page built from Desktop's own Settings components,
 with a bridge that maps each IPC channel they use to one RACP operation. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
-**MCP** and **Subagents**; a destination is added when its operations exist, and a
+**MCP**, **Subagents**, **System** and **Info**; a destination is added when its operations exist, and a
 control without one is not shown. File dialogs and the file manager stay on the
 computer. A switch at the top opens **Extensions** and **Scheduled**, Desktop's own
 pages.
@@ -537,6 +537,12 @@ pages.
   or password appears as `********`; one with an unclear name is shown.
 - Scheduled tasks can be created, edited, paused, run and deleted. Times follow the
   computer. A run shows its text here and opens as a conversation.
+- Updates can be checked, downloaded and installed; the cache and old storage
+  backups can be removed. The computer restarts for the last three, and the page
+  reloads once it is back. Moving the storage directory, pairing devices, logs and
+  developer tools stay on the computer.
+- Importing Chrome cookies needs someone at the computer when macOS asks for the
+  keychain. Only profile names and counts reach this device.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill
   the window and fields use 16 px text. Theme follows the browser.
 - A device without Full control gets an explanation and reads nothing. An unpaired

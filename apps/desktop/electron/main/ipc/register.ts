@@ -276,6 +276,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     }
   };
 
+  const handleMainWindow = (channel: string, fn: (...args: any[]) => Promise<any>) => {
+    ipcHandlers.set(channel, fn);
+    handleWithEvent(channel, async (event, ...args) => {
+      assertMainWindowSender(event);
+      return fn(...args);
+    });
+  };
+
   const optionalWorkspaceRoot = async (): Promise<string | null> => {
     const currentHost = getHost();
     if (!currentHost) return null;
@@ -293,6 +301,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     ipcMain,
     handle,
     handleWithEvent,
+    handleMainWindow,
     assertMainWindowSender,
   };
 

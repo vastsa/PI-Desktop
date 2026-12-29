@@ -81,6 +81,7 @@ async function setup(t, { roles, failing = false } = {}) {
     [IPC.invoke.pluginList]: () => ({ plugins: [structuredClone(plugin)] }),
     [IPC.invoke.pluginServices]: () => [],
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^scheduled[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     [IPC.invoke.scheduledExecute]: () => ({ sessionId: "s-run", runId: "run-1" }),
     [IPC.invoke.projectList]: () => ({ projects: [{ id: 1, path: "/work/a", name: "a", pinned: false, createdAt: 0, lastOpenedAt: 0 }] }),
     [IPC.invoke.sessionList]: () => ({ sessions: [
@@ -210,6 +211,17 @@ const calls = [
   ["scheduled/execute", { id: "task-1" }],
   ["scheduled/listRuns", { taskId: "task-1", limit: 200 }],
   ["scheduled/targets", {}],
+  ["update/getState", {}],
+  ["update/check", {}],
+  ["update/download", {}],
+  ["update/install", {}],
+  ["update/dismiss", {}],
+  ["storage/get", {}],
+  ["storage/clearCache", { language: "en" }],
+  ["storage/removeBackup", { language: "en" }],
+  ["browserCookie/status", {}],
+  ["browserCookie/import", { profile: "Default" }],
+  ["browserCookie/clear", {}],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -466,4 +478,33 @@ test("a phone runs a scheduled task and reads what it wrote", async (t) => {
   assert.ok(session.messages.every(({ id, role, content }) => id && role && typeof content === "string"));
   await assert.rejects(page.call("scheduled/create", { prompt: "x", permissionMode: "bypass" }), { code: "INVALID_ARGUMENT" });
   await assert.rejects(page.call("scheduled/update", { id: "task-1", lastRunAt: "x" }), { code: "INVALID_ARGUMENT" });
+});
+
+test("an update is installed only once downloaded, after the phone has its answer", async (t) => {
+  const { handlers, pair } = await setup(t);
+  const { invoke, on } = await openPage(pair);
+  const state = { mode: "in-app", status: "available", currentVersion: "1.0.0" };
+  const received = [];
+  const states = [];
+  handlers.set({ [IPC.invoke.updatesGetState]: () => ({ ...state }), [IPC.invoke.updatesInstall]: () => ({ ok: true }) }, received);
+  on(IPC.event.updatesState, (next) => states.push(next.status));
+  await assert.rejects(invoke(IPC.invoke.updatesInstall), { code: "CONFLICT" });
+  state.status = "downloaded";
+  assert.deepEqual(await invoke(IPC.invoke.updatesInstall), { accepted: true });
+  const installs = () => received.filter(([channel]) => channel === IPC.invoke.updatesInstall).length;
+  assert.equal(installs(), 0, "the answer goes out first");
+  while (!installs()) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(states, []);
+});
+
+test("update progress reaches the page as the state it lists", { timeout: 5_000 }, async (t) => {
+  const { handlers, pair, racpHost } = await setup(t);
+  const { on } = await openPage(pair);
+  const reads = [];
+  let percent = 0;
+  handlers.set({ [IPC.invoke.updatesGetState]: () => { reads.push(percent); return { status: "downloading", progressPercent: percent }; } }, []);
+  const seen = new Promise((resolve) => on(IPC.event.updatesState, ({ progressPercent }) => progressPercent === 50 && resolve()));
+  for (percent = 1; percent < 50; percent += 1) racpHost.observeEvent(IPC.event.updatesState, {});
+  await seen;
+  assert.ok(reads.length <= 2, `one notice covers a burst: ${reads.length}`);
 });

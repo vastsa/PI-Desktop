@@ -14,6 +14,7 @@ import { createCapabilityOperations } from "./capabilities";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
 import { createScheduledOperations } from "./scheduled";
+import { createSystemOperations } from "./system";
 import { createVendorLogins } from "./vendor-login";
 
 /** Files a device uploaded for the Host itself. */
@@ -63,6 +64,7 @@ export function createAdminOperations({ invoke, uploads, changed }: { invoke: In
     ...mcpLogins.operations,
     ...plugins.operations,
     ...createScheduledOperations(invoke),
+    ...createSystemOperations(invoke),
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),

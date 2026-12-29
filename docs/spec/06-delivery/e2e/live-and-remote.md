@@ -1185,6 +1185,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `lan-webui-settings-page.e2e.mjs` for the phone page.
 - **Acceptance:** C, E.
 
+### E2E-RACP-system: Update and maintain the computer from a phone
+
+- **Preconditions:** A packaged Desktop with an update available, and a paired phone
+  with Full control.
+- **Steps:** Check, download and install the update from Info. Clear the cache from
+  System. Import cookies with and without someone at the computer.
+- **Expected:** Progress moves on the phone. The computer restarts, and the phone
+  reconnects by itself and shows the new version and the empty cache. Moving the
+  storage directory is not offered.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and the order of
+  answer and restart; `lan-webui-settings-page.e2e.mjs` for the phone page and
+  reconnection. A real update stays manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

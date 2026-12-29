@@ -115,6 +115,15 @@ const routes: Record<string, Route> = {
     if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
     return { ok: true };
   },
+  [invoke.updatesGetState]: same("update/getState"),
+  [invoke.updatesCheck]: same("update/check"),
+  [invoke.updatesDownload]: same("update/download"),
+  [invoke.updatesDismiss]: same("update/dismiss"),
+  [invoke.updatesOpenReleases]: async (call) => { window.open((await call("update/getState", {})).releasesUrl, "_blank", "noopener,noreferrer"); return { ok: true }; },
+  [invoke.storageGet]: same("storage/get"),
+  [invoke.browserCookiesStatus]: same("browserCookie/status"),
+  [invoke.browserCookiesImport]: once("browserCookie/import"),
+  [invoke.browserCookiesClear]: same("browserCookie/clear"),
   [invoke.scheduledList]: same("scheduled/list"),
   [invoke.scheduledCreate]: once("scheduled/create"),
   [invoke.scheduledUpdate]: same("scheduled/update"),
@@ -145,8 +154,16 @@ export function changedSettings(next: AppSettings, before: AppSettings): Partial
 const REQUEST_MS = 60_000;
 const INSTALL_MS = 15 * 60_000;
 const TARGETS_MS = 60_000;
+/** Downloads, and an import that waits for the computer's keychain prompt. */
+const LONG = new Set<RacpOperation>(["market/applyUpdates", "update/download", "browserCookie/import"]);
+/** The Host answers, then restarts. */
+const RESTARTS = new Map<string, RacpOperation>([
+  [invoke.updatesInstall, "update/install"], [invoke.storageClearCache, "storage/clearCache"], [invoke.storageRemoveBackup, "storage/removeBackup"],
+]);
 
 export function createRacpBridge({ call: request, ...options }: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string;
+  /** The Host has agreed to restart; what the page shows is out of date once it is back. */
+  restarting?(): void;
   /** Let the user choose a file on this device and upload it; `null` when they do not. */
   uploadPicked?(accept: string): Promise<string | null>;
 }) {
@@ -154,7 +171,7 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
   const emit = (channel: string, payload: unknown) => { for (const listener of listeners.get(channel) ?? []) listener(payload); };
 
   const call: RacpCall = (operation, params, key, timeoutMs) =>
-    request(operation, params, key, timeoutMs ?? (operation === "market/applyUpdates" ? INSTALL_MS : REQUEST_MS));
+    request(operation, params, key, timeoutMs ?? (LONG.has(operation) ? INSTALL_MS : REQUEST_MS));
   /** Installs this page is waiting for. */
   const installing = new Set<string>();
   async function followInstalls(): Promise<void> {
@@ -204,6 +221,12 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
   };
 
   async function run(channel: string, args: unknown[]): Promise<unknown> {
+    const restart = RESTARTS.get(channel);
+    if (restart) {
+      const result = await call(restart, (args[0] ?? {}) as RacpParams<typeof restart>);
+      options.restarting?.();
+      return result;
+    }
     if (channel === invoke.sessionList) return { sessions: (await readTargets()).sessions };
     if (channel === invoke.projectList) return { projects: (await readTargets()).projects };
     if (channel === invoke.settingsSet) {
@@ -259,6 +282,7 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
     hostChanged(topic?: string) {
       if (!topic || topic === "provider" || topic === "mcp") followLogins();
       if (topic === "pluginInstall") void followInstalls().catch(() => undefined);
+      if (!topic || topic === "update") void call("update/getState", {}).then((state) => emit(event.updatesState, state)).catch(() => undefined);
       if (!topic || topic === "plugin") emit(event.pluginChanged, {});
     },
     bridge: {
