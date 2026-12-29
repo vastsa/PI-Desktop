@@ -15,8 +15,7 @@ import {
   type HostSessionRecord,
 } from "@pi-desktop/host-runtime";
 import { LanError } from "../lan-webui/ports";
-import { createAdminOperations } from "./admin";
-import type { RacpCatalogAccess, RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
+import type { RacpAdminAccess, RacpCatalogAccess, RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import { IPC, RACP_DEFAULT_LIMITS, type RacpProjectSummary } from "@pi-desktop/shared";
 
 export type RacpHostLink = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
@@ -33,14 +32,13 @@ export type DesktopOperationsDeps = {
   /** Resolves an id from `project/catalog`. */
   projectPath?(projectId: string): Promise<string>;
   browseRoot?: string;
-  /** A device changed app settings: Desktop must re-read them before its next save. */
-  settingsChanged(): void;
+  admin?: RacpAdminAccess;
 };
 
 type ProjectRow = { id: number | string; path: string; name?: string };
 
 /** Desktop handlers throw `errorCode`; the wire needs a RACP code. */
-function wireError(error: unknown): never {
+export function wireError(error: unknown): never {
   if (error instanceof RacpError) throw error;
   if (error instanceof LanError) throw new RacpError(error.code, error.code);
   const source = error as { errorCode?: string; data?: { errorCode?: string } } | null;
@@ -138,7 +136,7 @@ export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOp
     },
     ...(deps.catalog ? { catalog: wireCatalog(deps.catalog) } : {}),
     ...(deps.admitTurn ? { admitTurn: (sessionId: string) => deps.admitTurn!(sessionId).catch(wireError) } : {}),
-    admin: createAdminOperations({ invoke, changed: deps.settingsChanged }),
+    ...(deps.admin ? { admin: deps.admin } : {}),
     devices: deps.devices,
     revokeDevice: deps.revokeDevice,
   };

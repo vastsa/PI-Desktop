@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * Real-Chromium regression for the composer's empty last line (#2433, #2555).
+ * Real-Chromium regression for the composer's empty last line (#2433, #2555)
+ * and the input's internal scrolling past the seven-line cap (#3231).
  *
  * Mounts the production `useComposerDraft` + `useComposerCompletions` +
  * `ComposerInput` wiring and drives it with CDP keyboard input, the way a user
  * types: three lines, a break inside line 1, then typing and deleting at the
  * draft end. Every step asserts the draft, the painted line count, the caret's
- * draft index and that the editable holds no invisible character.
+ * draft index and that the editable holds no invisible character. A later
+ * section types and places carets past the seven-line height cap and asserts
+ * the input scrolls and keeps the caret inside its visible box.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -113,6 +116,21 @@ app.whenReady().then(async () => {
       }
       return (await state()).caret;
     };
+    // Chromium 150 on darwin restores a selection spanning the undone range
+    // instead of a collapsed caret; the lane asserts the restored draft, so
+    // normalize to the selection end before snapshotting.
+    const normalizeUndoSelection = async () => {
+      await js("getSelection().collapseToEnd()");
+      await frames();
+    };
+    const undoEditor = async () => {
+      window.webContents.undo();
+      await normalizeUndoSelection();
+    };
+    const redoEditor = async () => {
+      window.webContents.redo();
+      await normalizeUndoSelection();
+    };
 
     await js("globalThis.composerTailReset('')");
     await js("document.querySelector('.composer-input').focus()");
@@ -206,9 +224,9 @@ app.whenReady().then(async () => {
     await js("globalThis.composerTailReset('history')");
     await press("Enter");
     await checkEnd("history\\n", "plain Enter with Enter-to-send disabled");
-    window.webContents.undo();
+    await undoEditor();
     await checkEnd("history", "undo a single line break");
-    window.webContents.redo();
+    await redoEditor();
     await checkEnd("history\\n", "redo a single line break");
     await type("r");
     await checkEnd("history\\nr", "continue typing after redo");
@@ -217,11 +235,11 @@ app.whenReady().then(async () => {
     await press("Enter", SHIFT);
     await press("Backspace");
     await checkEnd("abc", "merge a newly created empty last line");
-    window.webContents.undo();
+    await undoEditor();
     await checkEnd("abc\\n", "undo Backspace must restore the empty last line");
-    window.webContents.redo();
+    await redoEditor();
     await checkEnd("abc", "redo Backspace must merge the last line again");
-    window.webContents.undo();
+    await undoEditor();
     await type("x");
     await checkEnd("abc\\nx", "typing after undoing Backspace must land on the restored line");
 
@@ -229,7 +247,7 @@ app.whenReady().then(async () => {
     await clickLine(1);
     await press("Enter", SHIFT);
     expect((await state()).value === "one\\n\\ntwo", "middle break", await state());
-    window.webContents.undo();
+    await undoEditor();
     expect((await state()).value === "one\\ntwo", "undo middle break", await state());
     await clickLine(1);
     await press("Enter");
@@ -244,6 +262,68 @@ app.whenReady().then(async () => {
     await checkEnd("\\n\\n", "two consecutive empty lines");
     await type("x");
     await checkEnd("\\n\\nx", "type after consecutive breaks");
+
+    // Past the seven-line height cap the input itself scrolls and keeps the
+    // caret inside its visible box (#3231).
+    const capLines = Array.from({ length: 10 }, (_, index) => "cap" + (index + 1));
+    await js("globalThis.composerTailReset('')");
+    await js("document.querySelector('.composer-input').focus()");
+    for (const line of capLines) {
+      await type(line);
+      if (line !== capLines[capLines.length - 1]) await press("Enter", SHIFT);
+    }
+    const typedPastCap = await state();
+    expect(typedPastCap.value === capLines.join("\\n"), "typing past the cap must keep all draft lines", typedPastCap);
+    expect(typedPastCap.lineTops.length === 10, "ten draft lines must paint ten line boxes", typedPastCap);
+    expect(typedPastCap.scrollTop > 0, "typing past the cap must scroll the input", typedPastCap);
+    expect(typedPastCap.caretVisible, "the typed caret must stay in the visible box", typedPastCap);
+
+    // Draft restore, history recall and prefill all place the caret through
+    // applyEditorDraft -> setEditorCaret.
+    const longDraft = capLines.map((line) => line.replace("cap", "row")).join("\\n");
+    await js("globalThis.composerTailReset(" + JSON.stringify(longDraft) + ")");
+    const placedAtEnd = await state();
+    expect(placedAtEnd.caret === longDraft.length, "a restored tail caret must land at the draft end", placedAtEnd);
+    expect(placedAtEnd.scrollTop > 0 && placedAtEnd.caretVisible, "a caret placed at the tail must scroll into view", placedAtEnd);
+    await js("globalThis.composerTailReset(" + JSON.stringify(longDraft) + ", 0)");
+    const placedAtHead = await state();
+    expect(placedAtHead.caret === 0, "a restored head caret must land at the draft start", placedAtHead);
+    expect(placedAtHead.scrollTop === 0 && placedAtHead.caretVisible, "a caret placed at the head must stay at the top", placedAtHead);
+
+    // A caret on an empty last line below the fold sits before the tail
+    // placeholder; its collapsed range must still scroll into view.
+    const emptyTailDraft = longDraft + "\\n";
+    await js("globalThis.composerTailReset(" + JSON.stringify(emptyTailDraft) + ")");
+    const emptyTail = await state();
+    expect(emptyTail.caret === emptyTailDraft.length, "an empty tail caret must land at the draft end", emptyTail);
+    expect(emptyTail.scrollTop > 0 && emptyTail.caretVisible, "an empty last line below the fold must still scroll into view", emptyTail);
+
+    // Multiline paste goes through the production insertClipboardText path.
+    await js("globalThis.composerTailReset(" + JSON.stringify("paste seed\\n") + ")");
+    await js("document.querySelector('.composer-input').focus()");
+    const pastedText = "p1\\np2\\np3\\np4\\np5\\np6\\np7\\np8\\np9\\np10\\n";
+    await js("globalThis.composerTailPaste(" + JSON.stringify(pastedText) + ")");
+    const pasted = await state();
+    expect(pasted.value === "paste seed\\n" + pastedText, "a multiline paste must keep the whole draft", pasted);
+    expect(pasted.caret === pasted.value.length, "a paste must leave the caret at the draft end", pasted);
+    expect(pasted.scrollTop > 0 && pasted.caretVisible, "a multiline paste must keep the caret visible", pasted);
+
+    const shotsDir = process.env.PI_COMPOSER_CARET_SHOTS_DIR;
+    if (shotsDir) {
+      const fs = require("node:fs");
+      fs.mkdirSync(shotsDir, { recursive: true });
+      await js("globalThis.composerTailReset(" + JSON.stringify(emptyTailDraft) + ")");
+      await frames();
+      const after = await window.webContents.capturePage();
+      fs.writeFileSync(path.join(shotsDir, "composer-caret-scroll-after.png"), after.toPNG());
+      // Reproduce the pre-fix clipping: overflow-y: hidden cut the input at the
+      // cap and left the tail lines and caret invisible.
+      await js("document.querySelector('.composer-input').style.overflowY = 'hidden'; document.querySelector('.composer-input').scrollTop = 0");
+      await frames();
+      const before = await window.webContents.capturePage();
+      fs.writeFileSync(path.join(shotsDir, "composer-caret-scroll-before.png"), before.toPNG());
+      await js("document.querySelector('.composer-input').style.overflowY = ''");
+    }
 
     if (failures.length > 0) {
       console.error("COMPOSER_TAIL_LINE " + JSON.stringify({ ok: false, failures }));

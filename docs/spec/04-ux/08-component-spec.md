@@ -3651,6 +3651,11 @@ reasoning-level control.
   #728, D624).
 - Empty draft height: `.composer-input` uses `min-height: 3lh`, so an idle
   composer shows three lines of input before it grows with the draft.
+- Draft cap scrolling: `.composer-input` caps at `max-height: 7lh` and scrolls
+  (`overflow-y: auto`) once the draft passes the cap; the input scrolls the
+  caret into view for typing, draft restore, history recall, prefill and
+  multiline paste alike, including a caret on an empty last line, so the caret
+  never rests outside the visible draft area (issue #3231).
 - Scroll stability: The thread scrollport reserves one stable trailing gutter,
   so the transcript does not shift when overflow appears while the minimap
   does not create a matching blank strip on the left.

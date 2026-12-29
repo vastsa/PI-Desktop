@@ -2,6 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Desteklenen eklenti düzenleyicilerini ayrı bir pencereye taşıyıp değişikliklerinizi kaybetmeden yeniden panele yerleştirin.",
+      "Bir eklenti temasını 15 saniye deneyin. Onaylamazsanız önceki tema otomatik olarak geri yüklenir.",
+      "Başka bir yerel projedeki oturumun bağlantısını mesajınıza yapıştırarak konuşmadan bir alıntı paylaşın.",
+      "Bir beceriyi yalnızca bir özel alt aracı için içe aktarmadan önce önizleyin. Diğer roller bu beceriyi devralmaz.",
+      "Tam denetim yetkisi olan eşleştirilmiş bir tarayıcıdan modelleri yönetin, konuşma ve davranış ayarlarını değiştirin.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

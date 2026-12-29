@@ -264,6 +264,7 @@
     onSignOut: (opener) => openSheet(t("signOutConfirm"), [{ icon: "logout", label: t("signOut"), danger: true, run: signOut }], opener),
     menu: (kind, item, title, opener) => openSheet(title, organizeActions(kind, item), opener),
     device: () => state.me?.label ?? "",
+    canManage: () => state.link?.supports("setting/set") ?? false,
   });
   /** What a conversation opened from the new-conversation page does first: send its draft, choose a model or a reasoning level. */
   let handoff = null;

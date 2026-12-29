@@ -5,8 +5,9 @@ import type { ModelConfigImportCandidate } from "../../model-config-import.js";
 import { JEV_API_KEY_SECRET_REF } from "../../secret-refs.js";
 import type { ModelBinding, ModelInfo, ThinkingLevel } from "../../types/models.js";
 import type { PluginProviderCatalogMeta } from "../../types/plugins.js";
-import type { ProviderPublic } from "../../types/providers.js";
+import type { OAuthLoginEvent, OAuthVendor, ProviderPublic } from "../../types/providers.js";
 import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
+import { capabilityOperations } from "./capabilities.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
@@ -45,6 +46,7 @@ export type RacpModelList = { models: ModelInfo[]; source?: string; error?: unkn
 
 /** Settings of the whole installation, for its owner. */
 export const adminOperations = {
+  ...capabilityOperations,
   "provider/list": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ providers: ProviderPublic[] }>(),
   }),
@@ -96,6 +98,29 @@ export const adminOperations = {
   }),
   "provider/modelCatalogStatus": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ status: RacpModelCatalogStatus }>(),
+  }),
+  "provider/oauthVendors": defineOperation({
+    role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ vendors: OAuthVendor[] }>(),
+  }),
+  /** The Host opens no browser: the device shows the vendor's page itself. */
+  "provider/oauthStart": defineOperation({
+    role: "owner", idempotency: "key", params: Type.Object({ vendorId: Id }, strict), result: Type.Object({ loginId: Type.String() }),
+  }),
+  /** Progress after the first `after` events, for the device that started the sign-in. */
+  "provider/oauthEvents": defineOperation({
+    role: "owner", idempotency: "none",
+    params: Type.Object({ loginId: Id, after: Type.Integer({ minimum: 0 }) }, strict), result: typed<{ events: OAuthLoginEvent[] }>(),
+  }),
+  /** Without a value, cancels the sign-in. */
+  "provider/oauthRespond": defineOperation({
+    role: "owner", idempotency: "natural",
+    params: Type.Object({ loginId: Id, promptId: Id, value: Type.Optional(Secret) }, strict), result: OkResult,
+  }),
+  "provider/oauthCancel": defineOperation({
+    role: "owner", idempotency: "natural", params: Type.Object({ loginId: Id }, strict), result: OkResult,
+  }),
+  "provider/oauthDelete": defineOperation({
+    role: "owner", idempotency: "natural", params: Type.Object({ providerId: Id }, strict), result: OkResult,
   }),
   "plugin/providerCatalog": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ entries: PluginProviderCatalogMeta[] }>(),

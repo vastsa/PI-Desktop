@@ -10,6 +10,7 @@ import { terminalOperations, workspaceOperations } from "./workspace.js";
 
 export { adminOperations } from "./admin.js";
 export type { RacpModelCatalogStatus, RacpModelList } from "./admin.js";
+export type { RacpImportCandidate, RacpImportResult, RacpImportScan } from "./capabilities.js";
 export { catalogOperations } from "./catalog.js";
 export { defineOperation } from "./define.js";
 export type { RacpIdempotency, RacpOperationDefinition, RacpOperationRole } from "./define.js";

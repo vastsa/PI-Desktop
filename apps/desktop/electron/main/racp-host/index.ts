@@ -12,11 +12,12 @@ import {
   type ConnectionAuth, type DeviceTokenAuthenticator, type RacpCatalogAccess, type RacpDeviceAccess, type RacpHostOperations,
 } from "@pi-desktop/racp";
 import { base64urlnopad } from "@pi-desktop/racp-client";
-import { IPC, type RacpRole } from "@pi-desktop/shared";
+import { IPC, type McpOAuthLoginEvent, type OAuthLoginEvent, type RacpRole } from "@pi-desktop/shared";
 import type { EncryptionPort } from "../remote/remote-host-registry";
+import { createAdminOperations } from "./admin";
 import { createChangeFeed } from "./change-feed";
 import { createHostIdentity } from "./identity";
-import { createDesktopOperations, type RacpHostLink } from "./operations";
+import { createDesktopOperations, wireError, type RacpHostLink } from "./operations";
 
 export type RacpDevice = { id: string; label: string; roles: readonly RacpRole[] };
 
@@ -52,9 +53,12 @@ const deviceAuth = ({ id, label, roles }: RacpDevice): ConnectionAuth => ({
 
 export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
   const identity = createHostIdentity(deps.dataDir, deps.encryption);
-  const operations = createDesktopOperations({
-    ...deps, settingsChanged: () => deps.sendToRenderer(IPC.event.settingsChanged, { refresh: true }),
+  const admin = createAdminOperations({
+    invoke: <T>(channel: string, ...args: unknown[]) => (deps.invoke(channel, args) as Promise<T>).catch(wireError),
+    // Desktop must re-read its snapshot before its next save.
+    changed: () => deps.sendToRenderer(IPC.event.settingsChanged, { refresh: true }),
   });
+  const operations = createDesktopOperations({ ...deps, admin: admin.operations });
   const feed = createChangeFeed({
     getAgentHost: deps.getAgentHost,
     listSessions: () => operations.sessions.list(),
@@ -154,6 +158,9 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
     },
     observeEvent(channel: string, payload: unknown): void {
       if (!current) return;
+      // Kept before the notice goes out, so the device that asks finds it.
+      if (channel === IPC.event.providersOauth) admin.observeVendorLogin(payload as OAuthLoginEvent);
+      if (channel === IPC.event.mcpOauth) admin.observeMcpLogin(payload as McpOAuthLoginEvent);
       feed.observeEvent(channel);
       if (channel !== IPC.event.agentMessage) return;
       const { sessionId, event } = (payload ?? {}) as { sessionId?: string; event?: { type?: string } };

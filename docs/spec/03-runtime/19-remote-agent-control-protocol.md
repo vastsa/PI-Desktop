@@ -739,6 +739,19 @@ derive from it.
   `commandShell/list`, `plugin/providerCatalog`, `secret/*` and `jev/test`
   require `owner`. Desktop binds them; a Host that does not omits them from
   `operations`. `secret/*` accepts only the app keys a client manages.
+- `mcp/*`, `skill/*`, `subagent/*`, `agent/instructions*` and `projectGroup/list`
+  require `owner`. Environment and header values of an MCP server are replaced by
+  `REDACTED_VALUE` in every result, including import scans, and removed from status
+  text. The marker keeps a saved value only for the same HTTP origin or stdio
+  command. Commands, arguments and URLs are returned as configured.
+- `mcp/importRun` takes its values from the Host's latest scan.
+- `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
+  opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
+  after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the
+  final callback address to the Host's own loopback listener, which checks its
+  state; `ok: false` means it does not belong to this sign-in. Only the device that started a sign-in can
+  read, answer or cancel it. A lost connection does not end it. Answers are
+  write-only.
 - `setting/set` takes `patch`, the changed fields only, and the Host merges them,
   so two open clients do not undo each other. Desktop then re-reads its snapshot.
 - `setting/get` replaces a saved proxy password with a fixed marker. Sending the
