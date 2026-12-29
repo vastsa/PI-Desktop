@@ -1036,6 +1036,12 @@ export class AgentHost {
     })));
   }
 
+  /** The session an open approval or input request belongs to. */
+  sessionOfRequest(id: string): string | undefined {
+    return this.approvals.get(id)?.sessionId ??
+      [...this.states.keys()].find((sessionId) => this.pendingInputRequests(sessionId).some((entry) => entry.input.id === id));
+  }
+
   /** Remove a collaboration delivery from both the live and durable queue. */
   async cancelSessionMessage(principal: Principal, sessionId: string, messageId: string): Promise<boolean> {
     this.requireRole(principal, "turn/cancel");

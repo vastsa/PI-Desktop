@@ -70,9 +70,10 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    off in Settings closes the listener and revokes every pairing. The next
    launch stays off and retains only the last binding for manual enablement.
    Closing a browser tab is not sign-out.
-   **Tool approvals** is on for new pairings and saved devices without a
-   recorded preference. Desktop Settings can turn it off for an individual
-   device. A recorded off setting is preserved on upgrade.
+   Each device has an access level: **View only**, **Operate**, **Operate and
+   approve** or **Full control**. New pairings get Full control, which the pairing
+   dialog states. Desktop can lower it at any time, and an open connection closes
+   at once. Pairings from before access levels move to the nearest one.
 5. Minimizing or hiding Desktop does not stop the service. Phone backgrounding,
    Wi-Fi loss or closing a tab does not stop it. A browser cannot generate a
    pairing code, change its device grant or approve a Plan/Goal. Sleep makes
@@ -109,7 +110,7 @@ The operator supplies a dedicated HTTPS site at `/` and a trusted proxy on
 the Desktop computer. Never publish the LAN pairing port.
 
 The main-window `public` admin actions start, stop, retry, change the password,
-revoke a session or change its tool-approval preference. The optional
+revoke a session or change its access level. The optional
 `publicAccess` view has only enabled/running state, port, devices and error;
 older LAN clients can ignore it. Store the opt-in and password verifier
 separately. Restore the exact loopback binding on restart, never fall back
@@ -119,7 +120,7 @@ Turning access off forgets the verifier and does not touch LAN state.
 `GET /v1/me` advertises `X-PI-WebUI-Auth: password` even on 401 for this
 listener. The HTTPS browser submits `POST /login` with a password and optional
 device label instead of a code. Success returns the same paired state and
-WebUI access as LAN, except that per-device tool approvals start **off**.
+WebUI access as LAN, including Full control by default.
 This is not read-only access and does not override Desktop Auto mode. Public
 sessions last at most 12 hours, do not survive a Desktop restart, and end on
 sign-out, revocation, password change or disable. Only a password change or
@@ -576,5 +577,9 @@ ships. [Unified control](../../adr/racp-unified-control.md) then changes:
 - An outdated page that still calls `/v1/*` receives `410` and asks for a reload.
 - Remote operations still never change the Desktop user's current project,
   session, draft or scroll position.
+- **Shipped first:** both listeners already serve `RACP-WS` to paired browsers at
+  `/v1/racp/ws` for sessions, projects, workspace reads, attachments, approvals
+  and devices, beside the `/v1/*` API the page still uses. Desktop's own changes
+  reach these connections as host events.
 - The migration must keep E2E-269 through E2E-277 passing, updated only where
   the table above changes the expected result.

@@ -20,6 +20,7 @@ import {
   type RacpLimits,
   type RacpOperation,
   type RacpPolicy,
+  type RacpRole,
   type RacpServerCapabilities,
 } from "@pi-desktop/shared";
 import * as Value from "typebox/value";
@@ -66,6 +67,8 @@ export type RacpServerOptions = {
   limits?: Partial<RacpLimits>;
   policy?: Partial<RacpPolicy>;
   maxSendQueueBytes?: number;
+  /** A mutation succeeded, so the Host can refresh its own views. */
+  onMutation?: (mutation: { operation: RacpOperation; subject: string; sessionId?: string }) => void;
   log: (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
   now?: () => number;
   /** Deadline for `connection/initialize` after the socket opened (spec §12). */
@@ -87,6 +90,10 @@ export class RacpConnection {
   initialized = false;
   readonly subscriptions = new Map<string, Subscription>();
   readonly terminals = new Set<string>();
+  /** Device administration in progress on this connection. */
+  administering = 0;
+  /** Its own access changed: answer, then close. */
+  closeAfterResponse = false;
   private readonly pendingServerRequests = new Map<string, ServerRequestWaiter>();
   private serverRequestCounter = 0;
   private closed = false;
@@ -275,26 +282,53 @@ export class RacpServer {
   }
 
   /**
-   * Revoke a device and end its live access: its other connections close at
-   * once, the requesting connection closes after its response is sent, and its
-   * queued turns are canceled. A running turn is untouched (security §11).
+   * End a device's connections. A revoked device also loses its queued turns
+   * and may not return; one whose roles changed reconnects with the new ones.
+   * A running turn is untouched (security §11).
    */
+  async closeDevice(deviceId: string, options: { revoked: boolean }): Promise<void> {
+    if (options.revoked) this.revokedDevices.add(deviceId);
+    for (const connection of [...this.connections.values()]) {
+      if (connection.principal.subject !== deviceId) continue;
+      // The device that asked still receives its response first.
+      if (connection.administering) connection.closeAfterResponse = true;
+      else this.drop(connection);
+    }
+    if (options.revoked) await this.options.agentHost.revokePrincipal(deviceId);
+  }
+
   private async revokeDevice(requester: RacpConnection, deviceId: string): Promise<boolean> {
     const revoke = this.options.operations.revokeDevice;
     if (!revoke) throw new RacpError("CAPABILITY_UNAVAILABLE", "device revocation is not offered by this Host");
-    const revoked = await revoke(deviceId);
-    // A repeat call for a device revoked here retries an incomplete cleanup.
-    if (!revoked && !this.revokedDevices.has(deviceId)) return false;
-    this.revokedDevices.add(deviceId);
-    for (const connection of [...this.connections.values()]) {
-      if (connection !== requester && connection.principal.subject === deviceId) this.dropRevoked(connection);
-    }
-    await this.options.agentHost.revokePrincipal(deviceId);
-    return revoked;
+    return this.administer(requester, async () => {
+      const revoked = await revoke(deviceId);
+      // A repeat call for a device revoked here retries an incomplete cleanup.
+      if (revoked || this.revokedDevices.has(deviceId)) await this.closeDevice(deviceId, { revoked: true });
+      return revoked;
+    });
   }
 
-  private dropRevoked(connection: RacpConnection): void {
-    connection.close(1008, "TOKEN_REVOKED");
+  private async setDeviceRoles(requester: RacpConnection, deviceId: string, roles: RacpRole[]): Promise<void> {
+    const devices = this.options.operations.devices;
+    if (!devices) throw new RacpError("CAPABILITY_UNAVAILABLE", "device administration is not offered by this Host");
+    await this.administer(requester, async () => {
+      await devices.setRoles(deviceId, roles);
+      await this.closeDevice(deviceId, { revoked: false });
+    });
+  }
+
+  private async administer<T>(requester: RacpConnection, work: () => Promise<T>): Promise<T> {
+    requester.administering += 1;
+    try {
+      return await work();
+    } finally {
+      requester.administering -= 1;
+    }
+  }
+
+  private drop(connection: RacpConnection): void {
+    if (this.revokedDevices.has(connection.principal.subject)) connection.close(1008, "TOKEN_REVOKED");
+    else connection.close(1012, "DEVICE_CHANGED");
     this.release(connection);
   }
 
@@ -330,7 +364,7 @@ export class RacpServer {
 
   private async handleFrame(connection: RacpConnection, frame: string): Promise<void> {
     // A closing socket still delivers frames the peer sent before it noticed.
-    if (connection.isClosed || this.revokedDevices.has(connection.principal.subject)) return;
+    if (connection.isClosed || connection.closeAfterResponse) return;
     const message = parseFrame(frame);
     if (!message) {
       connection.send({
@@ -349,18 +383,19 @@ export class RacpServer {
       return;
     }
     const traceId = this.traceId();
+    const sessionId = this.sessionOf(message.params);
     try {
       const result = await this.dispatch(connection, message.method, message.params, traceId);
-      this.audit(connection, message.method, message.params, traceId, "ok");
+      this.audit(connection, message.method, message.params, traceId, "ok", sessionId);
       connection.send({ jsonrpc: "2.0", id: message.id, result });
     } catch (error) {
-      this.audit(connection, message.method, message.params, traceId, error instanceof RacpError ? error.code : "INTERNAL");
+      this.audit(connection, message.method, message.params, traceId, error instanceof RacpError ? error.code : "INTERNAL", sessionId);
       if (!(error instanceof RacpError)) {
         this.options.log("error", "racp operation failed", { method: message.method, traceId, error: String(error) });
       }
       connection.send({ jsonrpc: "2.0", id: message.id, error: errorObjectFrom(error, traceId) });
     }
-    if (this.revokedDevices.has(connection.principal.subject)) this.dropRevoked(connection);
+    if (connection.closeAfterResponse) this.drop(connection);
   }
 
   private async dispatch(connection: RacpConnection, method: string, params: unknown, traceId: string): Promise<unknown> {
@@ -392,6 +427,7 @@ export class RacpServer {
       now: this.now,
       ledger: this.ledger,
       revokeDevice: (deviceId) => this.revokeDevice(connection, deviceId),
+      setDeviceRoles: (deviceId, roles) => this.setDeviceRoles(connection, deviceId, roles),
       deliverEvent: (envelope) => this.deliverEvent(connection, envelope),
       closeSubscription: (subscriptionId, error, lastSafeCursor) => {
         connection.subscriptions.delete(subscriptionId);
@@ -422,12 +458,21 @@ export class RacpServer {
     return true;
   }
 
+  /** The session a request names, directly or through an open request. Read before it settles. */
+  private sessionOf(params: unknown): string | undefined {
+    const { sessionId, approvalId, inputId } = (params ?? {}) as Record<string, unknown>;
+    if (typeof sessionId === "string") return sessionId;
+    const id = approvalId ?? inputId;
+    return typeof id === "string" ? this.options.agentHost.sessionOfRequest(id) : undefined;
+  }
+
   /** One record per mutation, without parameters or content (security §10). */
-  private audit(connection: RacpConnection, method: string, params: unknown, traceId: string, outcome: string): void {
+  private audit(connection: RacpConnection, method: string, params: unknown, traceId: string, outcome: string, sessionId?: string): void {
     if (!isRacpOperation(method)) return;
     const { role, idempotency } = RACP_OPERATIONS[method];
     if (role === "viewer" || role === "authenticated" || idempotency === "none") return;
-    const { sessionId, turnId } = (params ?? {}) as { sessionId?: unknown; turnId?: unknown };
+    const { turnId } = (params ?? {}) as { turnId?: unknown };
+    if (outcome === "ok") this.options.onMutation?.({ operation: method, subject: connection.principal.subject, ...(sessionId ? { sessionId } : {}) });
     this.options.log("info", "racp mutation", {
       traceId,
       connectionId: connection.id,
@@ -435,7 +480,7 @@ export class RacpServer {
       roles: connection.principal.roles,
       operation: method,
       outcome,
-      ...(typeof sessionId === "string" ? { sessionId } : {}),
+      ...(sessionId ? { sessionId } : {}),
       ...(typeof turnId === "string" ? { turnId } : {}),
     });
   }

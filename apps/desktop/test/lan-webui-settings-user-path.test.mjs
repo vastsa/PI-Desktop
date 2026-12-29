@@ -88,8 +88,8 @@ window.piDesktop = {
         issueCount++;
         view.code = { value: ["000012", "034209", "512309"][issueCount - 1], expiresAt: Date.now() + (issueCount === 1 ? -1000 : 300_000) };
         break;
-      case "setToolApprovals":
-        view.devices = view.devices.map((device) => device.id === action.id ? { ...device, toolApprovals: action.enabled } : device);
+      case "setRoles":
+        view.devices = view.devices.map((device) => device.id === action.id ? { ...device, roles: action.roles } : device);
         break;
       case "revoke":
         view.devices = view.devices.filter((item) => item.id !== action.id);
@@ -193,17 +193,17 @@ window.lanSettingsProbe = async () => {
   check(nextPath && nextPath !== firstPath, "the QR changes with the new code");
   q(".lan-dialog-close", dialog()).focus();
   check(!press("Tab", true) && document.activeElement === button(lanEn.newCode, dialog()), "Shift+Tab stays in the pairing dialog");
-  view.devices.push({ id: "device", label: "iPhone", lastActiveAt: Date.now(), toolApprovals: true });
+  view.devices.push({ id: "device", label: "iPhone", lastActiveAt: Date.now(), kind: "browser", roles: ["owner"] });
   view.code = null;
   emit();
   await wait(() => !dialog() && q(".lan-device-name")?.textContent === "iPhone" && document.activeElement === button(lanEn.addDevice), "paired device appears directly and focus returns");
-  const approvals = () => q('.lan-device [role="switch"][aria-label="Tool approvals for iPhone"]');
-  check(approvals().getAttribute("aria-checked") === "true", "approvals are available immediately after pairing");
-  click(approvals());
-  await wait(() => approvals().getAttribute("aria-checked") === "false", "disable approvals for this device");
-  click(approvals());
-  await wait(() => approvals().getAttribute("aria-checked") === "true", "restore approvals for this device");
-  check(writes.filter((action) => action.kind === "setToolApprovals").map((action) => action.id + ":" + action.enabled).join(",") === "device:false,device:true", "approval changes address only that device");
+  const access = () => q('.lan-device button[aria-label^="Access for iPhone"]');
+  check(access()?.textContent.includes(lanEn.access.full), "a new device starts with full control");
+  click(access());
+  await wait(() => q('[role="option"], [role="menuitemradio"]'), "access menu opens");
+  click([...document.querySelectorAll('[role="option"], [role="menuitemradio"]')].find((item) => item.textContent.includes(lanEn.access.operate)));
+  await wait(() => access()?.textContent.includes(lanEn.access.operate), "access is lowered for this device");
+  check(JSON.stringify(writes.filter((action) => action.kind === "setRoles")) === JSON.stringify([{ kind: "setRoles", id: "device", roles: ["controller"] }]), "the change addresses only that device");
   click(button(lanEn.remove));
   await wait(() => q(".lan-devices-empty")?.textContent === lanEn.noDevices, "device removed");
 
@@ -330,8 +330,7 @@ app.whenReady().then(async () => {
       { kind: "start", address: "192.168.1.20", port: 38180 },
       { kind: "start", address: "192.168.1.20", port: 38180 },
       { kind: "issueCode" }, { kind: "issueCode" }, { kind: "issueCode" },
-      { kind: "setToolApprovals", id: "device", enabled: false },
-      { kind: "setToolApprovals", id: "device", enabled: true },
+      { kind: "setRoles", id: "device", roles: ["controller"] },
       { kind: "revoke", id: "device" },
       { kind: "start", address: "192.168.1.20", port: 38180 }, { kind: "stop" },
       { kind: "public", action: "start", port: 38281 }, { kind: "public", action: "password" },

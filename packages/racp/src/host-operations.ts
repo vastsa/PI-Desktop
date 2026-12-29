@@ -3,6 +3,8 @@ import type {
   AgentPromptAttachment,
   BuiltinMode,
   RacpAttachment,
+  RacpDevice,
+  RacpRole,
   RacpParams,
   RacpResult,
   FsEntry,
@@ -88,6 +90,12 @@ export interface RacpTerminalAccess {
   detach(terminalId: string): void;
 }
 
+/** The Host's device table, for owners. Ids are principal subjects. */
+export interface RacpDeviceAccess {
+  list(): Promise<Array<Omit<RacpDevice, "current">>>;
+  setRoles(deviceId: string, roles: RacpRole[]): Promise<void>;
+}
+
 /** Uploads for remote turns; `owner` is the device that created them (spec §10). */
 export interface RacpAttachmentAccess {
   create(input: RacpParams<"attachment/create">, owner: string): Promise<RacpAttachment>;
@@ -99,6 +107,7 @@ export interface RacpAttachmentAccess {
 }
 
 export type RacpHostOperations = {
+  devices?: RacpDeviceAccess;
   attachments?: RacpAttachmentAccess;
   sessions: RacpSessionCatalog;
   projects: RacpProjectCatalog;

@@ -1952,6 +1952,71 @@
       }
     }
   },
+  "Device": {
+    "type": "object",
+    "required": [
+      "id",
+      "label",
+      "kind",
+      "roles",
+      "lastSeenAt",
+      "current"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "label": {
+        "type": "string"
+      },
+      "kind": {
+        "anyOf": [
+          {
+            "type": "string",
+            "const": "browser"
+          },
+          {
+            "type": "string",
+            "const": "app"
+          },
+          {
+            "type": "string",
+            "const": "desktop"
+          }
+        ]
+      },
+      "roles": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "viewer"
+            },
+            {
+              "type": "string",
+              "const": "controller"
+            },
+            {
+              "type": "string",
+              "const": "approver"
+            },
+            {
+              "type": "string",
+              "const": "owner"
+            }
+          ]
+        }
+      },
+      "lastSeenAt": {
+        "type": "string"
+      },
+      "current": {
+        "type": "boolean"
+      }
+    }
+  },
   "HostSummary": {
     "type": "object",
     "required": [
@@ -2917,6 +2982,170 @@
                 }
               ]
             }
+          }
+        }
+      }
+    },
+    "device/list": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "kind",
+                "roles",
+                "lastSeenAt",
+                "current"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string"
+                },
+                "kind": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "browser"
+                    },
+                    {
+                      "type": "string",
+                      "const": "app"
+                    },
+                    {
+                      "type": "string",
+                      "const": "desktop"
+                    }
+                  ]
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "viewer"
+                      },
+                      {
+                        "type": "string",
+                        "const": "controller"
+                      },
+                      {
+                        "type": "string",
+                        "const": "approver"
+                      },
+                      {
+                        "type": "string",
+                        "const": "owner"
+                      }
+                    ]
+                  }
+                },
+                "lastSeenAt": {
+                  "type": "string"
+                },
+                "current": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "device/setRoles": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "deviceId",
+          "roles"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "viewer"
+                },
+                {
+                  "type": "string",
+                  "const": "controller"
+                },
+                {
+                  "type": "string",
+                  "const": "approver"
+                },
+                {
+                  "type": "string",
+                  "const": "owner"
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 4
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "device/revoke": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "revoked"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "boolean"
           }
         }
       }

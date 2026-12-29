@@ -1,11 +1,12 @@
 import type { IncomingMessage } from "node:http";
 import { createServer, type Server } from "node:http";
 import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 
 import { RACP_WS_PATH, RACP_WS_SUBPROTOCOL } from "@pi-desktop/shared";
 import { WebSocket, WebSocketServer } from "ws";
 
-import { isLoopbackAddress, type DeviceTokenAuthenticator } from "./auth.js";
+import { isLoopbackAddress, type ConnectionAuth, type DeviceTokenAuthenticator } from "./auth.js";
 import type { ClientTransport, ClientTransportFactory } from "@pi-desktop/racp-client";
 import type { RacpServer, ServerConnectionTransport } from "./server.js";
 
@@ -47,6 +48,55 @@ function wsTransport(socket: WebSocket): ServerConnectionTransport {
 }
 
 /**
+ * Completes authenticated upgrades and serves them. Listeners decide who may
+ * connect; this owns the subprotocol, the heartbeat and socket teardown.
+ */
+export function createRacpSocketAcceptor(options: { server: RacpServer; log: WsBindingOptions["log"]; heartbeatMs?: number }) {
+  const wss = new WebSocketServer({
+    noServer: true,
+    // Bounds what is buffered before the server can answer `PAYLOAD_TOO_LARGE`.
+    maxPayload: options.server.limits.maxFrameBytes * 2,
+    handleProtocols: (protocols) => (protocols.has(RACP_WS_SUBPROTOCOL) ? RACP_WS_SUBPROTOCOL : false),
+  });
+  const sockets = new Set<WebSocket>();
+  return {
+    accept(request: IncomingMessage, socket: Duplex, head: Buffer, auth: ConnectionAuth): void {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        sockets.add(ws);
+        ws.once("close", () => sockets.delete(ws));
+        if (!options.server.accept(auth, wsTransport(ws))) return;
+        // Heartbeat (spec §11.1): a peer that stops answering pings is dropped.
+        let alive = true;
+        ws.on("pong", () => { alive = true; });
+        const heartbeat = setInterval(() => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          if (!alive) return ws.terminate();
+          alive = false;
+          ws.ping();
+        }, options.heartbeatMs ?? 30_000);
+        heartbeat.unref?.();
+        ws.once("close", () => clearInterval(heartbeat));
+      });
+    },
+    close(): void {
+      for (const ws of sockets) ws.terminate();
+      wss.close();
+    },
+  };
+}
+
+/** Refuse an upgrade before any protocol data. */
+export function refuseUpgrade(socket: Duplex, status: number, reason: string): void {
+  socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\n\r\n`);
+  socket.destroy();
+}
+
+/** Whether a URL tries to carry a credential, which is never accepted (security §3.1). */
+export function urlCarriesCredential(url: URL): boolean {
+  return [...url.searchParams.keys()].some((key) => /token|auth/i.test(key));
+}
+
+/**
  * Bind the RACP server to a loopback WebSocket listener (spec §11.1). The
  * upgrade request carries the bearer credential; a token in the URL, a
  * non-loopback peer, a wrong path, or a missing subprotocol is refused
@@ -64,48 +114,25 @@ export async function bindRacpWebSocket(options: WsBindingOptions): Promise<WsBi
     response.setHeader("Upgrade", "websocket");
     response.end("RACP-WS endpoint");
   });
-  const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has(RACP_WS_SUBPROTOCOL) ? RACP_WS_SUBPROTOCOL : false) });
-  const sockets = new Set<WebSocket>();
+  const acceptor = createRacpSocketAcceptor(options);
 
   http.on("upgrade", (request: IncomingMessage, socket: Socket, head: Buffer) => {
     void (async () => {
       const url = new URL(request.url ?? "/", "http://localhost");
       const reject = (status: number, reason: string) => {
         options.log("warn", "racp upgrade refused", { reason, peer: request.socket.remoteAddress });
-        socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\n\r\n`);
-        socket.destroy();
+        refuseUpgrade(socket, status, reason);
       };
       if (url.pathname !== RACP_WS_PATH) return reject(404, "Not Found");
       if (!isLoopbackAddress(request.socket.remoteAddress)) return reject(403, "Forbidden");
-      const urlHasToken = [...url.searchParams.keys()].some((key) => /token|auth/i.test(key));
+      const urlHasToken = urlCarriesCredential(url);
       const auth = await options.authenticator.authenticate({
         authorization: request.headers.authorization,
         urlHasToken,
         connectionId: "pending",
       });
       if (!auth) return reject(401, "Unauthorized");
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        sockets.add(ws);
-        ws.once("close", () => sockets.delete(ws));
-        const connection = options.server.accept(auth, wsTransport(ws));
-        if (!connection) return;
-        // Heartbeat (spec §11.1): a peer that stops answering pings is dropped.
-        let alive = true;
-        ws.on("pong", () => {
-          alive = true;
-        });
-        const heartbeat = setInterval(() => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          if (!alive) {
-            ws.terminate();
-            return;
-          }
-          alive = false;
-          ws.ping();
-        }, options.heartbeatMs ?? 30_000);
-        heartbeat.unref?.();
-        ws.once("close", () => clearInterval(heartbeat));
-      });
+      acceptor.accept(request, socket, head, auth);
     })().catch((error) => {
       options.log("error", "racp upgrade failed", { error: String(error) });
       socket.destroy();
@@ -125,8 +152,7 @@ export async function bindRacpWebSocket(options: WsBindingOptions): Promise<WsBi
   return {
     address: { host, port },
     close: async () => {
-      for (const ws of sockets) ws.terminate();
-      wss.close();
+      acceptor.close();
       await new Promise<void>((resolve) => http.close(() => resolve()));
     },
   };
