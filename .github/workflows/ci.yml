@@ -231,6 +231,7 @@ jobs:
       - name: Run image model settings Electron tests
         run: |
           xvfb-run --auto-servernum node --test apps/desktop/test/image-generation-row-empty-state.test.mjs
+          xvfb-run --auto-servernum node --test apps/desktop/test/{image-model-disclosure,mermaid-export}-user-path.test.mjs
           xvfb-run --auto-servernum node scripts/e2e-image-generation-ui.mjs
 
       - name: Run browser capture/resize E2E
