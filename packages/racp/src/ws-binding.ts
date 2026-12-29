@@ -47,6 +47,20 @@ function wsTransport(socket: WebSocket): ServerConnectionTransport {
   };
 }
 
+/** Drop a peer that stops answering pings (spec §11.1). */
+export function watchHeartbeat(ws: WebSocket, intervalMs = 30_000): void {
+  let alive = true;
+  ws.on("pong", () => { alive = true; });
+  const heartbeat = setInterval(() => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (!alive) return ws.terminate();
+    alive = false;
+    ws.ping();
+  }, intervalMs);
+  heartbeat.unref?.();
+  ws.once("close", () => clearInterval(heartbeat));
+}
+
 /**
  * Completes authenticated upgrades and serves them. Listeners decide who may
  * connect; this owns the subprotocol, the heartbeat and socket teardown.
@@ -65,17 +79,7 @@ export function createRacpSocketAcceptor(options: { server: RacpServer; log: WsB
         sockets.add(ws);
         ws.once("close", () => sockets.delete(ws));
         if (!options.server.accept(auth, wsTransport(ws))) return;
-        // Heartbeat (spec §11.1): a peer that stops answering pings is dropped.
-        let alive = true;
-        ws.on("pong", () => { alive = true; });
-        const heartbeat = setInterval(() => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          if (!alive) return ws.terminate();
-          alive = false;
-          ws.ping();
-        }, options.heartbeatMs ?? 30_000);
-        heartbeat.unref?.();
-        ws.once("close", () => clearInterval(heartbeat));
+        watchHeartbeat(ws, options.heartbeatMs);
       });
     },
     close(): void {

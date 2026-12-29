@@ -1,5 +1,6 @@
 import { APP_VERSION, IPC, type LanAdminAction } from "@pi-desktop/shared";
 import type { AgentHost } from "@pi-desktop/agent-host";
+import type { EncryptionPort } from "../remote/remote-host-registry";
 import { onConfirmedQuit } from "../bootstrap/confirmed-quit";
 import type { IpcRegistrar } from "../ipc/types";
 import { createDesktopRacpHost } from "../racp-host";
@@ -14,6 +15,7 @@ export function registerLanWebUiIpc(options: {
   dataDir: string;
   workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
   getAgentHost(): AgentHost | null;
+  encryption: EncryptionPort;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
 }): void {
@@ -28,6 +30,7 @@ export function registerLanWebUiIpc(options: {
         ...access,
         dataDir: options.dataDir,
         version: APP_VERSION,
+        encryption: options.encryption,
         getAgentHost: options.getAgentHost,
         getHost: options.workspace.getHost,
         invoke: (channel, args) => options.workspace.invoke(channel, [...args]),

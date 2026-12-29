@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { AgentHost } from "@pi-desktop/agent-host";
-import { RacpClient, createRacpFeed, webSocketTransport } from "@pi-desktop/racp-client";
+import { RacpClient, createRacpFeed, generateNoiseKeyPair, base64urlnopad, noiseTransport, pairNativeDevice, parsePairingUri, webSocketTransport } from "@pi-desktop/racp-client";
 import { IPC } from "@pi-desktop/shared";
 import { WebSocket } from "ws";
 import { desktop } from "./helpers/lan-webui-fixture.mjs";
@@ -15,7 +15,7 @@ const { createDesktopRacpHost } = await import("../electron/main/racp-host/index
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Desktop with a real listener, RACP server and Agent Host over fake host-core and IPC handlers. */
-async function setup(t) {
+async function setup(t, options = {}) {
   const dataDir = await realpath(await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "racp-desktop-")));
   const project = join(dataDir, "work");
   await mkdir(project);
@@ -65,10 +65,10 @@ async function setup(t) {
   const deps = desktop().workspaceDeps;
   let racp;
   const service = createLanWebUiService({
-    workspace: deps, dataDir, assets: () => new Map(), log: () => undefined,
+    workspace: deps, dataDir, ...(options.now ? { now: options.now } : {}), assets: () => new Map(), log: () => undefined,
     sendToRenderer: (channel, payload) => rendered.push([channel, payload]),
     createRacpHost: (access) => (racp = createDesktopRacpHost({
-      ...access, dataDir, version: "1.0.0", browseRoot: dataDir, getAgentHost: () => agentHost, getHost: () => host, log: () => undefined,
+      ...access, ...(options.encryption ? { encryption: options.encryption } : {}), dataDir, version: "1.0.0", browseRoot: dataDir, getAgentHost: () => agentHost, getHost: () => host, log: () => undefined,
       invoke: async (channel, args) => { invoked.push(channel); return handlers[channel](...args); },
       sendToRenderer: (channel, payload) => { rendered.push([channel, payload]); racp.observeEvent(channel, payload); },
     })),
@@ -217,4 +217,92 @@ test("lowering or removing a device takes effect on its open connection", async 
   assert.equal(other.state, "disconnected", "a device that lowers itself gets its answer, then reconnects with less");
   await service.admin({ kind: "stop" });
   await assert.rejects(connect(paired.cookie));
+});
+
+/** A phone: scan the QR payload, then connect with the stored credential. */
+function phone(setupResult, t) {
+  const { service } = setupResult;
+  const client = { name: "app", version: "1" };
+  return {
+    async scan() {
+      const { appPairing, error } = await service.admin({ kind: "issueAppPairing" });
+      assert.equal(error, null);
+      return parsePairingUri(appPairing.uri);
+    },
+    pair: (pairing, label = "My phone") => pairNativeDevice(pairing, { label, client, WebSocket }),
+    async connect({ url, hostId, hostPublicKey, deviceToken }) {
+      const racp = new RacpClient({ transport: noiseTransport({ url, hostId, hostPublicKey, token: deviceToken, WebSocket }), client });
+      t.after(() => racp.close());
+      await racp.connect();
+      return racp;
+    },
+  };
+}
+
+test("the phone app pairs by QR code and controls Desktop over an encrypted channel", async (t) => {
+  const host = await setup(t);
+  const { scan, pair, connect } = phone(host, t);
+  const pairing = await scan();
+  assert.deepEqual(pairing.endpoints, [host.url]);
+  const device = await pair(pairing);
+  const listed = (await host.service.admin({ kind: "state" })).devices;
+  assert.deepEqual(listed.map(({ label, kind, roles }) => [label, kind, roles]), [["My phone", "app", ["owner"]]]);
+  await assert.rejects(pair(pairing), { code: "REMOTE_AUTH_FAILED" }, "a code works once");
+
+  const client = await connect(device);
+  assert.equal((await client.call("session/list", {})).sessions[0].id, "s1");
+  await client.call("turn/start", { sessionId: "s1", input: { text: "x".repeat(200_000) }, context: { requestId: "big" } });
+  assert.equal(host.prompts.length, 1);
+
+  // Neither credential works outside its own profile.
+  assert.equal(await host.upgradeStatus({ Origin: host.origin, Cookie: `pi_lan=${device.deviceToken}` }), 401);
+  const { cookie } = await host.pair("browser");
+  await assert.rejects(connect({ ...device, deviceToken: cookie.split("=")[1] }), { code: "REMOTE_AUTH_FAILED" });
+  await assert.rejects(connect({ ...device, hostPublicKey: base64urlnopad.encode(generateNoiseKeyPair().publicKey) }), { retriable: false });
+
+  await host.service.admin({ kind: "revoke", id: listed[0].id });
+  await settle();
+  await assert.rejects(connect(device), { code: "REMOTE_AUTH_FAILED" });
+});
+
+test("an app pairing expires, and a new Host key removes paired apps only", async (t) => {
+  let time = Date.now();
+  const host = await setup(t, { now: () => time });
+  const { scan, pair, connect } = phone(host, t);
+  const expired = await scan();
+  time += 5 * 60_000;
+  await assert.rejects(pair(expired), { code: "REMOTE_AUTH_FAILED" });
+  assert.equal((await host.service.admin({ kind: "state" })).appPairing, null);
+
+  const device = await pair(await scan());
+  await host.pair("browser");
+  const { devices } = await host.service.admin({ kind: "resetAppKey" });
+  assert.deepEqual(devices.map(({ kind }) => kind), ["browser"]);
+  await assert.rejects(connect(device), { retriable: false });
+  const again = await scan();
+  assert.equal(again.hostId, device.hostId);
+  assert.notEqual(again.hostPublicKey, device.hostPublicKey);
+  await connect(await pair(again));
+});
+
+test("the app key is sealed by the OS and never replaced when it cannot be read", async (t) => {
+  const { createHostIdentity } = await import("../electron/main/racp-host/identity.ts");
+  const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "racp-identity-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let locked = false;
+  const flip = (bytes) => Buffer.from(bytes).map((byte) => byte ^ 0x5a);
+  const encryption = {
+    isAvailable: () => !locked,
+    encryptString: (plain) => flip(Buffer.from(plain)),
+    decryptString: (bytes) => { if (locked) throw new Error("locked"); return Buffer.from(flip(bytes)).toString(); },
+  };
+  const first = createHostIdentity(dataDir, encryption);
+  assert.equal(first.appKey(), null, "no key before an app pairs");
+  const key = first.ensureAppKey();
+  const file = await readFile(join(dataDir, "racp-host.json"), "utf8");
+  assert.ok(!file.includes(Buffer.from(key.secretKey).toString("base64")));
+  assert.deepEqual(createHostIdentity(dataDir, encryption).appKey(), key);
+  locked = true;
+  assert.throws(() => createHostIdentity(dataDir, encryption).ensureAppKey(), /locked/);
+  assert.equal(await readFile(join(dataDir, "racp-host.json"), "utf8"), file);
 });

@@ -183,13 +183,17 @@ export interface LanAdminView {
   address: string | null;
   port: number | null;
   code: { value: string; expiresAt: number } | null;
+  /** The QR payload an installed app scans. It holds a single-use secret. */
+  appPairing?: { uri: string; expiresAt: number } | null;
   devices: LanDevice[];
   interfaces: LanInterface[];
   error: string | null;
 }
 export type LanAdminAction =
   | PublicWebUiAction
-  | { kind: "state" | "stop" | "issueCode" }
+  | { kind: "state" | "stop" | "issueCode" | "issueAppPairing" }
+  /** New Host key: every paired app is removed and must scan again. */
+  | { kind: "resetAppKey" }
   | { kind: "start"; address: string; port: number }
   | { kind: "revoke"; id: string }
   | { kind: "setRoles"; id: string; roles: RacpRole[] }
