@@ -51,6 +51,22 @@ automatic delivery, Stop, late reports and interrupted request ordering.
   and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
   `apps/desktop/test/markdown-void-elements.test.mjs`.
 
+## E2E-SUBAGENT-delegation-preferences
+
+- **Specs linked**: [Agent runtime §5f](../../03-runtime/02-agent-runtime.md).
+- **Acceptance criterion**: The parent prompt and complete built-in Task catalog
+  leave delegation choices to the user without a task-size threshold.
+- **Milestone**: M6+.
+- **Status/Coverage**: Manual request inspection pending. Runtime unit tests in
+  `runtime.test.ts` cover prompt composition and the built-in catalog only,
+  not provider transport or model behavior.
+
+With a subagent enabled, inspect the first Agent request with project
+instructions requesting delegation for single-file lookups, then repeat
+with delegation prohibited. Confirm each instruction reaches the model
+and neither the parent prompt nor the Task description imposes a competing
+default or minimum task size. Check the request, not a model's choice.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -1229,24 +1245,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   message keeps the link text visible and shows a chat-icon chip labelled with
   the catalog's reference label and A's title; activating the chip opens A. The
   answer uses A's content, and the follow-up still reads the same reference
-  without the link being written again. C's link and A's own link attach
-  nothing: the message keeps its plaintext and the model receives no excerpt
-  from them, because the resolver drops a self-reference before any read and
-  discards an excerpt whose conversation belongs to another project.
+  without the link being written again. C's explicitly pasted link attaches a
+  bounded excerpt without a second prompt. Repeat with C's standalone UUID,
+  including uppercase, a queued draft and Send now. Put four example links
+  in a fenced block before C's link: the prose reference must still resolve
+  within the four-target limit. A's own link attaches nothing and produces
+  no missing-excerpt warning. Replaying the
+  same cross-project content from a tool, automation or restored queue row
+  must not attach C. A restored row reports a missing excerpt to the model.
+  Reject a submission, then submit its restored draft again: C should attach
+  without retyping. A link in C's text must not fetch a third conversation.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
 - **Multi-root regression**: Create A before promoting another member folder
   to primary, then create B under the new primary. Sending A’s link in B still
   includes the excerpt. Detach A’s folder and send the link in a fresh chat
-  under B’s folder; the new request must contain no excerpt from A.
+  under B’s folder; only an explicit user target may now cross groups, and
+  only if A still belongs to a registered local project.
   Repeat with mixed Windows separators in the Host root records before
   detachment. Two chats without a project must never exchange excerpts.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream
 - **Milestone**: M2
-- **Status**: Draft — the resolver and the chip are covered at source level by
+- **Status**: Offline Host coverage: `node scripts/e2e-session-references.mjs`.
+  This exercises resolution and quotation, not a full desktop restart.
+  The isolated Electron input test is `apps/desktop/test/composer-alt-enter-queue.test.mjs`;
+  queue dispatch and recovery use `apps/desktop/test/agent-host-bridge-per-turn-ceiling.test.mjs`.
+  The resolver and the chip are also covered at source level by
   `apps/desktop/test/session-references.test.mjs` and
   `apps/desktop/test/session-reference-ui.test.mjs`
 

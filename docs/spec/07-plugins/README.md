@@ -11,6 +11,8 @@ this directory define the normative contracts and implementation boundaries.
 | [01-plugin-system.md](01-plugin-system.md) | Plugin system overview |
 | [02-plugin-manifest-schema.md](02-plugin-manifest-schema.md) | Manifest schema |
 | [03-plugin-api.md](03-plugin-api.md) | Plugin API |
+| [plugin-theme-trial.md](plugin-theme-trial.md) | Temporary theme selection and user confirmation |
+| [Theme preview renderer](../../theme-preview-renderer.md) | Synthetic scenes, component catalog and inspection |
 | [04-plugin-security.md](04-plugin-security.md) | Plugin security |
 | [05-plugin-lifecycle.md](05-plugin-lifecycle.md) | Lifecycle |
 | [06-plugin-packaging.md](06-plugin-packaging.md) | Packaging & installation |
@@ -27,6 +29,88 @@ this directory define the normative contracts and implementation boundaries.
 | [17-plugin-glossary.md](17-plugin-glossary.md) | English–Chinese plugin terminology and usage |
 | [18-plugin-launcher.md](18-plugin-launcher.md) | Plugin launcher surface (`Alt+Space`), triggers, and local applications |
 | [19-session-experts.md](19-session-experts.md) | Multi-version Session Experts, per-role grants, `ctx.state`, `beforeTurnFinish`, and `requestConfirmation` |
+
+## Interactive theme authoring
+
+The desktop owns the preview renderer, native surfaces and theme preference.
+Theme Studio owns projects, revisions, canvas state and design transactions.
+Its `studio.v2` and `studio.canvas.*` messages are plugin-private, not SDK APIs.
+
+### Canvas and isolation
+
+The `ui.theme` preview capabilities include `liveCanvas: { version: 1, url }`
+on supporting hosts. The host enables `pi-theme-canvas://studio/index.html?themeCanvas=1`
+in the author's partition. The editor embeds this page in a sandboxed iframe,
+not a screenshot overlay. Design mode picks targets; interaction mode operates
+the simulated app. Space-drag pans in design mode; interaction mode leaves Space
+activation to the focused control. Viewport dimensions affect layout; zoom affects presentation.
+The standalone preview uses the SDK's 256 KiB UTF-8 CSS limit. Because screenshots
+return pixels to the plugin, preview assets must resolve inside the plugin's
+installation or data directory. Registering an external image for display does
+not grant permission to capture it.
+The frame uses synthetic data, not a live session, workspace or agent runtime.
+The model picker, slash skills, agent and file mentions, session change list
+and usage inspector use local examples. Selecting an example never starts a
+model, reads a project file or requests a real plugin's context cards.
+While a non-empty stylesheet is active the frame uses the same plugin-theme
+surface rules as an installed theme, including a transparent transcript, the
+scroll mask and no opaque strip behind the composer. The frame-local marker
+survives sample resets and does not install or select a host theme.
+
+`theme.canvas.v1` commands carry `action` and optional `data`; replies carry
+`event` and `data`. The frame accepts commands from its parent; the editor checks
+the frame source, origin and channel. The protocol serves the fixed entry and
+allowed bundled assets, restricts `plugin-asset:` requests to the owner and sets
+`connect-src 'none'`. See `apps/desktop/electron/main/theme-canvas-protocol.ts`
+and `apps/desktop/src/theme-preview/live-frame.ts`. Missing live support calls
+for an upgrade, not screenshot editing. Headless preview remains a separate path.
+
+### Layout and session ownership
+
+`pluginBridge.invoke("view.setLayout", { mode, width? })` extends `focus`,
+`split` and `exit` with `edit` and `trial`. For docked
+requests, main resolves the visible sender and current local session, checks
+`ui.view`, project activation and the declared focus view instance, and rejects
+stale or foreign senders. Only `edit` accepts a finite positive width. The shell
+owns sizing and remembers manual editor widths separately from temporary trial
+layout. Resizing another tab updates the regular panel preference, not the editor
+width. A delayed `exit`, `split` or `focus` from the same session's editor releases
+its layout without selecting it over the user's new tab. A dock shortcut is current
+only while its plugin tab is selected in the open chat work panel. A layout
+request alone neither registers nor selects a theme.
+
+Use [view.setPlacement](plugin-view-placement.md) with `ui.panel` and `ui.view`
+to move the live document between windows. `view:placement` reports `placement`.
+Only a matching global focus view shares its lifetime with the independent panel.
+The plugin's editor session restores UI preferences separately from per-canvas
+simulation state. Multiple canvases can share a design without sharing a chat.
+
+### AI collaboration and trials
+
+`composer.suggest` offers a reference to user-selected design context, not a
+send operation. The user decides whether to submit it. Theme Studio uses host
+session and turn identity (`sessionId`, `turnId`) to bind scoped tool work to
+a design, canvas and starting revision. Switching canvases does not retarget a
+bound turn. Stopping ends work without implicitly undoing completed edits.
+These are plugin transaction semantics, not general session storage guarantees.
+
+Saving a draft does not select a theme. Theme Studio rejects AI trial requests
+with `CONFIRMATION_REQUIRED`. For a user trial it validates and registers a
+revision, then calls `pi.themes.trial`. Only Keep in the independent host guard
+commits the preference. Revert, close or 15-second expiry restores the committed
+preference. Never substitute a permanent switch if the method is absent. See
+the [trial contract](plugin-theme-trial.md) for failure and disposal semantics.
+
+### Development only
+
+With the plugin renderer, desktop and host-core already built, run
+`node scripts/dev-plugin.mjs ../pi-desktop-plugin-theme-studio ../pi-desktop-plugin-design-studio/dist/runtime`
+from the host root, or supply just one directory. The launcher copies runtime files to `.pi-desktop-test/plugin-editors/`,
+sets up isolated home, data and workspace directories, registers the snapshot
+via `plugins.loadDev` and launches Electron with a separate profile. Append
+`--seed-only` after the plugin path to skip Electron. Re-run after rebuilding;
+this is a persistent test environment, not a source watcher. Plugin checkout
+paths, test profiles and development registration must stay out of release builds.
 
 ## Read the code behind the contract
 

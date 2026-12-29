@@ -208,7 +208,8 @@ fn global_targets_share_one_directory_whatever_project_context_they_carry() {
 }
 
 #[test]
-fn global_root_follows_the_environment_override() {
+fn global_root_follows_the_thread_local_test_override() {
+    let original = global_agents_dir();
     let dir = tempdir().unwrap();
     test_support::with_global_agents(dir.path(), || {
         assert_eq!(global_agents_dir(), dir.path());
@@ -216,7 +217,21 @@ fn global_root_follows_the_environment_override() {
             capability_dir(CapabilityLevel::Global, None, "skills").unwrap(),
             dir.path().join("skills")
         );
+        assert_eq!(
+            std::thread::spawn(global_agents_dir).join().unwrap(),
+            original
+        );
+        let inner = tempdir().unwrap();
+        let unwind = std::panic::catch_unwind(|| {
+            test_support::with_global_agents(inner.path(), || {
+                assert_eq!(global_agents_dir(), inner.path());
+                panic!("exercise fixture cleanup");
+            });
+        });
+        assert!(unwind.is_err());
+        assert_eq!(global_agents_dir(), dir.path());
     });
+    assert_eq!(global_agents_dir(), original);
 }
 
 #[test]

@@ -19,6 +19,7 @@ import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { useComposerSubmit } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerSubmit";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
+import { referenceInputFor } from "../../apps/desktop/src/lib/composer-reference-input";
 
 await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
   resources: { en: { translation: flattenCatalog(catalogs.en) } },
@@ -35,6 +36,7 @@ function Fixture({ runActive, modelReady }) {
     showToast: (message) => results.push(["toast", message]),
     sendPrompt: async (content, _draft, _session, _accepted, immediateSend) => {
       results.push(["send", content, immediateSend === true]);
+      window.lastEvidence = referenceInputFor(_draft);
       return true;
     },
     steerPrompt: async (content) => {
@@ -70,6 +72,18 @@ const pressAltEnter = () => editor().dispatchEvent(
   new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }),
 );
 
+window.prepareReference = async () => {
+  flushSync(() => rootNode.render(<Fixture key="reference" runActive={false} modelReady />));
+  await settle();
+  editor().focus();
+};
+window.submitReference = async (prefill) => {
+  window.lastEvidence = null;
+  if (prefill) editor().textContent = prefill;
+  pressAltEnter();
+  await settle();
+  return window.lastEvidence;
+};
 window.composerAltProbe = async () => {
   flushSync(() => rootNode.render(<Fixture key="blocked" runActive={false} modelReady={false} />));
   await settle();
@@ -141,6 +155,14 @@ app.whenReady().then(async () => {
   try {
     await win.loadFile(path.join(__dirname, "index.html"));
     const result = await win.webContents.executeJavaScript("window.composerAltProbe()");
+    const id = "acf45b8e-c537-45f5-a447-456613651fde";
+    const link = "pi-desktop://session/" + id;
+    await win.webContents.executeJavaScript("window.prepareReference()");
+    await win.webContents.insertText(link);
+    const typed = await win.webContents.executeJavaScript("window.submitReference()");
+    const resubmitted = await win.webContents.executeJavaScript("window.submitReference(" + JSON.stringify(link) + ")");
+    require("node:assert/strict").deepEqual(typed, { composerInputTargets: [id] });
+    require("node:assert/strict").deepEqual(resubmitted, typed);
     console.log("COMPOSER_ALT_PROBE " + JSON.stringify(result));
     app.exit(0);
   } catch (error) { console.error(error?.stack ?? error); app.exit(1); }

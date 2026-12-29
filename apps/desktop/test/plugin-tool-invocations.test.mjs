@@ -72,7 +72,8 @@ const PLUGIN = `
         }
         const context = await pi.session.getLlmContext();
         const created = await pi.desktop.invoke({ operation: "session/create", args: [{ inheritPermissionFromSessionId: ctx.sessionId }] });
-        return { sessionId: ctx.sessionId, turnId: ctx.turnId, hasSignal: !!ctx.signal, context, created };
+        const { sessionId, turnId, agentId, agentRole, toolCallId } = ctx;
+        return { sessionId, turnId, agentId, agentRole, toolCallId, hasSignal: !!ctx.signal, context, created };
       },
     }),
     onPanelInvoke: async (channel, payload) => {
@@ -191,9 +192,11 @@ test("real plugin calls keep sender identity through concurrent out-of-order com
     if (input.operation === "session/get" && input.args[0] === "b") { enteredB.resolve(); await releaseB.promise; }
     return { sender: input.pluginContext.sessionId };
   });
-  const first = tool.execute({}, { sessionId: "a", turnId: "turn-a" });
+  const first = tool.execute({ agentId: "spoof", agentRole: "spoof", toolCallId: "spoof" }, {
+    sessionId: "a", turnId: "turn-a", agentId: "worker-a", agentRole: "designer", toolCallId: "call-a",
+  });
   await enteredA.promise;
-  const second = tool.execute({}, { sessionId: "b", turnId: "turn-b" });
+  const second = tool.execute({ agentId: "spoof", agentRole: "spoof", toolCallId: "spoof" }, { sessionId: "b", turnId: "turn-b" });
   await enteredB.promise;
   assert.deepEqual(await runtime.invokePanelBridge(id, "probe.context"), { code: "INVALID_ARGUMENT" });
   await runtime.invokePanelBridge(id, "probe.desktop");
@@ -203,12 +206,18 @@ test("real plugin calls keep sender identity through concurrent out-of-order com
   assert.equal(a.context.sessionId, "a");
   assert.equal(a.created.sender, "a");
   assert.equal(a.turnId, "turn-a");
+  assert.equal(a.agentId, "worker-a");
+  assert.equal(a.agentRole, "designer");
+  assert.equal(a.toolCallId, "call-a");
   assert.equal(a.hasSignal, true);
   releaseB.resolve();
   const b = await second;
   assert.equal(b.context.sessionId, "b");
   assert.equal(b.created.sender, "b");
   assert.equal(b.turnId, "turn-b");
+  assert.equal(b.agentId, undefined);
+  assert.equal(b.agentRole, undefined);
+  assert.equal(b.toolCallId, undefined);
   const starts = calls.filter((input) => input.operation === "session/create");
   assert.notEqual(starts[0].pluginContext.invocationId, starts[1].pluginContext.invocationId);
 });

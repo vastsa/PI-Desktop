@@ -32,6 +32,12 @@ stateful conversation or receiving credentials.
   the run. A separately granted persistent session is owned by the plugin and
   its `agentId`; making it user-visible still requires `session.import`.
   A save failure does not replay tool effects or model requests.
+- Distinguish a queued input from a dispatched one, and execution settlement
+  from save confirmation. Report undelivered IDs and classified errors with
+  optional fields instead of changing existing stop reasons or exposing raw
+  exceptions. Only argument errors and known safe file failures go back to
+  the model; uncertain tool effects must not be replayed. Retry at the model
+  transport boundary, not around the execution loop, to preserve that rule.
 
 ## Consequences
 

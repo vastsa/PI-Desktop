@@ -35,17 +35,20 @@ let entryHandler = null;
   ts.forEachChild(node, visit);
 })(entriesSource);
 assert.ok(entryHandler?.includes("openPluginPage(view.ref)"), "identify the sidebar entry handler");
-const clickEntry = new Function("state", "view",
+const { pluginWorkPanelTab } = await import("../src/lib/work-panel-tabs.ts");
+const routing = await import("../src/lib/wide-split.ts");
+const clickEntry = new Function("{canOpenDock, sidebarDockTarget}", "pluginWorkPanelTab", "state", "view",
   `const { canNavBack, navBack, setPage, openPluginPage } = state;
    const onBeforeNavigate = undefined;
+   const useAppStore = { getState: () => state };
    const active = state.page === "pluginView" && state.pluginViewRef === view.ref;
-   return (${entryHandler})();`);
+   return (${entryHandler})();`).bind(null, routing, pluginWorkPanelTab);
 
 function harness({ views = [view(BOARD), view(NOTES)] } = {}) {
   const selections = [];
   let state = {
     page: "chat", pluginViewRef: null, activeSessionId: "session-a", settingsOpen: false,
-    pluginViews: views,
+    pluginViews: views, sessions: [],
     navStack: [{ page: "chat", sessionId: "session-a" }], navIndex: 0,
     selectSession: (...args) => selections.push(args),
   };
@@ -60,10 +63,74 @@ function harness({ views = [view(BOARD), view(NOTES)] } = {}) {
     get: () => state,
     actions,
     selections,
-    click: (ref) => clickEntry(state, { ref }),
+    click: (ref) => clickEntry(state, state.pluginViews.find(item => item.ref === ref) ?? { ref }),
     setViews: (next) => { state = { ...state, pluginViews: next }; },
   };
 }
+
+test("only a visible selected dock shortcut is current in the sidebar", async () => {
+  const tab = pluginWorkPanelTab("acme.tools", "board");
+  const state = { ...harness().get(), sessions: [], workPanelOpen: true, workPanelTabs: [tab],
+    activeWorkPanelTabId: tab.id, pluginViews: [view(BOARD, { placement: "workPanel", sidebarEntry: true })] };
+  const deps = {
+    "react/jsx-runtime": await import("react/jsx-runtime"),
+    "react-i18next": { useTranslation: () => ({ t: key => key }) },
+    "../../stores/app-store": { useAppStore: select => select(state) },
+    "../../lib/wide-split": routing,
+    "../../lib/plugin-view-icons": { pluginViewIcon: () => null, pluginViewInitial: () => "B" },
+    "../../components/ui": { cx: (...classes) => classes.filter(Boolean).join(" ") },
+  };
+  const { outputText } = ts.transpileModule(entriesSource.text, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
+  } });
+  const entries = {};
+  new Function("require", "exports", outputText)(id => deps[id], entries);
+  const check = active => {
+    const button = entries.SidebarPluginEntries({}).props.children[0];
+    assert.equal(button.props["aria-current"], active ? "page" : undefined);
+    assert.equal(button.props.className.includes("active"), active);
+  };
+  check(true);
+  state.pluginViews = [view(NOTES, { dockTarget: "board" }), view(BOARD, { placement: "workPanel" })];
+  check(true);
+  state.activeWorkPanelTabId = "other";
+  check(false);
+  state.activeWorkPanelTabId = tab.id;
+  state.workPanelOpen = false;
+  check(false);
+  state.workPanelOpen = true;
+  state.page = "plugins";
+  check(false);
+});
+
+test("a dock shortcut returns to chat and opens the same work panel tab", () => {
+  const shortcut = view(BOARD, { placement: "workPanel", sidebarEntry: true });
+  const h = harness({ views: [shortcut] });
+  h.actions.setPage("plugins");
+  const tabs = [];
+  clickEntry({ ...h.get(), openWorkPanelTab: (tab) => tabs.push(tab) }, shortcut);
+  assert.equal(h.get().page, "chat");
+  assert.deepEqual(tabs, [pluginWorkPanelTab("acme.tools", "board")]);
+  assert.equal(h.get().pluginViewRef, null);
+});
+
+test("dockTarget resolves a local sibling or falls back to the sidebar page", () => {
+  const entry = view(NOTES, { dockTarget: "board" });
+  const target = view(BOARD, { placement: "workPanel", layout: "wideSplit" });
+  for (const scenario of ["local", "remote", "missing", "foreign", "no-session"]) {
+    const views = [entry, view("foreign/board", { placement: "workPanel" })];
+    if (scenario !== "missing" && scenario !== "foreign") views.push(target);
+    if (scenario === "missing") views.pop();
+    const h = harness({ views });
+    const opened = [];
+    const state = { ...h.get(), openWorkPanelTab: tab => opened.push(tab) };
+    if (scenario === "remote") state.sessions = [{ id: state.activeSessionId, source: "remote" }];
+    if (scenario === "no-session") state.activeSessionId = undefined;
+    clickEntry(state, entry);
+    assert.deepEqual(opened, scenario === "local" ? [pluginWorkPanelTab("acme.tools", "board")] : []);
+    assert.equal(h.get().pluginViewRef, scenario === "local" ? null : NOTES);
+  }
+});
 
 test("a sidebar entry opens its page and a second click returns to the conversation", () => {
   const h = harness();

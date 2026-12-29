@@ -148,7 +148,10 @@ export function useComposerCompletions({
   useEffect(() => {
     if (!entry || !match || !requestKey || dismissed) return;
     const request = new AbortController();
-    void askPluginTrigger(entry.items, match, entry.pluginId, undefined, request.signal).then((rows) => {
+    void askPluginTrigger(
+      (input, signal) => entry.items({ ...input, sessionId: referenceSessionId || undefined }, signal),
+      match, entry.pluginId, undefined, request.signal,
+    ).then((rows) => {
       if (!request.signal.aborted) setAnswer({ key: requestKey, rows });
     });
     return () => request.abort();

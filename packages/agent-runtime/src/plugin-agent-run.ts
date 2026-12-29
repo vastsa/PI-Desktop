@@ -1,4 +1,4 @@
-import { validateToolArguments, type Api, type Context, type ImageContent, type Model } from "@earendil-works/pi-ai";
+import type { Api, Context, ImageContent, Model } from "@earendil-works/pi-ai";
 import {
   imageExceedsInlineDimensions, MAX_INLINE_IMAGE_BYTES, MAX_INLINED_IMAGE_HISTORY_BYTES, probeImageDimensions,
   type ThinkingLevel,
@@ -6,9 +6,15 @@ import {
 import { assistantContent, isRecord, orderToolArguments, toJsonValue, usageToPi } from "./agent-messages.js";
 import { clampOutputToContext, estimateOutputCapInputTokens } from "./output-cap.js";
 import { pluginAgentCacheOptions, withoutConversationHeaders } from "./plugin-agent-cache.js";
+import { isPluginAgentDenied, PluginAgentContextError, pluginAgentModelError, type PluginAgentError } from "./plugin-agent-errors.js";
+import { pluginAgentRetryFetch } from "./plugin-agent-retry.js";
+import {
+  hasKnownPluginToolFailureOutcome, pluginToolBatchError, pluginToolErrorText, PluginToolFailureStreak,
+  recoverablePluginToolError, trackPluginChatToolBatch, validatedPluginToolArguments, type PluginToolRecoveryCode,
+} from "./plugin-agent-tools.js";
 import { trackPluginAgentTurnUsage, type PluginAgentUsage } from "./plugin-agent-usage.js";
 import {
-  buildProviderModel, copilotRequestHeaders, createProviderModels, providerRequestFetch,
+  adapterAcceptsCustomFetch, buildProviderModel, copilotRequestHeaders, createProviderModels, providerRequestFetch,
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import { mergeProviderHeaders, withProviderHeaders } from "./provider-headers.js";
@@ -16,12 +22,17 @@ import { requestThinkingLevel } from "./thinking-level.js";
 
 export type { PluginAgentUsage } from "./plugin-agent-usage.js";
 
+/** Only trusted host callbacks can mark a failed check before tool dispatch. */
+export class PluginAgentHostCheckError extends Error {
+  readonly code = "HOST_CHECK_FAILED";
+}
+
 export type PluginAgentTool = {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
   /** Host-owned callback that rechecks authorization and coordinates cancellation. */
-  execute: (args: Record<string, unknown>) => Promise<string>;
+  execute: (args: Record<string, unknown>, toolCallId: string) => Promise<string>;
 };
 
 export type PluginAgentRunEvent = { type: "text" | "tool" | "turn"; text?: string; name?: string; turn?: number };
@@ -43,6 +54,10 @@ export type PluginAgentRunInput = {
   maxTokens?: number;
   /** Host-owned cancellation/permission/pause check and pending user-message drain. */
   beforeTurn?: (completedReply?: { text: string; turn: number }) => Promise<string[]>;
+  /** Host-owned fence before replaying a model request; does not drain messages. */
+  beforeRetry?: () => Promise<void>;
+  /** Called once at the model dispatch boundary for each admitted turn. */
+  dispatched?: (turn: number) => void;
   /** With beforeTurn, permit another turn after a terminal reply if messages are queued. */
   hasPending?: () => boolean;
   onEvent?: (event: PluginAgentRunEvent) => void;
@@ -57,6 +72,9 @@ export type PluginAgentRunResult = {
   turns: number;
   toolCalls: number;
   usage: PluginAgentUsage;
+  recoveredToolErrors?: number;
+  retryCount?: number;
+  error?: PluginAgentError;
 };
 
 function abortable<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
@@ -81,29 +99,26 @@ const IMAGE_SIGNATURES = new Map([
 ]);
 
 function attachmentContent(attachments: NonNullable<PluginAgentRunInput["attachments"]>): ImageContent[] {
-  if (!Array.isArray(attachments) || attachments.length > 8) throw new Error("Invalid plugin agent attachments");
+  if (!Array.isArray(attachments)) throw new PluginAgentContextError("IMAGE_UNSUPPORTED");
+  if (attachments.length > 8) throw new PluginAgentContextError("IMAGE_TOO_LARGE");
   let totalBytes = 0;
   return Array.from(attachments, ({ mimeType, data }) => {
     const signature = IMAGE_SIGNATURES.get(mimeType);
-    if (!signature || typeof data !== "string" || data.length > Math.ceil(MAX_INLINE_IMAGE_BYTES / 3) * 4) {
-      throw new Error("Invalid plugin agent image");
-    }
+    if (!signature || typeof data !== "string") throw new PluginAgentContextError("IMAGE_UNSUPPORTED");
+    if (data.length > Math.ceil(MAX_INLINE_IMAGE_BYTES / 3) * 4) throw new PluginAgentContextError("IMAGE_TOO_LARGE");
     const bytes = Buffer.from(data, "base64");
     totalBytes += bytes.length;
-    if (bytes.length > MAX_INLINE_IMAGE_BYTES || totalBytes > MAX_INLINED_IMAGE_HISTORY_BYTES ||
-      bytes.toString("base64") !== data || !bytes.toString("latin1", 0, signature.length).startsWith(signature)) {
-      throw new Error("Invalid plugin agent image");
+    if (bytes.length > MAX_INLINE_IMAGE_BYTES || totalBytes > MAX_INLINED_IMAGE_HISTORY_BYTES) {
+      throw new PluginAgentContextError("IMAGE_TOO_LARGE");
+    }
+    if (bytes.toString("base64") !== data || !bytes.toString("latin1", 0, signature.length).startsWith(signature)) {
+      throw new PluginAgentContextError("IMAGE_UNSUPPORTED");
     }
     const dimensions = probeImageDimensions(bytes);
-    if (!dimensions || dimensions.width < 1 || dimensions.height < 1 || imageExceedsInlineDimensions(dimensions)) {
-      throw new Error("Invalid plugin agent image dimensions");
-    }
+    if (!dimensions || dimensions.width < 1 || dimensions.height < 1) throw new PluginAgentContextError("IMAGE_UNSUPPORTED");
+    if (imageExceedsInlineDimensions(dimensions)) throw new PluginAgentContextError("IMAGE_TOO_LARGE");
     return { type: "image", mimeType, data };
   });
-}
-
-function callbackFailure(error: unknown): "denied" | "failed" {
-  return isRecord(error) && error.code === "DENIED" ? "denied" : "failed";
 }
 
 function buildContext(input: PluginAgentRunInput, model: Model<Api>): Context {
@@ -111,7 +126,7 @@ function buildContext(input: PluginAgentRunInput, model: Model<Api>): Context {
   let lastUser = images.length ? input.messages.length - 1 : -1;
   while (lastUser >= 0 && input.messages[lastUser]?.role !== "user") lastUser--;
   if (images.length && (lastUser < 0 || !model.input.includes("image"))) {
-    throw new Error("Plugin agent images require a user message and an image-capable model");
+    throw new PluginAgentContextError("IMAGE_UNSUPPORTED");
   }
   return {
     ...(input.system !== undefined ? { systemPrompt: input.system } : {}),
@@ -124,25 +139,37 @@ function buildContext(input: PluginAgentRunInput, model: Model<Api>): Context {
         }),
     tools: input.tools.map(({ name, description, parameters }) => {
       const schema = toJsonValue(parameters);
-      if (!isRecord(schema)) throw new Error("Invalid tool schema");
+      if (!isRecord(schema)) throw new PluginAgentContextError("TOOL_INVALID_ARGUMENTS");
       return { name, description, parameters: orderToolArguments(schema) };
     }),
   };
 }
 
-/** Host-owned, stateless model/tool loop. No session, automatic retries, or implicit tools. */
+/** Host-owned, stateless model/tool loop. No session or implicit tools. */
 export async function runPluginAgent(input: PluginAgentRunInput): Promise<PluginAgentRunResult> {
-  const { signal, maxTurns, maxTokens, beforeTurn, hasPending, onEvent } = input;
+  const { signal, maxTurns, maxTokens, beforeTurn, beforeRetry, dispatched, hasPending, onEvent } = input;
   let text = "";
   let turns = 0;
   let toolCalls = 0;
+  let recoveredToolErrors = 0;
+  let retryCount = 0;
   let spentTokens = 0;
   let pendingFollowUp = false;
   const usage: PluginAgentUsage = { inputTokens: 0, outputTokens: 0, incomplete: false };
-  const finish = (stopReason: PluginAgentRunResult["stopReason"]): PluginAgentRunResult => ({
+  const finish = (stopReason: PluginAgentRunResult["stopReason"], error?: PluginAgentError): PluginAgentRunResult => ({
     text, stopReason: signal.aborted ? signal.reason === "timeout" ? "timeout" : "cancelled" : stopReason,
     turns, toolCalls, usage,
+    ...(recoveredToolErrors ? { recoveredToolErrors } : {}),
+    ...(retryCount ? { retryCount } : {}),
+    ...(error ? { error } : {}),
   });
+  const fail = (code: PluginAgentError["code"], stage: PluginAgentError["stage"], toolName?: string) =>
+    finish(code === "PERMISSION_DENIED" ? "denied" : "failed", {
+      code, stage, retryable: false, ...(turns ? { turn: turns } : {}), ...(toolName ? { toolName } : {}),
+    });
+  const toolFailure = (name: string) =>
+    fail(hasKnownPluginToolFailureOutcome(name) ? "TOOL_EXECUTION_FAILED" : "TOOL_OUTCOME_UNKNOWN", "tool", name);
+  let failureStage: PluginAgentError["stage"] = "setup";
 
   try {
     signal.throwIfAborted();
@@ -152,21 +179,25 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
     if (maxTokens === 0) return finish("max_tokens");
     const provider = input.provider;
     // Metadata (including auth scope and transport) belongs to the resolved model.
-    if (provider.modelId !== input.modelId) return finish("failed");
+    if (provider.modelId !== input.modelId) return fail("MODEL_UNAVAILABLE", "setup");
     const model = buildProviderModel(provider);
     model.webSearch = undefined;
     model.headers = withoutConversationHeaders(model.headers);
     const models = createProviderModels(provider, model);
+    failureStage = "context";
     const context = buildContext(input, model);
     const allowed = new Map(input.tools.map(tool => [tool.name, tool.execute]));
-    if (allowed.size !== input.tools.length) return finish("failed");
+    if (allowed.size !== input.tools.length) return fail("TOOL_INVALID_ARGUMENTS", "validation");
+    const schemas = new Map(context.tools?.map(tool => [tool.name, tool]));
     const cache = pluginAgentCacheOptions({ ...input, model });
-    const executedCallIds = new Set<string>();
+    const seenCallIds = new Set<string>();
+    const toolFailures = new PluginToolFailureStreak();
     const reasoning = input.thinkingLevel === undefined ? undefined : requestThinkingLevel(model, input.thinkingLevel);
     const minOutput = model.api === "openai-responses" || model.api === "openai-codex-responses" ? 16 : 1;
     const remainingOutput = (estimatedInput: number) => maxTokens === undefined
       ? Infinity : maxTokens - spentTokens - estimatedInput;
 
+    failureStage = "model";
     while (turns < maxTurns) {
       signal.throwIfAborted();
       if (remainingOutput(0) < minOutput) return finish("max_tokens");
@@ -175,7 +206,8 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
         try {
           queued = await abortable(signal, () => beforeTurn(pendingFollowUp ? { text, turn: turns } : undefined));
         } catch (error) {
-          return finish(callbackFailure(error));
+          if (signal.aborted) return finish("failed");
+          return fail(isPluginAgentDenied(error) ? "PERMISSION_DENIED" : "HOST_CHECK_FAILED", "validation");
         }
         signal.throwIfAborted();
         if (!Array.isArray(queued)) return finish("failed");
@@ -200,12 +232,33 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       const requestModel = maxTokens !== undefined && legacyThinking && requestReasoning
         ? { ...model, maxTokens: outputCap } : model;
       const turnUsage = trackPluginAgentTurnUsage(model.api);
+      const wireBatch = model.api === "openai-completions" ? trackPluginChatToolBatch(allowed) : undefined;
+      let modelStatus: number | undefined;
+      let terminalRateLimit = false;
+      let retryFailure: "PERMISSION_DENIED" | "HOST_CHECK_FAILED" | undefined;
+      const fetch = adapterAcceptsCustomFetch(model.api)
+        ? pluginAgentRetryFetch(providerRequestFetch(model.api, undefined, provider.authKind), signal, async () => {
+            try {
+              await beforeRetry?.();
+            } catch (error) {
+              // The provider SDK may flatten the exception from the host fence.
+              retryFailure = isPluginAgentDenied(error) ? "PERMISSION_DENIED" : "HOST_CHECK_FAILED";
+              throw error;
+            }
+          }, () => { retryCount++; }, (status, terminal) => {
+            modelStatus = status;
+            terminalRateLimit = terminal === true;
+          })
+        : undefined;
       const options = withProviderHeaders({
         ...cache, signal, maxRetries: 0,
         maxTokens: outputCap,
         ...(requestReasoning !== undefined ? { reasoning: requestReasoning } : {}),
-        fetch: providerRequestFetch(model.api, undefined, provider.authKind),
-        onProviderStreamEvent: turnUsage.observe,
+        fetch,
+        onProviderStreamEvent: (event: unknown) => {
+          turnUsage.observe(event);
+          wireBatch?.observe(event);
+        },
       }, mergeProviderHeaders(copilotRequestHeaders(provider, context), withoutConversationHeaders(provider.headers)), model.api);
       const reply = await abortable(signal, async () => {
         onEvent?.({ type: "turn", turn: turns + 1 });
@@ -213,6 +266,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
         if (pendingFollowUp) text = "";
         pendingFollowUp = false;
         turns++;
+        dispatched?.(turns);
         const stream = models.streamSimple(requestModel, context, options);
         if (onEvent) {
           let observerFailed = false;
@@ -232,8 +286,10 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
       }).catch(() => undefined);
       // A rejected or aborted request can still have reported some usage.
       turnUsage.addTo(usage);
-      if (signal.aborted || !reply || reply.stopReason === "error" || reply.stopReason === "aborted") {
-        return finish("failed");
+      if (signal.aborted) return finish("failed");
+      if (!reply || reply.stopReason === "error" || reply.stopReason === "aborted") {
+        if (retryFailure) return fail(retryFailure, "model");
+        return finish("failed", { ...pluginAgentModelError(reply, modelStatus, terminalRateLimit), ...(turns ? { turn: turns } : {}) });
       }
       const visible = assistantContent(reply.content).text;
       if (visible) text = visible;
@@ -255,50 +311,68 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
         continue;
       }
       if (reply.stopReason !== "toolUse") return finish("failed");
-      if (calls.some(call => !allowed.has(call.name))) return finish("denied");
+      const rawBatchError = wireBatch?.error();
+      const batchError = rawBatchError === "PERMISSION_DENIED" ? rawBatchError
+        : pluginToolBatchError(calls, allowed, seenCallIds) ?? rawBatchError;
+      if (batchError) return fail(batchError, "validation");
       // Never run a side-effecting tool when no turn remains to consume its result.
       if (turns === maxTurns) return finish("max_turns");
       context.messages.push(reply);
       if (maxTokens !== undefined && remainingOutput(estimateOutputCapInputTokens(context, model)) < minOutput) {
         return finish("max_tokens");
       }
-      const batchIds = new Set<string>();
-
-      const prepared = calls.map(call => {
-        if (executedCallIds.has(call.id) || batchIds.has(call.id)) throw new Error("Repeated plugin agent tool call");
-        batchIds.add(call.id);
-        const tool = context.tools?.find(entry => entry.name === call.name);
-        if (!tool) throw new Error("Tool not declared");
-        const args: unknown = validateToolArguments(tool, call);
-        if (!isRecord(args)) throw new Error("Invalid tool arguments");
-        return { call, args };
-      });
-      for (const { call, args } of prepared) {
+      for (const call of calls) {
         const execute = allowed.get(call.name);
-        if (!execute) return finish("denied");
-        let result: string;
-        try {
-          result = await abortable(signal, () => {
-            onEvent?.({ type: "tool", name: call.name, turn: turns });
-            signal.throwIfAborted();
-            executedCallIds.add(call.id);
-            toolCalls++;
-            return execute(args);
-          });
-        } catch (error) {
-          return finish(callbackFailure(error));
-        }
+        const schema = schemas.get(call.name);
+        if (!execute || !schema) return fail("PERMISSION_DENIED", "validation");
         signal.throwIfAborted();
-        if (typeof result !== "string") return finish("failed");
+        const args = validatedPluginToolArguments(schema, call);
+        let failure: PluginToolRecoveryCode | undefined = args ? undefined : "TOOL_INVALID_ARGUMENTS";
+        let result: string | undefined;
+        if (args) {
+          let started = false;
+          try {
+            result = await abortable(signal, () => {
+              onEvent?.({ type: "tool", name: call.name, turn: turns });
+              signal.throwIfAborted();
+              started = true;
+              toolCalls++;
+              return execute(args, call.id);
+            });
+          } catch (error) {
+            if (signal.aborted) return started ? toolFailure(call.name) : finish("failed");
+            if (isPluginAgentDenied(error)) return fail("PERMISSION_DENIED", "tool", call.name);
+            if (error instanceof PluginAgentHostCheckError) return fail(error.code, "tool", call.name);
+            if (!started) return fail("TOOL_EXECUTION_FAILED", "tool", call.name);
+            failure = recoverablePluginToolError(call.name, error);
+            if (!failure) return toolFailure(call.name);
+          }
+          if (signal.aborted) return toolFailure(call.name);
+        }
+        if (failure) {
+          // A parser failure has no canonical JSON; distinguish changed raw arguments internally.
+          const repetitions = toolFailures.record(call.name, args ?? call.argumentsError ?? call.arguments, failure);
+          if (repetitions >= 3) {
+            return fail("TOOL_REPEATED_FAILURE", args ? "tool" : "validation", call.name);
+          }
+          result = pluginToolErrorText(failure, repetitions);
+          recoveredToolErrors++;
+        } else {
+          if (typeof result !== "string") return toolFailure(call.name);
+          toolFailures.reset();
+        }
+        seenCallIds.add(call.id);
         context.messages.push({
           role: "toolResult", toolCallId: call.id, toolName: call.name,
-          content: [{ type: "text", text: result }], isError: false, timestamp: 0,
+          content: [{ type: "text", text: result }], isError: failure !== undefined, timestamp: 0,
         });
       }
     }
     return finish("max_turns");
-  } catch {
+  } catch (error) {
     // Provider and tool exceptions can embed credentials or request details.
-    return finish("failed");
+    if (signal.aborted) return finish("failed");
+    if (error instanceof PluginAgentContextError) return fail(error.code, failureStage);
+    return fail(failureStage === "setup" ? "MODEL_UNAVAILABLE" : "MODEL_RESPONSE_ERROR", failureStage);
   }
 }

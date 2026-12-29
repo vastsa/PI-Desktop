@@ -1,6 +1,6 @@
 import { app, dialog, shell } from "electron";
 import { importSkillFolders, readLastSkillImportDirectory, writeLastSkillImportDirectory } from "../skill-folder-import";
-import { isAgentLikeMode, ErrorCodes, IPC, type ActivationScope, type AgentCapabilityMove, type AgentCapabilityQuery, type BuiltinSkillRecord, type UserSkillRecord, type UserSubagentRecord } from "@pi-desktop/shared";
+import { isAgentLikeMode, ErrorCodes, IPC, type ActivationScope, type AgentCapabilityMove, type AgentCapabilityQuery, type BuiltinSkillRecord, type UserSkillRecord, type UserSubagentInput, type UserSubagentRecord } from "@pi-desktop/shared";
 import { loadSubagentDefinitions, type UserSubagentDocument } from "@pi-desktop/agent-runtime";
 import { listRemoteProjectSkills } from "../remote/remote-workspace-skills";
 import { builtinSkillCatalog } from "../builtin-skills";
@@ -361,6 +361,19 @@ export function registerSkillsIpc({
 
   // --- Subagents the user owns ----------------------------------------------
 
+  handle(IPC.invoke.subagentSkillPreview, async ({ sourceKind }: { sourceKind: "file" | "dir" }) => {
+    const currentHost = getHost();
+    if (!currentHost) throw new Error("host unavailable");
+    if (sourceKind !== "file" && sourceKind !== "dir") throw new Error("Invalid skill source kind");
+    const picked = await dialog.showOpenDialog(sourceKind === "dir"
+      ? { properties: ["openDirectory"] }
+      : { properties: ["openFile"], filters: [{ name: "Markdown", extensions: ["md", "markdown"] }] });
+    if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
+    // Only the native picker supplies a path. The editor saves a one-use ID.
+    if (getHost() !== currentHost) throw new Error("host changed during skill selection");
+    return currentHost.call("agents.previewPrivateSkill", { path: picked.filePaths[0], sourceKind });
+  });
+
   handle(IPC.invoke.subagentList, async () => {
     if (!host) throw new Error("host unavailable");
     return host.call("agents.list");
@@ -416,7 +429,7 @@ export function registerSkillsIpc({
     };
   });
 
-  handle(IPC.invoke.subagentCreate, async (subagent: Record<string, unknown>) => {
+  handle(IPC.invoke.subagentCreate, async (subagent: UserSubagentInput) => {
     if (!host) throw new Error("host unavailable");
     const res = await host.call("agents.create", { subagent });
     sendToRenderer(IPC.event.pluginChanged,{ reason: "subagent" });
@@ -425,7 +438,7 @@ export function registerSkillsIpc({
 
   handle(
     IPC.invoke.subagentUpdate,
-    async (payload: { id: string } & Record<string, unknown>) => {
+    async (payload: UserSubagentInput & { id: string }) => {
       if (!host) throw new Error("host unavailable");
       const { id, ...subagent } = payload;
       const res = await host.call("agents.update", { id, subagent });
