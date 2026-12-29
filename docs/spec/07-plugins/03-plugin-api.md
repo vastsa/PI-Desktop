@@ -2213,7 +2213,9 @@ route:
   Close button returns using the same history action (or the conversation
   when no back history exists). With the sidebar collapsed, the page header
   leaves the expand-sidebar and new-task controls unobstructed; on Windows
-  and Linux its drag rectangle also leaves the window controls clear.
+  and Linux its drag rectangle also leaves the window controls clear. On all
+  platforms the fixed work-panel toggle and the page Close button have
+  separate hit rectangles, whether the sidebar is open or collapsed.
 - a page whose view is no longer offered (plugin disabled or uninstalled, view
   grant revoked, plugin not active in the current project) returns to the
   conversation and leaves the history, so back / forward cannot reopen it.
