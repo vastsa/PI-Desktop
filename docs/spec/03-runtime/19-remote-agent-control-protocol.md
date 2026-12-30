@@ -583,6 +583,7 @@ to this same catalog.
 | `events/unsubscribe` | viewer | Remove a subscription |
 | `events/ack` | viewer | Acknowledge the highest applied durable sequence |
 | `turn/start` | controller | Admit a turn immediately or into the Host queue; return `turnId` |
+| `turn/steer` | controller | Add a message to the running turn |
 | `turn/get` | viewer | Return the current turn state |
 | `turn/stop` | controller | Finish the current assistant/tool boundary, then end the turn; idempotent |
 | `turn/interrupt` | controller | Abort the turn now; cancels a queued turn; idempotent |
@@ -779,7 +780,8 @@ derive from it.
   `backgroundTask/list`, `worktree/preview`, `workspace/review*` and similar. Changing
   it requires `controller`: `session/moveProject`, `session/deleteMessage`,
   `turn/reorder`, `goal/*`, `worktree/merge`, `worktree/sync` and the rollbacks.
-  `session/import*` and `worktree/setupCommand*` require `owner`; the latter is a
+  `session/import*`, `session/replaceMessages`, `workspace/resolveRef` (it accepts an exact
+  absolute path outside the project) and `worktree/setupCommand*` require `owner`; the last is a
   command the Host runs in every new checkout. A session of an SSH host or another
   tool answers `NOT_FOUND`. `worktree/merge` lands only what its `previewToken` showed.
 - `expert/*`, `task/*`, `mode/*`, `extension/*` and `speech/*` follow the same split:
@@ -1011,7 +1013,14 @@ The three operations share this shape and each returns the current turn state.
   start at the next boundary also calls `turn/stop`. On a started turn it
   returns `CONFLICT`.
 
-A late call after a terminal event is a successful no-op. None of the three
+- `turn/steer { turnId, input: { text, attachments? } }` adds a message to the
+  running turn. The message runs under that turn's grants, so a caller whose own
+  turn would get another permission mode or ceiling receives `FORBIDDEN`. A turn
+  that has ended or does not take the message returns `CONFLICT`; the client then
+  offers to queue it. pi-host takes no attachments this way. The transcript event
+  carries the durable row.
+
+A late stop, interrupt or cancel after a terminal event is a successful no-op. None of the three
 rewinds a persisted transcript.
 
 ### 7.5 `approval/respond` and `input/respond`

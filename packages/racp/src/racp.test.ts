@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpRole, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
 
 import { hashToken, newDeviceToken, newPairingToken } from "./auth.js";
@@ -207,6 +207,20 @@ describe("RACP-WS turns, events, and approvals", () => {
     const canceled = await client.request<{ turn: RacpTurn }>("turn/cancel", { turnId: queued.turn.id });
     expect(canceled.turn.status).toBe("canceled");
     await expect(client.request("turn/cancel", { turnId: started.turn.id })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("adds one message to a running turn however often the request repeats", async () => {
+    const h = await harness({ limits: { maxPromptBytes: 16 } });
+    const { client } = await h.connect(OWNER_TOKEN);
+    const { turn } = await client.request<{ turn: RacpTurn }>("turn/start", { sessionId: "s1", input: { text: "go" }, context: context("r1") });
+    const steer = (text: string, key: string) => client.request<{ turn: RacpTurn }>("turn/steer", { turnId: turn.id, input: { text }, context: context(key, key) });
+    await expect(steer("x".repeat(17), "k0")).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+    await expect(steer(" ", "k1")).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    const steered = vi.fn(async () => ({ accepted: true }));
+    h.runtime.steer = steered;
+    expect((await steer("also", "k2")).turn.id).toBe(turn.id);
+    await steer("also", "k2");
+    expect(steered).toHaveBeenCalledTimes(1);
   });
 
   it("delivers approval requests to a viewer and lets the owner resolve them once", async () => {

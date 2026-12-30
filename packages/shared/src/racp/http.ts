@@ -14,6 +14,7 @@ export const RACP_HTTP_ROUTES: Partial<Record<RacpOperation, { method: "GET" | "
   "session/history": { method: "GET", path: "/v1/sessions/{sessionId}/history" },
   "turn/start": { method: "POST", path: "/v1/sessions/{sessionId}/turns" },
   "turn/get": { method: "GET", path: "/v1/turns/{turnId}" },
+  "turn/steer": { method: "POST", path: "/v1/turns/{turnId}:steer" },
   "turn/stop": { method: "POST", path: "/v1/turns/{turnId}:stop" },
   "turn/interrupt": { method: "POST", path: "/v1/turns/{turnId}:interrupt" },
   "turn/cancel": { method: "POST", path: "/v1/turns/{turnId}:cancel" },

@@ -4,8 +4,8 @@ import type { SessionCollaborationSummary } from "../../session-collaboration.js
 import type { AgentStopSubagentsResponse, SubagentLiveSummary } from "../../types/agent.js";
 import type { BackgroundTaskOutput, BackgroundTasksListResult } from "../../types/background-tasks.js";
 import type { ComposerCommand } from "../../types/composer.js";
-import type { FsIndexResult, TokenUsageHistoryResult } from "../../types/filesystem.js";
-import type { SessionUsageCost } from "../../types/messages.js";
+import type { FsChatRefResolveResult, FsIndexResult, TokenUsageHistoryResult } from "../../types/filesystem.js";
+import type { SessionUsageCost, UiMessage } from "../../types/messages.js";
 import type { ImportCandidate, ImportRunResult, ImportSource } from "../../types/session-import.js";
 import type { GoalResult, GoalSetStatusResult, SessionGoalStatus } from "../../types/session-goal.js";
 import type { SessionSearchContext, SessionSearchContextRequest } from "../../types/sessions.js";
@@ -40,6 +40,8 @@ export const conversationOperations = {
   /** Into a project of `project/catalog`, or with `null` out of one. Refused while a turn runs. */
   "session/moveProject": defineOperation({ ...write, params: Type.Object({ sessionId: Id, projectId: Type.Union([Id, Type.Null()]) }, strict), result: OkResult }),
   "session/deleteMessage": defineOperation({ ...write, params: Type.Object({ sessionId: Id, messageId: Id }, strict), result: typed<{ ok: true; deleted: boolean; deletedCount: number }>() }),
+  /** Rewrites the whole transcript, unlike the edits a reader makes one by one. */
+  "session/replaceMessages": defineOperation({ ...owner, params: Type.Object({ sessionId: Id, messages: Type.Array(Type.Unsafe<UiMessage>({ type: "object" }), { maxItems: 10_000 }) }, strict), result: typed<unknown>() }),
   /** Conversations of other tools on the Host; an import takes only what the last scan found. */
   "session/importScan": defineOperation({ role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ sessions: ImportCandidate[]; truncated?: Partial<Record<ImportSource, number>> }>() }),
   "session/importRun": defineOperation({
@@ -80,6 +82,10 @@ export const conversationOperations = {
   "worktree/setupCommandGet": defineOperation({ role: "owner", idempotency: "none", params: Type.Object({ projectId: Id }, strict), result: typed<{ command: string | null }>() }),
   "worktree/setupCommandSet": defineOperation({ ...owner, params: Type.Object({ projectId: Id, command: Type.Union([Type.String({ maxLength: 8192 }), Type.Null()]) }, strict), result: OkResult }),
 
+  /** Finds the file a message names. An exact absolute path may lie outside the project, so this is the owner's. */
+  "workspace/resolveRef": defineOperation({
+    role: "owner", idempotency: "none", params: Type.Object({ sessionId: Id, ref: Type.String({ minLength: 1, maxLength: 4096 }), allowDirectory: Type.Optional(Type.Boolean()) }, strict), result: typed<FsChatRefResolveResult>(),
+  }),
   "workspace/index": defineOperation({ ...read, params: SessionId, result: typed<FsIndexResult>() }),
   "workspace/search": defineOperation({ ...read, params: Type.Object({ sessionId: Id, query: Type.String({ maxLength: 1000 }) }, strict), result: typed<FsIndexResult>() }),
   "workspace/reviewTurns": defineOperation({ ...read, params: Type.Object({ sessionId: Id, before: Type.Optional(Type.Number()), limit: Offset }, strict), result: typed<ReviewTurnsPage>() }),
