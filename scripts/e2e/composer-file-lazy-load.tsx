@@ -23,6 +23,8 @@ let searches = 0;
 let indexes = 0;
 let truncated = false;
 let setNarrow: (value: boolean) => void = noop;
+let setComposing: (value: boolean) => void = noop;
+let hasMore = false;
 let setAgentMode: (mode: string) => void = noop;
 let pendingDirectory: (() => void) | null = null;
 const directoryPath = "apps/desktop/src/features/chat/composer";
@@ -35,16 +37,19 @@ function Fixture() {
   const [agentMode, setAgentModeState] = useState("agent");
   setAgentMode = setAgentModeState;
   const [cursor, setCursor] = useState(query.length);
+  const [composing, setComposingState] = useState(false);
+  setComposing = setComposingState;
   const references = useRef<ComposerFileReference[]>([]);
   const inputRef = useRef<HTMLDivElement>(null);
   const update = (text: string, caret = text.length) => { query = text; setValue(text); setCursor(caret); return text; };
   setQuery = update;
   const completion = useComposerCompletions({
-    value, cursor, composing: false, enabled: true, agentMode, referenceSessionId: "fixture",
+    value, cursor, composing, enabled: true, agentMode, referenceSessionId: "fixture",
     fileReferencesRef: references, applyEditorDraft: (text, refs, caret) => {
       references.current = refs; accepted = refs; update(text, caret);
     }, handleInput: update, invalidateComposerTransforms: noop,
   });
+  hasMore = completion.ac.fileLoad?.hasMore ?? false;
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -72,9 +77,9 @@ const settle = async () => {
 };
 
 declare global {
-  var autocompletePagesProbe: (action: string, entries?: FsIndexEntry[]) => Promise<unknown>;
+  var autocompleteLazyLoadProbe: (action: string, entries?: FsIndexEntry[]) => Promise<unknown>;
 }
-globalThis.autocompletePagesProbe = async (action, entries) => {
+globalThis.autocompleteLazyLoadProbe = async (action, entries) => {
   if (action === "init") {
     await i18n.init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
     api.fsIndex = async () => { indexes++; return { entries: [...(entries ?? [])], truncated }; };
@@ -89,14 +94,26 @@ globalThis.autocompletePagesProbe = async (action, entries) => {
     });
     useAppStore.setState({ workspace: { path: "/synthetic-project", name: "Autocomplete fixture" }, activeSessionId: null, sessions: [], ready: false });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Fixture /></I18nextProvider>));
-  } else if (action === "next" || action === "previous") {
-    const button = document.querySelector<HTMLButtonElement>(`[data-file-page="${action}"]`);
-    if (button) {
-      button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      button.click();
+  } else if (action === "keyboard-50" || action === "keyboard-down" || action === "keyboard-up") {
+    const input = document.querySelector("[contenteditable]");
+    const count = action === "keyboard-50" ? 50 : 1;
+    for (let i = 0; i < count; i++) {
+      flushSync(() => input?.dispatchEvent(new KeyboardEvent("keydown", {
+        key: action === "keyboard-up" ? "ArrowUp" : "ArrowDown", bubbles: true, cancelable: true,
+      })));
     }
-  } else if (action === "down" || action === "up") {
-    document.querySelector("[contenteditable]")?.dispatchEvent(new KeyboardEvent("keydown", { key: action === "down" ? "PageDown" : "PageUp", bubbles: true, cancelable: true }));
+  } else if (action === "scroll-top") {
+    const list = document.querySelector<HTMLElement>(".composer-ac-list");
+    if (list) list.scrollTop = 0;
+  } else if (action === "duplicate-tail") {
+    const list = document.querySelector<HTMLElement>(".composer-ac-list");
+    if (list) {
+      list.scrollTop = list.scrollHeight;
+      list.dispatchEvent(new Event("scroll"));
+      list.dispatchEvent(new Event("scroll"));
+    }
+  } else if (action === "compose" || action === "end-compose") {
+    flushSync(() => setComposing(action === "compose"));
   } else if (action === "reveal") {
     const row = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].find(item => item.getAttribute("aria-label") === target);
     row?.scrollIntoView({ block: "center" });
@@ -141,12 +158,15 @@ globalThis.autocompletePagesProbe = async (action, entries) => {
   await settle();
   const menu = document.querySelector<HTMLElement>(".composer-autocomplete");
   const rows = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].map(item => item.getAttribute("aria-label"));
-  const next = document.querySelector<HTMLButtonElement>('[data-file-page="next"]');
-  const previous = document.querySelector<HTMLButtonElement>('[data-file-page="previous"]');
-  return { rows, query, found: rows.includes(target), next: !!next && !next.disabled,
-    previous: !!previous && !previous.disabled, visible: !!menu && getComputedStyle(menu).visibility === "visible",
+  const list = document.querySelector<HTMLElement>(".composer-ac-list");
+  const box = list?.getBoundingClientRect();
+  return { rows, query, found: rows.includes(target), hasMore,
+    pager: Boolean(document.querySelector('[data-file-page]')),
+    visible: !!menu && getComputedStyle(menu).visibility === "visible",
     focused: document.activeElement?.getAttribute("contenteditable") === "true",
+    selected: document.querySelector(".composer-ac-item[aria-selected='true']")?.getAttribute("aria-label"),
     accepted: accepted.map(ref => ref.path), indexes, searches, sends, pendingDirectory: Boolean(pendingDirectory),
     menuWidth: menu?.clientWidth, menuContent: menu?.scrollWidth,
-    pagerFits: !next || !menu || next.getBoundingClientRect().right <= menu.getBoundingClientRect().right };
+    scrollTop: list?.scrollTop ?? 0, scrollHeight: list?.scrollHeight ?? 0, clientHeight: list?.clientHeight ?? 0,
+    point: box ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } : null };
 };

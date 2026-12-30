@@ -477,9 +477,6 @@ export const fr = {
     "mentionGroupFiles": "Fichiers",
     "fileNoWorkspace": "Ouvrir un projet pour référencer les fichiers",
     "fileTruncated": "Afficher le premier 8000 fichiers correspondants",
-    "filePagePrevious": "Précédent",
-    "filePageNext": "Suivant",
-    "filePagePosition": "Page {{page}} / {{total}}",
     "acHint": "↑↓ sélectionner · Entrer confirmer · Esc fermer",
     "send": "Envoyer",
     "todo": {

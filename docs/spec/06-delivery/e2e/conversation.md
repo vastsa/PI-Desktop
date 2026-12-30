@@ -3703,39 +3703,41 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   Electron renderer. The full desktop journey against a large real tree is
   Draft (run only in a capable environment when this surface changes).
 
-## E2E-COMPOSER-complete-index-file-pages: All file matches in a complete local index remain reachable
+## E2E-COMPOSER-complete-index-file-lazy-load: All file matches in a complete local index remain reachable
 
 - **Preconditions**: A complete local single-root index with more than 50
   matches for a non-empty query, including a deeply nested file beyond the
-  first page, a directory with more than 49 matching descendants, and an
+  first batch, a directory with more than 49 matching descendants, and an
   active composer. Repeat with a truncated index and a remote workspace.
-- **Steps**: 1) Type `@composer`; navigate with Previous/Next and
-  PageUp/PageDown to the last page and back. 2) Select the deep file.
-  3) From a later page, refine the query, remove and recreate the trigger in
-  the same position, refresh the index in the same workspace, and switch
+- **Steps**: 1) Type `@composer`; wheel-scroll near the bottom until the deep
+  file appears and until the matches are exhausted. 2) Restart the query and
+  navigate with ArrowDown past the initial batch, then ArrowUp. Select the
+  deep file. 3) From a later batch, refine the query, remove and recreate the
+  trigger at the same position, refresh the same-workspace index and switch
   workspaces. 4) Accept a directory while its resolve request is pending,
-  then page forward and allow it to finish; repeat but edit the query
-  instead. 5) Repeat paging in a 320 px composer and compare remote and
-  truncated index behavior.
+  load another batch, and let it finish; repeat but edit the query instead.
+  5) Exercise duplicate tail events, IME freeze, a 320 px composer, and
+  remote and truncated index behavior.
 - **Expected**:
-  - Each page contains at most 50 file rows in the existing rank order; all
-    matches are reachable without omission or duplication. Previous restores
-    the prior slice, the current-directory selection row remains available,
-    and the pager fits the narrow composer.
-  - Paging retains the draft, focus and file scope. Accepting the deep file
-    inserts its exact relative-path reference without sending. The complete
-    local index does not issue `fs/search`.
-  - Query, new token, workspace and same-workspace index snapshot changes
-    reset the page. Paging does not cancel a directory the user already
-    accepted; editing the query prevents a stale pending result from
-    modifying the new draft.
-  - Remote and truncated indexes retain their existing non-paged behavior.
+  - Initially at most 50 file rows appear; each tail load adds at most 50
+    matches in existing rank order, without pagination controls, omissions,
+    duplicates, scroll jumps or keyboard wrapping at an unexhausted tail.
+    Previously loaded files remain reachable; the current-directory row
+    appears exactly once at the end of the file group.
+  - The draft, input focus and file scope are unchanged. Accepting the deep
+    file inserts the exact relative-path reference without sending. The
+    complete local index does not issue `fs/search`.
+  - Query, fresh token, workspace and index snapshot changes reset the list.
+    IME composition does not load more; repeated tail events cannot append
+    the same batch twice. Loading more does not cancel an already-accepted
+    directory; editing the query prevents a stale resolve from modifying it.
+  - Remote and truncated indexes retain their existing bounded behavior.
 - **Specs linked**: `04-ux/08-component-spec.md` §11.8,
   `04-ux/09-interaction-patterns.md` §8a.1, D124 and D669.
 - **Acceptance**: C (conversation & stream), Quality.
 - **Milestone**: M5.
 - **Status**: Automated by `pnpm test:e2e:composer-autocomplete` and
-  `scripts/e2e-composer-file-pages.mjs` (optional `--repo-index` uses
+  `scripts/e2e-composer-file-lazy-load.mjs` (optional `--repo-index` uses
   the public repository's tracked paths for #3282). The real isolated
   Electron renderer uses synthetic index and directory-resolution replies,
   no model calls or personal files. Full cross-platform desktop E2E is separate.

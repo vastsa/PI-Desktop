@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ComposerCommand } from "@pi-desktop/shared";
 import type {
@@ -123,12 +123,21 @@ export function ComposerAutocomplete({
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
 
+  const highlighted = ac.items[ac.highlight];
+  // The highlighted row's identity, rather than its position, matters when
+  // another batch is inserted before the directory action or plugin group.
+  const highlightKey = highlighted?.kind === "path" ? `p:${highlighted.entry.path}`
+    : highlighted?.kind === "plugin" ? highlighted.row
+    : ac.highlight;
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [ac.fileLoad?.revision]);
   useEffect(() => {
     if (!ac.open) return;
     listRef.current
       ?.querySelector(`[data-ac-index="${ac.highlight}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [ac.open, ac.highlight, ac.filePage?.page]);
+  }, [ac.open, highlightKey, ac.fileLoad?.revision]);
 
   if (!ac.open) return null;
 
@@ -310,32 +319,18 @@ export function ComposerAutocomplete({
       initialFocus="none"
       trigger={() => null}
     >
-      <div className="composer-ac-list" ref={listRef}>
+      <div className="composer-ac-list" ref={listRef} onScroll={(event) => {
+        const list = event.currentTarget;
+        if (ac.fileLoad?.hasMore && list.scrollHeight - list.scrollTop - list.clientHeight <= 64) {
+          ac.fileLoad.loadMore();
+        }
+      }}>
         {rows.length > 0 ? (
           rows
         ) : (
           <div className="composer-model-empty">{t(emptyKey)}</div>
         )}
       </div>
-      {ac.filePage ? (
-        <div className="composer-ac-footer">
-          <Button type="button" variant="ghost" size="sm" tabIndex={-1}
-            data-file-page="previous" aria-keyshortcuts="PageUp" disabled={!ac.filePage.hasPrevious}
-            title={`${t("chat.filePagePrevious")} (PageUp)`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => ac.filePage?.move("previous")}>
-            {t("chat.filePagePrevious")}
-          </Button>
-          <span aria-live="polite">{t("chat.filePagePosition", { page: ac.filePage.page, total: ac.filePage.totalPages })}</span>
-          <Button type="button" variant="ghost" size="sm" tabIndex={-1}
-            data-file-page="next" aria-keyshortcuts="PageDown" disabled={!ac.filePage.hasNext}
-            title={`${t("chat.filePageNext")} (PageDown)`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => ac.filePage?.move("next")}>
-            {t("chat.filePageNext")}
-          </Button>
-        </div>
-      ) : null}
       <div className="composer-ac-footer">
         <span>{t("chat.acHint")}</span>
         {ac.truncated ? (

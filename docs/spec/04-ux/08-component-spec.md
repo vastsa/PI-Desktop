@@ -4219,10 +4219,12 @@ Anatomy:
   that directory. Remote directories only support continuation.
   Entries come from `fs/index` (D124, D209, D362).
   For a non-empty query over a complete local index, all matching paths are
-  reachable through Previous/Next pages (PageUp/PageDown from the editor).
-  Each page keeps at most 50 file rows in the existing score order, retains
-  the current-directory selection row, and does not change the draft, focus,
-  or file scope. A changed query, token, workspace, or index starts at page one.
+  reachable by scrolling near the end of the list or navigating past its
+  loaded tail with ArrowDown. New matches are appended in batches of at most
+  50 file rows in the existing score order, without moving previously loaded
+  files or changing the draft, focus, or file scope. The current-directory
+  selection row appears once at the end of the loaded file group. Changing
+  the query, token, workspace, or index resets the list to its first batch.
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list

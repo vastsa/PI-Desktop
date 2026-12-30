@@ -25,7 +25,7 @@ import { api } from "../../../../lib/api";
 import {
   useComposerAutocomplete,
   type AutocompleteItem,
-  type FilePage,
+  type FileLoad,
 } from "../../../../hooks/use-composer-autocomplete";
 import { slotRegistry } from "../../../../plugins/renderer-slots/registry";
 import { demandKey } from "../../../../plugins/renderer-slots/demand";
@@ -60,7 +60,7 @@ export type CompletionController = {
   highlight: number;
   setHighlight: (index: number) => void;
   truncated: boolean;
-  filePage?: FilePage;
+  fileLoad?: Omit<FileLoad, "loadMore"> & { loadMore: (advance?: boolean) => void };
   noWorkspace: boolean;
   close: () => void;
 };
@@ -179,10 +179,10 @@ export function useComposerCompletions({
   );
 
   // A new query restarts keyboard navigation at the top hit.
-  const itemsKey = `${host.mode}:${host.query}|${host.filePage?.page ?? 1}|${requestKey}`;
-  useEffect(() => {
+  const itemsKey = `${host.mode}:${host.query}|${requestKey}`;
+  useLayoutEffect(() => {
     setHighlight(0);
-  }, [itemsKey]);
+  }, [itemsKey, host.fileLoad?.revision]);
 
   const hostClose = host.close;
   const close = useCallback(() => {
@@ -200,7 +200,18 @@ export function useComposerCompletions({
     highlight: Math.min(highlight, Math.max(0, items.length - 1)),
     setHighlight,
     truncated: host.truncated,
-    filePage: host.filePage,
+    fileLoad: host.fileLoad && {
+      ...host.fileLoad,
+      loadMore: (advance = false) => {
+        const count = host.fileLoad?.loadMore() ?? 0;
+        if (!count || !host.fileLoad) return;
+        const { insertAt } = host.fileLoad;
+        // Keep an already-highlighted directory or plugin row selected when
+        // new file matches are inserted immediately before it.
+        if (advance) setHighlight(insertAt);
+        else if (highlight >= insertAt) setHighlight(highlight + count);
+      },
+    },
     noWorkspace: host.noWorkspace,
     close,
   };

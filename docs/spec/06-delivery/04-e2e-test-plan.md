@@ -362,7 +362,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / Quality / Security (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | G — Plugins (Chat file references) | E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
 | Quality (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
-| C / Quality (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-pages |
+| C / Quality (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-lazy-load |
 | G — Plugins (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Security (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Quality (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
@@ -408,7 +408,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Windows updater cache) | E2E-260 |
 | M6+ (Independent session communication) | E2E-SESSION-independent-top-level-communication, E2E-SESSION-hover-card-model-and-links |
 | M5 (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it |
-| M5 (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-pages |
+| M5 (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-lazy-load |
 | M5 (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | M6+ (Chat file references) | E2E-PLUGIN-file-view-collapse-persists |
 | M6+ (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |

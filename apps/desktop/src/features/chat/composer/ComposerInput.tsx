@@ -193,16 +193,18 @@ export function ComposerInput({
               return;
             }
             if (composerAc.hasItems) {
-              if (composerAc.filePage && (event.key === "PageUp" || event.key === "PageDown") &&
-                  !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
-                event.preventDefault();
-                composerAc.filePage.move(event.key === "PageUp" ? "previous" : "next");
-                return;
-              }
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const delta = event.key === "ArrowDown" ? 1 : -1;
                 const count = composerAc.items.length;
+                const files = composerAc.fileLoad;
+                if (files?.hasMore) {
+                  if (delta === 1 && composerAc.highlight === files.insertAt - 1) {
+                    files.loadMore(true);
+                    return;
+                  }
+                  if (delta === -1 && composerAc.highlight === 0) return;
+                }
                 composerAc.setHighlight(
                   (composerAc.highlight + delta + count) % count,
                 );

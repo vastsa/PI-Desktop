@@ -36,13 +36,12 @@ import { useAppStore } from "../stores/app-store";
 
 const MAX_FILE_ITEMS = 50;
 type FileMatchKey = { score: number; text: string };
-const NO_PAGE_CURSORS: FileMatchKey[] = [];
-export type FilePage = {
-  page: number;
-  totalPages: number;
-  hasPrevious: boolean;
-  hasNext: boolean;
-  move: (direction: "previous" | "next") => void;
+export type FileLoad = {
+  revision: object;
+  hasMore: boolean;
+  /** New matches are inserted before the current-directory action and plugin rows. */
+  insertAt: number;
+  loadMore: () => number;
 };
 const SOURCE_TTL_MS = 10_000;
 /** Typing pause before a query searches past a truncated file index. */
@@ -184,9 +183,9 @@ function filterFiles(entries: FsIndexEntry[], query: string, local: boolean, aft
       matched.push({ entry, match });
     }
   }
-  // Keep the visible slice bounded. A single look-ahead tells us whether
-  // another page exists without sorting or rendering the whole result set.
-  const limit = current ? MAX_FILE_ITEMS - 1 : MAX_FILE_ITEMS;
+  // Bound each batch. A look-ahead finds the next cursor without sorting
+  // the entire result set. Reserve one slot for the directory on the first batch.
+  const limit = current && !after ? MAX_FILE_ITEMS - 1 : MAX_FILE_ITEMS;
   const keyOf = ({ entry, match }: (typeof matched)[number]): FileMatchKey => ({ score: match.score, text: entry.path });
   const ordered = selectBestMatches(matched, limit + 1, keyOf);
   const nextCursor = ordered.length > limit ? keyOf(ordered[limit - 1]!) : undefined;
@@ -194,8 +193,10 @@ function filterFiles(entries: FsIndexEntry[], query: string, local: boolean, aft
     kind: "path", entry, match,
     directoryAction: local && entry.kind === "dir" ? "select-or-browse" : undefined,
   }));
-  if (current) rows.push({ kind: "path", entry: current, match: { score: 0, ranges: [] }, directoryAction: "select" });
-  return { rows, nextCursor, totalPages: Math.ceil(seen.size / limit) };
+  const directory: AutocompleteItem | undefined = current
+    ? { kind: "path", entry: current, match: { score: 0, ranges: [] }, directoryAction: "select" }
+    : undefined;
+  return { rows, nextCursor, directory };
 }
 
 /**
@@ -443,36 +444,38 @@ export function useComposerAutocomplete({
     return prewarmComposerCommands(commandKey, agentMode, target);
   }, [enabled, ready, settingsOpen, commandKey, agentMode, target]);
 
-  // Page only a complete local index. A truncated or remote snapshot must
-  // not claim that its visible rows represent all matches in the workspace.
-  const pagingKey = trigger?.mode === "file" && trigger.query && !dismissed && files && !files.truncated && !remoteSession
+  // Load more only from a complete local index. A truncated or remote search
+  // retains its original bounded results and never claims completeness.
+  const loadKey = trigger?.mode === "file" && trigger.query && !dismissed && files && !files.truncated && !remoteSession
     ? JSON.stringify([fileScope, triggerKey, trigger.query]) : null;
-  const [pageState, setPageState] = useState<{ key: string; entries: FsIndexEntry[]; cursors: FileMatchKey[] } | null>(null);
-  const pageCursors = pagingKey && pageState?.key === pagingKey && pageState.entries === files?.entries
-    ? pageState.cursors : NO_PAGE_CURSORS;
-  useEffect(() => { setPageState(null); }, [pagingKey, files?.entries]);
-  const fileMatches = useMemo(() => {
+  const revision = useMemo(() => ({}), [loadKey, files?.entries]);
+  const initialMatches = useMemo(() => {
     if (trigger?.mode !== "file" || dismissed || !files) return null;
     return filterFiles(
       foundHere ? [...foundHere.entries, ...files.entries] : files.entries,
-      trigger.query, !remoteSession, pageCursors.at(-1),
+      trigger.query, !remoteSession,
     );
-  }, [trigger, dismissed, files, foundHere, remoteSession, pageCursors]);
-  const moveFilePage = useCallback((direction: "previous" | "next") => {
-    if (composing || !pagingKey || !files || !fileMatches) return;
-    if (direction === "previous" && pageCursors.length > 0) {
-      setPageState({ key: pagingKey, entries: files.entries, cursors: pageCursors.slice(0, -1) });
-    } else if (direction === "next" && fileMatches.nextCursor) {
-      setPageState({ key: pagingKey, entries: files.entries, cursors: [...pageCursors, fileMatches.nextCursor] });
-    } else {
-      return;
-    }
-    setHighlight(0);
-  }, [composing, pagingKey, files, fileMatches, pageCursors]);
-  const filePage: FilePage | undefined = pagingKey && fileMatches && fileMatches.totalPages > 1
-    ? { page: pageCursors.length + 1, totalPages: fileMatches.totalPages, hasPrevious: pageCursors.length > 0,
-        hasNext: Boolean(fileMatches.nextCursor), move: moveFilePage }
-    : undefined;
+  }, [trigger?.mode, trigger?.query, dismissed, files, foundHere, remoteSession]);
+  const [loaded, setLoaded] = useState<{
+    revision: object;
+    rows: AutocompleteItem[];
+    nextCursor: FileMatchKey | undefined;
+  } | null>(null);
+  const loadedHere = loadKey && loaded?.revision === revision ? loaded : null;
+  useEffect(() => { setLoaded(null); }, [revision]);
+  const fileRows = loadedHere?.rows ?? initialMatches?.rows;
+  const nextCursor = loadedHere ? loadedHere.nextCursor : initialMatches?.nextCursor;
+  const loadMore = useCallback(() => {
+    if (composing || !loadKey || !files || !trigger || !nextCursor || !fileRows) return 0;
+    const next = filterFiles(files.entries, trigger.query, true, nextCursor);
+    // Multiple scroll/keyboard events before React renders the next batch
+    // must not append it twice or overwrite a newer batch.
+    setLoaded(previous => {
+      if ((previous?.revision === revision ? previous : null) !== loadedHere) return previous;
+      return { revision, rows: [...fileRows, ...next.rows], nextCursor: next.nextCursor };
+    });
+    return next.rows.length;
+  }, [composing, loadKey, files, trigger, nextCursor, fileRows, revision, loadedHere]);
 
   const items = useMemo<AutocompleteItem[]>(() => {
     if (!trigger || dismissed) return [];
@@ -490,9 +493,13 @@ export function useComposerAutocomplete({
       agentsEnabled && agents ? filterAgents(agents, trigger.query, files.entries) : [];
     return [
       ...agentItems,
-      ...(fileMatches?.rows ?? []),
+      ...(fileRows ?? []),
+      ...(initialMatches?.directory ? [initialMatches.directory] : []),
     ];
-  }, [trigger, dismissed, commands, remoteSession, files, fileMatches, agentsEnabled, agents]);
+  }, [trigger, dismissed, commands, remoteSession, files, fileRows, initialMatches?.directory, agentsEnabled, agents]);
+  const fileLoad: FileLoad | undefined = loadKey
+    ? { revision, hasMore: Boolean(nextCursor), insertAt: items.length - (initialMatches?.directory ? 1 : 0), loadMore }
+    : undefined;
 
   // New query or mode restarts keyboard navigation at the top hit.
   const itemsKey = trigger ? `${trigger.mode}:${trigger.query}` : "";
@@ -571,7 +578,7 @@ export function useComposerAutocomplete({
 
   return {
     fileScope,
-    ...(filePage ? { filePage } : {}),
+    ...(fileLoad ? { fileLoad } : {}),
     open,
     mode: open && trigger ? trigger.mode : null,
     query: open && trigger ? trigger.query : "",

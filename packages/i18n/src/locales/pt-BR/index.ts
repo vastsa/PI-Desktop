@@ -475,9 +475,6 @@ export const ptBR = {
     mentionGroupFiles: "Arquivos",
     fileNoWorkspace: "Abra um projeto para referenciar arquivos",
     fileTruncated: "Exibindo os primeiros 8.000 arquivos correspondentes",
-    filePagePrevious: "Anterior",
-    filePageNext: "Próxima",
-    filePagePosition: "Página {{page}} / {{total}}",
     acHint: "↑↓ para selecionar · Enter para confirmar · Esc para fechar",
     send: "Enviar",
     todo: {

@@ -476,9 +476,6 @@ export const es = {
     "mentionGroupFiles": "Archivos",
     "fileNoWorkspace": "Abrir un proyecto para hacer referencia a archivos",
     "fileTruncated": "Mostrando el primero 8000 archivos coincidentes",
-    "filePagePrevious": "Anterior",
-    "filePageNext": "Siguiente",
-    "filePagePosition": "Página {{page}} / {{total}}",
     "acHint": "↑↓ seleccionar · Ingresar confirmar · Esc cerrar",
     "send": "Enviar",
     "todo": {

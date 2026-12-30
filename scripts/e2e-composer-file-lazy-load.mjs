@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Real isolated Electron regression for paging complete @ file indexes. */
+/** Real isolated Electron regression for lazy-loading complete @ file indexes. */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(root, "packages/agent-runtime/package.json"));
 const { build } = require("esbuild");
 const { electronBinary } = resolveElectronBinary(root);
-const temp = await mkdtemp(join(tmpdir(), "pi-composer-file-pages-"));
+const temp = await mkdtemp(join(tmpdir(), "pi-composer-file-lazy-load-"));
 try {
   // Stable CI data exercises the same >50 failure without coupling tests
   // to the future size of this repository. --repo-index reproduces #3282's
@@ -37,7 +37,7 @@ try {
     .map(row => row.entry.path);
   await writeFile(join(temp, "expected.json"), JSON.stringify(expected));
   await build({
-    entryPoints: [join(root, "scripts/e2e/composer-file-pages.tsx")],
+    entryPoints: [join(root, "scripts/e2e/composer-file-lazy-load.tsx")],
     outfile: join(temp, "renderer.js"), bundle: true, platform: "browser", format: "iife", jsx: "automatic",
     loader: { ".woff": "file", ".woff2": "file", ".ttf": "file", ".png": "dataurl" },
     define: { "import.meta.env.DEV": "false", "process.env.NODE_ENV": '"production"' },
@@ -67,7 +67,7 @@ app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: 820, height: 680, webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   window.webContents.on("console-message", event => console.error(event.message));
-  const invoke = async (action, entries) => window.webContents.executeJavaScript("globalThis.autocompletePagesProbe(" + JSON.stringify(action) + "," + JSON.stringify(entries ?? null) + ")");
+  const invoke = async (action, entries) => window.webContents.executeJavaScript("globalThis.autocompleteLazyLoadProbe(" + JSON.stringify(action) + "," + JSON.stringify(entries ?? null) + ")");
   const capture = async name => {
     if (!process.env.PI_E2E_ARTIFACT_DIR) return;
     fs.mkdirSync(process.env.PI_E2E_ARTIFACT_DIR, { recursive: true });
@@ -77,74 +77,103 @@ app.whenReady().then(async () => {
     await window.loadFile(path.join(__dirname, "index.html"));
     const entries = JSON.parse(fs.readFileSync(path.join(__dirname, "entries.json"), "utf8"));
     const first = await invoke("init", entries);
-    console.log("FIRST_PAGE " + JSON.stringify(first));
-    await capture("first-page");
+    console.log("FIRST_BATCH " + JSON.stringify(first));
+    await capture("first-batch");
     const expected = JSON.parse(fs.readFileSync(path.join(__dirname, "expected.json"), "utf8"));
     assert(first.rows.length === 50 && !first.found);
     assert.deepEqual(first.rows, expected.slice(0, 50));
-    assert(first.next, "a complete index with >50 matches needs navigation");
+    // Dispatch a genuine Chromium wheel event into this isolated renderer.
+    window.webContents.debugger.attach("1.3");
+    const wheel = async (state, deltaY = state.scrollHeight - state.clientHeight - state.scrollTop + 2) => {
+      assert(state.point && state.clientHeight > 0, "scrollable list has a real hit point");
+      await window.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
+        type: "mouseWheel", ...state.point, deltaX: 0, deltaY,
+      });
+      return invoke("inspect");
+    };
+    let loaded = await wheel(first);
+    assert.equal(loaded.rows.length, 100, "scrolling to the bottom automatically appends the next batch");
+    assert(!first.pager && first.hasMore, "no pagination controls");
+    assert.deepEqual(loaded.rows, expected.slice(0, 100));
+    assert(loaded.scrollTop > 0 && loaded.scrollTop >= first.scrollHeight - first.clientHeight - 64, "append must not snap back to top");
     const narrow = await invoke("narrow");
-    assert(narrow.next && narrow.pagerFits && narrow.menuWidth <= 320 && narrow.menuContent <= narrow.menuWidth + 1);
-    await invoke("wide");
-    let page = first;
-    const seen = new Set(first.rows);
-    for (let i=0; i<12 && page.next && !page.found; i++) {
-      page = await invoke(i === 0 ? "down" : "next");
-      assert(page.rows.length <= 50 && page.rows.length > 0);
-      for (const row of page.rows) { assert(!seen.has(row), "duplicate between pages"); seen.add(row); }
-      assert(page.query === "@composer" && page.focused && page.searches === 0 && page.sends === 0);
+    assert(narrow.menuWidth <= 320 && narrow.menuContent <= narrow.menuWidth + 1);
+    loaded = await invoke("wide");
+    while (loaded.hasMore && !loaded.found) {
+      const previous = loaded;
+      loaded = await wheel(loaded);
+      assert(loaded.rows.length > previous.rows.length && loaded.rows.length <= previous.rows.length + 50);
+      assert.deepEqual(loaded.rows.slice(0, previous.rows.length), previous.rows);
+      assert(loaded.query === "@composer" && loaded.focused && loaded.searches === 0 && loaded.sends === 0);
     }
-    assert(page.found, "reported deep file never became reachable");
-    console.log("DEEP_PAGE " + JSON.stringify(page));
+    assert(loaded.found, "reported deep file never became reachable");
+    console.log("DEEP_MATCH " + JSON.stringify({ count: loaded.rows.length, rank: expected.indexOf("apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts") + 1, scrollTop: loaded.scrollTop }));
     await invoke("reveal");
-    await capture("deep-page");
-    const back = await invoke("up");
-    assert(!back.found && back.previous, "previous page should return to an earlier slice");
-    const again = await invoke("next");
-    assert.deepEqual(again.rows, page.rows);
-    let end = again;
-    while (end.next) {
-      end = await invoke("next");
-      for (const row of end.rows) { assert(!seen.has(row), "duplicate between pages"); seen.add(row); }
+    await capture("deep-match");
+    let end = await invoke("inspect");
+    while (end.hasMore) {
+      const count = end.rows.length;
+      end = await wheel(end);
+      assert(end.rows.length > count && end.rows.length <= count + 50);
     }
-    assert.deepEqual([...seen], expected, "all pages preserve the full ranking");
-    assert(end.previous && !end.next);
-    assert.deepEqual((await invoke("down")).rows, end.rows, "PageDown on last page must not change rows");
-    // Query, fresh token and refreshed index each reset while on a later page.
+    assert.deepEqual(end.rows, expected, "all batches preserve the full rank with no duplicates or omissions");
+    assert.deepEqual((await wheel(end)).rows, end.rows, "scrolling after exhaustion cannot add rows");
+    console.log("COMPLETE " + JSON.stringify({ entries: entries.length, matches: end.rows.length }));
+    // Keyboard traverses the unloaded tail without wrapping to the first row.
+    await invoke("clear");
+    assert.deepEqual((await invoke("reset")).rows, first.rows);
+    const keyboard = await invoke("keyboard-50");
+    assert.equal(keyboard.selected, expected[50], "ArrowDown crosses rows 50/51 without wrapping");
+    assert(keyboard.rows.length >= 100 && keyboard.focused && keyboard.scrollTop > 0);
+    assert.equal((await invoke("keyboard-up")).selected, expected[49]);
+    // Query, fresh token and refreshed index each reset while on a later batch.
     const refined = await invoke("refine");
-    assert(refined.found && !refined.next && !refined.previous);
+    assert(refined.found && !refined.hasMore && refined.scrollTop === 0);
     const reset = await invoke("reset");
     assert.deepEqual(reset.rows, first.rows);
-    assert((await invoke("next")).previous);
+    assert((await invoke("duplicate-tail")).rows.length === 100, "duplicate tail events append exactly once");
     assert(!(await invoke("clear")).visible);
-    assert.deepEqual((await invoke("reset")).rows, first.rows, "new token at same position resets page");
-    const later = await invoke("next");
-    assert(later.previous);
+    assert.deepEqual((await invoke("reset")).rows, first.rows, "new token at same position resets list");
+    const later = await invoke("duplicate-tail");
     const refreshed = await invoke("refresh-index");
-    assert(refreshed.indexes > later.indexes && !refreshed.previous);
-    assert.deepEqual(refreshed.rows, first.rows, "same-workspace index refresh resets page");
-    assert((await invoke("next")).previous);
+    assert(refreshed.indexes > later.indexes && refreshed.scrollTop === 0);
+    assert.deepEqual(refreshed.rows, first.rows, "same-workspace index refresh resets list");
+    await invoke("duplicate-tail");
     const swapped = await invoke("workspace");
-    assert.deepEqual(swapped.rows, first.rows, "workspace change resets page");
-    let selected = swapped;
-    for (let i=0; i<12 && selected.next && !selected.found; i++) selected = await invoke("next");
+    assert.deepEqual(swapped.rows, first.rows, "workspace change resets list");
+    // IME freezes the list even if the scroll reaches its end.
+    await invoke("compose");
+    assert.deepEqual((await invoke("duplicate-tail")).rows, first.rows);
+    await invoke("scroll-top");
+    await invoke("end-compose");
+    let selected = await invoke("inspect");
+    while (selected.hasMore && !selected.found) {
+      const count = selected.rows.length;
+      selected = await wheel(selected);
+      assert(selected.rows.length > count, "subsequent wheel reaches more matches");
+    }
+    assert(selected.found);
     const final = await invoke("accept");
     assert.deepEqual(final.accepted, ["apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts"]);
     assert.equal(final.sends, 0);
     await invoke("reset");
     const dir = await invoke("directory");
-    assert(dir.rows.includes("apps/desktop/src/features/chat/composer"), "current directory row remains selectable");
-    assert(dir.next, "directory fixture has more than one page");
+    const dirPath = "apps/desktop/src/features/chat/composer";
+    assert.equal(dir.rows.at(-1), dirPath, "current directory is the last selectable row");
+    assert(dir.hasMore && dir.rows.length === 50);
     const pending = await invoke("accept-directory");
     assert(pending.pendingDirectory, "directory resolve request started");
-    const dirNext = await invoke("next");
-    assert(dirNext.rows.includes("apps/desktop/src/features/chat/composer") && dirNext.rows.length <= 50);
+    const dirNext = await invoke("duplicate-tail");
+    assert.equal(dirNext.rows.at(-1), dirPath);
+    assert.equal(dirNext.rows.filter(row => row === dirPath).length, 1);
+    assert(dirNext.rows.length > dir.rows.length && dirNext.rows.length <= dir.rows.length + 50);
+    assert.deepEqual(dirNext.rows.slice(0, dir.rows.length - 1), dir.rows.slice(0, -1),
+      "already loaded children retain their rank while the directory stays last");
     const resolved = await invoke("resolve-directory");
     assert.deepEqual(resolved.accepted, [
       "apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts",
       "/another-synthetic-project/apps/desktop/src/features/chat/composer",
-    ], "paging must not discard an already-accepted directory");
-    // Actual draft changes still invalidate a pending accept.
+    ], "loading more must not discard an already-accepted directory");
     await invoke("directory");
     assert((await invoke("accept-directory")).pendingDirectory);
     await invoke("refine");
@@ -153,12 +182,14 @@ app.whenReady().then(async () => {
     assert.deepEqual(stale.accepted, resolved.accepted, "stale directory cannot modify edited draft");
     await invoke("reset");
     const limited = await invoke("truncated");
-    assert(!limited.next && !limited.previous && limited.searches > 0 && limited.rows.length <= 50);
+    assert(!limited.hasMore && limited.searches > 0 && limited.rows.length <= 50);
+    assert.deepEqual((await invoke("duplicate-tail")).rows, limited.rows);
     const remote = await invoke("remote");
-    assert(!remote.next && !remote.previous && remote.rows.length <= 50);
-    console.log("FILE_PAGES_PROBE PASS");
+    assert(!remote.hasMore && remote.rows.length <= 50);
+    assert.deepEqual((await invoke("duplicate-tail")).rows, remote.rows);
+    console.log("FILE_LAZY_LOAD_PROBE PASS");
     app.quit();
-  } catch (error) { console.error("FILE_PAGES_PROBE FAIL: " + error.stack); app.exit(1); }
+  } catch (error) { console.error("FILE_LAZY_LOAD_PROBE FAIL: " + error.stack); app.exit(1); }
 });
 `);
   const env = { ...process.env };
