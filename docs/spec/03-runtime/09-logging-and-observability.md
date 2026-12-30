@@ -152,6 +152,13 @@ record.
 - host/agent spawn, handshake, and unexpected exit;
 - session create/delete;
 - prompt accepted/aborted;
+- `agent.turn.failed` records the failed event's own `turnId` at the top level
+  when provided, never the current session turn as a fallback. For local
+  request preparation, `data.details.source` carries only the fixed diagnostic
+  value specified in [08-error-codes](08-error-codes.md#local-request-preparation-failures),
+  alongside the existing origin, phase, and optional cause name. No prompt,
+  request payload, original exception text, or stack is added; stale events
+  remain unable to finalize a newer turn.
 - failed context compaction: one `session.compaction.failed` record and one
   `session.compaction.request_shape` record per summary request. The failure
   record carries only provider/model identifiers, closed-vocabulary failure

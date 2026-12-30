@@ -505,6 +505,7 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
       details: {
         origin: "local",
         phase: local.phase,
+        ...(local.source ? { source: local.source } : {}),
         ...(local.causeName ? { causeName: local.causeName } : {}),
       },
     };

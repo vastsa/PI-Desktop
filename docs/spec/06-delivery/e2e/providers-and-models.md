@@ -214,6 +214,31 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone:** M6+.
 - **Status:** Offline runtime classifier/retry/one-shot regression coverage added.
 
+## E2E-PROVIDER-local-preparation-diagnostics
+
+- **Preconditions:** Isolated Agent Runtime with a synthetic Host, managed
+  plugin instructions, stubbed provider transports, and temporary Desktop
+  NDJSON logs; no user data, credentials, or network provider requests.
+- **Steps:** Fail the system transcript append; fail required plugin
+  authorization (missing, thrown, and revoked on retry); throw in adapter
+  payload preparation on the three supported patched adapters. Record error
+  events; pass a failed event with an old, missing, then live turn identifier
+  into the real Desktop event persistence and Logger.
+- **Expected:** Every local preparation failure remains `INTERNAL`, terminal,
+  with a fixed source identifying its failure site. The synthetic private
+  cause text never crosses the event boundary. Provider calls are not sent
+  when preparation fails. The NDJSON log uses the event's turn identifier if
+  provided and never borrows a newer turn's identifier; a stale or unscoped
+  event cannot finalize the live turn. Unknown sources are omitted.
+- **Coverage:** `system-transcript-runtime.test.ts`, `runtime.test.ts`,
+  `hosted-search-estimation.test.ts`, `agent-errors.test.ts`, and
+  `apps/desktop/test/session-turn-ended.test.mjs`.
+- **Specs:** [Error codes](../../03-runtime/08-error-codes.md#local-request-preparation-failures),
+  [Logging](../../03-runtime/09-logging-and-observability.md).
+- **Acceptance:** C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime and real Desktop persistence/log regression coverage.
+
 ## E2E-PROVIDER-anthropic-oauth-claude-code-identity
 
 - **Preconditions:** Built desktop, isolated Host data directory and Electron

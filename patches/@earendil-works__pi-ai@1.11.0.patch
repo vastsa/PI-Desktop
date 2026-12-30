@@ -3363,36 +3363,44 @@ index 0000000000000000000000000000000000000000..26307f60b28594116db75e598ed9cb3a
 +}
 diff --git a/dist/utils/local-request-error.d.ts b/dist/utils/local-request-error.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a72f65b33c64b89f118a59bd286e62624711fd90
+index 0000000000000000000000000000000000000000..92a7707e209353b11cbe04c6bff5573ca013db25
 --- /dev/null
 +++ b/dist/utils/local-request-error.d.ts
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,18 @@
 +export type LocalRequestErrorPhase = "context-validation" | "context-estimation" | "request-preparation";
++export type LocalRequestErrorSource = "system-transcript-write" | "plugin-authorization" | "adapter-request-preparation";
 +export interface LocalRequestErrorDetails {
 +    code: "LOCAL_REQUEST_ERROR";
 +    phase: LocalRequestErrorPhase;
 +    message: string;
 +    causeName?: string;
++    source?: LocalRequestErrorSource;
 +}
 +export declare class LocalRequestError extends Error {
 +    readonly code: "LOCAL_REQUEST_ERROR";
 +    readonly phase: LocalRequestErrorPhase;
-+    constructor(phase: LocalRequestErrorPhase, options?: ErrorOptions);
++    readonly source?: LocalRequestErrorSource;
++    constructor(phase: LocalRequestErrorPhase, options?: ErrorOptions & { source?: LocalRequestErrorSource });
 +}
 +export declare function localRequestErrorDetails(error: unknown): LocalRequestErrorDetails | undefined;
 +export declare function asLocalRequestError(error: unknown, phase: LocalRequestErrorPhase): unknown;
 +export declare function prepareLocalRequest<T>(phase: LocalRequestErrorPhase, prepare: () => T): T;
 diff --git a/dist/utils/local-request-error.js b/dist/utils/local-request-error.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d276ddc8caee98dfeeeeaa9bcd234ad63dc414b
+index 0000000000000000000000000000000000000000..0a0cab44ef803f495ac87c8fa728f34cedb037af
 --- /dev/null
 +++ b/dist/utils/local-request-error.js
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,47 @@
 +const messages = {
 +    "context-validation": "Local request context validation failed",
 +    "context-estimation": "Local request context estimation failed",
 +    "request-preparation": "Local request preparation failed",
 +};
++function requestPreparationSource(phase, source) {
++    return phase === "request-preparation" &&
++        (source === "system-transcript-write" || source === "plugin-authorization" || source === "adapter-request-preparation")
++        ? source : undefined;
++}
 +export class LocalRequestError extends Error {
 +    code = "LOCAL_REQUEST_ERROR";
 +    constructor(phase, options) {
@@ -3400,6 +3408,8 @@ index 0000000000000000000000000000000000000000..4d276ddc8caee98dfeeeeaa9bcd234ad
 +        super(messages[phase], options);
 +        this.name = "LocalRequestError";
 +        this.phase = phase;
++        const source = requestPreparationSource(phase, options?.source);
++        if (source) this.source = source;
 +    }
 +}
 +export function localRequestErrorDetails(error) {
@@ -3407,16 +3417,18 @@ index 0000000000000000000000000000000000000000..4d276ddc8caee98dfeeeeaa9bcd234ad
 +    if (!error || typeof error !== "object" || error.code !== "LOCAL_REQUEST_ERROR" ||
 +        !Object.hasOwn(messages, error.phase))
 +        return undefined;
++    const source = requestPreparationSource(error.phase, error.source);
 +    return {
 +        code: "LOCAL_REQUEST_ERROR",
 +        phase: error.phase,
 +        message: messages[error.phase],
++        ...(source ? { source } : {}),
 +        ...(error.cause instanceof Error ? { causeName: error.cause.name } :
 +            typeof error.causeName === "string" ? { causeName: error.causeName } : {}),
 +    };
 +}
 +export function asLocalRequestError(error, phase) {
-+    return localRequestErrorDetails(error) ? error : new LocalRequestError(phase, { cause: error });
++    return localRequestErrorDetails(error) ? error : new LocalRequestError(phase, { cause: error, source: phase === "request-preparation" ? "adapter-request-preparation" : undefined });
 +}
 +export function prepareLocalRequest(phase, prepare) {
 +    try {
