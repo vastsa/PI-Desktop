@@ -546,7 +546,9 @@ truncate incoming files.
 
 A device with Full control sees **Settings** in the menu and rail. It opens
 `/settings.html`, a separate page built from Desktop's own Settings components,
-with a bridge that maps each IPC channel they use to one RACP operation. It
+with a bridge that maps each IPC channel they use to one RACP operation.
+Settings and uploads must work over LAN HTTP even when the browser lacks
+`crypto.randomUUID`; the page uses `crypto.getRandomValues` for UUID v4 instead. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
 **MCP**, **Subagents**, **Projects**, **System**, **Cloud sync**, **Remote hosts** and
 **Info**; a destination is added when its operations exist, and a

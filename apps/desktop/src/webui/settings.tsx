@@ -2,6 +2,7 @@
  * Desktop's Settings pages for a paired browser, served at `/settings.html`.
  * The components are the Desktop ones; only the bridge differs.
  */
+import "./lan-uuid";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";

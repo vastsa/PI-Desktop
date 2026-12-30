@@ -848,7 +848,9 @@ fixtures; do not use a user's running instance.
 - **Steps:** Start on a private interface. Open **Add device**, copy the address
   and code, then try pasting six digits with spaces or full-width digits. Scan
   a fresh QR with the phone camera and submit the prefilled code. Open a project
-  and a temporary conversation; add project C on Desktop. Repeat with cookies
+  and a temporary conversation; add project C on Desktop. With Full control,
+  open Settings over LAN HTTP without native `crypto.randomUUID` and verify
+  that the service list loads and a skill file uploads. Repeat with cookies
   blocked, wrong and expired codes, and rapid duplicate submit. Quit Desktop
   and launch it again; reopen the same address in the paired browser. Repeat
   with the saved port in use. Turn off the service in Settings and relaunch.
