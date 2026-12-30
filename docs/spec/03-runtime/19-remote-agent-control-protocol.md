@@ -792,6 +792,10 @@ derive from it.
 - `remoteHost/projects|browseProjects|registerProject|sessions|createSession|syncProviders`
   and `projectGroup/createRemote` act on a machine this Host controls. They require
   `owner`, because that machine sees this Host as its owner.
+- `pi-host` offers the session catalog, model services, skills, reviews, usage, queue
+  order and devices. It does not offer MCP, plugins, vendor accounts, goals, settings,
+  the embedded browser or live voice: a headless Host would store them without
+  effect. Names, pins and archives are its own, in `pi-host/organization.json`.
 - `browser/*` requires `owner` and names a session and tab
   ([embedded browser](../../adr/racp-embedded-browser.md)). `browser/getFrame` returns
   the page state, a `tag` and one JPEG; with `after` set to the last tag it omits an

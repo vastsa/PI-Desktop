@@ -30,3 +30,4 @@ export * from "./session-catalog/error.js";
 export * from "./session-catalog/organization.js";
 export * from "./session-catalog/tool-approvals.js";
 export * from "./session-catalog/workspace.js";
+export type { LanThinkingTarget } from "./session-catalog/thinking.js";
