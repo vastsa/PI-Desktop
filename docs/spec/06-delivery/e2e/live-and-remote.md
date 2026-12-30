@@ -1252,6 +1252,19 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-steer: Add to a running turn from a paired device
+
+- **Preconditions:** A paired `controller` client and a session whose turn runs
+  under the same permission mode that client would get.
+- **Steps:** Call `turn/steer` for the running turn, and repeat the request with the
+  same key. Call it again after the turn ends, and for a turn whose permissions are
+  wider than the client's own.
+- **Expected:** The message joins the running turn once and appears in the transcript
+  on every client. The ended turn answers `CONFLICT` and the wider one `FORBIDDEN`;
+  neither changes the transcript or the queue.
+- **Automation:** `packages/agent-host/src/agent-host.test.ts` and
+  `packages/racp/src/racp.test.ts`. A real provider is not covered.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

@@ -6686,6 +6686,172 @@
         }
       }
     },
+    "turn/steer": {
+      "role": "controller",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "turnId",
+          "input"
+        ],
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxItems": 20
+              }
+            }
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "turn"
+        ],
+        "properties": {
+          "turn": {
+            "type": "object",
+            "required": [
+              "id",
+              "sessionId",
+              "status",
+              "admission",
+              "effectivePermissionMode"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "queued"
+                  },
+                  {
+                    "type": "string",
+                    "const": "running"
+                  },
+                  {
+                    "type": "string",
+                    "const": "waiting_approval"
+                  },
+                  {
+                    "type": "string",
+                    "const": "waiting_input"
+                  },
+                  {
+                    "type": "string",
+                    "const": "completed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "interrupted"
+                  },
+                  {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "canceled"
+                  }
+                ]
+              },
+              "admission": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "reject_if_busy"
+                  },
+                  {
+                    "type": "string",
+                    "const": "queue"
+                  }
+                ]
+              },
+              "queuePosition": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "effectivePermissionMode": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "ask"
+                  },
+                  {
+                    "type": "string",
+                    "const": "accept-edits"
+                  },
+                  {
+                    "type": "string",
+                    "const": "auto"
+                  }
+                ]
+              },
+              "idempotencyKey": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "endedAt": {
+                "type": "string"
+              },
+              "error": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message",
+                  "retriable",
+                  "traceId"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retriable": {
+                    "type": "boolean"
+                  },
+                  "traceId": {
+                    "type": "string"
+                  },
+                  "details": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "turn/get": {
       "role": "viewer",
       "idempotency": "none",
@@ -9351,6 +9517,63 @@
       },
       "result": {}
     },
+    "plugin/themes": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "plugin/scenicThemesDestinations": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "plugin/scenicThemesSetBlur": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "pluginId",
+          "themeId",
+          "blur"
+        ],
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "themeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blur": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
     "plugin/enable": {
       "role": "owner",
       "idempotency": "natural",
@@ -10860,6 +11083,32 @@
       },
       "result": {}
     },
+    "session/replaceMessages": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "messages"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 10000
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
     "session/importScan": {
       "role": "owner",
       "idempotency": "none",
@@ -11466,6 +11715,33 @@
           }
         }
       }
+    },
+    "workspace/resolveRef": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "ref"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "allowDirectory": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
     },
     "workspace/index": {
       "role": "viewer",

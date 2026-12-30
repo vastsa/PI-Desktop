@@ -24,6 +24,8 @@ export function createConversationOperations({ invoke, sessions: { known, local 
     "session/usageCost": local((input) => invoke(IPC.invoke.sessionUsageCost, input)),
     "session/collaboration": local((input) => invoke(IPC.invoke.sessionCollaboration, input)),
     "session/deleteMessage": local((input) => invoke(IPC.invoke.sessionDeleteMessage, input)),
+    "session/replaceMessages": local((input) => invoke(IPC.invoke.sessionReplaceMessages, input)),
+    "workspace/resolveRef": local((input) => invoke(IPC.invoke.fsResolveRef, input)),
     "subagentRun/list": local((input) => invoke(IPC.invoke.subagentsList, input)),
     "subagentRun/stop": local((input) => invoke(IPC.invoke.agentStopSubagents, input)),
     "backgroundTask/stopSession": local((input) => invoke(IPC.invoke.backgroundTasksStopSession, input)),

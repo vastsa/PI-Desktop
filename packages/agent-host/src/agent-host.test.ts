@@ -246,6 +246,44 @@ describe("Principal revocation", () => {
   });
 });
 
+describe("Steering a running turn", () => {
+  it("reaches the runtime's own turn and leaves the queue alone", async () => {
+    const { host, runtime } = build();
+    const { turn } = await host.startTurn(controller, { sessionId: "s1", input: { text: "go" }, context: { requestId: "r" } });
+    expect(await host.steerTurn(controller, turn.id, { content: "also this" })).toMatchObject({ id: turn.id, status: "running" });
+    expect(runtime.steers).toMatchObject([{ sessionId: "s1", turnId: "rt_1", content: "also this" }]);
+    expect(host.queueEntries("s1")).toEqual([]);
+    runtime.refuseSteers = true;
+    await expect(host.steerTurn(controller, turn.id, { content: "too late" })).rejects.toMatchObject({ code: "CONFLICT" });
+    host.endTurn("s1", turn.id, "completed");
+    await expect(host.steerTurn(controller, turn.id, { content: "too late" })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("maps a queued turn's own id to the runtime's after it starts", async () => {
+    const { host, runtime } = build();
+    const start = (text: string) => host.startTurn(controller, { sessionId: "s1", admission: "queue", input: { text }, context: { requestId: text } });
+    const first = await start("first");
+    const { turn } = await start("second");
+    await expect(host.steerTurn(controller, turn.id, { content: "early" })).rejects.toMatchObject({ code: "CONFLICT" });
+    host.endTurn("s1", first.turn.id, "completed");
+    await vi.waitFor(() => expect(host.getTurn(turn.id).status).toBe("running"));
+    await host.steerTurn(controller, turn.id, { content: "now" });
+    expect(turn.id).not.toBe("rt_2");
+    expect(runtime.steers).toMatchObject([{ turnId: "rt_2", content: "now" }]);
+  });
+
+  it("does not lend a turn's wider permissions to a remote caller", async () => {
+    const { host, runtime } = build({ permissionMode: "auto" });
+    const local: Principal = { subject: "desktop", roles: ["owner"], local: true };
+    const { turn } = await host.startTurn(local, { sessionId: "s1", input: { text: "go" }, context: { requestId: "r" } });
+    await expect(host.steerTurn(controller, turn.id, { content: "delete it" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(host.steerTurn(viewer, turn.id, { content: "x" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(runtime.steers).toEqual([]);
+    await host.steerTurn(local, turn.id, { content: "fine" });
+    expect(runtime.steers).toHaveLength(1);
+  });
+});
+
 describe("Transcript message reservations", () => {
   it("protects queued steering identities from client message reuse", async () => {
     const steeringId = "550e8400-e29b-41d4-a716-4466554400f1";

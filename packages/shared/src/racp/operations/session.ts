@@ -111,6 +111,15 @@ export const turnOperations = {
       promotion: Type.Optional(Type.Literal("degraded")),
     }),
   }),
+  /** Adds a message to the running turn. The transcript event names its row. */
+  "turn/steer": defineOperation({
+    role: "controller", idempotency: "key",
+    params: Type.Object({
+      turnId: Id,
+      input: Type.Object({ text: Type.String(), attachments: Type.Optional(Type.Array(Id, { maxItems: 20 })) }),
+    }),
+    result: TurnResult,
+  }),
   "turn/get": defineOperation({ role: "viewer", idempotency: "none", params: TurnIdParams, result: TurnResult }),
   "turn/stop": defineOperation({ role: "controller", idempotency: "natural", params: TurnIdParams, result: TurnResult }),
   "turn/interrupt": defineOperation({ role: "controller", idempotency: "natural", params: TurnIdParams, result: TurnResult }),

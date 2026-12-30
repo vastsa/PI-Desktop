@@ -36,6 +36,7 @@ import {
   type QueueStore,
   type QueuedTurnRecord,
   type RuntimePort,
+  type TurnSteerRequest,
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
@@ -978,6 +979,28 @@ export class AgentHost {
       queue,
       revision: state.revision,
     };
+  }
+
+  /**
+   * Add a message to the running turn. It runs under that turn's grants, so it
+   * joins only when the caller's own turn would be held to the same ones.
+   */
+  async steerTurn(principal: Principal, turnId: string, input: Pick<TurnSteerRequest, "content" | "attachments">): Promise<RacpTurn> {
+    this.requireRole(principal, "turn/steer");
+    if (!this.runtime.steer) throw racpError("CAPABILITY_UNAVAILABLE", "this Host cannot add to a running turn");
+    const state = this.stateForTurn(turnId);
+    const session = await this.requireSession(state.id);
+    if (this.revokedSubjects.has(principal.subject)) throw racpError("FORBIDDEN", "the principal was revoked");
+    const turn = state.turns.get(turnId)!;
+    const runtimeTurnId = turn.runtimeTurnId ?? turn.id;
+    if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) throw racpError("CONFLICT", "the turn is not running");
+    const own = turnPermissionPolicy(session.permissionMode, this.policy, principal);
+    if ((turn.effectivePermissionMode ?? session.permissionMode) !== own.effectivePermissionMode || turn.permissionCeiling !== own.permissionCeiling) {
+      throw racpError("FORBIDDEN", "the running turn has other permissions; queue the message instead");
+    }
+    const { accepted } = await this.runtime.steer({ sessionId: state.id, turnId: runtimeTurnId, ...input, principal });
+    if (!accepted) throw racpError("CONFLICT", "the turn did not take the message; queue it instead");
+    return this.toRacpTurn(state, turn);
   }
 
   async stopTurn(principal: Principal, turnId: string): Promise<RacpTurn> {
