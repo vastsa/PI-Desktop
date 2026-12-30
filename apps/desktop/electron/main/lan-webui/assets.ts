@@ -14,6 +14,7 @@ import pagePictureJs from "../../../resources/lan-webui/page-picture.js?raw";
 import pluginPageJs from "../../../resources/lan-webui/plugin-page.js?raw";
 import browserJs from "../../../resources/lan-webui/browser.js?raw";
 import sessionActionsJs from "../../../resources/lan-webui/session-actions.js?raw";
+import decisionsJs from "../../../resources/lan-webui/decisions.js?raw";
 import railJs from "../../../resources/lan-webui/rail.js?raw";
 import composeJs from "../../../resources/lan-webui/compose.js?raw";
 import racpJs from "virtual:lan-webui-client";
@@ -47,6 +48,7 @@ export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
     ["/plugin-page.js", { type: "text/javascript; charset=utf-8", body: pluginPageJs }],
     ["/browser.js", { type: "text/javascript; charset=utf-8", body: browserJs }],
     ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: sessionActionsJs }],
+    ["/decisions.js", { type: "text/javascript; charset=utf-8", body: decisionsJs }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: railJs }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: composeJs }],
     ["/context.js", { type: "text/javascript; charset=utf-8", body: contextJs }],

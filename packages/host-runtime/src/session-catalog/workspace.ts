@@ -10,6 +10,7 @@ import {
   trustedExtensionAgentKeyFromProviderId,
   type AgentEventEnvelope,
   type AgentPromptAttachment,
+  type ExpertConfirmationRequest,
   type LanConversation,
   type LanMessage,
   type LanModelCatalog,
@@ -19,7 +20,8 @@ import {
   type SessionTaskSlot,
   type ProjectGroupRecord,
   type PendingInteractiveRequests,
-  type ToolPermissionRequest,
+  type PlanProposal,
+  type RacpApprovalRequest,
 } from "@pi-desktop/shared";
 import { readLanSessionContext } from "./context.js";
 import { projectLanAttachments } from "./attachments.js";
@@ -27,11 +29,11 @@ import { readLanModelOptions, type ReadCachedModels } from "./models.js";
 import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking.js";
 import { normalizeProjectKey, type LanMeta, type LanOrganizationStore } from "./organization.js";
 import { LanError } from "./error.js";
-import { findLanToolApproval } from "./tool-approvals.js";
+import { inputRequest, proposalView, toolApproval, toolSummary } from "./tool-approvals.js";
 
 export type LanHost = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type LanBridge = {
-  agentHost: Pick<AgentHost, "activeRuntimeTurnId" | "activeTurnId">;
+  agentHost: Pick<AgentHost, "activeTurnId" | "pendingApprovals">;
   queue: {
     list(sessionId: string): Array<{ id: string; content: string; attachments?: AgentPromptAttachment[] }>;
   };
@@ -47,7 +49,6 @@ export type LanWorkspaceDeps = {
   readCachedModels: ReadCachedModels;
   readThinkingTarget: ReadThinkingTarget;
   activeTurns: ReadonlyMap<string, string>;
-  isTurnDispatchable(sessionId: string, turnId: string): boolean;
   organization: LanOrganizationStore;
   /** Refresh Desktop state without navigating. */
   notifyDesktop(sessionId?: string): void;
@@ -69,7 +70,7 @@ type HostSession = {
   task?: SessionTaskSlot;
   updatedAt?: string;
 };
-type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; parentToolCallId?: string; attachments?: unknown };
+type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; toolArgs?: unknown; toolStatus?: string; parentToolCallId?: string; attachments?: unknown };
 type HostDetail = HostSession & { messages?: HostMessage[]; messageStart?: number; hasMoreBefore?: boolean };
 
 const PAGE = 50;
@@ -99,7 +100,7 @@ function oneOrganizeField(body: Record<string, unknown>): ["name", string] | ["p
 
 type CatalogQuery = { query?: string; archived?: boolean; cursor?: string };
 /** The device a view is made for. */
-type LanViewer = { subject: string; canApproveTools: boolean };
+type LanViewer = { mayDecide: boolean; mayAnswer: boolean };
 
 type CatalogOperation = "project/catalog" | "project/organize" | "session/catalog" | "session/search" | "session/organize" | "session/conversation"
   | "session/transcript" | "session/models" | "session/selectModel" | "session/selectThinking" | "session/context";
@@ -179,6 +180,13 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return index.get(normalizeProjectKey(path))?.id;
   }
 
+  /** What sets the session apart from an ordinary Agent conversation, if anything. */
+  function sessionMode({ expert, task, mode }: HostSession): LanSession["mode"] {
+    if (expert) return "expert";
+    if (task && task.kind !== "none" && isTaskSlotOccupied(task)) return task.kind;
+    return mode === "ptc" || mode === "plan" || mode === "goal" ? mode : undefined;
+  }
+
   function sessionView(
     session: HostSession,
     projectId: string | null,
@@ -191,7 +199,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     const pinned = own.pinned === true;
     const archived = own.archived === true;
     const running = deps.activeTurns.has(session.id);
-    const hasExpert = Boolean(session.expert);
+    const mode = sessionMode(session);
     return {
       id: session.id,
       projectId,
@@ -199,13 +207,8 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       pinned,
       archived,
       revision: revision(title, pinned, archived),
-      readOnly: hasExpert || isTaskSlotOccupied(session.task) ||
-        (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
-      ...(hasExpert
-        ? { readOnlyReason: "expert" as const }
-        : session.mode === "ptc"
-          ? { readOnlyReason: "ptc" as const }
-          : {}),
+      readOnly: session.source !== undefined && session.source !== "desktop",
+      ...(mode ? { mode } : {}),
       status: running ? "running" : "idle",
       updatedAt: session.updatedAt ?? "",
       projectLabel,
@@ -327,7 +330,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return { items, nextCursor: found.nextOffset === null ? null : String(found.nextOffset) };
   }
 
-  function projectMessage(message: HostMessage): LanMessage | null {
+  function projectMessage(message: HostMessage, root?: string | null): LanMessage | null {
     if (message.parentToolCallId) return null;
     const text = typeof message.content === "string" ? message.content : "";
     if (message.role === "user" || message.role === "assistant") {
@@ -336,7 +339,11 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     }
     if (message.role === "tool") {
       const label = message.toolName ? `${message.toolName}` : "";
-      return { id: message.id, role: "tool", text: clip(label, MAX_TOOL_TEXT) };
+      const summary = toolSummary(message.toolArgs, root);
+      return {
+        id: message.id, role: "tool", text: clip(label, MAX_TOOL_TEXT),
+        ...(summary ? { summary } : {}), ...(message.toolStatus === "error" ? { failed: true } : {}),
+      };
     }
     return null;
   }
@@ -352,7 +359,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     });
     const detail = result.session;
     if (!detail) throw new LanError(404, "NOT_FOUND");
-    const items = (detail.messages ?? []).map(projectMessage).filter((m): m is LanMessage => m !== null);
+    const items = (detail.messages ?? []).map((message) => projectMessage(message, detail.projectPath)).filter((m): m is LanMessage => m !== null);
     const start = detail.messageStart ?? 0;
     return { items, nextCursor: detail.hasMoreBefore && start > 0 ? String(start) : null };
   }
@@ -366,7 +373,12 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       runtime?.pendingInteractiveRequests(sessionId).catch(() => ({ asks: [], permissions: [] })) ??
         Promise.resolve({ asks: [], permissions: [] }),
     ]);
-    const waiting = pending.permissions.length ? "approval" : pending.asks.length ? "input" : null;
+    const approvals = runtime?.agentHost.pendingApprovals(sessionId) ?? [];
+    const contract = approvals.find(({ kind }) => kind !== "tool");
+    const confirmation = view.mode === "expert" ? await confirmationFor(sessionId) : null;
+    const waiting = pending.permissions.length || contract || confirmation ? "approval" : pending.asks.length ? "input" : null;
+    // An archived conversation is restored before anything in it goes on.
+    const closed = view.readOnly || archivedNow(local);
     const queue = (deps.getBridge()?.queue.list(sessionId) ?? []).map((entry) => {
       const attachments = projectLanAttachments(entry.attachments);
       return { id: entry.id, text: clip(entry.content, 2000), ...(attachments.length ? { attachments } : {}) };
@@ -377,12 +389,15 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       liveText: live.get(sessionId) ?? null,
       activeTurnId: deps.activeTurns.get(sessionId) ?? null,
       waiting,
-      toolApproval: runtime === deps.getBridge() ? toolApprovalFor(viewer, local, runtime, pending.permissions) : null,
+      toolApproval: viewer.mayDecide && !closed ? toolApproval(pending.permissions, new Set(approvals.map(({ id }) => id))) : null,
+      input: viewer.mayAnswer && !closed ? inputRequest(pending.asks) : null,
+      proposal: viewer.mayDecide && !closed && contract ? await proposalFor(sessionId, contract) : null,
+      confirmation: viewer.mayDecide && !closed ? confirmation : null,
       queue,
       modelLabel: session.modelId ?? null,
       canSelectModel: !writableAgentRestriction(local),
       ...(writableAgentRestriction(local) ? {} : { thinking: (await thinkingFor(local))?.view ?? null }),
-      ...(writableAgentRestriction(local) ? {} : { attachmentLimits: LAN_ATTACHMENT_LIMITS }),
+      ...(closed || extensionAgent(session) ? {} : { attachmentLimits: LAN_ATTACHMENT_LIMITS }),
     };
   }
   type LocalSession = Awaited<ReturnType<typeof requireLocalSession>>;
@@ -399,21 +414,28 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return deps.activeTurns.has(sessionId) || (admitting.get(sessionId) ?? 0) > 0 ||
       (deps.getBridge()?.queue.list(sessionId).length ?? 0) > 0;
   }
+  const extensionAgent = ({ providerId }: HostSession) => Boolean(providerId && trustedExtensionAgentKeyFromProviderId(providerId));
+  /** Why the model and reasoning cannot be changed from here. */
   function writableAgentRestriction({ session, view, projectArchived }: LocalSession) {
-    if (view.readOnly || session.remoteWorkspace || session.scheduledRun ||
-      (session.providerId && trustedExtensionAgentKeyFromProviderId(session.providerId))) return "READ_ONLY";
+    if (view.readOnly || view.mode || session.remoteWorkspace || session.scheduledRun || extensionAgent(session)) return "READ_ONLY";
     if (view.archived || projectArchived) return "ARCHIVED";
     return null;
   }
 
-  function toolApprovalFor(
-    viewer: LanViewer, local: LocalSession, runtime: LanBridge | null, pending: readonly ToolPermissionRequest[],
-  ) {
-    if (!pending.length || !viewer.canApproveTools || writableAgentRestriction(local) || archivedNow(local)) return null;
-    const sessionId = local.session.id;
-    const turnId = runtime?.agentHost.activeRuntimeTurnId(sessionId, viewer.subject);
-    return turnId && deps.isTurnDispatchable(sessionId, turnId)
-      ? findLanToolApproval(pending, sessionId, turnId) : null;
+  /** An expert may ask for its result to be confirmed before the turn ends. */
+  async function confirmationFor(sessionId: string): Promise<LanConversation["confirmation"]> {
+    const { confirmations = [] } = await host().call<{ confirmations?: ExpertConfirmationRequest[] }>("experts.confirmations.list", { sessionId, statuses: ["pending"] });
+    const [asked] = confirmations;
+    if (!asked) return null;
+    const { confirmationId, title, summary, expertLabel, actions } = asked;
+    return { confirmationId, sessionId, title, summary, expertLabel, actions };
+  }
+
+  /** The Plan or Goal text lives in the Host's pending proposal, not in the approval. */
+  async function proposalFor(sessionId: string, approval: RacpApprovalRequest) {
+    const { plans = [] } = await host().call<{ plans?: PlanProposal[] }>("plans.pending", { sessionId });
+    const proposal = plans.find(({ id }) => id === approval.id);
+    return proposal ? proposalView(approval, proposal) : null;
   }
 
   function modelPrecondition({ session }: LocalSession) {
@@ -595,7 +617,8 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     "session/search": ({ query, cursor }) => searchSessions(query, cursor),
     "session/organize": ({ sessionId, ...body }) => organizeSession(sessionId, body),
     "session/conversation": async ({ sessionId }, principal) => {
-      const view = await conversation({ subject: principal.subject, canApproveTools: mayApprove(principal.roles) }, sessionId);
+      const owner = principal.roles.includes("owner");
+      const view = await conversation({ mayDecide: mayApprove(principal.roles), mayAnswer: owner || principal.roles.includes("controller") }, sessionId);
       // Stop addresses the Agent Host's turn, which may differ from the runtime's.
       return { ...view, activeTurnId: view.activeTurnId && (deps.getBridge()?.agentHost.activeTurnId(sessionId) ?? view.activeTurnId) };
     },

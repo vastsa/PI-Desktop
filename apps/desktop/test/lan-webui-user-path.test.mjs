@@ -28,7 +28,7 @@ test("pair, browse all local projects, create, chat and organize from a phone", 
   // A session on a secondary root belongs to its logical group.
   assert.deepEqual(await ids("session/catalog", { projectId: "g-b" }), ["s-b1"]);
   const alpha = await phone.call("session/catalog", { projectId: "g-a" });
-  assert.deepEqual(alpha.items.map((s) => [s.id, s.readOnly]), [["s-a1", false], ["s-plan", true]]);
+  assert.deepEqual(alpha.items.map((s) => [s.id, s.readOnly, s.mode]), [["s-a1", false, undefined], ["s-plan", false, "plan"]]);
 
   // Conversation projection: no tool output, no nested subagent rows.
   const chat = await conversation("s-a1");
@@ -106,14 +106,15 @@ test("a page from before RACP is told to reload, whatever it asks for", { timeou
   assert.deepEqual([calls, turns], [[], []]);
 });
 
-test("a task started on Desktop makes the conversation read-only on an open phone", async (t) => {
+test("a task started on Desktop names itself and keeps its model on an open phone", async (t) => {
   const { phone, sessions, calls } = await setup(t);
   const session = sessions.find((item) => item.id === "s-a1");
   const { revision } = await phone.call("session/models", { sessionId: "s-a1" });
   for (const task of [{ kind: "plan", phase: "writing" }, { kind: "goal", phase: "paused" }]) {
     session.task = task;
     const { items } = await phone.call("session/catalog", { projectId: "g-a" });
-    assert.equal(items.find((item) => item.id === session.id).readOnly, true);
+    const row = items.find((item) => item.id === session.id);
+    assert.deepEqual([row.readOnly, row.mode], [false, task.kind]);
     await assert.rejects(phone.call("session/selectModel", { sessionId: "s-a1", providerId: "local-ai", modelId: "steady-chat", revision }), { code: "READ_ONLY" });
   }
   assert.equal(calls.some(([channel]) => channel === "configure"), false);

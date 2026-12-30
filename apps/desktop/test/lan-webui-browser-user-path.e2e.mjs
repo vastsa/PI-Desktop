@@ -43,6 +43,7 @@ async function assets() {
     ["/page-picture.js", { type: "text/javascript; charset=utf-8", body: await read("page-picture.js") }],
     ["/plugin-page.js", { type: "text/javascript; charset=utf-8", body: await read("plugin-page.js") }],
     ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: await read("session-actions.js") }],
+    ["/decisions.js", { type: "text/javascript; charset=utf-8", body: await read("decisions.js") }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: await read("compose.js") }],
     ["/context.js", { type: "text/javascript; charset=utf-8", body: await read("context.js") }],
@@ -746,6 +747,87 @@ test("the context card reads only when opened, retries a failed source and ignor
   assert.equal(contextReads.filter((entry) => entry === "files:s-b1").length, 1);
 });
 
+/** Pair, open a conversation and settle what it waits for with real taps. */
+const decide = (sessionId, script) => String.raw`(async () => {
+  const wait = async (fn, label) => {
+    for (let i = 0; i < 200; i += 1) {
+      const value = fn();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error("timed out waiting for " + label);
+  };
+  const tap = (control) => {
+    control.scrollIntoView({ block: "center" });
+    const bounds = control.getBoundingClientRect();
+    const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    if (!hit || !(control.contains(hit) || hit.contains(control))) throw new Error("Pointer blocked by " + (hit?.className || "nothing"));
+    control.click();
+  };
+  const measure = (node) => ({
+    inside: node.getBoundingClientRect().top >= 0 && node.getBoundingClientRect().bottom <= window.innerHeight,
+    small: [...node.querySelectorAll("button, label")].filter((control) => control.getBoundingClientRect().height < 44).length,
+    scroll: document.documentElement.scrollWidth > window.innerWidth,
+  });
+  ${trackLinks}
+  await wait(() => document.getElementById("pair-code")?.value === window.__code, "code");
+  document.querySelector('.pair button[type="submit"]').click();
+  await wait(() => document.getElementById("app").dataset.view === "compose", "paired");
+  location.hash = "#/s/${sessionId}";
+  const card = await wait(() => document.querySelector(".decision"), "card");
+  await wait(() => !card.querySelector(".secondary").disabled, "card armed");
+  ${script}
+})()`;
+const noProblems = { inside: true, small: 0, scroll: false };
+
+test("a phone shows what a tool would do and allows it", { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, decide("s-a1", String.raw`
+    const result = { title: card.querySelector("h2").textContent, text: card.innerText, layout: measure(card), step: document.querySelector(".msg.tool").innerText };
+    tap(document.getElementById("decision-tool-approvalAllowOnce"));
+    await wait(() => !document.querySelector(".decision"), "card gone");
+    return JSON.stringify(result);`), { scan: true, prepare: (fake) => { fake.activeTurns.set("s-a1", "desktop-turn"); fake.requestToolPermission("s-a1"); } });
+  assert.match(result.title, /Bash/);
+  for (const text of ["fixture only", "/private/workspace/file"]) assert.ok(result.text.includes(text), text);
+  assert.match(result.step, /Bash[\s\S]*pnpm test[\s\S]*(Failed|失败)/, "a step says what it did");
+  assert.deepEqual(result.layout, noProblems);
+  assert.deepEqual(fake.decisions.map(({ decision }) => decision), ["allow-once"]);
+});
+
+test("a phone answers a question, keeping the answer through a refresh", { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, decide("s-a1", String.raw`
+    const submit = () => document.getElementById("decision-input-questionSubmit");
+    const result = { layout: measure(card), early: submit().disabled };
+    tap(document.getElementById("answer-0-0").closest("label"));
+    const own = document.getElementById("answer-1");
+    own.focus();
+    own.value = "Keep it small";
+    own.dispatchEvent(new Event("input"));
+    const before = document.querySelector(".messages");
+    links.at(-1).options.onChange({});
+    await wait(() => document.querySelector(".messages") !== before, "refresh");
+    result.kept = [document.getElementById("answer-0-0").checked, document.getElementById("answer-1").value, document.activeElement?.id];
+    tap(submit());
+    await wait(() => !document.querySelector(".decision"), "answered");
+    return JSON.stringify(result);`), { scan: true, prepare: (fake) => {
+    fake.activeTurns.set("s-a1", "desktop-turn");
+    fake.ask("s-a1", [{ question: "Which database?", options: [{ label: "SQLite", description: "One file" }, "Postgres"] }, { question: "Anything else?", options: [] }]);
+  } });
+  assert.deepEqual(result, { layout: noProblems, early: true, kept: [true, "Keep it small", "answer-1"] });
+  assert.deepEqual(fake.answers.map(({ answers }) => answers), [[["SQLite"], ["Keep it small"]]]);
+});
+
+test("a phone reads a plan and approves it with the permission it picks", { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, decide("s-plan", String.raw`
+    const result = { layout: measure(card), heading: card.querySelector(".md h1, .md h2, .md h3")?.textContent, bar: document.querySelector(".header-sub").textContent, composer: Boolean(document.getElementById("composer-input")) };
+    tap(document.getElementById("proposal-auto").closest("label"));
+    tap(document.getElementById("decision-proposal-proposalApprove"));
+    await wait(() => !document.querySelector(".decision"), "approved");
+    return JSON.stringify(result);`), { scan: true, prepare: (fake) => fake.propose("s-plan", { markdown: "# Steps\n\n" + Array.from({ length: 40 }, (_, i) => `${i + 1}. Step`).join("\n") }) });
+  assert.match(result.bar, /Plan|计划/);
+  assert.deepEqual([result.layout, result.heading, result.composer], [noProblems, "Steps", true]);
+  assert.deepEqual(fake.decisions.map(({ action, targetPermissionMode }) => [action, targetPermissionMode]), [["approve", "auto"]]);
+});
+
 test("late history stays with its chat while the current chat can page through a refresh", { timeout: 60_000 }, async (t) => {
   const script = String.raw`(async () => {
     const wait = async (check) => {
@@ -962,7 +1044,7 @@ test("the shipped Markdown renderer keeps GFM structure and defuses unsafe input
   assert.equal(result.softBreak, "<p>one\ntwo<br>three</p>");
 });
 
-test("a phone shows PTC history and directs actions to Desktop", { timeout: 30_000 }, async (t) => {
+test("a phone continues a PTC conversation, whose model stays with Desktop", { timeout: 30_000 }, async (t) => {
   const script = String.raw`(async () => {
     const wait = async (check) => {
       const deadline = performance.now() + 5000;
@@ -975,18 +1057,22 @@ test("a phone shows PTC history and directs actions to Desktop", { timeout: 30_0
     document.querySelector('.pair button[type="submit"]').click();
     await wait(() => document.getElementById("app").dataset.view === "compose");
     location.hash = "#/s/s-a1";
-    await wait(() => document.querySelector(".msg.user") && document.querySelector(".notice-text"));
-    return JSON.stringify({
-      notice: document.querySelector(".notice-text").textContent,
-      canAct: Boolean(document.querySelector("#composer-input, #model-trigger")),
-    });
+    await wait(() => document.getElementById("composer-input"));
+    const result = { bar: document.querySelector(".header-sub").textContent, model: Boolean(document.getElementById("model-trigger")) };
+    const input = document.getElementById("composer-input");
+    input.value = "Go on";
+    input.dispatchEvent(new Event("input"));
+    document.querySelector(".composer .send").click();
+    await wait(() => document.querySelector(".composer .stop"));
+    return JSON.stringify(result);
   })()`;
-  const { result } = await runPhone(t, script, {
+  const { result, fake } = await runPhone(t, script, {
     scan: true,
     prepare: ({ sessions }) => { sessions.find(({ id }) => id === "s-a1").mode = "ptc"; },
   });
-  assert.match(result.notice, /PTC.*(read-only|只读).*(computer|电脑)/);
-  assert.equal(result.canAct, false);
+  assert.match(result.bar, /PTC/);
+  assert.equal(result.model, false);
+  assert.deepEqual(fake.turns.map(({ params }) => params.input.text), ["Go on"]);
 });
 
 const archivedProjectJourney = String.raw`(async () => {
@@ -1055,7 +1141,7 @@ test("a phone approves one tool and rejects the next without losing its draft", 
       hit.click();
     };
     const input = () => document.getElementById("composer-input");
-    const card = () => document.querySelector(".approval-card");
+    const card = () => document.querySelector(".decision");
     await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
     tap(document.querySelector('.pair button[type="submit"]'));
     await wait(() => document.getElementById("app").dataset.view === "compose", "paired");
@@ -1078,12 +1164,18 @@ test("a phone approves one tool and rejects the next without losing its draft", 
     const firstText = first.textContent;
     input().value = "Unsent follow-up";
     input().dispatchEvent(new Event("input"));
+    // Read at insertion, so a slow machine cannot arm the card before it is seen.
+    let guarded = null;
+    new MutationObserver(() => {
+      if (guarded === null && card() && card() !== first) guarded = card().querySelector(".primary").disabled;
+    }).observe(document.getElementById("app"), { childList: true, subtree: true });
     tap(first.querySelector(".primary"));
-    const next = await wait(() => card()?.querySelector(".primary")?.id !== first.querySelector(".primary").id && card(), "next approval");
+    const next = await wait(() => card() !== first && card(), "next approval");
     const nextText = next.textContent;
+    await wait(() => !next.querySelector(".secondary").disabled, "next approval armed");
     tap(next.querySelector(".secondary"));
     await wait(() => !card() && document.querySelector(".working"), "conversation resumes");
-    return JSON.stringify({ targetsFit, noOverflow, firstText, nextText, draft: input().value });
+    return JSON.stringify({ guarded, targetsFit, noOverflow, firstText, nextText, draft: input().value });
   })()`;
   const { result, fake } = await runPhone(t, script, {
     scan: true,
@@ -1098,9 +1190,10 @@ test("a phone approves one tool and rejects the next without losing its draft", 
       });
     },
   });
-  assert.match(result.firstText, /Run a shell command|运行终端命令/);
+  assert.equal(result.guarded, true, "a second tap cannot settle the request that follows");
+  assert.match(result.firstText, /Bash/);
   assert.match(result.firstText, /Allow once|仅本次允许/);
-  assert.match(result.nextText, /Write a file|写入文件/);
+  assert.match(result.nextText, /Write/);
   assert.match(result.nextText, /Deny|拒绝/);
   assert.equal(result.targetsFit, true);
   assert.equal(result.noOverflow, true);
