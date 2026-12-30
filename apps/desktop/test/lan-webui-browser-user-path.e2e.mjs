@@ -1164,9 +1164,13 @@ test("a phone approves one tool and rejects the next without losing its draft", 
     const firstText = first.textContent;
     input().value = "Unsent follow-up";
     input().dispatchEvent(new Event("input"));
+    // Read at insertion, so a slow machine cannot arm the card before it is seen.
+    let guarded = null;
+    new MutationObserver(() => {
+      if (guarded === null && card() && card() !== first) guarded = card().querySelector(".primary").disabled;
+    }).observe(document.getElementById("app"), { childList: true, subtree: true });
     tap(first.querySelector(".primary"));
     const next = await wait(() => card() !== first && card(), "next approval");
-    const guarded = next.querySelector(".primary").disabled;
     const nextText = next.textContent;
     await wait(() => !next.querySelector(".secondary").disabled, "next approval armed");
     tap(next.querySelector(".secondary"));

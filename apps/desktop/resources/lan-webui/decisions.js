@@ -59,7 +59,8 @@
         })),
       ]);
       sync();
-      setTimeout(() => { armed = true; sync(); }, ARM_MS);
+      // Count from the second frame: the card has been painted by then, however slow the device.
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { armed = true; sync(); }, ARM_MS)));
       return { node, sync };
     }
 
