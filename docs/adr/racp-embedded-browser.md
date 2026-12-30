@@ -1,6 +1,6 @@
 # ADR: Use the embedded browser from a paired device
 
-- Status: Accepted for implementation
+- Status: Accepted
 - Date: 2026-12-29
 - Decision: D696
 - Related: [Unified control](racp-unified-control.md), [ADR 0170](0170-work-panel-browser-as-bundled-plugin.md), [Retained pages](retained-browser-pages-per-tab.md), [Background lifecycle](browser-background-lifecycle.md)

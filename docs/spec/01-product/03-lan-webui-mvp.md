@@ -601,10 +601,8 @@ pages.
    LAN. Use isolated profiles, deterministic model/tool fixtures, no real
    secrets or paid providers. This document supplies no real-device evidence.
 
-**After P0, not release dependencies:** creating/importing projects or editing
-roots, moving/forking or permanently deleting sessions, downloading
-attachments or browsing project files/diffs, Plan/Goal authoring and approvals,
-terminal, plugins/settings, notifications and offline sending.
+Later slices added settings, plugins, projects, goals, the embedded browser and voice
+(§7.0, §7.1). Terminal, offline sending and Plan or Goal authoring have no page yet.
 There is no hosted relay, account service, direct public listener or
 standalone WebUI Agent. Internet access requires the separate §2.1 profile.
 
@@ -642,17 +640,17 @@ The phone-size Electron Chromium journey runs separately with
 
 ## 10. Migration to RACP 1.1
 
-The transport and device roles have moved; the wider scope arrives with later
-slices. Where a row below is not yet shipped, sections 1–9 stay normative.
+The migration is complete. Where sections 1–9 describe a narrower scope, this table
+and §7.0 to §7.1 apply.
 [Unified control](../../adr/racp-unified-control.md) changes:
 
-| Area | Before | After migration |
+| Area | Before | Now |
 |---|---|---|
-| Transport (shipped) | Private `/v1/*` REST and SSE | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair`, `/session` and `/logout` |
-| Access after pairing (shipped) | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
+| Transport | Private `/v1/*` REST and SSE | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair`, `/session` and `/logout` |
+| Access after pairing | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
 | Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
 | Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
-| Provider keys (shipped) | Never requested | Write-only entry in Settings |
+| Provider keys | Never requested | Write-only entry in Settings |
 
 - A paired browser stays paired. It moves to the nearest role and gains full
   control only by an explicit action on Desktop.
@@ -662,5 +660,5 @@ slices. Where a row below is not yet shipped, sections 1–9 stay normative.
   session, draft or scroll position.
 - Both listeners serve `RACP-WS` at `/v1/racp/ws`. A Public WebUI proxy must
   forward WebSocket upgrades.
-- The migration must keep E2E-269 through E2E-277 passing, updated only where
-  the table above changes the expected result.
+- E2E-269 through E2E-277 keep passing, updated only where the table above changes
+  the expected result.

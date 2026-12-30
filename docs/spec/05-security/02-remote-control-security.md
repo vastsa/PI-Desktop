@@ -420,7 +420,9 @@ queue, delegation and continuation safeguards. `session/configure` may lower
 the durable session permission mode as `controller`. Raising it, or creating a
 session with a mode above Ask, also requires `approver`; otherwise an
 operator could approve its own tools by selecting Auto. No turn parameter can
-raise the mode.
+raise the mode. A session without a mode of its own follows the user's default,
+and clients are shown that resolved mode. `extension/commandRun` starts only a
+command the user's trusted extensions registered in that session.
 
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A
@@ -768,7 +770,6 @@ separate, explicitly specified credential-management capability is added.
     connection fails the tool without interrupting the turn.
 20. A session terminal opens only for the SSH-paired owner or a principal
     with the `terminal` scope, with its working directory inside the session
-    root.
     root.
 21. An SSH login password is supplied only by the user, reaches `ssh` only
     through the askpass helper, is stored only encrypted, and never appears in
