@@ -12,7 +12,7 @@ const { createAgentHostBridge } = await import("../../electron/main/agent-host-b
 const { createDesktopRacpHost } = await import("../../electron/main/racp-host/index.ts");
 const { IPC, RACP_WS_PATH } = await import("@pi-desktop/shared");
 const { RacpClient, webSocketTransport } = await import("@pi-desktop/racp-client");
-const { createLanWorkspace } = await import("../../electron/main/lan-webui/workspace.ts");
+const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
 export const { createLanServer } = await import("../../electron/main/lan-webui/server.ts");
 
 /** Markdown, consecutive tool steps and unsafe content the page must defuse. */

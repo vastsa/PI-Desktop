@@ -11,7 +11,7 @@ import type { RemoteLiveVoice } from "../racp-host/live-voice";
 import { setRacpObserver } from "../racp-host/tap";
 import { lanWebUiAssets } from "./assets";
 import { createLanWebUiService } from "./service";
-import type { LanWorkspaceDeps } from "./workspace";
+import type { LanWorkspaceDeps } from "@pi-desktop/host-runtime";
 
 const PICTURE_WIDTH = 1280;
 /** A picture from a high-density screen carries more pixels than a phone shows. */

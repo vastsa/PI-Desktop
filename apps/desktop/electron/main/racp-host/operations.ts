@@ -14,7 +14,7 @@ import {
   withSessionProjectIds,
   type HostSessionRecord,
 } from "@pi-desktop/host-runtime";
-import { LanError } from "../lan-webui/ports";
+import { LanError } from "@pi-desktop/host-runtime";
 import type { RacpAdminAccess, RacpCatalogAccess, RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import { IPC, type RacpProjectSummary } from "@pi-desktop/shared";
 

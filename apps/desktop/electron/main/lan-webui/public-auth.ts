@@ -2,7 +2,7 @@ import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { PUBLIC_WEBUI_MIN_PASSWORD } from "@pi-desktop/shared";
-import { LanError } from "./ports";
+import { LanError } from "@pi-desktop/host-runtime";
 
 /** Failed password attempts allowed per client address inside one rolling window. */
 export const PUBLIC_LOGIN_FAILURE_LIMIT = 5;
