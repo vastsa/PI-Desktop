@@ -1,6 +1,6 @@
 # ADR: Hold a Live Voice call on a paired device
 
-- Status: Accepted for implementation
+- Status: Accepted
 - Date: 2026-12-30
 - Decision: D696
 - Related: [Unified control](racp-unified-control.md), [ADR 0313](0313-live-voice-default-session-target.md), [ADR 0316](0316-live-voice-docked-widget.md)
