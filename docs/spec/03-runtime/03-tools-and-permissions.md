@@ -237,7 +237,8 @@ filesystem, network, timer, or module access.
   and `api()` declares its type. Read's `content` is the file text of the lines
   read, with `\n` line endings and without the `[path#TAG]` header and line
   numbers. It keeps the final newline; for a last line without one the Host
-  sets `finalNewline: false`. `tag` still anchors a later Edit. Any other
+  sets `finalNewline: false`. `tag` still anchors a later Edit. Problems found
+  in a written visualization arrive as `notice` in Write's object. Any other
   result, such as an image note or text or JSON from an extension hook, and
   every plugin or MCP result without an output schema resolve to their text.
   The transcript and direct calls keep the numbered text.

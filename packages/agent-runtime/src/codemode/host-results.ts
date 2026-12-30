@@ -45,7 +45,7 @@ const SCHEMAS: ReadonlyMap<string, Schema> = new Map([
     object({ exitCode: number, stdout: string, stderr: string, truncated: boolean }),
     object({ backgroundTaskId: describe(string, "With runInBackground: true") }),
   ] }],
-  ["Write", object({ path: string, tag: string })],
+  ["Write", object({ path: string, tag: string }, { notice: describe(string, "Problems found in a visualization") })],
   ["Edit", object({ path: string }, { tag: string })],
 ]);
 

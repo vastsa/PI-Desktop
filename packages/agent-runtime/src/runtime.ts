@@ -4346,7 +4346,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const { checkGenUiFragment, genUiFragmentCheckNote, isGenUiFragmentPath } = await import("./gen-ui-fragment-check.js");
           if (isGenUiFragmentPath(recordParams.path, this.visualizationsDir)) {
             const issues = checkGenUiFragment(recordParams.content);
-            if (issues.length > 0) text += `\n${genUiFragmentCheckNote(issues)}`;
+            const note = issues.length > 0 ? genUiFragmentCheckNote(issues) : undefined;
+            // A script parses this text, so the note becomes one of its fields.
+            if (note && scripted && isRecord(rawContent)) text = JSON.stringify({ ...rawContent, notice: note.trim() }, null, 2);
+            else if (note) text += `\n${note}`;
           }
         }
         if (scripted && !result.ok && result.errorCode === "TOOL_TURN_CANCELLED") {
