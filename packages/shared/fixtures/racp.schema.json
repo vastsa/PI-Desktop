@@ -4096,6 +4096,29 @@
       },
       "result": {}
     },
+    "session/search": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
     "session/organize": {
       "role": "controller",
       "idempotency": "key",
@@ -10696,6 +10719,977 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "session/searchContext": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "messageId",
+          "query"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "around",
+              "before",
+              "after"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "session/usageCost": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "session/collaboration": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "session/moveProject": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "projectId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "session/deleteMessage": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "messageId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "session/importScan": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "session/importRun": {
+      "role": "owner",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 5000
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "turn/reorder": {
+      "role": "controller",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "turnId",
+          "direction"
+        ],
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "up"
+              },
+              {
+                "type": "string",
+                "const": "down"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagentRun/list": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "subagentRun/stop": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "delegationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "backgroundTask/list": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "backgroundTask/output": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "backgroundTask/stop": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "backgroundTask/stopSession": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "backgroundTask/cancelContinuation": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "goal/get": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "goal/start": {
+      "role": "controller",
+      "idempotency": "key",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "objective"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "objective": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200000
+          },
+          "acceptance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "budget": {
+            "type": "object",
+            "required": [
+              "maxTurns",
+              "maxTokens"
+            ],
+            "properties": {
+              "maxTurns": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maxTokens": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "goal/update": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "expectedRevision"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "objective": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200000
+          },
+          "acceptance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxTurns": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "goal/setStatus": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "expectedRevision",
+          "status"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "goal/clear": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "worktree/preview": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/merge": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "previewToken"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "previewToken": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/sync": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/behind": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/behindAll": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {}
+    },
+    "worktree/pendingWork": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/setupLog": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/probe": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "projectId"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/setupCommandGet": {
+      "role": "owner",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "projectId"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "worktree/setupCommandSet": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "command"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8192
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "workspace/index": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "workspace/search": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "query"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "workspace/reviewTurns": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "workspace/reviewChanges": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "turnId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "workspace/reviewContext": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "snapshotId",
+          "context"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {}
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "workspace/reviewRollback": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "snapshotId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "workspace/reviewRollbackFile": {
+      "role": "controller",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "snapshotId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "composer/commands": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillsOnly": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "stat/getTokenUsageHistory": {
+      "role": "viewer",
+      "idempotency": "none",
+      "params": {
+        "type": "object",
+        "properties": {
+          "startDate": {
+            "type": "number"
+          },
+          "endDate": {
+            "type": "number"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "day"
+              },
+              {
+                "type": "string",
+                "const": "week"
+              },
+              {
+                "type": "string",
+                "const": "month"
+              }
+            ]
           }
         },
         "additionalProperties": false

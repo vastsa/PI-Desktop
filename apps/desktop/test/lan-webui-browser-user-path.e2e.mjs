@@ -39,6 +39,7 @@ async function assets() {
     ["/thinking-picker.js", { type: "text/javascript; charset=utf-8", body: await read("thinking-picker.js") }],
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: await read("attachments.js") }],
     ["/notifications.js", { type: "text/javascript; charset=utf-8", body: await read("notifications.js") }],
+    ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: await read("session-actions.js") }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: await read("compose.js") }],
     ["/context.js", { type: "text/javascript; charset=utf-8", body: await read("context.js") }],
@@ -1351,6 +1352,68 @@ test("a phone lists failed turns, opens one and marks the rest read", { timeout:
   assert.equal(result.last.length, 4, "nothing left to mark as read");
   assert.equal(result.rowFits, true, "the button lines up with the links around it");
   assert.ok(result.overflow <= 0);
+});
+
+test("a phone finds a message, moves its conversation, pauses the goal and merges the checkout", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label + " " + document.body.innerText.slice(0, 400));
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const sheet = document.getElementById("sheet");
+    const title = () => document.getElementById("sheet-title").textContent;
+    const pick = async (match, label) => (await wait(() => !sheet.hidden && [...document.querySelectorAll("#sheet-actions button")].find((button) => match.test(button.textContent)), label)).click();
+    const menu = async () => { (await wait(() => sheet.hidden && [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "the menu button")).click(); };
+    const result = {};
+    await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
+    document.querySelector('.pair button[type="submit"]').click();
+    await wait(() => document.getElementById("app").dataset.view === "compose", "home");
+    location.hash = "#/projects";
+    const search = await wait(() => document.getElementById("list-search"), "search");
+    search.value = "needle"; search.dispatchEvent(new Event("input"));
+    const hits = await wait(() => document.getElementById("section-messages"), "the message hits");
+    result.hits = [...hits.querySelectorAll(".row")].map((node) => node.querySelector(".row-title").textContent + "|" + node.querySelector(".row-meta").textContent);
+    hits.querySelector(".row-main").click();
+    await wait(() => location.hash === "#/s/s-a1", "the conversation");
+    await menu(); await pick(/Move to project|移动到项目/, "Move"); await pick(/^Beta$/, "Beta");
+    await wait(() => !document.getElementById("toast").hidden, "moved");
+    await menu(); await pick(/^(Goal|目标)$/, "Goal"); await wait(() => /Ship it/.test(title()), "the goal"); result.goal = title();
+    await pick(/^(Pause|暂停)$/, "Pause");
+    await menu(); await pick(/Merge into project|合并到项目/, "Merge into"); await wait(() => /main/.test(title()), "the preview"); result.preview = title();
+    await new Promise((resolve) => setTimeout(resolve, 300)); result.overflow = document.documentElement.scrollWidth - innerWidth;
+    await pick(/^(Merge|合并)$/, "Merge");
+    await wait(() => /2/.test(document.getElementById("toast").textContent), "merged");
+    return JSON.stringify(result);
+  })()`;
+  const received = [];
+  const goal = { sessionId: "s-a1", objective: "Ship it", status: "active", revision: 4 };
+  const { result } = await runPhone(t, script, { scan: true, shot: "session", prepare: (fake) => {
+    fake.sessions.find(({ id }) => id === "s-a1").worktree = { branch: "pi/fix" };
+    const call = fake.host.call.bind(fake.host);
+    fake.host.call = async (method, params) => (method === "search.sessions" ? { nextOffset: null, hits: ["s-a1", "s-ssh"].map((id) => ({
+      session: { id }, metadataMatch: false, messageCount: 1, matches: [{ messageId: "m", role: "user", createdAt: "", snippet: "a needle in " + id }],
+    })) } : call(method, params));
+    fake.handlers.set({
+      [IPC.invoke.sessionMoveProject]: () => ({ session: {} }),
+      [IPC.invoke.goalsGet]: () => ({ goal: { ...goal } }),
+      [IPC.invoke.goalsSetStatus]: ({ status }) => { goal.status = status; return { goal }; },
+      [IPC.invoke.worktreePreview]: () => ({ branch: "pi/fix", ownerBranch: "main", commits: [], files: [{ status: "M", path: "a" }, { status: "A", path: "b" }], conflict: false, previewToken: "seen" }),
+      [IPC.invoke.worktreeMerge]: () => ({ result: "merged", commits: 1, files: 2 }),
+    }, received);
+  } });
+  assert.deepEqual(result.hits, ["Fix login|a needle in s-a1"], "an SSH session is not listed");
+  assert.match(result.goal, /Ship it/);
+  assert.match(result.preview, /2.*main/);
+  assert.ok(result.overflow <= 0);
+  const sent = (channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
+  assert.deepEqual(sent(IPC.invoke.sessionMoveProject), [{ sessionId: "s-a1", projectPath: "/work/b" }]);
+  assert.deepEqual(sent(IPC.invoke.goalsSetStatus), [{ sessionId: "s-a1", status: "paused", expectedRevision: 4 }]);
+  assert.deepEqual(sent(IPC.invoke.worktreeMerge), [{ sessionId: "s-a1", previewToken: "seen" }], "exactly what was shown");
 });
 
 test("a first message with a file survives a failed start and makes one conversation", { timeout: 60_000 }, async (t) => {

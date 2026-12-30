@@ -774,6 +774,14 @@ derive from it.
   `owner`. A client offers folders from `project/browse`. `project/remove` deletes the
   record and its conversations, never the folder, and is refused while one runs.
   Credentials in a clone address are removed from errors.
+- Reading what a conversation leads to requires `viewer`: `session/search`,
+  `session/searchContext`, `session/usageCost`, `goal/get`, `subagentRun/list`,
+  `backgroundTask/list`, `worktree/preview`, `workspace/review*` and similar. Changing
+  it requires `controller`: `session/moveProject`, `session/deleteMessage`,
+  `turn/reorder`, `goal/*`, `worktree/merge`, `worktree/sync` and the rollbacks.
+  `session/import*` and `worktree/setupCommand*` require `owner`; the latter is a
+  command the Host runs in every new checkout. A session of an SSH host or another
+  tool answers `NOT_FOUND`. `worktree/merge` lands only what its `previewToken` showed.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

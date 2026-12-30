@@ -1238,6 +1238,20 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `lan-webui-settings-page.e2e.mjs` for the phone page. A Windows computer stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-conversation-work: Find, move and merge a conversation from a phone
+
+- **Preconditions:** A paired phone; an isolated session with changes and an active
+  goal in a Git project, and a second project.
+- **Steps:** Search for a word only a message contains and open the result. Pause and
+  resume the goal. Merge the checkout, then repeat with a conflict. Move the
+  conversation to the other project, once while a turn runs.
+- **Expected:** The preview matches what lands. A conflict cannot be merged from the
+  phone. A running conversation is not moved. The computer shows each change.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for the phone page,
+  `racp-admin-operations.test.mjs` for roles and foreign sessions. A real repository
+  stays manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

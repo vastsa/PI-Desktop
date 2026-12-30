@@ -510,6 +510,14 @@ truncate incoming files.
   be ≤2 seconds. Initial chat fetch loads at most 100 history items, not the
   entire transcript. Do not count model latency in these targets.
 
+### 7.0 Conversation work
+
+- Search on the projects page also finds message text and quotes the match. SSH and
+  imported tool sessions are not listed.
+- A conversation's menu moves it to another project or out of one, shows its goal with
+  pause, resume and remove, and for an isolated session previews and merges its
+  checkout or syncs it from the project. A conflict is named and offers only sync.
+
 ### 7.1 Settings
 
 A device with Full control sees **Settings** in the menu and rail. It opens

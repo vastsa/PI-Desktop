@@ -13,6 +13,7 @@ import {
 import { createCapabilityOperations } from "./capabilities";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
+import { createConversationOperations } from "./conversations";
 import { createProjectOperations } from "./projects";
 import { createScheduledOperations } from "./scheduled";
 import { createSyncOperations } from "./sync";
@@ -44,7 +45,9 @@ async function withholding<T>(secret: string | undefined, run: () => Promise<T>)
 /** Where the snapshot lives is this computer's business. */
 const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { catalogPath?: string }): RacpModelCatalogStatus => rest;
 
-export function createAdminOperations({ invoke, uploads, changed }: { invoke: Invoke; uploads: HostUploads; changed(): void }) {
+export function createAdminOperations({ invoke, uploads, changed, sessionIds, projectPath }: {
+  invoke: Invoke; uploads: HostUploads; changed(): void; sessionIds(): Promise<ReadonlySet<string>>; projectPath(projectId: string): Promise<string>;
+}) {
   const vendorLogins = createVendorLogins({ invoke, scrub, changed });
   const mcpLogins = createMcpLogins({ invoke, scrub });
   const plugins = createPluginOperations({ invoke, scrub, uploads });
@@ -70,6 +73,7 @@ export function createAdminOperations({ invoke, uploads, changed }: { invoke: In
     ...createSystemOperations(invoke),
     ...sync.operations,
     ...createProjectOperations({ invoke, scrub }),
+    ...createConversationOperations({ invoke, sessionIds, projectPath }),
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),

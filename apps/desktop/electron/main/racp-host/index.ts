@@ -6,6 +6,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 
+import { RacpError } from "@pi-desktop/agent-host";
 import type { AgentHost } from "@pi-desktop/agent-host";
 import {
   RacpServer, createNoiseAcceptor, createRacpSocketAcceptor,
@@ -58,10 +59,14 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
   const admin = createAdminOperations({
     uploads,
     invoke: <T>(channel: string, ...args: unknown[]) => (deps.invoke(channel, args) as Promise<T>).catch(wireError),
+    sessionIds: async () => new Set((await operations.sessions.list()).map(({ id }) => id).filter((id) => !/^(remote|native-pi):/.test(id))),
+    projectPath: (projectId) => (deps.projectPath
+      ? deps.projectPath(projectId).catch(wireError)
+      : Promise.reject(new RacpError("CAPABILITY_UNAVAILABLE", "projects are not offered"))),
     // Desktop must re-read its snapshot before its next save.
     changed: () => deps.sendToRenderer(IPC.event.settingsChanged, { refresh: true }),
   });
-  const operations = createDesktopOperations({ ...deps, uploads, admin: admin.operations });
+  const operations: RacpHostOperations = createDesktopOperations({ ...deps, uploads, admin: admin.operations });
   const feed = createChangeFeed({
     getAgentHost: deps.getAgentHost,
     listSessions: () => operations.sessions.list(),

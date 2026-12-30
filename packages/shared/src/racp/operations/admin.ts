@@ -9,6 +9,7 @@ import type { OAuthLoginEvent, OAuthVendor, ProviderPublic } from "../../types/p
 import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
 import { capabilityOperations } from "./capabilities.js";
 import { pluginOperations } from "./plugins.js";
+import { conversationOperations } from "./conversations.js";
 import { projectOperations } from "./projects.js";
 import { scheduledOperations } from "./scheduled.js";
 import { configSyncOperations, remoteHostOperations } from "./sync.js";
@@ -57,6 +58,7 @@ export const adminOperations = {
   ...systemOperations,
   ...notificationOperations,
   ...projectOperations,
+  ...conversationOperations,
   ...configSyncOperations,
   ...remoteHostOperations,
   "provider/list": defineOperation({
