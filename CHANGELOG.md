@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
+  ordinary queued message, even right after Enter while it is still saving.
+  During context compaction, priority messages wait for the checkpoint to finish.
 - Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
   the shell controls clear and provide a Close action in the page header (#3279).
 - The composer keeps the caret in view: drafts past the seven-line cap now

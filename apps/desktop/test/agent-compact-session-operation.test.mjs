@@ -48,6 +48,12 @@ function createSessionOperations() {
 
 function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
   const handlers = new Map();
+  const holds = new Set();
+  const queue = { holdForCompaction(sessionId) {
+    assert.ok(!holds.has(sessionId));
+    holds.add(sessionId);
+    return () => assert.ok(holds.delete(sessionId));
+  } };
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
   const host = { call: (method, input) => hostCall(method, input) };
@@ -100,7 +106,7 @@ function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => sidecar,
-    getAgentHostBridge: () => ({ markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
+    getAgentHostBridge: () => ({ queue, markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
     logger: { app() {} },
     agentExtensions: { cancelPrompts() {} },
     cancelSessionTools() {},
@@ -134,7 +140,7 @@ function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
     loadComposerTemplatesCached: async () => [],
     modeRuns: {},
   });
-  return { handlers, activeTurns };
+  return { handlers, activeTurns, holds };
 }
 
 const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
@@ -218,6 +224,7 @@ test("a prompt that queues behind compaction setup is refused by the compacting 
     (error) => error,
   );
   await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(h.holds.has("s1"));
   releaseSettings();
   const rejection = await submitted;
   assert.equal(typeof releaseCompact, "function",
@@ -225,8 +232,25 @@ test("a prompt that queues behind compaction setup is refused by the compacting 
   assert.equal(rejection.errorCode, ErrorCodes.AGENT_BUSY);
   assert.match(rejection.message, /compacting/);
   assert.equal(turnHostCalls, 0, "no turn began behind the compaction");
+  assert.ok(h.holds.has("s1"));
   releaseCompact();
   await compacting;
+  assert.equal(h.holds.size, 0);
+});
+
+test("compaction setup and sidecar failures both release the queue", async () => {
+  for (const failure of ["setup", "sidecar"]) {
+    const harness = buildHarness({
+      hostCall: async () => {
+        assert.ok(harness.holds.has("s1"));
+        if (failure === "setup") throw new Error("setup");
+        return { session: { id: "s1" } };
+      },
+      sidecarCall: async () => { throw new Error("sidecar"); },
+    });
+    await assert.rejects(compact(harness, { sessionId: "s1" }), new RegExp(failure));
+    assert.equal(harness.holds.size, 0);
+  }
 });
 
 test("abort does not wait for the in-flight compaction, and the mark clears when it settles", async () => {

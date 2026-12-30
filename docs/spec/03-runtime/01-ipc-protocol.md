@@ -680,6 +680,10 @@ the input being delivered, and never requests stop or abort. A queued input
 with a different effective permission mode stays queued so its own grants are
 preserved. Immediate promotion delivers only the paired caller's own input;
 other principals retain the existing turn-boundary delivery and queue policy.
+During foreground compaction, persist priority without steering; retry delivery
+when that turn finishes compacting. Manual compaction holds queue dispatch from
+admission through release of the Main prompt guard, including setup and failure.
+Neither case stops the checkpoint or changes the priority block's permission checks.
 `reorder` swaps one non-promoted entry with its adjacent
 non-promoted neighbour and reports `moved: false` for a promoted entry, a
 missing entry, or a block/queue edge; a promoted entry is never a neighbour.

@@ -33,7 +33,7 @@
 | `Enter` | Send message when Enter-to-send is on; newline when it is off | Composer focused |
 | `Cmd/Ctrl + Enter` | Send message when Enter-to-send is off | Composer focused |
 | `Shift + Enter` | Newline | Composer focused |
-| `Alt + Enter` (`Option + Enter` on macOS) | Steer the current turn; send normally when idle | Composer focused, outside IME composition |
+| `Alt + Enter` (`Option + Enter` on macOS) | Prioritize the draft, or the first ordinary queued message if empty; send normally when idle without a queue | Composer focused, outside IME composition |
 | `Escape` | Clear input / blur composer | Composer focused |
 | `Cmd/Ctrl + ↑` | Scroll to top of transcript | Transcript focused |
 | `Cmd/Ctrl + ↓` | Scroll to bottom of transcript | Transcript focused |
@@ -1052,8 +1052,8 @@ of their own targets.
   Check before resending.
   Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
-  message has already started and direct the user to Stop. Only an explicit
-  Send now action on a row promotes that existing entry.
+  message has already started and direct the user to Stop. The empty-composer
+  shortcut uses this same promotion path for the first ordinary row.
 - Without Send now, the next FIFO row waits for the full request, including
   pending background reports and their automatic continuations. A definitive
   failure does not pause subsequent rows. A terminal event can arrive before
@@ -1065,16 +1065,31 @@ of their own targets.
 
 ### 3.5 Steer the current turn
 
-- `Alt+Enter` submits the visible draft to the current turn immediately. On
-  macOS this is `Option+Enter`. It works with Enter-to-send on or off and takes
-  precedence over an open autocomplete menu. An idle composer with no queued
-  rows sends normally.
-- With an empty composer the shortcut does nothing, regardless of the queue.
-  A non-empty draft takes priority over ordinary waiting rows. With no active
+- `Alt+Enter` (`Option+Enter` on macOS) works with Enter-to-send on or off
+  and takes precedence over an open autocomplete menu.
+
+| Composer state | Enter (send) | Alt+Enter |
+| --- | --- | --- |
+| Draft, idle with no queue | Send normally | Send normally |
+| Draft, active turn | Queue FIFO | Steer the active turn |
+| Draft, compacting | Queue FIFO | Queue at priority until compaction settles |
+| Draft, waiting queue without a foreground turn | Normal send | Prioritize the draft |
+| Empty, ordinary rows waiting | No action | Send now on the first ordinary row |
+| Empty, no ordinary rows | No action | No action |
+
+- The shortcut never promotes a different row in place of a draft. With no active
   foreground turn, run the ordinary send checks first (slash-command dispatch
   and model readiness), then admit and promote the draft as Send now; a new
   foreground turn may start without canceling background work or waiting for
   those rows. When no work or queue is pending, send normally without a delay.
+- An empty shortcut skips promoted and uncertain rows. If the first ordinary
+  follow-up is preparing or saving, bind the request to that submission, not
+  a later queue head. Coalesce repeats for the same saving row. Recheck the
+  session, permissions, attachments, plan and Expert gates before promotion.
+  Failed admission restores the draft and never promotes a replacement.
+- During manual or automatic compaction, neither key interrupts the checkpoint.
+  Resume priority delivery first, through the same Host admission checks,
+  when compaction settles. Saving a row alone does not start the quiet window.
 - Immediate drafts and promoted rows share a two-second trailing quiet window
   in their target turn. Echo each input independently. Show only one waiting
   hint for the newest accepted input. Ordinary sends neither join nor extend
