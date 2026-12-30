@@ -900,6 +900,8 @@ fixtures; do not use a user's running instance.
   interrupt the named active turn. Reopen the older B chat and load older pages.
   Delay a history response, switch chats, then release it. Load an older page
   in the current chat while a live update refreshes it.
+  Check that alternating notes and tools fold by exchange, the latest reply
+  stays visible, and expanding the summary preserves order across refreshes.
   Create a temporary conversation from its own entry, and one in B by switching
   the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
   no configured model and with a pre-existing eligible empty conversation in B.

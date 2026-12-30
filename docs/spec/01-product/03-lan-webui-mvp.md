@@ -504,7 +504,10 @@ truncate incoming files.
   in the composer (or the header when it is not editable). An empty one shows
   where it will run. Answers render the safe Markdown subset
   (no HTML, no remote images, only `http(s)` links opening in a new tab);
-  consecutive tool calls fold into one step summary; code blocks and the last
+  progress notes and tool calls before the latest reply in each exchange fold
+  into one expandable summary with tool count, names and any failure indicator.
+  The latest update stays visible; consecutive trailing calls still group together.
+  Code blocks and the last
   answer of each exchange offer Copy, confirmed on the control itself (with a
   non-secure-context fallback); content that arrives while the reader watches
   fades in, while refreshes and settling records stay still. A

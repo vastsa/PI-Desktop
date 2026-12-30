@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- WebUI folds earlier progress notes and tool calls into one expandable row
+  per exchange, keeping the latest reply visible.
+
 - With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
   ordinary queued message, even right after Enter while it is still saving.
   During context compaction, priority messages wait for the checkpoint to finish.

@@ -785,15 +785,17 @@
     }
     return el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
   }
-  /** Consecutive tool calls fold into one quiet step summary. */
+  /** Count operations, not the progress notes interleaved with them. */
   function steps(run, open) {
     if (run.length === 1) return message(run[0]);
-    const names = [...new Set(run.map((item) => item.text).filter(Boolean))];
+    const tools = run.filter((item) => item.role === "tool");
+    const names = [...new Set(tools.map((item) => item.text).filter(Boolean))];
     const details = el("details", { class: "steps", open: open.has(run[0].id) }, [
       el("summary", {}, [
         icon("tool", "sm"),
-        el("span", { class: "steps-count", text: t("steps", { count: run.length }) }),
+        el("span", { class: "steps-count", text: tools.length === 1 ? t("oneStep") : t("steps", { count: tools.length }) }),
         el("span", { class: "steps-names", text: names.join(", ") }),
+        tools.some((item) => item.failed) ? el("span", { class: "tool-failed", text: t("stepFailed") }) : null,
         icon("chevron", "sm"),
       ]),
       el("div", { class: "steps-list" }, run.map((item) => message(item))),
@@ -810,18 +812,41 @@
 
   function transcript(items, open, running, mark) {
     const nodes = [];
-    for (let i = 0; i < items.length; i += 1) {
-      const item = items[i];
-      if (item.role === "tool") {
-        const run = [item];
-        while (items[i + 1]?.role === "tool") run.push(items[++i]);
-        nodes.push(mark(steps(run, open), `tool:${run[0].id}`));
+    for (let i = 0; i < items.length;) {
+      if (items[i].role === "user") {
+        const user = items[i++];
+        nodes.push(mark(message(user), user.id, user));
         continue;
       }
-      nodes.push(mark(message(item), item.id, item));
-      // Copy sits under the last answer of each exchange.
-      const next = items.slice(i + 1).find((candidate) => candidate.role !== "tool");
-      if (item.role === "assistant" && item.text && (next ? next.role === "user" : !running)) nodes.push(mark(copyButton(item.text), `copy:${item.id}`));
+      // Only fold through a tool followed by another assistant message.
+      // Keep the latest update and any unfinished work visible, even on interruption.
+      let end = i;
+      let lastTool = -1;
+      let foldThrough = -1;
+      let answer;
+      while (end < items.length && items[end].role !== "user") {
+        const item = items[end];
+        if (item.role === "tool") lastTool = end;
+        else {
+          foldThrough = lastTool;
+          answer = item;
+        }
+        end += 1;
+      }
+      const appendSteps = (until) => {
+        nodes.push(mark(steps(items.slice(i, until), open), `tool:${items[i].id}`));
+        i = until;
+      };
+      if (foldThrough >= i) appendSteps(foldThrough + 1);
+      while (i < end) {
+        const item = items[i];
+        if (item.role === "tool") appendSteps(end);
+        else {
+          nodes.push(mark(message(item), item.id, item));
+          i += 1;
+        }
+      }
+      if (answer?.text && (end < items.length || !running)) nodes.push(mark(copyButton(answer.text), `copy:${answer.id}`));
     }
     return nodes;
   }

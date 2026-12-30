@@ -976,6 +976,64 @@ test("a phone sees background work, reads its output and stops it", { timeout: 6
   assert.deepEqual(received.filter(([channel]) => channel === IPC.invoke.backgroundTasksStop).map(([, [input]]) => input), [{ id: "job-1" }]);
 });
 
+test("a phone folds alternating progress by exchange and keeps manual expansion during streaming", { timeout: 30_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    ${trackLinks}
+    const wait = async (check) => {
+      const deadline = performance.now() + 5000;
+      while (!check()) {
+        if (performance.now() > deadline) throw new Error("Timed out: " + check);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    await wait(() => document.getElementById("pair-code")?.value === window.__code);
+    document.querySelector('.pair button[type="submit"]').click();
+    await wait(() => document.getElementById("app").dataset.view === "compose");
+    const link = links.at(-1);
+    const call = link.call;
+    let phase = 0;
+    link.call = async (...args) => {
+      const value = await call(...args);
+      if (args[0] === "session/conversation") {
+        value.activeTurnId = phase < 2 ? "active" : null;
+        value.liveText = phase === 1 ? "Streaming" : "";
+        const rows = [["user", "First"], ["assistant", "Prior answer"], ["user", "Next"],
+          ["assistant", "Inspect"], ["tool", "Read"], ["assistant", "Test"], ["tool", "Bash"],
+          ["assistant", "Retry"], ["tool", "Bash"]];
+        if (phase === 2) rows.push(["assistant", "Final answer"]);
+        value.messages.items = rows.map(([role, text], i) => ({ id: String(i), role, text, failed: i === 6 }));
+      }
+      return value;
+    };
+    location.hash = "#/s/s-a1";
+    const group = () => document.querySelector("details.steps");
+    const visible = () => document.querySelector(".messages").innerText;
+    await wait(group);
+    const result = { folded: !group().open && !visible().includes("Inspect"), latest: visible().includes("Retry"),
+      failed: !!group().querySelector("summary .tool-failed"), prior: visible().includes("Prior answer") };
+    group().querySelector("summary").click();
+    await wait(() => visible().includes("Inspect"));
+    phase = 1;
+    link.options.onChange({});
+    await wait(() => document.querySelector(".msg.live"));
+    result.kept = group().open && visible().includes("Streaming");
+    group().querySelector("summary").click();
+    phase = 2;
+    link.options.onChange({});
+    await wait(() => visible().includes("Final answer"));
+    result.settled = !group().open && !visible().includes("Retry") && document.querySelectorAll(".msg-actions").length === 2;
+    result.count = group().querySelector(".steps-count").textContent;
+    group().querySelector("summary").click();
+    result.order = [...group().querySelectorAll(".msg")].map(row => row.querySelector("p, .tool-name").textContent);
+    result.fits = document.documentElement.scrollWidth <= innerWidth;
+    return JSON.stringify(result);
+  })()`;
+  const { result } = await runPhone(t, script, { scan: true });
+  assert.match(result.count, /3/);
+  assert.deepEqual(result.order, ["Inspect", "Read", "Test", "Bash", "Retry", "Bash"]);
+  for (const key of ["folded", "latest", "failed", "prior", "kept", "settled", "fits"]) assert.equal(result[key], true, key);
+});
+
 test("late history stays with its chat while the current chat can page through a refresh", { timeout: 60_000 }, async (t) => {
   const script = String.raw`(async () => {
     const wait = async (check) => {

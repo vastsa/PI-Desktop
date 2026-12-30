@@ -1193,6 +1193,13 @@ main:has(> .fab)::after {
   flex: none;
   color: var(--ds-error);
 }
+.steps[open]:has(.msg.assistant) {
+  align-self: stretch;
+}
+.steps-list .msg.assistant {
+  margin: 6px 12px;
+  color: var(--ds-text-primary);
+}
 .steps-list .msg.tool {
   min-height: 30px;
   padding: 4px 12px;
