@@ -2,13 +2,14 @@
 
 ## Unreleased
 
-- The sidebar now marks a conversation that is waiting for your answer with a
-  blue dot instead of the orange working dot. The mark stays until the question
-  is answered or cancelled (#2813).
-
+- With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
+  ordinary queued message, even right after Enter while it is still saving.
+  During context compaction, priority messages wait for the checkpoint to finish.
 - Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
   the shell controls clear and provide a Close action in the page header (#3279).
-
+- The composer keeps the caret in view: drafts past the seven-line cap now
+  scroll instead of clipping, and the cursor never lands outside the visible
+  input area (#3231).
 - Fixed plugin agent runs stopping on correctable tool errors, losing track of
   queued follow-ups, or reporting a settled answer as cancelled during save.
   Runs now report sanitized failures and bound retries for safe model requests.
@@ -153,6 +154,9 @@
   stored blocked report stayed unchanged; both now keep the run waiting until
   a new report replaces the blocker and its acceptance criteria are reported
   complete again (#3135).
+- The sidebar now marks a conversation that is waiting for your answer with a
+  blue dot instead of the orange working dot. The mark stays until the question
+  is answered or cancelled (#2813).
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the

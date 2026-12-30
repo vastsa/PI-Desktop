@@ -111,6 +111,15 @@ export const turnOperations = {
       promotion: Type.Optional(Type.Literal("degraded")),
     }),
   }),
+  /** Adds a message to the running turn. The transcript event names its row. */
+  "turn/steer": defineOperation({
+    role: "controller", idempotency: "key",
+    params: Type.Object({
+      turnId: Id,
+      input: Type.Object({ text: Type.String(), attachments: Type.Optional(Type.Array(Id, { maxItems: 20 })) }),
+    }),
+    result: TurnResult,
+  }),
   "turn/get": defineOperation({ role: "viewer", idempotency: "none", params: TurnIdParams, result: TurnResult }),
   "turn/stop": defineOperation({ role: "controller", idempotency: "natural", params: TurnIdParams, result: TurnResult }),
   "turn/interrupt": defineOperation({ role: "controller", idempotency: "natural", params: TurnIdParams, result: TurnResult }),
@@ -122,10 +131,11 @@ export const turnOperations = {
   "input/respond": defineOperation({
     role: "controller", idempotency: "natural", params: RacpInputResponseSchema, result: typed<unknown>(),
   }),
+  /** For a turn in `sessionId`. Without one, `owner` only: a file for an operation such as `skill/import`. */
   "attachment/create": defineOperation({
     role: "controller", idempotency: "key",
     params: Type.Object({
-      sessionId: Id, name: Id, mimeType: Id, sizeBytes: Type.Integer({ minimum: 0 }),
+      sessionId: Type.Optional(Id), name: Id, mimeType: Id, sizeBytes: Type.Integer({ minimum: 0 }),
       sha256: Type.String({ pattern: "^[0-9a-fA-F]{64}$" }),
     }),
     result: Type.Object({ attachment: RacpAttachmentSchema }),

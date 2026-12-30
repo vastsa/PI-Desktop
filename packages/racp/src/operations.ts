@@ -142,6 +142,7 @@ const handlers: Handlers = {
   "project/catalog": (context, input) => catalog(context)["project/catalog"](input, context.principal),
   "project/organize": (context, input) => catalog(context)["project/organize"](input, context.principal),
   "session/catalog": (context, input) => catalog(context)["session/catalog"](input, context.principal),
+  "session/search": (context, input) => catalog(context)["session/search"](input, context.principal),
   "session/organize": async (context, input) => {
     const result = await catalog(context)["session/organize"](input, context.principal);
     await publishChanged(context, input.sessionId);
@@ -340,6 +341,18 @@ const handlers: Handlers = {
     uploads?.retain(ids);
     return started;
   },
+  "turn/steer": async (context, { turnId, input }) => {
+    if (Buffer.byteLength(input.text, "utf8") > context.limits.maxPromptBytes) {
+      throw new RacpError("PAYLOAD_TOO_LARGE", "prompt exceeds maxPromptBytes");
+    }
+    const ids = input.attachments ?? [];
+    if (!input.text.trim() && !ids.length) throw new RacpError("INVALID_ARGUMENT", "the message is empty");
+    const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
+    const attachments = uploads?.resolve(ids, context.agentHost.getTurn(turnId).sessionId, context.principal.subject);
+    const turn = await context.agentHost.steerTurn(context.principal, turnId, { content: input.text, ...(attachments ? { attachments } : {}) });
+    uploads?.retain(ids);
+    return { turn };
+  },
   "turn/get": async (context, input) => ({ turn: context.agentHost.getTurn(input.turnId) }),
   "turn/stop": async (context, input) => ({ turn: await context.agentHost.stopTurn(context.principal, input.turnId) }),
   "turn/interrupt": async (context, input) => ({ turn: await context.agentHost.interruptTurn(context.principal, input.turnId) }),
@@ -350,7 +363,8 @@ const handlers: Handlers = {
 
   "attachment/create": async (context, input) => {
     const uploads = offered(context.operations.attachments, "attachments");
-    await requireSession(context, input.sessionId);
+    if (input.sessionId !== undefined) await requireSession(context, input.sessionId);
+    else if (!context.principal.roles.includes("owner")) throw new RacpError("FORBIDDEN", "a file for the Host itself needs the owner role");
     return { attachment: await uploads.create(input, context.principal.subject) };
   },
   "attachment/append": async (context, input) => {

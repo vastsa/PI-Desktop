@@ -29,7 +29,8 @@ import type { RacpProjectSummary } from "@pi-desktop/shared";
 /** A project row as host-core lists it. */
 type ProjectRow = { id: number; path: string; name: string; pinned?: boolean };
 
-function hostError(error: unknown): never {
+export function hostError(error: unknown): never {
+  if (error instanceof RacpError) throw error;
   const code =
     (error as { errorCode?: string; data?: { errorCode?: string } })?.data
       ?.errorCode ?? (error as { errorCode?: string })?.errorCode;

@@ -2773,6 +2773,14 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     background-color var(--motion-duration-fast) var(--motion-ease-out),
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
+button.rail-item {
+  width: 100%;
+  font: inherit;
+  text-align: start;
+}
+button.rail-item[hidden] {
+  display: none;
+}
 .rail-item:focus-visible {
   outline-offset: -2px;
 }
@@ -2898,6 +2906,9 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
   .rail-device {
     font-size: var(--text-md);
   }
+  .rail-foot .rail-item {
+    min-height: 44px;
+  }
 }
 
 /* ---------- motion ---------- */
@@ -2965,4 +2976,82 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     color: var(--ds-text-secondary);
     -webkit-text-fill-color: currentColor;
   }
+}
+
+/* A page of the computer, the browser's or a plugin's: its picture between two bars. */
+.page-panel {
+  position: fixed;
+  z-index: 6;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: var(--viewport-h, 100dvh);
+  padding: calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 4px) calc(env(safe-area-inset-left) + 8px);
+  background: var(--ds-bg-primary);
+}
+.page-panel[hidden],
+.page-panel [hidden] {
+  display: none;
+}
+.page-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.page-bar :is(input, select) {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--ds-field-inset-bg);
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: 16px;
+}
+.page-bar :is(input, select):focus {
+  background: var(--ds-field-inset-focus-bg);
+}
+.page-bar > .icon-btn:last-child {
+  margin-left: auto;
+}
+.page-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+.page-stage img {
+  max-width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  border-radius: var(--radius-xs);
+  /* The page scrolls, not its picture. */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.page-note {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.page-panel > .secondary {
+  align-self: center;
+}
+.page-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

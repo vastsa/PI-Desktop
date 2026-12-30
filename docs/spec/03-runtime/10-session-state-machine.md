@@ -110,8 +110,8 @@ turn that has ended.
    the next prompt into the Host-owned turn queue (schema v15, D375 / D386 /
    ADR 0213) through `agent/queue/push` and mirrors the durable entries from
    `agent/event/queueChanged`; the Agent Host module releases one ordinary
-   entry after request settlement, holds a restored queue until the owner attaches, and moves an
-   entry to the head on `agent/queue/prioritize`, so normal user sends do not
+   entry after request settlement, holds a restored queue until the owner attaches, and appends an
+   entry to the priority block on `agent/queue/prioritize`, so normal user sends do not
    surface `AGENT_BUSY`.
 3. A graceful stop completes the current assistant/tool boundary as a normal
    `completed` turn before the renderer releases a queued prompt.
@@ -256,8 +256,8 @@ transcript-file line first, index transaction second.
 7. a message-scoped fork excludes later rows and begins with no source runtime
    or provider-cache state
 8. a running session can queue removable FIFO prompts per session; Send now
-   completes the current turn at the next boundary, while immediate Abort
-   leaves the queue intact
+   attempts steering without ending the turn, deferring delivery during
+   compaction, while immediate Abort leaves the queue intact
 9. Agent, PTC, Plan and Goal share one pi Agent. Selecting Plan and calling
    `EnterPlanMode` from Agent or PTC converge on planning. Approval resumes
    in the session's preserved Base Mode (`Agent` or `PTC`). Selecting Goal and

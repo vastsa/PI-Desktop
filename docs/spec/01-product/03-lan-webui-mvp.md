@@ -510,15 +510,36 @@ truncate incoming files.
   be ≤2 seconds. Initial chat fetch loads at most 100 history items, not the
   entire transcript. Do not count model latency in these targets.
 
+### 7.0 Conversation work
+
+- Search on the projects page also finds message text and quotes the match. SSH and
+  imported tool sessions are not listed.
+- A conversation's menu moves it to another project or out of one, shows its goal with
+  pause, resume and remove, and for an isolated session previews and merges its
+  checkout or syncs it from the project. A conflict is named and offers only sync.
+- **Plugins** in that menu lists the views and panels installed plugins offer for the
+  conversation's project. Each opens as a page of its own, laid out for the phone and
+  used like the browser, without touching what is open on the computer.
+- **Voice call** in that menu opens a Live Voice call that uses the phone's microphone
+  and speaker with the computer's account, for a device with Full control. It offers
+  start, mute, end, the transcript and the work the call started. Browsers allow the
+  microphone only on HTTPS pages, so a plain LAN page does not show it.
+- **Browser** in that menu shows the conversation's embedded browser tabs to a device
+  with Full control, as pictures of the page on the computer. Tapping, swiping,
+  typing, Enter and delete act on that page; the address field and the tab list open
+  and switch pages. Pictures are requested only while the panel is in front.
+
 ### 7.1 Settings
 
 A device with Full control sees **Settings** in the menu and rail. It opens
 `/settings.html`, a separate page built from Desktop's own Settings components,
 with a bridge that maps each IPC channel they use to one RACP operation. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
-**MCP** and **Subagents**; a destination is added when its operations exist, and a
+**MCP**, **Subagents**, **Projects**, **System**, **Cloud sync**, **Remote hosts** and
+**Info**; a destination is added when its operations exist, and a
 control without one is not shown. File dialogs and the file manager stay on the
-computer.
+computer. A switch at the top opens **Extensions** and **Scheduled**, Desktop's own
+pages.
 
 - A save sends only the fields that changed. The page re-reads settings and
   services after a Host notice, so changes made on the computer appear.
@@ -529,6 +550,31 @@ computer.
   redirects to the computer's own address cannot reach it from here, so the page
   asks for the final address or code to be pasted. The computer opens no browser
   and stores the credential; the page receives only progress and the account label.
+- Plugins can be installed, updated, configured and removed. The permission review
+  is accepted on this device, which then follows the download and can stop it.
+  A package file or a Markdown skill is chosen on this device and uploaded. Loading a
+  folder, creating from a template and plugin panels stay on the computer. A plugin setting whose name says it is a key, token
+  or password appears as `********`; one with an unclear name is shown.
+- Scheduled tasks can be created, edited, paused, run and deleted. Times follow the
+  computer. A run shows its text here and opens as a conversation.
+- Updates can be checked, downloaded and installed; the cache and old storage
+  backups can be removed. The computer restarts for the last three, and the page
+  reloads once it is back. Moving the storage directory, pairing devices, logs and
+  developer tools stay on the computer.
+- Computer use can be configured under **Behavior**. While the agent operates the
+  computer, the page names the window and offers **Stop**, which revokes the grant
+  and interrupts its turn. macOS permission is granted at the computer.
+- The menu lists **Notifications**: turns that failed, as in Desktop's inbox. One
+  opens its conversation; a device that can send may mark them read or clear them.
+- Cloud sync can be set up, run, paused, unlocked and restored.
+- Projects can be added from a folder, cloned, renamed, given folders, instructions and
+  memory, and deleted. Choosing a folder browses the computer's folders here, below
+  the user's home. Pins and archive are on the home page.
+- Remote hosts can be paired, installed over SSH with the computer's SSH
+  configuration or a password, reconnected and removed. Choosing a key file and
+  opening their projects stay on the computer.
+- Importing Chrome cookies needs someone at the computer when macOS asks for the
+  keychain. Only profile names and counts reach this device.
 - Below 720 px the rail becomes a row of destinations above the page, dialogs fill
   the window and fields use 16 px text. Theme follows the browser.
 - A device without Full control gets an explanation and reads nothing. An unpaired
@@ -555,10 +601,8 @@ computer.
    LAN. Use isolated profiles, deterministic model/tool fixtures, no real
    secrets or paid providers. This document supplies no real-device evidence.
 
-**After P0, not release dependencies:** creating/importing projects or editing
-roots, moving/forking or permanently deleting sessions, downloading
-attachments or browsing project files/diffs, Plan/Goal authoring and approvals,
-terminal, plugins/settings, notifications and offline sending.
+Later slices added settings, plugins, projects, goals, the embedded browser and voice
+(§7.0, §7.1). Terminal, offline sending and Plan or Goal authoring have no page yet.
 There is no hosted relay, account service, direct public listener or
 standalone WebUI Agent. Internet access requires the separate §2.1 profile.
 
@@ -596,17 +640,17 @@ The phone-size Electron Chromium journey runs separately with
 
 ## 10. Migration to RACP 1.1
 
-The transport and device roles have moved; the wider scope arrives with later
-slices. Where a row below is not yet shipped, sections 1–9 stay normative.
+The migration is complete. Where sections 1–9 describe a narrower scope, this table
+and §7.0 to §7.1 apply.
 [Unified control](../../adr/racp-unified-control.md) changes:
 
-| Area | Before | After migration |
+| Area | Before | Now |
 |---|---|---|
-| Transport (shipped) | Private `/v1/*` REST and SSE | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair`, `/session` and `/logout` |
-| Access after pairing (shipped) | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
+| Transport | Private `/v1/*` REST and SSE | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair`, `/session` and `/logout` |
+| Access after pairing | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
 | Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
 | Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
-| Provider keys (shipped) | Never requested | Write-only entry in Settings |
+| Provider keys | Never requested | Write-only entry in Settings |
 
 - A paired browser stays paired. It moves to the nearest role and gains full
   control only by an explicit action on Desktop.
@@ -616,5 +660,5 @@ slices. Where a row below is not yet shipped, sections 1–9 stay normative.
   session, draft or scroll position.
 - Both listeners serve `RACP-WS` at `/v1/racp/ws`. A Public WebUI proxy must
   forward WebSocket upgrades.
-- The migration must keep E2E-269 through E2E-277 passing, updated only where
-  the table above changes the expected result.
+- E2E-269 through E2E-277 keep passing, updated only where the table above changes
+  the expected result.

@@ -21,6 +21,7 @@ import { searchMcpMarket } from "../mcp-registry-catalog";
 import { registerNotificationIpc } from "./notification-ipc";
 import { registerPluginIpc } from "./plugin-ipc";
 import { registerPluginUiIpc } from "./plugin-ui-ipc";
+import { createRemotePluginUi } from "../plugin-remote-ui";
 import { registerPluginLauncherIpc } from "./plugin-launcher-ipc";
 import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
@@ -102,6 +103,7 @@ export type RegisterIpcDependencies = {
   modeServices: ModeServices;
   expertServices?: ExpertServices;
   liveCallService?: LiveCallService;
+  liveRemoteCallers?: import("../live-voice/remote-callers").LiveRemoteCallers;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
   mcpOAuth?: McpOAuthManager;
@@ -228,6 +230,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
   } = dependencies;
 
@@ -276,6 +279,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     }
   };
 
+  const handleMainWindow = (channel: string, fn: (...args: any[]) => Promise<any>) => {
+    ipcHandlers.set(channel, fn);
+    handleWithEvent(channel, async (event, ...args) => {
+      assertMainWindowSender(event);
+      return fn(...args);
+    });
+  };
+
   const optionalWorkspaceRoot = async (): Promise<string | null> => {
     const currentHost = getHost();
     if (!currentHost) return null;
@@ -293,6 +304,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     ipcMain,
     handle,
     handleWithEvent,
+    handleMainWindow,
     assertMainWindowSender,
   };
 
@@ -683,6 +695,15 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerLanWebUiIpc({
     registrar,
     dataDir,
+    browser: browserHost,
+    pluginUi: createRemotePluginUi({
+      plugins, pluginViews, pluginActiveInProject, currentWorkspacePath, locale: getUpdaterLocale, theme: getPluginPanelTheme,
+      readSession: async (id) => {
+        const { session } = await getHost()!.call<{ session?: { projectPath?: string | null; worktree?: unknown } | null }>("session.get", { id, messageLimit: 1, contentLimit: 1 });
+        return { id, projectPath: session?.projectPath ?? null, isolatedWorktree: Boolean(session?.worktree) };
+      },
+    }),
+    ...(liveCallService && liveRemoteCallers ? { liveVoice: { callers: liveRemoteCallers, service: liveCallService } } : {}),
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     encryption: {
       isAvailable: () => safeStorage.isEncryptionAvailable(),

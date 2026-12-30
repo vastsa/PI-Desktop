@@ -8,6 +8,16 @@ import type { PluginProviderCatalogMeta } from "../../types/plugins.js";
 import type { OAuthLoginEvent, OAuthVendor, ProviderPublic } from "../../types/providers.js";
 import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
 import { capabilityOperations } from "./capabilities.js";
+import { pluginOperations } from "./plugins.js";
+import { pluginUiOperations } from "./plugin-ui.js";
+import { agentWorkOperations } from "./agent-work.js";
+import { browserOperations } from "./browser.js";
+import { liveVoiceOperations } from "./live-voice.js";
+import { conversationOperations } from "./conversations.js";
+import { projectOperations } from "./projects.js";
+import { scheduledOperations } from "./scheduled.js";
+import { configSyncOperations, remoteHostOperations } from "./sync.js";
+import { notificationOperations, systemOperations } from "./system.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
@@ -47,6 +57,18 @@ export type RacpModelList = { models: ModelInfo[]; source?: string; error?: unkn
 /** Settings of the whole installation, for its owner. */
 export const adminOperations = {
   ...capabilityOperations,
+  ...pluginOperations,
+  ...scheduledOperations,
+  ...systemOperations,
+  ...notificationOperations,
+  ...projectOperations,
+  ...conversationOperations,
+  ...agentWorkOperations,
+  ...browserOperations,
+  ...pluginUiOperations,
+  ...liveVoiceOperations,
+  ...configSyncOperations,
+  ...remoteHostOperations,
   "provider/list": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ providers: ProviderPublic[] }>(),
   }),

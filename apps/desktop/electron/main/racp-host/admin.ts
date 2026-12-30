@@ -3,16 +3,30 @@
  * one fixed Desktop handler. Secrets travel inward only.
  */
 import { RacpError } from "@pi-desktop/agent-host";
+import type { AttachmentUploads } from "@pi-desktop/host-runtime";
 import type { RacpAdminAccess } from "@pi-desktop/racp";
 import {
   IPC, redactNetworkProxy, restoreNetworkProxy,
   type AppSettings, type CommandShellCatalog, type JevKeyCheckResult, type NetworkProxySettings, type RacpModelCatalogStatus,
 } from "@pi-desktop/shared";
 
+import { createBrowserOperations, type RemoteBrowser } from "./browser";
 import { createCapabilityOperations } from "./capabilities";
+import { createLiveVoiceOperations, type RemoteLiveVoice } from "./live-voice";
+import type { RemotePluginUi } from "../plugin-remote-ui";
+import { createPluginUiOperations } from "./plugin-ui";
 import { createMcpLogins } from "./mcp-login";
+import { createPluginOperations } from "./plugins";
+import { createAgentWorkOperations } from "./agent-work";
+import { createConversationOperations, createLocalSessions } from "./conversations";
+import { createProjectOperations } from "./projects";
+import { createScheduledOperations } from "./scheduled";
+import { createSyncOperations } from "./sync";
+import { createSystemOperations } from "./system";
 import { createVendorLogins } from "./vendor-login";
 
+/** Files a device uploaded for the Host itself. */
+export type HostUploads = Pick<AttachmentUploads, "consume" | "resolve">;
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
 
 function scrub<T>(value: T, secrets: readonly string[]): T {
@@ -36,9 +50,20 @@ async function withholding<T>(secret: string | undefined, run: () => Promise<T>)
 /** Where the snapshot lives is this computer's business. */
 const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { catalogPath?: string }): RacpModelCatalogStatus => rest;
 
-export function createAdminOperations({ invoke, changed }: { invoke: Invoke; changed(): void }) {
+export function createAdminOperations({ invoke, uploads, changed, sessionIds, projectPath, browser, liveVoice, pluginUi, shrink = (jpeg) => jpeg }: {
+  invoke: Invoke; uploads: HostUploads; changed(): void; sessionIds(): Promise<ReadonlySet<string>>; projectPath(projectId: string): Promise<string>;
+  liveVoice?: RemoteLiveVoice;
+  /** Absent when this Host has no embedded browser to offer. */
+  browser?: RemoteBrowser;
+  pluginUi?: RemotePluginUi;
+  /** Makes a picture of a page small enough for a phone's link. */
+  shrink?(jpeg: Buffer): Buffer;
+}) {
   const vendorLogins = createVendorLogins({ invoke, scrub, changed });
   const mcpLogins = createMcpLogins({ invoke, scrub });
+  const plugins = createPluginOperations({ invoke, scrub, uploads });
+  const sessions = createLocalSessions(sessionIds);
+  const sync = createSyncOperations({ invoke, scrub });
   const settings = () => invoke<AppSettings>(IPC.invoke.settingsGet);
   const proxy = async (incoming: NetworkProxySettings): Promise<NetworkProxySettings> => {
     const restored = restoreNetworkProxy(incoming, (await settings()).networkProxy);
@@ -55,7 +80,17 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
   const operations: RacpAdminAccess = {
     ...vendorLogins.operations,
     ...mcpLogins.operations,
-    ...createCapabilityOperations({ invoke, scrub }),
+    ...plugins.operations,
+    ...createScheduledOperations(invoke),
+    ...createSystemOperations(invoke),
+    ...sync.operations,
+    ...createProjectOperations({ invoke, scrub }),
+    ...createConversationOperations({ invoke, sessions, projectPath }),
+    ...createAgentWorkOperations({ invoke, uploads, sessions, projectPath }),
+    ...(browser ? createBrowserOperations({ browser, shrink, sessions }) : {}),
+    ...(pluginUi ? createPluginUiOperations({ ui: pluginUi, shrink, sessions }) : {}),
+    ...(liveVoice ? createLiveVoiceOperations(liveVoice) : {}),
+    ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
     "provider/create": (input) => withholding(input.secretValue, () => changing(invoke(IPC.invoke.providersCreate, input))),
@@ -88,5 +123,5 @@ export function createAdminOperations({ invoke, changed }: { invoke: Invoke; cha
     "secret/has": async ({ secretRef }) => ({ has: (await invoke<{ has: boolean }>(IPC.invoke.secretsHas, secretRef)).has }),
     "jev/test": ({ apiKey }) => withholding(apiKey, () => invoke<JevKeyCheckResult>(IPC.invoke.jevTest, apiKey)),
   };
-  return { operations, observeVendorLogin: vendorLogins.observe, observeMcpLogin: mcpLogins.observe };
+  return { operations, observeVendorLogin: vendorLogins.observe, observeMcpLogin: mcpLogins.observe, observeInstall: plugins.observe, observeSync: sync.observe };
 }

@@ -104,6 +104,10 @@ export const capabilityOperations = {
     ...read, params: Type.Object({ entry: record<SkillCatalogEntry>() }, strict),
     result: typed<{ name?: string; description?: string; body: string; resources?: Array<{ path: string; body: string }> }>(),
   }),
+  /** One Markdown document, uploaded without a session. */
+  "skill/import": defineOperation({
+    ...create, params: Type.Object({ attachmentId: Id, ...place }, strict), result: typed<{ skill: UserSkillRecord }>(),
+  }),
   "skill/importScan": defineOperation({ ...read, params: Place, result: typed<RacpImportScan>() }),
   "skill/importRun": defineOperation({ ...create, params: ImportRun, result: typed<RacpImportResult>() }),
 

@@ -6,10 +6,9 @@ import { hashToken, isDeviceToken, isPairingToken, newDeviceToken, newPairingTok
 import { formatPairingUri } from "@pi-desktop/racp-client";
 import { RACP_WS_PATH, type LanDevice, type RacpRole } from "@pi-desktop/shared";
 import { sendOriginErrorPage } from "./origin-error";
-import { LanError } from "./ports";
+import { LanError, lanSubject } from "@pi-desktop/host-runtime";
 import { clientAddress, createPublicLogin, isProxyRequest, type PasswordVerifier } from "./public-auth";
 import { LABEL_MAX, MAX_DEVICES, isRoles, savedDevice, type AppPairing, type LanPairedDevice } from "./state";
-import { lanSubject } from "./tool-approvals";
 
 export type LanAsset = {
   type: string;

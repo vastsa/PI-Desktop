@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { AgentHost } from "@pi-desktop/agent-host";
+import type { AgentHost, Principal } from "@pi-desktop/agent-host";
+import type { RacpParams, RacpResult, SessionSearchPage } from "@pi-desktop/shared";
 import {
   LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
@@ -20,15 +21,13 @@ import {
   type PendingInteractiveRequests,
   type ToolPermissionRequest,
 } from "@pi-desktop/shared";
-import type { RacpCatalogAccess } from "@pi-desktop/racp";
-import { readLanSessionContext } from "./context";
-import { projectLanAttachments } from "./attachments";
-import { readLanModelOptions, type ReadCachedModels } from "./models";
-import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking";
-import type { LanMeta, LanOrganization } from "./organization";
-import { normalizeProjectKey } from "./organization";
-import { LanError } from "./ports";
-import { findLanToolApproval } from "./tool-approvals";
+import { readLanSessionContext } from "./context.js";
+import { projectLanAttachments } from "./attachments.js";
+import { readLanModelOptions, type ReadCachedModels } from "./models.js";
+import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking.js";
+import { normalizeProjectKey, type LanMeta, type LanOrganizationStore } from "./organization.js";
+import { LanError } from "./error.js";
+import { findLanToolApproval } from "./tool-approvals.js";
 
 export type LanHost = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type LanBridge = {
@@ -49,7 +48,7 @@ export type LanWorkspaceDeps = {
   readThinkingTarget: ReadThinkingTarget;
   activeTurns: ReadonlyMap<string, string>;
   isTurnDispatchable(sessionId: string, turnId: string): boolean;
-  organization: Pick<LanOrganization, "read" | "patch">;
+  organization: LanOrganizationStore;
   /** Refresh Desktop state without navigating. */
   notifyDesktop(sessionId?: string): void;
 };
@@ -64,6 +63,7 @@ type HostSession = {
   modelId?: string | null;
   thinkingLevel?: string;
   scheduledRun?: boolean;
+  worktree?: { branch?: string } | null;
   remoteWorkspace?: unknown;
   expert?: unknown;
   task?: SessionTaskSlot;
@@ -73,6 +73,7 @@ type HostMessage = { id: string; role: string; content?: unknown; toolName?: str
 type HostDetail = HostSession & { messages?: HostMessage[]; messageStart?: number; hasMoreBefore?: boolean };
 
 const PAGE = 50;
+const SEARCH_PAGE = 30;
 const HISTORY_PAGE = 50;
 const MAX_TEXT = 64 * 1024;
 const MAX_TOOL_TEXT = 600;
@@ -100,6 +101,14 @@ type CatalogQuery = { query?: string; archived?: boolean; cursor?: string };
 /** The device a view is made for. */
 type LanViewer = { subject: string; canApproveTools: boolean };
 
+type CatalogOperation = "project/catalog" | "project/organize" | "session/catalog" | "session/search" | "session/organize" | "session/conversation"
+  | "session/transcript" | "session/models" | "session/selectModel" | "session/selectThinking" | "session/context";
+type SessionCatalogOperations = { [K in CatalogOperation]: (input: RacpParams<K>, principal: Principal) => Promise<RacpResult<K>> };
+
+/**
+ * Projects, conversations and their choices as every remote view shows them.
+ * Desktop and pi-host both offer it over their own host-core and Agent Host.
+ */
 export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();
   /** Sends past their archive check whose turn the Agent Host has not yet admitted. */
@@ -202,6 +211,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       projectLabel,
       // The parent's flag, never folded into the session's own archive state.
       projectArchived,
+      ...(session.worktree?.branch ? { isolated: true } : {}),
     };
   }
 
@@ -292,6 +302,29 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       ? (a, b) => Number(b.status === "running") - Number(a.status === "running") || b.updatedAt.localeCompare(a.updatedAt)
       : (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
     return page(items, cursor);
+  }
+
+  /** Full text; hits outside the visible catalog are left out, so a page may be short. */
+  async function searchSessions(query: string, cursor?: string) {
+    const offset = Math.max(0, Number.parseInt(cursor ?? "0", 10) || 0);
+    const [list, sessions, found] = await Promise.all([
+      groups(), hostSessions(), host().call<SessionSearchPage>("search.sessions", { query, offset, limit: SEARCH_PAGE }),
+    ]);
+    const index = rootIndex(list);
+    const meta = deps.organization.read();
+    const labels = projectLabels(list, meta);
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    const items = found.hits.flatMap((hit) => {
+      const session = byId.get(hit.session.id);
+      const projectId = session && projectOf(session, index);
+      if (!session || projectId === undefined) return [];
+      const group = list.find((candidate) => candidate.id === projectId);
+      return [{
+        session: sessionView(session, projectId, meta, projectId === null ? null : labels.get(projectId) ?? null, group !== undefined && projectView(group, meta).archived),
+        matches: hit.matches.map(({ messageId, role, snippet }) => ({ messageId, role, snippet: clip(snippet, 400) })),
+      }];
+    });
+    return { items, nextCursor: found.nextOffset === null ? null : String(found.nextOffset) };
   }
 
   function projectMessage(message: HostMessage): LanMessage | null {
@@ -555,10 +588,11 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   }
 
   /** The page's views over RACP. Subjects are `lan:` device ids. */
-  const catalog: RacpCatalogAccess = {
+  const catalog: SessionCatalogOperations = {
     "project/catalog": (input) => listProjects(input),
     "project/organize": ({ projectId, ...body }) => organizeProject(projectId, body),
     "session/catalog": (input) => listSessions(input),
+    "session/search": ({ query, cursor }) => searchSessions(query, cursor),
     "session/organize": ({ sessionId, ...body }) => organizeSession(sessionId, body),
     "session/conversation": async ({ sessionId }, principal) => {
       const view = await conversation({ subject: principal.subject, canApproveTools: mayApprove(principal.roles) }, sessionId);

@@ -12,7 +12,7 @@ const { createAgentHostBridge } = await import("../../electron/main/agent-host-b
 const { createDesktopRacpHost } = await import("../../electron/main/racp-host/index.ts");
 const { IPC, RACP_WS_PATH } = await import("@pi-desktop/shared");
 const { RacpClient, webSocketTransport } = await import("@pi-desktop/racp-client");
-const { createLanWorkspace } = await import("../../electron/main/lan-webui/workspace.ts");
+const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
 export const { createLanServer } = await import("../../electron/main/lan-webui/server.ts");
 
 /** Markdown, consecutive tool steps and unsafe content the page must defuse. */
@@ -44,7 +44,7 @@ const richTranscript = [
 ];
 
 /** Desktop with the shipped Agent Host bridge and RACP Host over a fake host-core and internal IPC. */
-export function desktop({ dataDir }) {
+export function desktop({ dataDir, liveVoice, pluginUi }) {
   const groups = [
     { id: "g-a", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], pinned: false, lastOpenedAt: 2, createdAt: 0, updatedAt: 0 },
     { id: "g-b", name: "Beta", primaryPath: "/work/b", roots: [{ path: "/work/b", name: "b", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }], pinned: false, lastOpenedAt: 1, createdAt: 0, updatedAt: 0 },
@@ -271,9 +271,28 @@ export function desktop({ dataDir }) {
   let received = [];
   /** Desktop handlers by their own channel, for operations the page does not use. */
   const handlers = { set(next, calls) { real = next; received = calls; } };
+  /** One open tab whose pictures say how often it was used; tests replace its methods. */
+  const browser = {
+    pages: [{ sessionId: "s-a1", tabId: "tab-1", url: "http://localhost:3000/", title: "Local app", isLoading: false, canGoBack: true, canGoForward: false }],
+    used: [],
+    getPages(sessionId) { return this.pages.filter((page) => page.sessionId === sessionId); },
+    async navigate({ url }, sessionId, tabId) { return Object.assign(this.getPages(sessionId).find((page) => page.tabId === tabId), { url }); },
+    async openTab({ url }, sessionId) {
+      const state = { sessionId, tabId: `tab-${this.pages.length + 1}`, url, title: "Opened", isLoading: false, canGoBack: false, canGoForward: false };
+      this.pages.push(state);
+      return { tabId: state.tabId, state };
+    },
+    action(action) { this.used.push([action]); },
+    async cdpCommand(method, params) {
+      if (method === "Page.captureScreenshot") return { data: Buffer.from(this.picture?.() ?? `picture ${this.used.length}`).toString("base64") };
+      if (method === "Runtime.evaluate") return { result: { value: [400, 800] } };
+      this.used.push([method, params]);
+      return {};
+    },
+  };
   function createRacpHost(access) {
     const racp = createDesktopRacpHost({
-      ...access, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
+      ...access, liveVoice, browser, pluginUi, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
       invoke: async (channel, args) => {
         if (!real[channel]) return workspaceDeps.invoke(channels[channel], args);
         received.push([channel, args]);
@@ -290,7 +309,7 @@ export function desktop({ dataDir }) {
     devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
     apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
   });
-  return { racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
+  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
 }
 
 /** The page's RACP client: a browser sends its cookie and Origin by itself. */
@@ -317,9 +336,9 @@ export async function send(client, sessionId, text, { queue = false, key, ...inp
 }
 
 /** The shipped listener over that Desktop, and devices that pair with it. */
-export async function webui(t, { now, assets = new Map() } = {}) {
+export async function webui(t, { now, assets = new Map(), liveVoice, pluginUi } = {}) {
   const dataDir = await realpath(await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-")));
-  const fake = desktop({ dataDir });
+  const fake = desktop({ dataDir, liveVoice, pluginUi });
   const server = createLanServer({ racp: fake.racpHost, now, assets });
   const { port } = await server.start("127.0.0.1", 0);
   const origin = `http://127.0.0.1:${port}`;
