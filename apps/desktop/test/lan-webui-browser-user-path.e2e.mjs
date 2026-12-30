@@ -398,7 +398,7 @@ async function reverseProxy(t, origin, cert) {
   return `${cert ? "https://localhost" : "http://127.0.0.1"}:${proxy.address().port}`;
 }
 
-async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, pluginUi, shot, width = 390, height = 844 } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, pluginUi, shot, lang, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
   const fake = desktop({ dataDir: temp, pluginUi });
@@ -440,6 +440,12 @@ app.whenReady().then(async () => {
         const responseHeaders = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([key]) => key.toLowerCase() !== "set-cookie"));
         reply({ responseHeaders });
       });
+    }
+    if (${JSON.stringify(Boolean(lang))}) {
+      // The command needs a renderer to answer it.
+      await window.loadURL("about:blank");
+      window.webContents.debugger.attach();
+      await window.webContents.debugger.sendCommand("Emulation.setUserAgentOverride", { userAgent: window.webContents.getUserAgent(), acceptLanguage: ${JSON.stringify(lang ?? "")} });
     }
     await window.loadURL(${JSON.stringify(entry)});
     await window.webContents.executeJavaScript(${JSON.stringify(`window.__code = ${JSON.stringify(code)};`)});
@@ -865,6 +871,8 @@ const TASK_SEND = (label, text) => String.raw`
   await wait(() => document.getElementById("task-trigger").querySelector("span"), "task chosen");
   result.chip = document.getElementById("task-trigger").textContent;
   result.model = document.getElementById("model-trigger").offsetWidth;
+  const pickers = document.querySelector(".composer-pickers");
+  result.fits = pickers.scrollWidth <= pickers.clientWidth;
   result.wide = document.documentElement.scrollWidth > window.innerWidth;
   const input = document.getElementById("composer-input");
   result.hint = input.placeholder;
@@ -874,10 +882,11 @@ const TASK_SEND = (label, text) => String.raw`
   await wait(() => document.querySelector(".composer .stop"), "running");
   return JSON.stringify(result);`;
 
-test("a phone starts a goal with its next message", { timeout: 60_000 }, async (t) => {
-  const { result, fake } = await runPhone(t, inConversation(TASK_SEND("/Work on a goal|持续完成目标/", "Make every test pass")), { scan: true });
-  assert.match(result.chip, /^(Goal|目标)$/);
-  assert.ok(result.model >= 60, `the model keeps its name (${result.model}px)`);
+for (const [lang, chip] of [["en-US", "Goal"], ["zh-CN", "目标"]]) test(`a phone starts a goal with its next message (${lang})`, { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, inConversation(TASK_SEND("/Work on a goal|持续完成目标/", "Make every test pass")), { scan: true, lang });
+  assert.equal(result.chip, chip);
+  assert.ok(result.model >= 84, `the model keeps its name (${result.model}px)`);
+  assert.equal(result.fits, true, "every chooser is in view");
   assert.match(result.hint, /goal|目标/);
   assert.equal(result.wide, false);
   assert.deepEqual(fake.prompts.map(({ content, startGoal }) => [content, startGoal]), [["Make every test pass", true]]);

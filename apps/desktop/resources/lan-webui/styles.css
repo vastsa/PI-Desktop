@@ -1650,9 +1650,25 @@ label.decision-option {
   min-width: 0;
   align-items: center;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.composer-pickers::-webkit-scrollbar {
+  display: none;
+}
+/* The model gives way first, but never past a readable name; then the row scrolls. */
 .composer-pickers .model-trigger {
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: 84px;
+}
+.composer-pickers :is(.thinking-trigger, .task-trigger) {
+  flex: none;
+  min-width: var(--tap);
+}
+@media (max-width: 480px) {
+  .composer-pickers :is(.thinking-trigger, .task-trigger) .icon:last-child {
+    display: none;
+  }
 }
 .thinking-trigger,
 .task-trigger {
