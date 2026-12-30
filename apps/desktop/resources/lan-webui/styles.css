@@ -2978,8 +2978,8 @@ button.rail-item[hidden] {
   }
 }
 
-/* The computer's embedded browser: a picture of the page between two bars. */
-.browser {
+/* A page of the computer, the browser's or a plugin's: its picture between two bars. */
+.page-panel {
   position: fixed;
   z-index: 6;
   inset: 0;
@@ -2990,17 +2990,17 @@ button.rail-item[hidden] {
   padding: calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 4px) calc(env(safe-area-inset-left) + 8px);
   background: var(--ds-bg-primary);
 }
-.browser[hidden],
-.browser [hidden] {
+.page-panel[hidden],
+.page-panel [hidden] {
   display: none;
 }
-.browser-bar {
+.page-bar {
   display: flex;
   flex: none;
   align-items: center;
   gap: 4px;
 }
-.browser-bar :is(input, select) {
+.page-bar :is(input, select) {
   flex: 1;
   min-width: 0;
   height: 44px;
@@ -3012,13 +3012,13 @@ button.rail-item[hidden] {
   font: inherit;
   font-size: 16px;
 }
-.browser-bar :is(input, select):focus {
+.page-bar :is(input, select):focus {
   background: var(--ds-field-inset-focus-bg);
 }
-.browser-bar > .icon-btn:last-child {
+.page-bar > .icon-btn:last-child {
   margin-left: auto;
 }
-.browser-stage {
+.page-stage {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -3026,7 +3026,7 @@ button.rail-item[hidden] {
   justify-content: center;
   min-height: 0;
 }
-.browser-stage img {
+.page-stage img {
   max-width: 100%;
   min-height: 0;
   max-height: 100%;
@@ -3036,10 +3036,22 @@ button.rail-item[hidden] {
   -webkit-user-select: none;
   user-select: none;
 }
-.browser-note {
+.page-note {
   margin: 0;
   padding: 8px 16px;
   color: var(--ds-text-secondary);
   overflow-wrap: anywhere;
   text-align: center;
+}
+.page-panel > .secondary {
+  align-self: center;
+}
+.page-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

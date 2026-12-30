@@ -177,6 +177,13 @@ export const COVERED_CHANNELS = {
   sessionImportScan: "session/importScan",
   sessionImportRun: "session/importRun",
   agentQueueReorder: "turn/reorder",
+  pluginComposerTransform: "plugin/composerTransform",
+  pluginOpenPanel: "plugin/openPanel",
+  pluginViews: "plugin/views",
+  pluginContextCardsRead: "plugin/contextCardsRead",
+  pluginContextCardAction: "plugin/contextCardsAction",
+  pluginViewOpen: "plugin/viewOpen",
+  pluginViewClose: "plugin/viewClose",
   liveVoiceStatus: "voice/liveStatus",
   liveVoicePrepare: "voice/livePrepare",
   liveVoiceConnect: "voice/liveConnect",
@@ -306,14 +313,6 @@ export const COVERED_CHANNELS = {
  * shrinks: move a channel to `COVERED_CHANNELS` when its operation lands.
  */
 export const PENDING_CHANNELS = {
-  pluginRendererCall: "plugin/rendererCall",
-  pluginComposerTransform: "plugin/composerTransform",
-  pluginOpenPanel: "plugin/openPanel",
-  pluginViews: "plugin/views",
-  pluginContextCardsRead: "plugin/contextCardsRead",
-  pluginContextCardAction: "plugin/contextCardsAction",
-  pluginViewOpen: "plugin/viewOpen",
-  pluginViewClose: "plugin/viewClose",
 } as const satisfies Partial<Record<InvokeChannel, string>>;
 
 /** Each client does this on its own platform. */
@@ -341,6 +340,8 @@ export const SHELL_CHANNELS = [
   "windowSetBackgroundColor", "windowControl", "closeBehaviorGet", "closeBehaviorSet", "lifecycleDialogReady",
   "lifecycleDialogRespond", "workPanelTabMenu",
   "mcpImport", "pluginImportExtension", "pluginLoadDev", "pluginLoadDevConfirm", "pluginCreateFromTemplate",
+  // Calls from plugin code that runs inside Desktop's own renderer.
+  "pluginRendererCall",
   "pluginInstallFromPath", "storageChoose", "storageMigrate", "subagentSkillPreview",
 ] as const satisfies readonly InvokeChannel[];
 

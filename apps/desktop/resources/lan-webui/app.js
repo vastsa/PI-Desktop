@@ -261,7 +261,12 @@
   const browser = window.createLanBrowser({
     t, el, icon, call: (operation, params) => call(operation, params), errorText: (error) => errorText(error?.code), online: () => state.online,
   });
+  const pluginPages = window.createLanPluginPages({
+    t, el, icon, call: (operation, params) => call(operation, params), fail, errorText: (error) => errorText(error?.code), online: () => state.online,
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+  });
   const sessionActions = window.createLanSessionActions({
+    plugins: (sessionId, opener) => pluginPages.choose(sessionId, opener),
     browse: (sessionId, opener) => browser.open(sessionId, opener),
     t, call: (operation, params) => call(operation, params), fail, loadAll,
     notify: (message) => notify(message),
@@ -349,6 +354,7 @@
     rail.close(false);
     if (!sheet.hidden) closeSheet(false);
     browser.close(false);
+    pluginPages.close(false);
     contextCard.close(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {

@@ -12,12 +12,6 @@ import * as pluginViewScope from "../electron/main/plugin-view-scope.ts";
 
 /** Load the real main-process registration function with unrelated hosts stubbed. */
 function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}) {
-  const file = new URL("../electron/main/ipc/plugin-ui-ipc.ts", import.meta.url);
-  const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    fileName: file.pathname,
-  });
-  const module = { exports: {} };
   const dependencies = {
     "node:fs": { existsSync: () => true },
     "node:path": { join: (...parts) => parts.join("/") },
@@ -44,15 +38,28 @@ function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}
      */
     "./plugin-launcher-ipc": { normalizeLauncherLaunch },
   };
-  new Function("require", "exports", "module", outputText)(
-    (id) => {
-      assert.ok(Object.hasOwn(dependencies, id), `unexpected plugin UI dependency: ${id}`);
-      return dependencies[id];
-    },
-    module.exports,
-    module,
-  );
-  return module.exports.registerPluginUiIpc;
+  const load = (path) => {
+    const file = new URL(path, import.meta.url);
+    const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      fileName: file.pathname,
+    });
+    const module = { exports: {} };
+    new Function("require", "exports", "module", outputText)(
+      (id) => {
+        assert.ok(Object.hasOwn(dependencies, id), `unexpected plugin UI dependency: ${id}`);
+        return dependencies[id];
+      },
+      module.exports,
+      module,
+    );
+    return module.exports;
+  };
+  // The view list is the shipped one, over the same stubs.
+  dependencies["./plugin-view-host"] = dependencies["../plugin-view-host"];
+  dependencies["./plugin-view-scope"] = pluginViewScope;
+  dependencies["../plugin-view-catalog"] = load("../electron/main/plugin-view-catalog.ts");
+  return load("../electron/main/ipc/plugin-ui-ipc.ts").registerPluginUiIpc;
 }
 
 test("File Manager view capabilities survive Host unavailability without a registry query on open", async () => {

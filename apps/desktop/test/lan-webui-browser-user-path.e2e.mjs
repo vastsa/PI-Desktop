@@ -40,6 +40,8 @@ async function assets() {
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: await read("attachments.js") }],
     ["/notifications.js", { type: "text/javascript; charset=utf-8", body: await read("notifications.js") }],
     ["/browser.js", { type: "text/javascript; charset=utf-8", body: await read("browser.js") }],
+    ["/page-picture.js", { type: "text/javascript; charset=utf-8", body: await read("page-picture.js") }],
+    ["/plugin-page.js", { type: "text/javascript; charset=utf-8", body: await read("plugin-page.js") }],
     ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: await read("session-actions.js") }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: await read("compose.js") }],
@@ -392,10 +394,10 @@ async function reverseProxy(t, origin, cert) {
   return `${cert ? "https://localhost" : "http://127.0.0.1"}:${proxy.address().port}`;
 }
 
-async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, shot, width = 390, height = 844 } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, pluginUi, shot, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
-  const fake = desktop({ dataDir: temp });
+  const fake = desktop({ dataDir: temp, pluginUi });
   prepare?.(fake);
   const server = createLanServer({
     racp: fake.racpHost,
@@ -1484,6 +1486,69 @@ test("a phone uses the computer's browser: sees the page, taps, types and opens 
     ["Input.dispatchMouseEvent", "mouseWheel"], ["Input.insertText", "hello"], ["Input.dispatchKeyEvent", "keyDown"], ["Input.dispatchKeyEvent", "keyUp"],
   ], "in the order they were made");
   assert.ok(fake.browser.used[3][1].deltaY > 0, "swiping up scrolls down");
+});
+
+test("a phone opens a plugin's page, uses it, sees it closed and opens it again", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label + " " + document.body.innerText.slice(0, 400));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    const get = (id) => document.getElementById(id);
+    const pick = async (match, label) => (await wait(() => !get("sheet").hidden && [...document.querySelectorAll("#sheet-actions button")].find((button) => match.test(button.textContent)), label)).click();
+    const result = {};
+    await wait(() => get("pair-code")?.value === window.__code, "pairing code");
+    document.querySelector('.pair button[type="submit"]').click();
+    await wait(() => get("app").dataset.view === "compose", "home");
+    location.hash = "#/s/s-a1";
+    (await wait(() => get("app").dataset.view === "chat:s-a1" && [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "the menu")).click();
+    await pick(/^(Plugins|插件)$/, "Plugins");
+    await pick(/^Board/, "the list");
+    const picture = get("plugin-page-picture");
+    await wait(() => !picture.hidden && picture.naturalWidth, "the plugin's page");
+    result.title = get("plugin-page-title").textContent;
+    result.small = [...document.querySelectorAll("#plugin-page button, #plugin-page input")].filter((node) => !node.hidden && node.getBoundingClientRect().height < 44).length;
+    get("plugin-page-text").value = "hello"; document.querySelector("#plugin-page button[type=submit]").click();
+    const again = await wait(() => [...document.querySelectorAll("#plugin-page > .secondary")].find((button) => !button.hidden), "that it was closed");
+    result.closed = [picture.hidden, get("plugin-page-note").textContent];
+    again.click();
+    await wait(() => !picture.hidden && picture.naturalWidth && again.hidden, "the page again");
+    get("plugin-page").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    result.left = [get("plugin-page").hidden, get("app").inert];
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return JSON.stringify(result);
+  })()`;
+  const jpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+  const opened = [];
+  const closed = [];
+  const typed = [];
+  let live = null;
+  const pluginUi = {
+    list: async () => ({ views: [{ pluginId: "acme.board", viewId: "board", title: "Board", pluginName: "Acme" }], panels: [{ pluginId: "acme.timer", title: "Timer" }] }),
+    openView: async (_device, input) => { opened.push(input); live = `page-${opened.length}`; return { pageId: live, title: "Board" }; },
+    page: (_device, pageId) => {
+      if (pageId !== live) throw Object.assign(new Error("closed"), { errorCode: "NOT_FOUND" });
+      return { title: "Board", cdp: async (method, params) => { if (method === "Input.insertText") { typed.push(params.text); live = null; } return { data: jpeg }; } };
+    },
+    close: (_device, pageId) => { closed.push(pageId); }, drop() {},
+  };
+  const { result } = await runPhone(t, script, { scan: true, pluginUi });
+  assert.equal(result.title, "Board · Acme");
+  assert.equal(result.small, 0);
+  assert.equal(result.closed[0], true, "a closed page leaves no picture");
+  assert.match(result.closed[1], /closed on the computer|已在电脑上关闭/);
+  assert.deepEqual(result.left, [true, false]);
+  assert.deepEqual(typed, ["hello"]);
+  assert.equal(opened.length, 2);
+  const { width, height, ...target } = opened[0];
+  assert.deepEqual(target, { sessionId: "s-a1", pluginId: "acme.board", viewId: "board" });
+  assert.ok(width > 300 && width <= 390 && height > 400 && height < 844, `laid out for the phone: ${width}x${height}`);
+  assert.ok(closed.includes("page-2"), "leaving closes the page on the computer");
 });
 
 test("a first message with a file survives a failed start and makes one conversation", { timeout: 60_000 }, async (t) => {

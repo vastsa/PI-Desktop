@@ -9,6 +9,7 @@ import type { OAuthLoginEvent, OAuthVendor, ProviderPublic } from "../../types/p
 import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
 import { capabilityOperations } from "./capabilities.js";
 import { pluginOperations } from "./plugins.js";
+import { pluginUiOperations } from "./plugin-ui.js";
 import { agentWorkOperations } from "./agent-work.js";
 import { browserOperations } from "./browser.js";
 import { liveVoiceOperations } from "./live-voice.js";
@@ -64,6 +65,7 @@ export const adminOperations = {
   ...conversationOperations,
   ...agentWorkOperations,
   ...browserOperations,
+  ...pluginUiOperations,
   ...liveVoiceOperations,
   ...configSyncOperations,
   ...remoteHostOperations,

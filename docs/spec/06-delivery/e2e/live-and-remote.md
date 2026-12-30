@@ -1267,6 +1267,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
 - **Acceptance:** C, E.
 
+### E2E-RACP-plugin-ui: Use a plugin from a phone
+
+- **Preconditions:** A paired phone with Full control; one plugin with a view and one
+  with a panel, one of them limited to another project.
+- **Steps:** Open **Plugins** from a conversation and each entry. Tap, type and scroll.
+  Open the same view on the computer. Disable the plugin while its page is open. Leave
+  the phone unattended for three minutes. Remove the phone with a page open.
+- **Expected:** Only plugins of this project are offered. The page fits the phone, and
+  the computer's own page and selection do not change. A disabled plugin or an
+  unattended page says it was closed and can be opened again. Removal closes it.
+- **Automation:** `racp-plugin-ui.test.mjs` for the rules,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:plugin-remote` for a sandboxed page in real Electron.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-live-voice: Call from a phone
 
 - **Preconditions:** Public WebUI over HTTPS, a paired phone with Full control and a

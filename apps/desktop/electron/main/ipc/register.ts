@@ -21,6 +21,7 @@ import { searchMcpMarket } from "../mcp-registry-catalog";
 import { registerNotificationIpc } from "./notification-ipc";
 import { registerPluginIpc } from "./plugin-ipc";
 import { registerPluginUiIpc } from "./plugin-ui-ipc";
+import { createRemotePluginUi } from "../plugin-remote-ui";
 import { registerPluginLauncherIpc } from "./plugin-launcher-ipc";
 import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
@@ -695,6 +696,13 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     dataDir,
     browser: browserHost,
+    pluginUi: createRemotePluginUi({
+      plugins, pluginViews, pluginActiveInProject, currentWorkspacePath, locale: getUpdaterLocale, theme: getPluginPanelTheme,
+      readSession: async (id) => {
+        const { session } = await getHost()!.call<{ session?: { projectPath?: string | null; worktree?: unknown } | null }>("session.get", { id, messageLimit: 1, contentLimit: 1 });
+        return { id, projectPath: session?.projectPath ?? null, isolatedWorktree: Boolean(session?.worktree) };
+      },
+    }),
     ...(liveCallService && liveRemoteCallers ? { liveVoice: { callers: liveRemoteCallers, service: liveCallService } } : {}),
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     encryption: {
