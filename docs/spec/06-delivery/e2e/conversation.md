@@ -3854,15 +3854,33 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-141: An exhausted retry budget ends the turn with a visible, retriable row
 
-- **Preconditions**: A session where `Edit` on one path fails with a
-  non-recoverable code every time.
+- **Preconditions**: Use a file containing both repeated and unique text.
+  For failures, match the repeated text to trigger `EDIT_LEGACY_MATCH_FAILED`.
+  For successful edits, replace the unique text. Run each variant in a fresh prompt.
 - **Steps**:
-  1. Emit three failing `Edit` calls on the same path within one prompt.
+  1. Emit one failing `Edit` on the same path in each of three assistant
+     messages within one prompt.
   2. Observe the transcript after the agent loop stops.
   3. Send a follow-up prompt in the same session.
   4. Repeat with three failing `apply_patch` shell commands instead of `Edit`.
-- **Expected**: The third call carries the termination hint and the loop stops,
-  but the turn does not merely complete: the transcript ends on an assistant
+  5. In PTC, fail one edit, then succeed on the same path in the next reply.
+     In the next reply, fail three edits in one script or one edit in each
+     of three scripts. Catch each error and verify all three are recorded.
+     Send one failing scripted edit in each of two more replies. Only the
+     third reply after the success should exhaust the budget.
+  6. In Agent with scripts enabled, fail one scripted edit in each of the
+     first two replies. In the third, fail a scripted and a direct edit on
+     the same path in both orders. Both results must terminate without a
+     fourth model request.
+  7. Repeat step 6 with the second edit in the third reply succeeding.
+     Test both orders. Verify the file changed, the failure stays visible,
+     and the successful tool result does not terminate the turn. The model
+     must receive a fourth request without a budget error. In a second run,
+     fail one scripted edit in each of replies four through six and verify
+     that only reply six exhausts the new budget.
+- **Expected**: The third counted failure carries the termination hint. If a
+  later write in that reply recovers the same key, the loop continues as in
+  step 7. Otherwise the loop stops and the transcript ends on an assistant
   error row with `MUTATION_RETRY_BUDGET_EXHAUSTED`, marked retriable, naming the
   path and the next action, and the same code arrives as an error event. When the
   last error is `EDIT_PARSE_FAILED`, the row's recovery hint explains the syntax
