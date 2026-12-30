@@ -999,7 +999,9 @@ fixtures; do not use a user's running instance.
   a stale cursor/new epoch and slow-client overflow. Switch sessions while an
   old history page is outstanding. Separately restart Desktop and reconnect
   the same paired browser without re-enabling or submitting another code.
-- **Expected:** One original admission per intent, no automatic draft or tool
+  Drop packets without closing the socket; open the page while Desktop is down.
+- **Expected:** A silent connection is replaced within 30 seconds, or 8 after
+  foregrounding, and a page opened too early recovers by itself. One original admission per intent, no automatic draft or tool
   replay. A transient disconnect does not stop the turn. Cursor replay or a
   replacement snapshot restores committed and partial content, queue and
   pending input without gaps or duplicates. Late results do not repaint another

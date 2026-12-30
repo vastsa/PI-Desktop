@@ -363,7 +363,8 @@ no turn uses is removed after an hour.
   it never reconstructs text by replay. Late results for an old route are
   discarded.
 - On loss, mark the view stale, keep the visible draft, disable mutations, and
-  reconnect with bounded backoff. Reattach on foregrounding. `UNAUTHORIZED`
+  reconnect with bounded backoff, also when the first connection fails. Reattach
+  at once on foregrounding or network return. `UNAUTHORIZED`
   requires pairing again; scope loss clears affected data; `CONFLICT` refreshes
   the record; busy/limit responses retain the draft and honor retry hints.
   Show meaningful terminal state after a desktop restart, not endless “running”.

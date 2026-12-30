@@ -19,6 +19,19 @@ function base64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
+/** Calls back when the page may have lost its connection unnoticed. Returns the cleanup. */
+function onReturn(wake: () => void): () => void {
+  const visible = () => { if (document.visibilityState === "visible") wake(); };
+  document.addEventListener("visibilitychange", visible);
+  window.addEventListener("pageshow", visible);
+  window.addEventListener("online", wake);
+  return () => {
+    document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("pageshow", visible);
+    window.removeEventListener("online", wake);
+  };
+}
+
 export function connect({ onChange, onState }: Options) {
   let watched: string | null = null;
   const changed = ({ scope, sessionId, kind, payload }: RacpEventEnvelope) => {
@@ -39,6 +52,8 @@ export function connect({ onChange, onState }: Options) {
     onSnapshot: (snapshot) => onChange({ sessionId: snapshot.session.id }),
     onHostResync: () => onChange({}),
   });
+
+  const stopWaking = onReturn(() => client.wake());
 
   const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number): Promise<RacpResult<K>> =>
     client.call(operation, params, { ...(idempotencyKey ? { idempotencyKey } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
@@ -61,7 +76,14 @@ export function connect({ onChange, onState }: Options) {
     supports: (operation: RacpOperation): boolean =>
       client.supports(operation) && rolesAllowOperation(client.initialized?.principal.roles ?? [], operation),
     async open(): Promise<void> {
-      await client.connect();
+      try {
+        await client.connect();
+      } catch (error) {
+        // Keep trying behind the caller's notice; the Host stream opens with the connection.
+        void feed.watchHost().catch(() => undefined);
+        client.wake();
+        throw error;
+      }
       await feed.watchHost();
     },
     /** Follow one conversation; `null` follows none. */
@@ -85,6 +107,7 @@ export function connect({ onChange, onState }: Options) {
       return { id: turn.id };
     },
     async close(): Promise<void> {
+      stopWaking();
       await feed.dispose();
       await client.close();
     },

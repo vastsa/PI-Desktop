@@ -1290,7 +1290,13 @@ further; the Host performs the hash and MIME verification.
 - Subprotocol: `pi-racp.v1.jsonrpc`
 - One UTF-8 JSON-RPC message per text frame
 - Full-duplex server requests enabled
-- Ping/pong heartbeat target: 30 seconds
+- Ping/pong heartbeat target: 30 seconds. Any inbound frame proves the client
+  alive; the Host drops it at the third interval without one
+- A client also watches the Host, because a network switch or sleep can end a
+  connection without a close event: after 10 seconds without a frame it sends
+  `connection/ping`, and without any frame in the next 20 seconds it reconnects.
+  On wake-up, foregrounding or network return it verifies a live connection
+  within 8 seconds instead of replacing it, and skips a running backoff
 
 Authentication happens on the HTTP upgrade request and never in the URL query
 string. Browsers cannot set request headers on the `WebSocket` API, so the
@@ -1450,6 +1456,7 @@ The initial target limits are:
 | Approval lifetime, local default | No automatic deadline; explicit decision or cancellation |
 | Approval lifetime, remote policy | 30 minutes by default while a remote subscriber is attached; Host-configured, bounded, advertised as `approvalLifetimeMs` |
 | Heartbeat interval | 30 seconds |
+| Client keepalive | Asks after 10 seconds of silence, gives up after 20 more; 8 on wake-up |
 | Terminal output replay ring | 128 KiB per terminal |
 | Open terminals per session | 2 |
 | Relayed tool execution deadline | The tool's own timeout |
@@ -1559,6 +1566,8 @@ Beyond the rules above it fixes these wire details:
 - Reconnect never re-sends an in-flight request: the pending calls of the
   dropped connection fail with `HOST_DISCONNECTED`, and a caller that retries
   presents the same idempotency key.
+- Reconnect delays are half random. A conversation that no longer exists fails
+  only its own stream during recovery, not the connection.
 
 ## 15. Amendment history
 

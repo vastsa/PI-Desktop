@@ -139,6 +139,7 @@ async function start() {
   let ready = false;
   let restarting = false;
   let lost = false;
+  let failed = false;
   const interrupt = async (sessionId: string) => {
     const { activeTurnId } = await link.call("session/conversation", { sessionId });
     if (activeTurnId) await link.call("turn/interrupt", { turnId: activeTurnId });
@@ -152,8 +153,8 @@ async function start() {
     },
     onState: (state) => {
       if (state !== "connected") lost = true;
-      // The Host is back from a restart this page asked for.
-      else if (restarting && lost) return location.reload();
+      // The Host is back from a restart this page asked for, or was away when the page opened.
+      else if (failed || (restarting && lost)) return location.reload();
       if (ready) render(state === "connected" ? "ready" : "offline");
     },
   });
@@ -173,7 +174,7 @@ async function start() {
   });
   window.piDesktop = host.bridge;
   render("loading");
-  await link.open();
+  await link.open().catch((error: unknown) => { failed = true; throw error; });
   if (!link.supports("setting/set")) return render("denied");
   useAppStore.setState({
     settingsTab: TABS[0], ready: true, refreshProviders,

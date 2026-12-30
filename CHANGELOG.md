@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- WebUI and remote host connections recover by themselves: a connection that
+  died silently after sleep or a network switch is noticed and replaced, coming
+  back to the page reconnects at once, a page opened before Desktop is reachable
+  keeps trying, and slow links are no longer dropped after one late heartbeat.
+
 - WebUI folds earlier progress notes and tool calls into one expandable row
   per exchange, keeping the latest reply visible.
 
