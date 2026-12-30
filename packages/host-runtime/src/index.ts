@@ -26,3 +26,7 @@ export * from "./live-work/result-summary.js";
 export * from "./fs-index.js";
 export * from "./chat-ref-resolve.js";
 export * from "./binary-storage.js";
+export * from "./session-catalog/error.js";
+export * from "./session-catalog/organization.js";
+export * from "./session-catalog/tool-approvals.js";
+export * from "./session-catalog/workspace.js";

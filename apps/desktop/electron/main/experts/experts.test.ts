@@ -638,7 +638,7 @@ describe("Plugin Expert Worker Host (D3, D6)", () => {
 
 describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
   it("marks Expert-bound sessions readOnly with readOnlyReason='expert'", async () => {
-    const { createLanWorkspace } = await import("../lan-webui/workspace");
+    const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
     const ws = createLanWorkspace({
       log: () => {},
       getHost: () =>

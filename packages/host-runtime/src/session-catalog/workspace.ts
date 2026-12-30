@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { AgentHost } from "@pi-desktop/agent-host";
-import type { SessionSearchPage } from "@pi-desktop/shared";
+import type { AgentHost, Principal } from "@pi-desktop/agent-host";
+import type { RacpParams, RacpResult, SessionSearchPage } from "@pi-desktop/shared";
 import {
   LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
@@ -21,15 +21,13 @@ import {
   type PendingInteractiveRequests,
   type ToolPermissionRequest,
 } from "@pi-desktop/shared";
-import type { RacpCatalogAccess } from "@pi-desktop/racp";
-import { readLanSessionContext } from "./context";
-import { projectLanAttachments } from "./attachments";
-import { readLanModelOptions, type ReadCachedModels } from "./models";
-import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking";
-import type { LanMeta, LanOrganization } from "./organization";
-import { normalizeProjectKey } from "./organization";
-import { LanError } from "./ports";
-import { findLanToolApproval } from "./tool-approvals";
+import { readLanSessionContext } from "./context.js";
+import { projectLanAttachments } from "./attachments.js";
+import { readLanModelOptions, type ReadCachedModels } from "./models.js";
+import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking.js";
+import { normalizeProjectKey, type LanMeta, type LanOrganizationStore } from "./organization.js";
+import { LanError } from "./error.js";
+import { findLanToolApproval } from "./tool-approvals.js";
 
 export type LanHost = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type LanBridge = {
@@ -50,7 +48,7 @@ export type LanWorkspaceDeps = {
   readThinkingTarget: ReadThinkingTarget;
   activeTurns: ReadonlyMap<string, string>;
   isTurnDispatchable(sessionId: string, turnId: string): boolean;
-  organization: Pick<LanOrganization, "read" | "patch">;
+  organization: LanOrganizationStore;
   /** Refresh Desktop state without navigating. */
   notifyDesktop(sessionId?: string): void;
 };
@@ -103,6 +101,14 @@ type CatalogQuery = { query?: string; archived?: boolean; cursor?: string };
 /** The device a view is made for. */
 type LanViewer = { subject: string; canApproveTools: boolean };
 
+type CatalogOperation = "project/catalog" | "project/organize" | "session/catalog" | "session/search" | "session/organize" | "session/conversation"
+  | "session/transcript" | "session/models" | "session/selectModel" | "session/selectThinking" | "session/context";
+type SessionCatalogOperations = { [K in CatalogOperation]: (input: RacpParams<K>, principal: Principal) => Promise<RacpResult<K>> };
+
+/**
+ * Projects, conversations and their choices as every remote view shows them.
+ * Desktop and pi-host both offer it over their own host-core and Agent Host.
+ */
 export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();
   /** Sends past their archive check whose turn the Agent Host has not yet admitted. */
@@ -582,7 +588,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   }
 
   /** The page's views over RACP. Subjects are `lan:` device ids. */
-  const catalog: RacpCatalogAccess = {
+  const catalog: SessionCatalogOperations = {
     "project/catalog": (input) => listProjects(input),
     "project/organize": ({ projectId, ...body }) => organizeProject(projectId, body),
     "session/catalog": (input) => listSessions(input),
