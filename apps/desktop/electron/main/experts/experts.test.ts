@@ -637,7 +637,7 @@ describe("Plugin Expert Worker Host (D3, D6)", () => {
 });
 
 describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
-  it("marks Expert-bound sessions readOnly with readOnlyReason='expert'", async () => {
+  it("names an Expert-bound session and leaves it writable", async () => {
     const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
     const ws = createLanWorkspace({
       log: () => {},
@@ -681,7 +681,6 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
       readCachedModels: async () => [],
       readThinkingTarget: async () => null,
       activeTurns: new Map(),
-      isTurnDispatchable: () => false,
       organization: {
         read: () => ({ projectMeta: {}, sessionMeta: {} }) as any,
         patch: async () => ({ projectMeta: {}, sessionMeta: {} }) as any,
@@ -692,10 +691,10 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
     const page = await ws.catalog["session/catalog"]({}, { subject: "lan:phone", roles: ["owner"] });
     const expertRow = page.items.find((s) => s.id === "s-expert");
     const plainRow = page.items.find((s) => s.id === "s-plain");
-    expect(expertRow?.readOnly).toBe(true);
-    expect(expertRow?.readOnlyReason).toBe("expert");
+    expect(expertRow?.readOnly).toBe(false);
+    expect(expertRow?.mode).toBe("expert");
     expect(plainRow?.readOnly).toBe(false);
-    expect(plainRow?.readOnlyReason).toBeUndefined();
+    expect(plainRow?.mode).toBeUndefined();
   });
 
   it("warm-switches Agent ↔ PTC without re-activating Expert while toggling ptcBinding and cancelling in-flight checks (M4)", async () => {

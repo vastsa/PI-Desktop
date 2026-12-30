@@ -21,7 +21,9 @@ has a proxy example.
 ## What you can do
 
 - **Conversations:** start, search, rename, pin, archive and move them; send text and
-  files, queue messages, stop a reply, answer questions and approve tools.
+  files, queue messages and stop a reply.
+- **Decisions:** see what a tool would do before allowing it, answer the agent's
+  questions, and read, approve or reject a plan or goal, whichever device started it.
 - **Goals and isolated sessions:** pause or resume a goal; preview and merge a checkout.
 - **Settings:** models and keys, MCP servers, skills, subagents, instructions, plugins,
   the marketplace, projects, scheduled tasks, sync, remote hosts and updates.
