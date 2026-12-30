@@ -185,6 +185,9 @@ const calls = [
   ["provider/oauthDelete", { providerId: "p1" }],
   ["plugin/list", {}],
   ["plugin/services", {}],
+  ["plugin/themes", {}],
+  ["plugin/scenicThemesDestinations", {}],
+  ["plugin/scenicThemesSetBlur", { pluginId: "acme.search", themeId: "plugin:acme.search:sea", blur: 4 }],
   ["plugin/enable", { id: "acme.search" }],
   ["plugin/disable", { id: "acme.search" }],
   ["plugin/uninstall", { id: "acme.search" }],
@@ -263,6 +266,7 @@ const calls = [
   ["project/remove", { path: "/work/a", deleteGroup: true }],
   ["project/clone", { url: `https://me:${SENTINEL}@git.example/a.git`, parentPath: "/work" }],
   ["session/importScan", {}],
+  ["session/replaceMessages", { sessionId: "s-a1", messages: [] }],
   ["session/importRun", { items: [] }],
   ["worktree/setupCommandGet", { projectId: "g-a" }],
   ["worktree/setupCommandSet", { projectId: "g-a", command: "pnpm install" }],
@@ -642,6 +646,24 @@ test("reading a conversation's work needs viewer, changing it controller, and on
     await assert.rejects(controller.call(name, { ...params, sessionId: "remote:box:1" }), { code: "NOT_FOUND" }, name);
   }
   assert.equal(received.length, before);
+});
+
+test("files named in a message, transcript rewrites and plugin themes are the owner's", async (t) => {
+  const { handlers, pair } = await setup(t);
+  const received = [];
+  handlers.set(Object.fromEntries(Object.values(IPC.invoke).map((channel) => [channel, () => []])), received);
+  const s = { sessionId: "s-a1" };
+  const calls = [["workspace/resolveRef", { ...s, ref: "/etc/hosts" }, IPC.invoke.fsResolveRef], ["session/replaceMessages", { ...s, messages: [] }, IPC.invoke.sessionReplaceMessages],
+    ["plugin/themes", {}, IPC.invoke.pluginThemes], ["plugin/scenicThemesDestinations", {}, IPC.invoke.pluginScenicThemesDestinations],
+    ["plugin/scenicThemesSetBlur", { pluginId: "p", themeId: "plugin:p:a", blur: 4 }, IPC.invoke.pluginScenicThemesSetBlur]];
+  const approver = await (await pair("Approver", ["approver"])).connect();
+  const owner = await (await pair("Owner", ["owner"])).connect();
+  for (const [name, params] of calls) {
+    await assert.rejects(approver.call(name, params), { code: "FORBIDDEN" }, name);
+    await owner.call(name, params);
+    if (params.sessionId) await assert.rejects(owner.call(name, { ...params, sessionId: "remote:box:1" }), { code: "NOT_FOUND" }, name);
+  }
+  assert.deepEqual(received.map(([channel]) => channel), calls.map(([, , channel]) => channel));
 });
 
 test("the browser's pages call only what the bridge carries or hide it", async () => {

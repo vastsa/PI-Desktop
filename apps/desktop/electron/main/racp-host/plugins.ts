@@ -2,7 +2,7 @@
 import { RacpError } from "@pi-desktop/agent-host";
 import type { RacpAdminAccess } from "@pi-desktop/racp";
 import {
-  IPC, REDACTED_VALUE, type PluginInstallProgress, type PluginInstallResult, type PluginPermissionReview, type PluginServiceStatus, type PluginSettingDefinition,
+  IPC, REDACTED_VALUE, type PluginInstallProgress, type PluginInstallResult, type PluginPermissionReview, type PluginScenicThemesDestinationMeta, type PluginServiceStatus, type PluginTheme, type PluginSettingDefinition,
   type PluginSummary,
 } from "@pi-desktop/shared";
 import type { HostUploads } from "./admin";
@@ -35,6 +35,9 @@ export function createPluginOperations({ invoke, scrub, uploads }: { invoke: Inv
     operations: {
       "plugin/list": async () => ({ plugins: (await invoke<{ plugins: PluginSummary[] }>(IPC.invoke.pluginList)).plugins.map(clean) }),
       "plugin/services": async () => ({ services: await invoke<PluginServiceStatus[]>(IPC.invoke.pluginServices) }),
+      "plugin/themes": async () => ({ themes: await invoke<PluginTheme[]>(IPC.invoke.pluginThemes) }),
+      "plugin/scenicThemesDestinations": async () => ({ destinations: await invoke<PluginScenicThemesDestinationMeta[]>(IPC.invoke.pluginScenicThemesDestinations) }),
+      "plugin/scenicThemesSetBlur": (input) => ok(invoke(IPC.invoke.pluginScenicThemesSetBlur, input)),
       "plugin/enable": ({ id }) => ok(invoke(IPC.invoke.pluginEnable, id)),
       "plugin/disable": ({ id }) => ok(invoke(IPC.invoke.pluginDisable, id)),
       "plugin/uninstall": ({ id }) => ok(invoke(IPC.invoke.pluginUninstall, id)),
