@@ -266,7 +266,21 @@
     t, el, icon, call: (operation, params) => call(operation, params), fail, errorText: (error) => errorText(error?.code), online: () => state.online,
     openSheet: (title, actions, opener) => openSheet(title, actions, opener),
   });
+  const supports = (operation) => state.link?.supports(operation) ?? false;
+  const paged = {
+    t, supports, online: () => state.online, notify: (message) => notify(message),
+    call: (operation, params) => call(operation, params), errorText: (error) => errorText(error?.code),
+  };
+  const changes = window.createLanChanges(paged);
+  const work = window.createLanWork(paged);
+  const taskPicker = window.createLanTaskPicker({
+    t, supports, call: (operation, params) => call(operation, params),
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    changed: () => render({ refresh: true }),
+  });
   const sessionActions = window.createLanSessionActions({
+    changes: (sessionId, opener) => changes.open(sessionId, opener),
+    work: (sessionId, opener) => work.open(sessionId, opener),
     plugins: (sessionId, opener) => pluginPages.choose(sessionId, opener),
     browse: (sessionId, opener) => browser.open(sessionId, opener),
     t, call: (operation, params) => call(operation, params), fail, loadAll,
@@ -313,7 +327,7 @@
     attachmentDraft,
     limits: window.LanAttachments.limits,
   });
-  const contextCard = window.createLanContextCard({ t, el, icon, call });
+  const contextCard = window.createLanContextCard({ t, el, icon, call, review: (sessionId, opener) => changes.open(sessionId, opener) });
 
   async function loadAll(operation, params = {}) {
     const items = [];
@@ -356,6 +370,8 @@
     if (!sheet.hidden) closeSheet(false);
     browser.close(false);
     pluginPages.close(false);
+    changes.close(false);
+    work.close(false);
     contextCard.close(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {
@@ -1015,7 +1031,7 @@
         const trigger = document.getElementById("thinking-trigger");
         if (trigger) trigger.click();
         else if (conversation.canSelectModel) notify(t("thinkingFixed"));
-      } else document.getElementById("model-trigger")?.click();
+      } else document.getElementById(action === "task" ? "task-trigger" : "model-trigger")?.click();
     }
     return changed;
   }
@@ -1026,6 +1042,7 @@
     const queues = running || Boolean(conversation.waiting);
     const modelTrigger = conversation.canSelectModel ? modelPicker.trigger(sessionId, conversation.modelLabel) : null;
     const thinkingTrigger = conversation.canSelectModel ? thinkingPicker.trigger(sessionId, conversation.thinking) : null;
+    const taskTrigger = taskPicker.trigger(sessionId, conversation.session);
     const saving = () => modelPicker.isSaving(sessionId) || thinkingPicker.isSaving(sessionId);
     const route = state.route;
     const deviceId = state.me?.access.deviceId;
@@ -1036,7 +1053,7 @@
     const uploadStatus = el("p", { class: "upload-status", role: "status", text: t("uploadingAttachments"), hidden: true });
     const input = el("textarea", {
       id: "composer-input", rows: "1", "aria-label": t("composer"),
-      placeholder: queues ? t("composerFollowUp") : t("composer"), enterkeyhint: "send", autocapitalize: "sentences",
+      placeholder: queues ? t("composerFollowUp") : taskPicker.placeholder(sessionId) ?? t("composer"), enterkeyhint: "send", autocapitalize: "sentences",
     });
     input.value = state.drafts.get(sessionId) || "";
     const send = el("button", {
@@ -1062,6 +1079,7 @@
       send.disabled = state.sending || savingModel || !hasDraft || !state.online || (haveFiles && !limits);
       files.sync(!state.online || state.sending, state.sending);
       uploadStatus.hidden = state.uploadingSession !== sessionId;
+      if (taskTrigger) taskTrigger.disabled = queues || state.sending || !state.online;
       if (modelTrigger) {
         const busy = running || conversation.waiting || conversation.queue.length || state.sending;
         const restriction = !state.online ? "NETWORK" : busy ? "MODEL_BUSY" : null;
@@ -1102,7 +1120,9 @@
       chatState.keys?.add(`pending:${entry.messageId || text}`);
       document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;
       try {
-        const result = await sendTurn(sessionId, attempt ?? { text, queue: queues, key: newKey() });
+        const task = queues ? {} : await taskPicker.begin(sessionId);
+        const result = await sendTurn(sessionId, { ...(attempt ?? { text, queue: queues, key: newKey() }), ...task });
+        taskPicker.sent(sessionId);
         entry.turnId = result?.id;
         if (attempt && sameDevice()) attachmentDraft.forget(sessionId);
         entry.acked = Date.now();
@@ -1134,9 +1154,9 @@
     setTimeout(fit, 0);
     sync();
     const withFileControls = Boolean(limits || attachmentDraft.list(sessionId).length);
-    return el("div", { class: modelTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
+    return el("div", { class: modelTrigger || taskTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
       withFileControls ? files.tray : null, input, uploadStatus,
-      modelTrigger ? el("div", { class: "composer-pickers" }, [modelTrigger, thinkingTrigger]) : null,
+      modelTrigger || taskTrigger ? el("div", { class: "composer-pickers" }, [modelTrigger, thinkingTrigger, taskTrigger]) : null,
       el("div", { class: "actions" }, [files.add, stop, send]),
     ]);
   }

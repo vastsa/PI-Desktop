@@ -101,6 +101,8 @@ export const turnOperations = {
         sessionMessageId: Type.Optional(Type.String()),
         /** Client-chosen id for the durable user row (D288). */
         messageId: Type.Optional(Type.String()),
+        /** Makes the text a Goal the agent works on over many turns; refused while the session has another task. */
+        startGoal: Type.Optional(Type.Boolean()),
       }),
       context: RacpRequestContextSchema,
     }),

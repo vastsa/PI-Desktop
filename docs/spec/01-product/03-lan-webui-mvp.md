@@ -238,6 +238,18 @@ invalidate stale rows and deep links; do not redirect to a different session.
   A refresh keeps the card, a half-written answer, focus and reading position.
   Native dialogs and credential prompts stay on Desktop. A reload, lost
   connection or dismissed page never consents or resubmits.
+- An idle conversation without a task of its own offers **Task** beside the model:
+  an ordinary reply, **Plan first** or **Work on a goal**. The choice applies to
+  the next message only: a Plan is entered before the send, a goal travels with it
+  (`turn/start` `input.startGoal`). The conversation menu can leave Plan; the
+  file is kept.
+- **Changes**, in the conversation menu and the context card, opens a full-screen
+  list of the files one exchange changed, newest exchange first, with every
+  recorded line. A `controller` can undo one change after a second tap; a file
+  that changed since is left alone and the page says so.
+- **Background work** lists this conversation's subagents and background commands
+  with state, duration and output, refreshed every two seconds while the page is
+  in front. A `controller` can stop each one.
 - A finished tool step names the tool and, on one line, its command, file or
   search; a failed step says so.
 - Preserve in-progress drafts per session within the open tab across navigation
