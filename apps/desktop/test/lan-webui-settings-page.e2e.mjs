@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -67,6 +67,7 @@ async function open(t, script, { roles, prepare, width = 390, height = 844 } = {
   const received = [];
   const update = { mode: "in-app", preference: "manual", defaultPreference: "manual", automaticSupported: true, channel: "stable", status: "idle", currentVersion: "1.2.3", releasesUrl: "https://example.com/releases" };
   const computer = { grant: null };
+  const groups = [{ id: "g", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], createdAt: 0, updatedAt: 0, pinned: false, lastOpenedAt: 1 }];
   const categories = Object.fromEntries(["application", "providers", "credentials", "mcp", "skills", "subagents", "instructions", "plugins", "automation", "memory"].map((name) => [name, true]));
   const sync = {
     configured: true, enabled: true, paused: false, locked: false, status: "upToDate", endpoint: "https://s3.example.com", region: "auto", bucket: "pi", prefix: "me", accessKeyId: "AKIA", pathStyle: false,
@@ -95,7 +96,12 @@ async function open(t, script, { roles, prepare, width = 390, height = 844 } = {
     [IPC.invoke.pluginProviderCatalog]: () => [],
     [IPC.invoke.commandShellList]: () => ({ configuredId: null, effective: bash, fallback: false, choices: [bash] }),
     [IPC.invoke.secretsHas]: () => ({ has: false }),
-    [IPC.invoke.projectGroupList]: () => ({ groups: [{ id: "g", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], createdAt: 0, updatedAt: 0, pinned: false, lastOpenedAt: 1 }] }),
+    [IPC.invoke.projectGroupList]: () => ({ groups: structuredClone(groups) }),
+    [IPC.invoke.projectGroupCreate]: ({ name, folders }) => { const group = { ...groups[0], id: `g${groups.length}`, name, primaryPath: folders[0], roots: folders.map((path, position) => ({ path, name, position })) }; groups.push(group); return { group }; },
+    [IPC.invoke.projectGroupInstructionsGet]: () => ({ content: "Use tabs." }),
+    [IPC.invoke.projectGroupInstructionsSave]: ({ content }) => ({ content }),
+    [IPC.invoke.projectCloneCheckout]: ({ parentPath }) => ({ path: `${parentPath}/tool`, name: "tool" }),
+    [IPC.invoke.projectRemove]: ({ path }) => { groups.splice(groups.findIndex((group) => group.primaryPath === path), 1); return { removed: true, sessionsRemoved: 1, removedPaths: [path] }; },
     [IPC.invoke.mcpList]: ({ level } = {}) => ({ servers: level === "project" ? [] : [mcp], statuses: [{ serverId: "docs", state: "failed", toolCount: 0, message: "401", authRequired: true, updatedAt: 1 }] }),
     [IPC.invoke.mcpOauthStart]: () => {
       setTimeout(() => signIn({ kind: "authUrl", url: "https://auth.example/authorize", opened: false }), 20);
@@ -178,7 +184,7 @@ async function open(t, script, { roles, prepare, width = 390, height = 844 } = {
     [IPC.invoke.agentInstructionsGet]: () => ({ global: instructions }),
     [IPC.invoke.agentInstructionsSave]: ({ content }) => ({ file: Object.assign(instructions, { content }) }),
   }, received);
-  prepare?.({ settings, computer, fixture });
+  await prepare?.({ settings, computer, fixture });
   const { id: device, page } = await fixture.pair("Browser", roles);
   const [name, value] = page.cookie().split("=");
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "webui-settings-"));
@@ -224,7 +230,7 @@ app.whenReady().then(async () => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const [exitCode] = await once(child, "close");
   assert.equal(exitCode, 0, stderr);
-  return { sync, hosts, computer, tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
+  return { groups, sync, hosts, computer, tasks, uploaded, mcp, instructions, plugins, ...JSON.parse(stdout.split("\n").find((entry) => entry.startsWith("RESULT ")).slice(7)), received, settings, fixture };
 }
 
 const channels = (received, channel) => received.filter(([name]) => name === channel).map(([, args]) => args[0]);
@@ -250,7 +256,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
       `await tab("Behavior"); await new Promise((resolve) => setTimeout(resolve, 600)); return { overflow: overflow(), covered: covered(), text: document.querySelector(".settings-content").innerText.slice(0, 1500) };`,
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
-    assert.equal(results[0].tabs, 11);
+    assert.equal(results[0].tabs, 12);
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");
@@ -462,12 +468,41 @@ test("an owner manages sync and remote hosts from a phone", { timeout: 60_000 },
   for (const [index, { overflow, covered, text }] of results.entries()) {
     assert.ok(overflow <= 0, `no sideways scroll in step ${index + 1}: ${overflow}`);
     assert.deepEqual(covered, [], `step ${index + 1}`);
-    assert.doesNotMatch(text, /only available on the computer|Map folder|New project/i);
+    assert.doesNotMatch(text, /only available on the computer|New project/i);
   }
   assert.deepEqual([results[3].fits, results[3].chooser], [true, false], "the form fits, and a key file is not chosen on the phone");
   assert.equal(channels(received, IPC.invoke.configSyncSyncNow).length, 1);
   assert.equal(hosts.at(-1).label, "Lab");
   assert.match(results[2].text, /\bReconnect\b/, "copy, not its key");
+  assert.match(results[0].text, /Map (local )?folder/i, "a project can be mapped from here");
+});
+
+test("an owner adds, clones, instructs and deletes projects from a phone", { timeout: 60_000 }, async (t) => {
+  const seen = "await new Promise((resolve) => setTimeout(resolve, 300)); return { overflow: overflow(), covered: covered(), text: document.documentElement.innerText };";
+  const within = (scope, label) => `(await wait(() => [...document.querySelectorAll(${JSON.stringify(scope)} + " button")].find((button) => new RegExp(${JSON.stringify(label)}, "i").test(button.innerText.trim()) && !button.disabled), ${JSON.stringify(label)})).click();`;
+  const choose = `await wait(() => document.querySelector(".remote-folder-dialog-entry"), "the computer's folders"); [...document.querySelectorAll(".remote-folder-dialog-entry")].find((entry) => entry.innerText.trim() === "code").click();
+    await wait(() => /code$/.test(document.querySelector(".remote-project-browser-path")?.title ?? ""), "the opened folder");`;
+  const { results, problems, received, groups, fixture } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("Projects"); await wait(() => document.querySelector(".settings-content").innerText.includes("Alpha"), "the projects"); ${seen}`,
+    `${within(".settings-content", "add folder")} ${choose} settled(); const rect = document.querySelector(".remote-folder-dialog").getBoundingClientRect();
+     return { overflow: overflow(), covered: covered(), text: "", fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight };`,
+    `${within(".remote-folder-dialog", "use")} await wait(() => document.querySelectorAll(".webui-project-actions").length === 2, "the new project");
+     const field = document.querySelector(".webui-project-clone input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "https://git.example/tool.git"); field.dispatchEvent(new Event("input", { bubbles: true }));
+     ${within(".webui-project-clone", "clone")} ${choose} ${within(".remote-folder-dialog", "use")} await wait(() => document.querySelectorAll(".webui-project-actions").length === 3, "the clone"); ${seen}`,
+    `${within(".webui-project-actions", "instructions")} const editor = await wait(() => { const area = document.querySelector(".project-instructions-dialog-editor"); return area?.value === "Use tabs." && area; }, "the instructions");
+     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(editor, "Use spaces."); editor.dispatchEvent(new Event("input", { bubbles: true }));
+     ${within(".project-instructions-dialog", "^save")} await wait(() => document.documentElement.innerText.includes("saved"), "the save"); ${within(".project-instructions-dialog", "cancel")} ${seen}`,
+    `${within(".webui-project-actions", "delete")} ${within(".project-delete-dialog", "^delete")} await wait(() => document.querySelectorAll(".webui-project-actions").length === 2 && !document.querySelector(".project-delete-dialog"), "the deletion"); ${seen}`,
+  ], { async prepare({ fixture: { dataDir } }) { await mkdir(join(dataDir, "code")); } });
+  assert.deepEqual(problems, []);
+  for (const [index, { overflow, covered, text }] of results.entries()) {
+    assert.ok(overflow <= 0, `no sideways scroll in step ${index + 1}: ${overflow}`);
+    assert.deepEqual(covered, [], `step ${index + 1}`);
+    assert.doesNotMatch(text, /only available on the computer/i);
+  }
+  assert.ok(results[1].fits, "the folder dialog fits the phone");
+  assert.deepEqual(groups.map(({ primaryPath }) => primaryPath), [join(fixture.dataDir, "code"), join(fixture.dataDir, "code", "tool")]);
+  assert.deepEqual(channels(received, IPC.invoke.projectGroupInstructionsSave), [{ groupId: "g", content: "Use spaces." }]);
 });
 
 test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {

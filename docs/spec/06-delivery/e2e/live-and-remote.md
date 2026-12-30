@@ -1226,6 +1226,18 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   SSH stay manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-projects: Manage projects from a phone
+
+- **Preconditions:** A paired phone with Full control and a folder with a repository
+  on the computer.
+- **Steps:** Add the folder, clone another repository, edit a project's folders,
+  instructions and memory, then delete it, once while a conversation in it runs.
+- **Expected:** Only folders below the user's home can be browsed. The computer shows
+  each change. Deleting keeps the folder and is refused while a turn runs.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and clone errors;
+  `lan-webui-settings-page.e2e.mjs` for the phone page. A Windows computer stays manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

@@ -13,6 +13,7 @@ import {
 import { createCapabilityOperations } from "./capabilities";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
+import { createProjectOperations } from "./projects";
 import { createScheduledOperations } from "./scheduled";
 import { createSyncOperations } from "./sync";
 import { createSystemOperations } from "./system";
@@ -68,6 +69,7 @@ export function createAdminOperations({ invoke, uploads, changed }: { invoke: In
     ...createScheduledOperations(invoke),
     ...createSystemOperations(invoke),
     ...sync.operations,
+    ...createProjectOperations({ invoke, scrub }),
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),

@@ -12,6 +12,7 @@ import { IPC, type UpdateState } from "@pi-desktop/shared";
 import { connect } from "../../webui/racp";
 import { ToastHost } from "../components/Toast";
 import { Button } from "../components/ui";
+import { RemoteFolderDialog } from "../components/remote/RemoteFolderDialog";
 import { ComputerUseIndicator } from "../features/computer-use/ComputerUseIndicator";
 import { ErrorBoundary } from "../features/app/chrome";
 import { PluginsPage } from "../pages/PluginsPage";
@@ -23,12 +24,13 @@ import type { SettingsTabId } from "../lib/settings-search";
 import { lanEn, lanZh } from "../locales/lan";
 import { remoteEn, remoteZh } from "../locales/remote";
 import { useAppStore } from "../stores/app-store";
+import { ProjectsPanel } from "./ProjectsPanel";
 import { createRacpBridge } from "./racp-bridge";
 import "../styles/globals.css";
 import "./settings.css";
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
-const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "system", "sync", "remoteHosts", "about"];
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "remoteHosts", "about"];
 const REFRESH_GAP_MS = 300;
 
 function followSystemTheme() {
@@ -45,6 +47,10 @@ const pickFile = (accept: string) => new Promise<File | null>((resolve) => {
   input.click();
 });
 
+/** Set while the page is shown: asks for a folder on the computer. */
+let askFolder: ((answer: (path: string | null) => void) => void) | null = null;
+const pickFolder = () => new Promise<string | null>((resolve) => (askFolder ? askFolder(resolve) : resolve(null)));
+
 /** Pages beside Settings, as on Desktop, by their hash. */
 const readPage = () => (location.hash === "#plugins" ? "plugins" : location.hash === "#scheduled" ? "scheduled" : "settings");
 
@@ -57,6 +63,12 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
   }, []);
+  const [choosing, setChoosing] = useState<((path: string | null) => void) | null>(null);
+  useEffect(() => {
+    askFolder = (answer) => setChoosing(() => answer);
+    return () => { askFolder = null; };
+  }, []);
+  const chosen = (path: string | null) => { choosing?.(path); setChoosing(null); };
   // On a phone the destinations are a row that scrolls sideways.
   useEffect(() => {
     document.querySelector(".settings-nav-item.active")?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -80,7 +92,8 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
           <p>{t("lan:web.ownerOnly")}</p>
           <Button variant="secondary" onClick={() => location.assign("/")}>{t("lan:web.back")}</Button>
         </div>
-      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : <SettingsPage tabs={TABS} />}</ErrorBoundary>}
+      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : <SettingsPage tabs={TABS} projects={<ProjectsPanel />} />}</ErrorBoundary>}
+      {choosing ? <RemoteFolderDialog hostKey="" hostLabel={t("project.createComputer")} initialPath="" onChoose={chosen} onClose={() => chosen(null)} /> : null}
       <ToastHost />
     </div>
   );
@@ -128,6 +141,7 @@ async function start() {
   });
   const host = createRacpBridge({
     call: link.call,
+    pickFolder,
     async uploadPicked(accept) {
       const file = await pickFile(accept);
       if (!file) return null;

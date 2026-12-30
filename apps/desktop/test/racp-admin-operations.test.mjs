@@ -84,6 +84,9 @@ async function setup(t, { roles, failing = false } = {}) {
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies|computer|notification)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     // Each quotes what it was given, as a storage server or an SSH client may.
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(configSync|remoteHost)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], (input) => quoting(JSON.stringify(input ?? {}))])),
+    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^project(Group|Memory|Remove)/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    // Git repeats the address it was given.
+    [IPC.invoke.projectCloneCheckout]: ({ url }) => { if (failing) throw new Error(`fatal: unable to access '${url}'`); return { path: "/work/a", name: "a" }; },
     [IPC.invoke.scheduledExecute]: () => ({ sessionId: "s-run", runId: "run-1" }),
     [IPC.invoke.projectList]: () => ({ projects: [{ id: 1, path: "/work/a", name: "a", pinned: false, createdAt: 0, lastOpenedAt: 0 }] }),
     [IPC.invoke.sessionList]: () => ({ sessions: [
@@ -247,6 +250,17 @@ const calls = [
   ["remoteHost/bootstrap", { input: { host: "box", label: "Box", password: SENTINEL } }],
   ["remoteHost/reconnect", { hostKey: "box" }],
   ["remoteHost/remove", { hostKey: "box" }],
+  ["projectGroup/create", { name: "A", folders: ["/work/a"] }],
+  ["projectGroup/rename", { groupId: "g", name: "B" }],
+  ["projectGroup/update", { groupId: "g", name: "B", folders: ["/work/a"], primary: "/work/a" }],
+  ["projectGroup/memoryGet", { groupId: "g" }],
+  ["projectGroup/memorySave", { groupId: "g", entries: [] }],
+  ["projectGroup/instructionsGet", { groupId: "g" }],
+  ["projectGroup/instructionsSave", { groupId: "g", content: "Be brief." }],
+  ["project/memoryGet", { projectPath: "/work/a" }],
+  ["project/memorySave", { projectPath: "/work/a", entries: [] }],
+  ["project/remove", { path: "/work/a", deleteGroup: true }],
+  ["project/clone", { url: `https://me:${SENTINEL}@git.example/a.git`, parentPath: "/work" }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -263,7 +277,7 @@ test("every settings operation is covered here and only an owner may call it", a
   const { client, received } = await setup(t, { roles: ["controller", "approver"] });
   const device = ["device/list", "device/setRoles", "device/revoke", "session/revoke"];
   const covered = new Set(calls.map(([name]) => name));
-  const admin = owned.filter((name) => client.supports(name) && !device.includes(name) && !/^(project|session|terminal|workspace)\//.test(name));
+  const admin = owned.filter((name) => client.supports(name) && !device.includes(name) && !/^(project\/(register|browse)$|session\/|terminal\/|workspace\/)/.test(name));
   assert.deepEqual(admin.filter((name) => !covered.has(name)), [], "a new owner operation needs a sentinel case");
   for (const [name, params] of calls) await assert.rejects(client.call(name, params), { code: "FORBIDDEN" }, name);
   assert.deepEqual(received, []);
