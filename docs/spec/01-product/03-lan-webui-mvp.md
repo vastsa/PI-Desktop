@@ -294,13 +294,22 @@ conversation; clients invalidate and
 refetch a scoped view rather than streaming every transcript. A deep link
 restores only the browser's navigation, after fresh authorization.
 
+The listener compresses text files for browsers that accept gzip. The entry page
+names its scripts and styles by content version, so an unchanged file is not
+requested again; other files are revalidated with an ETag. Larger `RACP-WS`
+frames are compressed too. A change notice never discards a read in progress:
+the page finishes it and reads once more, and a notice that changes nothing
+shown leaves the conversation in place. Opening Settings does not read the
+conversation list.
+
 `session/models` returns the configured model choices, the saved
 selection when it is still listed, and an opaque revision. The choices carry
 only provider/model IDs and display labels. `session/selectModel` accepts
 only `{ providerId, modelId, revision }` for that session.
 The server revalidates session eligibility, idleness, and the binding against
 the current local catalog. A stale selection returns `CONFLICT` rather than
-overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
+overwriting a newer edit. The check and the write share one hold of the session
+operation, which is not reentrant. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
 
 For the same eligible conversations, `session/conversation` adds
 `thinking: { level, levels, revision }`. `session/selectThinking`

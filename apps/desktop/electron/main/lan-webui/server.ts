@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream";
 import { hashToken, isDeviceToken, isPairingToken, newDeviceToken, newPairingToken, offersNoise, refuseUpgrade, urlCarriesCredential } from "@pi-desktop/racp";
 import { formatPairingUri } from "@pi-desktop/racp-client";
 import { RACP_WS_PATH, type LanDevice, type RacpRole } from "@pi-desktop/shared";
+import { createAssetDelivery } from "./asset-delivery";
 import { sendOriginErrorPage } from "./origin-error";
 import { LanError, lanSubject } from "@pi-desktop/host-runtime";
 import { clientAddress, createPublicLogin, isProxyRequest, type PasswordVerifier } from "./public-auth";
@@ -117,6 +118,7 @@ export function createLanServer(options: {
   | { publicVerifier?: never; pairings?: { devices: readonly LanPairedDevice[]; save: (devices: LanPairedDevice[]) => void } }
 )) {
   const now = options.now ?? Date.now;
+  const deliverAsset = createAssetDelivery(options.assets);
   let login = options.publicVerifier ? createPublicLogin(options.publicVerifier, now) : null;
   const sessionCookie = login ? PUBLIC_COOKIE : SESSION_COOKIE;
   let server: Server | null = null;
@@ -271,18 +273,12 @@ export function createLanServer(options: {
       throw new LanError(403, "FORBIDDEN_ORIGIN");
     }
     if (request.method === "GET") {
-      const asset = options.assets.get(url.pathname === "/" ? "/index.html" : url.pathname);
-      if (asset) {
-        response.writeHead(200, {
-          "Content-Type": asset.type,
-          "Cache-Control": asset.immutable ? "private, max-age=31536000, immutable" : "no-cache",
-          "Content-Security-Policy": csp(`${login ? "wss" : "ws"}://${request.headers.host}`, asset.bundled),
-          "X-Content-Type-Options": "nosniff",
-          "Referrer-Policy": "no-referrer",
-        });
-        response.end(typeof asset.body === "function" ? asset.body() : asset.body);
-        return;
-      }
+      const delivered = await deliverAsset(request, response, url, (asset) => ({
+        "Content-Security-Policy": csp(`${login ? "wss" : "ws"}://${request.headers.host}`, asset.bundled),
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      }));
+      if (delivered) return;
     }
     if (login && url.pathname === "/session") response.setHeader("X-PI-WebUI-Auth", "password");
     if (url.pathname === (login ? "/login" : "/pair") && request.method === "POST") return enroll(request, response);

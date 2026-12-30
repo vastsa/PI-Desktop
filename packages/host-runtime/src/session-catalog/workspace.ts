@@ -18,6 +18,7 @@ import {
   type LanProject,
   type LanSession,
   type SessionTaskSlot,
+  type SessionThinkingLevel,
   type ProjectGroupRecord,
   type PendingInteractiveRequests,
   type PlanProposal,
@@ -39,13 +40,23 @@ export type LanBridge = {
   };
   pendingInteractiveRequests(sessionId: string): Promise<PendingInteractiveRequests>;
 };
+type HeldSessionConfig = {
+  mode: "agent";
+  providerId: string;
+  modelId: string;
+  thinkingLevel?: SessionThinkingLevel;
+  expectedAgentModel: { projectPath: string | null; providerId: string | null; modelId: string | null };
+};
 export type LanWorkspaceDeps = {
   log(level: "warn", message: string): void;
   getHost(): LanHost | null;
   getBridge(): LanBridge | null;
   invoke(channel: string, args: unknown[]): Promise<unknown>;
-  channels: { sessionConfigure: string; sessionRename: string; projectGroupRename: string };
+  channels: { sessionRename: string; projectGroupRename: string };
+  /** Not reentrant: nothing called while holding it may acquire it again. */
   acquireSessionOperation(sessionId: string): Promise<() => void>;
+  /** Saves the configuration; the caller holds the session operation. */
+  configureHeldSession(sessionId: string, config: HeldSessionConfig): Promise<unknown>;
   readCachedModels: ReadCachedModels;
   readThinkingTarget: ReadThinkingTarget;
   activeTurns: ReadonlyMap<string, string>;
@@ -494,9 +505,9 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       if (expectedRevision !== local.modelRevision) throw new LanError(409, "CONFLICT");
       assertIdle(runtime, pending, sessionId, "MODEL_BUSY");
       // The Host repeats the scope/model comparison under its write lock.
-      await deps.invoke(deps.channels.sessionConfigure, [sessionId, {
+      await deps.configureHeldSession(sessionId, {
         mode: "agent", providerId, modelId, expectedAgentModel: modelPrecondition(local),
-      }]);
+      });
       deps.notifyDesktop();
       return { ok: true };
     } catch (error) {
@@ -538,9 +549,9 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       // Pin the resolved model with the level, as Desktop's Composer does; the
       // Host refuses the write if the project or model moved meanwhile.
       const { providerId, modelId } = local.thinking.target;
-      await deps.invoke(deps.channels.sessionConfigure, [sessionId, {
+      await deps.configureHeldSession(sessionId, {
         mode: "agent", providerId, modelId, thinkingLevel: level, expectedAgentModel: modelPrecondition(local),
-      }]);
+      });
       deps.notifyDesktop();
       return { ok: true };
     } catch (error) {

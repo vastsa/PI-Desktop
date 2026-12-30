@@ -268,6 +268,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
     assert.equal(results[0].tabs, 12);
+    assert.equal(channels(received, IPC.invoke.sessionList).length, 0, "opening Settings does not read every conversation");
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");

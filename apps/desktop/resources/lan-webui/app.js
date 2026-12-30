@@ -36,6 +36,9 @@
     query: { home: "", sessions: "", project: null },
     link: null,
     refreshTimer: null,
+    /** Page reads in progress, and whether something changed meanwhile. */
+    rendering: 0,
+    refreshAgain: false,
     renderToken: 0,
     uploadingSession: null,
     sending: false,
@@ -223,7 +226,7 @@
   }
 
   const WIRE_CODES = {
-    REMOTE_CONNECTION_FAILED: "NETWORK", HOST_DISCONNECTED: "NETWORK", REQUEST_TIMEOUT: "NETWORK",
+    REMOTE_CONNECTION_FAILED: "NETWORK", HOST_DISCONNECTED: "NETWORK", REQUEST_TIMEOUT: "NETWORK", TIMEOUT: "NETWORK",
     AGENT_BUSY: "BUSY", AGENT_UNAVAILABLE: "DESKTOP_UNAVAILABLE", IDEMPOTENCY_CONFLICT: "CONFLICT",
   };
   const wire = (work) => (state.link ? work(state.link) : Promise.reject(new ApiError(0, "NETWORK")))
@@ -433,7 +436,10 @@
     if (state.refreshTimer) return;
     state.refreshTimer = setTimeout(() => {
       state.refreshTimer = null;
-      render({ refresh: true });
+      // Starting over would discard the answer on its way: on a slow link a
+      // busy conversation, or the page just opened, would then never appear.
+      if (state.rendering) state.refreshAgain = true;
+      else render({ refresh: true, background: true });
     }, 250);
   }
   document.addEventListener("visibilitychange", () => {
@@ -883,7 +889,7 @@
     return left;
   }
 
-  const freshChat = () => ({ older: [], olderCursor: undefined, phase: null, open: new Set(), items: [], keys: null, pendingTexts: new Set(), hadLive: false });
+  const freshChat = () => ({ older: [], olderCursor: undefined, phase: null, open: new Set(), items: [], keys: null, pendingTexts: new Set(), hadLive: false, painted: null });
   const chatState = { sessionId: null, ...freshChat() };
   const phaseText = { running: "running", "waiting-tool": "approvalNeeded", "waiting-answer": "questionTitle", "waiting-approval": "waitingApproval", "waiting-input": "waitingInput", idle: "replyDone" };
   const decisions = window.createLanDecisions({
@@ -907,11 +913,14 @@
     if (jump) jump.hidden = nearBottom();
   }
 
-  async function renderChat(token, sessionId, refresh) {
+  async function renderChat(token, sessionId, { refresh = false, background = false }) {
     if (chatState.sessionId !== sessionId) Object.assign(chatState, { sessionId, ...freshChat() });
     state.link?.watch(sessionId);
     const conversation = await call("session/conversation", { sessionId });
     if (token !== state.renderToken) return undefined;
+    // Most notices change nothing shown here; leave the page and its scrolling alone.
+    const received = JSON.stringify(conversation);
+    if (background && received === chatState.painted && !state.pending.has(sessionId) && app.dataset.view === `chat:${sessionId}`) return false;
     const { session } = conversation;
     if (session.projectId && session.projectLabel) state.projects.set(session.projectId, session.projectLabel);
     const nextCursor = chatState.olderCursor === undefined ? conversation.messages.nextCursor : chatState.olderCursor;
@@ -927,6 +936,7 @@
     }
     chatState.items = items;
     const pending = reconcilePending(sessionId, items, conversation.queue);
+    chatState.painted = pending.length ? null : received;
     const running = Boolean(conversation.activeTurnId);
 
     const messages = el("div", { class: "messages" });
@@ -1197,12 +1207,13 @@
     const skeletonTimer = options.refresh || app.dataset.view === key ? null : setTimeout(() => {
       if (token === state.renderToken) show("loading", skeleton(route));
     }, 160);
+    state.rendering += 1;
     try {
       let changed;
       if (route.view === "compose") changed = await compose.render(token, route.projectId);
       else if (route.view === "home") changed = await renderHome(token, route.archived);
       else if (route.view === "sessions") changed = await renderSessions(token, route.projectId, route.archived);
-      else changed = await renderChat(token, route.sessionId, options.refresh === true);
+      else changed = await renderChat(token, route.sessionId, options);
       if (changed === undefined) return;
       rail.mark(routeKey(location.hash));
       if (route.view !== "chat" && !options.refresh) {
@@ -1222,6 +1233,11 @@
       fail(error);
     } finally {
       clearTimeout(skeletonTimer);
+      state.rendering -= 1;
+      if (!state.rendering && state.refreshAgain) {
+        state.refreshAgain = false;
+        scheduleRefresh();
+      }
     }
   }
 

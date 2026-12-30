@@ -1,3 +1,4 @@
+import { registerSessionConfigureIpc } from "./session-configure-ipc";
 import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
 import { dialog, safeStorage, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
@@ -333,6 +334,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
     enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
     getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
+  const { configureHeldSession } = registerSessionConfigureIpc({
+    registrar, getHost, getSidecar, activeTurns, plugins, sessionCapabilityContext, enrichSession, acquireSessionOperation,
+    modeCatalog: dependencies.modeServices.catalog, getExpertServices: () => dependencies.expertServices ?? null,
+  });
   registerSessionIpc({
     requestActivity: () => getAgentHostBridge()?.requests?.activity() ?? {},
     registrar,
@@ -717,6 +722,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
       getBridge: () => getAgentHostBridge(),
       invoke: (channel, args) => invokeInternal(channel, args),
       acquireSessionOperation,
+      configureHeldSession: async (sessionId, config) => {
+        await configureHeldSession(sessionId, config);
+        traySessions.observeInvoke(IPC.invoke.sessionConfigure);
+        tapInvoke(IPC.invoke.sessionConfigure);
+      },
       readCachedModels: async (providerId) => {
         const result: { models: ModelInfo[] } = await invokeInternal(IPC.invoke.providersListModels, [{ providerId, source: "cache" }]);
         return result.models;
@@ -732,7 +742,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
           defaultThinkingLevel: bindingForModel(target.provider, target.modelId)?.defaultThinkingLevel };
       },
       channels: {
-        sessionConfigure: IPC.invoke.sessionConfigure,
         sessionRename: IPC.invoke.sessionRename,
         projectGroupRename: IPC.invoke.projectGroupRename,
       },

@@ -91,23 +91,24 @@
       async function choose({ providerId, modelId }) {
         if (!isOpen() || !catalog || failure || restriction || isSaving(sessionId)) return;
         saving.add(sessionId);
-        paintStatus();
-        onSavingChange();
         let saved = false;
         try {
+          paintStatus();
+          onSavingChange();
           await save(sessionId, { providerId, modelId, revision: catalog.revision });
           saved = true;
         } catch (error) {
           if (isOpen()) failure = error.code || "FAILED";
         } finally {
-          await refresh(sessionId);
+          // The choice is settled; reading the page again must not hold it up.
           saving.delete(sessionId);
-          onSavingChange();
           if (isOpen()) {
             if (saved) dismiss(true);
             else paintStatus();
           }
+          onSavingChange();
         }
+        await refresh(sessionId);
       }
 
       current = { sessionId, dialog, sync: (code) => { restriction = code; paintStatus(); } };

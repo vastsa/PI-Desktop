@@ -68,9 +68,14 @@ export function watchHeartbeat(ws: WebSocket, intervalMs = 30_000): void {
  * Completes authenticated upgrades and serves them. Listeners decide who may
  * connect; this owns the subprotocol, the heartbeat and socket teardown.
  */
-export function createRacpSocketAcceptor(options: { server: RacpServer; log: WsBindingOptions["log"]; heartbeatMs?: number }) {
+export function createRacpSocketAcceptor(options: {
+  server: RacpServer; log: WsBindingOptions["log"]; heartbeatMs?: number;
+  /** Compress larger frames for clients on a wireless or public link. */
+  compress?: boolean;
+}) {
   const wss = new WebSocketServer({
     noServer: true,
+    perMessageDeflate: options.compress ? { threshold: 1024 } : false,
     // Bounds what is buffered before the server can answer `PAYLOAD_TOO_LARGE`.
     maxPayload: options.server.limits.maxFrameBytes * 2,
     handleProtocols: (protocols) => (protocols.has(RACP_WS_SUBPROTOCOL) ? RACP_WS_SUBPROTOCOL : false),

@@ -137,7 +137,7 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
         });
       },
     });
-    current = { agentHost, server, acceptor: createRacpSocketAcceptor({ server, log: deps.log }) };
+    current = { agentHost, server, acceptor: createRacpSocketAcceptor({ server, log: deps.log, compress: true }) };
     void feed.start();
     return current;
   }

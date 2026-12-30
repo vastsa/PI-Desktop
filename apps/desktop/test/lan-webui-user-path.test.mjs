@@ -363,6 +363,35 @@ test("a paired browser can switch only to configured chat models in an idle loca
   assert.equal(sessions.find(({ id }) => id === "s-tmp").modelId, undefined);
 });
 
+test("choosing a model or reasoning level waits for the session lock and leaves it free", { timeout: 10_000 }, async (t) => {
+  const { phone, conversation, workspaceDeps, calls } = await setup(t);
+  const configured = () => calls.filter(([channel]) => channel === "configure").length;
+  const lockIsFree = async () => (await workspaceDeps.acquireSessionOperation("s-a1"))();
+
+  const { revision } = await phone.call("session/models", { sessionId: "s-a1" });
+  const release = await workspaceDeps.acquireSessionOperation("s-a1");
+  const selecting = phone.call("session/selectModel", { sessionId: "s-a1", providerId: "local-ai", modelId: "steady-chat", revision });
+  await conversation("s-a1");
+  assert.equal(configured(), 0, "another operation on the session goes first");
+  release();
+  await selecting;
+  await lockIsFree();
+
+  const { thinking } = await conversation("s-a1");
+  await phone.call("session/selectThinking", { sessionId: "s-a1", level: "high", revision: thinking.revision });
+  await lockIsFree();
+  assert.equal(configured(), 2);
+
+  // Desktop's own channel still takes the lock itself.
+  const held = await workspaceDeps.acquireSessionOperation("s-a1");
+  const configuring = workspaceDeps.invoke("configure", ["s-a1", { mode: "agent", providerId: "local-ai", modelId: "swift-chat" }]);
+  await conversation("s-a1");
+  assert.equal(configured(), 2);
+  held();
+  await configuring;
+  assert.equal((await conversation("s-a1")).modelLabel, "swift-chat");
+});
+
 test("a paired browser can choose the reasoning level the current model accepts", async (t) => {
   const { phone, conversation, bridge, activeTurns, calls } = await setup(t);
   const read = async () => (await conversation("s-a1")).thinking;

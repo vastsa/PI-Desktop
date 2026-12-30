@@ -812,7 +812,13 @@ test("a phone answers a question, keeping the answer through a refresh", { timeo
     own.value = "Keep it small";
     own.dispatchEvent(new Event("input"));
     const before = document.querySelector(".messages");
-    links.at(-1).options.onChange({});
+    const link = links.at(-1);
+    const call = link.call;
+    link.call = async (operation, ...input) => {
+      const answer = await call(operation, ...input);
+      return operation === "session/conversation" ? { ...answer, liveText: "Still here" } : answer;
+    };
+    link.options.onChange({});
     await wait(() => document.querySelector(".messages") !== before, "refresh");
     result.kept = [document.getElementById("answer-0-0").checked, document.getElementById("answer-1").value, document.activeElement?.id];
     tap(submit());
@@ -1052,6 +1058,7 @@ test("late history stays with its chat while the current chat can page through a
       links.at(-1).options.onChange({});
       await wait(() => older() && older() !== button);
     };
+    let reads = 0;
     const pages = new Map();
     {
       const connect = LanRacp.connect;
@@ -1066,7 +1073,8 @@ test("late history stays with its chat while the current chat can page through a
             }));
           }
           const value = await call(operation, params, key);
-          if (operation === "session/conversation") value.messages.nextCursor = id === "s-a1" ? "80" : "40";
+          // New text every time, so each refresh rebuilds the page.
+          if (operation === "session/conversation") Object.assign(value, { liveText: "part " + (reads += 1) }).messages.nextCursor = id === "s-a1" ? "80" : "40";
           return value;
         };
         return link;
@@ -1923,4 +1931,54 @@ test("a first message with a file survives a failed start and makes one conversa
   assert.deepEqual(result.leftover, []);
   assert.equal(fake.calls.filter(([channel]) => channel === "create").length, 1);
   assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text, params.input.attachments.map(({ name }) => name)]), [["s-new-1", "Read this", ["notes.txt"]]]);
+});
+
+/** As `inConversation`, with the page's connection in `links`. */
+const onLink = (script) => inConversation(script).replace("(async () => {", () => `(async () => {\n${trackLinks}`);
+
+test("a slow link still shows a busy conversation, and quiet notices leave it alone", { timeout: 60_000 }, async (t) => {
+  const { result } = await runPhone(t, onLink(String.raw`
+    const link = links.at(-1);
+    const call = link.call;
+    let revision = 0;
+    let reads = 0;
+    link.call = async (operation, ...input) => {
+      const answer = await call(operation, ...input);
+      if (operation !== "session/conversation") return answer;
+      reads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return { ...answer, liveText: "part " + revision };
+    };
+    // Notices arrive faster than one read completes, as while an answer streams.
+    const notices = setInterval(() => { revision += 1; link.options.onChange({ sessionId: "s-a1" }); }, 100);
+    await wait(() => /part \d/.test(document.querySelector(".messages").textContent), "streamed text");
+    location.hash = "#/s/s-b1";
+    await wait(() => document.getElementById("app").dataset.view === "chat:s-b1", "the other conversation");
+    clearInterval(notices);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const settled = document.querySelector(".messages");
+    const before = reads;
+    link.options.onChange({ sessionId: "s-b1" });
+    await wait(() => reads > before, "a quiet notice");
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const quiet = document.querySelector(".messages") === settled;
+    revision += 1;
+    link.options.onChange({ sessionId: "s-b1" });
+    await wait(() => document.querySelector(".messages") !== settled, "a real change");
+    return JSON.stringify({ quiet });`), { scan: true });
+  assert.deepEqual(result, { quiet: true });
+});
+
+test("the model chooser closes once the choice is saved, however slow the page is", { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, onLink(String.raw`
+    tap(await wait(() => document.getElementById("model-trigger"), "model control"));
+    const option = await wait(() => [...document.querySelectorAll("dialog[open] .model-options button")].find((node) => /Swift/.test(node.textContent)), "models");
+    const link = links.at(-1);
+    const call = link.call;
+    link.call = (operation, ...input) => operation === "session/conversation" ? new Promise(() => {}) : call(operation, ...input);
+    tap(option);
+    await wait(() => !document.querySelector("dialog[open]"), "chooser closed");
+    return JSON.stringify({ usable: !document.getElementById("model-trigger").disabled });`), { scan: true });
+  assert.deepEqual(result, { usable: true });
+  assert.equal(fake.sessions.find(({ id }) => id === "s-a1").modelId, "swift-chat");
 });

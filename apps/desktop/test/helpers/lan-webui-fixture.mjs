@@ -10,6 +10,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "ts-import-hooks.mjs")));
 const { createAgentHostBridge } = await import("../../electron/main/agent-host-bridge.ts");
 const { createDesktopRacpHost } = await import("../../electron/main/racp-host/index.ts");
+const { registerSessionConfigureIpc } = await import("../../electron/main/ipc/session-configure-ipc.ts");
+const { createSessionCoordination } = await import("../../electron/main/runtime/session-coordination.ts");
 const { IPC, RACP_WS_PATH } = await import("@pi-desktop/shared");
 const { RacpClient, webSocketTransport } = await import("@pi-desktop/racp-client");
 const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
@@ -125,6 +127,14 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
       if (method === "session.queuePush") return { entry: { ...params, position: 1, steerAttempted: false, createdAt: new Date().toISOString() } };
       if (method === "session.queueRemove") return { removed: true };
       if (method === "session.list") return { sessions };
+      if (method === "session.configure") {
+        const { id, ...config } = params;
+        calls.push(["configure", [id, config]]);
+        const session = sessions.find((s) => s.id === id);
+        const { providerId, modelId, thinkingLevel } = config;
+        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
+        return { session };
+      }
       if (method === "providers.list") return { providers };
       if (method === "settings.get") return { imageGeneration: { providerId: "local-ai", modelId: "gpt-image-1" } };
       if (method === "session.get") {
@@ -242,11 +252,21 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
       bucket[entry.key] = { ...(bucket[entry.key] ?? {}), ...entry.patch };
     },
   };
+  // Desktop's own session lock and configuration handler: the lock is not reentrant.
+  const { acquireSessionOperation } = createSessionCoordination({ activeTurns, getMainWindow: () => null, getViewingSessionId: () => null });
+  let configureChannel;
+  const { configureHeldSession } = registerSessionConfigureIpc({
+    registrar: { handle: (_channel, handler) => { configureChannel = handler; } },
+    getHost: () => host, getSidecar: () => null, activeTurns, acquireSessionOperation,
+    plugins: { broadcastEvent() {} }, modeCatalog: { snapshotFor: async () => undefined },
+    sessionCapabilityContext: async () => ({ providers, defaults: {} }), enrichSession: (session) => session,
+  });
   const workspaceDeps = {
     getHost: () => host,
     getBridge: () => bridge,
-    channels: { sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename" },
-    acquireSessionOperation: async () => () => {},
+    channels: { sessionRename: "rename", projectGroupRename: "groupRename" },
+    acquireSessionOperation,
+    configureHeldSession,
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
     // Unpinned sessions run the saved default, Steady; Swift has no reasoning control.
     async readThinkingTarget({ providerId, modelId }) {
@@ -257,17 +277,12 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
     },
     activeTurns,
     async invoke(channel, args) {
+      if (channel === "configure") return configureChannel(...args);
       calls.push([channel, args]);
       if (channel === "create") {
         const id = `s-new-${++created}`;
         sessions.push({ id, title: "", projectPath: args[0].projectPath ?? null, mode: "agent", updatedAt: "2026-11-09" });
         return { session: { id } };
-      }
-      if (channel === "configure") {
-        const [id, { providerId, modelId, thinkingLevel }] = args;
-        const session = sessions.find((s) => s.id === id);
-        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
-        return { session };
       }
       if (channel === "rename") {
         const session = sessions.find((s) => s.id === args[0]);
