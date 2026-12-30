@@ -953,24 +953,25 @@ fixtures; do not use a user's running instance.
 
 - **Preconditions:** Desktop and two paired browsers can view an ordinary local
   Agent session. Use a deterministic fixture that prompts for Bash or Write;
-  keep a Plan/Goal session for the Desktop-only case.
+  prepare a Plan waiting for approval, a question and an Expert confirmation.
 - **Steps:** Pair the first browser, send a prompt under Ask, allow one request
   and deny the next with a follow-up draft present. Race a Desktop answer,
   retry the same request, open the session on a
   second browser, and lower the device below **Operate and approve**. Check
-  the saved preference with a Desktop restart. Start a Desktop turn and view a
-  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  the saved preference with a Desktop restart. Start a Desktop turn and
+  decide its request from the browser. Read a long Plan, pick a permission mode
+  and approve it. Repeat the phone send under Accept Edits, Auto,
   and Inherit with Auto as the Desktop default. Check queued delivery after a
   mode change, delegated work, and a decision after its originating turn ends.
-  Where ordinary browser input is supported, answer a typed choice question
-  and race a second answer from Desktop; only the first valid answer wins.
-- **Expected:** Pairing enables one-time decisions for supported requests in
-  the device's own live turns. The card shows the operation label. Allow runs
+  Answer a question with a choice and an own text while a refresh arrives, and
+  race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** A device with the approver role sees every pending request with
+  its tool, risk, reason and arguments, whoever started the turn. Allow runs
   the fixture once, and Deny prevents it from running. The first valid
   decision wins. Drafts and Desktop navigation stay intact. A revoked or
-  lowered device and a settled request cannot run anything. Plan/Goal,
-  Desktop-originated requests, and requests from a device without the approver
-  role show no card in the browser. The page has no control for remembered grants or
+  lowered device and a settled request cannot run anything. A
+  device without the role sees that the conversation waits, and no content. A
+  refresh keeps the half-written answer, focus and reading position. The page has no control for remembered grants or
   changing the permission mode. Accept Edits allows in-workspace writes and
   prompts for Bash. Explicit or inherited Auto lets both run. Queued work
   follows the live Desktop policy within its recorded ceiling. A Host that

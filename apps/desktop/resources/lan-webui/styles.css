@@ -885,12 +885,6 @@ main:has(> .fab)::after {
 .msg.tool .icon {
   color: var(--ds-text-muted);
 }
-.msg.tool > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* Content that arrives while the reader watches settles in; nothing else moves. */
 .messages > .enter {
   animation: rise-in var(--motion-duration-normal) var(--motion-ease-out) both;
@@ -1178,6 +1172,27 @@ main:has(> .fab)::after {
 .steps[open] .steps-list {
   animation: fade-in var(--motion-duration-normal) var(--motion-ease-out);
 }
+.tool-name {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm-plus);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-failed {
+  flex: none;
+  color: var(--ds-error);
+}
 .steps-list .msg.tool {
   min-height: 30px;
   padding: 4px 12px;
@@ -1299,36 +1314,137 @@ main:has(> .fab)::after {
   background-clip: padding-box;
   font-size: var(--text-md-plus);
 }
-.approval-card {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-}
-.approval-copy {
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-.approval-copy h2 {
-  margin: 0;
-  color: var(--ds-text-primary);
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-.approval-copy p {
-  margin: 4px 0 0;
-  font-size: var(--text-md-plus);
-}
-.approval-actions {
+/* What the agent waits for. The body scrolls, so the buttons stay in reach. */
+.decision {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-inline-start: auto;
+  flex-direction: column;
+  max-height: calc(var(--viewport-h, 100dvh) * 0.62);
+  border-radius: var(--radius-xl);
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: var(--ds-elevation-stroke), var(--ds-shadow-float);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
 }
-.approval-actions button {
-  min-width: var(--tap);
-  min-height: var(--tap);
+.decision-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 0;
+}
+.decision-head h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.decision-badge {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.decision-badge.risk-medium {
+  color: var(--ds-warning);
+}
+.decision-badge.risk-high {
+  color: var(--ds-error);
+}
+.decision-intro {
+  margin: 4px 0 0;
+  padding: 0 16px;
+  color: var(--ds-text-secondary);
+}
+.decision-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 16px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.decision-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.decision-label {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.decision-detail pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.decision-detail pre.removed {
+  background: color-mix(in oklab, var(--ds-error) 12%, transparent);
+}
+.decision-detail pre.added {
+  background: color-mix(in oklab, var(--ds-success) 12%, transparent);
+}
+.decision-question {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
+}
+.decision-question legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+label.decision-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--tap);
+  margin: 0;
+  padding: 6px 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base-plus);
+  font-weight: var(--font-weight-normal);
+  cursor: pointer;
+}
+.decision-option input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  box-shadow: none;
+  -webkit-appearance: auto;
+  appearance: auto;
+  accent-color: var(--ds-accent);
+}
+.decision-option small {
+  display: block;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.decision-text {
+  min-height: var(--tap);
+  margin-top: 4px;
+}
+.decision-actions {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px 16px;
+}
+.decision-actions button {
+  flex: 1;
+  min-height: var(--tap);
 }
 .queue {
   display: flex;

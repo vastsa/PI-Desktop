@@ -8,7 +8,7 @@ const MAX_PENDING = 50;
 export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organization, changed, log }: {
   getHost: () => HostRpc | null;
   agentHost: AgentHost;
-  runtime: Pick<RuntimeService, "liveTurns" | "isTurnDispatchable">;
+  runtime: Pick<RuntimeService, "liveTurns">;
   launch: Pick<HeadlessLaunchResolver, "modelTarget">;
   organization: LanOrganizationStore;
   /** Tell every client that a project, or one conversation, looks different. */
@@ -58,7 +58,6 @@ export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organ
     readCachedModels: async (providerId) => (await call<{ models?: ModelInfo[] }>("providers.listModels", { providerId })).models ?? [],
     readThinkingTarget: (session) => launch.modelTarget(session),
     activeTurns: runtime.liveTurns,
-    isTurnDispatchable: (sessionId, turnId) => runtime.isTurnDispatchable(sessionId, turnId),
     notifyDesktop: changed,
   });
 }

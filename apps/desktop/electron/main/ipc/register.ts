@@ -737,7 +737,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
         projectGroupRename: IPC.invoke.projectGroupRename,
       },
       activeTurns,
-      isTurnDispatchable,
     },
   });
 

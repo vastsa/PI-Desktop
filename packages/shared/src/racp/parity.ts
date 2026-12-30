@@ -2,6 +2,7 @@
  * How every Desktop IPC channel relates to RACP (ADR racp-unified-control).
  *
  * A new channel must be classified here: an unclassified one fails typecheck.
+ * Bind it to an operation, or decide with a reason that it has none.
  * Not re-exported from the package entry, because only Hosts and tests need it.
  */
 import type { IPC } from "../protocol.js";
@@ -308,13 +309,6 @@ export const COVERED_CHANNELS = {
   marketReviews: "market/reviews",
 } as const satisfies Partial<Record<InvokeChannel, RacpOperation>>;
 
-/**
- * Channels that still need an operation, with its planned name. This list only
- * shrinks: move a channel to `COVERED_CHANNELS` when its operation lands.
- */
-export const PENDING_CHANNELS = {
-} as const satisfies Partial<Record<InvokeChannel, string>>;
-
 /** Each client does this on its own platform. */
 export const CLIENT_CHANNELS = [
   "appOpenFeedback", "appGetOnboarding", "appDismissOnboarding", "systemFontsList", "browserOpenExternal",
@@ -402,7 +396,6 @@ export const ALL_CHANNELS_CLASSIFIED: {
   invoke: Unclassified<
     InvokeChannel,
     | keyof typeof COVERED_CHANNELS
-    | keyof typeof PENDING_CHANNELS
     | (typeof CLIENT_CHANNELS)[number]
     | (typeof SHELL_CHANNELS)[number]
     | (typeof RETIRED_CHANNELS)[number]

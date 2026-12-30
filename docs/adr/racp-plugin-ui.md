@@ -1,6 +1,6 @@
 # ADR: Use plugin interfaces from a paired device
 
-- Status: Accepted for implementation
+- Status: Accepted
 - Date: 2026-12-30
 - Decision: D696
 - Related: [Unified control](racp-unified-control.md), [Embedded browser](racp-embedded-browser.md), [ADR 0104](0104-plugin-contributed-work-panel-views.md), [View scope](plugin-view-placement-and-scope.md), [Context cards](plugin-session-context-cards.md)

@@ -81,6 +81,28 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
     workspace.ingest(envelope);
     return requestId;
   }
+  const deliver = (sessionId, event) => {
+    const envelope = { sessionId, turnId: activeTurns.get(sessionId), ts: Date.now(), event };
+    bridge.ingest(envelope);
+    workspace.ingest(envelope);
+    racpHost.observeEvent(IPC.event.agentMessage, envelope);
+  };
+  const answers = [];
+  const confirmations = [];
+  /** The agent asks the person; `questions` as the asktool sends them. */
+  function ask(sessionId, questions) {
+    const requestId = `ask-${++permissionSequence}`;
+    deliver(sessionId, { type: "asktool_request", request: { requestId, sessionId, toolCallId: `call-${permissionSequence}`, questions } });
+    return requestId;
+  }
+  const plans = [];
+  /** A Plan or Goal handed in for approval, as host-core stores it. */
+  function propose(sessionId, { kind = "plan", title = "Add login", markdown = "# Steps\n\n1. Write the test", question = "Start with this?" } = {}) {
+    const id = `proposal-${++permissionSequence}`;
+    plans.push({ id, sessionId, kind, title, markdown, question, plan: markdown, turnId: "t", toolCallId: "c", version: 1, status: "pending" });
+    deliver(sessionId, { type: "planning_state", state: "awaiting_approval", kind, proposalId: id, title, question, version: 1 });
+    return id;
+  }
   const recorded = new Map();
   const providers = [
     { id: "local-ai", name: "Local AI", enabled: true, authKind: "none", models: [
@@ -97,6 +119,8 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
       if (method === "projects.list") return { projects: [] };
       if (method === "permissions.pending") return { requests: permissions.get(params.sessionId) ?? [] };
       if (method === "session.containsMessage") return { exists: false, contains: false };
+      if (method === "experts.confirmations.list") return { confirmations };
+      if (method === "plans.pending") return { plans: plans.filter(({ sessionId }) => sessionId === params.sessionId) };
       if (method === "session.queueList") return { entries: [] };
       if (method === "session.queuePush") return { entry: { ...params, position: 1, steerAttempted: false, createdAt: new Date().toISOString() } };
       if (method === "session.queueRemove") return { removed: true };
@@ -113,7 +137,7 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
             messages: [...(params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
               { id: "m1", role: "user", content: "hello" },
               { id: "m2", role: "assistant", content: "hi there" },
-              { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash" },
+              { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash", toolArgs: { command: "pnpm test" }, toolStatus: "error" },
               { id: "m4", role: "assistant", content: "nested", parentToolCallId: "t1" },
             ]), ...(recorded.get(params.id) ?? [])],
           },
@@ -188,6 +212,15 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
           endTurn(request.sessionId);
           return { ok: true };
         }
+        if (channel === IPC.invoke.askToolResolve) {
+          answers.push(request);
+          return { ok: true };
+        }
+        if (channel === IPC.invoke.plansResolve) {
+          plans.splice(plans.findIndex(({ id }) => id === request.proposalId), 1);
+          decisions.push(request);
+          return { ok: true };
+        }
         if (channel === IPC.invoke.toolResolvePermission) return workspaceDeps.invoke("resolveTool", [request]);
         throw new Error(`unexpected runtime call ${channel}`);
       },
@@ -223,7 +256,6 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
         : { ...target, supportsReasoning: false, supportedThinkingLevels: ["off"], defaultThinkingLevel: null };
     },
     activeTurns,
-    isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
       calls.push([channel, args]);
       if (channel === "create") {
@@ -309,7 +341,7 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
     devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
     apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
   });
-  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
+  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, answers, confirmations, requestToolPermission, ask, propose, endTurn, recorded, handlers, logs };
 }
 
 /** The page's RACP client: a browser sends its cookie and Origin by itself. */
