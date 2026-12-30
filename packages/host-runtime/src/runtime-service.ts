@@ -122,6 +122,8 @@ function errorCodeOf(error: unknown): string | undefined {
  */
 export class RuntimeService implements RuntimePort {
   private readonly activeTurns = new Map<string, string>();
+  /** The running turn of each session, by the runtime's own id. */
+  readonly liveTurns: ReadonlyMap<string, string> = this.activeTurns;
   private readonly turnFinalizations = new Map<string, Promise<void>>();
   private readonly pendingAbortReasons = new Map<string, TurnEndReason>();
   private readonly sessionOperations = new Map<string, Promise<void>>();
@@ -622,7 +624,7 @@ export class RuntimeService implements RuntimePort {
     return this.activeTurns.get(id) === turn;
   }
 
-  private isTurnDispatchable(sessionId: string, turnId: string | null | undefined): boolean {
+  isTurnDispatchable(sessionId: string, turnId: string | null | undefined): boolean {
     if (!this.isActiveTurn(sessionId, turnId)) return false;
     const key = turnKey(sessionId.trim(), String(turnId).trim());
     return !this.pendingAbortReasons.has(key) && !this.turnFinalizations.has(key);

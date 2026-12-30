@@ -252,7 +252,7 @@ Desktop becomes a Host. Slices land in this order, each releasable on its own:
 | U3 WebUI | Session and workspace operations; the page moves to `RACP-WS`; private REST and SSE removed | E2E-269 to E2E-277 pass and paired browsers stay paired |
 | U4 Domains | Models and settings, capabilities, plugins, automation and system | No bound or upload channel remains on the pending list |
 | U5 Media | Embedded browser, live voice, plugin UI, each after its own ADR | Each has its own acceptance scenario |
-| U6 `pi-host` | Shared operations and optional direct listening | The app completes a session against `pi-host` |
+| U6 `pi-host` | Shared operations and optional direct listening | A client completes a session against `pi-host` with the catalog Desktop offers |
 
 U5 depends only on U2 and may run beside U4. The listener stays off by default
 throughout.
