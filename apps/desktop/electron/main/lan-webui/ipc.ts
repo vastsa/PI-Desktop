@@ -6,6 +6,7 @@ import { onConfirmedQuit } from "../bootstrap/confirmed-quit";
 import type { IpcRegistrar } from "../ipc/types";
 import { createDesktopRacpHost } from "../racp-host";
 import type { RemoteBrowser } from "../racp-host/browser";
+import type { RemoteLiveVoice } from "../racp-host/live-voice";
 import { setRacpObserver } from "../racp-host/tap";
 import { lanWebUiAssets } from "./assets";
 import { createLanWebUiService } from "./service";
@@ -26,6 +27,7 @@ export function registerLanWebUiIpc(options: {
   getAgentHost(): AgentHost | null;
   encryption: EncryptionPort;
   browser: RemoteBrowser;
+  liveVoice?: RemoteLiveVoice;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
 }): void {
@@ -41,6 +43,7 @@ export function registerLanWebUiIpc(options: {
         dataDir: options.dataDir,
         version: APP_VERSION,
         encryption: options.encryption,
+        liveVoice: options.liveVoice,
         browser: { pages: options.browser, shrink: shrinkPicture },
         getAgentHost: options.getAgentHost,
         getHost: options.workspace.getHost,

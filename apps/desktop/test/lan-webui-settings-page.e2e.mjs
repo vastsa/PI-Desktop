@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { IPC } from "@pi-desktop/shared";
 import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 import { webui } from "./helpers/lan-webui-fixture.mjs";
+import { remoteLiveVoice } from "./helpers/remote-live-voice.mjs";
 
 const { settingsPageAssets } = await import("../electron/main/lan-webui/settings-assets.ts");
 const renderer = join(dirname(fileURLToPath(import.meta.url)), "../out/renderer");
@@ -45,7 +46,7 @@ const helpers = String.raw`
 `;
 
 /** Pair in the page, open Settings and run `script` there; `shots` saves pictures for review. */
-async function open(t, script, { roles, prepare, width = 390, height = 844 } = {}) {
+async function open(t, script, { roles, prepare, liveVoice, width = 390, height = 844 } = {}) {
   assert.ok(assets.has("/settings.html"), "run electron-vite build first");
   const settings = { theme: "dark", enterToSend: true, defaultMode: "agent", defaultPermissionMode: "ask", defaultProviderId: "local-ai", defaultModelId: "steady-chat" };
   const provider = {
@@ -79,7 +80,7 @@ async function open(t, script, { roles, prepare, width = 390, height = 844 } = {
   const tasks = [{ id: "task-1", title: "Nightly check", prompt: "Look for regressions", cadence: "daily", schedule: { hour: 9, minute: 0, weekday: 0 }, mode: "agent", enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01", nextRunAt: "2030-01-01T09:00:00Z", workspacePath: "/work/a", permissionMode: "ask" }];
   const runs = [{ id: "run-1", taskId: "task-1", sessionId: "s-a1", status: "completed", errorCode: null, startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:01:00Z" }];
   const uploaded = [];
-  const fixture = await webui(t, { assets });
+  const fixture = await webui(t, { assets, liveVoice });
   fixture.handlers.set({
     [IPC.invoke.settingsGet]: () => ({ ...settings }),
     [IPC.invoke.settingsSet]: (patch) => { Object.assign(settings, patch); return { ok: true }; },
@@ -196,6 +197,8 @@ const { writeFileSync } = require("node:fs");
 const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.commandLine.appendSwitch("lang", "en-US");
+for (const name of ["use-fake-device-for-media-stream", "use-fake-ui-for-media-stream"]) app.commandLine.appendSwitch(name);
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: ${width}, height: ${height}, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   const { webContents } = window;
@@ -527,6 +530,28 @@ test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, a
   assert.deepEqual(uploaded, ["# Review", "package"]);
   assert.ok(results[1].quiet, "choosing nothing installs nothing");
   for (const { overflow } of results) assert.ok(overflow <= 0);
+});
+
+test("a phone calls with its own microphone, is heard, hears the answer and hangs up", { timeout: 60_000 }, async (t) => {
+  const liveVoice = remoteLiveVoice();
+  const press = (label) => `(await wait(() => [...document.querySelectorAll(".webui-voice button")].find((button) => ${label}.test(button.innerText.trim()) && !button.disabled), "${label}")).click();`;
+  const { results, problems } = await open(t, [
+    `await wait(() => document.querySelector(".model-provider-row"), "the page"); location.hash = "#voice=s-a1";
+     await wait(() => [...document.querySelectorAll(".webui-voice button")].some((button) => !button.disabled), "a call can start");
+     const small = [...document.querySelectorAll(".webui-voice button")].filter((button) => button.getBoundingClientRect().height < 44).length;
+     return { small, overflow: overflow(), text: document.querySelector(".webui-voice").innerText };`,
+    `${press("/^Start/")} ${press("/^Unmute|^Turn on|microphone/i")} await wait(() => document.querySelector(".webui-voice-transcript")?.innerText.includes("I hear you"), "the answer");
+     await new Promise((resolve) => setTimeout(resolve, 1500));
+     return { overflow: overflow(), text: document.querySelector(".webui-voice").innerText, target: document.querySelector(".webui-voice-target").getAttribute("href") };`,
+    `${press("/^(End|Hang)/i")} await wait(() => document.querySelector(".webui-voice").dataset.state === "idle", "the end"); await new Promise((resolve) => setTimeout(resolve, 300)); return { text: document.querySelector(".webui-voice").innerText };`,
+  ], { liveVoice });
+  assert.deepEqual(problems, []);
+  assert.deepEqual([results[0].small, results[0].overflow > 0, results[1].overflow > 0], [0, false, false]);
+  assert.equal(results[1].target, "/#/s/s-a1");
+  assert.ok(liveVoice.state.heard > 24_000, `speech kept arriving: ${liveVoice.state.heard}`);
+  for (const { text } of results) assert.doesNotMatch(text, /LIVE_|liveVoice\.|lan:/, "no failure and no bare key");
+  assert.equal(liveVoice.service.hasActiveCall(), false);
+  assert.deepEqual(liveVoice.state.closed, ["user-ended"]);
 });
 
 test("a device without Full control is told so and reads nothing", { timeout: 60_000 }, async (t) => {

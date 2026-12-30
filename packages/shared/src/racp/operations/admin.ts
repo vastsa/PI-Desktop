@@ -11,6 +11,7 @@ import { capabilityOperations } from "./capabilities.js";
 import { pluginOperations } from "./plugins.js";
 import { agentWorkOperations } from "./agent-work.js";
 import { browserOperations } from "./browser.js";
+import { liveVoiceOperations } from "./live-voice.js";
 import { conversationOperations } from "./conversations.js";
 import { projectOperations } from "./projects.js";
 import { scheduledOperations } from "./scheduled.js";
@@ -63,6 +64,7 @@ export const adminOperations = {
   ...conversationOperations,
   ...agentWorkOperations,
   ...browserOperations,
+  ...liveVoiceOperations,
   ...configSyncOperations,
   ...remoteHostOperations,
   "provider/list": defineOperation({

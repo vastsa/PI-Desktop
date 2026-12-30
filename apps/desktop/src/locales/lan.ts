@@ -91,6 +91,7 @@ export const lanEn = {
     pasteAgain: "That address does not belong to this sign-in. Copy the full address of the last page and try again:",
     ownerOnly: "This device cannot change settings. Give it Full control on the computer under LAN WebUI or Public WebUI.",
     failed: "Settings could not be loaded. Reload the page.",
+    voiceNeedsHttps: "Browsers offer the microphone only on HTTPS pages. Open this site through Public WebUI.",
   },
 };
 
@@ -186,5 +187,6 @@ export const lanZh: typeof lanEn = {
     pasteAgain: "这个网址不属于本次登录。请复制最后那个页面的完整网址后重试：",
     ownerOnly: "此设备不能修改设置。请在电脑的局域网 WebUI 或公网 WebUI 中将其设为“完全控制”。",
     failed: "设置加载失败，请刷新页面。",
+    voiceNeedsHttps: "浏览器只允许 HTTPS 页面使用麦克风。请通过公网 WebUI 打开此网站。",
   },
 };
