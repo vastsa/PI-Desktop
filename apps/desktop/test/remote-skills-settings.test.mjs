@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { createElement } from "react";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
+import { slotSsr } from "./helpers/slot-ssr.mjs";
 
 // Exercise the actual handlers without loading Electron or opening a native picker.
 const stubs = new Map([
@@ -44,6 +46,17 @@ function fixture() {
   registerAgentImportIpc(deps);
   return { calls, invoke: (key, input) => handlers.get(IPC.invoke[key])(input) };
 }
+
+test("read-only Skills headers follow the remote directory, not the desktop OS", async t => {
+  const ssr = await slotSsr(t);
+  const { RemoteProjectSkills } = await ssr.load("/src/components/settings/RemoteProjectSkills.tsx");
+  const render = directory => ssr.render(createElement(RemoteProjectSkills, {
+    directory, visible: [], remote: { skills: [], busy: false },
+  }));
+  assert.ok(render("\\\\server\\share\\").includes('title="\\\\server\\share\\.agents\\skills"'));
+  assert.ok(render("/srv/repo/").includes('title="/srv/repo/.agents/skills"'));
+  assert.doesNotMatch(render(undefined), /\.agents/);
+});
 
 test("only remote project lists use the remote binding; old hosts never fall back", async () => {
   const { calls, invoke } = fixture();

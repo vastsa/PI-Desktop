@@ -2405,7 +2405,9 @@ this does not claim an installed full-app settings journey.
   bottom/global entry. The completion opens nothing: the panel keeps whatever
   the user left it showing, and Review appears only after the user opens it.
   Every review card, inline and in the Review tab, is
-  collapsed by default and expands on demand. The Review tab lists A's
+  collapsed by default and expands on demand. With recorded root `C:\repo`
+  and relative path `src/app.ts`, the inline card and the Review file tooltip
+  both show `C:\repo\src\app.ts`. The Review tab lists A's
   chronological recorded changes, independent of Git status, repository
   presence, commit state, focus refresh,
   or workspace switching. Added, modified, and deleted statuses plus line

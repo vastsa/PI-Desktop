@@ -19,6 +19,19 @@ test("workspace-relative review paths resolve against the recorded root", () => 
   );
 });
 
+test("review labels use the recorded root's separators throughout nested paths", () => {
+  for (const [root, path, expected] of [
+    ["F:\\Python\\sample_server", "src/app.ts", "F:\\Python\\sample_server\\src\\app.ts"],
+    ["D:\\", "src/app.ts", "D:\\src\\app.ts"],
+    ["D:/repo", "src\\app.ts", "D:/repo/src/app.ts"],
+    ["\\\\host\\share/project/", "src/app.ts", "\\\\host\\share\\project\\src\\app.ts"],
+    ["/", "src/app.ts", "/src/app.ts"],
+    ["/home/a\\b/", "src/a\\b.ts", "/home/a\\b/src/a\\b.ts"],
+  ]) {
+    assert.equal(reviewChangeAbsolutePath({ root, path }), expected);
+  }
+});
+
 test("absolute review paths are returned untouched for every root kind", () => {
   const windows = "C:" + BS + "temp" + BS + "out.txt";
   for (const path of ["D:/ACE_Data/season.yaml", windows, "/etc/hosts"]) {

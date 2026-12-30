@@ -11,6 +11,7 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 const root = repositoryRoot();
 const here = dirname(fileURLToPath(import.meta.url));
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
+const projectPath = "F:\\Python\\sample_server\\";
 
 const fixtureSource = String.raw`
 import React from "react";
@@ -24,10 +25,10 @@ import { SettingsPage } from "../../apps/desktop/src/features/settings/SettingsP
 import { ToastHost } from "../../apps/desktop/src/components/Toast";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
-const projectPath = "/tmp/pi-settings-inline-import-project";
+const projectPath = ${JSON.stringify(projectPath)};
 const candidate = {
   source: "claude-code",
-  sourcePath: projectPath + "/.mcp.json",
+  sourcePath: projectPath + ".mcp.json",
   id: "fixture-project-server",
   rawKey: "fixture-project-server",
   label: "Workspace Fixture MCP",
@@ -155,6 +156,10 @@ function buttons() {
 function buttonByLabel(label) {
   return buttons().find((button) => button.textContent.trim() === label);
 }
+function groupPaths() {
+  return [...document.querySelectorAll("code.agent-capability-group-path")]
+    .map((node) => [node.textContent, node.title]);
+}
 async function waitFor(predicate, message) {
   for (let attempt = 0; attempt < 90; attempt += 1) {
     await settle();
@@ -170,6 +175,7 @@ window.settingsInlineMcpImportProbe = async () => {
       .find((node) => node.textContent.trim() === "imagegen"),
     "Bundled imagegen skill did not appear in Settings",
   );
+  const skillPaths = groupPaths();
   const builtinRow = requireNode(
     [...document.querySelectorAll(".agent-capability-row")]
       .find((row) => row.querySelector(".agent-capability-name")?.textContent.trim() === "imagegen"),
@@ -279,6 +285,8 @@ window.settingsInlineMcpImportProbe = async () => {
   const visibleRow = [...document.querySelectorAll(".agent-capability-row")]
     .find((row) => row.querySelector(".agent-capability-name")?.textContent.trim() === candidate.label);
   return {
+    skillPaths,
+    mcpPaths: groupPaths(),
     builtinToggleState,
     scanCountBeforeExplicitClick,
     scanCalls,
@@ -400,6 +408,10 @@ app.whenReady().then(async () => {
     assert(resultLine, output);
     const result = JSON.parse(resultLine.slice("SETTINGS_INLINE_MCP_IMPORT ".length));
 
+    for (const [paths, folder] of [[result.skillPaths, "skills"], [result.mcpPaths, "servers"]]) {
+      const expected = `F:\\Python\\sample_server\\.agents\\${folder}`;
+      assert.ok(paths.some(([text, title]) => text === expected && title === expected), JSON.stringify(paths));
+    }
     assert.deepEqual(result.builtinToggleState, {
       persisted: {
         channel: "pi-desktop/skill/builtin/setEnabled",
@@ -410,14 +422,14 @@ app.whenReady().then(async () => {
     assert.equal(result.scanCountBeforeExplicitClick, 0, "Expanding the inline panel must not scan");
     assert.equal(result.scanCalls.length, 2, "The explicit scan and post-import refresh should run");
     assert.deepEqual(result.scanCalls[0].input, {
-      projectPath: "/tmp/pi-settings-inline-import-project",
+      projectPath,
     });
     assert.deepEqual(result.runCall.input, {
       level: "project",
-      projectPath: "/tmp/pi-settings-inline-import-project",
+      projectPath,
       items: [{
         source: "claude-code",
-        sourcePath: "/tmp/pi-settings-inline-import-project/.mcp.json",
+        sourcePath: projectPath + ".mcp.json",
         id: "fixture-project-server",
         rawKey: "fixture-project-server",
         label: "Workspace Fixture MCP",
