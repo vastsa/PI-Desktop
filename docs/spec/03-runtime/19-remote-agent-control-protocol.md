@@ -769,7 +769,7 @@ derive from it.
   SSH passwords and pairing codes are write-only and removed from errors. A client
   rereads `configSync/getState` after a `configSync` notice and
   `configSync/progress` after a `configSyncProgress` notice; reading announces
-  nothing. Projects and sessions of a remote host are not offered yet.
+  nothing.
 - `projectGroup/*`, `project/memory*`, `project/remove` and `project/clone` require
   `owner`. A client offers folders from `project/browse`. `project/remove` deletes the
   record and its conversations, never the folder, and is refused while one runs.
@@ -782,6 +782,14 @@ derive from it.
   `session/import*` and `worktree/setupCommand*` require `owner`; the latter is a
   command the Host runs in every new checkout. A session of an SSH host or another
   tool answers `NOT_FOUND`. `worktree/merge` lands only what its `previewToken` showed.
+- `expert/*`, `task/*`, `mode/*`, `extension/*` and `speech/*` follow the same split:
+  `viewer` reads, `controller` changes. `expert/confirmResolve` and
+  `mode/runResolve` decide something that waits, so they require `approver`.
+  `speech/transcribe` takes a recording uploaded to the session, and no speech reply
+  names a file. `voice/*` manages dictation models and requires `owner`.
+- `remoteHost/projects|browseProjects|registerProject|sessions|createSession|syncProviders`
+  and `projectGroup/createRemote` act on a machine this Host controls. They require
+  `owner`, because that machine sees this Host as its owner.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

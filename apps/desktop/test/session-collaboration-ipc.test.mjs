@@ -75,6 +75,7 @@ function harness(read = async () => summary, sidecar = null) {
   const { registerSidebarCollaborationIpc } = load("../electron/main/ipc/sidebar-collaboration-ipc.ts", { "@pi-desktop/shared": shared });
   registerSidebarCollaborationIpc({
     handleWithEvent: (key, handler) => handlers.set(key, handler),
+    handleMainWindow: (key, handler) => handlers.set(key, async (event, ...args) => { assert.equal(event.sender, "main"); return handler(...args); }),
     assertMainWindowSender: (event) => assert.equal(event.sender, "main"),
   }, () => host);
   return { handle, list: handlers.get(IPC.invoke.sessionCollaborationList), calls, clearHost: () => { host = null; } };
