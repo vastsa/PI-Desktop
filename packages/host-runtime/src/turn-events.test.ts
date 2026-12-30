@@ -145,3 +145,44 @@ it("does not confirm steering persistence when the append collides on message id
   expect(outcomes).toEqual([false]);
   expect(emitted.some((envelope) => envelope.event.type === "user_message_persisted")).toBe(false);
 });
+
+it("logs only the failed event's own turn and allowlisted preparation source", async () => {
+  const logs: Array<Record<string, unknown> | undefined> = [];
+  const finished: string[] = [];
+  const emitted: AgentEventEnvelope[] = [];
+  const pipeline = new TurnEventPipeline({
+    getHost: () => null,
+    ownership: {
+      activeTurnId: () => "live",
+      isStaleTerminalEvent: (envelope) => envelope.turnId !== "live",
+      finishTurn: async (_sessionId, _status, _code, { turnId }) => { finished.push(turnId); },
+    },
+    emit: (envelope) => emitted.push(envelope),
+    log: (_level, message, data) => {
+      if (message === "agent turn failed") logs.push(data);
+    },
+  });
+  const cases = [
+    { turnId: "old", code: "INTERNAL", details: { origin: "local", phase: "request-preparation", source: "system-transcript-write" }, source: "system-transcript-write" },
+    { turnId: undefined, code: "INTERNAL", details: { origin: "local", phase: "request-preparation", source: "plugin-authorization" }, source: "plugin-authorization" },
+    { turnId: "live", code: "INTERNAL", details: { origin: "local", phase: "request-preparation", source: "adapter-request-preparation", cause: "synthetic-private-text" }, source: "adapter-request-preparation" },
+    { turnId: "old", code: "INTERNAL", details: { origin: "local", phase: "request-preparation", source: "synthetic-private-text" } },
+    { turnId: "old", code: "INTERNAL", details: { origin: "local", phase: "context-validation", source: "plugin-authorization" } },
+    { turnId: "old", code: "INTERNAL", details: { origin: "provider", phase: "request-preparation", source: "plugin-authorization" } },
+    { turnId: "old", code: "NETWORK_ERROR", details: { origin: "local", phase: "request-preparation", source: "plugin-authorization" } },
+    { turnId: "old", code: "INTERNAL", details: undefined },
+  ] as const;
+  for (const { turnId, code, details } of cases) {
+    pipeline.handle({ sessionId: "s", turnId, ts: 1, event: {
+      type: "error", error: { code, message: "Local request preparation failed.", retriable: false, details },
+    } });
+  }
+  await pipeline.dispose();
+  expect(logs.map((entry) => entry?.turnId)).toEqual(cases.map((entry) => entry.turnId));
+  expect(logs.map((entry) => entry?.details)).toEqual(cases.map((entry) =>
+    "source" in entry ? { origin: "local", phase: "request-preparation", source: entry.source } : undefined,
+  ));
+  expect(JSON.stringify(logs)).not.toContain("synthetic-private-text");
+  expect(finished).toEqual(["live"]);
+  expect(emitted.map((envelope) => envelope.turnId)).toEqual(["live"]);
+});

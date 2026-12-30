@@ -223,16 +223,20 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   authorization (missing, thrown, and revoked on retry); throw in adapter
   payload preparation on the three supported patched adapters. Record error
   events; pass a failed event with an old, missing, then live turn identifier
-  into the real Desktop event persistence and Logger.
+  into the real Desktop event persistence and Logger, and the headless Host
+  turn event pipeline with a recording logger.
 - **Expected:** Every local preparation failure remains `INTERNAL`, terminal,
   with a fixed source identifying its failure site. The synthetic private
   cause text never crosses the event boundary. Provider calls are not sent
   when preparation fails. The NDJSON log uses the event's turn identifier if
   provided and never borrows a newer turn's identifier; a stale or unscoped
-  event cannot finalize the live turn. Unknown sources are omitted.
+  event cannot finalize the live turn. Unknown sources are omitted. The
+  headless Host emits only allowlisted preparation provenance in its existing
+  log format; unrelated failure details remain omitted.
 - **Coverage:** `system-transcript-runtime.test.ts`, `runtime.test.ts`,
-  `hosted-search-estimation.test.ts`, `agent-errors.test.ts`, and
-  `apps/desktop/test/session-turn-ended.test.mjs`.
+  `hosted-search-estimation.test.ts`, `agent-errors.test.ts`,
+  `apps/desktop/test/session-turn-ended.test.mjs`, and
+  `packages/host-runtime/src/turn-events.test.ts`.
 - **Specs:** [Error codes](../../03-runtime/08-error-codes.md#local-request-preparation-failures),
   [Logging](../../03-runtime/09-logging-and-observability.md).
 - **Acceptance:** C (conversation & stream), Quality.
