@@ -32,6 +32,12 @@ export const catalogOperations = {
     role: "viewer", idempotency: "none",
     params: Type.Object({ projectId: Type.Optional(Id), ...ListParams }, strict), result: typed<LanPage<LanSession>>(),
   }),
+  /** Full text of the conversations `session/catalog` lists; `matches` quote the messages found. */
+  "session/search": defineOperation({
+    role: "viewer", idempotency: "none",
+    params: Type.Object({ query: Type.String({ minLength: 1, maxLength: 1000 }), cursor: ListParams.cursor }, strict),
+    result: typed<LanPage<{ session: LanSession; matches: Array<{ messageId: string; role: "user" | "assistant"; snippet: string }> }>>(),
+  }),
   "session/organize": defineOperation({
     role: "controller", idempotency: "key", params: Type.Object({ sessionId: Id, ...change }, strict), result: OkResult,
   }),

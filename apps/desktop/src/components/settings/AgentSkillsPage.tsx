@@ -610,9 +610,9 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
     targetLevel === "project"
       ? t("settings.capabilityCreateInProject")
       : t("settings.capabilityCreateInGlobal");
-  // These open a file dialog on the computer.
-  const importButton = (level: AgentCapabilityLevel) => isRemoteClient() ? null : (
-    (["file", "dir"] as const).map((kind) => (
+  // A browser uploads one file; a folder is chosen on the computer.
+  const importButton = (level: AgentCapabilityLevel) => (
+    (isRemoteClient() ? ["file"] as const : ["file", "dir"] as const).map((kind) => (
       <CapabilityButton
         key={kind}
         busy={rowBusy.isBusy(kind === "dir" ? "import-dir" : "import")}

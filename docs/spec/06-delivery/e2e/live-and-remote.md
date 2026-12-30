@@ -1157,6 +1157,144 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   secrets; `lan-webui-settings-page.e2e.mjs` for the phone page.
 - **Acceptance:** C, E.
 
+### E2E-RACP-plugins: Manage plugins from a phone
+
+- **Preconditions:** A paired phone with Full control; an installed plugin with a
+  key and an ordinary setting, and a reachable marketplace.
+- **Steps:** Open Extensions from Settings. Change the ordinary setting and save.
+  Install a marketplace plugin, review its permissions, stop the download, then
+  install it again. Switch it off and on, and uninstall it. Choose a `.piplug` and a
+  Markdown skill on the phone. Watch the computer.
+- **Expected:** The key is never shown and survives the save. Progress moves on the
+  phone; stopping is not reported as a failure; a failed download names the mirrors
+  it tried. The computer lists the plugin with the accepted permissions. Actions
+  that need a folder or plugin panel on the computer are absent. The uploaded plugin
+  and skill appear on the computer, and its `uploads` directory is empty.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, redaction and
+  install progress; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-scheduled: Manage scheduled tasks from a phone
+
+- **Preconditions:** A paired phone with Full control and a task with a finished run.
+- **Steps:** Open Scheduled from Settings. Read the run, run the task now, pause it,
+  create another task for a project and open a run as a conversation.
+- **Expected:** The computer shows each change and keeps to its own time zone. The
+  run appears without reloading. A device without Full control is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and roles;
+  `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-system: Update and maintain the computer from a phone
+
+- **Preconditions:** A packaged Desktop with an update available, and a paired phone
+  with Full control.
+- **Steps:** Check, download and install the update from Info. Clear the cache from
+  System. Import cookies with and without someone at the computer.
+- **Expected:** Progress moves on the phone. The computer restarts, and the phone
+  reconnects by itself and shows the new version and the empty cache. Moving the
+  storage directory is not offered.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and the order of
+  answer and restart; `lan-webui-settings-page.e2e.mjs` for the phone page and
+  reconnection. A real update stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-attention: See failures and stop computer use from a phone
+
+- **Preconditions:** A paired phone with Full control, computer use enabled, and a
+  conversation whose last turn failed.
+- **Steps:** Open Notifications, open the failure, then clear the list. Start a turn
+  that operates a window, open Settings on the phone and press Stop.
+- **Expected:** The unread count follows Desktop. Stop ends the grant and the turn,
+  and the agent does not ask for another grant.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for notifications,
+  `lan-webui-settings-page.e2e.mjs` for Stop, `racp-admin-operations.test.mjs` for
+  roles. Operating a real window stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
+
+- **Preconditions:** A paired phone with Full control, a storage bucket and a machine
+  reachable over SSH from the computer.
+- **Steps:** Configure sync with a wrong and then the right key, run it, approve a
+  change and restore a revision. Install a remote host with a password, pair another
+  with its code, reconnect and remove one.
+- **Expected:** Progress moves on the phone and the computer shows each change. No
+  key, password or code appears in a reply, notice, error or log.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, secrets and
+  progress; `lan-webui-settings-page.e2e.mjs` for the phone pages. Real storage and
+  SSH stay manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-projects: Manage projects from a phone
+
+- **Preconditions:** A paired phone with Full control and a folder with a repository
+  on the computer.
+- **Steps:** Add the folder, clone another repository, edit a project's folders,
+  instructions and memory, then delete it, once while a conversation in it runs.
+- **Expected:** Only folders below the user's home can be browsed. The computer shows
+  each change. Deleting keeps the folder and is refused while a turn runs.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and clone errors;
+  `lan-webui-settings-page.e2e.mjs` for the phone page. A Windows computer stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-conversation-work: Find, move and merge a conversation from a phone
+
+- **Preconditions:** A paired phone; an isolated session with changes and an active
+  goal in a Git project, and a second project.
+- **Steps:** Search for a word only a message contains and open the result. Pause and
+  resume the goal. Merge the checkout, then repeat with a conflict. Move the
+  conversation to the other project, once while a turn runs.
+- **Expected:** The preview matches what lands. A conflict cannot be merged from the
+  phone. A running conversation is not moved. The computer shows each change.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for the phone page,
+  `racp-admin-operations.test.mjs` for roles and foreign sessions. A real repository
+  stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-browser: Use the computer's browser from a phone
+
+- **Preconditions:** A paired phone with Full control and a conversation whose
+  embedded browser shows a local page. The panel may be hidden on the computer.
+- **Steps:** Open **Browser** from the conversation menu. Tap a button, type into a
+  field, press Enter and swipe. Open a second tab, switch back, then close the tab on
+  the computer. Repeat with a device that has a lower role.
+- **Expected:** Each action shows in the next picture and on the computer. An
+  unchanged page sends no new picture, and nothing is requested once the panel is
+  closed. A closed tab leaves the list. The lower role is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
+- **Acceptance:** C, E.
+
+### E2E-RACP-live-voice: Call from a phone
+
+- **Preconditions:** Public WebUI over HTTPS, a paired phone with Full control and a
+  configured Live Voice service on the computer.
+- **Steps:** Open **Voice call** from a conversation, start, unmute and ask for work.
+  Interrupt the answer. Lock the computer. Turn the phone's network off briefly, then
+  for longer than 20 seconds. Start again and remove the phone on the computer.
+- **Expected:** Both sides hear each other and the work appears in the conversation.
+  Locking changes nothing. A short gap recovers and a long one ends the call. Removal
+  ends it at once. The computer's microphone is never used. A plain LAN page does not
+  offer the call.
+- **Automation:** `racp-live-voice.test.mjs` and `lan-webui-settings-page.e2e.mjs`, with a
+  fake voice service and microphone. A real service and phone stay manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-steer: Add to a running turn from a paired device
+
+- **Preconditions:** A paired `controller` client and a session whose turn runs
+  under the same permission mode that client would get.
+- **Steps:** Call `turn/steer` for the running turn, and repeat the request with the
+  same key. Call it again after the turn ends, and for a turn whose permissions are
+  wider than the client's own.
+- **Expected:** The message joins the running turn once and appears in the transcript
+  on every client. The ended turn answers `CONFLICT` and the wider one `FORBIDDEN`;
+  neither changes the transcript or the queue.
+- **Automation:** `packages/agent-host/src/agent-host.test.ts` and
+  `packages/racp/src/racp.test.ts`. A real provider is not covered.
+
 ### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and

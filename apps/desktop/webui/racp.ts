@@ -40,13 +40,13 @@ export function connect({ onChange, onState }: Options) {
     onHostResync: () => onChange({}),
   });
 
-  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string): Promise<RacpResult<K>> =>
-    client.call(operation, params, idempotencyKey ? { idempotencyKey } : {});
+  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number): Promise<RacpResult<K>> =>
+    client.call(operation, params, { ...(idempotencyKey ? { idempotencyKey } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
 
-  async function upload(sessionId: string, file: File, key: string): Promise<string> {
+  async function upload(sessionId: string | undefined, file: File, key: string): Promise<string> {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const { attachment } = await call("attachment/create", {
-      sessionId, name: file.name, mimeType: file.type || "application/octet-stream", sizeBytes: bytes.length, sha256: sha256Hex(bytes),
+      ...(sessionId === undefined ? {} : { sessionId }), name: file.name, mimeType: file.type || "application/octet-stream", sizeBytes: bytes.length, sha256: sha256Hex(bytes),
     }, key);
     for (let offset = 0; offset < bytes.length; offset += RACP_CHUNK_BYTES) {
       await call("attachment/append", { attachmentId: attachment.id, offset, data: base64(bytes.subarray(offset, offset + RACP_CHUNK_BYTES)) });
@@ -71,6 +71,8 @@ export function connect({ onChange, onState }: Options) {
       watched = sessionId;
       if (sessionId) void feed.watch(sessionId).catch(() => undefined);
     },
+    /** Upload a file for the Host itself; the id goes to the operation that takes it. */
+    uploadToHost: (file: File) => upload(undefined, file, crypto.randomUUID()),
     /** Repeating a send with the same key never starts a second turn. */
     async send(sessionId: string, input: { text: string; queue: boolean; key: string; files?: readonly File[] }): Promise<{ id: string }> {
       const attachments: string[] = [];

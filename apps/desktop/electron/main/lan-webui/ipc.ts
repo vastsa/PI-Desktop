@@ -1,13 +1,23 @@
+import { nativeImage } from "electron";
 import { APP_VERSION, IPC, type LanAdminAction } from "@pi-desktop/shared";
 import type { AgentHost } from "@pi-desktop/agent-host";
 import type { EncryptionPort } from "../remote/remote-host-registry";
 import { onConfirmedQuit } from "../bootstrap/confirmed-quit";
 import type { IpcRegistrar } from "../ipc/types";
 import { createDesktopRacpHost } from "../racp-host";
+import type { RemoteBrowser } from "../racp-host/browser";
+import type { RemoteLiveVoice } from "../racp-host/live-voice";
 import { setRacpObserver } from "../racp-host/tap";
 import { lanWebUiAssets } from "./assets";
 import { createLanWebUiService } from "./service";
 import type { LanWorkspaceDeps } from "./workspace";
+
+const PICTURE_WIDTH = 1280;
+/** A picture from a high-density screen carries more pixels than a phone shows. */
+function shrinkPicture(jpeg: Buffer): Buffer {
+  const image = nativeImage.createFromBuffer(jpeg);
+  return image.getSize().width > PICTURE_WIDTH ? image.resize({ width: PICTURE_WIDTH }).toJPEG(60) : jpeg;
+}
 
 /** Desktop-only administration of the LAN WebUI (Settings → System). */
 export function registerLanWebUiIpc(options: {
@@ -16,6 +26,8 @@ export function registerLanWebUiIpc(options: {
   workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "log">;
   getAgentHost(): AgentHost | null;
   encryption: EncryptionPort;
+  browser: RemoteBrowser;
+  liveVoice?: RemoteLiveVoice;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
 }): void {
@@ -31,6 +43,8 @@ export function registerLanWebUiIpc(options: {
         dataDir: options.dataDir,
         version: APP_VERSION,
         encryption: options.encryption,
+        liveVoice: options.liveVoice,
+        browser: { pages: options.browser, shrink: shrinkPicture },
         getAgentHost: options.getAgentHost,
         getHost: options.workspace.getHost,
         invoke: (channel, args) => options.workspace.invoke(channel, [...args]),

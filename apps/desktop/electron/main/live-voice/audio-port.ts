@@ -1,7 +1,8 @@
-import { MessageChannelMain, type WebFrameMain } from "electron";
 import { randomUUID } from "node:crypto";
 import type { LivePlaybackCursor } from "@pi-desktop/shared";
-import { IPC } from "@pi-desktop/shared";
+
+/** Carries the port's messages to the side that holds the microphone and speaker. */
+export type LiveAudioLink = { post(message: Record<string, unknown>): void; close(): void };
 
 export type LivePcmBridge = {
   readonly portNonce: string;
@@ -17,7 +18,9 @@ export type LivePcmBridge = {
 
 export type LivePcmBridgeOptions = {
   callId: string;
-  ownerFrame: WebFrameMain;
+  openPort: (nonce: string, receive: (message: unknown) => void) => LiveAudioLink;
+  /** The other side is a paired device across a network. */
+  remote?: boolean;
   inputSampleRate: 16000 | 24000;
   outputSampleRate: 24000;
   onInput: (bytes: Uint8Array, captureEpoch: number) => void;
@@ -28,14 +31,15 @@ export type LivePcmBridgeOptions = {
 };
 
 const MAX_INPUT_CREDITS = 10;
-const MAX_OUTPUT_CREDITS = 10;
 const MAX_PORT_FRAME_MS = 100;
-const MAX_INTERRUPTION_ACK_MS = 120;
 const MAX_RELEASE_ACK_MS = 1_000;
+/** A device answers after a round trip and holds more speech, so that one is not heard. */
+const LOCAL_LIMITS = { outputCredits: 10, outputSeconds: 1, interruptAckMs: 120, gateAckMs: 1_000 };
+const REMOTE_LIMITS = { outputCredits: 600, outputSeconds: 30, interruptAckMs: 2_000, gateAckMs: 5_000 };
 
 export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridge {
-  const channel = new MessageChannelMain();
-  const port = channel.port1;
+  const limits = options.remote ? REMOTE_LIMITS : LOCAL_LIMITS;
+  let link: LiveAudioLink | null = null;
   const portNonce = randomUUID();
   const maxInputBytes = options.inputSampleRate * 2 * MAX_PORT_FRAME_MS / 1000;
   const maxOutputBytes = options.outputSampleRate * 2 * MAX_PORT_FRAME_MS / 1000;
@@ -60,9 +64,9 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
     readyReject = reject;
   });
 
-  function post(data: unknown): void {
+  function post(data: Record<string, unknown>): void {
     if (closed) return;
-    port.postMessage(data);
+    link?.post(data);
   }
 
   function fail(code: string): void {
@@ -88,9 +92,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
     }
     mutedWaiters.clear();
     outputOffsets.clear();
-    port.removeAllListeners();
-    port.close();
-    channel.port2.close();
+    link?.close();
   }
 
   function handleMessage(raw: unknown): void {
@@ -107,7 +109,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
       case "hello":
         if (readyState === null) return;
         if (message.nonce !== portNonce) return fail("LIVE_INVALID_OWNER");
-        outputCredits = MAX_OUTPUT_CREDITS;
+        outputCredits = limits.outputCredits;
         post({ kind: "ready", callId: options.callId, nonce: portNonce, inputCredits: MAX_INPUT_CREDITS, outputSampleRate: options.outputSampleRate });
         readyState();
         readyState = null;
@@ -144,7 +146,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
         if (creditedSamples === undefined) return;
         outstandingOutputCredits.delete(sequence as number);
         downlinkSamples = Math.max(0, downlinkSamples - creditedSamples);
-        outputCredits = Math.min(MAX_OUTPUT_CREDITS, outputCredits + 1);
+        outputCredits = Math.min(limits.outputCredits, outputCredits + 1);
         options.onPlaybackStateChanged?.();
         return;
       }
@@ -166,7 +168,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
         playbackEpoch = Number.isSafeInteger(message.playbackEpoch) ? message.playbackEpoch as number : playbackEpoch + 1;
         downlinkSamples = 0;
         outstandingOutputCredits.clear();
-        outputCredits = MAX_OUTPUT_CREDITS;
+        outputCredits = limits.outputCredits;
         outputOffsets.clear();
         options.onPlaybackStateChanged?.();
         post({ kind: "playback-reset", callId: options.callId, playbackEpoch });
@@ -183,10 +185,8 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
     }
   }
 
-  port.on("message", (event: { data: unknown }) => handleMessage(event.data));
-  port.start();
   try {
-    options.ownerFrame.postMessage(IPC.event.liveVoicePort, { callId: options.callId, nonce: portNonce }, [channel.port2]);
+    link = options.openPort(portNonce, handleMessage);
   } catch {
     close();
     throw Object.assign(new Error("Live audio port could not be transferred to the owner frame"), { errorCode: "LIVE_INVALID_OWNER" });
@@ -203,7 +203,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
       const timer = setTimeout(() => {
         mutedWaiters.delete(nextEpoch);
         reject(Object.assign(new Error("Live capture gate acknowledgement timed out"), { errorCode: "LIVE_TIMEOUT" }));
-      }, 1_000);
+      }, limits.gateAckMs);
       mutedWaiters.set(nextEpoch, { resolve, reject, timer });
       post({ kind: "set-gate", callId: options.callId, muted: nextMuted, captureEpoch: nextEpoch });
     });
@@ -217,7 +217,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
     let offset = outputOffsets.get(key) ?? 0;
     for (let start = 0; start < input.bytes.length; start += maxOutputBytes) {
       const end = Math.min(input.bytes.length, start + maxOutputBytes);
-      if (outputCredits <= 0 || downlinkSamples + (end - start) / 2 > options.outputSampleRate) return fail("LIVE_AUDIO_BACKPRESSURE");
+      if (outputCredits <= 0 || downlinkSamples + (end - start) / 2 > options.outputSampleRate * limits.outputSeconds) return fail("LIVE_AUDIO_BACKPRESSURE");
       const data = input.bytes.slice(start, end);
       const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
       const sequence = nextOutputSequence++;
@@ -256,7 +256,7 @@ export function createLivePcmBridge(options: LivePcmBridgeOptions): LivePcmBridg
       const timer = setTimeout(() => {
         interruptRequests.delete(requestId);
         reject(Object.assign(new Error("Live playback did not confirm interruption"), { errorCode: "LIVE_TIMEOUT" }));
-      }, MAX_INTERRUPTION_ACK_MS);
+      }, limits.interruptAckMs);
       interruptRequests.set(requestId, { resolve, timer });
       post({ kind: "interrupt", callId: options.callId, requestId, playbackEpoch: playbackEpoch + 1 });
     });

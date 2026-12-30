@@ -1,6 +1,6 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 
 import { RacpError } from "@pi-desktop/agent-host";
 
@@ -41,7 +41,7 @@ export async function browseDirectories(
   const rootReal = await realpath(root).catch(() => root);
   if (
     target !== rootReal &&
-    !target.startsWith(rootReal.endsWith("/") ? rootReal : `${rootReal}/`)
+    !target.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep)
   ) {
     throw new RacpError(
       "REMOTE_PATH_FORBIDDEN",

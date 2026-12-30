@@ -7,6 +7,7 @@ import { IPC } from "../../../packages/shared/src/protocol.ts";
 const stubs = new Map([
   ["electron", "export const app = {}, dialog = {}, shell = {}"],
   ["@pi-desktop/shared", `export const IPC = ${JSON.stringify(IPC)}, ErrorCodes = {}, isAgentLikeMode = null, isModeRunOpen = null, modePermissionFor = null`],
+  ["@pi-desktop/host-runtime", "export const requireHostUpload = null"],
   ["@pi-desktop/agent-runtime", "export const loadSubagentDefinitions = null"],
   ["../runtime/legacy-ptc", "export const legacyPtcResources = null"],
   ["../runtime/mode-subagents", "export const currentModeBundle = null, sessionSubagents = null"],

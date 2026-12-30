@@ -1,6 +1,7 @@
 import { app, dialog, shell } from "electron";
 import { importSkillFolders, readLastSkillImportDirectory, writeLastSkillImportDirectory } from "../skill-folder-import";
 import { isAgentLikeMode, ErrorCodes, IPC, type ActivationScope, type AgentCapabilityMove, type AgentCapabilityQuery, type BuiltinSkillRecord, type UserSkillRecord, type UserSubagentInput, type UserSubagentRecord } from "@pi-desktop/shared";
+import { requireHostUpload } from "@pi-desktop/host-runtime";
 import { loadSubagentDefinitions, type UserSubagentDocument } from "@pi-desktop/agent-runtime";
 import { listRemoteProjectSkills } from "../remote/remote-workspace-skills";
 import { builtinSkillCatalog } from "../builtin-skills";
@@ -221,12 +222,14 @@ export function registerSkillsIpc({
       query: Partial<AgentCapabilityQuery> & {
         sourceKind?: "file" | "dir";
         mode?: "copy" | "link";
+        /** A file a paired device uploaded, in place of the dialog. */
+        uploadPath?: string;
       } = {},
     ) => {
       const currentHost = host;
       if (!currentHost) throw new Error("host unavailable");
       requireLocalSkillFiles(query.projectPath);
-      const { sourceKind, mode, ...rest } = query;
+      const { sourceKind, mode, uploadPath, ...rest } = query;
       if (sourceKind === "dir") {
         const dataDir = process.env.PI_DESKTOP_DATA_DIR ?? app.getPath("userData");
         const lastDirectory = readLastSkillImportDirectory(dataDir);
@@ -254,11 +257,13 @@ export function registerSkillsIpc({
         }
         return result;
       }
-      const picked = await dialog.showOpenDialog({
-        title: "Import skill",
-        properties: ["openFile"],
-        filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
-      });
+      const picked = uploadPath
+        ? { canceled: false, filePaths: [await requireHostUpload(process.env.PI_DESKTOP_DATA_DIR ?? app.getPath("userData"), uploadPath)] }
+        : await dialog.showOpenDialog({
+            title: "Import skill",
+            properties: ["openFile"],
+            filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+          });
       if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
       const res = await currentHost.call("skills.import", {
         path: picked.filePaths[0],

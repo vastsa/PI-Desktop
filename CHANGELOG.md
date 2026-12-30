@@ -6,9 +6,14 @@
   tools instead of one JSON string, and Read returns the file text without
   line numbers. Copies keep the file's final newline.
 
+- With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
+  ordinary queued message, even right after Enter while it is still saving.
+  During context compaction, priority messages wait for the checkpoint to finish.
 - Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
   the shell controls clear and provide a Close action in the page header (#3279).
-
+- The composer keeps the caret in view: drafts past the seven-line cap now
+  scroll instead of clipping, and the cursor never lands outside the visible
+  input area (#3231).
 - Fixed plugin agent runs stopping on correctable tool errors, losing track of
   queued follow-ups, or reporting a settled answer as cancelled during save.
   Runs now report sanitized failures and bound retries for safe model requests.

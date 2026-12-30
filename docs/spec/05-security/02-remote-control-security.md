@@ -334,7 +334,12 @@ than raw SSH stderr, tokens, password/private-key paths or forwarded URLs.
 **1.1 roles.** A device holds a set of roles; `owner` implies the others, and
 `approver` does not imply `controller`. `session/archive` moves to `controller`.
 Configuration of providers, secrets, plugins, MCP, skills, schedules, updates
-and devices is `owner` only.
+and devices is `owner` only. So is Live Voice: the provider credential stays on the
+Host, a call answers only the page that started it, and removing the device ends it.
+So is the embedded browser: its pages carry the user's
+sign-ins and may show a local file. A client receives pictures of the page and
+sends only taps, scrolling, text and named keys; cookies, documents, scripts and
+DevTools commands have no operation.
 
 New devices receive `owner` by default: apps, LAN browsers and public password
 sign-ins. Pairing surfaces MUST state that this allows running commands and
@@ -558,6 +563,17 @@ value appears in any output. A proxy password in app settings follows the same
 rule, and the Host never sends a saved one to a different proxy address. So do
 MCP environment and header values. A secret written into an MCP argument or URL is
 visible to an `owner`; use a header or variable instead.
+
+Plugin manifests do not mark credentials. A text or JSON plugin setting whose key
+or title names one (key, token, secret, password, cookie) follows the rule above;
+any other plugin setting is visible to an `owner`. An `owner` accepts the same
+permission review for an install as on Desktop, and the plugin sandbox is unchanged.
+Channels that only the main window may call stay closed to every other renderer.
+Main can bind one to a named `owner` operation; the local MCP control surface keeps
+its fixed list and gains none of them.
+An uploaded package grants what its manifest declares, as a package chosen on
+Desktop does. The handlers read only finished uploads inside the Host's own upload
+directory, resolved without following a link out of it.
 
 Each operation is bound to its handler explicitly. A generic operation that
 selects an IPC channel, RPC method or tool by name remains forbidden.

@@ -3900,7 +3900,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         signal,
         onUpdate,
       ) => {
-        const scripted = this.activeToolCalls.get(toolCallId)?.scripted;
+        const callerId = this.activeToolCalls.get(toolCallId)?.callerId;
+        const scripted = callerId !== undefined;
         if (scripted && plugin && !plugin.ptcBinding) {
           throw new Error(`Tool ${toolName} is missing its script binding. Refresh the tool catalog.`);
         }
@@ -4192,7 +4193,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           this.mutationRecovery.countFailure(
             failureKey,
             typeof result.errorCode === "string" ? result.errorCode : undefined,
-            mutationBatch,
+            this.mutationReply(callerId, mutationBatch),
           );
         // The guard counts consecutive failures. A write that landed is
         // progress, so it clears that path's history instead of leaving one
@@ -4210,7 +4211,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? `${mutationOwner ?? "parent"}\0${succeededTarget}`
             : undefined;
           if (succeededKey !== undefined) {
-            this.mutationRecovery.recordSuccess(succeededKey, mutationBatch);
+            // A direct sibling may have armed a stop on the issuing reply.
+            this.mutationRecovery.recordSuccess(succeededKey, this.mutationReply(callerId, mutationBatch));
             if (this.pendingMutationTermination?.key === succeededKey) {
               this.pendingMutationTermination = undefined;
             }
@@ -6621,6 +6623,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
   }
 
+  private mutationReply(callerId: string | undefined, batch: object | undefined): object | undefined {
+    if (callerId === undefined) return batch;
+    const messages = this.agent?.state.messages ?? [];
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.role === "assistant" && Array.isArray(message.content) &&
+          message.content.some(block => block.type === "toolCall" && block.name === CODEMODE_TOOL_NAME && block.id === callerId)) {
+        return message;
+      }
+    }
+    return batch;
+  }
+
   private pathLockKey(params: unknown): string {
     const rawPath = isRecord(params) ? String(params.path ?? "") : "";
     if (!rawPath) return "";
@@ -6716,7 +6731,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   /** Arguments as the Host gets them; a file batch ticket binds the same value. */
   private async hostArgs(toolCallId: string, toolName: string, params: unknown): Promise<unknown> {
-    if (toolName !== "Write" || !this.activeToolCalls.get(toolCallId)?.scripted) return params;
+    if (toolName !== "Write" || this.activeToolCalls.get(toolCallId)?.callerId === undefined) return params;
     return (await import("./codemode/host-results.js")).hostWriteArgs(params);
   }
 

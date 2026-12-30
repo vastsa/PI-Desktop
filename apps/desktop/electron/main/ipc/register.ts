@@ -102,6 +102,7 @@ export type RegisterIpcDependencies = {
   modeServices: ModeServices;
   expertServices?: ExpertServices;
   liveCallService?: LiveCallService;
+  liveRemoteCallers?: import("../live-voice/remote-callers").LiveRemoteCallers;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
   mcpOAuth?: McpOAuthManager;
@@ -228,6 +229,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
   } = dependencies;
 
@@ -276,6 +278,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     }
   };
 
+  const handleMainWindow = (channel: string, fn: (...args: any[]) => Promise<any>) => {
+    ipcHandlers.set(channel, fn);
+    handleWithEvent(channel, async (event, ...args) => {
+      assertMainWindowSender(event);
+      return fn(...args);
+    });
+  };
+
   const optionalWorkspaceRoot = async (): Promise<string | null> => {
     const currentHost = getHost();
     if (!currentHost) return null;
@@ -293,6 +303,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     ipcMain,
     handle,
     handleWithEvent,
+    handleMainWindow,
     assertMainWindowSender,
   };
 
@@ -683,6 +694,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerLanWebUiIpc({
     registrar,
     dataDir,
+    browser: browserHost,
+    ...(liveCallService && liveRemoteCallers ? { liveVoice: { callers: liveRemoteCallers, service: liveCallService } } : {}),
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     encryption: {
       isAvailable: () => safeStorage.isEncryptionAvailable(),
