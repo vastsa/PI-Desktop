@@ -770,6 +770,10 @@ derive from it.
   rereads `configSync/getState` after a `configSync` notice and
   `configSync/progress` after a `configSyncProgress` notice; reading announces
   nothing. Projects and sessions of a remote host are not offered yet.
+- `projectGroup/*`, `project/memory*`, `project/remove` and `project/clone` require
+  `owner`. A client offers folders from `project/browse`. `project/remove` deletes the
+  record and its conversations, never the folder, and is refused while one runs.
+  Credentials in a clone address are removed from errors.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

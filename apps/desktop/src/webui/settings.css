@@ -156,3 +156,14 @@
     max-height: calc(100dvh - 16px);
   }
 }
+
+.webui-project-actions,
+.webui-project-clone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.webui-project-clone .field-input {
+  flex: 1 1 180px;
+}

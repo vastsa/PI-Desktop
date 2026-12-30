@@ -145,6 +145,19 @@ const routes: Record<string, Route> = {
   [invoke.remoteHostRemove]: same("remoteHost/remove"),
   [invoke.remoteHostPair]: (call, input: RacpParams<"remoteHost/pair">["input"]) => call("remoteHost/pair", { input }, crypto.randomUUID()),
   [invoke.remoteHostBootstrap]: (call, input: RacpParams<"remoteHost/bootstrap">["input"]) => call("remoteHost/bootstrap", { input }, crypto.randomUUID()),
+  [invoke.projectGroupCreate]: once("projectGroup/create"),
+  [invoke.projectGroupRename]: same("projectGroup/rename"),
+  [invoke.projectGroupUpdate]: same("projectGroup/update"),
+  [invoke.projectGroupMemoryGet]: same("projectGroup/memoryGet"),
+  [invoke.projectGroupMemorySave]: same("projectGroup/memorySave"),
+  [invoke.projectGroupInstructionsGet]: same("projectGroup/instructionsGet"),
+  [invoke.projectGroupInstructionsSave]: same("projectGroup/instructionsSave"),
+  [invoke.projectMemoryGet]: same("project/memoryGet"),
+  [invoke.projectMemorySave]: same("project/memorySave"),
+  [invoke.projectRemove]: same("project/remove"),
+  [invoke.projectCloneCheckout]: once("project/clone"),
+  // The folder dialog was made for a machine this one controls; here it shows the computer itself.
+  [invoke.remoteHostBrowseProjects]: (call, { path }: { path?: string }) => call("project/browse", path ? { path } : {}),
   [invoke.scheduledList]: same("scheduled/list"),
   [invoke.scheduledCreate]: once("scheduled/create"),
   [invoke.scheduledUpdate]: same("scheduled/update"),
@@ -177,7 +190,7 @@ const INSTALL_MS = 15 * 60_000;
 const TARGETS_MS = 60_000;
 /** Downloads, and an import that waits for the computer's keychain prompt. */
 const LONG = new Set<RacpOperation>(["market/applyUpdates", "update/download", "browserCookie/import",
-  "configSync/configure", "configSync/syncNow", "configSync/restore", "configSync/changePassword", "remoteHost/bootstrap"]);
+  "configSync/configure", "configSync/syncNow", "configSync/restore", "configSync/changePassword", "remoteHost/bootstrap", "project/clone"]);
 /** The Host answers, then restarts. */
 const RESTARTS = new Map<string, RacpOperation>([
   [invoke.updatesInstall, "update/install"], [invoke.storageClearCache, "storage/clearCache"], [invoke.storageRemoveBackup, "storage/removeBackup"],
@@ -186,6 +199,8 @@ const RESTARTS = new Map<string, RacpOperation>([
 export function createRacpBridge({ call: request, ...options }: { call: RacpCall; savedSettings(): AppSettings | null | undefined; signInHint?(): string;
   /** The Host has agreed to restart; what the page shows is out of date once it is back. */
   restarting?(): void;
+  /** Let the user choose a folder on the computer; `null` when they do not. */
+  pickFolder?(): Promise<string | null>;
   /** Let the user choose a file on this device and upload it; `null` when they do not. */
   uploadPicked?(accept: string): Promise<string | null>;
 }) {
@@ -243,6 +258,10 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
   };
 
   async function run(channel: string, args: unknown[]): Promise<unknown> {
+    if (channel === invoke.projectPickFolders && options.pickFolder) {
+      const folder = await options.pickFolder();
+      return { folders: folder ? [folder] : [], canceled: !folder };
+    }
     const restart = RESTARTS.get(channel);
     if (restart) {
       const result = await call(restart, (args[0] ?? {}) as RacpParams<typeof restart>);
@@ -304,10 +323,11 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
     hostChanged(topic?: string) {
       if (!topic || topic === "provider" || topic === "mcp") followLogins();
       if (topic === "pluginInstall") void followInstalls().catch(() => undefined);
+      if (!topic || topic === "project") targets = null;
       if (!topic || topic === "update") void call("update/getState", {}).then((state) => emit(event.updatesState, state)).catch(() => undefined);
       if (!topic || topic === "configSync") void call("configSync/getState", {}).then((state) => emit(event.configSyncChanged, state)).catch(() => undefined);
       if (topic === "configSyncProgress") void call("configSync/progress", {}).then(({ progress }) => progress && emit(event.configSyncProgress, progress)).catch(() => undefined);
-      if (!topic || topic === "remoteHost") emit(event.sessionsChanged, {});
+      if (!topic || topic === "remoteHost" || topic === "project") emit(event.sessionsChanged, {});
       if (!topic || topic === "computer") void call("computer/grantDescribe", {}).then((state) => emit(event.computerGrantChanged, state)).catch(() => undefined);
       if (!topic || topic === "plugin") emit(event.pluginChanged, {});
     },
