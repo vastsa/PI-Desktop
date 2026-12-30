@@ -239,9 +239,7 @@ test("cross-session agent_end cannot clear the active session's running flag", (
 });
 
 test("send clears the composer before the round trip and restores a rejected draft (D287)", () => {
-  const submit = submitHook.match(
-    /const submit = async \(steering = false, promoteDraft = false\) => \{[\s\S]*?\n  \};/,
-  )?.[0] ?? "";
+  const submit = submitHook.slice(submitHook.indexOf("const submit = async"));
   assert.ok(submit.length > 0, "composer submit implementation not found");
   // The DOM value is the source of truth for what gets sent: a state update
   // still pending under load must not drop the last characters typed.
@@ -278,9 +276,7 @@ test("send clears the composer before the round trip and restores a rejected dra
 });
 
 test("task slash prefixes send the trailing prompt and retain failed drafts", () => {
-  const submit = submitHook.match(
-    /const submit = async \(steering = false, promoteDraft = false\) => \{[\s\S]*?\n  \};/
-  )?.[0] ?? "";
+  const submit = submitHook.slice(submitHook.indexOf("const submitDraft = async"));
   assert.ok(submit.length > 0, "composer submit implementation not found");
   assert.match(submit, /const commandBody =/);
   assert.match(submit, /const isTaskSlashCommand =/);
@@ -313,9 +309,7 @@ test("task slash prefixes send the trailing prompt and retain failed drafts", ()
 });
 
 test("the latest-submit restore guard wraps the asynchronous send (#1809)", () => {
-  const submit = submitHook.match(
-    /const submit = async \(steering = false, promoteDraft = false\) => \{[\s\S]*?\n  \};/,
-  )?.[0] ?? "";
+  const submit = submitHook.slice(submitHook.indexOf("const submitDraft = async"));
   assert.ok(submit.length > 0, "composer submit implementation not found");
   const clearAt = submit.indexOf("draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);");
   const guardAt = submit.indexOf("submitWithLatestDraftRestore(", clearAt);
