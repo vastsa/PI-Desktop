@@ -15,6 +15,7 @@ const record = <T>() => Type.Unsafe<T>({ type: "object" });
 const read = { role: "owner", idempotency: "none", params: EmptyParams } as const;
 const write = { role: "owner", idempotency: "natural", params: EmptyParams } as const;
 const State = typed<ConfigSyncState>();
+const Path = Type.String({ minLength: 1, maxLength: 4096 });
 const Password = Type.String({ minLength: 1, maxLength: 4096 });
 const Approval = Type.Object({ input: record<ConfigSyncApprovalInput>() }, strict);
 const HostKey = Type.Object({ hostKey: Type.String({ minLength: 1, maxLength: 200 }) }, strict);
@@ -31,6 +32,10 @@ export const configSyncOperations = {
   "configSync/unlock": defineOperation({ ...write, params: Type.Object({ backupPassword: Password }, strict), result: State }),
   "configSync/approve": defineOperation({ ...write, params: Approval, result: State }),
   "configSync/reject": defineOperation({ ...write, params: Approval, result: State }),
+  /** Folders of this Host for a synced project, from `project/browse`. */
+  "configSync/mapProject": defineOperation({
+    ...write, params: Type.Object({ logicalId: Type.String({ minLength: 1, maxLength: 512 }), path: Type.Optional(Path), paths: Type.Optional(Type.Array(Path, { maxItems: 100 })) }, strict), result: State,
+  }),
   "configSync/listHistory": defineOperation({ ...read, result: typed<{ history: ConfigSyncHistoryEntry[] }>() }),
   "configSync/restore": defineOperation({ ...write, params: Type.Object({ input: record<ConfigSyncRestoreInput>() }, strict), result: State }),
   "configSync/changePassword": defineOperation({ ...write, params: Type.Object({ input: record<ConfigSyncChangePasswordInput>() }, strict), result: State }),

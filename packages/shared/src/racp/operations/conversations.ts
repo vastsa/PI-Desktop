@@ -88,7 +88,8 @@ export const conversationOperations = {
   "workspace/reviewRollback": defineOperation({ ...write, params: Snapshot, result: typed<ReviewRollbackResult>() }),
   "workspace/reviewRollbackFile": defineOperation({ ...write, params: Snapshot, result: typed<ReviewFileRollbackResult>() }),
 
-  "composer/commands": defineOperation({ ...read, params: Type.Object({ sessionId: Id, mode: Type.Optional(Id), skillsOnly: Type.Optional(Type.Boolean()) }, strict), result: typed<{ commands: ComposerCommand[] }>() }),
+  /** Without a session, those a new conversation would offer. */
+  "composer/commands": defineOperation({ ...read, params: Type.Object({ sessionId: Type.Optional(Id), mode: Type.Optional(Id), skillsOnly: Type.Optional(Type.Boolean()) }, strict), result: typed<{ commands: ComposerCommand[] }>() }),
   "stat/getTokenUsageHistory": defineOperation({
     ...read, params: Type.Object({ startDate: Type.Optional(Type.Number()), endDate: Type.Optional(Type.Number()), bucket: Type.Optional(Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Literal("month")])) }, strict),
     result: typed<TokenUsageHistoryResult>(),

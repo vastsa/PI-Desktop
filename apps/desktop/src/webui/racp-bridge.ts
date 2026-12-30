@@ -133,6 +133,8 @@ const routes: Record<string, Route> = {
   [invoke.configSyncPause]: same("configSync/pause"),
   [invoke.configSyncUnlock]: same("configSync/unlock"),
   [invoke.configSyncDisconnect]: same("configSync/disconnect"),
+  [invoke.composerCommands]: same("composer/commands"),
+  [invoke.configSyncMapProject]: same("configSync/mapProject"),
   [invoke.configSyncListHistory]: async (call) => (await call("configSync/listHistory", {})).history,
   [invoke.configSyncConfigure]: (call, input: RacpParams<"configSync/configure">["input"]) => call("configSync/configure", { input }),
   [invoke.configSyncTest]: (call, input: RacpParams<"configSync/test">["input"]) => call("configSync/test", { input }),
