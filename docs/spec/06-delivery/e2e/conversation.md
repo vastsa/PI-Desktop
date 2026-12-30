@@ -648,7 +648,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   and an open autocomplete menu still take precedence over send. The composer
   grows by exactly one line per newline, the caret stays on the new empty line
   instead of resolving to a neighbouring one, ArrowDown cannot move it below
-  that line, and the character typed there stays on it.
+  that line, and the character typed there stays on it. Past the seven-line
+  height cap the input scrolls internally instead of clipping, and the caret
+  stays inside the visible input area; that holds for typing and for carets
+  placed programmatically (draft restore, history recall, prefill, multiline
+  paste), including a caret on an empty last line below the fold.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md` §11.5,
   `04-ux/09-interaction-patterns.md` §1.2
 - **Acceptance**: C (composer send)
@@ -657,8 +661,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Electron. Type three lines, click the end of line one, insert one break, click
   each painted line, then type and backspace at the end. Check the exact draft,
   line geometry, selection and caret, including an empty last line, consecutive
-  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit. On a disposable desktop with
-  its own empty clipboard, add `--isolated-clipboard` to check native copy as well.
+  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit.
+  A later section types ten lines past the seven-line cap and asserts the input
+  scrolls and the caret stays inside its box; it then checks programmatic
+  placement at the draft tail and head, a caret on an empty last line below the
+  fold, and a multiline paste through `insertClipboardText`. Set
+  `PI_COMPOSER_CARET_SHOTS_DIR` to write before/after screenshots of the cap
+  clipping. On a disposable desktop with its own empty clipboard, add
+  `--isolated-clipboard` to check native copy as well.
   The full Settings-to-send journey remains Draft; this lane needs no provider.
 
 ## E2E-008e: Host speech transcribe and speak

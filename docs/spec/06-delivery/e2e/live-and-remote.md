@@ -1142,20 +1142,106 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   resources and sideways scrolling, and refuses a lower role.
 - **Acceptance:** C, E.
 
-### E2E-RACP-vendor-login: Sign in to a vendor account from a phone
+### E2E-RACP-capabilities: Manage MCP, skills, subagents and instructions remotely
+
+- **Preconditions:** A paired phone with Full control; an MCP server with a header
+  key, a project, a skill, a subagent and global instructions on the computer.
+- **Steps:** Open each destination in Settings. Rename the MCP server and save, then
+  change its address and save. Add, edit, switch and remove a skill at both levels.
+  Edit a subagent and the instructions. Scan other tools and import an MCP server.
+- **Expected:** The computer shows each change. The key is never shown, survives the
+  rename and must be entered again for the new address. The import works without
+  the phone seeing its values. Controls for the file manager and file dialogs are
+  absent.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and sentinel
+  secrets; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-plugins: Manage plugins from a phone
+
+- **Preconditions:** A paired phone with Full control; an installed plugin with a
+  key and an ordinary setting, and a reachable marketplace.
+- **Steps:** Open Extensions from Settings. Change the ordinary setting and save.
+  Install a marketplace plugin, review its permissions, stop the download, then
+  install it again. Switch it off and on, and uninstall it. Choose a `.piplug` and a
+  Markdown skill on the phone. Watch the computer.
+- **Expected:** The key is never shown and survives the save. Progress moves on the
+  phone; stopping is not reported as a failure; a failed download names the mirrors
+  it tried. The computer lists the plugin with the accepted permissions. Actions
+  that need a folder or plugin panel on the computer are absent. The uploaded plugin
+  and skill appear on the computer, and its `uploads` directory is empty.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, redaction and
+  install progress; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-scheduled: Manage scheduled tasks from a phone
+
+- **Preconditions:** A paired phone with Full control and a task with a finished run.
+- **Steps:** Open Scheduled from Settings. Read the run, run the task now, pause it,
+  create another task for a project and open a run as a conversation.
+- **Expected:** The computer shows each change and keeps to its own time zone. The
+  run appears without reloading. A device without Full control is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and roles;
+  `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-system: Update and maintain the computer from a phone
+
+- **Preconditions:** A packaged Desktop with an update available, and a paired phone
+  with Full control.
+- **Steps:** Check, download and install the update from Info. Clear the cache from
+  System. Import cookies with and without someone at the computer.
+- **Expected:** Progress moves on the phone. The computer restarts, and the phone
+  reconnects by itself and shows the new version and the empty cache. Moving the
+  storage directory is not offered.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and the order of
+  answer and restart; `lan-webui-settings-page.e2e.mjs` for the phone page and
+  reconnection. A real update stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-attention: See failures and stop computer use from a phone
+
+- **Preconditions:** A paired phone with Full control, computer use enabled, and a
+  conversation whose last turn failed.
+- **Steps:** Open Notifications, open the failure, then clear the list. Start a turn
+  that operates a window, open Settings on the phone and press Stop.
+- **Expected:** The unread count follows Desktop. Stop ends the grant and the turn,
+  and the agent does not ask for another grant.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for notifications,
+  `lan-webui-settings-page.e2e.mjs` for Stop, `racp-admin-operations.test.mjs` for
+  roles. Operating a real window stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
+
+- **Preconditions:** A paired phone with Full control, a storage bucket and a machine
+  reachable over SSH from the computer.
+- **Steps:** Configure sync with a wrong and then the right key, run it, approve a
+  change and restore a revision. Install a remote host with a password, pair another
+  with its code, reconnect and remove one.
+- **Expected:** Progress moves on the phone and the computer shows each change. No
+  key, password or code appears in a reply, notice, error or log.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, secrets and
+  progress; `lan-webui-settings-page.e2e.mjs` for the phone pages. Real storage and
+  SSH stay manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
 
 - **Preconditions:** A paired phone with Full control, a second paired device, and
   an account at a vendor that redirects to a local address and one that shows a
-  code.
+  code. An MCP server that requires sign-in.
 - **Steps:** Start a sign-in in Settings on the phone, open the link, approve it,
   return and paste the final address or code. Lock the phone between the steps.
-  Start another and cancel it. Watch the computer and the second device.
+  Start another and cancel it. Sign in to the MCP server, pasting a wrong address
+  first. Watch the computer and the second device.
 - **Expected:** No browser opens on the computer. The phone continues where it left
   off and then lists the account. The second device cannot read or answer the
-  sign-in. Cancel leaves no row. No pasted value or token appears in a result,
+  sign-in. The wrong address is refused and asked for again. Cancel leaves no row. No pasted value or token appears in a result,
   event or log.
 - **Automation:** `racp-admin-operations.test.mjs` runs the page's bridge and the
-  shared sign-in logic over a paired connection; a real vendor stays manual.
+  shared sign-in logic over a paired connection, `mcp-oauth.test.mjs` the pasted
+  callback against a real loopback listener; a real vendor and server stay manual.
 - **Acceptance:** C, E.
 
 ### E2E-RACP-direct-host: Reach a pi-host without SSH

@@ -178,7 +178,8 @@ export type RacpInputResponse = Static<typeof RacpInputResponseSchema>;
 
 export const RacpAttachmentSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
-  sessionId: Type.String({ minLength: 1 }),
+  /** Absent for a file the Host itself takes in, such as a plugin package. */
+  sessionId: Type.Optional(Type.String({ minLength: 1 })),
   name: Type.String(),
   mimeType: Type.String(),
   sizeBytes: Type.Integer({ minimum: 0 }),

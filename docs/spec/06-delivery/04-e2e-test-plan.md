@@ -162,6 +162,13 @@ prevent pnpm from automatically installing into the linked layout (PowerShell:
 `$env:pnpm_config_verify_deps_before_run='false'`).
 
 Use the root `package.json` as the source of truth for executable commands.
+CI schedules independent Electron probes in extensions, interactions and
+transcript lanes. Each lane builds its own Desktop once; the transcript probes
+need the built renderer and workspace packages but not a running native Host.
+All lanes must pass, including both Session Experts Electron shards. A failing
+shard does not cancel its siblings. This scheduling does not narrow the local
+suite selection or change any scenario's assertions.
+
 The minimum selection is:
 
 - Cross-cutting runtime, host, or IPC: `pnpm test:e2e`.

@@ -7,6 +7,7 @@ import {
   type UserSkillRecord,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { capabilityQuery, deriveProjectOverrides, type CapabilityOverride } from "../../lib/capability-scope";
 import { useAppStore } from "../../stores/app-store";
 import { useHostCollection } from "../../hooks/use-host-collection";
@@ -453,7 +454,7 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
     const busy = rowBusy.isBusy(key);
     const isArmed = armed === key;
     const items: CapabilityMenuItem[] = [
-      {
+      ...(isRemoteClient() ? [] : [{
         key: "reveal",
         label: t("extensions.skills.reveal"),
         icon: <IconFolderOpen size={14} />,
@@ -461,7 +462,7 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
           setMenuFor(null);
           void reveal(skill, level);
         },
-      },
+      }]),
       /**
        * A move needs a destination, so a global row offers it only while the
        * picker names a project; a project row always has Global to go back to.
@@ -609,8 +610,9 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
     targetLevel === "project"
       ? t("settings.capabilityCreateInProject")
       : t("settings.capabilityCreateInGlobal");
+  // A browser uploads one file; a folder is chosen on the computer.
   const importButton = (level: AgentCapabilityLevel) => (
-    (["file", "dir"] as const).map((kind) => (
+    (isRemoteClient() ? ["file"] as const : ["file", "dir"] as const).map((kind) => (
       <CapabilityButton
         key={kind}
         busy={rowBusy.isBusy(kind === "dir" ? "import-dir" : "import")}
@@ -787,7 +789,7 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
           }}
           onSave={() => void save()}
           onReveal={
-            editor.editing
+            editor.editing && !isRemoteClient()
               ? () => void reveal(editor.editing!, editor.level)
               : undefined
           }

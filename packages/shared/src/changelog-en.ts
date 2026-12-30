@@ -2,6 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Move a supported plugin editor into its own window and dock it again without losing your edits.",
+      "Try a plugin theme for 15 seconds. Keep it to save the change, or let the previous theme return automatically.",
+      "Share an excerpt from a conversation in another local project by pasting its session link into your message.",
+      "Preview a skill before importing it for a single custom subagent. Other roles do not inherit it.",
+      "Manage models and change conversation and behavior settings from a paired browser with Full control.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

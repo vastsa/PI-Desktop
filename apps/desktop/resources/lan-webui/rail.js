@@ -16,6 +16,7 @@
    *   go(hash), projectHash(id), sessionHash(id),
    *   onSignOut(opener), menu(kind, item, title, opener),
    *   device(): string, canManage(): boolean,
+   *   notifications: { row: Element, refresh() },
    * }
    */
   window.createLanRail = (deps) => {
@@ -105,6 +106,7 @@
       scroller,
       el("div", { class: "rail-foot" }, [
         link(deps.archived, "archived", [icon("archive", "sm"), el("span", { class: "rail-title", text: t("archivedView") })]),
+        deps.notifications.row,
         settings,
         el("div", { class: "rail-device" }, [
           icon("pair", "sm"),

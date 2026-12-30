@@ -277,6 +277,55 @@ test("a green job cannot prove a test ran: missing, duplicate and oversized logs
   }
 });
 
+test("Desktop evidence links the reporting shard and rejects incomplete or conflicting results", async () => {
+  for (const scenario of ["pass", "duplicate", "missing", "stale", "unreadable"]) {
+    const state = fixture();
+    const list = state.rest.actions.listJobsForWorkflowRunAttempt;
+    state.rest.actions.listJobsForWorkflowRunAttempt = (params) => {
+      const { data } = list(params);
+      for (const index of [1, 2, 3]) {
+        if (index === 3 && scenario === "missing") continue;
+        const job = { ...data.jobs[1], id: 102 + index, name: `Desktop unit tests · ${index}/3` };
+        if (index === 3 && scenario === "stale") job.run_attempt--;
+        data.jobs.push(job);
+      }
+      return { data };
+    };
+    state.logs.set(102, "workspace");
+    state.logs.set(103, scenario === "duplicate" ? `✖ ${nodePair} (5ms)` : "first");
+    state.logs.set(104, `✔ ${nodePair} (15ms)`);
+    if (scenario !== "unreadable") state.logs.set(105, "third");
+    const prompt = await state.prepare();
+    if (scenario === "pass") assert.match(prompt, /restart\.test\.mjs#L69: pass .*job\/104/);
+    else assert.doesNotMatch(prompt, /restart\.test\.mjs#L69: (?:pass|failed|skipped)/);
+    assert.match(prompt, /ula\.e2e\.mjs#L69: pass .*job\/101/);
+  }
+});
+
+test("Electron evidence needs one reporting lane and a complete, current set of logs", async () => {
+  for (const scenario of ["interactions", "transcript", "absent", "duplicate", "missing", "stale", "unreadable"]) {
+    const state = fixture();
+    const list = state.rest.actions.listJobsForWorkflowRunAttempt;
+    state.rest.actions.listJobsForWorkflowRunAttempt = (params) => {
+      const { data } = list(params);
+      data.jobs.push({ ...data.jobs[0], id: 103, name: "Desktop interactions Electron E2E" });
+      const transcript = { ...data.jobs[0], id: 104, name: "Transcript Electron E2E" };
+      if (scenario === "stale") transcript.run_attempt--;
+      if (scenario !== "missing") data.jobs.push(transcript);
+      return { data };
+    };
+    const result = `✔ ${chromium} (12ms)`;
+    state.logs.set(101, "extensions");
+    state.logs.set(103, ["transcript", "absent"].includes(scenario) ? "interactions" : result);
+    if (scenario !== "unreadable") state.logs.set(104, ["transcript", "duplicate"].includes(scenario) ? result : "transcript");
+    const prompt = await state.prepare();
+    if (scenario === "interactions") assert.match(prompt, /ula\.e2e\.mjs#L69: pass .*job\/103/);
+    else if (scenario === "transcript") assert.match(prompt, /ula\.e2e\.mjs#L69: pass .*job\/104/);
+    else assert.doesNotMatch(prompt, /ula\.e2e\.mjs#L69: (?:pass|failed|skipped|unknown .*job\/)/);
+    assert.match(prompt, /restart\.test\.mjs#L69: skipped .*job\/102/);
+  }
+});
+
 test("a failed test stays visible when the sibling job log is gone, with no API error text", async () => {
   const state = fixture();
   state.runs = [{ ...run, conclusion: "failure" }];

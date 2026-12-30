@@ -8,6 +8,7 @@ import type {
   ConfigSyncState,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { Badge, Button, PasswordInput, SettingsToggle } from "../ui";
 import { IconCloudDown, IconRefresh, IconShield } from "../icons";
 import { SettingsCard, SettingsRow } from "../../features/settings/primitives";
@@ -564,7 +565,7 @@ export function ConfigSyncPage() {
                       </div>
                     </div>
                     <div className="settings-config-sync-actions">
-                      {approval.mappingKey ? (
+                      {approval.mappingKey && !isRemoteClient() ? (
                         <Button
                           size="sm"
                           variant="secondary"

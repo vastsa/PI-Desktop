@@ -358,7 +358,7 @@ export function ComposerToolbar({
   return (
     <>
       {localToolsAllowed ? (
-        <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
+        <ComputerUseIndicator sessionId={workSessionId ?? null} abort={() => abort()} />
       ) : null}
       {toolbar}
     </>
