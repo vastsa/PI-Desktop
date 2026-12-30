@@ -258,7 +258,11 @@
     open: (sessionId) => { rail.close(false); go(`#/s/${enc(sessionId)}`); },
     supports: (operation) => state.link?.supports(operation) ?? false,
   });
+  const browser = window.createLanBrowser({
+    t, el, icon, call: (operation, params) => call(operation, params), errorText: (error) => errorText(error?.code), online: () => state.online,
+  });
   const sessionActions = window.createLanSessionActions({
+    browse: (sessionId, opener) => browser.open(sessionId, opener),
     t, call: (operation, params) => call(operation, params), fail, loadAll,
     notify: (message) => notify(message),
     openSheet: (title, actions, opener) => openSheet(title, actions, opener),
@@ -344,6 +348,7 @@
     modelPicker.dismiss();
     rail.close(false);
     if (!sheet.hidden) closeSheet(false);
+    browser.close(false);
     contextCard.close(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {

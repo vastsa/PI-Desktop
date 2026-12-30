@@ -3,8 +3,8 @@
 "use strict";
 
 (() => {
-  /** deps: { t, call, openSheet, loadAll, refresh(), fail, notify, supports(operation), online() } */
-  window.createLanSessionActions = ({ t, call, openSheet, loadAll, refresh, fail, notify, supports, online }) => {
+  /** deps: { t, call, openSheet, loadAll, refresh(), fail, notify, supports(operation), online(), browse(sessionId, opener) } */
+  window.createLanSessionActions = ({ t, call, openSheet, loadAll, refresh, fail, notify, supports, online, browse }) => {
     /** Run one change, say what came of it, and show the conversation as it is now. */
     async function change(work, done) {
       try {
@@ -64,6 +64,7 @@
       if (!online()) return [];
       const opener = () => document.querySelector(".header [aria-haspopup='dialog']:last-child");
       return [
+        supports("browser/getFrame") ? { icon: "globe", label: t("browser"), run: () => browse(session.id, opener) } : null,
         supports("session/moveProject") ? { icon: "folder", label: t("moveTo"), run: () => void move(session, opener)() } : null,
         supports("goal/setStatus") ? { icon: "check", label: t("goal"), run: () => void goal(session, opener)() } : null,
         session.isolated && supports("worktree/merge") ? { icon: "branch", label: t("mergeAction"), run: () => void merge(session, opener)() } : null,

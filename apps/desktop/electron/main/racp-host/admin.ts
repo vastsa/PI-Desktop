@@ -10,6 +10,7 @@ import {
   type AppSettings, type CommandShellCatalog, type JevKeyCheckResult, type NetworkProxySettings, type RacpModelCatalogStatus,
 } from "@pi-desktop/shared";
 
+import { createBrowserOperations, type RemoteBrowser } from "./browser";
 import { createCapabilityOperations } from "./capabilities";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
@@ -46,8 +47,10 @@ async function withholding<T>(secret: string | undefined, run: () => Promise<T>)
 /** Where the snapshot lives is this computer's business. */
 const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { catalogPath?: string }): RacpModelCatalogStatus => rest;
 
-export function createAdminOperations({ invoke, uploads, changed, sessionIds, projectPath }: {
+export function createAdminOperations({ invoke, uploads, changed, sessionIds, projectPath, browser }: {
   invoke: Invoke; uploads: HostUploads; changed(): void; sessionIds(): Promise<ReadonlySet<string>>; projectPath(projectId: string): Promise<string>;
+  /** Absent when this Host has no embedded browser to offer. */
+  browser?: { pages: RemoteBrowser; shrink(jpeg: Buffer): Buffer };
 }) {
   const vendorLogins = createVendorLogins({ invoke, scrub, changed });
   const mcpLogins = createMcpLogins({ invoke, scrub });
@@ -77,6 +80,7 @@ export function createAdminOperations({ invoke, uploads, changed, sessionIds, pr
     ...createProjectOperations({ invoke, scrub }),
     ...createConversationOperations({ invoke, sessions, projectPath }),
     ...createAgentWorkOperations({ invoke, uploads, sessions, projectPath }),
+    ...(browser ? createBrowserOperations({ browser: browser.pages, shrink: browser.shrink, sessions }) : {}),
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
