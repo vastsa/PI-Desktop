@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The confirmation before regenerating or resending now says that workspace
+  files are not reverted, describes the deleted session artifacts as the file
+  copies saved for this session, and labels its confirm button Replace and
+  continue (#3313).
 - Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
   the shell controls clear and provide a Close action in the page header (#3279).
 - The composer keeps the caret in view: drafts past the seven-line cap now

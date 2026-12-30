@@ -7,8 +7,11 @@ import { Button, OverlayBackdrop } from "../../../components/ui";
 /**
  * Confirmation before any action that truncates the current answer tail.
  * Regenerate, edit-and-resend and the error banner's retry all discard the
- * current answer, the messages after it and retained artifacts; nothing keeps
- * a copy of them, so the confirm step names that loss before the host rewrite.
+ * current answer, the messages after it and this session's file copies
+ * (session artifacts); nothing keeps a copy of them, so the confirm step names
+ * that loss before the host rewrite. The rewrite only touches the transcript
+ * and session artifacts, so the dialog also says workspace files are not
+ * reverted and stay as they are now.
  */
 function ResendConfirmSurface({
   busy = false,

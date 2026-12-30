@@ -2832,15 +2832,16 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: A session with at least one completed assistant turn and
   retained artifacts attached to that turn.
 - **Steps**: 1) Click Retry/Regenerate on a completed assistant turn. 2) Cancel
-  the confirmation. 3) Trigger it again and confirm Remove and continue. 4)
+  the confirmation. 3) Trigger it again and confirm Replace and continue. 4)
   Edit and resend a user prompt, cancel once, then confirm. 5) Reload the
   session.
 - **Expected**: Every destructive trigger opens a modal confirmation naming
-  that the current answer, following messages, and retained artifacts will be
-  permanently removed and cannot be restored. Cancel leaves the transcript,
-  edit draft, and artifacts untouched. Confirm rewrites the transcript tail
-  once; no answer-version pager, revision metadata, or archive is written and
-  the discarded answer cannot be restored after reload.
+  the permanent removal of the current answer, following messages, and the
+  session artifacts (file copies saved for this session), and stating that
+  workspace files are not reverted and stay as they are now. Cancel leaves the
+  transcript, edit draft, and artifacts untouched. Confirm rewrites the
+  transcript tail once; no answer-version pager, revision metadata, or archive
+  is written and the discarded answer cannot be restored after reload.
 - **Specs linked**: `04-ux/08-component-spec.md`, `03-runtime/04-data-storage.md`
 - **Acceptance**: C (chat stream), F (persistence)
 - **Milestone**: M5
