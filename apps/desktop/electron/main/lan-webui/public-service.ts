@@ -1,5 +1,5 @@
 import { PUBLIC_WEBUI_DEFAULT_PORT, type PublicWebUiAction, type PublicWebUiView } from "@pi-desktop/shared";
-import { LanError } from "./ports";
+import { LanError } from "@pi-desktop/host-runtime";
 import { makeVerifier } from "./public-auth";
 import { createLanServer, type LanAsset, type LanServer, type RacpEdge } from "./server";
 import { createPublicStateStore, type PublicWebUiConfig } from "./state";

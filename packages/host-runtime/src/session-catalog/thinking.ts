@@ -7,7 +7,7 @@ import {
   type SessionThinkingLevel,
   type ThinkingLevel,
 } from "@pi-desktop/shared";
-import { LanError } from "./ports";
+import { LanError } from "./error.js";
 
 /** The model a session's next turn runs, resolved by Desktop's provider catalog. */
 export type LanThinkingTarget = {
