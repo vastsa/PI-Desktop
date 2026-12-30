@@ -80,7 +80,7 @@ function commandSortGroup(command: ComposerCommand): number {
     : COMMAND_GROUP_ORDER[command.kind];
 }
 
-function filterCommands(
+export function filterCommands(
   commands: ComposerCommand[],
   query: string,
   skillsOnly = false,
@@ -89,6 +89,7 @@ function filterCommands(
     command: ComposerCommand;
     match: FuzzyMatch;
     sortText: string;
+    named: boolean;
     order: number;
   }> = [];
   for (let i = 0; i < commands.length; i += 1) {
@@ -96,7 +97,7 @@ function filterCommands(
     if (skillsOnly && command.kind !== "skill" && !isInlineTaskSlashCommand(command)) continue;
     const byName = fuzzyMatchCommand(query, command.name);
     if (byName) {
-      matched.push({ command, match: byName, sortText: command.name, order: i });
+      matched.push({ command, match: byName, sortText: command.name, named: true, order: i });
       continue;
     }
     // Title/description hits keep the row findable, without name highlights.
@@ -110,12 +111,15 @@ function filterCommands(
         command,
         match: { score: Math.max(0, byTitle.score - 20), ranges: [] },
         sortText: command.name,
+        named: false,
         order: i,
       });
     }
   }
   const hasQuery = query.trim().length > 0;
   matched.sort((a, b) => {
+    // Enter takes the first row: a typed name outranks a loose description hit.
+    if (a.named !== b.named) return a.named ? -1 : 1;
     const groupDelta = commandSortGroup(a.command) - commandSortGroup(b.command);
     if (groupDelta !== 0) return groupDelta;
     // Preserve curated registry order for Tasks & Builtin commands on bare `/`.

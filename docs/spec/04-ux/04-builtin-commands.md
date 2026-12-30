@@ -120,7 +120,9 @@ Aliases share one namespace with template and plugin command names; builtin
 aliases win collisions, then project templates, then user templates, then
 plugin commands. In the `/` menu, **Tasks** (`/plan`, `/goal`) appear first and
 are also available inline at any cursor position; **Commands** (`/new`,
-`/compact`, `/fast`, `/ultrafast`) follow at the start of the input. Sending `/new`,
+`/compact`, `/fast`, `/ultrafast`) follow at the start of the input. While
+typing, commands whose name matches come before those matched only by title or
+description, so `/fast` never highlights `/plan`. Sending `/new`,
 `/compact`, `/fast`, or `/ultrafast` alone executes locally without creating an
 empty prompt.
 `/plan <prompt>` and `/goal <prompt>` submit `<prompt>` with that Host Task
