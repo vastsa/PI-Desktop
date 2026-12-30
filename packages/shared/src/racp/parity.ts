@@ -177,6 +177,10 @@ export const COVERED_CHANNELS = {
   sessionImportScan: "session/importScan",
   sessionImportRun: "session/importRun",
   agentQueueReorder: "turn/reorder",
+  browserNavigate: "browser/navigate",
+  browserAction: "browser/action",
+  browserGetState: "browser/getFrame",
+  browserGetPages: "browser/getPages",
   agentSteer: "turn/steer",
   fsResolveRef: "workspace/resolveRef",
   sessionReplaceMessages: "session/replaceMessages",
@@ -289,10 +293,6 @@ export const COVERED_CHANNELS = {
  * shrinks: move a channel to `COVERED_CHANNELS` when its operation lands.
  */
 export const PENDING_CHANNELS = {
-  browserNavigate: "browser/navigate",
-  browserAction: "browser/action",
-  browserGetState: "browser/getState",
-  browserGetPages: "browser/getPages",
   pluginRendererCall: "plugin/rendererCall",
   pluginComposerTransform: "plugin/composerTransform",
   pluginOpenPanel: "plugin/openPanel",
@@ -380,7 +380,7 @@ export const SESSION_EVENT_CHANNELS = [
   "todosChanged",
 ] as const satisfies readonly EventChannel[];
 
-/** Live streams that reopen after a disconnect. */
+/** Live streams that reopen after a disconnect. Browser state travels with each `browser/getFrame`. */
 export const LIVE_EVENT_CHANNELS = [
   "browserState", "browserPreview", "browserOpenFile", "liveVoiceChanged", "liveVoicePort", "liveVoiceControl",
   "liveVoiceTranscript", "computerCursor", "computerStep",

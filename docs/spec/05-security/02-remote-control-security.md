@@ -334,7 +334,10 @@ than raw SSH stderr, tokens, password/private-key paths or forwarded URLs.
 **1.1 roles.** A device holds a set of roles; `owner` implies the others, and
 `approver` does not imply `controller`. `session/archive` moves to `controller`.
 Configuration of providers, secrets, plugins, MCP, skills, schedules, updates
-and devices is `owner` only.
+and devices is `owner` only. So is the embedded browser: its pages carry the user's
+sign-ins and may show a local file. A client receives pictures of the page and
+sends only taps, scrolling, text and named keys; cookies, documents, scripts and
+DevTools commands have no operation.
 
 New devices receive `owner` by default: apps, LAN browsers and public password
 sign-ins. Pairing surfaces MUST state that this allows running commands and

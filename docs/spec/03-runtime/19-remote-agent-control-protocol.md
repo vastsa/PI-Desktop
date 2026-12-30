@@ -792,6 +792,13 @@ derive from it.
 - `remoteHost/projects|browseProjects|registerProject|sessions|createSession|syncProviders`
   and `projectGroup/createRemote` act on a machine this Host controls. They require
   `owner`, because that machine sees this Host as its owner.
+- `browser/*` requires `owner` and names a session and tab
+  ([embedded browser](../../adr/racp-embedded-browser.md)). `browser/getFrame` returns
+  the page state, a `tag` and one JPEG; with `after` set to the last tag it omits an
+  unchanged picture. The client asks again when it is ready. `browser/input` takes
+  `tap`, `scroll`, `text` or a named `key`, with positions as fractions of the
+  picture. A closed tab answers `NOT_FOUND`; a disabled Browser plugin or a page
+  that is not loaded answers `CONFLICT`.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

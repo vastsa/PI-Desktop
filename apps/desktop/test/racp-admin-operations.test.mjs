@@ -281,6 +281,11 @@ const calls = [
   ["remoteHost/createSession", { hostKey: "box", projectId: "p" }],
   ["remoteHost/syncProviders", { hostKey: "box", providerIds: ["p1"], setDefault: false }],
   ["projectGroup/createRemote", { hostKey: "box", name: "A", path: "/srv/a" }],
+  ["browser/getPages", { sessionId: "s-a1" }],
+  ["browser/getFrame", { sessionId: "s-a1", tabId: "tab-1" }],
+  ["browser/navigate", { sessionId: "s-a1", url: "http://localhost:3000/" }],
+  ["browser/action", { sessionId: "s-a1", tabId: "tab-1", action: "reload" }],
+  ["browser/input", { sessionId: "s-a1", tabId: "tab-1", input: { type: "key", key: "Enter" } }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -646,6 +651,31 @@ test("reading a conversation's work needs viewer, changing it controller, and on
     await assert.rejects(controller.call(name, { ...params, sessionId: "remote:box:1" }), { code: "NOT_FOUND" }, name);
   }
   assert.equal(received.length, before);
+});
+
+test("a paired owner sees and uses a browser tab, and only that tab", async (t) => {
+  const { client, browser } = await setup(t);
+  const page = { sessionId: "s-a1", tabId: "tab-1" };
+  assert.deepEqual((await client.call("browser/getPages", { sessionId: "s-a1" })).pages.map(({ tabId }) => tabId), ["tab-1"]);
+  const first = await client.call("browser/getFrame", page);
+  assert.equal(Buffer.from(first.picture.data, "base64").toString(), "picture 0");
+  assert.equal((await client.call("browser/getFrame", { ...page, after: first.tag })).picture, undefined, "an unchanged page sends no picture");
+
+  await client.call("browser/input", { ...page, input: { type: "tap", x: 0.5, y: 0.25 } });
+  assert.deepEqual(browser.used.map(([, { type, x, y }]) => [type, x, y]), [["mouseMoved", 200, 200], ["mousePressed", 200, 200], ["mouseReleased", 200, 200]]);
+  assert.ok((await client.call("browser/getFrame", { ...page, after: first.tag })).picture, "a changed page does");
+  for (const input of [{ type: "tap", x: 2, y: 0 }, { type: "key", key: "F12" }, { type: "script", text: "1" }]) {
+    await assert.rejects(client.call("browser/input", { ...page, input }), { code: "INVALID_ARGUMENT" });
+  }
+
+  for (const [name, more] of [["browser/getFrame", {}], ["browser/navigate", { url: "https://example.com" }], ["browser/action", { action: "back" }], ["browser/input", { input: { type: "key", key: "Tab" } }]]) {
+    await assert.rejects(client.call(name, { sessionId: "s-b1", tabId: "tab-1", ...more }), { code: "NOT_FOUND" }, `${name} stays in its session`);
+    await assert.rejects(client.call(name, { sessionId: "remote:box:1", tabId: "tab-1", ...more }), { code: "NOT_FOUND" }, name);
+  }
+  browser.pages[0].loadError = "ERR_CONNECTION_REFUSED";
+  assert.deepEqual(Object.keys(await client.call("browser/getFrame", page)), ["state"], "a failed page shows no old picture");
+  browser.openTab = async () => { throw Object.assign(new Error("The Browser plugin is unavailable."), { code: "UNAVAILABLE" }); };
+  await assert.rejects(client.call("browser/navigate", { sessionId: "s-a1", url: "https://example.com" }), { code: "CONFLICT" });
 });
 
 test("files named in a message, transcript rewrites and plugin themes are the owner's", async (t) => {

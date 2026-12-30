@@ -17,6 +17,7 @@ import { AttachmentUploads } from "@pi-desktop/host-runtime";
 import { IPC, RACP_DEFAULT_LIMITS, type McpOAuthLoginEvent, type OAuthLoginEvent, type PluginInstallProgress, type RacpRole } from "@pi-desktop/shared";
 import type { EncryptionPort } from "../remote/remote-host-registry";
 import { createAdminOperations } from "./admin";
+import type { RemoteBrowser } from "./browser";
 import { createChangeFeed } from "./change-feed";
 import { createHostIdentity } from "./identity";
 import { createDesktopOperations, wireError, type RacpHostLink } from "./operations";
@@ -42,6 +43,7 @@ export type DesktopRacpHostDeps = {
   projectPath?(projectId: string): Promise<string>;
   /** Protects the app key; without it only file permissions do. */
   encryption?: EncryptionPort;
+  browser?: { pages: RemoteBrowser; shrink(jpeg: Buffer): Buffer };
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>): void;
   browseRoot?: string;
@@ -57,6 +59,7 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
   const identity = createHostIdentity(deps.dataDir, deps.encryption);
   const uploads = new AttachmentUploads({ dataDir: deps.dataDir, limits: { maxBytes: RACP_DEFAULT_LIMITS.maxAttachmentBytes } });
   const admin = createAdminOperations({
+    browser: deps.browser,
     uploads,
     invoke: <T>(channel: string, ...args: unknown[]) => (deps.invoke(channel, args) as Promise<T>).catch(wireError),
     sessionIds: async () => new Set((await operations.sessions.list()).map(({ id }) => id).filter((id) => !/^(remote|native-pi):/.test(id))),
