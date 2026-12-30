@@ -101,8 +101,8 @@ export function createQueueSlice({
   function canSendImmediately(sessionId: string, draft?: ComposerDraftSnapshot): boolean {
     const state = get();
     const target = state.sessions.find(session => session.id === sessionId);
-    return !!target && !isRemoteSession(target) && target.source !== "pi-native" &&
-      sessionAllows(target, "canPrompt") && sessionAllows(target, "canSteer") &&
+    if (!target || isRemoteSession(target) || target.source === "pi-native") return false;
+    return sessionAllows(target, "canPrompt") && sessionAllows(target, "canSteer") &&
       (!draft?.fileReferences.some(reference => reference.kind !== "task") || sessionAllows(target, "canAttach")) &&
       state.pendingPlans[sessionId]?.status !== "pending" && state.planCheckpoints?.[sessionId]?.status !== "pending" &&
       !useExpertsStore.getState().hasPendingConfirmation(sessionId);
