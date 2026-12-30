@@ -36,6 +36,7 @@ export function createSyncOperations({ invoke, scrub }: { invoke: Invoke; scrub:
       "configSync/unlock": (input) => quiet([input.backupPassword], () => invoke(IPC.invoke.configSyncUnlock, input)),
       "configSync/approve": ({ input }) => invoke(IPC.invoke.configSyncApprove, input),
       "configSync/reject": ({ input }) => invoke(IPC.invoke.configSyncReject, input),
+      "configSync/mapProject": (input) => invoke(IPC.invoke.configSyncMapProject, input),
       "configSync/listHistory": async () => ({ history: await invoke<ConfigSyncHistoryEntry[]>(IPC.invoke.configSyncListHistory) }),
       "configSync/restore": ({ input }) => invoke(IPC.invoke.configSyncRestore, input),
       "configSync/changePassword": ({ input }) => quiet([input.currentPassword, input.newPassword], () => invoke(IPC.invoke.configSyncChangePassword, input)),

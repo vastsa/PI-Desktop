@@ -39,7 +39,10 @@ export function createConversationOperations({ invoke, sessionIds, projectPath }
     "workspace/reviewContext": local((input) => invoke(IPC.invoke.workspaceReviewContext, input)),
     "workspace/reviewRollback": local((input) => invoke(IPC.invoke.workspaceReviewRollback, input)),
     "workspace/reviewRollbackFile": local((input) => invoke(IPC.invoke.workspaceReviewRollbackFile, input)),
-    "composer/commands": local((input) => invoke(IPC.invoke.composerCommands, input)),
+    "composer/commands": async (input) => {
+      if (input.sessionId !== undefined) await known(input.sessionId);
+      return invoke(IPC.invoke.composerCommands, input);
+    },
     "session/importScan": () => invoke(IPC.invoke.sessionImportScan),
     "turn/reorder": (input) => invoke(IPC.invoke.agentQueueReorder, input),
     "backgroundTask/list": () => invoke(IPC.invoke.backgroundTasksList),

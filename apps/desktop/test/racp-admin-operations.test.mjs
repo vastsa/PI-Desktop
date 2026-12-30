@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { glob, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { IPC, JEV_API_KEY_SECRET_REF, RACP_OPERATIONS, REDACTED_PROXY_PASSWORD, REDACTED_VALUE } from "@pi-desktop/shared";
@@ -240,6 +240,7 @@ const calls = [
   ["configSync/unlock", { backupPassword: SENTINEL }],
   ["configSync/approve", { input: { approvalId: "a", digest: "d" } }],
   ["configSync/reject", { input: { approvalId: "a", digest: "d" } }],
+  ["configSync/mapProject", { logicalId: "p", path: "/work/a", paths: ["/work/a"] }],
   ["configSync/listHistory", {}],
   ["configSync/restore", { input: { revisionId: "r", acknowledgePropagation: true } }],
   ["configSync/changePassword", { input: { currentPassword: SENTINEL, newPassword: SENTINEL } }],
@@ -619,4 +620,25 @@ test("reading a conversation's work needs viewer, changing it controller, and on
     await assert.rejects(controller.call(name, { ...params, sessionId: "remote:box:1" }), { code: "NOT_FOUND" }, name);
   }
   assert.equal(received.length, before);
+});
+
+test("the browser's pages call only what the bridge carries or hide it", async () => {
+  const root = new URL("../src/", import.meta.url);
+  const source = (path) => readFile(new URL(path, root), "utf8");
+  const carried = new Set((await source("webui/racp-bridge.ts")).match(/\binvoke\.\w+/g).map((match) => match.slice(7)));
+  const channels = new Map([...(await source("lib/api.ts")).matchAll(/^ {2}(\w+): [\s\S]*?(?=^ {2}\w+: |^\};)/gm)]
+    .map(([body, name]) => [name, [...body.matchAll(/IPC\.invoke\.(\w+)/g)].map((match) => match[1])]));
+  /** Behind `isRemoteClient()`, or on a destination the browser does not list. */
+  const hidden = new Set(["appOpenFeedback", "closeBehaviorGet", "closeBehaviorSet", "devtoolsToggle", "logOpenFolder", "pluginCreateFromTemplate", "pluginImportExtension", "pluginLoadDev",
+    "pluginLoadDevConfirm", "pluginOpenPanel", "pluginScenicThemesSetBlur", "skillReveal", "startupAnimationOpenFolder", "startupAnimationStatus", "storageChoose", "storageMigrate", "subagentReveal",
+    "subagentSkillPreview", "windowControl"]);
+  const missing = new Set();
+  for (const pattern of ["pages/{PluginsPage,ScheduledPage}.tsx", "features/{plugins,scheduled}/*.{ts,tsx}", "features/settings/**/*.{ts,tsx}", "components/{settings,plugins}/*.{ts,tsx}", "components/Project*Dialog.tsx", "webui/*.{ts,tsx}"]) {
+    for await (const path of glob(pattern, { cwd: root })) {
+      for (const [, name] of (await source(path.replaceAll("\\", "/"))).matchAll(/\bapi\s*\.\s*(\w+)/g)) {
+        for (const channel of channels.get(name) ?? []) if (!carried.has(channel) && !hidden.has(channel)) missing.add(`${channel} (${path})`);
+      }
+    }
+  }
+  assert.deepEqual([...missing], []);
 });

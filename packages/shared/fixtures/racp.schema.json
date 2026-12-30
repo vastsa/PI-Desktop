@@ -11643,9 +11643,6 @@
       "idempotency": "none",
       "params": {
         "type": "object",
-        "required": [
-          "sessionId"
-        ],
         "properties": {
           "sessionId": {
             "type": "string",
@@ -11821,6 +11818,39 @@
         "properties": {
           "input": {
             "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {}
+    },
+    "configSync/mapProject": {
+      "role": "owner",
+      "idempotency": "natural",
+      "params": {
+        "type": "object",
+        "required": [
+          "logicalId"
+        ],
+        "properties": {
+          "logicalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "maxItems": 100
           }
         },
         "additionalProperties": false
