@@ -24,6 +24,7 @@ import {
   CapabilityToggle,
   CapabilityToolbar,
   matchesCapabilitySearch,
+  projectCapabilityPath,
   projectDisplayName,
   useAgentProjects,
   useArmedDelete,
@@ -54,10 +55,6 @@ import { ImportToggleButton } from "../../features/settings/import-workbench";
 
 import { TooltipButton } from "../ui";
 const GLOBAL_SKILLS_PATH = "~/.agents/skills";
-
-function projectSkillsPath(projectPath: string | null): string {
-  return projectPath ? `${projectPath}/.agents/skills` : "<project-root>/.agents/skills";
-}
 
 type SkillEditorState = {
   draft: SkillDraft;
@@ -756,7 +753,7 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
               <>
                 <CapabilityGroupHeader
                   label={t("settings.projectLevel")}
-                  path={projectSkillsPath(selectedProjectPath)}
+                  path={projectCapabilityPath(selectedProjectPath, "skills")}
                   count={visible.project.length}
                   action={selectedProjectPath ? importButton("project") : undefined}
                 />
