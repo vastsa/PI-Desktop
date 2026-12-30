@@ -39,6 +39,8 @@ export interface LanSession {
    * session's own `archived` flag. Optional: absent from older builds.
    */
   projectArchived?: boolean;
+  /** Works in its own Git checkout, which can be merged into the project. */
+  isolated?: boolean;
 }
 export interface LanPage<T> {
   items: T[];

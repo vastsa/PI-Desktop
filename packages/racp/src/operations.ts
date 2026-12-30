@@ -142,6 +142,7 @@ const handlers: Handlers = {
   "project/catalog": (context, input) => catalog(context)["project/catalog"](input, context.principal),
   "project/organize": (context, input) => catalog(context)["project/organize"](input, context.principal),
   "session/catalog": (context, input) => catalog(context)["session/catalog"](input, context.principal),
+  "session/search": (context, input) => catalog(context)["session/search"](input, context.principal),
   "session/organize": async (context, input) => {
     const result = await catalog(context)["session/organize"](input, context.principal);
     await publishChanged(context, input.sessionId);

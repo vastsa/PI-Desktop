@@ -84,7 +84,7 @@ async function setup(t, { roles, failing = false } = {}) {
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies|computer|notification)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     // Each quotes what it was given, as a storage server or an SSH client may.
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(configSync|remoteHost)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], (input) => quoting(JSON.stringify(input ?? {}))])),
-    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^project(Group|Memory|Remove)/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(project(Group|Memory|Remove)|sessionImport|worktreeSetupCommand)/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     // Git repeats the address it was given.
     [IPC.invoke.projectCloneCheckout]: ({ url }) => { if (failing) throw new Error(`fatal: unable to access '${url}'`); return { path: "/work/a", name: "a" }; },
     [IPC.invoke.scheduledExecute]: () => ({ sessionId: "s-run", runId: "run-1" }),
@@ -261,6 +261,10 @@ const calls = [
   ["project/memorySave", { projectPath: "/work/a", entries: [] }],
   ["project/remove", { path: "/work/a", deleteGroup: true }],
   ["project/clone", { url: `https://me:${SENTINEL}@git.example/a.git`, parentPath: "/work" }],
+  ["session/importScan", {}],
+  ["session/importRun", { items: [] }],
+  ["worktree/setupCommandGet", { projectId: "g-a" }],
+  ["worktree/setupCommandSet", { projectId: "g-a", command: "pnpm install" }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -277,7 +281,7 @@ test("every settings operation is covered here and only an owner may call it", a
   const { client, received } = await setup(t, { roles: ["controller", "approver"] });
   const device = ["device/list", "device/setRoles", "device/revoke", "session/revoke"];
   const covered = new Set(calls.map(([name]) => name));
-  const admin = owned.filter((name) => client.supports(name) && !device.includes(name) && !/^(project\/(register|browse)$|session\/|terminal\/|workspace\/)/.test(name));
+  const admin = owned.filter((name) => client.supports(name) && !device.includes(name) && !/^(project\/(register|browse)$|session\/(revoke|delete)$|terminal\/|workspace\/)/.test(name));
   assert.deepEqual(admin.filter((name) => !covered.has(name)), [], "a new owner operation needs a sentinel case");
   for (const [name, params] of calls) await assert.rejects(client.call(name, params), { code: "FORBIDDEN" }, name);
   assert.deepEqual(received, []);
@@ -587,4 +591,32 @@ test("a phone follows a sync without its reads announcing themselves", { timeout
   while (!seen.includes("upToDate")) await new Promise((resolve) => setTimeout(resolve, 20));
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(reads, 1, "one notice, one read");
+});
+
+test("reading a conversation's work needs viewer, changing it controller, and only this computer's sessions answer", async (t) => {
+  const { handlers, pair, page: _ } = await setup(t);
+  const received = [];
+  handlers.set(Object.fromEntries(Object.values(IPC.invoke).map((channel) => [channel, () => ({ ok: true, sessions: [] })])), received);
+  const s = { sessionId: "s-a1" };
+  const reads = [["session/searchContext", { ...s, messageId: "m", query: "x" }], ["session/usageCost", s], ["session/collaboration", s], ["subagentRun/list", s], ["backgroundTask/list", {}],
+    ["backgroundTask/output", { id: "b", stdoutOffset: 0 }], ["goal/get", s], ["worktree/preview", s], ["worktree/behind", s], ["worktree/behindAll", {}], ["worktree/pendingWork", s], ["worktree/setupLog", s],
+    ["worktree/probe", { projectId: "g-a" }], ["workspace/index", s], ["workspace/search", { ...s, query: "x" }], ["workspace/reviewTurns", s], ["workspace/reviewChanges", s],
+    ["workspace/reviewContext", { ...s, snapshotId: "x", context: 3 }], ["composer/commands", s], ["stat/getTokenUsageHistory", { bucket: "day" }]];
+  const writes = [["session/moveProject", { ...s, projectId: "g-b" }], ["session/deleteMessage", { ...s, messageId: "m" }], ["turn/reorder", { turnId: "t", direction: "up" }], ["subagentRun/stop", s],
+    ["backgroundTask/stop", { id: "b" }], ["backgroundTask/stopSession", s], ["backgroundTask/cancelContinuation", { id: "b" }], ["goal/start", { ...s, objective: "Ship" }], ["goal/update", { ...s, expectedRevision: 1, objective: "Ship" }],
+    ["goal/setStatus", { ...s, expectedRevision: 1, status: "paused" }], ["goal/clear", s], ["worktree/merge", { ...s, previewToken: "p" }], ["worktree/sync", s],
+    ["workspace/reviewRollback", { ...s, snapshotId: "x" }], ["workspace/reviewRollbackFile", { ...s, snapshotId: "x" }]];
+  const viewer = await (await pair("Viewer", ["viewer"])).connect();
+  const controller = await (await pair("Controller", ["controller"])).connect();
+  for (const [name, params] of reads) await viewer.call(name, params);
+  for (const [name, params] of writes) {
+    await assert.rejects(viewer.call(name, params), { code: "FORBIDDEN" }, name);
+    await controller.call(name, params);
+  }
+  assert.equal(received.length, reads.length + writes.length, "each reaches its one handler once");
+  const before = received.length;
+  for (const [name, params] of [...reads, ...writes].filter(([, params]) => params.sessionId)) {
+    await assert.rejects(controller.call(name, { ...params, sessionId: "remote:box:1" }), { code: "NOT_FOUND" }, name);
+  }
+  assert.equal(received.length, before);
 });

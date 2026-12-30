@@ -258,6 +258,14 @@
     open: (sessionId) => { rail.close(false); go(`#/s/${enc(sessionId)}`); },
     supports: (operation) => state.link?.supports(operation) ?? false,
   });
+  const sessionActions = window.createLanSessionActions({
+    t, call: (operation, params) => call(operation, params), fail, loadAll,
+    notify: (message) => notify(message),
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    refresh: () => render({ refresh: true }),
+    supports: (operation) => state.link?.supports(operation) ?? false,
+    online: () => state.online,
+  });
   const rail = window.createLanRail({
     notifications,
     t, temp: TEMP, home: "#/", search: "#/projects", archived: "#/archived",
@@ -657,9 +665,12 @@
     const q = state.query.home.trim();
     const filter = { query: q, archived };
     const browsing = !archived && !q;
-    const [projects, sessions] = await Promise.all([
+    const searching = q && !archived && state.link?.supports("session/search");
+    const [projects, sessions, found] = await Promise.all([
       loadAll("project/catalog", filter),
       browsing ? call("session/catalog", {}).then((page) => page.items) : loadAll("session/catalog", filter),
+      // Titles still answer when the full-text search cannot.
+      searching ? call("session/search", { query: q }).then((page) => page.items, () => []) : [],
     ]);
     if (token !== state.renderToken) return undefined;
     for (const item of projects) state.projects.set(item.id, item.label);
@@ -678,6 +689,15 @@
         el("ul", { class: "list" }, projectRows),
         browsing && !projects.length ? el("p", { class: "hint", text: t("noProjects") }) : null,
       ]));
+    }
+    const quoted = found.filter(({ matches }) => matches.length);
+    if (quoted.length) {
+      parts.push(section("section-messages", t("inMessages"), [el("ul", { class: "list" }, quoted.map(({ session, matches }) => row({
+        title: session.title || t("untitled"),
+        meta: [{ text: matches[0].snippet }],
+        time: when(session.updatedAt),
+        onOpen: () => go(`#/s/${enc(session.id)}`),
+      })))]));
     }
     if (!parts.length) parts.push(emptyState(archived ? t("noArchived") : t("noMatches"), archived ? "archive" : "search"));
 
@@ -972,7 +992,7 @@
         !conversation.canSelectModel && conversation.modelLabel ? { text: conversation.modelLabel, class: "model" } : null,
         sessionStatus(conversation.waiting ? "waiting" : running ? "running" : session.status),
       ].filter(Boolean),
-      actions: [contextCard.button(sessionId), moreButton(title, organizeActions("sessions", session))],
+      actions: [contextCard.button(sessionId), moreButton(title, [...organizeActions("sessions", session), ...sessionActions(session)])],
     });
     const jump = el("button", {
       id: "jump-latest",
