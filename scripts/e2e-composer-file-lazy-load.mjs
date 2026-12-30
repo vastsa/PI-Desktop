@@ -161,12 +161,38 @@ app.whenReady().then(async () => {
     const dirPath = "apps/desktop/src/features/chat/composer";
     assert.equal(dir.rows.at(-1), dirPath, "current directory is the last selectable row");
     assert(dir.hasMore && dir.rows.length === 50);
-    const pending = await invoke("accept-directory");
+    await capture("directory-before-wheel");
+    assert(dir.directoryPoint, "current-directory action must be hit-testable before exhausting file matches");
+    const key = async (name, code) => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await window.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
+      }
+      return invoke("inspect");
+    };
+    const dirByKey = await key("ArrowUp", 38);
+    assert.equal(dirByKey.selected, dirPath, "ArrowUp from the top hit reaches the current-directory action");
+    assert(dirByKey.directoryPoint && dirByKey.hasMore, "keyboard selection must be visible before exhausting matches");
+    const afterWheel = await wheel(dirByKey);
+    assert(afterWheel.rows.length > dir.rows.length && afterWheel.directoryPoint, "real wheel append leaves current-directory action visible");
+    assert.equal(afterWheel.selected, dirPath, "wheel append preserves selected directory identity");
+    await capture("directory-after-wheel");
+    // Mouse hit test and native Chromium button input, not a synthetic mousedown
+    // directly targeted at a potentially clipped DOM node.
+    const click = async (point) => {
+      assert(point, "completion action must be visible");
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await window.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+      }
+      return invoke("inspect");
+    };
+    await invoke("clear");
+    const dirAgain = await invoke("directory");
+    const pending = await click(dirAgain.directoryPoint);
     assert(pending.pendingDirectory, "directory resolve request started");
     const dirNext = await invoke("duplicate-tail");
     assert.equal(dirNext.rows.at(-1), dirPath);
     assert.equal(dirNext.rows.filter(row => row === dirPath).length, 1);
-    assert(dirNext.rows.length > dir.rows.length && dirNext.rows.length <= dir.rows.length + 50);
+    assert(dirNext.rows.length > dirAgain.rows.length && dirNext.rows.length <= dirAgain.rows.length + 50);
     assert.deepEqual(dirNext.rows.slice(0, dir.rows.length - 1), dir.rows.slice(0, -1),
       "already loaded children retain their rank while the directory stays last");
     const resolved = await invoke("resolve-directory");
@@ -180,6 +206,31 @@ app.whenReady().then(async () => {
     const stale = await invoke("resolve-directory");
     assert.equal(stale.query, "@useComposerCompletions");
     assert.deepEqual(stale.accepted, resolved.accepted, "stale directory cannot modify edited draft");
+    await invoke("clear");
+    const plugin = await invoke("plugin");
+    assert(plugin.hasMore && plugin.pluginPoint && plugin.secondPluginPoint, "plugin group is hit-testable before file exhaustion");
+    const pluginKey = await key("ArrowUp", 38);
+    assert.equal(pluginKey.selected, "Second fixture plugin action");
+    const pluginFirst = await key("ArrowUp", 38);
+    assert.equal(pluginFirst.selected, "Fixture plugin action");
+    const pluginMore = await wheel(pluginFirst);
+    assert(pluginMore.hasMore && pluginMore.pluginPoint, "file scroll must preserve plugin visibility");
+    assert.equal(pluginMore.selected, "Fixture plugin action");
+    await capture("plugin-after-wheel");
+    const pluginAccepted = await key("Enter", 13);
+    assert(!pluginAccepted.visible && pluginAccepted.query !== "@composer" && pluginAccepted.sends === 0, "keyboard accepts plugin without sending");
+    const pluginAgain = await invoke("reset");
+    assert(pluginAgain.hasMore && pluginAgain.pluginPoint);
+    const pluginClick = await click(pluginAgain.pluginPoint);
+    assert(!pluginClick.visible && pluginClick.query !== "@composer" && pluginClick.sends === 0, "mouse accepts plugin without sending");
+    await invoke("reset");
+    const tailByKey = await key("ArrowUp", 38);
+    assert.equal(tailByKey.selected, "Second fixture plugin action");
+    const nextByKey = await key("ArrowDown", 40);
+    assert.equal(nextByKey.selected, expected[50], "Down beyond the last action loads the next file batch");
+    assert(nextByKey.hasMore && nextByKey.pluginPoint && nextByKey.rows.length === 102);
+    console.log("TAIL_ACTIONS PASS: directory mouse/keyboard, plugin mouse/keyboard, retained selection and continued lazy loading");
+    await invoke("remove-plugin");
     await invoke("reset");
     const limited = await invoke("truncated");
     assert(!limited.hasMore && limited.searches > 0 && limited.rows.length <= 50);

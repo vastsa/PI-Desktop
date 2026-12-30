@@ -4223,7 +4223,11 @@ Anatomy:
   loaded tail with ArrowDown. New matches are appended in batches of at most
   50 file rows in the existing score order, without moving previously loaded
   files or changing the draft, focus, or file scope. The current-directory
-  selection row appears once at the end of the loaded file group. Changing
+  selection row appears once after the loaded files. During a batched query,
+  it and any plugin completion rows occupy a separate bounded scroll region
+  below the file list, so file scrolling cannot displace these actions. Up
+  from the first row reaches the last action directly; Down past the last
+  option continues loading file matches while any remain. Changing
   the query, token, workspace, or index resets the list to its first batch.
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge

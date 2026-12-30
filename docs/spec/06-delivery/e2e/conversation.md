@@ -3716,14 +3716,20 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   trigger at the same position, refresh the same-workspace index and switch
   workspaces. 4) Accept a directory while its resolve request is pending,
   load another batch, and let it finish; repeat but edit the query instead.
-  5) Exercise duplicate tail events, IME freeze, a 320 px composer, and
+  5) With a current-directory row or a synthetic plugin group, check mouse
+  hit testing and keyboard selection before exhausting files; wheel-scroll
+  the file list and confirm the selected action stays visible.
+  6) Exercise duplicate tail events, IME freeze, a 320 px composer, and
   remote and truncated index behavior.
 - **Expected**:
   - Initially at most 50 file rows appear; each tail load adds at most 50
     matches in existing rank order, without pagination controls, omissions,
     duplicates, scroll jumps or keyboard wrapping at an unexhausted tail.
     Previously loaded files remain reachable; the current-directory row
-    appears exactly once at the end of the file group.
+    appears exactly once after the file group. In a batched query, the
+    current-directory action and plugin group are in a separate bounded
+    scroll region; both are reachable by mouse and keyboard before file
+    exhaustion and stay visible when file matches are appended.
   - The draft, input focus and file scope are unchanged. Accepting the deep
     file inserts the exact relative-path reference without sending. The
     complete local index does not issue `fs/search`.

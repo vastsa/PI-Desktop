@@ -10,6 +10,7 @@ import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/Com
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import type { ComposerFileReference } from "../../apps/desktop/src/features/chat/composer/model";
 import { api } from "../../apps/desktop/src/lib/api";
+import { slotRegistry } from "../../apps/desktop/src/plugins/renderer-slots/registry";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -27,6 +28,7 @@ let setComposing: (value: boolean) => void = noop;
 let hasMore = false;
 let setAgentMode: (mode: string) => void = noop;
 let pendingDirectory: (() => void) | null = null;
+let disposePlugin: (() => void) | null = null;
 const directoryPath = "apps/desktop/src/features/chat/composer";
 const target = "apps/desktop/src/features/chat/composer/hooks/useComposerCompletions.ts";
 
@@ -42,13 +44,14 @@ function Fixture() {
   const references = useRef<ComposerFileReference[]>([]);
   const inputRef = useRef<HTMLDivElement>(null);
   const update = (text: string, caret = text.length) => { query = text; setValue(text); setCursor(caret); return text; };
-  setQuery = update;
+
   const completion = useComposerCompletions({
     value, cursor, composing, enabled: true, agentMode, referenceSessionId: "fixture",
     fileReferencesRef: references, applyEditorDraft: (text, refs, caret) => {
       references.current = refs; accepted = refs; update(text, caret);
     }, handleInput: update, invalidateComposerTransforms: noop,
   });
+  setQuery = text => { completion.handleInput(text, text.length); };
   hasMore = completion.ac.fileLoad?.hasMore ?? false;
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -129,6 +132,12 @@ globalThis.autocompleteLazyLoadProbe = async (action, entries) => {
   } else if (action === "remote") {
     truncated = false;
     useAppStore.setState({ workspace: { path: "remote-project:fixture", name: "Remote fixture", remote: { hostKey: "fixture", path: "/remote" } } });
+  } else if (action === "plugin") {
+    disposePlugin = slotRegistry.register("demo.fixture", { slot: "composerTrigger", trigger: "@", items: () => [{ label: "Fixture plugin action", detail: "Synthetic completion" }, { label: "Second fixture plugin action" }] }, []);
+    flushSync(() => setQuery("@composer"));
+  } else if (action === "remove-plugin") {
+    disposePlugin?.();
+    disposePlugin = null;
   } else if (action === "directory") {
     flushSync(() => setQuery("@apps/desktop/src/features/chat/composer/"));
   } else if (action === "accept-directory") {
@@ -157,14 +166,26 @@ globalThis.autocompleteLazyLoadProbe = async (action, entries) => {
   }
   await settle();
   const menu = document.querySelector<HTMLElement>(".composer-autocomplete");
-  const rows = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")].map(item => item.getAttribute("aria-label"));
+  const options = [...document.querySelectorAll<HTMLButtonElement>(".composer-ac-item")];
+  const labelOf = (item: HTMLElement) => item.getAttribute("aria-label") ?? item.querySelector(".composer-ac-name")?.textContent;
+  const rows = options.map(labelOf);
+  const visiblePoint = (label: string) => {
+    const row = options.find(item => labelOf(item) === label);
+    const box = row?.getBoundingClientRect();
+    if (!row || !box || !box.width || !box.height) return null;
+    const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+    const hit = document.elementFromPoint(x, y);
+    return hit && row.contains(hit) ? { x, y } : null;
+  };
   const list = document.querySelector<HTMLElement>(".composer-ac-list");
   const box = list?.getBoundingClientRect();
   return { rows, query, found: rows.includes(target), hasMore,
     pager: Boolean(document.querySelector('[data-file-page]')),
     visible: !!menu && getComputedStyle(menu).visibility === "visible",
     focused: document.activeElement?.getAttribute("contenteditable") === "true",
-    selected: document.querySelector(".composer-ac-item[aria-selected='true']")?.getAttribute("aria-label"),
+    selected: options.find(item => item.getAttribute("aria-selected") === "true") ? labelOf(options.find(item => item.getAttribute("aria-selected") === "true")!) : null,
+    directoryPoint: visiblePoint(directoryPath), pluginPoint: visiblePoint("Fixture plugin action"),
+    secondPluginPoint: visiblePoint("Second fixture plugin action"),
     accepted: accepted.map(ref => ref.path), indexes, searches, sends, pendingDirectory: Boolean(pendingDirectory),
     menuWidth: menu?.clientWidth, menuContent: menu?.scrollWidth,
     scrollTop: list?.scrollTop ?? 0, scrollHeight: list?.scrollHeight ?? 0, clientHeight: list?.clientHeight ?? 0,

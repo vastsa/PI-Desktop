@@ -39,6 +39,8 @@ type FileMatchKey = { score: number; text: string };
 export type FileLoad = {
   revision: object;
   hasMore: boolean;
+  /** Keep trailing actions in a separate scroll region for the entire batched query. */
+  batched: boolean;
   /** New matches are inserted before the current-directory action and plugin rows. */
   insertAt: number;
   loadMore: () => number;
@@ -498,7 +500,7 @@ export function useComposerAutocomplete({
     ];
   }, [trigger, dismissed, commands, remoteSession, files, fileRows, initialMatches?.directory, agentsEnabled, agents]);
   const fileLoad: FileLoad | undefined = loadKey
-    ? { revision, hasMore: Boolean(nextCursor), insertAt: items.length - (initialMatches?.directory ? 1 : 0), loadMore }
+    ? { revision, hasMore: Boolean(nextCursor), batched: Boolean(initialMatches?.nextCursor), insertAt: items.length - (initialMatches?.directory ? 1 : 0), loadMore }
     : undefined;
 
   // New query or mode restarts keyboard navigation at the top hit.

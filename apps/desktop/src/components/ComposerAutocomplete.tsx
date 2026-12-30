@@ -122,22 +122,28 @@ export function ComposerAutocomplete({
 }) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
+  const tailRef = useRef<HTMLDivElement>(null);
+  const tailStart = ac.fileLoad?.batched ? ac.fileLoad.insertAt : ac.items.length;
+  const splitTail = tailStart < ac.items.length;
+  const highlightInTail = splitTail && ac.highlight >= tailStart;
 
   const highlighted = ac.items[ac.highlight];
-  // The highlighted row's identity, rather than its position, matters when
-  // another batch is inserted before the directory action or plugin group.
+  // Both identity and index matter: another batch can move a selected
+  // trailing action without changing which action is selected.
   const highlightKey = highlighted?.kind === "path" ? `p:${highlighted.entry.path}`
     : highlighted?.kind === "plugin" ? highlighted.row
     : ac.highlight;
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
+    if (tailRef.current) tailRef.current.scrollTop = 0;
   }, [ac.fileLoad?.revision]);
   useEffect(() => {
     if (!ac.open) return;
-    listRef.current
+    const region = highlightInTail ? tailRef.current : listRef.current;
+    region
       ?.querySelector(`[data-ac-index="${ac.highlight}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [ac.open, highlightKey, ac.fileLoad?.revision]);
+  }, [ac.open, highlightKey, ac.highlight, highlightInTail, ac.fileLoad?.revision]);
 
   if (!ac.open) return null;
 
@@ -151,7 +157,7 @@ export function ComposerAutocomplete({
           : item.kind === "agent"
             ? `a:${item.agent.name}`
             : item.kind === "plugin"
-              ? `pl:${item.pluginId}:${index}`
+              ? `pl:${item.pluginId}:${splitTail ? index - tailStart : index}`
               : `p:${item.entry.path}`,
       type: "button" as const,
       role: "option" as const,
@@ -254,14 +260,16 @@ export function ComposerAutocomplete({
   };
 
   const rows: React.ReactNode[] = [];
+  const tailRows: React.ReactNode[] = [];
   let lastGroup: string | null = null;
   // Files carry a heading only beside an Agents group (ADR 0346); a plain
   // `@` file list stays as it was.
   const hasAgents = ac.items.some((item) => item.kind === "agent");
   ac.items.forEach((item, index) => {
+    const regionRows = splitTail && index >= tailStart ? tailRows : rows;
     if ((item.kind === "agent" || (item.kind === "path" && hasAgents)) && lastGroup !== item.kind) {
       lastGroup = item.kind;
-      rows.push(
+      regionRows.push(
         <div key={`g:${item.kind}`} className="composer-model-group-label">
           {t(item.kind === "agent" ? "chat.mentionGroupAgents" : "chat.mentionGroupFiles")}
         </div>,
@@ -270,7 +278,7 @@ export function ComposerAutocomplete({
       const group = commandVisualGroup(item.command);
       if (group !== lastGroup) {
         lastGroup = group;
-        rows.push(
+        regionRows.push(
           <div
             key={`g:${group}`}
             className="composer-model-group-label"
@@ -283,13 +291,13 @@ export function ComposerAutocomplete({
     } else if (item.kind === "plugin" && lastGroup !== `plugin:${item.pluginId}`) {
       // A plugin's rows sit under its own name, after the host's.
       lastGroup = `plugin:${item.pluginId}`;
-      rows.push(
+      regionRows.push(
         <div key={`g:${lastGroup}`} className="composer-model-group-label">
           {item.pluginName}
         </div>,
       );
     }
-    rows.push(renderRow(item, index));
+    regionRows.push(renderRow(item, index));
   });
 
   const emptyKey =
@@ -331,6 +339,11 @@ export function ComposerAutocomplete({
           <div className="composer-model-empty">{t(emptyKey)}</div>
         )}
       </div>
+      {splitTail ? (
+        <div className="composer-ac-tail" ref={tailRef}>
+          {tailRows}
+        </div>
+      ) : null}
       <div className="composer-ac-footer">
         <span>{t("chat.acHint")}</span>
         {ac.truncated ? (
