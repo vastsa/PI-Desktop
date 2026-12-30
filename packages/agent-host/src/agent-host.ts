@@ -40,11 +40,11 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { turnPermissionPolicy } from "./turn-permissions.js";
+import { canSteerPromotedTurn, turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
-import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, type TurnRecord } from "./turn-state.js";
+import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, updateTurnCompaction, type TurnRecord } from "./turn-state.js";
 export type AgentHostOptions = {
   runtime: RuntimePort;
   sessions: SessionPort;
@@ -263,6 +263,10 @@ export class AgentHost {
     const state = this.state(envelope.sessionId);
     const event = envelope.event;
     const turnId = envelope.turnId ? this.resolveTurnId(state, envelope.turnId) : state.activeTurnId;
+    if ((event.type === "status" || event.type === "compaction_start" || event.type === "compaction_end") &&
+        turnId === state.activeTurnId && updateTurnCompaction(findActiveTurn(state), envelope)) {
+      void this.retryPromotedDelivery(state);
+    }
     const mapping = racpKindForAgentEvent(event.type, { interrupted: meta.interrupted });
     const meta2 = {
       turnId,
@@ -1579,19 +1583,8 @@ export class AgentHost {
         // pre-v41 rows restore uncertain and need explicit removal.
         if (!record.steeringMessageId) return undefined;
         if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
-        const active = state.turns.get(state.activeTurnId!);
-        const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;
-        // Immediate delivery accepts only the paired caller's own input.
-        if (!principal.pairedDevice || record.principalSubject !== principal.subject) return undefined;
-        if (!externalDesktopTurn && active?.principalSubject !== principal.subject) return undefined;
-        // Steering preserves grants: Desktop turns use the session mode;
-        // module-admitted turns use their principal-specific ceiling.
-        const activePermissionMode = externalDesktopTurn
-          ? state.permissionMode
-          : active?.effectivePermissionMode;
-        if (activePermissionMode !== record.effectivePermissionMode) return undefined;
-        // Input joins only a turn held to the same Host ceiling.
-        if (active?.permissionCeiling !== record.permissionCeiling) return undefined;
+        const active = findActiveTurn(state);
+        if (!active || active.compacting || !canSteerPromotedTurn(active, state.permissionMode, record, principal)) return undefined;
         const turn = this.ensureTurn(state, record.id);
         if (turn.deliveryPending || turn.deliveredIntoTurnId) return undefined;
         if (record.steerAttempted !== true) {
@@ -1602,6 +1595,10 @@ export class AgentHost {
             // steering delivery from a boundary row; leave it queued instead.
             return undefined;
           }
+        }
+        if (active.compacting || active !== findActiveTurn(state)) {
+          await this.clearSteeringAttempt(state, record.id);
+          return undefined;
         }
         turn.deliveryPending = true;
         turn.deliveryObserved = false;

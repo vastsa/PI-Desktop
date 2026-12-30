@@ -1461,9 +1461,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   edit/remove the pending row, release admission, then edit/remove the durable
   row. Repeat with a captured file-reference draft. 12) Withhold a local Host
   queue-save request until its existing RPC deadline expires, then retry.
-  13) With an empty composer and two waiting rows, press the steering shortcut
-  (`⌥/Alt+Enter`) twice: verify neither row moves. Repeat with only a saving
-  row present. 14) Repeat with a
+  13) With an empty composer, a promoted row and two ordinary rows, press Enter,
+  then `⌥/Alt+Enter` twice. Repeat with no rows. Delay queue admission and press
+  Enter on a draft followed immediately by empty Alt+Enter. Exercise both
+  successful and rejected admission and a session change before acknowledgement.
+  14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
   both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
   transcript append confirmation, and restart the Host. Reopen A and verify the
@@ -1499,8 +1501,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   on Send now, and remain visible without restoring a second draft. Once acknowledged, remove deletes the durable row and edit restores
   exactly its captured draft; neither row reappears after refresh. A local Host
   admission timeout clears the pending row, reports the error, and restores
-  the rejected composer draft; retry can queue normally. With an empty composer
-  the steering shortcut never promotes anything. With a draft present it
+  the rejected composer draft; retry can queue normally. Empty Enter does nothing.
+  Empty Alt+Enter promotes one ordinary row per press in order, skipping promoted
+  and uncertain rows, and does nothing without an ordinary row. A shortcut during
+  save promotes the same input once, never a placeholder id or a replacement row
+  after failure, session change or a new permission restriction. With a draft present it
   prioritizes only that draft and leaves existing rows in order. A Send now row
   stays visible in both queues until its transcript append is confirmed. After
   a restart with an unconfirmed append, the row restores as "Check before
@@ -4730,6 +4735,9 @@ and promoted input, the durable echo and the next outbound request separately.
      reserved by steering. Inspect row order, recovered text and owning turn.
   9. Reload the renderer after steering is accepted but before its reply starts,
      then press Stop and inspect the persisted transcript.
+  10. Hold a manual `/compact` checkpoint, then repeat with automatic compaction
+      in a live turn. Send one draft with Enter and a second with Alt+Enter.
+      Repeat with Enter immediately followed by empty Alt+Enter during save.
 - **Expected**: Enter queues an ordinary follow-up. Alt+Enter creates a user
   row in the current turn with no queue row or new public `agent_start`.
   Started tools finish, then the next request contains the corrections/images.
@@ -4739,7 +4747,10 @@ and promoted input, the durable echo and the next outbound request separately.
   the next request includes all three distinct inputs in order. An intervening
   ordinary send stays queued through automatic report delivery and does not
   extend the window. Repeat during background-only waiting: a priority draft
-  opens a foreground turn while the ordinary row waits. From idle, send an
+  opens a foreground turn while the ordinary row waits. During compaction both
+  drafts queue, with priority only for Alt+Enter. No steering, new prompt, Stop
+  or abort interrupts compaction. On release deliver priority first, preserving
+  the permission ceiling and quiet window. From idle with waiting rows, send an
   immediate draft or press Alt+Enter: the row echoes and the turn starts
   immediately, the controlled clock shows no model request before 2,000 ms,
   and Stop before dispatch cancels that request in both paths. Fail a queued

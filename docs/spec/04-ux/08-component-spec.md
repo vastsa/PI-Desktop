@@ -3802,12 +3802,14 @@ reasoning-level control.
   its durable queue entry until the next turn. With no active turn, a promoted
   prompt starts its turn immediately. In both paths the model request waits
   until two seconds after the last immediate input and safe tool settlement.
-  An empty composer never promotes a row. Only the selected row's Send now
-  action can promote it. During a burst, anchor one waiting hint to the latest
+  Empty Alt+Enter promotes the first ordinary row, skipping promoted or
+  uncertain rows; empty Enter does nothing. A draft always takes precedence.
+  During a burst, anchor one waiting hint to the latest
   accepted message, not one per message or per transcript display group. If
   that message is not mounted yet, keep one unanchored waiting hint at the
   transcript tail instead of duplicating it, then move it to the row when present.
-- A pending queue row is locked until Host admission returns its durable id: move
+- The empty-composer shortcut can remember a promotion during admission and
+  apply it once to that row's durable id. A pending row's controls stay locked: move
   up/down, Send now, edit, and remove are disabled. All five tooltips explain
   that it is saving; Send now also displays the localized Saving label. Direct edit/remove actions leave the pending row and draft
   unchanged; after admission, ordinary waiting-row actions become available.
@@ -3838,9 +3840,9 @@ reasoning-level control.
 - Stop never clears queued prompts. Removing a row is explicit; the queue itself
   is Host-owned and durable (D386 / ADR 0213, ADR 0265), so a restart restores it
   in delivery order, held until the desktop attaches as the owner.
-- `turn_end` is not an idle signal. Send and host persistence remain blocked
-  through subsequent tool turns and blocking automatic checkpoint generation
-  until `agent_end` or `error`; the draft and runtime selectors stay editable
+- `turn_end` is not an idle signal. Enter queues follow-ups through subsequent
+  tool turns and checkpoint generation. During compaction, Alt+Enter queues
+  priority input rather than steering until the checkpoint settles. The draft and runtime selectors stay editable
   and hold the latest next-turn choice. A manual-only checkpoint becomes idle
   on its matching `compaction_end`.
 - Auto-grow: textarea measures wrapped visual lines, starts at one visible
