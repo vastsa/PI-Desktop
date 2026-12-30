@@ -517,6 +517,10 @@ truncate incoming files.
 - A conversation's menu moves it to another project or out of one, shows its goal with
   pause, resume and remove, and for an isolated session previews and merges its
   checkout or syncs it from the project. A conflict is named and offers only sync.
+- **Voice call** in that menu opens a Live Voice call that uses the phone's microphone
+  and speaker with the computer's account, for a device with Full control. It offers
+  start, mute, end, the transcript and the work the call started. Browsers allow the
+  microphone only on HTTPS pages, so a plain LAN page does not show it.
 - **Browser** in that menu shows the conversation's embedded browser tabs to a device
   with Full control, as pictures of the page on the computer. Tapping, swiping,
   typing, Enter and delete act on that page; the address field and the tab list open

@@ -1267,6 +1267,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
 - **Acceptance:** C, E.
 
+### E2E-RACP-live-voice: Call from a phone
+
+- **Preconditions:** Public WebUI over HTTPS, a paired phone with Full control and a
+  configured Live Voice service on the computer.
+- **Steps:** Open **Voice call** from a conversation, start, unmute and ask for work.
+  Interrupt the answer. Lock the computer. Turn the phone's network off briefly, then
+  for longer than 20 seconds. Start again and remove the phone on the computer.
+- **Expected:** Both sides hear each other and the work appears in the conversation.
+  Locking changes nothing. A short gap recovers and a long one ends the call. Removal
+  ends it at once. The computer's microphone is never used. A plain LAN page does not
+  offer the call.
+- **Automation:** `racp-live-voice.test.mjs` and `lan-webui-settings-page.e2e.mjs`, with a
+  fake voice service and microphone. A real service and phone stay manual.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-steer: Add to a running turn from a paired device
 
 - **Preconditions:** A paired `controller` client and a session whose turn runs

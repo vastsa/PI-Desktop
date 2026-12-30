@@ -63,6 +63,7 @@ import { createVoiceService } from "./voice-service";
 import { MicrophoneLeaseRegistry } from "./live-voice/microphone-lease";
 import { createLiveCallService } from "./live-voice/runtime";
 import { createLiveVoiceWidget } from "./live-voice/widget-window";
+import { LiveRemoteCallers } from "./live-voice/remote-callers";
 import { getActiveRemoteHostsBoot } from "./bootstrap/remote-hosts";
 import { installLiveMicrophonePermissionHandlers } from "./live-voice/microphone-permissions";
 import { MainProcessState } from "./bootstrap/main-state";
@@ -972,7 +973,9 @@ const liveVoiceWidget = createLiveVoiceWidget({
   log: (message, data) => logger.app("diagnostics", "warn", message, data ? { data } : undefined),
 });
 
+const liveRemoteCallers = new LiveRemoteCallers();
 const liveCallService = createLiveCallService({
+  remoteCallers: liveRemoteCallers,
   getHost,
   getMainWindow,
   getAgentHostBridge: () => mainState.agentHostBridge,
@@ -1148,6 +1151,7 @@ function registerIpc() {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
     expertServices,
   });
@@ -1188,7 +1192,8 @@ void app.whenReady().then(() => {
     hasReservation: (owner) => liveCallService.hasMicrophoneReservation(owner),
   });
   powerMonitor.on("suspend", () => void liveCallService.endForLifecycle("app-suspended"));
-  powerMonitor.on("lock-screen", () => void liveCallService.endForLifecycle("app-suspended"));
+  // A phone calls precisely while nobody sits at this computer.
+  powerMonitor.on("lock-screen", () => { if (!liveCallService.isRemoteCall()) void liveCallService.endForLifecycle("app-suspended"); });
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.

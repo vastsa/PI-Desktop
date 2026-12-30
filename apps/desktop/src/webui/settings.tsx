@@ -25,6 +25,7 @@ import { lanEn, lanZh } from "../locales/lan";
 import { remoteEn, remoteZh } from "../locales/remote";
 import { useAppStore } from "../stores/app-store";
 import { ProjectsPanel } from "./ProjectsPanel";
+import { VoicePage } from "./VoicePage";
 import { createRacpBridge } from "./racp-bridge";
 import "../styles/globals.css";
 import "./settings.css";
@@ -52,7 +53,10 @@ let askFolder: ((answer: (path: string | null) => void) => void) | null = null;
 const pickFolder = () => new Promise<string | null>((resolve) => (askFolder ? askFolder(resolve) : resolve(null)));
 
 /** Pages beside Settings, as on Desktop, by their hash. */
-const readPage = () => (location.hash === "#plugins" ? "plugins" : location.hash === "#scheduled" ? "scheduled" : "settings");
+const readPage = () => (/^#voice(=|$)/.test(location.hash) ? "voice" : location.hash === "#plugins" ? "plugins" : location.hash === "#scheduled" ? "scheduled" : "settings");
+
+/** The conversation a call works for: `#voice=<session>`. */
+const voiceSession = () => decodeURIComponent(location.hash.split("=")[1] ?? "") || undefined;
 
 function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | "denied"; interrupt(sessionId: string): Promise<void> }) {
   const { t } = useTranslation();
@@ -77,7 +81,7 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
     <div className="webui-settings">
       <header className="webui-settings-bar">
         <a className="webui-settings-back" href="/">{t("lan:web.back")}</a>
-        {state === "denied" ? null : (
+        {state === "denied" || page === "voice" ? null : (
           <nav className="webui-settings-pages" aria-label={t("settings.title")}>
             <a href="#settings" aria-current={page === "settings" ? "page" : undefined}>{t("settings.title")}</a>
             <a href="#plugins" aria-current={page === "plugins" ? "page" : undefined}>{t("plugins.title")}</a>
@@ -92,7 +96,7 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
           <p>{t("lan:web.ownerOnly")}</p>
           <Button variant="secondary" onClick={() => location.assign("/")}>{t("lan:web.back")}</Button>
         </div>
-      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : <SettingsPage tabs={TABS} projects={<ProjectsPanel />} />}</ErrorBoundary>}
+      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : page === "voice" ? <VoicePage sessionId={voiceSession()} /> : <SettingsPage tabs={TABS} projects={<ProjectsPanel />} />}</ErrorBoundary>}
       {choosing ? <RemoteFolderDialog hostKey="" hostLabel={t("project.createComputer")} initialPath="" onChoose={chosen} onClose={() => chosen(null)} /> : null}
       <ToastHost />
     </div>
@@ -157,7 +161,11 @@ async function start() {
   render("loading");
   await link.open();
   if (!link.supports("setting/set")) return render("denied");
-  useAppStore.setState({ settingsTab: TABS[0], ready: true });
+  useAppStore.setState({
+    settingsTab: TABS[0], ready: true,
+    // A call may move to another conversation; this page only has to follow it.
+    selectSession: async (sessionId: string) => { useAppStore.setState({ activeSessionId: sessionId }); },
+  });
   await useAppStore.getState().refreshProviders();
   const update = await window.piDesktop.invoke<UpdateState>(IPC.invoke.updatesGetState);
   if (update.ok) useAppStore.setState({ version: { name: "PI-Desktop", version: update.data.currentVersion, protocolVersion: 0, platform: "", arch: "" } });

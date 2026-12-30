@@ -799,6 +799,12 @@ derive from it.
   `tap`, `scroll`, `text` or a named `key`, with positions as fractions of the
   picture. A closed tab answers `NOT_FOUND`; a disabled Browser plugin or a page
   that is not loaded answers `CONFLICT`.
+- `voice/live*` requires `owner` and holds a call on the client's microphone and speaker
+  ([live voice](../../adr/racp-live-voice.md)). Every operation of a call carries the
+  `clientId` that prepared it. The client keeps one `voice/liveReceive { after }` open,
+  which waits up to ten seconds, and sends audio-port messages with
+  `voice/liveSend { batch, messages }`; a batch already taken is ignored. `pcm16` is
+  base64. Another page answers `LIVE_INVALID_OWNER`, an ended call `LIVE_STALE_CALL`.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the

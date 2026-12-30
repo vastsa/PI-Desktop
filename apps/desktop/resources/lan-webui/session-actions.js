@@ -65,6 +65,8 @@
       const opener = () => document.querySelector(".header [aria-haspopup='dialog']:last-child");
       return [
         supports("browser/getFrame") ? { icon: "globe", label: t("browser"), run: () => browse(session.id, opener) } : null,
+        // Browsers offer the microphone only to encrypted pages.
+        window.isSecureContext && supports("voice/livePrepare") ? { icon: "mic", label: t("voiceCall"), run: () => location.assign(`/settings.html#voice=${encodeURIComponent(session.id)}`) } : null,
         supports("session/moveProject") ? { icon: "folder", label: t("moveTo"), run: () => void move(session, opener)() } : null,
         supports("goal/setStatus") ? { icon: "check", label: t("goal"), run: () => void goal(session, opener)() } : null,
         session.isolated && supports("worktree/merge") ? { icon: "branch", label: t("mergeAction"), run: () => void merge(session, opener)() } : null,

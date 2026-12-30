@@ -44,7 +44,7 @@ const richTranscript = [
 ];
 
 /** Desktop with the shipped Agent Host bridge and RACP Host over a fake host-core and internal IPC. */
-export function desktop({ dataDir }) {
+export function desktop({ dataDir, liveVoice }) {
   const groups = [
     { id: "g-a", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], pinned: false, lastOpenedAt: 2, createdAt: 0, updatedAt: 0 },
     { id: "g-b", name: "Beta", primaryPath: "/work/b", roots: [{ path: "/work/b", name: "b", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }], pinned: false, lastOpenedAt: 1, createdAt: 0, updatedAt: 0 },
@@ -292,7 +292,7 @@ export function desktop({ dataDir }) {
   };
   function createRacpHost(access) {
     const racp = createDesktopRacpHost({
-      ...access, browser: { pages: browser, shrink: (jpeg) => jpeg }, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
+      ...access, liveVoice, browser: { pages: browser, shrink: (jpeg) => jpeg }, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
       invoke: async (channel, args) => {
         if (!real[channel]) return workspaceDeps.invoke(channels[channel], args);
         received.push([channel, args]);
@@ -336,9 +336,9 @@ export async function send(client, sessionId, text, { queue = false, key, ...inp
 }
 
 /** The shipped listener over that Desktop, and devices that pair with it. */
-export async function webui(t, { now, assets = new Map() } = {}) {
+export async function webui(t, { now, assets = new Map(), liveVoice } = {}) {
   const dataDir = await realpath(await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-")));
-  const fake = desktop({ dataDir });
+  const fake = desktop({ dataDir, liveVoice });
   const server = createLanServer({ racp: fake.racpHost, now, assets });
   const { port } = await server.start("127.0.0.1", 0);
   const origin = `http://127.0.0.1:${port}`;

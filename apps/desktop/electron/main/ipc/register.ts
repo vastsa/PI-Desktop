@@ -102,6 +102,7 @@ export type RegisterIpcDependencies = {
   modeServices: ModeServices;
   expertServices?: ExpertServices;
   liveCallService?: LiveCallService;
+  liveRemoteCallers?: import("../live-voice/remote-callers").LiveRemoteCallers;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
   mcpOAuth?: McpOAuthManager;
@@ -228,6 +229,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
   } = dependencies;
 
@@ -693,6 +695,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     dataDir,
     browser: browserHost,
+    ...(liveCallService && liveRemoteCallers ? { liveVoice: { callers: liveRemoteCallers, service: liveCallService } } : {}),
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     encryption: {
       isAvailable: () => safeStorage.isEncryptionAvailable(),

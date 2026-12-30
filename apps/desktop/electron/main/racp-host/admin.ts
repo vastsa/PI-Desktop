@@ -12,6 +12,7 @@ import {
 
 import { createBrowserOperations, type RemoteBrowser } from "./browser";
 import { createCapabilityOperations } from "./capabilities";
+import { createLiveVoiceOperations, type RemoteLiveVoice } from "./live-voice";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
 import { createAgentWorkOperations } from "./agent-work";
@@ -47,8 +48,9 @@ async function withholding<T>(secret: string | undefined, run: () => Promise<T>)
 /** Where the snapshot lives is this computer's business. */
 const status = ({ catalogPath: _path, ...rest }: RacpModelCatalogStatus & { catalogPath?: string }): RacpModelCatalogStatus => rest;
 
-export function createAdminOperations({ invoke, uploads, changed, sessionIds, projectPath, browser }: {
+export function createAdminOperations({ invoke, uploads, changed, sessionIds, projectPath, browser, liveVoice }: {
   invoke: Invoke; uploads: HostUploads; changed(): void; sessionIds(): Promise<ReadonlySet<string>>; projectPath(projectId: string): Promise<string>;
+  liveVoice?: RemoteLiveVoice;
   /** Absent when this Host has no embedded browser to offer. */
   browser?: { pages: RemoteBrowser; shrink(jpeg: Buffer): Buffer };
 }) {
@@ -81,6 +83,7 @@ export function createAdminOperations({ invoke, uploads, changed, sessionIds, pr
     ...createConversationOperations({ invoke, sessions, projectPath }),
     ...createAgentWorkOperations({ invoke, uploads, sessions, projectPath }),
     ...(browser ? createBrowserOperations({ browser: browser.pages, shrink: browser.shrink, sessions }) : {}),
+    ...(liveVoice ? createLiveVoiceOperations(liveVoice) : {}),
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
