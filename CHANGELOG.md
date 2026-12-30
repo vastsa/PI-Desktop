@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `/ultrafast` asks for OpenAI's Ultrafast service tier in the current
+  session; `/fast` switches back. It uses each model's Fast mode setting, and
+  cost estimates follow the tier's price (#2507).
+- Typing a command's name in the `/` menu now selects that command first, so
+  `/fast` followed by Enter no longer opens Plan.
+
 - With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
   ordinary queued message, even right after Enter while it is still saving.
   During context compaction, priority messages wait for the checkpoint to finish.
