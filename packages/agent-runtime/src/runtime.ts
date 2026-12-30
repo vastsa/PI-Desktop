@@ -331,7 +331,7 @@ import {
   withOpenCodeSessionHeaders,
 } from "./opencode-session-headers.js";
 import { withCodexCacheableInstructions } from "./codex-cacheable-instructions.js";
-import { withFastModeOptions } from "./fast-mode.js";
+import { ultrafastPricing, withFastModeOptions } from "./fast-mode.js";
 import { withSessionAffinityOptions } from "./session-affinity.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
 import type { CompactionRequestShape } from "./compaction-diagnostics.js";
@@ -2360,12 +2360,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           };
           const applied = this.modelSwitch.dispatched(binding);
           if (applied) this.emit({ type: "status", status: this.getStatus() }, usageTurnId);
+          const priced = ultrafastPricing(timedOptions, m.api);
           const stream = accountModelStream(m, () =>
             thinkingLevel === "omit"
-              ? models.stream(omitThinkingModel(m), input, timedOptions)
-              : models.streamSimple(m, input, timedOptions), {
+              ? models.stream(omitThinkingModel(m), input, priced.options)
+              : models.streamSimple(m, input, priced.options), {
               providerId: provider.id,
               nativeCost: provider.modelConfig?.nativeCost,
+              adjustUsage: priced.adjustUsage,
               onUsage: (usage) => this.emit({ type: "usage", usage }, usageTurnId),
             });
           const idleEligible = this.idleCacheWarming.isForeground;
@@ -2411,12 +2413,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                     if (Date.now() >= deadline) throw new Error("Cache warming deadline passed");
                     signal.throwIfAborted();
                   }
-                  const refreshOptions = getCacheWarmingRequestOptions(replayOptions, signal);
+                  const refresh = ultrafastPricing(getCacheWarmingRequestOptions(replayOptions, signal), model.api);
                   return accountModelStream(model, () => omitThinking
-                    ? models.stream(model, input, refreshOptions)
-                    : models.streamSimple(model, input, refreshOptions), {
+                    ? models.stream(model, input, refresh.options)
+                    : models.streamSimple(model, input, refresh.options), {
                     providerId: provider.id,
                     nativeCost: provider.modelConfig?.nativeCost,
+                    adjustUsage: refresh.adjustUsage,
                     onUsage: (usage) => this.emit({ type: "usage", usage }, usageTurnId),
                   }).result();
                 },

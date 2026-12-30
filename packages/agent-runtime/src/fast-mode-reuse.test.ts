@@ -51,7 +51,7 @@ const relayProvider: RuntimeProviderConfig = {
   },
 };
 
-function createRuntime(fastMode: boolean) {
+function createRuntime(fastMode: boolean, provider = relayProvider) {
   return new DesktopAgentRuntime({
     host: {
       call: vi.fn(async () => ({})),
@@ -59,7 +59,7 @@ function createRuntime(fastMode: boolean) {
     } as never,
     sessionId: "session-1",
     mode: "agent",
-    provider: relayProvider,
+    provider,
     thinkingLevel: "off",
     commandShell,
     fastMode,
@@ -148,6 +148,30 @@ describe("fast mode on a reused runtime", () => {
     // A rebuilt runtime would start a new agent; the switch must not be part of
     // the identity, or the reuse path (and its setFastMode call) never runs.
     expect(runtime.matches(match)).toBe(true);
+  });
+});
+
+describe("ultrafast cost estimate", () => {
+  // 1000 input and 100 output tokens at $2 / $10 per million cost $0.003.
+  it.each([
+    { served: "ultrafast", total: 0.018 },
+    { served: undefined, total: 0.018 },
+    { served: "priority", total: 0.006 },
+    { served: "default", total: 0.003 },
+  ])("prices the tier the response reports ($served)", async ({ served, total }) => {
+    const cost = { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 };
+    const runtime = createRuntime(true, { ...relayProvider, modelConfig: { ...relayProvider.modelConfig!, cost } });
+    runtime.setFastMode(true, "ultrafast");
+    const response = { id: "resp_1", status: "completed", output: [], ...(served ? { service_tier: served } : {}),
+      usage: { input_tokens: 1000, output_tokens: 100, total_tokens: 1100 } };
+    const fetch: typeof globalThis.fetch = async () => new Response(
+      `data: ${JSON.stringify({ type: "response.completed", response })}\n\n`,
+      { headers: { "content-type": "text/event-stream" } },
+    );
+    const { agent, model } = runtime as unknown as { agent: Agent; model: Model<Api> };
+    const stream = await agent.streamFunction(model,
+      { messages: [{ role: "user", content: "hi", timestamp: 1 }] } as never, { apiKey: "sk-test", fetch });
+    expect((await stream.result()).usage.cost.total).toBeCloseTo(total, 6);
   });
 });
 

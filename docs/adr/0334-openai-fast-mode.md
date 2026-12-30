@@ -62,7 +62,10 @@ to Fast. It reuses this switch instead of adding a second one:
   for speed is the same decision at either tier.
 - Launch forwards `fastModeTier` with `fastMode`, and the runtime sends
   `service_tier: "ultrafast"` instead of `"priority"`. pi-ai has no price
-  multiplier for `ultrafast`, so local cost estimates use the standard price.
+  multiplier for `ultrafast`, so the runtime applies the published six times
+  the standard rate, unless the response reports that another tier served it.
+- The command is not limited to a list of models: the model catalog and Codex
+  disagree on which models offer the tier, so the provider decides.
 - The Composer chip swaps the Fast bolt for an Ultrafast icon (a filled bolt
   with an outline trail, the same idea as Codex).
 
