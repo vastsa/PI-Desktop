@@ -429,7 +429,9 @@ same `fastModeAllowed` opt-in and the same wires, and stores the session's
 `"priority"`. There is no separate per-model Ultrafast opt-in. pi-ai forwards
 the value verbatim but has no price multiplier for it, so the runtime estimates
 an Ultrafast reply at six times the standard rate. A reply that reports another
-`service_tier` keeps that tier's price.
+`service_tier` keeps that tier's price, except that `default` from
+`openai-codex-responses` still counts as Ultrafast: the ChatGPT subscription
+backend reports `default` for upgraded requests too.
 
 `ModelBinding.availableForSubagents` (boolean, default false): opt-in flag that
 makes the model available for AI-driven subagent delegation. When enabled, the

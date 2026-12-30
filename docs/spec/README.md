@@ -12,7 +12,7 @@ Task Slots (`none` | `plan` | `goal`, including staged Goal runs), standalone
 MCP/Skills/Subagents, plugin marketplace and launcher flows, session import,
 scheduled tasks, next-turn composer configuration, and host-owned session
 collaboration messages. The host wire protocol is v11; storage schema is
-[v46](03-runtime/04-data-storage.md).
+[v47](03-runtime/04-data-storage.md).
 
 ## Quick entry
 

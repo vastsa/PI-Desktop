@@ -64,6 +64,8 @@ to Fast. It reuses this switch instead of adding a second one:
   `service_tier: "ultrafast"` instead of `"priority"`. pi-ai has no price
   multiplier for `ultrafast`, so the runtime applies the published six times
   the standard rate, unless the response reports that another tier served it.
+  The ChatGPT subscription backend (`openai-codex-responses`) also reports
+  `default` for upgraded requests, so `default` there keeps the six times rate.
 - The command is not limited to a list of models: the model catalog and Codex
   disagree on which models offer the tier, so the provider decides.
 - The Composer chip swaps the Fast bolt for an Ultrafast icon (a filled bolt
