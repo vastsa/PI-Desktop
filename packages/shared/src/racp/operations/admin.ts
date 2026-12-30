@@ -10,6 +10,7 @@ import type { AppSettings, JevKeyCheckResult } from "../../types/settings.js";
 import { capabilityOperations } from "./capabilities.js";
 import { pluginOperations } from "./plugins.js";
 import { agentWorkOperations } from "./agent-work.js";
+import { browserOperations } from "./browser.js";
 import { conversationOperations } from "./conversations.js";
 import { projectOperations } from "./projects.js";
 import { scheduledOperations } from "./scheduled.js";
@@ -61,6 +62,7 @@ export const adminOperations = {
   ...projectOperations,
   ...conversationOperations,
   ...agentWorkOperations,
+  ...browserOperations,
   ...configSyncOperations,
   ...remoteHostOperations,
   "provider/list": defineOperation({

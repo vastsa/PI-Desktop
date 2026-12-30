@@ -1252,6 +1252,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-browser: Use the computer's browser from a phone
+
+- **Preconditions:** A paired phone with Full control and a conversation whose
+  embedded browser shows a local page. The panel may be hidden on the computer.
+- **Steps:** Open **Browser** from the conversation menu. Tap a button, type into a
+  field, press Enter and swipe. Open a second tab, switch back, then close the tab on
+  the computer. Repeat with a device that has a lower role.
+- **Expected:** Each action shows in the next picture and on the computer. An
+  unchanged page sends no new picture, and nothing is requested once the panel is
+  closed. A closed tab leaves the list. The lower role is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
+- **Acceptance:** C, E.
+
 ### E2E-RACP-steer: Add to a running turn from a paired device
 
 - **Preconditions:** A paired `controller` client and a session whose turn runs

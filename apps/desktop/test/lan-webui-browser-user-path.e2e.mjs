@@ -39,6 +39,7 @@ async function assets() {
     ["/thinking-picker.js", { type: "text/javascript; charset=utf-8", body: await read("thinking-picker.js") }],
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: await read("attachments.js") }],
     ["/notifications.js", { type: "text/javascript; charset=utf-8", body: await read("notifications.js") }],
+    ["/browser.js", { type: "text/javascript; charset=utf-8", body: await read("browser.js") }],
     ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: await read("session-actions.js") }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: await read("compose.js") }],
@@ -148,7 +149,7 @@ const journey = String.raw`(async () => {
     links: [...answer.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.target, a.rel]),
     localLinkText: answer.textContent.includes("local"),
     image: answer.querySelector(".md-image")?.textContent,
-    images: document.querySelectorAll("img").length,
+    images: document.querySelectorAll("#app img").length,
     scripts: document.querySelectorAll("#app script").length,
     pwned: window.__pwned === true,
     rawHtmlShown: answer.textContent.includes("<script>"),
@@ -1414,6 +1415,75 @@ test("a phone finds a message, moves its conversation, pauses the goal and merge
   assert.deepEqual(sent(IPC.invoke.sessionMoveProject), [{ sessionId: "s-a1", projectPath: "/work/b" }]);
   assert.deepEqual(sent(IPC.invoke.goalsSetStatus), [{ sessionId: "s-a1", status: "paused", expectedRevision: 4 }]);
   assert.deepEqual(sent(IPC.invoke.worktreeMerge), [{ sessionId: "s-a1", previewToken: "seen" }], "exactly what was shown");
+});
+
+test("a phone uses the computer's browser: sees the page, taps, types and opens another tab", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label + " " + document.body.innerText.slice(0, 400));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    const get = (id) => document.getElementById(id);
+    const result = {};
+    await wait(() => get("pair-code")?.value === window.__code, "pairing code");
+    document.querySelector('.pair button[type="submit"]').click();
+    await wait(() => get("app").dataset.view === "compose", "home");
+    location.hash = "#/s/s-a1";
+    const menu = await wait(() => get("app").dataset.view === "chat:s-a1" && [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "the menu button");
+    menu.click();
+    (await wait(() => !get("sheet").hidden && [...document.querySelectorAll("#sheet-actions button")].find((button) => /^(Browser|浏览器)$/.test(button.textContent)), "Browser")).click();
+    const picture = get("browser-picture");
+    await wait(() => !picture.hidden && picture.naturalWidth, "the page");
+    result.first = { address: get("browser-address").value, inert: get("app").inert, focus: get("browser").contains(document.activeElement) };
+    // The fixture picture is one pixel and these events have no real finger behind them.
+    picture.style.width = "300px"; picture.style.height = "400px"; picture.setPointerCapture = () => {};
+    const box = picture.getBoundingClientRect();
+    const pointer = (type, x, y) => picture.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: box.left + box.width * x, clientY: box.top + box.height * y }));
+    const seen = picture.src;
+    pointer("pointerdown", 0.5, 0.25); pointer("pointerup", 0.5, 0.25);
+    await wait(() => picture.src !== seen, "the tap in the next picture");
+    pointer("pointerdown", 0.5, 0.75); pointer("pointerup", 0.5, 0.25);
+    get("browser-text").value = "hello";
+    document.querySelector("#browser button[type=submit]").click();
+    [...document.querySelectorAll("#browser button")].at(-1).click();
+    result.small = [...document.querySelectorAll("#browser button, #browser input, #browser select")].filter((node) => !node.hidden && node.getBoundingClientRect().height < 44).length;
+    result.overflow = document.documentElement.scrollWidth - innerWidth;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    [...document.querySelectorAll("#browser button")].find((button) => /^(New tab|新标签页)$/.test(button.getAttribute("aria-label"))).click();
+    result.empty = [picture.hidden, get("browser-note").textContent];
+    get("browser-address").value = "https://example.com/";
+    get("browser-address").form.requestSubmit();
+    await wait(() => get("browser-tabs").value === "tab-2" && !picture.hidden, "the new tab");
+    result.tabs = [...get("browser-tabs").options].map((option) => option.textContent);
+    get("browser").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    result.closed = [get("browser").hidden, get("app").inert, document.activeElement === menu || menu.isConnected === false];
+    [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1).click();
+    [...document.querySelectorAll("#sheet-actions button")].find((button) => /^(Browser|浏览器)$/.test(button.textContent)).click();
+    await wait(() => !picture.hidden && picture.naturalWidth, "the page again");
+    return JSON.stringify(result);
+  })()`;
+  const { result, fake } = await runPhone(t, script, { scan: true, shot: "browser", prepare: ({ browser }) => {
+    const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==", "base64");
+    // Bytes after the end marker change the picture's tag, not how it looks.
+    browser.picture = () => Buffer.concat([jpeg, Buffer.from(String(browser.used.length))]);
+  } });
+  assert.deepEqual(result.first, { address: "http://localhost:3000/", inert: true, focus: true });
+  assert.equal(result.empty[0], true, "a new tab does not show the old page");
+  assert.match(result.empty[1], /Enter an address|输入网址/);
+  assert.deepEqual(result.tabs, ["Local app", "Opened"]);
+  assert.deepEqual([result.small, result.overflow > 0], [0, false]);
+  assert.deepEqual(result.closed, [true, false, true]);
+  const used = fake.browser.used.map(([method, params]) => [method, params?.type ?? params?.text]);
+  assert.deepEqual(used, [
+    ["Input.dispatchMouseEvent", "mouseMoved"], ["Input.dispatchMouseEvent", "mousePressed"], ["Input.dispatchMouseEvent", "mouseReleased"],
+    ["Input.dispatchMouseEvent", "mouseWheel"], ["Input.insertText", "hello"], ["Input.dispatchKeyEvent", "keyDown"], ["Input.dispatchKeyEvent", "keyUp"],
+  ], "in the order they were made");
+  assert.ok(fake.browser.used[3][1].deltaY > 0, "swiping up scrolls down");
 });
 
 test("a first message with a file survives a failed start and makes one conversation", { timeout: 60_000 }, async (t) => {

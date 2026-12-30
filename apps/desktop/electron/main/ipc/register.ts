@@ -692,6 +692,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerLanWebUiIpc({
     registrar,
     dataDir,
+    browser: browserHost,
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     encryption: {
       isAvailable: () => safeStorage.isEncryptionAvailable(),

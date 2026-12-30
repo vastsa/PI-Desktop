@@ -271,9 +271,28 @@ export function desktop({ dataDir }) {
   let received = [];
   /** Desktop handlers by their own channel, for operations the page does not use. */
   const handlers = { set(next, calls) { real = next; received = calls; } };
+  /** One open tab whose pictures say how often it was used; tests replace its methods. */
+  const browser = {
+    pages: [{ sessionId: "s-a1", tabId: "tab-1", url: "http://localhost:3000/", title: "Local app", isLoading: false, canGoBack: true, canGoForward: false }],
+    used: [],
+    getPages(sessionId) { return this.pages.filter((page) => page.sessionId === sessionId); },
+    async navigate({ url }, sessionId, tabId) { return Object.assign(this.getPages(sessionId).find((page) => page.tabId === tabId), { url }); },
+    async openTab({ url }, sessionId) {
+      const state = { sessionId, tabId: `tab-${this.pages.length + 1}`, url, title: "Opened", isLoading: false, canGoBack: false, canGoForward: false };
+      this.pages.push(state);
+      return { tabId: state.tabId, state };
+    },
+    action(action) { this.used.push([action]); },
+    async cdpCommand(method, params) {
+      if (method === "Page.captureScreenshot") return { data: Buffer.from(this.picture?.() ?? `picture ${this.used.length}`).toString("base64") };
+      if (method === "Runtime.evaluate") return { result: { value: [400, 800] } };
+      this.used.push([method, params]);
+      return {};
+    },
+  };
   function createRacpHost(access) {
     const racp = createDesktopRacpHost({
-      ...access, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
+      ...access, browser: { pages: browser, shrink: (jpeg) => jpeg }, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
       invoke: async (channel, args) => {
         if (!real[channel]) return workspaceDeps.invoke(channels[channel], args);
         received.push([channel, args]);
@@ -290,7 +309,7 @@ export function desktop({ dataDir }) {
     devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
     apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
   });
-  return { racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
+  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
 }
 
 /** The page's RACP client: a browser sends its cookie and Origin by itself. */
