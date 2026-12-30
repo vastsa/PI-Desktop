@@ -84,7 +84,7 @@ async function setup(t, { roles, failing = false } = {}) {
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(updates|storage|browserCookies|computer|notification)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     // Each quotes what it was given, as a storage server or an SSH client may.
     ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(configSync|remoteHost)[A-Z]/.test(name)).map((name) => [IPC.invoke[name], (input) => quoting(JSON.stringify(input ?? {}))])),
-    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(project(Group|Memory|Remove)|sessionImport|worktreeSetupCommand)/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
+    ...Object.fromEntries(Object.keys(IPC.invoke).filter((name) => /^(project(Group|Memory|Remove)|sessionImport|worktreeSetupCommand|voice(Get|Download|Delete|Update))/.test(name)).map((name) => [IPC.invoke[name], () => ({ ok: true })])),
     // Git repeats the address it was given.
     [IPC.invoke.projectCloneCheckout]: ({ url }) => { if (failing) throw new Error(`fatal: unable to access '${url}'`); return { path: "/work/a", name: "a" }; },
     [IPC.invoke.scheduledExecute]: () => ({ sessionId: "s-run", runId: "run-1" }),
@@ -266,6 +266,17 @@ const calls = [
   ["session/importRun", { items: [] }],
   ["worktree/setupCommandGet", { projectId: "g-a" }],
   ["worktree/setupCommandSet", { projectId: "g-a", command: "pnpm install" }],
+  ["voice/getModels", {}],
+  ["voice/downloadModel", { modelId: "m" }],
+  ["voice/deleteModel", { modelId: "m" }],
+  ["voice/updateSettings", { settings: {} }],
+  ["remoteHost/projects", { hostKey: "box" }],
+  ["remoteHost/browseProjects", { hostKey: "box", path: "/srv" }],
+  ["remoteHost/registerProject", { hostKey: "box", path: "/srv/a" }],
+  ["remoteHost/sessions", { hostKey: "box" }],
+  ["remoteHost/createSession", { hostKey: "box", projectId: "p" }],
+  ["remoteHost/syncProviders", { hostKey: "box", providerIds: ["p1"], setDefault: false }],
+  ["projectGroup/createRemote", { hostKey: "box", name: "A", path: "/srv/a" }],
   ["modelConfig/importScan", {}],
   ["modelConfig/importRun", { items: [] }],
   ["setting/get", {}],
@@ -602,11 +613,17 @@ test("reading a conversation's work needs viewer, changing it controller, and on
   const reads = [["session/searchContext", { ...s, messageId: "m", query: "x" }], ["session/usageCost", s], ["session/collaboration", s], ["subagentRun/list", s], ["backgroundTask/list", {}],
     ["backgroundTask/output", { id: "b", stdoutOffset: 0 }], ["goal/get", s], ["worktree/preview", s], ["worktree/behind", s], ["worktree/behindAll", {}], ["worktree/pendingWork", s], ["worktree/setupLog", s],
     ["worktree/probe", { projectId: "g-a" }], ["workspace/index", s], ["workspace/search", { ...s, query: "x" }], ["workspace/reviewTurns", s], ["workspace/reviewChanges", s],
-    ["workspace/reviewContext", { ...s, snapshotId: "x", context: 3 }], ["composer/commands", s], ["stat/getTokenUsageHistory", { bucket: "day" }]];
+    ["workspace/reviewContext", { ...s, snapshotId: "x", context: 3 }], ["composer/commands", s], ["stat/getTokenUsageHistory", { bucket: "day" }],
+    ["expert/list", { projectId: "g-a" }], ["expert/resolve", s], ["expert/pendingConfirmations", s], ["mode/catalog", {}], ["mode/read", { id: "m" }], ["mode/validate", { id: "m", source: "" }], ["mode/skills", { id: "m" }], ["mode/runGet", s],
+    ["session/collaborationList", {}], ["speech/getStatus", {}]];
+  const run = { ...s, runId: "r", expectedRevision: 1 };
+  const decisions = [["expert/confirmResolve", { ...s, confirmationId: "c", actionId: "ok" }], ["mode/runResolve", { ...run, action: "approve" }]];
   const writes = [["session/moveProject", { ...s, projectId: "g-b" }], ["session/deleteMessage", { ...s, messageId: "m" }], ["turn/reorder", { turnId: "t", direction: "up" }], ["subagentRun/stop", s],
     ["backgroundTask/stop", { id: "b" }], ["backgroundTask/stopSession", s], ["backgroundTask/cancelContinuation", { id: "b" }], ["goal/start", { ...s, objective: "Ship" }], ["goal/update", { ...s, expectedRevision: 1, objective: "Ship" }],
     ["goal/setStatus", { ...s, expectedRevision: 1, status: "paused" }], ["goal/clear", s], ["worktree/merge", { ...s, previewToken: "p" }], ["worktree/sync", s],
-    ["workspace/reviewRollback", { ...s, snapshotId: "x" }], ["workspace/reviewRollbackFile", { ...s, snapshotId: "x" }]];
+    ["workspace/reviewRollback", { ...s, snapshotId: "x" }], ["workspace/reviewRollbackFile", { ...s, snapshotId: "x" }],
+    ["task/enterPlan", s], ["task/exitPlan", s], ["task/startGoal", { ...s, objective: "Ship" }], ["mode/runControl", { ...run, action: "pause" }], ["mode/runUpdate", { ...run, input: "more" }],
+    ["extension/commandRun", { ...s, name: "hi", args: "" }], ["extension/uiRespond", { promptId: "p" }], ["session/retractPendingPrompt", { ...s, userMessageId: "m" }], ["speech/synthesize", { ...s, text: "hello" }]];
   const viewer = await (await pair("Viewer", ["viewer"])).connect();
   const controller = await (await pair("Controller", ["controller"])).connect();
   for (const [name, params] of reads) await viewer.call(name, params);
@@ -614,7 +631,12 @@ test("reading a conversation's work needs viewer, changing it controller, and on
     await assert.rejects(viewer.call(name, params), { code: "FORBIDDEN" }, name);
     await controller.call(name, params);
   }
-  assert.equal(received.length, reads.length + writes.length, "each reaches its one handler once");
+  const approver = await (await pair("Approver", ["approver"])).connect();
+  for (const [name, params] of decisions) {
+    await assert.rejects(controller.call(name, params), { code: "FORBIDDEN" }, name);
+    await approver.call(name, params);
+  }
+  assert.equal(received.length, reads.length + writes.length + decisions.length, "each reaches its one handler once");
   const before = received.length;
   for (const [name, params] of [...reads, ...writes].filter(([, params]) => params.sessionId)) {
     await assert.rejects(controller.call(name, { ...params, sessionId: "remote:box:1" }), { code: "NOT_FOUND" }, name);
@@ -641,4 +663,24 @@ test("the browser's pages call only what the bridge carries or hide it", async (
     }
   }
   assert.deepEqual([...missing], []);
+});
+
+test("a phone transcribes its own recording, and no reply names a file", async (t) => {
+  const { handlers, pair } = await setup(t);
+  const heard = [];
+  handlers.set({
+    [IPC.invoke.speechTranscribe]: async ({ path, ...input }) => { heard.push({ ...input, text: await readFile(path, "utf8") }); return { text: "hello" }; },
+    [IPC.invoke.speechSynthesize]: () => ({ path: "/data/scratch/s-a1/speech.mp3", mimeType: "audio/mpeg", dataUrl: "data:audio/mpeg;base64,AA==" }),
+  }, []);
+  const phone = await (await pair("Phone", ["controller"])).connect();
+  const other = await (await pair("Other", ["controller"])).connect();
+  const bytes = Buffer.from("sound");
+  const { attachment } = await phone.call("attachment/create", { sessionId: "s-a1", name: "note.webm", mimeType: "audio/webm", sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+  await phone.call("attachment/append", { attachmentId: attachment.id, offset: 0, data: bytes.toString("base64") });
+  await phone.call("attachment/complete", { attachmentId: attachment.id });
+  const request = { sessionId: "s-a1", attachmentId: attachment.id, mimeType: "audio/webm" };
+  await assert.rejects(other.call("speech/transcribe", request), { code: "NOT_FOUND" });
+  assert.deepEqual(await phone.call("speech/transcribe", request), { text: "hello" });
+  assert.deepEqual(heard, [{ sessionId: "s-a1", mimeType: "audio/webm", text: "sound" }]);
+  assert.deepEqual(await phone.call("speech/synthesize", { sessionId: "s-a1", text: "hi" }), { mimeType: "audio/mpeg", dataUrl: "data:audio/mpeg;base64,AA==" });
 });

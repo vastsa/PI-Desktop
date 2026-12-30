@@ -5,17 +5,20 @@ import { IPC } from "@pi-desktop/shared";
 
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
 
-export function createConversationOperations({ invoke, sessionIds, projectPath }: {
-  invoke: Invoke;
-  /** This computer's own conversations: not those of an SSH host or another tool. */
-  sessionIds(): Promise<ReadonlySet<string>>;
-  projectPath(projectId: string): Promise<string>;
-}) {
+/** `sessionIds` are this computer's own conversations: not those of an SSH host or another tool. */
+export function createLocalSessions(sessionIds: () => Promise<ReadonlySet<string>>) {
   const known = async (sessionId: string) => {
     if (!(await sessionIds()).has(sessionId)) throw new RacpError("NOT_FOUND", `session ${sessionId} is unknown`);
   };
   const local = <Input extends { sessionId: string }, Result>(run: (input: Input) => Promise<Result>) =>
     async (input: Input): Promise<Result> => { await known(input.sessionId); return run(input); };
+  return { known, local };
+}
+export type LocalSessions = ReturnType<typeof createLocalSessions>;
+
+export function createConversationOperations({ invoke, sessions: { known, local }, projectPath }: {
+  invoke: Invoke; sessions: LocalSessions; projectPath(projectId: string): Promise<string>;
+}) {
   return {
     "session/searchContext": local((input) => invoke(IPC.invoke.sessionSearchContext, input)),
     "session/usageCost": local((input) => invoke(IPC.invoke.sessionUsageCost, input)),

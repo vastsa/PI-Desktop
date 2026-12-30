@@ -13,7 +13,8 @@ import {
 import { createCapabilityOperations } from "./capabilities";
 import { createMcpLogins } from "./mcp-login";
 import { createPluginOperations } from "./plugins";
-import { createConversationOperations } from "./conversations";
+import { createAgentWorkOperations } from "./agent-work";
+import { createConversationOperations, createLocalSessions } from "./conversations";
 import { createProjectOperations } from "./projects";
 import { createScheduledOperations } from "./scheduled";
 import { createSyncOperations } from "./sync";
@@ -21,7 +22,7 @@ import { createSystemOperations } from "./system";
 import { createVendorLogins } from "./vendor-login";
 
 /** Files a device uploaded for the Host itself. */
-export type HostUploads = Pick<AttachmentUploads, "consume">;
+export type HostUploads = Pick<AttachmentUploads, "consume" | "resolve">;
 type Invoke = <T>(channel: string, ...args: unknown[]) => Promise<T>;
 
 function scrub<T>(value: T, secrets: readonly string[]): T {
@@ -51,6 +52,7 @@ export function createAdminOperations({ invoke, uploads, changed, sessionIds, pr
   const vendorLogins = createVendorLogins({ invoke, scrub, changed });
   const mcpLogins = createMcpLogins({ invoke, scrub });
   const plugins = createPluginOperations({ invoke, scrub, uploads });
+  const sessions = createLocalSessions(sessionIds);
   const sync = createSyncOperations({ invoke, scrub });
   const settings = () => invoke<AppSettings>(IPC.invoke.settingsGet);
   const proxy = async (incoming: NetworkProxySettings): Promise<NetworkProxySettings> => {
@@ -73,7 +75,8 @@ export function createAdminOperations({ invoke, uploads, changed, sessionIds, pr
     ...createSystemOperations(invoke),
     ...sync.operations,
     ...createProjectOperations({ invoke, scrub }),
-    ...createConversationOperations({ invoke, sessionIds, projectPath }),
+    ...createConversationOperations({ invoke, sessions, projectPath }),
+    ...createAgentWorkOperations({ invoke, uploads, sessions, projectPath }),
     ...createCapabilityOperations({ invoke, scrub, uploads }),
     "provider/list": () => invoke(IPC.invoke.providersList),
     "provider/reorder": (input) => done(invoke(IPC.invoke.providersReorder, input)),
