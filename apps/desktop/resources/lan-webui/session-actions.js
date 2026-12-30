@@ -3,8 +3,8 @@
 "use strict";
 
 (() => {
-  /** deps: { t, call, openSheet, loadAll, refresh(), fail, notify, supports(operation), online(), browse(sessionId, opener) } */
-  window.createLanSessionActions = ({ t, call, openSheet, loadAll, refresh, fail, notify, supports, online, browse }) => {
+  /** deps: { t, call, openSheet, loadAll, refresh(), fail, notify, supports(operation), online(), browse(sessionId, opener), plugins(sessionId, opener) } */
+  window.createLanSessionActions = ({ t, call, openSheet, loadAll, refresh, fail, notify, supports, online, browse, plugins }) => {
     /** Run one change, say what came of it, and show the conversation as it is now. */
     async function change(work, done) {
       try {
@@ -65,6 +65,7 @@
       const opener = () => document.querySelector(".header [aria-haspopup='dialog']:last-child");
       return [
         supports("browser/getFrame") ? { icon: "globe", label: t("browser"), run: () => browse(session.id, opener) } : null,
+        supports("plugin/views") ? { icon: "plug", label: t("pluginPages"), run: () => void plugins(session.id, opener) } : null,
         // Browsers offer the microphone only to encrypted pages.
         window.isSecureContext && supports("voice/livePrepare") ? { icon: "mic", label: t("voiceCall"), run: () => location.assign(`/settings.html#voice=${encodeURIComponent(session.id)}`) } : null,
         supports("session/moveProject") ? { icon: "folder", label: t("moveTo"), run: () => void move(session, opener)() } : null,

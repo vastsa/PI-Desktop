@@ -517,6 +517,9 @@ truncate incoming files.
 - A conversation's menu moves it to another project or out of one, shows its goal with
   pause, resume and remove, and for an isolated session previews and merges its
   checkout or syncs it from the project. A conflict is named and offers only sync.
+- **Plugins** in that menu lists the views and panels installed plugins offer for the
+  conversation's project. Each opens as a page of its own, laid out for the phone and
+  used like the browser, without touching what is open on the computer.
 - **Voice call** in that menu opens a Live Voice call that uses the phone's microphone
   and speaker with the computer's account, for a device with Full control. It offers
   start, mute, end, the transcript and the work the call started. Browsers allow the

@@ -95,8 +95,8 @@ recording from the microphone: each client uses its own platform.
   retry limits and session lifetime are now the only barrier for that profile.
 - A stolen unlocked phone has full control until it is revoked, so revocation
   must close live connections and cancel queued turns at once.
-- Plugin UI needs its own ADR. The [embedded browser](racp-embedded-browser.md) and
-  [live voice](racp-live-voice.md) have theirs.
+- The [embedded browser](racp-embedded-browser.md), [live voice](racp-live-voice.md) and
+  [plugin UI](racp-plugin-ui.md) have ADRs of their own. With them no channel is pending.
 - `RACP-HTTP` has no planned client. Its mapping stays reserved.
 
 ## Alternatives

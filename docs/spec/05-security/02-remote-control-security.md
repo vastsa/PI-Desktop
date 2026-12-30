@@ -334,7 +334,8 @@ than raw SSH stderr, tokens, password/private-key paths or forwarded URLs.
 **1.1 roles.** A device holds a set of roles; `owner` implies the others, and
 `approver` does not imply `controller`. `session/archive` moves to `controller`.
 Configuration of providers, secrets, plugins, MCP, skills, schedules, updates
-and devices is `owner` only. So is Live Voice: the provider credential stays on the
+and devices is `owner` only. So are plugin pages, which keep the sandbox, grants and
+egress policy Desktop applies and send a device only pictures. So is Live Voice: the provider credential stays on the
 Host, a call answers only the page that started it, and removing the device ends it.
 So is the embedded browser: its pages carry the user's
 sign-ins and may show a local file. A client receives pictures of the page and

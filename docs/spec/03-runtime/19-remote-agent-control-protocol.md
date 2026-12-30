@@ -799,6 +799,13 @@ derive from it.
   `tap`, `scroll`, `text` or a named `key`, with positions as fractions of the
   picture. A closed tab answers `NOT_FOUND`; a disabled Browser plugin or a page
   that is not loaded answers `CONFLICT`.
+- `plugin/views`, `plugin/viewOpen`, `plugin/openPanel`, `plugin/getFrame`,
+  `plugin/input` and `plugin/viewClose` use a plugin's own page on the Host
+  ([plugin UI](../../adr/racp-plugin-ui.md)) and require `owner`. Opening names the
+  size to lay it out for and returns a `pageId` only that device can use; a page
+  closed by the plugin, by two minutes unseen or by a fifth page answers `NOT_FOUND`.
+  `plugin/contextCardsAction` takes an action of the device's last
+  `plugin/contextCardsRead`. `plugin/composerTransform` returns the changed text.
 - `voice/live*` requires `owner` and holds a call on the client's microphone and speaker
   ([live voice](../../adr/racp-live-voice.md)). Every operation of a call carries the
   `clientId` that prepared it. The client keeps one `voice/liveReceive { after }` open,
