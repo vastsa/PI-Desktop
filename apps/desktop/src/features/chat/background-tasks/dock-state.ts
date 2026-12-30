@@ -1,5 +1,6 @@
 import type { BackgroundTaskSummary } from "../../../lib/api";
 import type { SessionTodo, SubagentLiveSummary } from "@pi-desktop/shared";
+import { isSubagentRunning } from "../../../lib/subagent-live";
 
 /**
  * View state for the shared Todo / Subagents / Background-tasks container.
@@ -113,7 +114,7 @@ export function sidesFor(
   }
   let runningSubagents = 0;
   for (const subagent of subagents) {
-    if (subagent.status === "running") runningSubagents += 1;
+    if (isSubagentRunning(subagent)) runningSubagents += 1;
   }
   return {
     hasTodo: todos.length > 0,

@@ -1,3 +1,4 @@
+import { tapRendererEvent } from "./racp-host/tap";
 import { createAsyncContinuationServices } from "./runtime/subagent-continuations";
 import {
   app,
@@ -62,6 +63,7 @@ import { createVoiceService } from "./voice-service";
 import { MicrophoneLeaseRegistry } from "./live-voice/microphone-lease";
 import { createLiveCallService } from "./live-voice/runtime";
 import { createLiveVoiceWidget } from "./live-voice/widget-window";
+import { LiveRemoteCallers } from "./live-voice/remote-callers";
 import { getActiveRemoteHostsBoot } from "./bootstrap/remote-hosts";
 import { installLiveMicrophonePermissionHandlers } from "./live-voice/microphone-permissions";
 import { MainProcessState } from "./bootstrap/main-state";
@@ -96,6 +98,7 @@ import { createWorkPanelRuntime } from "./bootstrap/work-panel";
 import { createCloseBehaviorRuntime } from "./bootstrap/close-behavior";
 import { registerShutdownHandlers } from "./bootstrap/shutdown";
 import { stripWinLongPrefix } from "./path-utils";
+import { sendToLiveRenderer } from "./renderer-send";
 
 // Native resize streams can pause briefly while the pointer crosses a display
 // scale boundary. Keep recovery out of that gesture and only run it after the
@@ -348,6 +351,7 @@ const pluginServices = createPluginServices({
     return applicationLifecycle.resolveAppearance();
   },
   getWorkspacePath: currentWorkspacePath,
+  resolveSessionModel: (...args) => createdSessionLaunchRuntime.resolveSessionModel(...args),
   resolveAgentRuntimeLaunch: (...args) => {
     if (!sessionLaunchRuntime) {
       throw new Error("session launch runtime is not initialized");
@@ -415,6 +419,13 @@ const createdSessionLaunchRuntime = createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
+  onLiveContextWindow: (providerId, modelId, contextWindow, metadata) =>
+    sendToRenderer(IPC.event.providerContextChanged, {
+      providerId,
+      modelId,
+      contextWindow,
+      ...(metadata ?? {}),
+    }),
 });
 sessionLaunchRuntime = createdSessionLaunchRuntime;
 const {
@@ -497,6 +508,7 @@ function setCurrentWorkspacePath(path: string | null): void {
 /** Pull the user's MCP server records from host-core into the local runtime. */
 function sendToRenderer(channel: string, payload: unknown) {
   applicationLifecycle?.traySessions.observeEvent(channel, payload);
+  tapRendererEvent(channel, payload);
   if (channel === IPC.event.pluginChanged) {
     applicationLifecycle?.applyNativeThemeSource({
       theme: applicationAppearanceState.appThemePreference,
@@ -504,23 +516,10 @@ function sendToRenderer(channel: string, payload: unknown) {
     foregroundCacheWarming.notePluginChanged(payload);
   }
   if (!IPC_WHITELIST.has(channel)) return;
-  const window = mainState.mainWindow;
-  if (
-    !window ||
-    window.isDestroyed() ||
-    window.webContents.isDestroyed()
-  ) {
-    return;
-  }
-  try {
-    window.webContents.send(channel, payload);
-  } catch {
-    // The renderer's main frame can be disposed — the window closed while the
-    // app keeps running (macOS dock, resident tray) or a teardown race where
-    // webContents.isDestroyed() has not flipped yet — before the send reaches
-    // it. Notifying a gone frame is routine teardown, never an error:
-    // supervision must keep running with no window attached.
-  }
+  // Skip sending when the renderer has crashed or its mainFrame is already
+  // disposed; Electron's WebFrameMain.send logs an internal error to stderr
+  // even when wrapped in try/catch.
+  sendToLiveRenderer(mainState.mainWindow, channel, payload);
 
 }
 
@@ -566,6 +565,7 @@ const {
   createTray,
   markMenuRendererReady,
   ensureWindow,
+  revealMainWindowForUserAction,
   dispatchApplicationMenuCommand,
   executeNativeMenuAction,
   dispatchNativeMenuAction,
@@ -581,8 +581,8 @@ const {
 } = applicationLifecycle;
 
 wirePluginThemeRuntimeServices({
-  plugins,
-  getHost,
+  plugins, getHost,
+  appearance: applicationAppearanceState,
   sendToRenderer,
   applyAppThemePreference,
   broadcastAppearance,
@@ -729,19 +729,19 @@ const sessionCollaboration = createSessionCollaborationService({
 });
 
 const onBackgroundWorkDrained = (sessionId: string) => {
+  void mainState.agentHostBridge?.requests.reconcile(sessionId);
   void planRuntime.reconcileScheduledRun(sessionId);
   void modeServices.runs.resumeIfDeferred(sessionId);
 };
 const continuationServices = createAsyncContinuationServices({
-  getHost,
-  getSidecar,
-  start: async (sessionId, origin) => {
-    if (!mainState.agentHostBridge) throw new Error("Agent Host unavailable");
-    return mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin);
-  },
+  getHost, getSidecar, acquireSessionOperation,
+  onRecoveredTask: (sessionId, message) => sendToRenderer(IPC.event.agentMessage, { sessionId, turnId: message.turnId, ts: Date.now(), event: { type: "message_end", message } }),
+  onChanged: (sessionId, subagents) => sendToRenderer(IPC.event.subagentsChanged, { sessionId, subagents }),
+  start: async (sessionId, origin) => mainState.agentHostBridge
+    ? mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin)
+    : Promise.reject(new Error("Agent Host unavailable")),
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
-  shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
   sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
   getLocale: () => mainState.updaterLocale,
   onSessionDrained: onBackgroundWorkDrained,
@@ -805,6 +805,7 @@ const planRuntime = createPlanRuntime({
   onTurnStarted: (sessionId, turnId) => expertServices?.instances.markTurnStarted(sessionId, turnId),
   onTurnFinalized: (sessionId, turnId) => expertServices?.instances.markTurnEnded(sessionId, turnId),
   hasPendingBackgroundWork,
+  settleTranscript: (sessionId) => persistenceOutbox.settleSession(sessionId, getHost),
 });
 const {
   finishTurn,
@@ -856,7 +857,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
-  onSubagentDeliveriesReady: () => subagentContinuations.wake(),
+  subagentContinuations,
   runtimeState,
   steeringReplies,
   logger,
@@ -951,10 +952,11 @@ runtimeLifecycle = createRuntimeLifecycle({
 const { bootHostStatus, bootBackends } = runtimeLifecycle;
 
 let voiceServiceReference: ReturnType<typeof createVoiceService> | null = null;
-const microphoneLeases = new MicrophoneLeaseRegistry(() => {
+function isDictating(): boolean {
   const phase = voiceServiceReference?.getState().phase;
   return phase === "preparing" || phase === "starting" || phase === "listening" || phase === "transcribing" || phase === "cancelling";
-});
+}
+const microphoneLeases = new MicrophoneLeaseRegistry(isDictating);
 const voiceService = createVoiceService(
   dataDir + "/voice-models",
   getMainWindow,
@@ -971,7 +973,9 @@ const liveVoiceWidget = createLiveVoiceWidget({
   log: (message, data) => logger.app("diagnostics", "warn", message, data ? { data } : undefined),
 });
 
+const liveRemoteCallers = new LiveRemoteCallers();
 const liveCallService = createLiveCallService({
+  remoteCallers: liveRemoteCallers,
   getHost,
   getMainWindow,
   getAgentHostBridge: () => mainState.agentHostBridge,
@@ -1019,9 +1023,12 @@ function registerIpc() {
   return registerIpcHandlers({
     modeServices,
     restartForStorage: () => {
-      shutdownState.quitConfirmed = true;
-      app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== "--pi-managed-storage"), "--pi-managed-storage"] });
-      app.quit();
+      // The job is saved; let the caller, which may be another device, hear so first.
+      setTimeout(() => {
+        shutdownState.quitConfirmed = true;
+        app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== "--pi-managed-storage"), "--pi-managed-storage"] });
+        app.quit();
+      }, 300);
     },
     traySessions: applicationLifecycle!.traySessions,
     ipcMain,
@@ -1105,7 +1112,7 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
-    continuationCircuitBreaker,
+    continuationCircuitBreaker, subagentContinuations,
     onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,
@@ -1144,6 +1151,7 @@ function registerIpc() {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
     expertServices,
   });
@@ -1184,7 +1192,8 @@ void app.whenReady().then(() => {
     hasReservation: (owner) => liveCallService.hasMicrophoneReservation(owner),
   });
   powerMonitor.on("suspend", () => void liveCallService.endForLifecycle("app-suspended"));
-  powerMonitor.on("lock-screen", () => void liveCallService.endForLifecycle("app-suspended"));
+  // A phone calls precisely while nobody sits at this computer.
+  powerMonitor.on("lock-screen", () => { if (!liveCallService.isRemoteCall()) void liveCallService.endForLifecycle("app-suspended"); });
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.
@@ -1214,8 +1223,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
-  hasPendingTranscriptMessage: (sessionId, messageId) =>
-    persistenceOutbox.hasPendingAppend(sessionId, messageId),
+  isQuitting: () => mainState.quitting,
+  hasPendingTranscriptMessage: (sessionId, messageId) => persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,
@@ -1238,6 +1247,7 @@ registerApplicationStartup({
   applyPluginLauncherShortcut,
   applyToggleWindowShortcut,
   ensureWindow,
+  revealMainWindow: revealMainWindowForUserAction,
   bootHostStatus,
   flushPendingApplicationMenuCommands,
   invokeSessionCollaboration: sessionCollaboration.invoke,
@@ -1251,6 +1261,20 @@ registerApplicationStartup({
 registerShutdownHandlers({
   hasSingleInstanceLock,
   state: shutdownState,
+  requiresQuitConfirmationForFocus: () => {
+    if (process.platform !== "win32") return false;
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && focused !== getMainWindow();
+  },
+  hasActiveSessionWork: () =>
+    activeTurns.size > 0 ||
+    sessionCoordination.turnFinalizations.size > 0 ||
+    sessionCoordination.sessionOperationTails.size > 0 ||
+    isDictating() ||
+    liveCallService.hasActiveCall() ||
+    scheduledRunsBySession.size > 0 ||
+    claimedExecutionSessions.size > 0 ||
+    subagentContinuations.hasOutstandingWork(),
   getHost,
   getSidecar,
   getMcpControl: () => mainState.mcpControl,
@@ -1270,7 +1294,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
-  disposeContinuations: () => continuationServices.dispose(),
+  disposeContinuations: () => { mainState.agentHostBridge?.requests.dispose(); continuationServices.dispose(); },
 });
 
 registerApplicationActivation({

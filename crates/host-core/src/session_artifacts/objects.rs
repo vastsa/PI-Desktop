@@ -1,4 +1,4 @@
-use super::{session_root, Capture, Outcome};
+use super::{session_root, Capture, Outcome, Registration};
 use crate::db::{now_ms, Database};
 use crate::tools::{ignore_rules, write_scope};
 use anyhow::{ensure, Result};
@@ -56,7 +56,7 @@ fn stored(connection: &Connection, session: &str, hash: &str) -> Result<Option<S
 }
 
 impl Capture {
-    pub(super) fn record(&self, version: Version<'_>) -> Result<()> {
+    pub(super) fn record(&self, version: Version<'_>) -> Result<Registration> {
         let data = self
             .root
             .parent()
@@ -128,16 +128,8 @@ impl Capture {
         let size = i64::try_from(size)?;
         let state = self.state.blocking_lock();
         let transaction = state.db.conn().unchecked_transaction()?;
-        let valid: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns AS origin JOIN messages AS prompt
-               ON prompt.session_id=origin.session_id AND prompt.turn_id=origin.id
-               WHERE origin.session_id=?1 AND origin.id=?2 AND prompt.role='user' AND prompt.user_round=1)",
-            params![self.session_id, self.turn_id],
-            |row| row.get(0),
-        )?;
-        if !valid {
-            ensure!(version.source != "declared", "missing artifact user round");
-            return Ok(());
+        if !super::visible_owner(&transaction, &self.session_id, &self.owner_turn_id)? {
+            return Ok(Registration::MissingOwner);
         }
         let mut retained = false;
         if let Some(actual) = hash.as_deref() {
@@ -173,7 +165,7 @@ impl Capture {
             "INSERT INTO session_artifact_versions
              (id,session_id,turn_id,tool_call_id,execution_id,job_id,source,path,outcome,digest,size,unavailable,created_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-            params![Uuid::new_v4().to_string(), self.session_id, self.turn_id, self.call_id,
+            params![Uuid::new_v4().to_string(), self.session_id, self.owner_turn_id, self.call_id,
                 self.execution_id, version.job_id, version.source, version.name, version.outcome.label(),
                 hash, size, unavailable, now_ms()],
         )?;
@@ -188,7 +180,7 @@ impl Capture {
         if retained {
             staged.0 = None;
         }
-        Ok(())
+        Ok(Registration::Recorded)
     }
 }
 

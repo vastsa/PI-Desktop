@@ -50,6 +50,24 @@ test("failed turns expose a localized continuation prompt", () => {
   );
 });
 
+// Regression test for issue #3131: a shared sidecar OOM must not blame one conversation.
+test("shared runtime OOM copy names the shared runtime instead of blaming one conversation", () => {
+  const copy = english["errors.AGENT_SIDECAR_OOM"];
+  assert.match(copy, /shared AI runtime ran out of memory/);
+  assert.match(copy, /other conversations may be affected/);
+  assert.match(copy, /Check what already ran before you try again/);
+  assert.doesNotMatch(copy, /this conversation/i);
+  assert.match(chinese["errors.AGENT_SIDECAR_OOM"], /共享 AI 运行时的内存已耗尽/);
+  assert.match(chinese["errors.AGENT_SIDECAR_OOM"], /其他会话也可能受影响/);
+  assert.match(chinese["errors.AGENT_SIDECAR_OOM"], /请先核实已执行的操作再重试/);
+  for (const [locale, catalog] of Object.entries(catalogs)) {
+    const localized = flattenCatalog(catalog)["errors.AGENT_SIDECAR_OOM"];
+    assert.equal(typeof localized, "string", locale);
+    assert.notEqual(localized.trim(), "", locale);
+    if (locale !== "en") assert.notEqual(localized, copy, `${locale} must not fall back to English`);
+  }
+});
+
 test("common setup and marketplace copy avoid developer jargon", () => {
   assert.equal(english["nav.temporarySessions"], "Temporary chats");
   assert.equal(english["menu.refreshMarket"], "Refresh marketplace");

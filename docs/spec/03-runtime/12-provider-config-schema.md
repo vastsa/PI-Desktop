@@ -91,6 +91,7 @@ Tables (canonical DDL in [04-data-storage](04-data-storage.md) §4.3–4.4, §4.
           "alias": { "type": "string", "maxLength": 60 },
           "contextWindow": { "type": "integer", "minimum": 0 },
           "contextWindowSource": { "enum": ["catalog", "user"] },
+          "contextWindowPercent": { "type": "integer", "minimum": 1, "maximum": 100 },
           "maxTokens": { "type": "integer", "minimum": 0 },
           "maxTokensSource": { "enum": ["catalog", "user"] },
           "thinkingLevels": {
@@ -509,6 +510,7 @@ type ModelCatalogCacheRecord = {
   vendorKey: string
   capabilities: string[]
   contextWindow?: number
+  contextWindowPercent?: number | null
   source: "bundled" | "discovered" | "user"
   /** Renderer annotation for a row resolved from the bundled models.dev snapshot. */
   catalogSource?: "models.dev"
@@ -535,6 +537,7 @@ change for the raw snapshot.
 
 - `providers.list`
 - `providers.reorder`
+- `providers.setModelContextPercent`
 - `providers.get`
 - `providers.create`
 - `providers.update`
@@ -587,6 +590,17 @@ The canonical DDL lives in [04-data-storage](04-data-storage.md) (D086). Summary
 - `ProviderPublic` excludes raw secrets; includes `hasSecret: boolean` (true
   for **either** credential), `hasOauth: boolean`, the non-secret
   `oauthAccountLabel?: string`, and optional `headers?: Record<string, string>`
+
+### `providers.setModelContextPercent`
+
+Input: `{ providerId, modelId, percent, catalogWindow?, catalogOutput? }`.
+Output: `{ provider: ProviderPublic }`. Only Main supplies catalog values.
+Patch the selected binding in `config_json` without replacing siblings,
+limits, provenance or unrelated keys. Reject disabled or plugin-owned
+providers, unreadable arrays and concurrent replacement. A verified account
+model, published discovery or legacy default can acquire a catalog binding.
+Preserve the existing default. Missing or null means full window; reset at
+100 removes the preference. No database schema change is required.
 
 ### `providers.reorder`
 - in: `{ id: string, targetId: string, placement: "before" | "after" }`

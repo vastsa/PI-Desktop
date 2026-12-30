@@ -19,7 +19,13 @@ test('real sandbox: standby is inert; first open, drafts, unload and a late load
     await writeFile(join(temp,'view.html'),`<!doctype html><meta charset="utf-8"><textarea></textarea><script>
       window.leaked=false; window.deliveries=[]; pluginBridge.on('session:changed',()=>window.leaked=true);
       let first,second;window.firstLocation=new Promise(r=>first=r);window.secondLocation=new Promise(r=>second=r);
-      pluginBridge.invoke('bootstrap').then(()=>pluginBridge.on('view:open',v=>{window.deliveries.push(v);if(v.path==='notes/a.md')first(v.path);else second(v.path)}));
+      window.ready=pluginBridge.invoke('bootstrap').then(()=>{
+        const receive=v=>{window.deliveries.push(v);if(v.path==='notes/a.md')first(v.path);else second(v.path)};
+        const unsubscribe=pluginBridge.on('view:open',receive);
+        if(window.cancelFirstOpen)unsubscribe();
+        const query=new URLSearchParams(location.search),path=query.get('piViewOpen');
+        if(path)receive({path,requestId:query.get('piViewOpenRequestId')});
+      });
     </script>`);
     const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
     const {stdout} = await promisify(execFile)(env.PI_TEST_ELECTRON||resolveElectronBinary(root).electronBinary,['.',`--user-data-dir=${join(temp,'profile')}`],{cwd:temp,env,timeout:25000}).catch(error => { throw new Error([error.message,error.stdout,error.stderr].filter(Boolean).join('\n')); });

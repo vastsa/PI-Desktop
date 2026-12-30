@@ -35,25 +35,8 @@ export type ExpertHoverCardProps = {
   onMouseLeave: () => void;
 };
 
-export function ExpertHoverCard({
-  t,
-  id,
-  open,
-  anchorRef,
-  label,
-  version,
-  fromVersion,
-  pluginName,
-  pluginId,
-  expertId,
-  description,
-  avatarUrl,
-  status,
-  baseModes,
-  unavailableReason,
-  onMouseEnter,
-  onMouseLeave,
-}: ExpertHoverCardProps) {
+export function ExpertHoverCard(props: ExpertHoverCardProps) {
+  const { id, open, anchorRef, label, version, description, status, onMouseEnter, onMouseLeave } = props;
   const cardRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
@@ -119,6 +102,39 @@ export function ExpertHoverCard({
   if (!open) return null;
 
   const unavailable = status === "unavailable";
+  return portalToBody(
+    <div
+      ref={cardRef}
+      id={id}
+      role="tooltip"
+      className={`composer-expert-hover-card${pos ? " is-open" : ""}${unavailable ? " is-unavailable" : ""}`}
+      style={pos ? { top: `${pos.top}px`, left: `${pos.left}px` } : undefined}
+      data-testid="composer-expert-card"
+      data-expert-status={status}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+    >
+      <ExpertCardContent {...props} />
+    </div>,
+  );
+}
+
+/** Pure presentation, independent of portal positioning and hover ownership. */
+export function ExpertCardContent({
+  t,
+  label,
+  version,
+  fromVersion,
+  pluginName,
+  pluginId,
+  expertId,
+  description,
+  avatarUrl,
+  status,
+  baseModes,
+  unavailableReason,
+}: Omit<ExpertHoverCardProps, "id" | "open" | "anchorRef" | "onMouseEnter" | "onMouseLeave">) {
+  const unavailable = status === "unavailable";
   const sourceLabel = pluginName || pluginId;
   const statusText =
     status === "draft"
@@ -144,18 +160,8 @@ export function ExpertHoverCard({
   const versionText =
     status === "upgraded" && fromVersion ? `v${fromVersion} → v${version}` : `v${version}`;
 
-  return portalToBody(
-    <div
-      ref={cardRef}
-      id={id}
-      role="tooltip"
-      className={`composer-expert-hover-card${pos ? " is-open" : ""}${unavailable ? " is-unavailable" : ""}`}
-      style={pos ? { top: `${pos.top}px`, left: `${pos.left}px` } : undefined}
-      data-testid="composer-expert-card"
-      data-expert-status={status}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
-    >
+  return (
+    <>
       <div className="composer-expert-card-header">
         <ExpertAvatar
           label={label}
@@ -209,6 +215,6 @@ export function ExpertHoverCard({
       {status === "draft" ? (
         <div className="composer-expert-card-hint">{t("experts.cardDraftHint")}</div>
       ) : null}
-    </div>,
+    </>
   );
 }

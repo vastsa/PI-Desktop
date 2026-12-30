@@ -655,79 +655,8 @@ async fn bind_existing_goal_starts_a_run_without_replacing_the_goal() {
     assert_eq!(error_code(&no_goal), "MODE_GOAL_NOT_FOUND");
 }
 
-/// A resumed goal has no deadline left and its run no turn, so the answer of
-/// `goals.setStatus` is the only thing that can tell Main to start one.
-#[tokio::test]
-async fn resuming_a_goal_whose_run_no_turn_holds_asks_main_to_continue_it() {
-    let h = Harness::new("agent");
-    h.configure("goal", Some(goal_definition())).await.unwrap();
-    let started = h.start("t1").await;
-    let run = started["run"]["id"].as_str().unwrap();
-    h.call(
-        "goals.start",
-        json!({"sessionId": h.session_id, "objective": "Make the suite pass"}),
-    )
-    .await
-    .unwrap();
-    // The model checkpoints and its turn ends: the run is paused and the
-    // resumption is 30 minutes out.
-    h.call(
-        "goals.checkpoint",
-        json!({
-            "sessionId": h.session_id, "runId": run, "turnId": "t1",
-            "note": "waiting for the build", "resumeInMinutes": 30,
-        }),
-    )
-    .await
-    .unwrap();
-    h.call("modes.settleTurn", json!({
-        "sessionId": h.session_id, "runId": run, "turnId": "t1", "tokens": 7, "outcome": "completed",
-    }))
-    .await
-    .unwrap();
-
-    // The user pauses the goal and resumes it before the resumption is due.
-    let goal = h
-        .call("goals.get", json!({"sessionId": h.session_id}))
-        .await
-        .unwrap()["goal"]
-        .clone();
-    let paused = h
-        .call(
-            "goals.setStatus",
-            json!({
-                "sessionId": h.session_id, "status": "paused", "expectedRevision": goal["revision"],
-            }),
-        )
-        .await
-        .unwrap();
-    assert_ne!(paused["continue"], json!(true), "a pause continues nothing");
-    let resumed = h
-        .call("goals.setStatus", json!({
-            "sessionId": h.session_id, "status": "active", "expectedRevision": paused["goal"]["revision"],
-        }))
-        .await
-        .unwrap();
-    assert_eq!(resumed["goal"]["status"], "active");
-    assert_eq!(
-        resumed["goal"]["nextDueAt"],
-        Value::Null,
-        "the old deadline is not inherited"
-    );
-    let current = h
-        .call("modes.get", json!({"sessionId": h.session_id}))
-        .await
-        .unwrap();
-    assert_eq!(
-        current["run"]["state"], "running",
-        "the goal resumes its run"
-    );
-    assert!(
-        current["run"]["activeTurnId"].is_null(),
-        "but no turn holds it"
-    );
-    assert_eq!(resumed["continue"], true, "nothing else continues the goal");
-}
+#[path = "modes_rpc_tests/manual_resume_tests.rs"]
+mod manual_resume_tests;
 
 /// A turn that still runs carries the run; its own settlement continues it.
 #[tokio::test]
@@ -938,6 +867,9 @@ async fn guarded_model_change_refuses_stale_model_and_mode() {
     let error = h.call("session.configure", params).await.unwrap_err();
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
 }
+
+#[path = "modes_rpc_tests/due_resume_tests.rs"]
+mod due_resume_tests;
 
 #[tokio::test]
 async fn guarded_reasoning_change_keeps_model_and_refuses_policy_fields() {

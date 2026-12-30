@@ -237,7 +237,7 @@ describe("active task model selection", () => {
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   } });
   const largeHistory: UiMessage[] = [{
-    id: "previous-input", role: "user", content: "Previous run. ".repeat(5_000),
+    id: "previous-input", role: "user", content: "Previous run. ".repeat(7_000),
     status: "complete", createdAt: "2026-12-01T00:00:00.000Z",
   }];
   const approved: PlanExecution = {
@@ -250,7 +250,7 @@ describe("active task model selection", () => {
   it("keeps the B summary and persisted checkpoint on B while C receives steering", async () => {
     const summary = barrier(); const releaseSummary = barrier();
     const saving = barrier(); const releaseSave = barrier();
-    const f = fixture({ compaction: true, result: "Inventory record. ".repeat(3_400), first: async () => sse("A", true),
+    const f = fixture({ compaction: true, result: "Inventory record. ".repeat(5_200), first: async () => sse("A", true),
       next: async body => {
         if (body.model === "B") { summary.resolve(); await releaseSummary.promise; }
         return sse(String(body.model));
@@ -309,7 +309,7 @@ describe("active task model selection", () => {
 
   it.each(["persist failure", "Stop", "late undersized target"])("keeps smaller-target compaction %s local", async outcome => {
     const summary = barrier(); const release = barrier();
-    const f = fixture({ compaction: true, result: "Inventory record. ".repeat(3_400), first: async () => sse("A", true),
+    const f = fixture({ compaction: true, result: "Inventory record. ".repeat(5_200), first: async () => sse("A", true),
       next: async (body, signal) => {
         summary.resolve(); await release.promise; signal?.throwIfAborted(); return sse(String(body.model));
       },
@@ -340,9 +340,9 @@ describe("active task model selection", () => {
   it.each([false, true])("budgets a deferred declaration activated by late steering (activate %s)", async activate => {
     const saving = barrier(); const release = barrier();
     const f = fixture({
-      compaction: true, result: "Inventory record. ".repeat(3_400),
+      compaction: true, result: "Inventory record. ".repeat(5_200),
       pluginTools: [{ name: "plugin_inventory_lookup", mcpServerId: "inventory",
-        parameters: { type: "object", properties: { query: { type: "string", description: "Inventory property. ".repeat(3_900) } } } }],
+        parameters: { type: "object", properties: { query: { type: "string", description: "Inventory property. ".repeat(5_900) } } } }],
       persist: async () => { saving.resolve(); await release.promise; },
     });
     try {
@@ -426,7 +426,7 @@ describe("active task model selection", () => {
       toolResult: { details: { delegationId: "archived-delegation", status: "completed" } },
     };
     const f = fixture({
-      compaction: archive, result: archive ? "Inventory record. ".repeat(3_400) : undefined,
+      compaction: archive, result: archive ? "Inventory record. ".repeat(5_200) : undefined,
       readArchive: params => {
         expect(archive).toBe(true);
         expect(params).toMatchObject({ id: "switch-session", messageRevision: null });

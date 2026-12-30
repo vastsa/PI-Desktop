@@ -12,7 +12,10 @@ import type {
   SessionTaskSlot,
 } from "../session-experts.js";
 
-export type AgentPromptRequest = {
+/** Renderer evidence, intersected with the actual submission at the local main-frame boundary. */
+export type ComposerInputEvidence = { composerInputTargets?: string[] };
+
+export type AgentPromptRequest = ComposerInputEvidence & {
   sessionId: string;
   content: string;
   /** Explicit user request to start a fresh builtin Goal, never inferred from text. */
@@ -92,7 +95,7 @@ export type AgentPromptAttachment = {
 
 export type AgentSteerRequest = Pick<
   AgentPromptRequest,
-  "sessionId" | "content" | "attachments" | "messageId" | "voiceOrigin"
+  "sessionId" | "content" | "attachments" | "messageId" | "voiceOrigin" | "composerInputTargets"
 > & {
   expectedTurnId: string;
 };
@@ -146,10 +149,14 @@ export type QueuedTurnSummary = {
   position: number;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
+  /** The immediate promotion fell back to an ordinary waiting row. */
+  promotion?: "degraded";
   createdAt: string;
 };
 
-export type AgentQueuePushRequest = {
+export type AgentQueuePushRequest = ComposerInputEvidence & {
+  /** Admit this draft with the same priority as a manually promoted row. */
+  immediateSend?: boolean;
   sessionId: string;
   content: string;
   startGoal?: boolean;
@@ -292,6 +299,7 @@ export function formatAskToolOutput(
 export type AgentEvent =
   | { type: "agent_start" }
   | { type: "agent_end"; messageIds: string[] }
+  | { type: "request_idle" }
   | { type: "turn_start" }
   | { type: "usage"; usage: MessageUsage }
   | { type: "subagent_usage"; delegationId: string; originTurnId?: string; usage: MessageUsage }
@@ -355,6 +363,8 @@ export type AgentEvent =
   | { type: "status"; status: AgentStatus };
 
 export type AgentEventEnvelope = {
+  requestPending?: boolean;
+  requestTurnIds?: string[];
   sessionId: string;
   turnId?: string;
   ts: number;
@@ -389,6 +399,12 @@ export type SubagentLiveSummary = {
   taskTurnId?: string;
   stopRequested?: boolean;
   error?: string;
+  errorCode?: string;
+  /** Main-only delivery evidence, not another execution status. */
+  issue?: "outcome_unconfirmed" | "delivery_unconfirmed" | "report_missing" | "delivery_rejected";
+  deliveryErrorCode?: string;
+  report?: string;
+  reportKind?: SubagentDeliveryItem["reportKind"];
 };
 
 /** Settled subagent report queued for automatic delivery to the main agent. */
@@ -397,13 +413,14 @@ export type SubagentDeliveryItem = {
   agentName: string;
   status: "completed" | "failed" | "stopped" | "aborted" | "timed_out";
   report: string;
+  reportKind?: "final" | "partial" | "diagnostic";
   turns: number;
   toolCalls: number;
   durationMs: number;
   modelId?: string;
   parentToolCallId?: string;
   originTurnId?: string;
-  error?: { code?: string; message: string; resumeId?: string };
+  error?: { code?: string; message: string; resumeId?: string; charactersProduced?: number };
 };
 
 /** Explicit user cancellation; omitted IDs select this session's running delegates. */

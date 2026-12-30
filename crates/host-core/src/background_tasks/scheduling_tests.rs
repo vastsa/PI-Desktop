@@ -404,6 +404,30 @@ fn bash_timeout_constants_and_24h_bounds() {
 }
 
 #[tokio::test]
+async fn output_poll_does_not_hold_the_session_lock_while_waiting_for_logs() {
+    let fixture = RpcFixture::new();
+    let session = fixture.create_session("agent").await;
+    let turn = fixture.begin_turn(&session).await;
+    let (task, _stop, _) = fixture
+        .register_yielded(&session, &turn, "test", "first", "")
+        .await;
+    let busy = task.shared.lock().await;
+    let poll = fixture.rpc("backgroundTasks.output", json!({ "id": task.id }));
+    tokio::pin!(poll);
+    tokio::select! {
+        biased;
+        _ = &mut poll => panic!("output read must wait for its task"),
+        _ = std::future::ready(()) => {}
+    }
+    assert!(
+        fixture.state.try_lock().is_ok(),
+        "log poll blocked session RPCs"
+    );
+    drop(busy);
+    assert_eq!(poll.await.unwrap()["stdout"], "first");
+}
+
+#[tokio::test]
 async fn incremental_output_reads_initial_and_deltas() {
     let fx = RpcFixture::new();
     let session = fx.create_session("agent").await;
@@ -413,20 +437,8 @@ async fn incremental_output_reads_initial_and_deltas() {
         .await;
 
     // Initial full read from None and from explicit 0.
-    let from_none = {
-        let st = fx.state.lock().await;
-        task_output_incremental(&st.background_tasks, &task.id, None, None)
-            .await
-            .unwrap()
-            .unwrap()
-    };
-    let from_zero = {
-        let st = fx.state.lock().await;
-        task_output_incremental(&st.background_tasks, &task.id, Some(0), Some(0))
-            .await
-            .unwrap()
-            .unwrap()
-    };
+    let from_none = read_output(&task, None, None).await;
+    let from_zero = read_output(&task, Some(0), Some(0)).await;
     for snap in [&from_none, &from_zero] {
         assert_eq!(snap["kind"], "yielded");
         assert_eq!(snap["state"], "running");
@@ -456,26 +468,14 @@ async fn incremental_output_reads_initial_and_deltas() {
     assert_eq!(delta["reset"], false);
 
     // Subsequent read at current offsets and beyond total returns empty without reset.
-    let at_end = {
-        let st = fx.state.lock().await;
-        task_output_incremental(&st.background_tasks, &task.id, Some(12), Some(10))
-            .await
-            .unwrap()
-            .unwrap()
-    };
+    let at_end = read_output(&task, Some(12), Some(10)).await;
     assert_eq!(at_end["stdout"], "");
     assert_eq!(at_end["stderr"], "");
     assert_eq!(at_end["stdoutOffset"], 12);
     assert_eq!(at_end["stderrOffset"], 10);
     assert_eq!(at_end["reset"], false);
 
-    let beyond_end = {
-        let st = fx.state.lock().await;
-        task_output_incremental(&st.background_tasks, &task.id, Some(999), Some(999))
-            .await
-            .unwrap()
-            .unwrap()
-    };
+    let beyond_end = read_output(&task, Some(999), Some(999)).await;
     assert_eq!(beyond_end["stdout"], "");
     assert_eq!(beyond_end["stderr"], "");
     assert_eq!(beyond_end["stdoutOffset"], 12);
@@ -503,11 +503,7 @@ async fn incremental_output_handles_multibyte_utf8_boundaries_without_panicking(
     }
 
     for byte_offset in 0..=(payload.len() as u64) {
-        let out =
-            task_output_incremental(&registry, &task.id, Some(byte_offset), Some(byte_offset))
-                .await
-                .unwrap()
-                .unwrap();
+        let out = read_output(&task, Some(byte_offset), Some(byte_offset)).await;
         assert_eq!(out["reset"], false);
         assert_eq!(out["stdoutOffset"], payload.len() as u64);
         assert_eq!(out["stderrOffset"], payload.len() as u64);
@@ -518,18 +514,12 @@ async fn incremental_output_handles_multibyte_utf8_boundaries_without_panicking(
     }
 
     // Offset 1 falls inside 3-byte '你' (0..3) -> advances cleanly to '好'.
-    let mid_cjk = task_output_incremental(&registry, &task.id, Some(1), Some(2))
-        .await
-        .unwrap()
-        .unwrap();
+    let mid_cjk = read_output(&task, Some(1), Some(2)).await;
     assert_eq!(mid_cjk["stdout"], "好世界🚀🔥");
     assert_eq!(mid_cjk["stderr"], "好世界🚀🔥");
 
     // Offset 13 falls inside 4-byte '🚀' (12..16) -> advances cleanly to '🔥'.
-    let mid_emoji = task_output_incremental(&registry, &task.id, Some(13), Some(15))
-        .await
-        .unwrap()
-        .unwrap();
+    let mid_emoji = read_output(&task, Some(13), Some(15)).await;
     assert_eq!(mid_emoji["stdout"], "🔥");
     assert_eq!(mid_emoji["stderr"], "🔥");
 }
@@ -560,10 +550,7 @@ async fn incremental_output_detects_ring_wrap_and_recovers() {
     }
 
     // Offset 1024 was evicted when the ring wrapped -> must report reset: true.
-    let wrapped = task_output_incremental(&registry, &task.id, Some(1024), Some(0))
-        .await
-        .unwrap()
-        .unwrap();
+    let wrapped = read_output(&task, Some(1024), Some(0)).await;
     assert_eq!(wrapped["reset"], true);
     assert_eq!(wrapped["truncated"], true);
     let expected_total = (chunk_size * total_chunks) as u64;
@@ -578,10 +565,7 @@ async fn incremental_output_detects_ring_wrap_and_recovers() {
         let mut shared = task.shared.lock().await;
         shared.push_stdout("after-recovery");
     }
-    let recovered = task_output_incremental(&registry, &task.id, Some(expected_total), Some(0))
-        .await
-        .unwrap()
-        .unwrap();
+    let recovered = read_output(&task, Some(expected_total), Some(0)).await;
     assert_eq!(recovered["reset"], false);
     assert_eq!(recovered["stdout"], "after-recovery");
     assert_eq!(
@@ -599,11 +583,7 @@ async fn incremental_output_detects_ring_wrap_and_recovers() {
             }
         }
     }
-    let stderr_wrapped =
-        task_output_incremental(&registry, &task.id, Some(current_stdout), Some(0))
-            .await
-            .unwrap()
-            .unwrap();
+    let stderr_wrapped = read_output(&task, Some(current_stdout), Some(0)).await;
     assert_eq!(stderr_wrapped["reset"], true);
     assert_eq!(stderr_wrapped["stdout"], "");
     assert!(stderr_wrapped["stderr"].as_str().unwrap().len() <= RING_MAX_BYTES);

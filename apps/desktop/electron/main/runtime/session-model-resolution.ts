@@ -1,4 +1,4 @@
-import { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding, optionalProviderHeaders } from "@pi-desktop/agent-runtime";
+import { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding, modelConfigWithContextPercent, optionalProviderHeaders } from "@pi-desktop/agent-runtime";
 import { ErrorCodes, imageGenerationBindings, isImageOnlyChatModel, OAUTH_AUTH_KIND, resolveBindingLimits, trustedExtensionAgentKeyFromProviderId, type SessionSummary, type SessionThinkingLevel, type AppSettings } from "@pi-desktop/shared";
 import { catalogModelConfigFor } from "../models-dev-catalog";
 import type { SessionLaunchRuntimeDependencies } from "./session-launch";
@@ -9,7 +9,7 @@ export type SessionModelResolver = (sessionId: string, session: Pick<SessionSumm
 
 export function createSessionModelResolver({ runtimeState, modelsDevCatalog, vendorOAuth, bindingForModel, normalizeThinkingLevel,
   discoveredContextWindow }: Pick<SessionLaunchRuntimeDependencies, "runtimeState" | "modelsDevCatalog" | "vendorOAuth" | "bindingForModel" | "normalizeThinkingLevel"> & {
-    discoveredContextWindow: (provider: RuntimeProvider, modelId: string) => Promise<number | undefined>;
+    discoveredContextWindow: (provider: RuntimeProvider, modelId: string, credential?: { apiKey?: string }) => Promise<number | undefined>;
   }) {
   return async (sessionId: string, session: Pick<SessionSummary, "providerId" | "modelId" | "thinkingLevel" | "fastMode">,
     settings: AppSettings, overrides: { providerId?: string; modelId?: string; thinkingLevel?: SessionThinkingLevel } = {}) => {
@@ -117,17 +117,19 @@ export function createSessionModelResolver({ runtimeState, modelsDevCatalog, ven
     const boundModelConfig = resolvedLimits
       ? modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding)
       : catalogModelConfig;
-    // The saved endpoint can serve a different window from the published model.
-    // Follow its discovered value for catalog-owned bindings, like the inspector.
+    // Precedence: a manual override ("user") always wins. Only a catalog-owned
+    // binding ("auto") follows the live probe, so a 1M setting does not hide
+    // an 800K engine start.
     const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
-      ? await discoveredContextWindow(provider, modelId)
+      ? await discoveredContextWindow(provider, modelId, { apiKey: secret.value })
       : undefined;
-    const modelConfig = discoveredWindow === undefined ? boundModelConfig : {
+    const ceilingConfig = discoveredWindow === undefined ? boundModelConfig : {
       ...boundModelConfig,
       contextWindow: discoveredWindow,
       catalogContextWindow: discoveredWindow,
       limit: { ...boundModelConfig.limit, context: discoveredWindow },
     };
+    const modelConfig = modelConfigWithContextPercent(ceilingConfig, storedModel?.contextWindowPercent);
     // Only a pure image-generation endpoint is rejected: a model the user
     // marked for image generation that also supports conversation keeps its
     // chat eligibility (#2253). The catalog row (or a catalog miss on a custom

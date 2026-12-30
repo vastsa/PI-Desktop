@@ -73,7 +73,7 @@ test("a delegation card reads its outcome from the lifecycle rows", () => {
   // Delegates remain live across replies split by steering in the same runtime turn.
   assert.match(
     transcriptSource,
-    /collectDelegationStatuses\(delegationItems, \{\s*turnLive: isActive \|\| delegationsLive === true,\s*liveDelegationIds,\s*\}\)/,
+    /collectDelegationStatuses\(delegationItems, \{\s*turnLive: isActive \|\| delegationsLive === true,\s*liveSubagents,\s*\}\)/,
   );
   assert.match(transcriptSource, /const tools = reuseReferences\(toolsRef\.current, summary\.tools\)/);
   assert.match(transcriptSource, /delegationItems = useMemo\(\(\) => tools\.map/);
@@ -178,7 +178,7 @@ test("a Task node and detail header show the effective thinking level", () => {
   );
   assert.match(
     runtimeSource,
-    /modelId: record\.modelId,\s*\n\s*thinkingLevel: record\.thinkingLevel,/,
+    /modelId: record\.modelId,\s*thinkingLevel: record\.thinkingLevel,/,
   );
   assert.match(transcriptSource, /function delegateThinkingLevel\(message: UiMessage\)/);
   assert.match(transcriptSource, /value === "off"/);

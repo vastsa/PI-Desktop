@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { adoptStandbyLocation, pluginViewTransport } from "./plugin-view-standby";
+import { adoptInitialViewLocation, pluginViewTransport } from "./plugin-view-standby";
+import { createPluginUserGestureState, PLUGIN_USER_GESTURE_EVENTS } from "../shared/plugin-user-gesture";
 import { COMPOSER_FILE_DRAG_TYPE } from "@pi-desktop/shared/file-line-reference";
 import {
   PLUGIN_PANEL_TITLEBAR_HEIGHT,
@@ -55,6 +56,36 @@ if (composerFileLines) {
   }, true);
   window.addEventListener("dragend", () => { composerDragStart = undefined; }, true);
 }
+// Only the trusted input task may request focus or move a view.
+let gestureResetTimer: ReturnType<typeof setTimeout> | null = null;
+const userGesture = createPluginUserGestureState((reset) => {
+  if (gestureResetTimer !== null) clearTimeout(gestureResetTimer);
+  gestureResetTimer = setTimeout(() => {
+    gestureResetTimer = null;
+    reset();
+  }, 0);
+});
+for (const type of PLUGIN_USER_GESTURE_EVENTS) {
+  window.addEventListener(
+    type,
+    (event) => userGesture.observe(event),
+    { capture: true, passive: true },
+  );
+}
+const isGestureActive = () => userGesture.active();
+
+// One append per trusted click dispatch. Do not reuse the broader gesture
+// window (which includes keys, pointerdown and a timer) for draft mutations.
+let referenceClick: MouseEvent | undefined;
+window.addEventListener("click", (event) => {
+  referenceClick = event.isTrusted && event.button === 0 ? event : undefined;
+}, true);
+function consumeReferenceClick(): boolean {
+  const click = referenceClick;
+  referenceClick = undefined;
+  return !!click?.isTrusted && !!click.eventPhase;
+}
+
 const bridge = {
   ...(composerFileLines ? {
     capabilities: { composerFileLines: true },
@@ -70,11 +101,21 @@ const bridge = {
     },
   } : {}),
   ...pluginViewTransport,
+  invoke: (channel: string, payload?: Record<string, unknown>) =>
+    pluginViewTransport.invoke(channel, payload,
+      channel === "composer.appendReference" ? consumeReferenceClick() : isGestureActive()),
+  send: (channel: string, payload?: Record<string, unknown>) =>
+    pluginViewTransport.send(channel, payload, isGestureActive()),
   on: (event: string, handler: (...args: unknown[]) => void) => {
-    const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => handler(...args);
+    let subscribed = true;
+    const deliver = (...args: unknown[]) => { if (subscribed) handler(...args); };
+    const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => deliver(...args);
     ipcRenderer.on(`pi-plugin-panel-event:${event}`, wrapped);
-    const unsubscribe = () => ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
-    adoptStandbyLocation(event, handler);
+    const unsubscribe = () => {
+      subscribed = false;
+      ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
+    };
+    adoptInitialViewLocation(event, deliver);
     return unsubscribe;
   },
   /**
@@ -522,8 +563,14 @@ function installWidgetDragMap(dragRegion: HTMLElement): void {
  * `view` — before page scripts run, so CSS can branch on it without a bridge
  * round trip.
  */
+let detachedView = process.argv.includes("--pi-plugin-initial-panel");
+ipcRenderer.on("pi-plugin-panel-event:view:placement", (_, layout) => {
+  if (!isEmbeddedPanel()) return;
+  detachedView = layout?.placement === "detached";
+  publishPanelShape();
+});
 function publishPanelShape(): void {
-  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() ? "view" : "panel";
+  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() && !detachedView ? "view" : "panel";
   document.documentElement?.setAttribute("data-pi-plugin-panel-shape", shape);
 }
 

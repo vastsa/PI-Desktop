@@ -69,6 +69,12 @@ export type CompactionPreparation = {
   tokensBefore: number;
   previousSummary?: string;
   fileOps: FileOperations;
+  /**
+   * File operations recorded by the range being compacted, without the
+   * lists carried forward from the previous checkpoint. A bounded file
+   * appendix lists these first (issue #3099).
+   */
+  recentFileOps?: FileOperations;
   settings: CompactionSettings;
 };
 
@@ -80,7 +86,12 @@ export type CompactResult = {
   details?: unknown;
 };
 
-export type CompactionErrorCode = "aborted" | "summarization_failed";
+/**
+ * `summary_rejected`: the provider answered, but the summary was empty, cut
+ * off at the output limit, or larger than its budget, even after the one
+ * correction a logical compaction may ask for (issue #3099).
+ */
+export type CompactionErrorCode = "aborted" | "summarization_failed" | "summary_rejected";
 
 export class CompactionError extends Error {
   constructor(

@@ -55,6 +55,7 @@ test("real sidebar supports collaboration rows and guards pending session deleti
         };
         await win.loadFile(join(__dirname, 'index.html'));
         await step('flat'); await capture('flat');
+        await step('subagentActivity');
         await step('grouped'); await capture('folded');
         wc.focus(); await step('focusMore');
         key('Enter'); await step('moreOpened');
@@ -74,7 +75,7 @@ test("real sidebar supports collaboration rows and guards pending session deleti
     `);
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    await promisify(execFile)(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], { env, timeout: 30_000 });
+    await promisify(execFile)(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], { env, timeout: 60_000 });
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }

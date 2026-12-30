@@ -21,6 +21,7 @@ export type UpdateCardLink =
   | { kind: "external"; url: string };
 
 export type UpdateCardPreviewKind =
+  | { topic: import("./content/stable-0252").StableTopic; zh: boolean }
   | "usage"
   | "archive"
   | "context"

@@ -243,7 +243,11 @@ keep their queue position for boundary delivery. Schema v42 adds session-owned
 artifact versions, content objects and the user-round projection. Schema v43
 normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
 `tooLarge`; stored objects and original output files are unchanged. Schema v44
-adds `sessions.fast_mode_tier`, defaulting to `fast`. A fresh database
+brings stable v43 databases into Epoch 2 with a guarded backup and the same
+orthogonal base-mode, expert and task-slot columns as the v40-to-v41 path.
+Schema v45 records that shared project roots may exist (ADR 0249). Schema v46
+adds independent identity for scheduled Goal checkpoints. Schema v47 adds
+`sessions.fast_mode_tier`, defaulting to `fast`. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -286,7 +290,14 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`.
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v45 records
+  that shared project roots may exist, so a build that predates sharing refuses
+  the database instead of deleting an owner's chats with a borrowing project.
+  Ownership, membership, and deletion decisions compare one identity key: the
+  normalized stored spelling (separators, trailing slashes, Windows
+  extended-length and UNC prefixes), with case left to `canonicalize`, so two
+  spellings of one folder never become two owners while two case-distinct
+  directories stay two projects. The stored spelling is never rewritten.
 - `projects.list` — returns durable project records ordered pinned-first, then
   by last-opened time; includes records materialized by session imports
 - `projects.create({ path })` — upserts a durable project record without
@@ -295,13 +306,26 @@ type ToolBudgetHealth = {
   every session attached to it, removing those sessions' transcript, scratch,
   and review files and the project's durable memory, and never touching the
   project folder on disk. Idempotent: an unknown path returns
-  `{ removed: false, sessionsRemoved: 0 }`. If the path belongs to a stored
-  project group, deletion detaches that root in the same flow; deleting the
-  primary promotes the first remaining root, and deleting the last root also
-  removes the group record. The call is refused (1008 / `CONFLICT`) while any
-  attached session has a running turn, before changing group membership, so a
-  live turn never loses the transcript it is writing and a rejected delete
-  leaves the project group unchanged.
+  `{ removed: false, sessionsRemoved: 0 }`. A single-path delete detaches the
+  root from its primary owner or its sole group, promoting the first remaining
+  root if available and removing the group record when the last root is deleted.
+  A path-only request cannot select between multiple secondary memberships.
+  Ambiguous removal or a group delete through a secondary returns
+  `CONFLICT` with `data.reason = "SHARED_ROOT"`. This is a deliberate tightening:
+  a group delete must name the group's primary path, because accepting a borrowed
+  folder as the entry point let one delete remove the whole owning group.
+  A blocked promotion includes
+  `data.ownerName` so the UI can identify the conflicting project.
+  With `deleteGroup: true`, pass the group's primary path. The host deletes its
+  group record, primary root record, and exclusive secondary root records.
+  Secondary roots used by another group keep their sessions, memory, scheduled
+  tasks, and project records. The owner's own chats, memory, and project record
+  are deleted with it, and a surviving shared folder resolves session context to
+  its sole remaining member. Replaying a delete whose project record is already
+  gone changes nothing when another project still registers the folder as an
+  additional root. `removedPaths` reports only the targeted paths.
+  A running session or task on a targeted path blocks the operation before any
+  deletion (1008 / `CONFLICT`).
 - `project.memory.get({ path })` — returns the durable memory for the canonical
   project path, or an empty record when no memory has been saved
 - `project.memory.set({ path, entries })` — normalizes and stores visual memory
@@ -313,41 +337,72 @@ type ToolBudgetHealth = {
   project. Existing path-only records are compatibility `legacy` groups.
 - `project.group.create({ name, folders })` — validates the display name and
   local directories, stores the ordered roots, and returns the new group
-  without changing the active workspace. A non-legacy root cannot belong to a
-  second group.
+  without changing the active workspace. A canonical local path can be
+  primary in one stored group and secondary in any number of groups. Existing
+  standalone legacy rows can be adopted by a named group.
 - `project.group.rename({ groupId, name })` — persists the group display name.
 - `project.group.update({ groupId, name, folders, primary? })` — edits the group
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
-  are removed, a `primary` outside `folders` is rejected, roots owned by
-  another non-legacy group are rejected, and a root with existing chats cannot
-  be detached. Removed roots are retained as suppressed historical paths rather
-  than reappearing as standalone legacy groups. When the old root no longer
-  exists on disk, replacing the only root of a legacy or stored single-root
-  group instead relocates its existing project row: the canonical path and
+  are removed and the primary must be one of the submitted folders. A primary
+  claim held by another group returns 1008 / `CONFLICT` with `data.ownerName`.
+  This applies to creating, editing, and promotion during a single-root delete.
+  A folder that is still its own standalone project and owns chats, memory, or
+  scheduled work cannot become an additional root of an existing group, and
+  another existing group cannot make it its primary root: both return 1008 /
+  `CONFLICT` with `data.reason = "INDEPENDENT_OWNER"` and `data.ownerName`,
+  because that project keeps what it owns. A folder that is only
+  another group's additional root and owns chats, memory, or scheduled work is
+  refused the same way with `data.reason = "SECONDARY_WITHOUT_OWNER"`, because
+  registering it again would leave it without an owner; it must become a primary
+  folder first. `project.group.create` applies the same rule to its additional
+  folders but still merges standalone projects, which is the explicit merge path;
+  an edit that upgrades a standalone project into a group likewise merges the
+  other standalone projects it selects, but still refuses another group's
+  additional root with `data.reason = "SECONDARY_WITHOUT_OWNER"`.
+  Claiming a folder another project uses as an additional root returns
+  `data.reason = "SECONDARY_WITHOUT_OWNER"` and `data.ownerName` while that
+  folder owns data; the same refusal covers a folder several groups use as an
+  additional root without a primary owner, while a group that already registers
+  it may still promote it to primary. Detaching that folder from the owner, or
+  demoting it from the primary root, returns `data.reason = "SHARED_ROOT_IN_USE"`
+  until the other project drops it. An empty
+  folder can still be shared or claimed, and creating a group from several
+  folders and upgrading a standalone project into a group remain the explicit
+  merge path.
+  Detached roots keep their sessions. Unused detached paths are suppressed
+  as legacy projections. When the old root no longer exists on disk, replacing
+  the only root of a legacy or stored single-root group instead relocates its
+  existing project row. The canonical path and
   path-scoped memory move while the project id, chats, scheduled tasks, and
-  group id remain stable. An empty shadow row at the new path is absorbed; a
+  group id remain stable. A folder another project registered as an additional
+  root follows the relocation to the new path, deduplicated when that project
+  already registers it. An empty shadow row at the new
+  path is absorbed; a
   target with its own chats, tasks, or memory is rejected, and every database
   change rolls back together on failure. If the old root still exists, the
   replacement is an ordinary swap and nothing is relocated. The two-step repair
   (first save the replacement next to the missing root, then save with only
   the replacement) relocates the same way when exactly one removed root is
   missing on disk and owns chats, tasks, or memory and the remaining root's
-  project owns none; otherwise removed roots detach as described above. When
-  the active workspace's project is relocated, the host moves the workspace to
-  the new path exactly as `workspace.set` does (hashline anchors are dropped
+  project owns none. A shared source path can relocate only from its primary
+  owner.
+  When a relocation affects the active workspace, the host moves it to the new
+  path as `workspace.set` does (hashline anchors are dropped
   and `currentProjectId` follows).
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores
   shared group instructions using a bounded host-owned value.
-- `project.group.context({ path })` — resolves the group containing a primary or
-  member root and returns its shared instructions and memory for runtime launch.
-  Legacy groups return no group context so the path-scoped compatibility APIs
-  remain authoritative. Builtin tools default to the primary root; absolute
-  paths under registered additional roots use the same canonical containment
-  resolver and never become arbitrary external access.
+- `project.group.context({ path })` — returns shared instructions and memory
+  for the primary owner, falling back to a sole secondary membership. Legacy
+  and ambiguous secondary paths use path-scoped context. Builtin tools default
+  to the session's workspace. Absolute paths under a registered root of the
+  resolved group use canonical containment under the normal session permission
+  mode.
+  Registering a shared folder grants only that root, including when its primary
+  owner has other registered folders.
 
 ### Secrets
 - `secrets.set`
@@ -544,18 +599,27 @@ to later refresh and inference; the vendor picker does not collect them.
   edit-resend: `{ sessionId, fromMessageId?, truncateBefore? }`. Identity
   wins; an unknown `fromMessageId` is `NOT_FOUND`. Under the state lock it
   aborts a leftover running turn, discards the tail without archiving,
-  rewrites the kept prefix, and drops the in-flight checkpoint. Returns
+  keeps the prefix unchanged, and drops the in-flight checkpoint. The kept
+  messages are not decoded or re-indexed, so the time the lock is held does
+  not follow their size (exceptions: 04-data-storage §5). Returns
   `{ ok, keptCount, discardedCount, abortedTurnId }`. No transcript snapshot
   is in the request or the result. Additive on protocol v11 (ADR 0216)
 
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling? })` —
+- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling?, continuationRequestId? })` —
   starts one durable turn. For a collaboration dispatch, host-core checks the
   target and permission bound, freezes the queued members, binds them to the
   turn and removes its queue entry in one transaction. It returns `turnId`,
   the recorded `permissionCeiling`, and `sessionMessage: { content, origin }`.
   The runtime uses that input for both transcript and model, never an earlier
   queue preview or caller-supplied replacement. Ordinary turns have no
-  `sessionMessage` payload.
+  `sessionMessage` payload. Main supplies `continuationRequestId` only from a
+  trusted automatic handoff. It identifies a same-session top-level user
+  turn for artifact ownership, never a permission grant or replacement for
+  the physical `turnId`. The binding ends at turn settlement or session
+  deletion. `backgroundContinuations.list` ready jobs may carry `requestId`
+  saved at registration alongside the physical `sourceTurnId`. Group only
+  jobs with the same session, source and request. Older callers omit both
+  optional request fields and ordinary turns keep their existing ownership.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` / `session.queueSteerAttempt`
   — the Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v18); push is
@@ -707,6 +771,24 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
   `message.usage`. The user-facing dashboard is plugin `pi.token-insights`
   (D335 / ADR 0173), not a Settings destination.
 
+### Manual Goal resumption
+
+When `goals.setStatus` resumes a Goal run that has no active turn, Host
+returns `continue: true` and `resumedRun: { id, revision }`. Desktop waits
+for Agent Host admission. On `AGENT_UNAVAILABLE`, retry once after 250 ms
+only if the same Host still owns the unchanged active Goal and running
+Goal run, with no deadline or active turn. An active or queued user turn
+takes precedence. Other failures do not trigger an automatic retry.
+
+On any terminal non-busy admission failure (including a second unavailable
+admission), Main requests `goals.setStatus` with
+`status: "paused"`, the resumed Goal's `expectedRevision` and the original
+`resumedRun` as `expectedIdleRun`. Host rejects a stale recovery with
+`GOAL_REVISION_CONFLICT` under the state lock. The Goal bar reports the
+original admission error and refreshes the status even when the guarded Pause
+is refused. The renderer cannot set the run guard.
+See [manual Goal admission](../../adr/manual-goal-admission.md).
+
 ### Plan and Goal state and approvals
 
 The optional `kind` (`plan | goal`, default `plan`) distinguishes Plan from
@@ -835,8 +917,16 @@ Additive `worktree.*` methods; no protocol version bump. Failures use code
 ### Tools
 - `tools.list`
 - `tools.execute`
+- `tools.skipPending`
 - `tools.abort`
 - `tools.output` notifications for ordered `stdout`/`stderr` chunks
+
+`tools.execute` optionally carries a fresh UUID `admissionId`. `tools.skipPending`
+matches `sessionId`, `toolCallId` and this UUID. `{ found }` indicates a pending
+registration, not settlement. Early invalidations are bounded (1024 entries,
+60 seconds). A winning invalidation produces `TOOL_SKIPPED` on the original
+execute response; once dispatch wins, only the real tool result settles it.
+Neither a miss nor an unsupported method authorizes cancelling the tool.
 
 `tools.abort` accepts `sessionId`, `toolCallId`, and the optional `toolName`.
 Current runtimes include the name so Host cancellation is scoped to the exact
@@ -863,6 +953,14 @@ Output chunks do not emit `backgroundTasks.changed`; the event remains a
 lifecycle invalidation, not a high-volume log transport. Clients fetch only the
 selected output preview. A terminal snapshot includes the final drained output,
 and shutdown signals every registered task even during a concurrent output read.
+
+Resolve the task under the registry lock, then release it before waiting for
+the output cell or constructing a response. Byte cursors are independent per
+stream: copy only the retained suffix after each offset, advancing past a split
+UTF-8 character. A cursor older than retained history resets only its stream;
+a current or future cursor returns an empty delta. Model observations use the
+same suffix rule with an 8 KiB per-stream budget. Output polling never appends
+transcript rows or changes delivery ownership.
 
 `backgroundTasks.list` stays session-agnostic: it returns every task in the
 registry newest-first by actual start time (across all task states), each
@@ -891,7 +989,15 @@ RPCs. The read and mutation class limits above also bound those blocking
 threads. Results and error codes are unchanged; a blocking task that panics
 returns `INTERNAL` instead of dropping the response.
 
-`session.appendMessage` is idempotent by message id. An id already indexed in
+`session.appendMessage` is idempotent by message id. For a trusted TaskReport
+retry only, `retryFromTurnId` (and optional bounded `retryFromTurnIds` when
+multiple prior unconfirmed attempts exist) rebinds the existing indexed receipt
+from an errored admission to a running one in the same session and returns
+`rebound`.
+Neither turn may contain any other message. If the first append never committed,
+insert the missing receipt once after the same turn checks. Never append another
+copy or mutate permissions, physical usage or success state on retry.
+An id already indexed in
 another session is remapped to `{sessionId}:{id}` before the JSONL write, and
 a later replay of the original id is a no-op (D444). Electron main may keep
 message appends in its application-owned outbox while host-core is restarting;
@@ -1775,6 +1881,12 @@ observation time, not guaranteed future dispatch. `continuationRequested` on a
 daemon launch is not proof of registration. The field is additive to version 1;
 older Hosts may omit it. A missing value never authorizes automatic handoff.
 
+When session artifact registration fails or is incomplete, local Bash and
+native write result content and background job snapshots can include
+`artifactError: { code: "ARTIFACT_UNAVAILABLE", message: string }`. This
+additive diagnostic does not turn a successful mutation into a failed command
+or authorize replay. Its absence is not evidence that a file was produced.
+
 Each method requires an existing local Agent-mode session. Foreign and missing
 job IDs both return NOT_FOUND. Invalid parameters return INVALID_PARAMS; a
 contract-mode session returns PERMISSION_DENIED. Calls never rebind an existing
@@ -1851,7 +1963,10 @@ the existing exit gates must still pass. `blocked` requires a blocker reason and
 unfinished/unverified work, persists `completionReport`, sets `waiting/blocked`
 and returns a blocked outcome without evaluating success gates. Settlement does
 not continue it. The report validates model evidence structure, not its truth.
-Legacy calls without a report and saved definition snapshots remain valid.
+Legacy calls without a report and saved definition snapshots remain valid,
+except that a run whose stored `completionReport` is `blocked` needs a new
+`completed` report to finish: a report-less call returns
+`MODE_INVALID_ARGUMENT` before artifact writes.
 A call with a report must include the claim's frozen `input`; a missing or
 changed input is rejected with `MODE_INPUT_CHANGED` before artifact writes.
 
@@ -1880,7 +1995,7 @@ user messages; this metadata is not an execution credential.
 
 Main-only Bash methods (none is in the model-side proxy allowlist):
 
-- `backgroundContinuations.list {}` returns ready `{id, sessionId, state, exitCode}` entries in job start order.
+- `backgroundContinuations.list {}` returns claimable `tasks` with `{id, sessionId, sourceTurnId, state, exitCode}` in job start order and a same-lock `pending` snapshot with `{id, sessionId, sourceTurnId}` including finite running work and the source-settlement gap. Healthy resident services are excluded.
 - `backgroundContinuations.claim {sessionId, id, turnId}` atomically starts one pending intent and returns the original bounded `BackgroundJobSnapshot`; it fails with `PERMISSION_DENIED` when the turn is no longer running or the intent is not claimable.
 - `backgroundContinuations.claimBatch {sessionId, turnId, ids?}` atomically starts the requested (or all ready) pending intents for that live turn and returns `{jobs: BackgroundJobSnapshot[]}`; a turn that is no longer running or has nothing claimable fails with `PERMISSION_DENIED`.
 - `backgroundContinuations.consume {sessionId, id}` records terminal tool-result receipt.
@@ -1889,7 +2004,9 @@ Main-only Bash methods (none is in the model-side proxy allowlist):
 
 Intent registration is automatic, not model-flag driven: with `backgroundJobContinuationEnabled !== false` (the default, including absent legacy settings), a local parent-Agent Bash task creates an intent when it settles. Yielded finite commands register terminal delivery generally; explicit background daemons (`runInBackground`) register only abnormal `failed` delivery. Explicit `backgroundJobContinuationEnabled: false`, a non-Agent tool policy, a remote workspace, or settings writes that disable continuation revoke pending entries atomically. `notifyOnExit` is not a model tool argument. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. `backgroundTasks.stop {id, suppressDelivery?}` stops one task (default keeps delivery); `backgroundTasks.stopSession {sessionId, suppressDelivery?}` defaults `suppressDelivery` to `true`, stops running tasks for the session, and suppresses pending automatic deliveries. No persisted database schema changes are needed.
 
-Subagent continuation control plane (Main-only sidecar RPC): every `agent.*` method first goes through the shared sidecar dispatch guard that offers it to the scheduler handler. `agent.listSubagents {sessionId}` returns summaries plus `pendingDeliveryCount` covering ready and claimed-but-unacknowledged deliveries and `hasActiveOrPending` that also covers isolated disposal tombstones; `agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. `agent.ackSubagentDeliveries` accepts at most 100 IDs per call and is idempotent: it acknowledges or consumes already requeued IDs and returns every requested ID, so Main retries incomplete or failed batches and flushes pending acknowledgements before claiming again. Main splits acknowledgements into batches of at most 100 IDs, requires every requested ID in `acknowledged`, and keeps its delivered markers until the full acknowledgement succeeds; transient or unrecognized dispatch failures requeue and retry with bounded backoff instead of reporting the session drained.
+Subagent continuation control plane (Main-only sidecar RPC): the shared dispatch guard offers every `agent.*` method to the scheduler first.
+`agent.listSubagents {sessionId, acceptedDeliveryIds?}` returns summaries, `pendingDeliveryCount` (ready and claimed-but-unacknowledged), `hasActiveOrPending` (including disposal tombstones) and `pendingTurnIds` (known source turns). Accepted IDs affect only the last two fields, never lease, count or ACK state.
+`agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. ACK is idempotent, including already requeued IDs. Main requires every ID in `acknowledged`, retries incomplete ACKs in batches of at most 100 before new claims and keeps delivered markers until success. Retry transient admission failures with bounded backoff; never replay an accepted prompt.
 
 ### Session Experts & Exclusive Host Task Slot (`experts.*`, `task.*`)
 
@@ -1937,3 +2054,22 @@ Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
 | `1009` | `TASK_SLOT_OCCUPIED` / `EXPERT_CONFIRMATION_STALE` / `EXPERT_LOCKED` | Mutual-exclusion conflict, stale confirmation, or immutable binding |
 | `1012` | `EXPERT_UNSUPPORTED_SURFACE` | Expert operation attempted on a remote workspace (`remote-project:`) |
 | `1013` | `LIMIT_EXCEEDED` | Session state quota exceeded (10 MiB / 512 keys / 256 files) |
+
+## Scheduled Goal resumption
+
+Desktop passes `{ sessionId, expectedDue: { revision, nextDueAt, lastRunId, dueId } }`
+from `goals.due` to `goals.resumeDue`. Host Core checks the current goal and
+resumes its carrying run under one state lock. A paused, closed, missing,
+changed or no-longer-due goal returns `{ continue: false }` without a write
+or notification. Only an idle, matching Goal run may continue. A resumed
+run emits `modes.changed` once. Retrying a dispatch needs no state change
+when the run is already running and has no active turn. Agent Host still checks the turn claim.
+
+Desktop includes the same `expectedDue` in scheduler calls to
+`goals.setNextDue` and `goals.setStatus`. A changed or inactive goal rejects
+the write with `GOAL_REVISION_CONFLICT`. Calls without this optional guard
+keep their existing semantics. The Host generates a new opaque `dueId` on
+every schedule write, even if its timestamp and carrying run match. For
+accepted dispatch cleanup only, Desktop may read `goals.get` after a revision
+conflict and retry with the current revision if the Goal is still active and its
+deadline, carrying run, and checkpoint ID are unchanged. See the [scheduled Goal resumption decision](../../adr/scheduled-goal-resume.md).

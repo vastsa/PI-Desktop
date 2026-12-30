@@ -27,6 +27,22 @@ test("slash source lists only ready MCP servers in the current project without c
   assert.doesNotMatch(JSON.stringify(mcp), /secret|private.invalid/);
 });
 
+test("subagent skill picker reads skill metadata without connecting MCP servers", async () => {
+  const handlers = new Map();
+  registerComposerIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    optionalWorkspaceRoot: async () => "/repo",
+    plugins: { listLoaded: () => [], getSkills: () => [{ pluginId: "docs", id: "docs/read", name: "Read" }] },
+    activeUserSkills: async () => [], pluginActiveInProject: () => true,
+    refreshUserMcp: () => assert.fail("catalog must not refresh MCP"),
+    userMcp: { toolsForProject: () => assert.fail("catalog must not start MCP") },
+  });
+  const { IPC: channels } = await import("@pi-desktop/shared");
+  const { commands } = await handlers.get(channels.invoke.composerCommands)({ skillsOnly: true });
+  assert.ok(commands.every(command => command.kind === "skill"));
+  assert.ok(commands.some(command => command.skillId === "docs/read"));
+});
+
 const { expandMcpInvocation } = await import("../electron/main/composer-mcp.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY } = await import("../electron/main/agent-host-bridge.ts");
@@ -91,13 +107,14 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, o
     })),
     acquireSessionOperation: async () => () => { released = true; },
     finishTurn: async () => { assert.fail("no turn failure expected"); },
-    emitAgentEvent() {}, setNotificationViewingSessionId() {},
+    emitAgentEvent() {}, setNotificationViewingSessionId: options.onViewing ?? (() => {}),
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: commandService,
     turnSkillSources: options.turnSkillSources ?? { published: () => [], current: async () => [] },
     loadComposerTemplatesCached: async () => [],
   });
   return { calls, sidecarCalls, released: () => released,
+    dispatch: request => handlers.get(IPC.invoke.agentPrompt)(request),
     prompt: (content, extra = {}) => handlers.get(IPC.invoke.agentPrompt)({ sessionId: "target", content, ...extra }),
     steer: (content, extra = {}) => handlers.get(IPC.invoke.agentSteer)({ sessionId: "target", content, expectedTurnId: "turn-1", ...extra }),
   };
@@ -320,6 +337,16 @@ test("trusted queue prompt releases its reservation when transcript validation f
   }), failure);
   assert.deepEqual(released, [clientMessageId]);
   assert.equal(fixture.sidecarCalls.some((call) => call.method === "agent.prompt"), false);
+});
+
+test("internal queue dispatch cannot clear the focused renderer's notification context", async () => {
+  const viewed = [];
+  const fixture = promptFixture(service([], []), "/repo", undefined, { onViewing: value => viewed.push(value) });
+  const { markInternalPrompt } = await import("../electron/main/runtime/user-message-provenance.ts");
+  const request = { sessionId: "target", content: "queued" };
+  markInternalPrompt(request);
+  await fixture.dispatch(request);
+  assert.deepEqual(viewed, []);
 });
 
 test("steer failures identify whether the runtime RPC may have accepted input", async () => {

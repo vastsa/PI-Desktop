@@ -21,6 +21,15 @@ and call, never the currently selected tab or the turn active at exit. The
 active transcript determines which rounds are visible. A user round with no
 versions still counts. Nothing in the ledger grants filesystem access.
 
+For automatic turns the owner is the root of the
+[trusted request chain](request-lifecycle-across-automatic-turns.md). Main
+passes that identity at admission. Host binds it to the physical turn only
+for its lifetime, pinning it in each capture and registered Bash continuation.
+This lets a daemon outlive Main's request wait without retaining an unbounded
+turn history. Parsing tool results would give untrusted transcript content
+authority over ownership; selecting the latest prompt would misattribute late
+deliveries. Permissions, Review and billing still use the physical turn.
+
 Native postimages must match the digest already established during Review
 finalization. For scripts, give the command and its descendants an execution-
 unique output directory. Collect actual files only at settlement, including

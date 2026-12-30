@@ -464,10 +464,10 @@ fn v25_database_gains_session_fast_mode_defaulting_off() {
     assert!(!summary.fast_mode);
 }
 
-/// v44 adds the per-session speed tier (#2507). A session that already had
+/// v47 adds the per-session speed tier (#2507). A session that already had
 /// `/fast` on keeps it and requests the only tier older versions knew.
 #[test]
-fn v43_database_gains_session_fast_mode_tier_defaulting_to_fast() {
+fn v46_database_gains_session_fast_mode_tier_defaulting_to_fast() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");
     let session_id = {
@@ -491,13 +491,13 @@ fn v43_database_gains_session_fast_mode_tier_defaulting_to_fast() {
         db.conn()
             .execute_batch("ALTER TABLE sessions DROP COLUMN fast_mode_tier;")
             .unwrap();
-        db.conn().pragma_update(None, "user_version", 43).unwrap();
+        db.conn().pragma_update(None, "user_version", 46).unwrap();
         session.id
     };
 
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(migration_backup_path(&path, 43).exists());
+    assert!(migration_backup_path(&path, 46).exists());
     let summary = crate::sessions::get_session(&db, &session_id)
         .unwrap()
         .unwrap()
@@ -1688,13 +1688,12 @@ fn project_group_roundtrips_roots_and_shared_context() {
             .unwrap(),
         "Keep changes backwards compatible."
     );
-    let context = db
-        .project_group_context_for_path(&second.to_string_lossy())
-        .unwrap()
-        .unwrap();
-    assert_eq!(context.group_id, group.id);
-    assert_eq!(context.instructions, "Keep changes backwards compatible.");
-    assert_eq!(context.memory.content, "## Stack\n\nUse Rust for services.");
+    for path in [canonical_first.as_str(), second.to_str().unwrap()] {
+        let context = db.project_group_context_for_path(path).unwrap().unwrap();
+        assert_eq!(context.group_id, group.id);
+        assert_eq!(context.instructions, "Keep changes backwards compatible.");
+        assert_eq!(context.memory.content, "## Stack\n\nUse Rust for services.");
+    }
 
     let renamed = db
         .rename_project_group(&group.id, "Renamed workspace")
@@ -2699,10 +2698,15 @@ fn normalize_project_path_strips_extended_length_prefix() {
         normalize_project_path(r"\\?\C:\Users\mi\project"),
         Some("C:/Users/mi/project".to_string()),
     );
-    // Non-drive UNC paths should NOT be stripped
+    // An extended-length UNC path names the same share as its plain spelling,
+    // so both must normalize to one identity.
     assert_eq!(
         normalize_project_path("//?/UNC/server/share"),
-        Some("//?/UNC/server/share".to_string()),
+        Some("//server/share".to_string()),
+    );
+    assert_eq!(
+        normalize_project_path(r"\\?\UNC\server\share\project"),
+        normalize_project_path(r"\\server\share\project"),
     );
     // Normal paths remain unchanged
     assert_eq!(

@@ -162,6 +162,13 @@ prevent pnpm from automatically installing into the linked layout (PowerShell:
 `$env:pnpm_config_verify_deps_before_run='false'`).
 
 Use the root `package.json` as the source of truth for executable commands.
+CI schedules independent Electron probes in extensions, interactions and
+transcript lanes. Each lane builds its own Desktop once; the transcript probes
+need the built renderer and workspace packages but not a running native Host.
+All lanes must pass, including both Session Experts Electron shards. A failing
+shard does not cancel its siblings. This scheduling does not narrow the local
+suite selection or change any scenario's assertions.
+
 The minimum selection is:
 
 - Cross-cutting runtime, host, or IPC: `pnpm test:e2e`.
@@ -199,6 +206,8 @@ The minimum selection is:
   `pnpm test:e2e:supervision`.
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
+- Headless plugin agent runs: `pnpm test:e2e:plugin-agent-run`; see
+  [E2E-plugin-agent-run](e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
 - Renderer UI slots, declarative controls and deferred renderer activation:
   `pnpm test:e2e:plugin-ui-slots` and `pnpm test:e2e:plugin-slot-history --base origin/main`
@@ -213,6 +222,10 @@ The minimum selection is:
   Rust Windows job, which is the only job that builds the Host binary. The JS
   job skips their Host assertions, so a green JS job alone is not evidence for
   them.
+- Project group editing and shared roots: test:e2e:project-edit and the
+  shared_secondary_roots_resolve_and_delete_by_primary_owner host RPC test.
+  See E2E-PROJECT-shared-secondary-roots
+  (e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots).
 - Changes spanning multiple surfaces use the union of the applicable suites.
 
 `pnpm test:e2e` is the default cross-system smoke suite for host RPC, IPC,
@@ -252,6 +265,8 @@ are partially automated; each distinguishes desktop checks from the automated su
 
 | Acceptance | Scenarios |
 |---|---|
+| C / Quality — Session context and task visibility during Goal runs | E2E-SESSION-CONTEXT, E2E-TASK-DOCK-tab-content-isolation |
+| C / D / F — Shared secondary project roots | [E2E-PROJECT-shared-secondary-roots](e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots) |
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
 | E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |
 | Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
@@ -266,6 +281,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / F / Quality — Desktop automations | E2E-SCHEDULED-desktop-automation-lifecycle |
 | F / Security / Quality — Portable configuration sync | E2E-CONFIG-SYNC-s3-portable-configuration |
 | C / F / Quality — Send now delivers into the active turn and preserves the queue row until persisted | [E2E-QUEUE-send-now-wakes-subagents](e2e/conversation.md#e2e-queue-send-now-wakes-subagents) |
+| C / E / F / Quality — Request completion, FIFO admission, grouping, and usage across automatic turns | [E2E-REQUEST-LIFECYCLE](e2e/tools-and-workspace.md#e2e-request-lifecycle) |
 | A / C — Unicode stdio framing | E2E-RPC-unicode-separators |
 | C / G / Quality — Plugins navigation | E2E-NAV-plugins-button-goes-back |
 | C / D / Quality — Sidebar row states | E2E-LAYOUT-sidebar-row-states |
@@ -284,7 +300,13 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
 | B / C — Model switching during a running turn | E2E-MODEL-active-request-switch |
+| C / Quality — Delegation preferences | E2E-SUBAGENT-delegation-preferences |
 | B / C / Quality — Task thinking override | E2E-SUBAGENT-task-thinking-override |
+| B / C / Quality — Gemini 3+ unsigned tool-call thought signature fallback | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
+| B / C / Quality — Gemini Pro unsupported minimal thinking level | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
+| B / C / Quality — Deterministic client request errors fail without retry | E2E-PROVIDER-non-retriable-client-request-errors |
+| B / C / Quality — Gemini tool schema required-only `$ref` loops | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
+| B / C / Quality — Anthropic thinking synthetic completion user delivery | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
 | B — Model config | E2E-005, E2E-PROVIDER-custom-endpoint-no-api-key, E2E-PROVIDER-unsigned-thinking-replay, E2E-006, E2E-007, E2E-038, E2E-050, E2E-052, E2E-055, E2E-066, E2E-080, E2E-082, E2E-102c, E2E-102d, E2E-102e, E2E-151, E2E-154, E2E-163, E2E-166, E2E-172, E2E-174, E2E-197, E2E-005G, E2E-005J, E2E-199, E2E-201, E2E-202, E2E-203, E2E-205, E2E-206, E2E-209, E2E-PLUGIN-provider-catalog-add-service |
@@ -371,7 +393,13 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6 | E2E-104, E2E-105, E2E-106, E2E-107, E2E-108, E2E-109, E2E-110, E2E-111, E2E-112, E2E-113, E2E-114, E2E-115, E2E-116, E2E-117, E2E-118, E2E-119, E2E-120, E2E-103, E2E-172 |
 | M6+ (Model switching during a running turn) | E2E-MODEL-active-request-switch |
 | M6+ | E2E-011f, E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation, E2E-QUEUE-send-now-wakes-subagents |
+| M6+ (Delegation preferences) | E2E-SUBAGENT-delegation-preferences |
 | M6+ (Task thinking override) | E2E-SUBAGENT-task-thinking-override |
+| M6+ (Gemini 3+ thought signature fallback) | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
+| M6+ (Gemini Pro unsupported minimal thinking level) | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
+| M6+ (Non-retriable client request errors) | E2E-PROVIDER-non-retriable-client-request-errors |
+| M6+ (Gemini tool schema required-only `$ref` loops) | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
+| M6+ (Anthropic thinking synthetic completion) | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |
 | M6+ (MCP server timeout override) | E2E-261 |
@@ -387,7 +415,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | Post-MVP | E2E-022A, E2E-022B, E2E-022C, E2E-024I, E2E-024J, E2E-024K, E2E-024L, E2E-024M (plugin roadmap R2/R3/R6) |
 | Post-baseline local automation | E2E-220 |
 | Post-baseline local automation (MCP `pi_session_get` large compaction) | E2E-MCP-session-get-projects-large-compaction |
-| Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-HOST-settings-compact-inventory |
+| Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-DEVICE-REVOKE, E2E-REMOTE-HOST-settings-compact-inventory |
 | [LAN WebUI MVP](../01-product/03-lan-webui-mvp.md) (M6+, partially automated) | [LAN companion scenarios](e2e/live-and-remote.md#lan-webui-mvp-acceptance): E2E-269, E2E-270, E2E-271, E2E-272, E2E-273, E2E-274, E2E-275, E2E-276 |
 | Trusted extensions (R7 v1) | E2E-DIALOG-long-text-boundaries, E2E-241, E2E-242, E2E-HOOKS-prompt-chain, E2E-HOOKS-context-every-request, E2E-HOOKS-context-strategy, E2E-HOOKS-cancel-and-dispose, E2E-TRUSTED-EXTENSION-custom-agent-stream-and-binding, E2E-243, E2E-TRUSTED-EXTENSION-temporary-session-cwd-is-scratch, E2E-244, E2E-245, E2E-PLUGIN-imported-pi-package-skills, E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency, E2E-PLUGIN-declared-provider-appears-in-the-native-provider-list, E2E-PLUGIN-provider-catalog-add-service |
 | Trusted extensions (R7 v1 npm recovery) | E2E-PLUGIN-import-extension-recovers-missing-npm |

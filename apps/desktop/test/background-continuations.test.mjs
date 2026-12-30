@@ -19,6 +19,29 @@ test("automatic authority is object identity, never serialized text or flags", (
   assert.match(row.toolResult.content[0].text, /untrusted tool data/);
 });
 
+test("ready jobs batch only within a shared session, execution and request root", async context => {
+  const tasks = [
+    { id: "one", sessionId: "session", sourceTurnId: "resume", requestId: "first" },
+    { id: "two", sessionId: "session", sourceTurnId: "resume", requestId: "second" },
+    { id: "three", sessionId: "session", sourceTurnId: "resume", requestId: "first" },
+    { id: "four", sessionId: "session", sourceTurnId: "other", requestId: "first" },
+  ];
+  const host = { async call() { return { tasks }; } };
+  const starts = [];
+  const coordinator = createBackgroundContinuationCoordinator({
+    getHost: () => host, isQuitting: () => false, log: assert.fail,
+    start: async (sessionId, origin) => starts.push([sessionId, origin.ids, origin.sourceTurnId, origin.requestId]),
+  });
+  context.after(() => coordinator.dispose());
+  coordinator.wake();
+  await until(() => starts.length === 3);
+  assert.deepEqual(starts, [
+    ["session", ["one", "three"], "resume", "first"],
+    ["session", ["two"], "resume", "second"],
+    ["session", ["four"], "other", "first"],
+  ]);
+});
+
 test("busy session retains intent, repeated notifications do not duplicate a start", async () => {
   let pending = true, busy = true, attempts = 0, started = 0;
   const host = { async call(method) { assert.equal(method, "backgroundContinuations.list"); return { tasks: pending ? [{ id: "j", sessionId: "s" }] : [] }; } };
@@ -99,6 +122,7 @@ test("subagent continuation is allowed in PTC mode and persists its TaskReport",
   assert.equal(f.messages[0].role, "tool");
   assert.equal(f.messages[0].toolName, "TaskReport");
   assert.equal(f.prompts[0].backgroundCompletion.toolName, "TaskReport");
+  assert.equal(JSON.parse(f.prompts[0].backgroundCompletion.toolResult.content[0].text.split("\n").at(-1)).reportKind, "final");
 });
 for (const option of [{ enabled: false }, { mode: "plan" }, { mode: "ptc" }, { failClaim: true }]) {
   test(`revocation prevents dispatch: ${JSON.stringify(option)}`, async () => {

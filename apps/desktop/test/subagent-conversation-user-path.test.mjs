@@ -23,6 +23,7 @@ import { SubagentTranscriptTab } from "./components/workpanel/SubagentTranscript
 import { SlotSessionProvider } from "./plugins/renderer-slots/use-slots";
 import { buildTranscriptEntries } from "./lib/assistant-turns";
 import { useAppStore } from "./stores/app-store";
+import { useLiveSubagentsStore } from "./features/chat/subagents/live-subagents-store";
 import { TranscriptSearchContext } from "./lib/transcript-search-context";
 import "./styles/globals.css";
 
@@ -133,6 +134,20 @@ window.probe = async () => {
   check(!open(longToggle) && Math.abs(height(preview) - collapsedHeight) < 1, "collapse should restore the six-line preview");
   unfold(q("#main .turn-process > button"));
   const node = (id) => q('#main [data-message-id="' + id + '"] .subagent-topology-node-header');
+  const update = (status, issue) => flushSync(() => useLiveSubagentsStore.getState().setSessionSubagents(sessionId, [{
+    sessionId, delegationId: "delegate-other", agentName: "explorer", status, issue,
+    ...(issue === "delivery_rejected" ? { deliveryErrorCode: "FORBIDDEN" } : {}),
+    ...(status === "completed" ? { report: "Recovered result", reportKind: "final" } : {}),
+  }]));
+  update("running", "outcome_unconfirmed");
+  check(node("task-other").textContent.includes("could not be confirmed") && !node("task-other").querySelector(".tool-spinner"),
+    "the default topology still shows a running delegate after runtime loss");
+  update("completed", "delivery_unconfirmed");
+  check(node("task-other").textContent.includes("saved") && node("task-other").textContent.includes("Completed"),
+    "missing delivery notice on the default topology");
+  update("completed", "delivery_rejected");
+  check(node("task-other").textContent.includes("FORBIDDEN"), "topology lost the delivery refusal code");
+  flushSync(() => useLiveSubagentsStore.getState().setSessionSubagents(sessionId, []));
   click(node("task-first"));
   check(q("#panel").textContent.includes("Initial inspection") && q("#panel").textContent.includes("Follow-up inspection"), "resume chain did not open as two prompts");
   check(!open(process()) && visible('#panel [data-message-id="answer"]'), "settled process must be closed while the answer stays visible");
@@ -244,6 +259,22 @@ window.probe = async () => {
     && card("task-other").querySelector(".subagent-row-card-main").getAttribute("aria-expanded") === "true",
     "a card opens its delegate in the side panel");
   check(!q("#main .subagent-row-card .tool-row-body") && !q("#main .subagent-row-card .subagent-run"), "a card never expands inline");
+
+  update("running", "outcome_unconfirmed");
+  check(card("task-other").textContent.includes("could not be confirmed") && !card("task-other").querySelector(".subagent-stop-button"),
+    "a stale running snapshot must not look live after runtime loss");
+  check(card("task-latest").dataset.status === "running", "lost sibling must not stop a different run");
+  update("completed", "delivery_unconfirmed");
+  check(card("task-other").textContent.includes("saved") && card("task-other").dataset.status === "completed",
+    "delivery uncertainty should not change the runtime outcome");
+  check(panel.textContent.includes("Recovered result") && !panel.querySelector(".stop-btn"), "missing recovered report");
+  update("completed", "delivery_rejected");
+  check(card("task-other").textContent.includes("FORBIDDEN") && panel.textContent.includes("FORBIDDEN"),
+    "card and panel must agree on the delivery refusal");
+  update("completed");
+  check(!card("task-other").textContent.includes("saved"), "settlement did not clear the delivery warning");
+  check(!card("task-other").textContent.includes("FORBIDDEN") && !panel.textContent.includes("FORBIDDEN"),
+    "stale refusal code after recovery");
 };
 `;
 

@@ -46,8 +46,14 @@ function createSessionOperations() {
   };
 }
 
-function buildHarness({ hostCall, sidecarCall }) {
+function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
   const handlers = new Map();
+  const holds = new Set();
+  const queue = { holdForCompaction(sessionId) {
+    assert.ok(!holds.has(sessionId));
+    holds.add(sessionId);
+    return () => assert.ok(holds.delete(sessionId));
+  } };
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
   const host = { call: (method, input) => hostCall(method, input) };
@@ -76,6 +82,9 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../runtime/background-stop": {
       stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
     },
+    "../runtime/subagent-handoff": load("../electron/main/runtime/subagent-handoff.ts", {
+      "./background-continuations": {},
+    }),
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
@@ -89,7 +98,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     },
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
-    "../runtime/user-message-provenance": { isAutomationRequest: () => false },
+    "../runtime/user-message-provenance": { isAutomationRequest: () => false, isInternalPrompt: () => false },
     "../runtime/scheduled-runner": { bindScheduledRun: () => undefined, soleLegacyRunIdForSession: () => undefined },
     "@pi-desktop/host-runtime": hostRuntime,
   });
@@ -97,13 +106,14 @@ function buildHarness({ hostCall, sidecarCall }) {
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => sidecar,
-    getAgentHostBridge: () => ({ markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
+    getAgentHostBridge: () => ({ queue, markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
     logger: { app() {} },
     agentExtensions: { cancelPrompts() {} },
     cancelSessionTools() {},
     persistenceOutbox: { dropSession: async () => undefined },
     dataDir: "data-dir",
     activeTurns,
+    subagentContinuations,
     completionNoticeTurns: new Set(),
     recordTurnStart() {},
     isTurnDispatchable: () => true,
@@ -130,12 +140,55 @@ function buildHarness({ hostCall, sidecarCall }) {
     loadComposerTemplatesCached: async () => [],
     modeRuns: {},
   });
-  return { handlers, activeTurns };
+  return { handlers, activeTurns, holds };
 }
 
 const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
 const prompt = (h, req) => h.handlers.get(IPC.invoke.agentPrompt)(req);
 const abort = (h, req) => h.handlers.get(IPC.invoke.agentAbort)(req);
+const getStatus = (h, sessionId) => h.handlers.get(IPC.invoke.agentGetStatus)(sessionId);
+
+test("agentGetStatus reports running until Main clears activeTurns after turn finalization", async () => {
+  const h = buildHarness({
+    hostCall: async () => ({ ok: true }),
+    sidecarCall: async (method) => {
+      assert.equal(method, "agent.getStatus");
+      return { status: { sessionId: "s1", isRunning: false, pendingToolConfirmations: 0 } };
+    },
+  });
+  h.activeTurns.set("s1", "turn-finalizing");
+  const whileFinalizing = await getStatus(h, "s1");
+  assert.equal(whileFinalizing.status.isRunning, true);
+  assert.equal(whileFinalizing.status.currentTurnId, "turn-finalizing");
+  h.activeTurns.delete("s1");
+  const afterRelease = await getStatus(h, "s1");
+  assert.equal(afterRelease.status.isRunning, false);
+});
+
+test("Stop All reports host cancellation failure rather than acknowledging success", async () => {
+  const harness = buildHarness({ hostCall: async () => { throw new Error("stop failed"); }, sidecarCall: async () => ({ ok: true }) });
+  await assert.rejects(abort(harness, { sessionId: "s1", scope: "all" }), /stop failed/);
+});
+
+test("Stop All revokes reports claimed while the session is stopping, unlike a turn-only abort", async () => {
+  const pending = new Set(["before-stop"]);
+  const h = buildHarness({
+    hostCall: async () => ({ ok: true }),
+    sidecarCall: async (method, { scope }) => {
+      assert.equal(method, "agent.abort");
+      if (scope === "all") pending.add("settled-during-stop");
+      return { ok: true };
+    },
+    subagentContinuations: { cancel(sessionId) {
+      assert.equal(sessionId, "s1");
+      pending.clear();
+    } },
+  });
+  await abort(h, { sessionId: "s1", scope: "turn" });
+  assert.deepEqual([...pending], ["before-stop"]);
+  await abort(h, { sessionId: "s1", scope: "all" });
+  assert.deepEqual([...pending], []);
+});
 
 test("a prompt that queues behind compaction setup is refused by the compacting mark", async () => {
   let releaseSettings;
@@ -171,6 +224,7 @@ test("a prompt that queues behind compaction setup is refused by the compacting 
     (error) => error,
   );
   await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(h.holds.has("s1"));
   releaseSettings();
   const rejection = await submitted;
   assert.equal(typeof releaseCompact, "function",
@@ -178,8 +232,25 @@ test("a prompt that queues behind compaction setup is refused by the compacting 
   assert.equal(rejection.errorCode, ErrorCodes.AGENT_BUSY);
   assert.match(rejection.message, /compacting/);
   assert.equal(turnHostCalls, 0, "no turn began behind the compaction");
+  assert.ok(h.holds.has("s1"));
   releaseCompact();
   await compacting;
+  assert.equal(h.holds.size, 0);
+});
+
+test("compaction setup and sidecar failures both release the queue", async () => {
+  for (const failure of ["setup", "sidecar"]) {
+    const harness = buildHarness({
+      hostCall: async () => {
+        assert.ok(harness.holds.has("s1"));
+        if (failure === "setup") throw new Error("setup");
+        return { session: { id: "s1" } };
+      },
+      sidecarCall: async () => { throw new Error("sidecar"); },
+    });
+    await assert.rejects(compact(harness, { sessionId: "s1" }), new RegExp(failure));
+    assert.equal(harness.holds.size, 0);
+  }
 });
 
 test("abort does not wait for the in-flight compaction, and the mark clears when it settles", async () => {

@@ -5,6 +5,7 @@ export const BACKGROUND_HANDOFF = "Do not poll. Continue independent work, or gi
 
 export const BACKGROUND_WORKFLOW = [
   "Background work in Agent mode: automatic results can resume you only after this turn ends.",
+  "Choose Bash mode by lifetime even when the user asks to run in the background. For finite work (tests, builds, staggered jobs), omit runInBackground and let the host yield long commands. Use runInBackground: true only for persistent services; normal exit will not resume you.",
   "For Task reports and Bash delivery=on_settle, continue genuinely independent work. If blocked on the result, give one short progress update and end this turn without another tool call.",
   "This is not task completion; no user follow-up is needed. Verify the delivered result before claiming success.",
   "Never poll, including alternating BashList, BashOutput, TaskList or shell sleep loops. Inspect once only for a user status request, an actionable diagnostic, or an ID needed for control.",

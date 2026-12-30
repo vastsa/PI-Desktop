@@ -50,6 +50,14 @@ export function sshHostRecord(input: {
   };
 }
 
+/** The pinned identity of a Host reached over the encrypted channel; malformed pins never fall back to plaintext. */
+export function noiseMetadataOf(record: RemoteHostRecord): { hostId: string; hostPublicKey: string } | null {
+  const noise = record.metadata?.noise as { hostId?: unknown; hostPublicKey?: unknown } | undefined;
+  if (noise === undefined) return null;
+  if (typeof noise?.hostId !== "string" || typeof noise.hostPublicKey !== "string") throw new Error("the saved Host key is damaged; pair again");
+  return { hostId: noise.hostId, hostPublicKey: noise.hostPublicKey };
+}
+
 export function transportOf(record: RemoteHostRecord): RemoteHostTransport {
   return sshMetadataOf(record) ? "ssh" : "direct";
 }

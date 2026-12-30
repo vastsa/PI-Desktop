@@ -40,6 +40,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Gauge,
   GripVertical,
   Globe2,
   GitFork,
@@ -167,6 +168,8 @@ export const IconNewSession = icon(MessageSquarePlus);
 export const IconFolder = icon(Folder);
 export const IconFolderOpen = icon(FolderOpen);
 export const IconNewProject = icon(FolderPlus);
+/** Context-budget meter in the composer model picker. */
+export const IconGauge = icon(Gauge);
 export const IconGripVertical = icon(GripVertical);
 export const IconFileText = icon(FileText);
 export const IconGlobe = icon(Globe2);

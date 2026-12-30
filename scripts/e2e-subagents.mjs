@@ -10,9 +10,11 @@
 import { spawn } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -41,22 +43,19 @@ if (!hostBin) {
   process.exit(1);
 }
 
-// dirs::home_dir uses the Windows known-folder API, not HOME/USERPROFILE.
-// Fail before any registry write; changing these variables does not isolate
-// the host from real user documents on Windows.
-if (process.platform === "win32") {
-  throw new Error("Subagent registry E2E requires Linux/macOS HOME isolation; Windows known-folder lookup ignores the fixture HOME. No registry writes were attempted.");
-}
-
-const dataDir = mkdtempSync(join(tmpdir(), "pi-subagent-data-"));
-const homeDir = mkdtempSync(join(tmpdir(), "pi-subagent-home-"));
-const projectA = mkdtempSync(join(tmpdir(), "pi-project-a-"));
-const projectB = mkdtempSync(join(tmpdir(), "pi-project-b-"));
+// HOME alone does not isolate Windows known folders. Pin Host's actual
+// capability root, then prove it is in use before any mutating registry RPC.
+const scratch = realpathSync(process.env.PI_SCRATCH_DIR || tmpdir());
+const dataDir = mkdtempSync(join(scratch, "pi-subagent-data-"));
+const homeDir = mkdtempSync(join(scratch, "pi-subagent-home-"));
+const projectA = mkdtempSync(join(scratch, "pi-project-a-"));
+const projectB = mkdtempSync(join(scratch, "pi-project-b-"));
 const agentsDir = join(homeDir, ".agents", "subagents");
 const previousHome = process.env.HOME;
 const previousUserProfile = process.env.USERPROFILE;
-// host-core's dirs::home_dir and the runtime's homedir() must resolve to the
-// throwaway home, otherwise this protocol test could touch the real account.
+mkdirSync(agentsDir, { recursive: true });
+const probe = join(agentsDir, "isolation-probe.md");
+writeFileSync(probe, "---\nname: isolation-probe\ndescription: Temporary registry probe\ntools: [Read]\n---\n\nFixture.\n");
 process.env.HOME = homeDir;
 process.env.USERPROFILE = homeDir;
 
@@ -65,11 +64,13 @@ const host = spawn(hostBin, [], {
     ...process.env,
     HOME: homeDir,
     USERPROFILE: homeDir,
+    PI_DESKTOP_AGENTS_DIR: dirname(agentsDir),
     PI_DESKTOP_DATA_DIR: dataDir,
     RUST_LOG: "error",
   },
   stdio: ["pipe", "pipe", "pipe"],
 });
+const hostClosed = new Promise((resolve) => host.once("close", resolve));
 host.stderr.on("data", (chunk) => {
   const text = String(chunk).trim();
   if (text) console.error("[host]", text);
@@ -131,6 +132,12 @@ try {
     hello.result?.protocolVersion === PROTOCOL_VERSION,
     `host ${hello.result?.version}`,
   );
+  const initial = (await call("agents.list")).result?.subagents;
+  if (initial?.length !== 1 || initial[0].id !== "isolation-probe" || resolve(initial[0].path) !== resolve(probe)) {
+    throw new Error("Host did not confirm the isolated registry path. No registry writes attempted.");
+  }
+  rmSync(probe);
+  check("Host confirmed the throwaway registry before writes", true);
 
   const created = await call("agents.create", {
     name: "Log Reader",
@@ -259,6 +266,20 @@ try {
       /You are worker/.test(inheritedRead.result?.body ?? ""),
     JSON.stringify(inheritedRead.result?.subagent),
   );
+  const extensionLoading = {
+    skills: { mode: "auto", include: ["manual"] },
+    mcp: { mode: "off", exclude: ["archived"] },
+    plugins: { mode: "all", include: ["sample.plugin"] },
+  };
+  const configured = await call("agents.update", { id: "worker", extensionLoading });
+  const reread = await call("agents.read", { id: "worker" });
+  check(
+    "custom extension settings survive an editor update and read",
+    !configured.error && reread.result?.subagent?.extensionLoading?.skills?.include?.[0] === "manual"
+      && reread.result.subagent.extensionLoading.mcp?.mode === "off"
+      && reread.result.subagent.extensionLoading.mcp.exclude?.[0] === "archived",
+    JSON.stringify(configured.error ?? reread.result?.subagent?.extensionLoading),
+  );
   const activeWithInherited = await call("agents.active", { projectPath: projectA });
   check(
     "tools: inherit remains active",
@@ -295,20 +316,69 @@ try {
     readdirSync(agentsDir).join(", "),
   );
 
-  const { loadSubagentDefinitions } = await import(
-    join(root, "packages", "agent-runtime", "dist", "index.js")
-  );
+  const { loadSubagentDefinitions } = await import("../packages/agent-runtime/dist/index.js");
   const readActive = async (projectPath) => {
     const active = await call("agents.active", { projectPath });
     return active.result.subagents.map((entry) => ({
       id: entry.id,
       document: readFileSync(entry.path, "utf8"),
+      privateSkills: entry.privateSkills,
       filePath: entry.path,
     }));
   };
   const userDocuments = await readActive(projectA);
   const merged = await loadSubagentDefinitions(projectA, { userDocuments });
   const byName = new Map(merged.definitions.map((definition) => [definition.name, definition]));
+  const policy = byName.get("worker")?.extensionLoading;
+  check(
+    "only the configured worker reaches the runtime with extension restrictions",
+    policy?.plugins?.include?.[0] === "sample.plugin" && policy.plugins.mode === "all"
+      && policy.mcp?.mode === "off" && policy.mcp.exclude?.[0] === "archived" && policy.skills?.mode === "auto"
+      && merged.definitions.every((d) => d.name === "worker" || d.extensionLoading === undefined),
+    JSON.stringify(policy),
+  );
+
+  // The native picker supplies this path; subsequent saves carry only the preview ID.
+  const source = join(projectA, "private-guide");
+  mkdirSync(source);
+  writeFileSync(join(source, "SKILL.md"), "---\nname: private-guide\ndescription: Local reference.\n---\nOWNER_ONLY_BODY\n");
+  writeFileSync(join(source, "notes.txt"), "package resource");
+  const preview = await call("agents.previewPrivateSkill", { path: source, sourceKind: "dir" });
+  const skill = preview.result?.skill;
+  if (!skill?.id?.startsWith("subagent:")) throw new Error("Expected a private Skill preview");
+  const ownerQuery = { id: "worker", skillId: skill.id };
+  const preSave = await call("agents.readPrivateSkill", ownerQuery);
+  check("preview returns metadata without installing the private skill",
+    !!preSave.error && skill.name === "private-guide" && !skill.body && !skill.baseDir && !skill.path);
+  const saved = await call("agents.update", { id: "worker", privateSkillImports: [skill.id],
+    extensionLoading: { ...extensionLoading, skills: { mode: "auto", include: [skill.id] } } });
+  if (saved.error) throw new Error(saved.error.message);
+  rmSync(source, { recursive: true });
+  const owned = await call("agents.readPrivateSkill", ownerQuery);
+  const other = await call("agents.readPrivateSkill", { ...ownerQuery, id: "log-reader" });
+  const globalSkills = await call("skills.list", { level: "global" });
+  check("only the owner loads the copied skill and resources outside the public catalog",
+    owned.result?.skill?.body?.includes("OWNER_ONLY_BODY") && !!other.error &&
+      readFileSync(join(owned.result.skill.baseDir, "notes.txt"), "utf8") === "package resource" &&
+      globalSkills.result?.skills?.every(entry => entry.name !== skill.name));
+  const catalog = await loadSubagentDefinitions(projectA, { userDocuments: await readActive(projectA) });
+  check("private metadata reaches only its owner and never contains the body",
+    catalog.definitions.find(d => d.name === "worker")?.privateSkills?.[0].id === skill.id &&
+      catalog.definitions.every(d => d.name === "worker" || !d.privateSkills) &&
+      !JSON.stringify(catalog).includes("OWNER_ONLY_BODY"));
+  await call("agents.update", { id: "worker", extensionLoading: { skills: { mode: "auto", exclude: [skill.id] } } });
+  const revoked = await call("agents.readPrivateSkill", ownerQuery);
+  check("a newly excluded private skill is no longer readable", !!revoked.error);
+
+  const cleared = await call("agents.update", { id: "worker", extensionLoading: {} });
+  const afterClear = await call("agents.read", { id: "worker" });
+  check(
+    "clearing overrides omits the field from the RPC record and saved document",
+    !cleared.error && afterClear.result?.subagent?.id === "worker"
+      && !Object.hasOwn(afterClear.result.subagent, "extensionLoading")
+      && !/^extensionLoading:/m.test(readFileSync(join(agentsDir, "worker.md"), "utf8")),
+    JSON.stringify(cleared.error ?? afterClear.result?.subagent),
+  );
   // A switched-off builtin leaves the delegation catalog and stays available as
   // a builtin row, which is where Settings keeps its switch (ADR 0270).
   const withDisabledBuiltin = await loadSubagentDefinitions(projectA, {
@@ -408,7 +478,7 @@ try {
       )),
     `${broken.diagnostics.length} diagnostic(s), ${broken.definitions.length} definitions: ${broken.diagnostics[0]}`,
   );
-  const legacyDir = mkdtempSync(join(tmpdir(), "pi-subagent-legacy-"));
+  const legacyDir = mkdtempSync(join(homeDir, "pi-subagent-legacy-"));
   writeFileSync(
     join(legacyDir, "legacy-capped.md"),
     [
@@ -441,8 +511,10 @@ try {
 } finally {
   host.stdin.end();
   host.kill();
+  // Windows keeps the registry's database files locked until the process exits.
+  await hostClosed;
   for (const dir of [dataDir, homeDir, projectA, projectB]) {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
   if (previousHome === undefined) delete process.env.HOME;
   else process.env.HOME = previousHome;

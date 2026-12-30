@@ -9,12 +9,12 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.10.0`; Desktop's `pi-ai` and `pi-mcp`
+`pi-coding-agent` together at exactly `1.11.0`; Desktop's `pi-ai` and `pi-mcp`
 development dependencies use the same release. Target-release package patches
 remain narrow compatibility deltas and are listed with their audited behavior
 in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
 `docs/project/pi-152-adoption.md` and for 1.8.0 in
-`docs/project/pi-180-adoption.md`. See `docs/project/pi-1100-adoption.md`
+`docs/project/pi-180-adoption.md`. See `docs/project/pi-1110-adoption.md`
 for the current patches and upstream feature coverage.
 
 - `@earendil-works/pi-agent-core` supplies the agent loop and its stable agent,
@@ -22,12 +22,39 @@ for the current patches and upstream feature coverage.
   prompt-template expansion, and session-context projection.
 - `@earendil-works/pi-ai` supplies provider transports, auth, message types,
   request retries, and token estimation. Hosted-search request and estimation
-  behavior, and forwarding `serviceTier` through `streamSimple` for Fast mode
-  (ADR 0334), remain covered by PI-Desktop's pi-ai patch and contract tests.
+  behavior, forwarding `serviceTier` through `streamSimple` for Fast mode
+  (ADR 0334), Gemini 3+ `thoughtSignature` fallback
+  (`skip_thought_signature_validator`) for unsigned `functionCall` parts, and
+  Google tool JSON Schema required-only `$ref` loop relaxation
+  (`relaxRequiredRefLoops` in `google-shared.js`, shared with
+  `google-interactions.js`, using two-phase iterative structural and
+  full-graph relaxation) remain covered by PI-Desktop's pi-ai patch and
+  contract tests. Non-cyclic schemas, already-safe recursive schemas (optional
+  property, nullable property or array-item/tuple value, or zero-length-capable
+  array `items`), caller input objects, and non-Google providers remain
+  unchanged.
 - Agent Runtime and subagents pass an explicit client identity: pi-ai keeps its
   detailed versioned `User-Agent`, while `attribution: null` suppresses
   pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and
-  OpenCode requests.
+  OpenCode requests, and `client: ""` suppresses the client token Pi 1.11 adds
+  for pi.dev requests (pi-agent-core's default `pi-agent-core`). Every provider
+  receives `pi/<version> (<platform>; <runtime>; <arch>)` alone. The Desktop
+  pi-ai patch keeps Anthropic OAuth token requests on the same shape.
+- Google wire models (`google-generative-ai`, `google-vertex`) derive
+  `compat.thinkingConfig`, `requiresToolCallId`, and `supportsStrictMode` from
+  their models.dev reasoning options, as Pi's own catalog does: effort options
+  select thinking levels with tool-call ids and strict tools, token-budget
+  options keep the budget, and rolling `gemini-(pro|flash|flash-lite)-latest`
+  aliases select thinking levels when reasoning options are absent. Explicit
+  compat wins; other models without published options keep pi-ai's model-id
+  fallback. On Google wire APIs, `googleThinkingLevelMap` also pins omitted
+  base thinking levels (`off`, `minimal`, `low`, `medium`, `high`) to `null`
+  for discrete effort ladders without `budget_tokens`, pins `off: null` on
+  level-based Gemini IDs or `compat.thinkingConfig === "level"`, pins
+  `minimal: null` on Gemini 3+ Pro and `gemini-pro-latest` IDs, and narrows
+  omitted base levels from `supportedThinkingLevels` when another usable level
+  remains. Explicit map entries, `budget_tokens` models, Gemini Flash
+  `minimal`, and non-Google wire APIs remain untouched.
 - `@earendil-works/pi-codemode` (same release) supplies the QuickJS-WASI
   sandbox and `api()` declaration rendering for the opt-in `codemode` tool. Agent Runtime's own adapter
   dispatches every nested call through the session's tool pipeline; the

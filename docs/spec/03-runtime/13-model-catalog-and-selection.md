@@ -13,6 +13,22 @@ Therefore:
 
 ## 2. Selection UX
 
+The Composer's per-provider/model context control is separate from model
+selection. Dragging, scrolling or pressing Left/Right adjusts whole percentage
+points; Shift+Left/Right steps by five, Home selects the minimum, End or
+double-click restores 100%. Do not expose edits for read-only sessions or
+plugin-owned providers. Adjusting another row never selects that model.
+
+Resolve the ceiling first using the normal user, live-engine, catalog and
+provider safety rules. For ceilings above 128,000 tokens, clamp the saved
+percentage to `[ceil(128000 * 100 / ceiling), 100]` and round the scaled
+window to the nearest token. Smaller windows remain unchanged. Recompute
+after a ceiling change, never scale an already reduced window. Independent
+input limits still apply. Use the result for the ring and runtime budget,
+including the selected strategy's existing compaction thresholds. A running
+turn finishes the current request before applying a queued change. Coalesce
+pending writes per binding; restore the last saved value on write failure.
+
 Model configuration is **discovery-first**: the AI service is the authority on
 which models it serves, so the service's own endpoint is asked first and the
 models.dev catalog is used only to enrich what came back. The bundled catalog is never
@@ -415,6 +431,7 @@ type ModelCatalogItem = {
     | "long_context"
   >
   contextWindow?: number
+  contextWindowPercent?: number | null
   maxOutputTokens?: number
   deprecated?: boolean
   notes?: string

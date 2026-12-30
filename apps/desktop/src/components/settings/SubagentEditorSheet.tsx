@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SUBAGENT_TOOLS,
@@ -15,7 +15,9 @@ import {
   resolveScope,
   type ActivationScope,
   type SubagentDefinition,
+  type SubagentExtensionLoading,
   type SubagentPreset,
+  type SubagentPrivateSkill,
   type SubagentThinkingLevel,
   type ProviderPublic,
   type UserSubagentRecord,
@@ -33,6 +35,7 @@ import {
 import { SubagentModelPicker } from "./SubagentModelPicker";
 import { SubagentFallbackModels } from "./SubagentFallbackModels";
 import { SettingsMenuSelect } from "./SettingsMenuSelect";
+import { SubagentExtensionsPage, SubagentExtensionSummary } from "./SubagentExtensionsPage";
 
 /** Hard cap host-core enforces on a definition document. */
 export const MAX_SUBAGENT_BYTES = 32 * 1024;
@@ -45,6 +48,8 @@ export type SubagentDraft = {
   tools: string[];
   /** Frontmatter `tools: inherit` — union the parent session catalog. */
   inheritTools: boolean;
+  extensionLoading?: SubagentExtensionLoading;
+  pendingPrivateSkills?: readonly SubagentPrivateSkill[];
   /** `<provider>/<model>`, or empty for "same model as this session". */
   model: string;
   fallbackModels: string[];
@@ -157,6 +162,7 @@ export function draftFromRecord(record: UserSubagentRecord, body: string): Subag
     description: record.description ?? "",
     tools: grant.tools,
     inheritTools: grant.inheritTools,
+    extensionLoading: record.extensionLoading,
     model: record.model ?? "",
     fallbackModels: [...(record.fallbackModels ?? [])],
     thinkingLevel: record.thinkingLevel ?? "",
@@ -417,9 +423,9 @@ function ModelField({
         <Field
           label={t("extensions.subagents.model")}
           hint={
-            modelChoices.length > 0
-              ? t("extensions.subagents.modelHint")
-              : t("extensions.subagents.modelPickEmpty")
+            modelChoices.length === 0
+              ? t("extensions.subagents.modelPickEmpty")
+              : undefined
           }
         >
           {modelChoices.length === 0 ? (
@@ -444,10 +450,7 @@ function ModelField({
             />
           )}
         </Field>
-        <Field
-          label={t("extensions.subagents.thinking")}
-          hint={t("extensions.subagents.thinkingHint")}
-        >
+        <Field label={t("extensions.subagents.thinking")}>
           <SettingsMenuSelect
             fullWidth
             label={t("extensions.subagents.thinking")}
@@ -553,11 +556,8 @@ function AdvancedFields({
 /**
  * Create/edit sheet for one subagent definition.
  *
- * The tool grant sits above the prompt because it is the only field with a
- * safety consequence: a delegate that declares `Bash`, `Edit` or `Write` can
- * change the workspace on its own (ADR 0062), and a checkbox group makes that
- * choice explicit instead of hiding it in frontmatter the user has to remember
- * to write.
+ * Keep tool and extension grants above the prompt: the delegate's capabilities
+ * should be explicit before the user writes instructions for it.
  */
 export function SubagentEditorSheet({
   draft,
@@ -589,6 +589,10 @@ export function SubagentEditorSheet({
     copiedPreset && initialPresetId ? initialPresetId : BLANK_SUBAGENT_PRESET_ID,
   );
   const [advancedOpen, setAdvancedOpen] = useState(!!editing);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const extensionTrigger = useRef<HTMLButtonElement>(null);
+  const sheetTitle = useRef<HTMLHeadingElement>(null);
+  const restoreExtensionFocus = useRef(false);
   const errorKey = subagentDraftError(draft);
   const pristine = !editing && !draft.name.trim() && !draft.description.trim();
   const bytes = new TextEncoder().encode(draft.body).length;
@@ -614,13 +618,25 @@ export function SubagentEditorSheet({
   );
   const orphanModel = subagentModelOrphanPin(draft.model, modelChoices);
 
+  useLayoutEffect(() => {
+    if (extensionsOpen) {
+      restoreExtensionFocus.current = true;
+      sheetTitle.current?.focus();
+    } else if (restoreExtensionFocus.current) {
+      restoreExtensionFocus.current = false;
+      extensionTrigger.current?.focus();
+    }
+  }, [extensionsOpen]);
+
+  const closeExtensions = () => setExtensionsOpen(false);
+  const closeActivePage = extensionsOpen ? closeExtensions : onClose;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !saving) onClose();
+      if (event.key === "Escape" && !event.defaultPrevented && !saving) closeActivePage();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saving, onClose]);
+  }, [saving, closeActivePage]);
 
   const set = <K extends keyof SubagentDraft>(key: K, value: SubagentDraft[K]) =>
     setDraft({ ...draft, [key]: value });
@@ -665,21 +681,21 @@ export function SubagentEditorSheet({
       className="overlay ext-sheet-overlay"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !saving) onClose();
+        if (event.target === event.currentTarget && !saving) closeActivePage();
       }}
     >
       <div
-        className="dialog ext-sheet"
+        className="dialog ext-sheet ext-subagent-editor"
         role="dialog"
         aria-modal
         aria-labelledby="subagent-sheet-title"
       >
         <div className="ext-sheet-head">
           <div>
-            <h3 id="subagent-sheet-title" className="ext-sheet-title">
-              {editing
-                ? t("extensions.subagents.editTitle")
-                : t("extensions.subagents.addTitle")}
+            <h3 id="subagent-sheet-title" className="ext-sheet-title" ref={sheetTitle} tabIndex={-1}>
+              {extensionsOpen
+                ? t("extensions.subagents.extensionLoading.title")
+                : editing ? t("extensions.subagents.editTitle") : t("extensions.subagents.addTitle")}
             </h3>
           </div>
           <TooltipButton
@@ -687,13 +703,13 @@ export function SubagentEditorSheet({
             className="ext-sheet-close"
             ariaLabel={t("common.close")}
             tooltip={t("common.close")}
-            onClick={onClose}
+            onClick={closeActivePage}
           >
             <IconX size={14} />
           </TooltipButton>
         </div>
 
-        <div className="ext-sheet-body">
+        <div className="ext-sheet-body" hidden={extensionsOpen}>
           {!editing ? (
             <PresetPicker selectedId={presetId} onSelect={applyPreset} />
           ) : null}
@@ -770,6 +786,19 @@ export function SubagentEditorSheet({
             </div>
           </div>
 
+          <div className="ext-subagent-extension-summary-row">
+            <div className="ext-field-group">
+              <div className="ext-field-label">{t("extensions.subagents.extensionLoading.label")}</div>
+              <p className="ext-subagent-extension-muted">
+                <SubagentExtensionSummary inheritTools={draft.inheritTools} editing={!!editing} value={draft.extensionLoading} />
+              </p>
+            </div>
+            <Button variant="ghost" ref={extensionTrigger} onClick={() => setExtensionsOpen(true)} disabled={saving}>
+              {t("extensions.subagents.extensionLoading.configure")}
+              <IconChevronRight size={13} />
+            </Button>
+          </div>
+
           <div className="ext-field-group">
             <div className="ext-field-label ext-field-label-row">
               <span>{t("extensions.subagents.body")}</span>
@@ -811,12 +840,28 @@ export function SubagentEditorSheet({
           />
         </div>
 
-        {errorKey && !pristine ? (
+        {extensionsOpen ? (
+          <SubagentExtensionsPage
+            inheritTools={draft.inheritTools}
+            editing={!!editing}
+            value={draft.extensionLoading}
+            privateSkills={editing?.privateSkills}
+            pendingPrivateSkills={draft.pendingPrivateSkills}
+            onCancel={closeExtensions}
+            onDone={(value, imports) => {
+              if (value !== draft.extensionLoading || imports.length || draft.pendingPrivateSkills?.length) {
+                setDraft({ ...draft, extensionLoading: value, pendingPrivateSkills: imports.length ? imports : undefined });
+              }
+              closeExtensions();
+            }}
+          />
+        ) : null}
+        {!extensionsOpen && errorKey && !pristine ? (
           <p id="subagent-sheet-error" className="ext-sheet-error" role="alert">
             {t(errorKey)}
           </p>
         ) : null}
-        <div className="ext-sheet-actions">
+        <div className="ext-sheet-actions" hidden={extensionsOpen}>
           {editing && onReveal ? (
             <Button variant="ghost" onClick={onReveal}>
               <IconFolderOpen size={13} />

@@ -229,7 +229,12 @@ filesystem, network, timer, or module access.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are
-  unchanged. Read, Glob and Grep may overlap; other tools, including Write and
+  unchanged. For mutation recovery (ADR 0207), direct and scripted calls in
+  one assistant message share one attempt per owner and target (an edit path
+  or the shell patch bucket). A successful write resets that key and cancels
+  its pending stop on the issuing reply, even across direct and scripted calls.
+  Each nested call keeps its own result and execution batch.
+  Read, Glob and Grep may overlap; other tools, including Write and
   Edit, run one at a time. A script that follows a writable `Task` in the same
   assistant message waits for that delegate before any nested call, as a direct
   read does. A failed nested call always rejects inside the script.
@@ -310,6 +315,10 @@ the renderer response without an expiry, and returns a bounded structured tool
 result. Options may be plain strings or `{ label, description? }` objects; the
 selected label remains the answer value. Stopping the turn resolves outstanding
 questions as skipped.
+
+Steering is not Stop. An invalidated pending approval is withdrawn, and a
+late decision cannot dispatch the skipped operation. Even after approval the
+Host checks admission before dispatch. Once claimed, tools settle normally.
 
 A stop sends a typed `tools.abort` request for each in-flight call (ADR
 tool-abort-abandons-host-call). Host-core registers cancellation before
@@ -420,6 +429,15 @@ replace the working directory, `PI_SCRATCH_DIR`, or any tool grant. Use it for
 final non-project deliveries when the user did not request another path.
 Remote workspaces, setup commands and mode gates do not receive this binding.
 Failure to prepare storage does not prevent the command from running.
+
+`<turn>` is the owning user round's runtime turn. For an automatic Bash or
+TaskReport continuation, use the original request, not the physical turn or
+the latest prompt. Pin the owner before execution. A successful process exit
+or native write is not proof of archival: `artifactError` with code
+`ARTIFACT_UNAVAILABLE` signals missing ownership or incomplete capture on an
+otherwise successful result. Do not claim delivery from that result. A
+settled background job exposes the same diagnostic in its snapshot; its
+process state, exit code and output streams are unchanged.
 
 Collect regular, single-link files at actual process settlement, not when a
 job ID is returned. The same owner follows an explicit background job or a
@@ -774,7 +792,8 @@ Host execution baseline:
   output queued when the process exits or is stopped. UTF-8 characters split
   across pipe reads remain intact. Shutdown signals do not acquire output locks.
 - **Todo, Subagents, and Background tasks share one flat 3-tab TaskDock** in
-  the Composer, above the Plan/Ask decision surfaces and the input. The dock
+  the Composer, above the Goal and mode-run bars, Plan/Ask decision surfaces
+  and the input. An open Goal run does not hide or reset the dock. The dock
   has a single header carrying progress summary, aggregated running count, the
   inline tab list (`Todo`, `Subagents`, `Tasks`), and the disclosure control;
   collapsing hides the panels (`hidden={collapsed}`) while keeping the tabs
@@ -790,6 +809,9 @@ Host execution baseline:
   `184px` auto-scrolling output viewport (`role="log"`, pause-on-scroll-up with
   floating `Follow latest` button) reading incremental `stdoutOffset` /
   `stderrOffset` deltas with independent `stdoutReset` / `stderrReset` tracking.
+  Log polling does not focus the preview, reopen a disclosure or move a reader
+  back to the bottom. Same-job progress patches the owning row without walking
+  unrelated history; a delivered terminal snapshot wins over late progress.
   No manual handoff ("send to AI") or "cancel continuation" controls exist;
   users only stop items or stop everything. Existing approval and Ask input
   gating is unchanged.
@@ -840,7 +862,9 @@ Host execution baseline:
   refreshes incremental offsets at 500ms intervals (`OUTPUT_REFRESH_MS`) after
   the previous read settles; settling to a terminal state triggers one final
   incremental read without clearing or flashing accumulated output. Each stream
-  retains up to 128 KiB locally; collapsed outputs are not fetched. Late reads
+  retains up to 128 KiB locally, including initial and reset reads. Legacy
+  snapshots without offsets keep the last 6,000 characters per stream.
+  Collapsed outputs are not fetched. Late reads
   from a previous selection are ignored. Read/stop/remove failures are visible
   and stopping can be retried.
 

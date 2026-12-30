@@ -161,13 +161,16 @@ export async function transcriptAutoCollapseProbe() {
     flushSync(() => focusedRow.focus());
     render("focus", [thoughtDone, ...reads, answer], false);
     check(
-      expanded(header()) && document.activeElement === focusedRow,
+      expanded(header()) &&
+        document.activeElement === focusedRow &&
+        container.querySelector('[data-message-id="read-0"]') !== null,
       "completion does not hide keyboard focus inside the process",
     );
     focusOutside();
     check(
-      !expanded(header()),
-      "leaving the process releases the reading hold and applies automatic collapse",
+      !expanded(header()) &&
+        container.querySelector('[data-message-id="read-0"]') === null,
+      "leaving the process releases the reading hold, collapses it, and unmounts its rows",
     );
 
     // The same rule protects an active text selection, and only that selection.
@@ -178,13 +181,15 @@ export async function transcriptAutoCollapseProbe() {
     select(selectedProse);
     render("selection", [thoughtDone, answer], false);
     check(
-      expanded(header()) && window.getSelection()?.isCollapsed === false,
-      "completion preserves an active reasoning selection",
+      expanded(header()) &&
+        window.getSelection()?.isCollapsed === false &&
+        container.querySelector(".thinking-prose") !== null,
+      "completion preserves an active reasoning selection and its mounted prose",
     );
     select();
     check(
-      !expanded(header()),
-      "clearing the selection releases automatic collapse protection",
+      !expanded(header()) && container.querySelector(".thinking-prose") === null,
+      "clearing the selection releases automatic collapse protection and unmounts its prose",
     );
 
     // Child choices stay local: they are restored, never used to pin ancestors.

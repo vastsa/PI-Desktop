@@ -35,6 +35,11 @@ export type WorkPanelTabsState = {
 
 export type WorkPanelContext = WorkPanelTabsState & {
   open: boolean;
+  /**
+   * Set when closing the final or all tabs explicitly dismissed this panel.
+   * Project-view carry must not reopen it until an explicit open.
+   */
+  dismissed?: boolean;
   fileRequest: {
     path: string;
     seq: number;

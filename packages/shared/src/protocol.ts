@@ -1,8 +1,17 @@
+export type ComposerReferenceRequest = {
+  requestId: string;
+  expiresAt: number;
+  pluginId: string;
+  sessionId: string;
+  label: string;
+  send: string;
+};
+
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 44 as const;
+export const SCHEMA_VERSION = 47 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.2-beta.1";
+export const APP_VERSION = "0.26.0-beta.1";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -327,6 +336,7 @@ export const IPC = {
     providersReorder: "pi-desktop/providers/reorder",
     providersCreate: "pi-desktop/providers/create",
     providersUpdate: "pi-desktop/providers/update",
+    providersSetModelContextPercent: "pi-desktop/providers/setModelContextPercent",
     providersDelete: "pi-desktop/providers/delete",
     /**
      * Set or clear one provider's API key. Separate from `providersUpdate`
@@ -424,6 +434,7 @@ export const IPC = {
      * The main process waits on this invoke to resolve the plugin's call.
      */
     pluginComposerSuggestionResult: "pi-desktop/plugin/composer/suggestionResult",
+    composerReferenceResult: "pi-desktop/plugin/composer/referenceResult",
     mcpList: "pi-desktop/mcp/list",
     mcpUpsert: "pi-desktop/mcp/upsert",
     mcpRemove: "pi-desktop/mcp/remove",
@@ -433,6 +444,7 @@ export const IPC = {
     mcpTest: "pi-desktop/mcp/test",
     mcpOauthStart: "pi-desktop/mcp/oauth/start",
     mcpOauthCancel: "pi-desktop/mcp/oauth/cancel",
+    mcpOauthRespond: "pi-desktop/mcp/oauth/respond",
     mcpImport: "pi-desktop/mcp/import",
     mcpImportScan: "pi-desktop/mcp/importScan",
     mcpImportRun: "pi-desktop/mcp/importRun",
@@ -455,6 +467,7 @@ export const IPC = {
     skillReveal: "pi-desktop/skill/reveal",
     subagentList: "pi-desktop/subagent/list",
     subagentCatalog: "pi-desktop/subagent/catalog",
+    subagentSkillPreview: "pi-desktop/subagent/skill-preview",
     subagentCreate: "pi-desktop/subagent/create",
     subagentUpdate: "pi-desktop/subagent/update",
     subagentRead: "pi-desktop/subagent/read",
@@ -556,6 +569,7 @@ export const IPC = {
     agentQueueChanged: "pi-desktop/agent/event/queueChanged",
     hostStatus: "pi-desktop/app/event/hostStatus",
     toast: "pi-desktop/app/event/toast",
+    providerContextChanged: "pi-desktop/provider/event/contextChanged",
     /**
      * The first plaintext hop to an endpoint the user typed, sent once and only
      * until the shell records `networkPolicy.insecureNoticeAcknowledged`. The
@@ -572,12 +586,14 @@ export const IPC = {
      * which session's panel takes the view.
      */
     pluginViewReveal: "pi-desktop/plugin/view/event/reveal",
+    pluginViewLayout: "pi-desktop/plugin/view/event/layout",
     /**
      * Ask the renderer to probe an empty composer, show a suggestion group,
      * or clear what it shows. The renderer answers probes and offers over
      * `pluginComposerSuggestionResult`.
      */
     pluginComposerSuggestion: "pi-desktop/plugin/composer/event/suggestion",
+    composerReference: "pi-desktop/plugin/composer/event/reference",
     composerFileLines: "pi-desktop/composer/event/fileLines",
     /** A picked Browser element sent to the Composer (`BrowserElementAttachment`, #2393). */
     composerBrowserElement: "pi-desktop/composer/event/browserElement",

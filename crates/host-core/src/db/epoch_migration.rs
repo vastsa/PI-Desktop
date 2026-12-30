@@ -262,10 +262,34 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
     })
 }
 
+/// Schema v43 -> v44: v43 shipped as a stable release before Epoch 2, so an
+/// existing database can already sit at v43 without the Epoch 2 columns and
+/// tables. Back up the v43 file and run the same rewrite as the v40 -> v41
+/// path only when the columns are missing. A v43 database that came through
+/// that path already carries Epoch 2 state, and re-running the rewrite would
+/// archive tasks started after the upgrade.
+pub(super) fn migrate_v43_to_v44(conn: &Connection, path: &Path) -> Result<()> {
+    let backup = create_migration_backup(conn, path, 43)?;
+    let tx = conn.unchecked_transaction()?;
+    if has_column(&tx, "sessions", "epoch")? {
+        initialize(&tx)?;
+    } else {
+        super::turn_steering_migration::apply(&tx)?;
+        apply(&tx, now_ms())?;
+    }
+    tx.pragma_update(None, "user_version", 44)?;
+    tx.commit().with_context(|| {
+        format!(
+            "commit schema v43 to v44 Epoch 2 upgrade; backup {} remains",
+            backup.display()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Database, SCHEMA_VERSION};
+    use crate::db::{migration_backup_path, Database, SCHEMA_VERSION};
 
     #[test]
     fn v40_to_v41_archives_legacy_tasks_preserves_history_and_is_idempotent() {
@@ -414,5 +438,109 @@ mod tests {
             .unwrap();
         assert_eq!(task_kind, "goal");
         assert_eq!(task_phase.as_deref(), Some("paused"));
+    }
+
+    #[test]
+    fn v43_stable_upgrade_adds_epoch2_schema_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.sqlite");
+        let db = Database::open(&path).unwrap();
+
+        // Simulate the stable 0.25.1 database: schema 43 without the Epoch 2
+        // columns, tables or index, carrying legacy Plan/Goal task state.
+        db.conn()
+            .execute_batch(
+                "DROP INDEX IF EXISTS idx_sessions_active_task;
+                 DROP TABLE expert_confirmations;
+                 DROP TABLE session_expert_kv;
+                 ALTER TABLE sessions DROP COLUMN epoch;
+                 ALTER TABLE sessions DROP COLUMN base_mode;
+                 ALTER TABLE sessions DROP COLUMN expert_plugin_id;
+                 ALTER TABLE sessions DROP COLUMN expert_id;
+                 ALTER TABLE sessions DROP COLUMN expert_bound_version;
+                 ALTER TABLE sessions DROP COLUMN task_kind;
+                 ALTER TABLE sessions DROP COLUMN task_phase;
+                 ALTER TABLE sessions DROP COLUMN plan_file_path;
+                 INSERT INTO sessions(id, title, mode, thinking_level, permission_mode, fast_mode, last_seq, created_at, updated_at)
+                 VALUES ('legacy-plan', 'Old Plan', 'plan', 'off', 'ask', 0, 1, 1, 2);
+                 INSERT INTO plan_approvals(request_id, session_id, turn_id, tool_call_id, kind, plan_json, title, question, status, created_at, updated_at, expires_at, version)
+                 VALUES ('p1', 'legacy-plan', 't1', 'tc1', 'plan', '# Plan', 'T', 'Q', 'pending', 1, 1, 9999999999999, 1);
+                 INSERT INTO session_goal_state(session_id, objective, status, revision, next_due_at, created_at, updated_at)
+                 VALUES ('legacy-plan', 'Ship app', 'paused', 1, 9999999999, 1, 1);
+                 PRAGMA user_version = 43;",
+            )
+            .unwrap();
+        drop(db);
+
+        let version = |conn: &Connection| -> i64 {
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap()
+        };
+        let upgraded = Database::open(&path).unwrap();
+        assert_eq!(version(upgraded.conn()), SCHEMA_VERSION);
+        let (mode, base_mode, epoch, task_kind): (String, String, i64, String) = upgraded
+            .conn()
+            .query_row(
+                "SELECT mode, base_mode, epoch, task_kind FROM sessions WHERE id = 'legacy-plan'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (mode.as_str(), base_mode.as_str(), epoch, task_kind.as_str()),
+            ("agent", "agent", 2, "none")
+        );
+        let tables: i64 = upgraded
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+                 AND name IN ('expert_confirmations', 'session_expert_kv')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 2);
+        let pending: i64 = upgraded
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM plan_approvals WHERE status = 'pending'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0);
+        let active_goals: i64 = upgraded
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM session_goal_state WHERE status IN ('active','paused') OR next_due_at IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(active_goals, 0);
+        let backup = Connection::open(migration_backup_path(&path, 43)).unwrap();
+        assert_eq!(version(&backup), 43);
+
+        // A task created after the upgrade must survive the next open: the
+        // v43 -> v44 step must not replay the legacy-task archive.
+        upgraded
+            .conn()
+            .execute(
+                "UPDATE sessions SET task_kind = 'goal', task_phase = 'paused' WHERE id = 'legacy-plan'",
+                [],
+            )
+            .unwrap();
+        drop(upgraded);
+        let reopened = Database::open(&path).unwrap();
+        let task: (String, Option<String>) = reopened
+            .conn()
+            .query_row(
+                "SELECT task_kind, task_phase FROM sessions WHERE id = 'legacy-plan'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(task.0, "goal");
+        assert_eq!(task.1.as_deref(), Some("paused"));
     }
 }

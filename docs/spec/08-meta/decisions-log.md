@@ -427,7 +427,7 @@ Gold source: local Codex electron captures; latest row wins where rows conflict.
 | D232 | Custom global UI font | *(amended by D598)* **Appearance gains a searchable font picker over bundled and installed families, persisted as `AppSettings.fontFamily` and applied by overriding `--font-sans` without a reload.** | Renderer preferences should not widen host RPC. See ADR 0083. |
 | D598 | The app ships no fonts | **Amend D232 / ADR 0083: remove every bundled family and its licensing surface, keeping the picker on installed system families plus a system CJK fallback tier.** | Bundled faces duplicated OS coverage at 15.7 MiB. See ADR 0298. |
 | D230 | User-configurable close behavior with close-to-tray | **Windows and Linux close behavior is asked once and persisted as tray or quit, with a Settings toggle that cannot restore prompting.** | Close quit outright where minimize had hidden. See ADR 0090, ADR 0078. |
-| D363 | Explicit quit confirms before shutdown | **Amend D230 / D216: Cmd+Q, the application-menu Quit item, and the tray Quit item show one themed in-app confirmation (Cancel / Quit), restoring a tray-hidden main window first and using a native fallback when the renderer is unavailable. Cancel leaves the app running and allows a later quit to prompt again. Confirm runs the ordered `before-quit` shutdown. A window-close path that already chose Quit in the D230 dialog sets `quitConfirmed` and does not ask again. Boot, supervision, and capture probes skip the dialog, and so does the quit an in-app update performs: `autoUpdater.quitAndInstall()` spawns the platform installer before `app.quit()`, and that installer aborts once the app outlives its wait window, so the update restart must reach the ordered shutdown without a prompt. Additive lifecycle-dialog IPC only; no storage or host-protocol change. See E2E-204.** | An explicit quit tears down host-core, the sidecar, and in-flight work; a one-step confirm prevents an accidental Cmd+Q or tray Quit from doing that, without re-prompting a user who already chose Quit on the close-behavior dialog. |
+| D363 | Confirm explicit quit when work may be interrupted | **Amended by [idle quit](../../adr/idle-quit.md). Cmd+Q, application-menu Quit and tray Quit enter ordered shutdown directly when Main verifies idle. Active or uncertain work shows one themed confirmation with native fallback. Cancel preserves services and allows a fresh check. A D230 Quit, automated probes and update restarts skip this check. See E2E-204.** | Protect work across all sessions without restoring a hidden window or asking for a click when idle. |
 | D252 | Windows taskbar preserves native minimize/restore | *(Explicit renderer/menu minimize clauses superseded by D256 / ADR 0123)* **Amend D216 / ADR 0078: a taskbar toggle on Windows completes the native minimize instead of hiding, while explicit minimize actions still hide to the tray.** | Hiding on taskbar toggle removed the taskbar entry. See ADR 0117, ADR 0123. |
 | D236 | One desktop instance per data directory | **Electron main takes the single-instance lock at startup for default data directories; a second launch quits, and the running instance restores its window instead.** | Two shells shared one single-writer database (D002). See ADR 0094. |
 | D367 | Host-owned plugin session import and ownership API | **`pi.session` gains import, list, read, rename, and delete over host-generated ids scoped to `(pluginId, source, externalId)`, backed by new schema columns.** | Plugins need durable session ownership boundaries. See ADR 0200. |
@@ -4436,7 +4436,7 @@ See ADR 0038.
   hard-edged rectangle of the built-in workspace colour across the bottom of the
   chat. No theme region could reach that band: the only lever was
   `--ds-bg-primary` itself, which every other primary surface follows.
-- `.composer-dock-docked` now paints nothing, and `.thread-scroll` masks its own
+- Originally, `.composer-dock-docked` painted nothing, and `.thread-scroll` masked its own
   content out with `linear-gradient(to bottom, #000 calc(100% -
   var(--composer-dock-height) - 16px), transparent calc(100% -
   var(--composer-dock-height) + 2px))`. The gradient resolves against the
@@ -4451,8 +4451,14 @@ See ADR 0038.
   shell) were already opaque and are siblings of `.thread-wrap`, so they are
   unaffected. The scrollport's last 18px of scrollbar now fades instead of being
   covered by the band.
+- Follow-up: built-in solid themes do not need a full-viewport scroller mask.
+  They paint the scroller with `--ds-bg-primary` and use a bottom-only gradient
+  scrim on `.composer-dock-docked::before`, behind the Composer stack. Plugin
+  themes keep the transparent scrollport and original two-stop mask; the dock
+  scrim is hidden so contributed conversation backgrounds remain visible.
 - Renderer CSS and the theme surface regression change only. The theme surface
-  probe pins the dock to fully transparent and asserts the mask tracks
+  probe verifies the transparent dock container in both modes, the built-in
+  scrim instead of a scroller mask, and the plugin mask tracking
   `--composer-dock-height`. There is no scroll state, protocol, persistence,
   theme schema, or permission change. See `04-ux/08-component-spec.md` and
   E2E-CHAT-opaque-floating-decision-and-retry-surfaces.
@@ -5624,3 +5630,23 @@ See ADR 0344.
   error-banner retry) show a confirmation dialog naming the permanent loss
   before dispatching; Cancel leaves transcript and artifacts untouched.
 - See [ADR: Remove answer versions](../../adr/remove-answer-revisions.md).
+
+## 2026-12-29 — One RACP contract for every client (D696)
+
+- Amend D373, D374, D375 and D448: the WebUI, the native app and Desktop use
+  `RACP-WS` `1.1`, an additive version without profiles. Desktop becomes a Host.
+  The WebUI's private REST and SSE surface ends with its migration, and
+  `RACP-HTTP` is reserved.
+- New devices, including LAN browsers and public password sign-ins, receive
+  `owner` by default. Existing devices move to the nearest role until
+  upgraded on Desktop. The product owner accepted the plaintext LAN browser risk.
+- Provider secrets become writable by an `owner` and are never readable.
+- The 28 desktop-shell channels and 6 retired mode channels get no operation.
+- See [ADR: Unified control](../../adr/racp-unified-control.md).
+
+## 2026-12-29 — Noise channel for native clients (D697)
+
+- Native clients authenticate the Host by a key from the pairing QR code and send
+  their token only inside `Noise_NK`. There is no plaintext fallback. Rotating
+  the Host key revokes the devices paired through it.
+- See [ADR: Native secure channel](../../adr/racp-native-secure-channel.md).

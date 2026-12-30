@@ -1,6 +1,7 @@
 import type { SessionSkillScopes } from "./session-skill-scopes";
+import { readPrivateSubagentSkill } from "./subagent-private-skills";
 import { userSkillsForSkillFailure } from "./skill-failure-catalog";
-import { IPC, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
+import { IPC, SUBAGENT_SKILL_PREFIX, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
 import {
   findSubagentProviderSource,
   modelConfigWithBinding,
@@ -40,7 +41,7 @@ import { clearActiveBackgroundSubagents, recordActiveBackgroundSubagents } from 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
   observeBackgroundResult?: (event: AgentEventEnvelope) => void;
-  onSubagentDeliveriesReady?: (sessionId: string) => void;
+  subagentContinuations?: ReturnType<typeof import("./subagent-continuations").createSubagentContinuationCoordinator>;
   steeringReplies: Set<string>;
   logger: Logger;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -96,7 +97,7 @@ export type SidecarRuntimeDependencies = {
 export function createSidecarRuntime({
   runtimeState,
   observeBackgroundResult,
-  onSubagentDeliveriesReady,
+  subagentContinuations,
   steeringReplies,
   logger,
   sendToRenderer,
@@ -140,23 +141,21 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
-    runtimeState.agentHostBridge?.ingest(envelope);
-    sendToRenderer(IPC.event.agentMessage, envelope);
+    const bridge = runtimeState.agentHostBridge;
+    bridge?.ingest(envelope);
+    if (!bridge?.requests?.defer(envelope)) sendToRenderer(IPC.event.agentMessage, bridge?.requests?.project(envelope) ?? envelope);
     publishLanAgentEvent(envelope);
   };
-  const activeToolCalls = new Map<
-    string,
-    {
-      sessionId: string;
-      toolCallId: string;
-      toolName: string;
-      startedAt: number;
-      turnId?: string;
-      parentToolCallId?: string;
-      nestedParentToolCallId?: string;
-      agentName?: string;
-    }
-  >();
+  const activeToolCalls = new Map<string, {
+    sessionId: string;
+    toolCallId: string;
+    toolName: string;
+    startedAt: number;
+    turnId?: string;
+    parentToolCallId?: string;
+    nestedParentToolCallId?: string;
+    agentName?: string;
+  }>();
   const toolKey = (sessionId: string, toolCallId: string) => `${sessionId}:${toolCallId}`;
   /**
    * A crashed turn whose session moved on can never finalize: the newer turn's
@@ -233,17 +232,14 @@ export function createSidecarRuntime({
       sendToRenderer(IPC.event.agentMessage, params as AgentEventEnvelope);
       return;
     }
-    if (method === "subagent.statusChanged") {
+    if (method === "subagent.lifecycle" || method === "subagent.statusChanged" || method === "subagent.deliveriesReady") {
       if (runtimeState.sidecar !== s) return;
-      recordActiveBackgroundSubagents(runtimeState, params);
-      sendToRenderer(IPC.event.subagentsChanged, params);
-      return;
-    }
-    if (method === "subagent.deliveriesReady") {
-      if (runtimeState.sidecar !== s) return;
-      const sid = (params as { sessionId?: unknown } | null)?.sessionId;
-      if (typeof sid === "string" && sid.trim()) {
-        onSubagentDeliveriesReady?.(sid);
+      if (method === "subagent.lifecycle") subagentContinuations?.lifecycle(s, params);
+      else if (method === "subagent.deliveriesReady") subagentContinuations?.wake();
+      else {
+        recordActiveBackgroundSubagents(runtimeState, params);
+        if (subagentContinuations) subagentContinuations.status(s, params);
+        else sendToRenderer(IPC.event.subagentsChanged, params);
       }
       return;
     }
@@ -251,6 +247,7 @@ export function createSidecarRuntime({
       if (runtimeState.sidecar !== s) return;
       const envelope = params as AgentEventEnvelope;
       observeBackgroundResult?.(envelope);
+      subagentContinuations?.observe(s, envelope);
       const event = envelope.event;
       if (event.type === "tool_start") {
         activeToolCalls.set(toolKey(envelope.sessionId, event.toolCallId), {
@@ -353,6 +350,7 @@ export function createSidecarRuntime({
     skillScopes.revokeAll();
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
+    void subagentContinuations?.exited(s, code != null || signal != null);
     for (const tool of interruptedToolCalls) {
       logger.app("tool", "error", "tool execution interrupted", {
         sessionId: tool.sessionId,
@@ -722,7 +720,8 @@ export function createSidecarRuntime({
   // Plugin skills (D174): the model loads a declared skill document by id.
   // Served in main because the plugin runtime — and the plugin directories —
   // live here, not in host-core.
-  s.setLocalTool("Skill", async ({ args, sessionId, expertRole }) => {
+  s.setLocalTool("Skill", async (input) => {
+    const { args, sessionId, expertRole } = input;
     const id = String((args as { id?: unknown })?.id ?? "").trim();
     if (!id) {
       return {
@@ -731,6 +730,7 @@ export function createSidecarRuntime({
         content: "Skill: `id` is required. Use an id from the Skills section.",
       };
     }
+    if (id.startsWith(SUBAGENT_SKILL_PREFIX)) return readPrivateSubagentSkill(runtimeState, s, input, id);
     const projectPath = sessionProjects.get(sessionId) ?? null;
     try {
       await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);
@@ -804,6 +804,7 @@ export function createSidecarRuntime({
     systemProxyRelayUrl: currentSystemProxyRelayUrl(),
   });
   logger.app("runtime", "info", "agent sidecar configured");
+  subagentContinuations?.wake();
   };
   return { emitAgentEvent, wireSidecar, startSidecar };
 }

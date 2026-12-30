@@ -8,6 +8,7 @@ import { useChatSessionCapability } from "../../../hooks/use-chat-session-capabi
 import { subagentRunsEqual, type SubagentRun } from "../../../lib/assistant-turns";
 import type { SubagentOutcome, SubagentTiming } from "../../../lib/subagent-topology";
 import { useAppStore } from "../../../stores/app-store";
+import { SubagentIssueNotice } from "./SubagentIssueNotice";
 import { sameDelegationState, useDelegationNode } from "./delegation-node";
 import { delegateAgentName, delegateDescription, delegateModelId, delegateThinkingLevel } from "./model";
 import { SubagentStopButton } from "./SubagentStopButton";
@@ -68,6 +69,7 @@ export const SubagentRowCard = memo(function SubagentRowCard({
             {model ? <span className="subagent-row-card-model">{model}</span> : null}
           </span>
           {description ? <span className="subagent-row-card-description" dir="auto">{description}</span> : null}
+          {delegationId ? <SubagentIssueNotice delegationId={delegationId} outcome={outcome} /> : null}
         </span>
         <span className="subagent-row-card-status">
           {statusLabel}

@@ -78,6 +78,15 @@ baseline, and a locale without its own copy falls back to it.
   thinking excerpt, the goal bar above the composer, the sidebar's Recent
   sessions section, browser tab mute, file list, memory list, memory compaction
   — never an illustration.
+- During 0.25.2 prereleases, About offers the upcoming stable 0.25.2 stack
+  for manual preview only. Upcoming stacks neither launch nor consume a seen
+  id. Starting with the stable build, normal once-per-release rules apply.
+  The stable stack replaces the beta preview with five inert examples: Plan
+  and Goal under +, find in conversation, session experts, per-model context
+  limits and a scheduled task targeting an existing chat. Each plays once per
+  visit and holds the result. Only the expert example pans between controls.
+  Reduced motion goes directly to a result without a timer. No example takes
+  focus, reads real conversation data or writes a preference.
 - The 0.25.0-beta.5 stack shows turn usage, idle chat archiving, context
   compression, the preview program and Chrome sign-in import, in that order.
   These are inert examples, not current preferences. They never read Chrome

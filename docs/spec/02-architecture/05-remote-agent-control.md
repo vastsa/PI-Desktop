@@ -1,7 +1,7 @@
 # Remote Agent Control Target Architecture
 
 - Status: Target specification; post-MVP
-- Decision: D373 / ADR 0205, amended by D374 and D375
+- Decision: D373 / ADR 0205, amended by D374, D375, D696 and D697
 - Scope: Remote observation and control of a PI-Desktop Agent Host
 - Source of truth: `03-runtime/19-remote-agent-control-protocol.md`
 
@@ -34,6 +34,12 @@ issues #176 and #140. The second is an outbound messaging integration that
 runs beside the Host (issue #100). Gateway routing and browser access remain
 fully specified here and in the protocol, but they are unscheduled until a
 demand signal or product decision schedules them.
+
+D696 schedules a third topology: the user's own browser or app connects directly
+to Desktop, which becomes a Host over the same `AgentHost` module
+([unified control](../../adr/racp-unified-control.md)). The listener is opt-in,
+and it supersedes the statements below that leave browser access unscheduled or
+assign it to `RACP-HTTP`. The Gateway stays unscheduled.
 
 ## 2. Design principles
 
@@ -186,13 +192,15 @@ descriptors without a Host ID remain readable. Disconnect does not kill a Host
 that other clients may use. Readiness is used for offline browse/files/shell
 discovery; tool execution itself never reconnects and replays a failed call.
 
-**Version realignment.** A paired Host is pinned to the release that installed
-it, so a desktop upgrade leaves it behind. Readiness therefore compares the
-running Host against *this desktop's* release — never against the version
-recorded at pairing time — and the RACP handshake is checked for the additive
-workspace services a remote project needs. On a mismatch the desktop re-runs the
-same verified SSH install from the stored SSH descriptor and the encrypted login
-password, adopts the forward it opened, and re-pairs in place (ADR 0327).
+**Live pairing and version realignment.** Under the deployment lock, an active
+Host issues one fresh token per device over the owner-only admin socket. A
+`pairingProtocol: 1` Host can serve multiple Desktop releases after identity,
+RACP protocol and workspace capability checks. Legacy readiness still requires
+a matching release. A busy, incompatible or legacy owner is never stopped by
+pairing or realignment. Schedule its upgrade during an idle maintenance window.
+Only an idle installation may be replaced, after checking the SQLite schema
+read-only with the verified runtime. Realignment uses the stored SSH descriptor
+and encrypted login password and checks the saved identity before pairing.
 Automatic attempts are limited to one per release per host with a cooldown after
 a failure, an explicit user reconnect may retry, and a realignment that does not
 help surfaces the original mismatch instead of hiding it. A direct URL pairing,
@@ -274,7 +282,14 @@ every listed session. The additive Desktop-only `remoteInteractions` IPC event
 reconciles pending cards from accepted snapshots and peer resolutions; it does not
 add a network operation or change the local AgentEvent contract.
 
-The Host binds loopback only. Plain `ws://` is accepted on that port only
+Without SSH, the operator starts `pi-host --host <address>` and runs `pi-host pair`
+on the same machine. The printed code holds the address, the Host key and a
+single-use token; pasted into **Settings > Remote hosts > Pair**, it pairs over the
+Noise channel. Desktop pins the Host key, so a changed key stops the connection
+until the Host is paired again. This path does not install, upgrade or restart
+the Host, and offers no version realignment.
+
+The Host binds loopback unless told otherwise. Plain `ws://` is accepted on that port only
 when both the bind address and the peer address are loopback and a valid
 device token is presented, because the SSH channel provides confidentiality
 and the SSH login already proves shell access to the machine. A non-loopback
@@ -609,6 +624,9 @@ fix the Gateway identity source to the PI account service.
 D385 (2026-09-10) made remote control user-local by construction: no
 project-operated identity or account service, Host-issued device credentials
 everywhere, and a Gateway only as a self-hosted relay.
+
+D696 and D697 (2026-12-29) added the direct Desktop Host topology, one `RACP-WS`
+contract for every client, and the Noise channel for native clients.
 
 ### Unpublished SSH target feedback (#1707)
 

@@ -61,7 +61,7 @@
   border-color: color-mix(in oklab, var(--ds-error) 55%, transparent);
 }
 
-.subagent-avatar[data-status="timed_out"] {
+.subagent-avatar:is([data-status="timed_out"], [data-status="unconfirmed"]) {
   --subagent-avatar-tone: var(--ds-warning);
 }
 

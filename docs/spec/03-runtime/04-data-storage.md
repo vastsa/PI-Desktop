@@ -1,12 +1,17 @@
-# 04. Data Storage (Schema v44)
+# 04. Data Storage (Schema v47)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
 
-### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41)
+### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41 / v44)
 
 The v40-to-v41 upgrade creates a verified database backup and runs an atomic
-Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`):
+Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`). Schema v43
+shipped as a stable release before Epoch 2, so the v43-to-v44 step applies the
+same rewrite after a verified `pi.sqlite.v43.bak` when the Epoch 2 columns are
+still absent; a v43 database that already passed the v40-to-v41 path only gets
+the idempotent schema check and a version stamp, so tasks started after the
+upgrade are never archived again. The migration:
 
 - Adds the following columns to `sessions`:
   - `epoch INTEGER NOT NULL DEFAULT 2`
@@ -507,7 +512,7 @@ files.
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
-  `synchronous=NORMAL`); full transcript rewrites (regenerate/edit, import) go through a sibling temp file + atomic rename. A normal
+  `synchronous=NORMAL`); full transcript rewrites (message delete, import) and suffix cuts (regenerate/edit) go through a sibling temp file + atomic rename. A normal
   context checkpoint is one appended line and never rewrites visible messages.
   A rewrite carries forward every checkpoint that is still valid against the
   rewritten messages, not just the newest one.
@@ -764,11 +769,11 @@ Refresh (spec 13 §6/§9) upserts `discovered` rows and **never overwrites
 `source='user'`** rows. Recent-model MRU stays in `kv(cache)` — it is a
 bounded display list, not relational data.
 
-Schema v44 adds `sessions.fast_mode_tier` (#2507), the tier the session's
+Schema v47 adds `sessions.fast_mode_tier` (#2507), the tier the session's
 speed switch asks for: `fast` (`/fast`, `service_tier: "priority"`) or
 `ultrafast` (`/ultrafast`). Every existing session gets `fast`, the only tier
 earlier versions could request, so a session that had `/fast` on keeps
-behaving the same. Forks copy it; the migration keeps a v43 backup.
+behaving the same. Forks copy it; the migration keeps a v46 backup.
 
 Schema v34 adds nullable `models.reported_context_window` for a limit explicitly
 reported by the endpoint. The backed-up migration preserves the display cache
@@ -1323,7 +1328,8 @@ type Block =
 - A `kind: "session"` block is a conversation reference: it stores the session
   id it names, the display title, and the bounded excerpt quoted to the model,
   so a later turn reads the same reference instead of re-reading the referenced
-  conversation. The excerpt bound, the same-project rule, and the
+  conversation. This snapshot does not grant live or recursive access.
+  The excerpt bound, same-group and explicit local cross-group rules, and the
   `<session_reference>` prompt block belong to the reference contract
   (`04-ux/08-component-spec.md` §20B); the host stores exactly what it is given
   and never reads the referenced session to build one.
@@ -1470,9 +1476,15 @@ file, including approved external, scratch and visualization targets. A native
 execution uses its Review snapshot ID. A command uses a fresh UUID. A
 `declared` version records the authorized absolute destination at presentation
 time, independently of the command or writer that may have produced it.
-At commit, the original turn must still have a top-level user prompt in the
-same session. Internal turns without one retain no version and emit no change
-notification. Explicit presentation then reports `ARTIFACT_UNAVAILABLE`.
+Automatic Bash and TaskReport turns inherit only an unambiguous request root
+from a trusted handoff. Host verifies the root's top-level user prompt in the
+same session at admission and again at version commit. Managed output paths
+and all three version sources use this owner. The execution UUID or Review
+snapshot stays distinct. Neither the latest prompt nor transcript metadata
+can choose the owner. Internal turns without a visible owner retain no version
+and emit no change notification. Explicit presentation then reports
+`ARTIFACT_UNAVAILABLE`. Removing the owning prompt prunes its versions,
+including those produced by later continuations.
 
 `session_artifact_objects` maps `(session_id, SHA-256)` to one UUID-named file
 under `session-artifacts/<session>/objects/`. The Host verifies the size and
@@ -1690,9 +1702,13 @@ CREATE INDEX idx_notifications_unread
 
 - `session.endTurn` always updates the turn and, when `createNotification` is
   true, inserts `task.completed` for `completed` or `task.failed` for `error`
-  in the **same transaction**. Electron passes false only when the main window
-  is visible/focused and that exact session is the current chat. `aborted`
-  never inserts a row.
+  in the **same transaction**. Electron passes false when the main window
+  is visible/focused and that exact session is the current chat, and for a
+  `completed` turn whose request is not yet eligible to announce (finite
+  background work, pending delivery or recovery, a late or cancelled source,
+  or ordinary queued input waiting behind it). Failed turns retain
+  `task.failed`, and `aborted` never inserts a row (see
+  `docs/spec/03-runtime/10-session-state-machine.md`).
 - Repeating a terminal update cannot duplicate a notification because
   `turn_id` is unique. The RPC result includes the record only when this call
   inserted it; otherwise the `notification` field is omitted.
@@ -1736,7 +1752,7 @@ is the source of truth, the index is derived and self-healing.
 | turn terminal via `session.endTurn` | `completed`/`error`: remove the in-flight checkpoint only when its id is already indexed; otherwise leave it for the outbox or boot (D327). `recoverInflight`: append the leftover as `complete` when the turn is `completed`, otherwise as `aborted`, when its final row never landed | update `turns`; for completed/error insert one notification and prune to 200 in the same tx; aborted inserts none; a promoted checkpoint gets an index row under the turn |
 | Plan submission | host writes exact Markdown bytes to the task's `.pi/plan/*.md` file, reusing it on revision | insert one `plan_approvals(pending)` row with the snapshot, kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
 | Plan approval | verify the file path/hash/size and require confirmation of any changed content | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
-| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, discard the tail without archiving, atomic prefix rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx via `replace_messages`: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; drop inflight checkpoint |
+| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, discard the tail without archiving, copy the kept prefix byte for byte into a temp file and rename it over the transcript; re-append only a checkpoint behind the cut whose boundary remains | single tx: delete only the discarded index rows and reset `last_seq`; the file is replaced before that tx commits; drop inflight checkpoint. A history that cannot be cut this way takes the full rewrite in the next row |
 | message delete / unanswered smart Stop (`session.replaceMessages`) | atomic transcript rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; smart Stop keeps its structured composer snapshot only in renderer memory |
 
 | session fork (`session.fork`) | write a new transcript with remapped message/tool-call ids; copy/remap the checkpoint only when its boundary is included | single tx: clone session configuration, insert child index rows, set `last_seq`; remove child file on failure |
@@ -1771,6 +1787,22 @@ previous checkpoint authoritative rather than creating a memory-only state.
 An append failure after the file write leaves the transcript authoritative while
 its derived index is repaired by the next rewrite or by replaying an unindexed
 outbox message with a stale turn reference; repeated ids are deduped keep-last.
+
+A suffix cut (`session.truncateFrom`) keeps the bytes and index rows in front
+of the cut, so it neither decodes nor re-indexes them. It falls back to the
+full rewrite when that prefix cannot stand on its own:
+
+- the index does not list exactly the transcript's messages in order, or a user
+  row predates `user_round`;
+- a message line has no readable id, or a kept message has a later copy behind
+  the cut;
+- the file holds tool review states, which only a rewrite folds into their
+  message, or an unreadable checkpoint or one whose boundary is gone.
+
+The live file is replaced, never shortened in place, so a reader outside the
+state lock finishes on the file it opened. A crash between the replacement and
+the index commit leaves extra index rows; the next cut detects the mismatch
+and rewrites.
 
 The renderer never needs the whole JSONL file to open a session. Its
 `session.get` request may specify a zero-based exclusive `messageBefore`, a
@@ -2050,9 +2082,25 @@ limit, may exceed the targets. No cache eviction changes durable history.
   `pi.sqlite.v42.bak`. Objects, versions, paths and output files are unchanged;
   the read API also normalizes either legacy value defensively. Older binaries
   reject v43; restore the v42 backup to downgrade.
-- **Schema v44 is additive.** It adds `sessions.fast_mode_tier` (#2507),
+- **Schema v44** upgrades a stable v43 database to Epoch 2 after a verified
+  `pi.sqlite.v43.bak` (§ Epoch 2): when `sessions.epoch` is missing it adds the
+  Epoch 2 columns, indexes and tables and archives legacy active Plan / Goal /
+  ModeRun state; otherwise it only rechecks the schema idempotently. Transcripts,
+  messages, artifacts and ordinary queued messages are unchanged. Older
+  binaries reject v44; restore the v43 backup to downgrade.
+- **Schema v45** records that a folder may be registered as an additional root
+  of a project that does not own it (ADR 0249). No table changes shape. After a
+  verified `pi.sqlite.v44.bak`, only the database version advances, so a build
+  that predates sharing refuses this database instead of applying its own delete
+  rules to an owner's chats together with a borrowing project. On failure retain
+  v44; older binaries reject v45.
+- **Schema v46** adds an opaque nullable checkpoint identity to
+  `session_goal_state`. The v45 backup precedes the additive migration,
+  which assigns an ID to each existing timed Goal without changing its
+  deadline, revision or carrying run. Older binaries reject v46.
+- **Schema v47 is additive.** It adds `sessions.fast_mode_tier` (#2507),
   defaulting to `fast` for every existing session, after a verified
-  `pi.sqlite.v43.bak`. Older binaries reject v44; restore the v43 backup to
+  `pi.sqlite.v46.bak`. Older binaries reject v47; restore the v46 backup to
   downgrade.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay

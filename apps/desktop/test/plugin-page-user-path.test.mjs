@@ -24,6 +24,9 @@ import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { en } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
+import { CollapsedTitlebarActions } from "../../apps/desktop/src/features/app/chrome";
+import { TooltipButton } from "../../apps/desktop/src/components/ui";
+import { IconPanel, IconPanelOpen } from "../../apps/desktop/src/components/icons";
 import { PluginPage } from "../../apps/desktop/src/features/plugin-pages/PluginPage";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
@@ -58,11 +61,24 @@ window.pluginPageProbe = async () => {
   await i18n.init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
   useAppStore.setState({ pluginViews: [view], page: "pluginView", pluginViewRef: REF, activeSessionId: "s1", settingsOpen: false });
   const host = document.createElement("div");
-  host.style.cssText = "height:600px;width:800px";
+  host.className = "app-shell sidebar-collapsed";
+  host.style.cssText = "position:relative;height:600px;width:100vw;display:flex";
   document.body.append(host);
   const rootNode = createRoot(host);
+  let toggleClicks = 0;
   const render = (ref) => flushSync(() => rootNode.render(
-    React.createElement(I18nextProvider, { i18n }, React.createElement(PluginPage, { viewRef: ref }))));
+    React.createElement(I18nextProvider, { i18n },
+      React.createElement("section", { className: "main-pane", style: { display: "flex", flex: 1, position: "relative", flexDirection: "column" } },
+        React.createElement("div", { className: "main-titlebar" },
+          React.createElement("div", { className: "main-titlebar-left no-drag" },
+            React.createElement(CollapsedTitlebarActions, { onToggleSidebar: () => host.classList.remove("sidebar-collapsed"), onNewTask: () => {}, sidebarToggleShortcut: "" }))),
+        React.createElement(PluginPage, { viewRef: ref })),
+      // The AppShell owns this viewport-fixed TooltipButton on every ready route.
+      React.createElement(TooltipButton, { type: "button", className: "app-work-panel-toggle no-drag",
+        tooltip: "Toggle work panel", ariaLabel: "Toggle work panel", "aria-pressed": false,
+        onClick: () => { toggleClicks += 1; } },
+        React.createElement("span", { className: "app-work-panel-toggle-icon", "aria-hidden": true },
+          React.createElement(IconPanel, { size: 15 }), React.createElement(IconPanelOpen, { size: 15 }))))));
   const result = {};
   try {
     render(REF);
@@ -87,6 +103,74 @@ window.pluginPageProbe = async () => {
     useAppStore.setState({ settingsOpen: false });
     await settle();
     result.reattachedAfterSettings = visibility.at(-1) === true;
+
+    // Use the real host header, collapsed controls and stylesheet. Check all
+    // three platform selectors in the actual Electron renderer; this does not
+    // claim native Windows/Linux app-region testing on a Mac.
+    result.chrome = [];
+    result.closeAndToggle = [];
+    const hitTest = (button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return [0.2, 0.5, 0.8].every((fraction) =>
+        button.contains(document.elementFromPoint(x + width * fraction, y + height / 2)));
+    };
+    for (const platform of ["darwin", "win32", "linux"]) {
+      document.documentElement.dataset.platform = platform;
+      await settle();
+      const header = host.querySelector(".plugin-page-header").getBoundingClientRect();
+      const actions = host.querySelector(".main-titlebar-left").getBoundingClientRect();
+      const close = host.querySelector(".plugin-page-close");
+      result.chrome.push({
+        platform,
+        clearsActions: header.left >= actions.right,
+        controlsHitTest: [...host.querySelectorAll(".main-titlebar-left button")].every((button) => {
+          const bounds = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+        }),
+        clearsWindowControls: platform === "darwin" || header.right <= host.getBoundingClientRect().right - 120,
+        closeOffered: Boolean(close),
+      });
+      const toggle = host.querySelector(".app-work-panel-toggle");
+      const pane = host.querySelector(".main-pane");
+      const leadingControls = host.querySelector(".main-titlebar-left");
+      for (const collapsed of [true, false]) {
+        host.classList.toggle("sidebar-collapsed", collapsed);
+        // In the expanded shell the sidebar owns the first 240px and the
+        // collapsed titlebar actions are absent. The viewport toggle is fixed.
+        pane.style.marginLeft = collapsed ? "0" : "240px";
+        leadingControls.style.display = collapsed ? "" : "none";
+        await settle();
+        const right = host.querySelector(".plugin-page-header").getBoundingClientRect().right;
+        result.closeAndToggle.push({
+          platform,
+          collapsed,
+          headerClearsToggle: right <= toggle.getBoundingClientRect().left,
+          closeHitTest: hitTest(close),
+          toggleHitTest: hitTest(toggle),
+        });
+      }
+      host.classList.add("sidebar-collapsed");
+      pane.style.marginLeft = "0";
+      leadingControls.style.display = "";
+    }
+    const toggle = host.querySelector(".app-work-panel-toggle");
+    const rect = toggle.getBoundingClientRect();
+    document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest("button")?.click();
+    result.toggleStillWorks = toggleClicks === 1;
+    const expand = host.querySelector('[data-nav="toggle-sidebar"]');
+    expand?.click();
+    result.expand = !host.classList.contains("sidebar-collapsed");
+    host.classList.add("sidebar-collapsed");
+    // Closing uses the production history action, not a new conversation.
+    const close = host.querySelector(".plugin-page-close");
+    useAppStore.setState({ page: "pluginView", navStack: [{ page: "chat" }, { page: "pluginView", pluginViewRef: REF }], navIndex: 1 });
+    const closeRect = close.getBoundingClientRect();
+    flushSync(() => document.elementFromPoint(closeRect.x + closeRect.width / 2, closeRect.y + closeRect.height / 2)?.closest("button")?.click());
+    result.closeBack = useAppStore.getState().page === "chat" && useAppStore.getState().navIndex === 0;
+    useAppStore.setState({ page: "pluginView", pluginViewRef: REF, navStack: [{ page: "pluginView", pluginViewRef: REF }], navIndex: 0 });
+    flushSync(() => close?.click());
+    result.closeFallback = useAppStore.getState().page === "chat";
+
 
     useAppStore.setState({ pluginViews: [] });
     render(REF);
@@ -141,9 +225,12 @@ test("a sidebar plugin page retries a failed load and steps aside for host overl
         },
       }],
     });
+    for (const file of ["tokens.css", "base.css", "chat-shell.css", "chrome.css", "plugin-pages.css"]) {
+      await writeFile(join(temp, file), await readFile(join(root, "apps/desktop/src/styles", file)));
+    }
     await writeFile(
       join(temp, "index.html"),
-      '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; style-src \'self\' \'unsafe-inline\'"><body><script type="module" src="renderer.js"></script>',
+      '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; style-src \'self\' \'unsafe-inline\'"><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="chat-shell.css"><link rel="stylesheet" href="chrome.css"><link rel="stylesheet" href="plugin-pages.css"><body style="margin:0;--ds-traffic-light-edge:70px"><script type="module" src="renderer.js"></script>',
     );
     await writeFile(
       join(temp, "main.cjs"),
@@ -201,6 +288,17 @@ app.whenReady().then(async () => {
       attachedAfterRetry: true,
       detachedForSettings: true,
       reattachedAfterSettings: true,
+      chrome: ["darwin", "win32", "linux"].map((platform) => ({
+        platform, clearsActions: true, controlsHitTest: true, clearsWindowControls: true, closeOffered: true,
+      })),
+      closeAndToggle: ["darwin", "win32", "linux"].flatMap((platform) =>
+        [true, false].map((collapsed) => ({
+          platform, collapsed, headerClearsToggle: true, closeHitTest: true, toggleHitTest: true,
+        }))),
+      toggleStillWorks: true,
+      expand: true,
+      closeBack: true,
+      closeFallback: true,
       unavailable: true,
       detachedWhenGone: true,
     });

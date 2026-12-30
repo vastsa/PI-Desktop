@@ -5,7 +5,6 @@ import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 
 const {
-  MAX_CONSECUTIVE_AUTO_CONTINUATIONS,
   MAX_CONSECUTIVE_IDENTICAL_FAILURES,
   backgroundBatchCompletionMessage,
   createBackgroundContinuationCoordinator,
@@ -13,6 +12,7 @@ const {
   subagentBatchCompletionMessage,
 } = await import("../electron/main/runtime/background-continuations.ts");
 const {
+  createAsyncContinuationServices,
   createSubagentContinuationCoordinator,
   sessionHasPendingBackgroundWork,
 } = await import("../electron/main/runtime/subagent-continuations.ts");
@@ -45,26 +45,14 @@ function makeDelivery(overrides = {}) {
 // 1. ContinuationCircuitBreaker
 // ---------------------------------------------------------------------------
 
-test("circuit breaker trips after 8 consecutive auto-continuations and resets on recordUserPrompt", () => {
-  assert.equal(MAX_CONSECUTIVE_AUTO_CONTINUATIONS, 8);
+test("successful Bash continuations have no budget; a user message resets repeated Bash errors", () => {
   const breaker = createContinuationCircuitBreaker();
-
-  for (let i = 1; i <= 7; i++) {
-    assert.equal(breaker.canContinue("sess-1"), true);
-    assert.equal(breaker.recordContinuation("sess-1"), true);
-  }
-  // 8th auto-continuation trips the breaker.
-  assert.equal(breaker.canContinue("sess-1"), true);
-  assert.equal(breaker.recordContinuation("sess-1"), false);
-  assert.equal(breaker.canContinue("sess-1"), false);
-
-  // Other sessions remain unaffected.
-  assert.equal(breaker.canContinue("sess-2"), true);
-
-  // User prompt resets the breaker cleanly.
-  breaker.recordUserPrompt("sess-1");
-  assert.equal(breaker.canContinue("sess-1"), true);
-  assert.equal(breaker.recordContinuation("sess-1"), true);
+  for (let i = 0; i < 40; i++) assert.equal(breaker.recordContinuation("s"), true);
+  for (let i = 0; i < 3; i++) breaker.recordContinuation("s", "127");
+  assert.equal(breaker.canContinue("s"), false);
+  assert.equal(breaker.canContinue("other"), true);
+  breaker.recordUserPrompt("s");
+  assert.equal(breaker.canContinue("s"), true);
 });
 
 test("circuit breaker trips on 3 consecutive identical failures, not on 3 distinct failures", () => {
@@ -172,8 +160,8 @@ test("background coordinator respects tripped circuit breaker and marks jobs fai
       assert.fail(`unexpected method ${method}`);
     },
   };
-  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 1 });
-  breaker.recordContinuation("s-trip");
+  const breaker = createContinuationCircuitBreaker();
+  for (let i = 0; i < 3; i++) breaker.recordContinuation("s-trip", "127");
   assert.equal(breaker.canContinue("s-trip"), false);
 
   const coordinator = createBackgroundContinuationCoordinator({
@@ -219,7 +207,7 @@ test("background coordinator keeps jobs claimable on AGENT_BUSY without tripping
       assert.fail(`unexpected method ${method}`);
     },
   };
-  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 2 });
+  const breaker = createContinuationCircuitBreaker();
   const coordinator = createBackgroundContinuationCoordinator({
     getHost: () => host,
     isQuitting: () => false,
@@ -354,7 +342,7 @@ test("subagent coordinator requeues claimed deliveries on AGENT_BUSY and retries
     },
   };
 
-  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 2 });
+  const breaker = createContinuationCircuitBreaker();
   const coordinator = createSubagentContinuationCoordinator({
     getSidecar: () => sidecar,
     getHost: () => host,
@@ -384,74 +372,37 @@ test("subagent coordinator requeues claimed deliveries on AGENT_BUSY and retries
   }
 });
 
-test("subagent coordinator shares circuit breaker, trips on repeated identical subagent failures, and suppresses deliveries", async () => {
-  let batch = 0;
-  let suppressedSessions = [];
-  let trippedSessions = [];
-  let starts = 0;
-  const host = {};
+test("forty automatic batches including two reports at #9 and repeated failures never suppress results or affect Bash", async () => {
+  const host = {}, breaker = createContinuationCircuitBreaker(), received = [];
   const sidecar = {
     async call(method, params) {
+      const batch = received.length + 1;
       if (method === "agent.listPendingSubagentDeliveries") {
-        return { sessions: [{ sessionId: "s-loop", ids: [`d-${batch}`] }] };
+        return { sessions: [{ sessionId: "s", ids: batch === 9 ? ["9a", "9b"] : [String(batch)] }] };
       }
-      if (method === "agent.claimSubagentDeliveries") {
-        return {
-          deliveries: [
-            makeDelivery({
-              delegationId: `d-${batch}`,
-              agentName: "fixer",
-              status: "failed",
-              report: "Patch failed",
-              error: { code: "PATCH_ERR", message: "conflict" },
-            }),
-          ],
-        };
-      }
-      if (method === "agent.suppressSubagentDeliveries") {
-        suppressedSessions.push(params.sessionId);
-        return { ok: true };
-      }
-      if (method === "agent.ackSubagentDeliveries") {
-        return { ok: true, acknowledged: params.ids };
-      }
-      assert.fail(`unexpected method ${method}`);
+      if (method === "agent.claimSubagentDeliveries") return {
+        deliveries: params.ids.map(delegationId => makeDelivery({ delegationId, ...(batch > 32 && batch < 38 ? {
+          status: "failed", error: { code: "PROVIDER_RATE_LIMITED", message: "Rate limited" },
+        } : {}) })),
+      };
+      if (method === "agent.ackSubagentDeliveries") return { acknowledged: params.ids };
+      assert.fail(method);
     },
   };
-
-  const breaker = createContinuationCircuitBreaker();
   const coordinator = createSubagentContinuationCoordinator({
-    getSidecar: () => sidecar,
-    getHost: () => host,
-    isQuitting: () => false,
-    log: assert.fail,
-    circuitBreaker: breaker,
-    debounceMs: 15,
-    onCircuitBreakerTripped: (sessionId) => trippedSessions.push(sessionId),
-    start: async () => {
-      starts += 1;
-    },
+    getSidecar: () => sidecar, getHost: () => host, debounceMs: 0, circuitBreaker: breaker,
+    isQuitting: () => false, log: assert.fail, start: async (_, origin) => { received.push(origin.ids); },
   });
-
   try {
-    // 3 identical failed subagent deliveries trip the shared breaker.
-    for (let i = 1; i <= 3; i++) {
-      batch = i;
+    for (let i = 1; i <= 40; i++) {
+      if (i === 39) for (let n = 0; n < 3; n++) breaker.recordContinuation("s", "Bash:127");
       coordinator.wake();
-      await until(() => starts === i);
+      await until(() => received.length === i);
+      assert.equal(breaker.canContinue("s"), i < 39);
     }
-    assert.equal(breaker.canContinue("s-loop"), false);
-
-    // 4th delivery must be suppressed without claiming or starting.
-    batch = 4;
-    coordinator.wake();
-    await until(() => suppressedSessions.length === 1);
-    assert.equal(starts, 3);
-    assert.deepEqual(trippedSessions, ["s-loop"]);
-    assert.deepEqual(suppressedSessions, ["s-loop"]);
-  } finally {
-    coordinator.dispose();
-  }
+    assert.deepEqual(received[8], ["9a", "9b"]);
+    assert.equal(new Set(received.flat()).size, 41);
+  } finally { coordinator.dispose(); }
 });
 
 test("subagent coordinator dispose cancels pending debounce timer before any sidecar RPC", async () => {
@@ -710,6 +661,58 @@ test("coordinators deduplicate onSettledNotify across AGENT_BUSY retries and tri
   }
 });
 
+test("the focused session sees a circuit breaker warning even when success notifications are suppressed", async () => {
+  const notices = [];
+  const settled = [];
+  const host = { async call(method) {
+    if (method === "backgroundContinuations.list") return { tasks: [{ sessionId: "focused", id: "fourth" }] };
+    assert.equal(method, "backgroundContinuations.fail");
+    return { ok: true };
+  } };
+  const services = createAsyncContinuationServices({
+    getHost: () => host, getSidecar: () => null, isQuitting: () => false,
+    start: assert.fail, log: assert.fail, shouldNotifySession: () => false, getLocale: () => "en",
+    sendToast: message => notices.push(message), onSessionDrained: sessionId => settled.push(sessionId),
+  });
+  try {
+    for (let index = 0; index < 3; index++) services.circuitBreaker.recordContinuation("focused", "exit:17");
+    services.backgroundContinuations.wake();
+    await until(() => settled.length === 1);
+    assert.deepEqual(settled, ["focused"]);
+    assert.deepEqual(notices, ["Automatic background continuation paused after repeated runs. Send a message to resume."]);
+  } finally {
+    services.dispose();
+  }
+});
+
+test("a failed rejection write retries only the terminal intent and never redispatches the prompt", async () => {
+  const events = [];
+  const failures = [];
+  let pending = true;
+  const host = { async call(method) {
+    if (method === "backgroundContinuations.list") return { tasks: pending ? [{ id: "job", sessionId: "owner" }] : [] };
+    assert.equal(method, "backgroundContinuations.fail");
+    events.push("write");
+    if (events.length === 2) throw new Error("storage unavailable");
+    pending = false;
+    return { ok: true };
+  } };
+  const coordinator = createBackgroundContinuationCoordinator({
+    getHost: () => host, isQuitting: () => false, debounceMs: 1,
+    start: async () => { events.push("start"); throw new Error("rejected"); },
+    log: (_message, error) => failures.push(error.message),
+    onSessionSettledWithoutStart: sessionId => events.push(`drained ${sessionId}`),
+  });
+  try {
+    coordinator.wake();
+    await until(() => events.some(event => event.startsWith("drained")), 4000);
+    assert.deepEqual(events, ["start", "write", "write", "drained owner"]);
+    assert.deepEqual(failures, ["rejected", "storage unavailable"]);
+  } finally {
+    coordinator.dispose();
+  }
+});
+
 test("subagent coordinator acknowledges permanently rejected deliveries and drains once", async () => {
   let queue = [makeDelivery({ delegationId: "d-denied" })];
   const acknowledgements = [];
@@ -818,49 +821,32 @@ test("subagent coordinator requeues unrecognized dispatch errors with backoff an
   }
 });
 
-test("subagent coordinator retries suppression failures before notifying drained", async () => {
-  let suppressAttempts = 0;
-  const tripped = [];
-  const drained = [];
-  const sidecar = {
-    async call(method) {
-      if (method === "agent.listPendingSubagentDeliveries") {
-        return { sessions: [{ sessionId: "s-blocked", ids: ["d-blocked"] }] };
-      }
-      if (method === "agent.suppressSubagentDeliveries") {
-        suppressAttempts += 1;
-        if (suppressAttempts < 3) {
-          assert.equal(drained.length, 0, "must not report drained before suppression succeeds");
-          throw new Error("sidecar transport failed");
-        }
-        return { ok: true };
-      }
-      assert.fail(`unexpected sidecar method ${method}`);
-    },
-  };
-  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 1 });
-  breaker.recordContinuation("s-blocked");
-  const host = {};
+test("an attempted batch cannot absorb C while retrying A and B, even after queue order changes", async () => {
+  const pending = new Set(["A", "B"]), starts = [], acked = [], host = {};
+  const sidecar = { async call(method, p) {
+    if (method === "agent.listPendingSubagentDeliveries") return { sessions: [{ sessionId: "s", ids: [...pending] }] };
+    if (method === "agent.claimSubagentDeliveries") return { deliveries: p.ids.filter(id => pending.delete(id)).map(delegationId => makeDelivery({ delegationId })) };
+    if (method === "agent.requeueSubagentDeliveries") {
+      for (const id of ["B", "A", "C"]) pending.add(id);
+      return { ok: true };
+    }
+    if (method === "agent.ackSubagentDeliveries") { acked.push(...p.ids); return { acknowledged: p.ids }; }
+    assert.fail(method);
+  } };
   const coordinator = createSubagentContinuationCoordinator({
-    getSidecar: () => sidecar,
-    getHost: () => host,
-    isQuitting: () => false,
-    log: () => {},
-    circuitBreaker: breaker,
-    debounceMs: 10,
-    onCircuitBreakerTripped: (sessionId) => tripped.push(sessionId),
-    onSessionSettledWithoutStart: (sessionId) => drained.push(sessionId),
-    start: assert.fail,
+    getSidecar: () => sidecar, getHost: () => host, isQuitting: () => false, debounceMs: 0, log: () => {},
+    start: async (_, origin) => {
+      starts.push(origin.deliveries.map(d => d.delegationId));
+      if (starts.length === 1) throw new Error("append failed");
+    },
   });
   try {
     coordinator.wake();
-    await until(() => drained.length === 1, 3000);
-    assert.equal(suppressAttempts, 3);
-    assert.deepEqual(tripped, ["s-blocked"]);
-    assert.deepEqual(drained, ["s-blocked"]);
-  } finally {
-    coordinator.dispose();
-  }
+    await until(() => pending.has("C"));
+    coordinator.wake();
+    await until(() => acked.length === 3, 3500);
+    assert.deepEqual(starts, [["A", "B"], ["C"], ["A", "B"]]);
+  } finally { coordinator.dispose(); }
 });
 
 test("sessionHasPendingBackgroundWork treats query failures as pending unless no client exists", async () => {
@@ -920,7 +906,8 @@ test("subagent coordinator treats empty or partial acks as pending and flushes t
       if (method === "agent.ackSubagentDeliveries") {
         ackAttempts += 1;
         if (ackAttempts <= 2) return { ok: true, acknowledged: [] };
-        if (ackAttempts <= 4) return { ok: true, acknowledged: [params.ids[0]] };
+        if (ackAttempts === 3) return { ok: true, acknowledged: [params.ids[0]] };
+        if (ackAttempts === 4) throw new Error("lost acknowledgement");
         return { ok: true, acknowledged: params.ids };
       }
       assert.fail(`unexpected method ${method}`);
@@ -934,7 +921,6 @@ test("subagent coordinator treats empty or partial acks as pending and flushes t
     getHost: () => host,
     isQuitting: () => false,
     log: () => {},
-    circuitBreaker: createContinuationCircuitBreaker(),
     debounceMs: 10,
     onSettledNotify: (sessionId, fresh) =>
       notices.push({ sessionId, ids: fresh.map((delivery) => delivery.delegationId) }),
@@ -955,11 +941,10 @@ test("subagent coordinator treats empty or partial acks as pending and flushes t
     const ackIndexes = calls
       .map((call, index) => (call.method === "agent.ackSubagentDeliveries" ? index : -1))
       .filter((index) => index >= 0);
-    assert.equal(ackIndexes.length, 5);
-    assert.equal(ackIndexes[1], ackIndexes[0] + 1);
-    assert.equal(ackIndexes[2], ackIndexes[1] + 1);
-    assert.equal(ackIndexes[3], ackIndexes[2] + 1);
-    assert.equal(calls[ackIndexes[3] + 1].method, "agent.ackSubagentDeliveries");
+    assert.deepEqual(ackIndexes.map(index => calls[index].ids), [
+      ["d-ack-1", "d-ack-2"], ["d-ack-1", "d-ack-2"], ["d-ack-1", "d-ack-2"],
+      ["d-ack-2"], ["d-ack-2"],
+    ], "never resend an acknowledged item, even after a transport loss");
     assert.equal(calls[ackIndexes[4] + 1].method, "agent.listPendingSubagentDeliveries");
   } finally {
     coordinator.dispose();

@@ -83,7 +83,7 @@ pub(crate) struct Capture {
     state: Arc<Mutex<AppState>>,
     root: PathBuf,
     session_id: String,
-    turn_id: String,
+    owner_turn_id: String,
     call_id: String,
     execution_id: String,
     notifications: tokio::sync::mpsc::UnboundedSender<String>,
@@ -96,6 +96,28 @@ pub(crate) enum Outcome {
     Completed,
     Failed,
     Stopped,
+}
+
+pub(crate) fn capture_error() -> serde_json::Value {
+    serde_json::json!({
+        "code": "ARTIFACT_UNAVAILABLE",
+        "message": "Some files could not be archived. Do not report them as delivered without verification."
+    })
+}
+
+enum Registration {
+    Recorded,
+    MissingOwner,
+}
+
+impl Registration {
+    fn require_recorded(self) -> Result<()> {
+        ensure!(
+            matches!(self, Self::Recorded),
+            "missing artifact user round"
+        );
+        Ok(())
+    }
 }
 
 impl Outcome {
@@ -118,8 +140,22 @@ fn session_root(data: &Path, session_id: &str) -> Result<PathBuf> {
         .join(session_id))
 }
 
+pub(crate) fn visible_owner(
+    connection: &rusqlite::Connection,
+    session: &str,
+    turn: &str,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns AS origin JOIN messages AS prompt
+           ON prompt.session_id=origin.session_id AND prompt.turn_id=origin.id
+           WHERE origin.session_id=?1 AND origin.id=?2 AND prompt.role='user' AND prompt.user_round=1)",
+        [session, turn],
+        |row| row.get(0),
+    )
+}
+
 impl Capture {
-    pub(crate) fn bind(
+    pub(crate) async fn bind(
         state: &Arc<Mutex<AppState>>,
         data: &Path,
         request: &ToolsExecuteParams,
@@ -129,6 +165,13 @@ impl Capture {
         if !scratch::safe_session_id(turn) || request.mode_gate.is_some() {
             return None;
         }
+        let owner_turn_id = state
+            .lock()
+            .await
+            .continuation_roots
+            .get(&(request.session_id.clone(), turn.clone()))
+            .unwrap_or(turn)
+            .clone();
         let root = session_root(data, &request.session_id)
             .inspect_err(|_| {
                 tracing::warn!("could not resolve session artifact storage");
@@ -138,7 +181,7 @@ impl Capture {
             state: state.clone(),
             root,
             session_id: request.session_id.clone(),
-            turn_id: turn.clone(),
+            owner_turn_id,
             call_id: request.tool_call_id.clone(),
             execution_id: Uuid::new_v4().to_string(),
             notifications: notifications.clone(),
@@ -150,7 +193,7 @@ impl Capture {
     fn outputs(&self) -> PathBuf {
         self.root
             .join("outputs")
-            .join(&self.turn_id)
+            .join(&self.owner_turn_id)
             .join(&self.execution_id)
     }
 
@@ -162,7 +205,8 @@ impl Capture {
             crate::tools::shell::dialect_for_id(shell),
             &directory,
         );
-        let active = ActiveExecution::acquire(&self.session_id, &self.turn_id, &self.execution_id);
+        let active =
+            ActiveExecution::acquire(&self.session_id, &self.owner_turn_id, &self.execution_id);
         let result = tokio::task::spawn_blocking(move || {
             write_scope::pin_artifact_directory(&directory, &base)
         })
@@ -176,13 +220,10 @@ impl Capture {
         Some(value.to_str()?.to_owned())
     }
 
-    pub(crate) async fn finish(mut self, job_id: Option<String>, outcome: Outcome) {
-        if !matches!(
-            tokio::task::spawn_blocking(move || self.collect(job_id.as_deref(), outcome)).await,
-            Ok(Ok(()))
-        ) {
-            tracing::warn!("session output collection failed");
-        }
+    pub(crate) async fn finish(mut self, job_id: Option<String>, outcome: Outcome) -> Result<()> {
+        tokio::task::spawn_blocking(move || self.collect(job_id.as_deref(), outcome))
+            .await?
+            .inspect_err(|_| tracing::warn!("session output collection failed"))
     }
 
     fn record_output(
@@ -191,7 +232,7 @@ impl Capture {
         path: &Path,
         job_id: Option<&str>,
         outcome: Outcome,
-    ) -> Result<()> {
+    ) -> Result<Registration> {
         self.record(objects::Version {
             source: "managed-output",
             name,
@@ -212,6 +253,7 @@ impl Capture {
         let mut attempted = 0;
         let mut incomplete = false;
         let mut failed = false;
+        let mut missing_owner = false;
         let mut retryable: Vec<(PathBuf, String)> = Vec::new();
         let entries = walkdir::WalkDir::new(&directory)
             .follow_root_links(false)
@@ -261,16 +303,24 @@ impl Capture {
                 }
             }
             attempted += 1;
-            if let Err(error) = self.record_output(name, entry.path(), job_id, outcome) {
-                tracing::warn!(%error, %name, "session output capture failed; preserving it");
-                retryable.push((entry.path().to_path_buf(), name.to_owned()));
+            match self.record_output(name, entry.path(), job_id, outcome) {
+                Ok(Registration::Recorded) => {}
+                Ok(Registration::MissingOwner) => missing_owner = true,
+                Err(error) => {
+                    tracing::warn!(%error, %name, "session output capture failed; preserving it");
+                    retryable.push((entry.path().to_path_buf(), name.to_owned()));
+                }
             }
         }
         if !incomplete {
             for (path, name) in retryable {
-                if let Err(error) = self.record_output(&name, &path, job_id, outcome) {
-                    tracing::warn!(%error, %name, "session output retry failed; preserving it");
-                    failed = true;
+                match self.record_output(&name, &path, job_id, outcome) {
+                    Ok(Registration::Recorded) => {}
+                    Ok(Registration::MissingOwner) => missing_owner = true,
+                    Err(error) => {
+                        tracing::warn!(%error, %name, "session output retry failed; preserving it");
+                        failed = true;
+                    }
                 }
             }
         } else {
@@ -283,7 +333,7 @@ impl Capture {
                 incomplete,
                 "session outputs preserved after incomplete capture"
             );
-            return Ok(());
+            anyhow::bail!("incomplete session output capture");
         }
         drop(handle);
         // Prune unrecorded entries from this execution only, so a concurrent
@@ -293,7 +343,7 @@ impl Capture {
             outputs::sweep_execution(
                 &state.db,
                 &self.session_id,
-                &self.turn_id,
+                &self.owner_turn_id,
                 &self.execution_id,
             )
         };
@@ -302,6 +352,7 @@ impl Capture {
         } else if attempted == 0 {
             let _ = std::fs::remove_dir(&directory);
         }
+        ensure!(!missing_owner, "missing artifact user round");
         Ok(())
     }
 
@@ -316,10 +367,16 @@ impl Capture {
             expected: None,
             job_id: None,
             outcome: Outcome::Completed,
-        })
+        })?
+        .require_recorded()
     }
 
-    pub(crate) async fn native(mut self, snapshot: String, path: PathBuf, digest: String) {
+    pub(crate) async fn native(
+        mut self,
+        snapshot: String,
+        path: PathBuf,
+        digest: String,
+    ) -> Result<()> {
         self.execution_id = snapshot;
         let result = tokio::task::spawn_blocking(move || {
             let name = path
@@ -332,12 +389,11 @@ impl Capture {
                 expected: Some(&digest),
                 job_id: None,
                 outcome: Outcome::Completed,
-            })
+            })?
+            .require_recorded()
         })
-        .await;
-        if !matches!(result, Ok(Ok(()))) {
-            tracing::warn!("native session artifact unavailable");
-        }
+        .await?;
+        result.inspect_err(|_| tracing::warn!("native session artifact unavailable"))
     }
 }
 

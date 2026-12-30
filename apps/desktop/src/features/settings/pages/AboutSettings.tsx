@@ -6,6 +6,7 @@
 import type { AppSettings } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { api } from "../../../lib/api";
+import { isRemoteClient } from "../../../lib/client-surface";
 import { useAppStore } from "../../../stores/app-store";
 import { Button } from "../../../components/ui";
 import { UpdatesRow } from "../agent-sections";
@@ -26,6 +27,8 @@ export function AboutSettings({
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
+  /** The rest opens windows, folders or a browser on the computer. */
+  const remote = isRemoteClient();
   const version = useAppStore((s) => s.version);
   const language = i18n.resolvedLanguage ?? i18n.language;
   // Only releases that actually ship cards are listed: newest first, capped,
@@ -38,12 +41,14 @@ export function AboutSettings({
         <div className="settings-about-hero-version">
           {t("settings.aboutVersion", { version: version?.version ?? "" })}
         </div>
-        <div className="settings-about-hero-meta">
-          protocol {version?.protocolVersion} · host {version?.hostVersion}
-        </div>
+        {settings?.developerMode === true && !remote ? (
+          <div className="settings-about-hero-meta">
+            protocol {version?.protocolVersion} · host {version?.hostVersion}
+          </div>
+        ) : null}
       </div>
-      {releases.length > 0 ? (
-        <SettingsCard title={t("updateCards.listTitle")} caption={t("updateCards.listCaption")}>
+      {releases.length > 0 && !remote ? (
+        <SettingsCard title={t("updateCards.listTitle")}>
           {releases.map((release) => (
             <SettingsRow
               key={release.id}
@@ -72,11 +77,8 @@ export function AboutSettings({
         settings={settings}
         saveSettings={saveSettings}
       />
-      <SettingsCard>
-        <SettingsRow
-          title={t("settings.startupGuide")}
-          description={t("settings.startupGuideDesc")}
-        >
+      {remote ? null : <SettingsCard>
+        <SettingsRow title={t("settings.startupGuide")}>
           <Button
             variant="secondary"
             data-action="replay-startup-guide"
@@ -90,10 +92,7 @@ export function AboutSettings({
             {t("settings.openLogs")}
           </Button>
         </SettingsRow>
-        <SettingsRow
-          title={t("settings.feedback")}
-          description={t("settings.feedbackDesc")}
-        >
+        <SettingsRow title={t("settings.feedback")}>
           <Button
             variant="secondary"
             onClick={() => void api.openFeedback().catch(() => undefined)}
@@ -101,9 +100,9 @@ export function AboutSettings({
             {t("settings.openFeedback")}
           </Button>
         </SettingsRow>
-      </SettingsCard>
+      </SettingsCard>}
 
-      {settings && (
+      {settings && !remote && (
         <DeveloperSection settings={settings} saveSettings={saveSettings} />
       )}
     </div>

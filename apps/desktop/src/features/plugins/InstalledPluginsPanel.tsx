@@ -18,6 +18,7 @@ import { GROUP_LABEL_KEYS, TEMPLATE_IDS, showsVerifiedBadge } from "./model";
 import { PluginRowDetails, RatingChip } from "./presentation";
 import type { PluginsPageModel } from "./usePluginsPage";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 
 export function InstalledPluginsPanel({
   t,
@@ -58,15 +59,19 @@ export function InstalledPluginsPanel({
                   <Button variant="primary" onClick={() => setTab("market")}>
                     {t("plugins.browseMarket")}
                   </Button>
-                  <Button variant="secondary" onClick={() => void loadDev()}>
-                    {t("plugins.loadDev")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => setTemplatePick(TEMPLATE_IDS[0])}
-                  >
-                    {t("plugins.newFromTemplate")}
-                  </Button>
+                  {isRemoteClient() ? null : (
+                    <>
+                      <Button variant="secondary" onClick={() => void loadDev()}>
+                        {t("plugins.loadDev")}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={() => setTemplatePick(TEMPLATE_IDS[0])}
+                      >
+                        {t("plugins.newFromTemplate")}
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             ) : installedGroups.length === 0 ? (
@@ -102,7 +107,7 @@ export function InstalledPluginsPanel({
                        * opening the plugin's own panel. A disabled plugin has
                        * neither, so it never carries a primary button.
                        */
-                      const canOpenPanel = plugin.enabled && !!plugin.ui?.panel;
+                      const canOpenPanel = plugin.enabled && !!plugin.ui?.panel && !isRemoteClient();
                       return (
                         <article
                           key={plugin.id}
@@ -123,7 +128,7 @@ export function InstalledPluginsPanel({
                               )}
                             </span>
                             <div className="plugins-row-title">
-                              <span className="plugins-row-name">{plugin.name}</span>
+                              <span className="plugins-row-name" title={plugin.id}>{plugin.name}</span>
                               {showsVerifiedBadge(plugin.marketplace) ? (
                                 <span
                                   className="plugins-verified"
@@ -143,10 +148,6 @@ export function InstalledPluginsPanel({
                           </div>
                           <div className="plugins-row-copy">
                             <div className="plugins-row-meta">
-                              <span className="plugins-row-id">{plugin.id}</span>
-                              <span className="plugins-dot" aria-hidden>
-                                ·
-                              </span>
                               <span>v{plugin.version}</span>
                               <RatingChip
                                 summary={reviewSummaries[plugin.id]}

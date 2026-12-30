@@ -1,4 +1,5 @@
-import { dialog } from "electron";
+import { app, dialog } from "electron";
+import { requireHostUpload } from "@pi-desktop/host-runtime";
 import { IPC, type ActivationScope } from "@pi-desktop/shared";
 import { isTemplateName, scaffold } from "@pi-desktop/plugin-devkit";
 import type { AgentExtensionBridge } from "../agent-extensions";
@@ -158,12 +159,12 @@ export function registerPluginIpc({
   // so no other window may relay into a plugin's headless entry.
   registrar.handleWithEvent(
     IPC.invoke.pluginRendererCall,
-    async (event, pluginId: unknown, method: unknown, args: unknown) => {
+    async (event, pluginId: unknown, method: unknown, args: unknown, userGesture: unknown) => {
       registrar.assertMainWindowSender(event);
       if (typeof pluginId !== "string" || !pluginId || typeof method !== "string" || !method) {
         throw rendererCallError("INVALID_ARGUMENT", "pluginId and method are required");
       }
-      return plugins.callRenderer(pluginId, method, args);
+      return plugins.callRenderer(pluginId, method, args, userGesture === true);
     },
   );
 
@@ -346,14 +347,17 @@ export function registerPluginIpc({
     return installed;
   });
 
-  handle(IPC.invoke.pluginInstallFromPackage, async () => {
+  handle(IPC.invoke.pluginInstallFromPackage, async (input: { uploadPath?: string } = {}) => {
     if (!host) throw new Error("host unavailable");
-    const result = await dialog.showOpenDialog({
-      properties: ["openFile"],
-      filters: [
-        { name: "PI Plugin", extensions: ["piplug", "zip"] },
-      ],
-    });
+    // A paired device uploads the package instead of choosing one here.
+    const result = input.uploadPath
+      ? { canceled: false, filePaths: [await requireHostUpload(process.env.PI_DESKTOP_DATA_DIR ?? app.getPath("userData"), input.uploadPath)] }
+      : await dialog.showOpenDialog({
+          properties: ["openFile"],
+          filters: [
+            { name: "PI Plugin", extensions: ["piplug", "zip"] },
+          ],
+        });
     if (result.canceled || !result.filePaths[0]) {
       return { canceled: true };
     }

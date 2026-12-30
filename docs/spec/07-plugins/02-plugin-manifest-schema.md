@@ -295,6 +295,9 @@ type PluginViewContrib = {
   order?: number; // ascending sort key in the plugin-views menu group, default 0
   acceptsTranscriptSelection?: boolean; // add a selected-text action to the transcript menu
   placement?: "workPanel" | "sidebar"; // where the view lives, default "workPanel"
+  layout?: "focus" | "wideSplit" | "split"; // workPanel only: initial dock presentation
+  sidebarEntry?: boolean; // workPanel only: add a local-session shortcut, not a page
+  dockTarget?: string; // sidebar only: sibling workPanel view ID, with the sidebar page as fallback
   scope?: "global" | "project" | "session"; // one page per app / project / conversation, default "global"
 };
 
@@ -493,6 +496,13 @@ type PluginPermission =
  | "agent.tool.register"
  | "agent.prompt.inject"
  | "agent.complete"
+ | "agent.run"
+ | "agent.run.mcp"
+ | "agent.run.session"
+ | "agent.run.project"
+ | "agent.run.project.write"
+ | "agent.run.tools"
+ | "agent.run.delegate"
  | "agent.modelContext"
  | "agent.extension"
  | "composer.transform"
@@ -790,11 +800,15 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
     `zh-CN`. `views[].icon` is **not** validated against the token list: an
     unknown token degrades to a letter tile, so refusing one would break a
     plugin over a cosmetic detail. The packaging check warns about it instead.
-    `views[].placement`, when present, must be `workPanel` or `sidebar`, and
-    `views[].scope` must be `global`, `project`, or `session`; any other value
-    rejects the manifest. A `sidebar` view cannot set
-    `acceptsTranscriptSelection: true`, since the transcript is not on screen
-    beside it
+    `views[].placement`, when present, must be `workPanel` or `sidebar`;
+    `views[].scope` must be `global`, `project`, or `session`. `views[].layout`,
+    when present, must be `focus`, `wideSplit`, or `split` (the old boolean
+    `wideSplit` field is removed); layout and a boolean `sidebarEntry` require
+    work panel placement. `views[].dockTarget` is sidebar only and must name
+    a valid view id of the same plugin, never itself; the host resolves it
+    against the plugin's work panel views and falls back to the sidebar page.
+    A `sidebar` view cannot set `acceptsTranscriptSelection: true`, since the
+    transcript is not on screen beside it. Any other value rejects the manifest
 
 18. `contributes.globalShortcuts` allows at most 8 entries and needs
    `keyboard.globalShortcut`. Each `id` matches

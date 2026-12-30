@@ -18,6 +18,7 @@
  */
 
 import { formatSessionLink, parseSessionLinkToken } from "@pi-desktop/shared";
+import type { Data, Processor } from "unified";
 import {
   CHAT_LINK_SCAN_LIMITS,
   createChatLinkScanBudget,
@@ -109,7 +110,7 @@ function encodeWindowsPathForHref(path: string): string {
     : path;
 }
 
-function normalizeMarkdownFilePath(url: string): string {
+function normalizeMarkdownFilePath(url: string, kind: "link" | "image" = "link"): string {
   // Convert file URLs to references before sanitization, never native links.
   // Main still verifies the resulting path against its allowed roots.
   if (/^file:/i.test(url)) {
@@ -118,6 +119,8 @@ function normalizeMarkdownFilePath(url: string): string {
       if (file.hostname && file.hostname !== "localhost") return url;
       if (file.search || file.hash) return url;
       const pathname = decodeURIComponent(file.pathname);
+      // An encoded separator or a normalized dot segment can hide a network path.
+      if (kind === "image" && (/^\/[\\/]/.test(pathname) || /[\0\r\n]/.test(pathname))) return url;
       const path = /^\/[A-Za-z]:\//.test(pathname) ? pathname.slice(1) : pathname;
       const filePath = parseFileRefPosition(path) ? stripLineRef(path) : path;
       if (!isAbsoluteFilePath(filePath) || !isLikelyFilePath(filePath)) return url;
@@ -487,7 +490,16 @@ const SKIP_MDAST = new Set([
   "html",
 ]);
 
+type MarkdownExtension = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>;
+type MarkdownHandler = NonNullable<MarkdownExtension["exit"]>[string];
+
 function normalizeMarkdownLinkDestination(node: MdastNode, source?: string): void {
+  // Inline images bypass reference definitions. Convert only local file URLs
+  // here; remarkLocalImagePaths already handles ordinary absolute paths.
+  if (node.type === "image" && typeof node.url === "string" && /^file:\/\/(?:localhost)?\//i.test(node.url)) {
+    node.url = normalizeMarkdownFilePath(node.url, "image");
+    return;
+  }
   if ((node.type === "link" || node.type === "definition") && typeof node.url === "string") {
     const restored = restoreWindowsMarkdownDestination(node, source) ?? node.url;
     node.url = normalizeMarkdownFilePath(restored);
@@ -622,7 +634,41 @@ export function remarkChatFileLinks(
   root?: string | null,
   baseDir?: string | null,
 ) {
-  return function remarkChatFileLinksPlugin() {
+  return function remarkChatFileLinksPlugin(this: Processor) {
+    const extensions = this.data("fromMarkdownExtensions") ?? [];
+    let windowsPath = false;
+    const enterDestination: MarkdownHandler = function (token) {
+      windowsPath = this.stack[this.stack.length - 1].type !== "image" &&
+        /^(?:[A-Za-z]:\\(?!\\)|\\\\[^\\])/.test(this.sliceSerialize(token));
+      this.buffer();
+    };
+    const exitDestination: MarkdownHandler = function () {
+      const url = this.resume();
+      const node = this.stack[this.stack.length - 1];
+      if (node.type === "link" || node.type === "definition" || node.type === "image") node.url = url;
+      windowsPath = false;
+    };
+    extensions.push({
+      enter: {
+        resourceDestinationString: enterDestination,
+        definitionDestinationString: enterDestination,
+      },
+      exit: {
+        resourceDestinationString: exitDestination,
+        definitionDestinationString: exitDestination,
+        characterEscapeValue(token) {
+          const node = this.stack[this.stack.length - 1];
+          // Preserve path separators before punctuation while CommonMark parses the destination.
+          if (
+            windowsPath &&
+            node.type === "text" &&
+            (this.sliceSerialize(token) !== "\\" || node.value === "")
+          ) node.value += "\\";
+          this.config.exit.data.call(this, token);
+        },
+      },
+    });
+    this.data("fromMarkdownExtensions", extensions);
     return (tree: MdastNode, file?: MarkdownFileLike) => {
       linkifyMdastTree(tree, root, baseDir, markdownSourceOf(file));
     };

@@ -826,6 +826,15 @@ export const PLUGIN_VIEW_ICONS = [
 
 export type PluginViewIcon = (typeof PLUGIN_VIEW_ICONS)[number];
 
+/** Payload for pluginBridge.invoke("view.setLayout", request). */
+export type PluginViewLayoutRequest =
+  | { mode: "focus" | "split" | "exit" | "trial" }
+  | { mode: "edit"; width?: number };
+/** Payload for pluginBridge.invoke("view.setPlacement", request). */
+export type PluginViewPlacementRequest = { placement: "docked" | "detached" };
+/** Payload of the `view:placement` event. */
+export type PluginViewPlacementEvent = { placement: "docked" | "detached" };
+
 /** User-selected transcript text sent to a single docked view. */
 export type PluginViewSelection = { sessionId: string; text: string };
 
@@ -856,6 +865,23 @@ export type PluginViewContrib = {
    */
   placement?: PluginViewPlacement;
   /**
+   * Initial work panel presentation. `focus` maximizes the dock and hides the
+   * sidebar; `wideSplit` opens the widest temporary split that keeps chat
+   * visible; `split` keeps chat alongside the dock. Work panel only.
+   */
+  layout?: PluginViewLayout;
+  /** Offer a work panel shortcut alongside sidebar pages. */
+  sidebarEntry?: boolean;
+  /**
+   * Sidebar views only. Names another view of the same plugin (a plugin-local
+   * view id, never a cross-plugin id) to open in the work panel instead. When
+   * a local session is active, the sidebar entry opens that work panel view;
+   * without a session the entry keeps its normal sidebar page. The host
+   * resolves the target against the plugin's available work panel views and
+   * falls back to the normal entry when it cannot be opened.
+   */
+  dockTarget?: string;
+  /**
    * How many live instances of the view exist, and so which context one
    * instance serves. `"global"` (default) keeps one page for the whole app;
    * `"project"` keeps one page per project, so switching between
@@ -871,6 +897,8 @@ export const PLUGIN_VIEW_PLACEMENTS = ["workPanel", "sidebar"] as const;
 export const PLUGIN_VIEW_SCOPES = ["global", "project", "session"] as const;
 export type PluginViewScope = (typeof PLUGIN_VIEW_SCOPES)[number];
 export type PluginViewPlacement = (typeof PLUGIN_VIEW_PLACEMENTS)[number];
+export const PLUGIN_VIEW_LAYOUTS = ["focus", "wideSplit", "split"] as const;
+export type PluginViewLayout = (typeof PLUGIN_VIEW_LAYOUTS)[number];
 
 export type PluginCommand = {
   id: string;
@@ -933,8 +961,24 @@ export type PluginTool = {
 };
 
 export type PluginToolExecContext = {
+  /** Root managed session, including for delegated calls. */
   sessionId?: string;
+  /**
+   * Delegation instance ID for a delegated call, assigned by the host; absent
+   * on root calls.
+   */
+  agentId?: string;
+  /**
+   * Trusted role name recorded by the host for a delegated call; absent on
+   * root calls or when the delegation has no role.
+   */
+  agentRole?: string;
+  runId?: string;
+  projectId?: string;
+  /** Originating root turn, even if a background task outlives it. */
   turnId?: string;
+  /** Runtime ID of this tool call, not the parent Task call or transport request. */
+  toolCallId?: string;
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
   modelKey?: string;
@@ -1012,6 +1056,107 @@ export type PluginCompleteResult = {
     outputTokens: number;
     totalTokens: number;
   };
+};
+
+/** Thinking levels accepted by headless plugin runs. Availability depends on the model. */
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type PluginRunEvent = {
+  runId: string;
+  type: "text" | "turn" | "tool" | "state" | "delegate";
+  text?: string;
+  name?: string;
+  turn?: number;
+  state?: string;
+  target?: string;
+};
+
+export type PluginRunInput = {
+  action?: "start";
+  agentId?: string;
+  /** Headless runs do not activate Plan, Goal, or arbitrary extensions. */
+  mode?: "agent";
+  /** May restrict the run; never grants write access. */
+  permissionMode?: "readOnly" | "acceptEdits";
+  modelKey: string;
+  thinkingLevel?: ThinkingLevel;
+  /** The entire initial message context, in order. No active chat is inherited. */
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  system?: string;
+  /** Optional workflow group for provider prompt caching, not a conversation ID. */
+  cacheKey?: string;
+  /** Explicit tool names. Defaults to no tools; tool authorization still applies. */
+  tools?: string[];
+  /** Maximum model turns, an integer from 1 through 32 (default: 8). */
+  maxTurns?: number;
+  maxTokens?: number;
+  /** Run-wide time budget in milliseconds, an integer from 1 through 300000 (default: 120000). */
+  timeoutMs?: number;
+  /** Opt in to saving a temporary chat. Requires the separate `session.import` grant. */
+  keepTemporaryChat?: boolean;
+  background?: boolean;
+  session?: {
+    id?: string;
+    projectId?: string;
+    persist?: boolean;
+    visible?: boolean;
+    title?: string;
+  };
+  scope?: { readOnly?: boolean; paths?: string[]; targets?: string[] };
+  context?: {
+    projectInstructions?: boolean;
+    skills?: string[];
+    memory?: boolean;
+    defaultPrompt?: boolean;
+  };
+  attachments?: { mimeType: string; data: string }[];
+  onEvent?: (event: PluginRunEvent) => void;
+};
+
+export type PluginRunResult = {
+  runId: string;
+  sessionId?: string;
+  /** A save error is separate from the outcome of the run. */
+  saveError?: string;
+  /** Sanitized terminal failure. Never contains raw provider or tool messages. */
+  error?: {
+    code: string;
+    stage: "setup" | "context" | "model" | "validation" | "tool" | "finalize";
+    retryable: boolean;
+    toolName?: string;
+    turn?: number;
+  };
+  recoveredToolErrors?: number;
+  retryCount?: number;
+  /** Accepted sends that never reached a model dispatch. */
+  pendingMessageCount?: number;
+  undeliveredMessageIds?: string[];
+  text: string;
+  stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
+  turns: number;
+  toolCalls: number;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    /** Some usage was not reported by the provider. An explicit zero is still a report. */
+    incomplete: boolean;
+  };
+};
+
+export type PluginRunControl =
+  | { action: "stop" | "pause" | "resume" | "status"; runId: string }
+  | { action: "send"; runId: string; messages: { role: "user"; content: string }[] };
+
+export type PluginRunStatus = {
+  runId: string;
+  /** Returned in message order by send; acceptance does not guarantee dispatch. */
+  acceptedMessageIds?: string[];
+  agentId?: string;
+  sessionId?: string;
+  state: "queued" | "running" | "paused" | "stopping" | "finished";
+  result?: PluginRunResult;
 };
 
 export type PluginServiceContext = {
@@ -1241,6 +1386,20 @@ export type PluginAppearance = {
 /** Built-in theme preference, or a registered `plugin:<pluginId>:<themeId>` id. */
 export type AppThemePreferenceId = "system" | "light" | "dark" | `plugin:${string}`;
 
+/** Coordinates are CSS pixels in a synthetic scene, never a user's page. */
+export interface PluginThemePreviewInput {
+  action: "render" | "components" | "inspect" | "interact" | "hitTest" | "dispose" | "validate" | "capabilities";
+  css?: string;
+  base?: "dark" | "light";
+  scene?: string;
+  width?: number;
+  height?: number;
+  component?: string;
+  states?: string[];
+  x?: number;
+  y?: number;
+}
+
 /** Runtime theme payload for `pi.themes.upsert`. Sanitized with the load-time rules. */
 export type PluginThemeUpsertInput = {
   /** Local theme id (same rules as `contributes.themes[].id`). */
@@ -1263,6 +1422,8 @@ export type PluginAppCapabilities = {
   sessionUserMessagePersisted?: boolean;
   composerSuggestionCandidates?: boolean;
   composerSessionSuggestions?: boolean;
+  /** Host brings the main window forward for a click-originated `session/open`. */
+  sessionOpenActivatesWindow?: boolean;
 };
 
 
@@ -1277,6 +1438,7 @@ type PluginObservedSessionEvents = {
   "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
   "session:turnStarted": PluginSessionTurnStarted;
   "session:userMessagePersisted": PluginSessionUserMessagePersisted;
+  "session:referencesSubmitted": PluginSessionUserMessagePersisted & { references: readonly string[] };
 };
 
 export type PluginHostApi = {
@@ -1295,6 +1457,9 @@ export type PluginHostApi = {
   };
   /** Runtime theme registry for the calling plugin only (`ui.theme`). */
   themes: {
+    /** Synthetic fixtures only; requires ui.theme. */
+    preview?: (input: PluginThemePreviewInput) => Promise<Record<string, unknown>>;
+    trial?: (themeId: string) => Promise<{ confirmed: boolean }>;
     upsert: (input: PluginThemeUpsertInput) => Promise<void>;
     remove: (themeId: string) => Promise<void>;
     list: () => Promise<PluginThemeSummary[]>;
@@ -1457,11 +1622,15 @@ export type PluginHostApi = {
      */
     list: (pathFromRoot: string, options?: PluginFsReadOptions) => Promise<PluginFsEntry[]>;
     remove: (pathFromRoot: string) => Promise<void>;
-    /**
-     * Ask the user to point at a directory, which becomes the root for this
-     * run's `userSelected` rules. Nothing is remembered across restarts —
-     * the grant lives exactly as long as the process.
-     */
+    /** Process-only, independent grants. Both fs modes must declare userSelected. */
+    projectRoot: (
+      input:
+        | { kind: "workspace" }
+        | { kind: "choose" }
+        | { kind: "check"; id: string }
+        | { kind: "release"; id: string },
+    ) => Promise<{ id: string; path: string } | null>;
+    /** Pick this run's shared userSelected root; nothing survives restart. */
     requestDirectory: () => Promise<{ path: string; name: string } | null>;
   };
   agent: {
@@ -1469,6 +1638,12 @@ export type PluginHostApi = {
     setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
+    /** Start or control an isolated, bounded run owned by this plugin. Requires `agent.run`. */
+    run: {
+      (input: PluginRunInput & { background?: false }): Promise<PluginRunResult>;
+      (input: (PluginRunInput & { background: true }) | PluginRunControl): Promise<PluginRunStatus>;
+      (input: PluginRunInput | PluginRunControl): Promise<PluginRunResult | PluginRunStatus>;
+    };
   };
   models: {
     list: () => Promise<PluginModelInfo[]>;
@@ -1680,6 +1855,13 @@ export const PLUGIN_PERMISSIONS = [
   "agent.tool.register",
   "agent.prompt.inject",
   "agent.complete",
+  "agent.run",
+  "agent.run.mcp",
+  "agent.run.session",
+  "agent.run.project",
+  "agent.run.project.write",
+  "agent.run.tools",
+  "agent.run.delegate",
   "agent.modelContext",
   "composer.transform",
   // One dismissible line in the composer's placeholder layer. A grant here can
@@ -2423,6 +2605,29 @@ export function validateContributions(
     }
     if (view.placement !== undefined && !(PLUGIN_VIEW_PLACEMENTS as readonly unknown[]).includes(view.placement)) {
       return `view "${view.id}" placement must be one of: ${PLUGIN_VIEW_PLACEMENTS.join(", ")}`;
+    }
+    if (view.layout !== undefined && !(PLUGIN_VIEW_LAYOUTS as readonly unknown[]).includes(view.layout)) {
+      return `view "${view.id}" layout must be one of: ${PLUGIN_VIEW_LAYOUTS.join(", ")}`;
+    }
+    if (view.sidebarEntry !== undefined && typeof view.sidebarEntry !== "boolean") {
+      return `view "${view.id}" sidebarEntry must be a boolean`;
+    }
+    if (view.placement === "sidebar" && (view.layout !== undefined || view.sidebarEntry !== undefined)) {
+      return `view "${view.id}" layout and sidebarEntry require workPanel placement`;
+    }
+    if (view.dockTarget !== undefined) {
+      if (view.placement !== "sidebar") {
+        return `view "${view.id}" dockTarget is only supported in the sidebar`;
+      }
+      if (
+        typeof view.dockTarget !== "string" ||
+        !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(view.dockTarget)
+      ) {
+        return `view "${view.id}" dockTarget must be a valid view id of this plugin`;
+      }
+      if (view.dockTarget === view.id) {
+        return `view "${view.id}" dockTarget cannot point to itself`;
+      }
     }
     if (view.scope !== undefined && !(PLUGIN_VIEW_SCOPES as readonly unknown[]).includes(view.scope)) {
       return `view "${view.id}" scope must be one of: ${PLUGIN_VIEW_SCOPES.join(", ")}`;

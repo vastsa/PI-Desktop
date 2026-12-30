@@ -80,8 +80,12 @@ export function ProcessActivityGroup({
         inert={!open}
         {...disclosure.bodyEvents}
       >
-        {grouped ? <DisclosureCollapseRail label={t("chat.collapseActivityGroup")} onCollapse={disclosure.collapse} /> : null}
-        <DisclosureScope disclosure={disclosure} open={open}>{children}</DisclosureScope>
+        {open ? (
+          <>
+            {grouped ? <DisclosureCollapseRail label={t("chat.collapseActivityGroup")} onCollapse={disclosure.collapse} /> : null}
+            <DisclosureScope disclosure={disclosure} open={open}>{children}</DisclosureScope>
+          </>
+        ) : null}
       </div>
     </div>
   );

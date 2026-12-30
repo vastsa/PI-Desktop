@@ -97,14 +97,14 @@ export function useAutomaticDisclosure(
    */
   const { reading, ownsReading, claimReading, holdReading } = useReadingHold(bodyRef);
 
-  // A pending reveal is the derived default, so the first paint (and SSR)
-  // already shows the row the transcript search asked to open.
-  const derivedOpen = revealRequest !== undefined && choice?.revealRequest !== revealRequest
-    ? true
-    : automaticOpen;
+  // A pending reveal outranks even an explicit close, during render: closed
+  // levels do not mount their content, and the transcript search looks for its
+  // row in the same commit that carries the request.
+  const pendingReveal = revealRequest !== undefined && choice?.revealRequest !== revealRequest;
+  const derivedOpen = pendingReveal || automaticOpen;
   // An explicit choice is authoritative. Without one, a reader inside the level
   // defers an automatic close without changing what the default would be.
-  const requestedOpen = choice ? choice.open : (derivedOpen || reading);
+  const requestedOpen = pendingReveal || (choice ? choice.open : (derivedOpen || reading));
   const open = requestedOpen && scope.visible;
 
   const currentOpen = useRef(open);
@@ -132,12 +132,17 @@ export function useAutomaticDisclosure(
 
   // Completion must not hide keyboard focus or an active text selection. The
   // reader can arrive without the pointer/focus events above (find in page,
-  // restored selection), so the transition checks the DOM itself.
+  // restored selection), so the transition checks the DOM itself. The check
+  // runs during render, before the commit drops the content: an automatic
+  // close unmounts what it hides, so a post-commit check would already have
+  // lost the focused node.
   const previousDerived = useRef(derivedOpen);
+  if (!choice && previousDerived.current && !derivedOpen && !reading && ownsReading()) {
+    holdReading();
+  }
   useLayoutEffect(() => {
-    if (!choice && previousDerived.current && !derivedOpen && ownsReading()) holdReading();
     previousDerived.current = derivedOpen;
-  }, [choice, derivedOpen, holdReading, ownsReading]);
+  }, [derivedOpen]);
 
   const setManualOpen = useCallback((next: boolean) => {
     scope.claim();

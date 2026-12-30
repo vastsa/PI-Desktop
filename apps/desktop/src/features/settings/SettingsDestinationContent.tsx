@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ShortcutPlatform } from "@pi-desktop/shared";
 import type { useAppStore } from "../../stores/app-store";
@@ -40,10 +41,13 @@ const SETTINGS_BACKED_TABS: ReadonlySet<SettingsTab> = new Set<SettingsTab>([
 export function SettingsDestinationContent({
   tab,
   tabHidden = false,
+  projects,
 }: {
   tab: SettingsTab;
   /** The destination is hidden in this build/mode and must not render. */
   tabHidden?: boolean;
+  /** Stands in for the Projects destination where Desktop's own does not apply. */
+  projects?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { settings, saveSettings, recovering, recoveryFailed, recoverSettings } =
@@ -123,7 +127,7 @@ export function SettingsDestinationContent({
 
       {tab === "instructions" && <AgentInstructionsSection />}
 
-      {tab === "projects" && <ProjectsPage />}
+      {tab === "projects" && (projects ?? <ProjectsPage />)}
 
       {tab === "sync" && !tabHidden && <ConfigSyncPage />}
 

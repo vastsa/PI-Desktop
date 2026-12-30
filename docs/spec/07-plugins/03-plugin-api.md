@@ -684,7 +684,7 @@ pi.agent.registerTool(tool: {
  risk: "low"|"medium"|"high"
  schema: unknown
  planSafeActions?: readonly string[]
- execute: (args: unknown, ctx: ToolExecContext) => Promise<unknown>
+ execute: (args: unknown, ctx?: PluginToolExecContext) => Promise<unknown> | unknown
 }): Promise<void>
 
 pi.agent.unregisterTool(name: string): Promise<void>
@@ -701,9 +701,11 @@ The declaration is an author assertion of read-only behavior, not a side-effect
 sandbox (ADR 0211).
 
 ```ts
-type ToolExecContext = {
- sessionId: string
+type PluginToolExecContext = {
+ sessionId?: string
  turnId?: string
+ agentId?: string
+ toolCallId?: string
  mode?: "agent" | "plan" | "goal"
  /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
  modelKey?: string
@@ -713,8 +715,18 @@ type ToolExecContext = {
 }
 ```
 
-`turnId` is populated for host-driven turns and matches the `turnId` of the
-corresponding `session:turnEnded` event (§5).
+For managed tool calls, `sessionId` and `turnId` identify the root session and
+originating turn, matching `session:turnStarted` and `session:turnEnded` (§5).
+A background Task can call tools after that turn ends. Its `agentId` is the
+existing delegation ID for this run, not a role name or a stable identity across
+resumes. Root calls have no `agentId`. `toolCallId` identifies this runtime tool
+call, not the parent Task call, plugin invocation, or transport request.
+
+These identifiers come from the host, never from tool arguments. Treat missing
+IDs as unavailable on older hosts or outside managed dispatch. Correlation
+does not grant session access or event subscriptions: `session:turnStarted`
+requires `session.observe` and project scope; `session:turnEnded` needs no
+additional permission.
 
 `PluginToolExecContext.mode` is the Host-resolved plugin policy, not the
 Composer selection. Agent and built-in PTC both deliver `agent`; PTC changes
@@ -1313,6 +1325,134 @@ answers with whichever code the failing service classified, in the same
 `data.errorCode` → `errorCode` → `code` precedence every other host boundary
 uses.
 
+### agent.run (requires `agent.run`)
+
+`pi.agent.run` uses the user's configured model without disclosing credentials.
+`PluginRunInput` is the start options type, with `action: "start"` optional.
+A foreground start (omitted or `false` `background`) resolves to
+`PluginRunResult`; `background: true` and all `PluginRunControl` actions return
+`PluginRunStatus`. A dynamic boolean produces the union in TypeScript.
+`modelKey` is required, including when continuing a stored session.
+
+- `messages` is ordered `{ role: "user" | "assistant", content: string }`
+  input. No active chat, Desktop prompt, project instructions, skills, memory,
+  or extension context is inherited. Use `system`, `context` (`defaultPrompt`,
+  `projectInstructions`, `skills`, `memory`), and image `attachments` for
+  explicit input. `thinkingLevel` accepts `off`, `minimal`, `low`, `medium`,
+  `high`, `xhigh`, and `max` subject to model support. Only `mode: "agent"`
+  is supported. `permissionMode: "readOnly"` restricts the run; `"acceptEdits"`
+  grants no write privileges. No Plan/Goal, arbitrary extension loading, or
+  automatic `onModelContext` hook is supported.
+- `tools` defaults to none. `Read`, `Glob`, `Grep`, `Write`, and `Edit` may
+  use run-owned scratch storage. Project access requires `agent.run.project`;
+  writes also require `agent.run.project.write`. `scope.readOnly` and relative
+  `scope.paths` constrain native file tools, not side effects of external tools.
+  `context.projectInstructions`, `context.skills`, and `context.memory` need
+  an authorized project and unrestricted path scope, including on session
+  continuation. `context.skills` accepts up to 16 explicitly named, enabled
+  project-local skills.
+- The caller's manifest-declared low-risk tools require `agent.run.tools`
+  and `agent.tool.register`. Name them with `pluginToolName(pluginId, toolName)`;
+  for its declared MCP tools use `pluginToolName(pluginId, pluginMcpToolKey(
+  serverId, toolName))`. MCP still requires `agent.run.mcp` and the matching
+  local or remote transport grant. Other plugins' tools, user-configured MCP,
+  shell, desktop control, and interactive approvals are unavailable. Background
+  plugin tool bodies may call only `pi.plugin.getSettings`; no nested runs or
+  controls. Tool context can carry `agentId`, `runId`, and `projectId`.
+- `session.persist: true` requires `agentId` and `agent.run.session`; continue
+  by passing the same `agentId` and that plugin-owned persistent `session.id`.
+  Agent IDs identify the plugin's bots, not separate security principals.
+  `session.projectId` binds the project, `session.title` names a new session,
+  and `session.visible: true` requires a registered local project and
+  `session.import`. Use the saved session ID only after a successful save.
+  A visible transcript edited outside the broker cannot be resumed by the
+  plugin. Existing file restrictions may be narrowed but not widened.
+  Alternatively,
+  `keepTemporaryChat: true` uses `session.import` to save one visible temporary
+  chat and cannot be combined with `session`. No history is saved by default.
+  Saved history keeps completed assistant replies before queued follow-ups.
+  Uninstall removes the plugin's hidden sessions, not user-visible chats.
+  `saveError` is separate from the outcome. `SAVE_FAILED` indicates a save
+  failure; `SAVE_UNKNOWN` means cancellation or host replacement interrupted
+  confirmation. Never automatically retry: the write may have committed and
+  retries can repeat external effects. `REFRESH_FAILED` retains the confirmed
+  session ID. Provider output truncation reports `max_tokens` even when the
+  caller omits `maxTokens`; truncated tool calls are never dispatched.
+- `onEvent` receives `PluginRunEvent` (`text`, `turn`, `tool`, `state`, or
+  `delegate`), with `runId` and optional `text`, `name`, `turn`, `state`, and
+  `target`. The event-only tool `Delegate` takes `{ target, text }` and
+  requires explicit selection, `agent.run.delegate`, `agentId`, `onEvent`,
+  and a target in `scope.targets`. For incoming collaboration, the owning
+  plugin receives the event and orchestrates follow-up outside the tool
+  callback. The host does not start another agent, invoke a recursive callback,
+  transfer permissions, or route to a user conversation.
+
+**Controls.** Pass `{ action: "stop" | "pause" | "resume" | "status", runId }`
+or `{ action: "send", runId, messages }` for a run owned by the caller.
+`send` queues user text only and does not mutate an active model request.
+Its `acceptedMessageIds` correspond to the submitted messages in order. Acceptance
+is not dispatch: if a run ends before the next model dispatch, the result
+reports `pendingMessageCount` and `undeliveredMessageIds`. Undispatched follow-ups
+are not saved. Sends after the last available dispatch and sends or pauses
+during finalization are rejected. Stopping during save may interrupt confirmation
+(`SAVE_UNKNOWN`), but cannot overwrite a settled execution outcome. Cleanup
+cannot change it either.
+Pause is cooperative at the next model/tool boundary. Status includes `runId`,
+optional `agentId` and `sessionId`, `state` (`queued`, `running`, `paused`,
+`stopping`, `finished`), and optional final `result`. The last 32 finished
+background results are retained in memory for up to 10 minutes. Active runs
+are not restarted when the app restarts.
+
+**Limits.** Each plugin can run two tasks concurrently and start up to eight
+per rolling 60 seconds. Excess starts queue, up to 32. Active and queued
+requests share a 32 MiB base64 image limit per plugin. Exceeding either bound rejects
+with `RATE_LIMITED`.
+
+| Input | Limit |
+| --- | --- |
+| `messages` | 1–512 messages, 200,000 total content characters; only `user` messages for `send` |
+| `system` / `cacheKey` | At most 32,768 characters / 1–256 characters when present |
+| `tools` | Up to 32 unique names, each 1–128 ASCII letters, digits, dots, underscores, or hyphens |
+| IDs | 1–128 characters from the same ASCII set |
+| Image `attachments` | Up to 8 PNG, JPEG, WebP, or GIF images; 8 MiB total base64-encoded data |
+| `maxTurns` | Integer 1–32, default 8 |
+| `maxTokens` | Optional positive safe integer; cumulative token budget. Estimates fill missing usage for admission, not reported counters. An in-flight request can overshoot. |
+| `timeoutMs` | Integer 1–300,000, default 120,000; includes queueing and pauses |
+
+Invalid input rejects with `INVALID_ARGUMENT`; missing grants or ineligible
+tools are denied. Authorization, scope, and liveness are rechecked at dispatch.
+Timeout, stop, revocation, and unload stop further dispatch and release run-owned
+resources. Cleanup cannot undo external effects.
+
+**Caching and results.** `cacheKey` partitions provider prompt caching by
+workflow, not conversation identity. The default group is stable per plugin, agent, project,
+host user configuration, and model route. Supported routes may reuse request
+prefixes; they never restore past messages, responses, tool results, or
+provider conversation state. Opt-outs are honored and hits are not guaranteed.
+`PluginRunResult` includes `runId`, `text`, `stopReason` (`completed`,
+`max_turns`, `max_tokens`, `timeout`, `denied`, `failed`, or `cancelled`),
+model `turns`, `toolCalls`, and aggregate provider `usage`. Optional cache
+counters include explicit zero; `usage.incomplete` flags missing reports.
+A saved run can also report `sessionId` and `saveError`.
+
+Failures may include `error` with a sanitized `code`, `stage`, `retryable` and
+optional `toolName` and `turn`. This is diagnostic information, not permission
+to replay an entire run. Optional `recoveredToolErrors` and `retryCount` count
+recoverable tool errors and model request retries. Invalid arguments and
+known local file errors (missing input, invalid pattern, oversized read or
+non-unique edit match) can be returned to the model as tool errors. Authorized
+siblings still execute in order. Three consecutive identical failures stop
+the run. Undeclared tools, repeated call IDs, revocation and ambiguous writes
+are terminal. The host may retry a replayable model request at most twice on
+transient rate limiting or confirmed connection failures before delivery.
+Known billing or quota exhaustion is not retryable. A Retry-After delay over
+30 seconds returns the original response instead of waiting or retrying early.
+A failed host authorization check blocks dispatch; only explicit denial is
+reported as a permission error.
+It never retries a partially consumed response or replays tools.
+
+See [E2E coverage](../06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
+
 ### clipboard / shell
 ```ts
 pi.clipboard.readText(): Promise<string>
@@ -1618,6 +1758,20 @@ open an existing durable session. Plugin-originated `session/create` and
 `agent/prompt` calls refresh session state without changing the active
 renderer session; `session/open` is explicit navigation.
 
+To bring the main window forward, begin the panel/widget/view bridge call or
+renderer slot `plugin.call` directly from trusted UI input. In the plugin's
+`onPanelInvoke` or `onRendererCall` handler, start `pi.desktop.invoke` before
+yielding to asynchronous work. You can await the navigation itself; an open
+started later from a timer, I/O callback, or promise continuation instead
+navigates in the background, even if the original handler is still pending.
+When the target resolves successfully, the host restores, shows, and focuses
+the main window (waiting for the renderer as needed) before delivering one
+selection event. MCP, agent tools, and unrelated operations remain
+focus-neutral. Invalid IDs, permission refusals, and failed opens do not
+select a session or activate the window. A plugin can feature-detect this
+with `(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`;
+the resolved `pi.desktop.invoke` promise is the UI receipt.
+
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's
 pending ask-tool and tool permission requests, the same payload the renderer
@@ -1867,6 +2021,18 @@ Delivered today:
   `pi.app.getCapabilities()` may be absent; on supporting hosts
   `sessionUserMessagePersisted` is true for callers granted `session.observe`.
   `session:turnEnded` is unchanged.
+- `session:referencesSubmitted` — separate optional process event after the
+  eligible persisted user message, with the same IDs plus `references`.
+  Only the active owning renderer plugin holding `renderer.extension` and
+  `session.observe` receives its own distinct `kind:uuid-v4` IDs from
+  `[[pi-ref:plugin.id:kind:uuid-v4]]` in the original submission. No free
+  text or attachments. Use lowercase ASCII; at most 128 IDs per owner and
+  64 owners. Treat these as untrusted lookup keys, **never** as authority.
+  Bind a plugin-issued grant to session, turn, revision, scope and expiry.
+  For delegated plugin tool calls `ctx.agentId` identifies the delegation, not
+  the role. `ctx.agentRole` is the role recorded by the live sidecar, never a
+  tool argument. Do not treat an unknown role as the main caller. Managed runs
+  retain their agent identity. `ctx.toolCallId` identifies an individual call.
 - `session:turnEnded` — payload is
   `{ sessionId: string; turnId: string; reason: "completed" | "aborted" | "error" }`,
   sent once per host turn at the end of its teardown, after the durable
@@ -1912,6 +2078,9 @@ export async function onModelContext(
   context: { signal: AbortSignal },
 ): Promise<{ text: string } | void> { /* ... */ }
 ```
+
+This hook is for managed chat turns; headless `pi.agent.run` does not invoke
+it, including when a run uses a persistent session.
 
 The managed session's first model request freezes the contributions for that
 durable turn. Up to eight eligible plugins are asked in parallel; each answer
@@ -1992,6 +2161,46 @@ next to New task / Scheduled tasks / Plugin market, that opens the view as a
 full page in the center area; the host draws that page's header (icon, title,
 plugin name), and a sidebar view is never offered as a work panel tab.
 
+A work panel view can independently declare `sidebarEntry: true` for a shortcut
+in local conversations and `layout: "focus"` to collapse the sidebar and maximize
+the dock on activation. Neither field is valid on a sidebar page. The shortcut
+opens the same tab as `pi.ui.revealView`, not a separate page or window.
+
+An attached focus view with `ui.view` can call
+`await window.pluginBridge.invoke("view.setLayout", { mode: "split" })`.
+`split` shows chat alongside the tab with the original widths and sidebar state;
+`focus` returns to the maximized dock; `exit` closes this tab and restores the
+previous layout. The host maximize button also switches between split and focus.
+Repeated reveals preserve the current mode and original snapshot. Switching tabs
+or sessions respects the new selection. Hidden, stale and detached callers cannot
+target a view. Resolution indicates dispatch, not completion of host animations.
+
+The same `view.setLayout` invocation accepts these editor operations:
+
+- `{ mode: "edit" }` leaves chat visible, collapses the sidebar and allocates
+  the remaining width after reserving 450 CSS pixels for chat. A user resize
+  takes precedence on later opens. `{ mode: "edit", width: 720 }` requests a
+  positive finite width in CSS pixels, clamped by the host column budget. Only
+  an attached, visible, active instance of the calling plugin may size itself;
+  neither a target id nor a session can be supplied by the page. Repeating
+  `edit` without a width does not override a user resize. A script that runs
+  before attachment can subscribe to `view:visible` (`{ visible: true }`)
+  to request its initial layout once the native view is attached.
+- `{ mode: "trial" }` shows the sidebar and requests a temporary 360px dock.
+  Send `edit` after **every** trial outcome. Trial widths never become user
+  preferences. The editor shares its width across ordinary tabs and sessions;
+  closing the editor, disabling it or detaching restores the original layout.
+  These calls change layout only; they neither apply nor confirm a theme.
+
+Placement is separate from layout. Use [view.setPlacement](plugin-view-placement.md)
+from a trusted input handler. A unique global focus view sharing the non-widget
+`ui.panel` entry is paired: opening either surface moves the same page. Request
+`{ placement: "docked" }` in a local conversation to return it. The window stays
+alive until attachment succeeds. `view:placement` reports the new placement;
+  `data-pi-plugin-panel-shape` also tracks `panel` or `view`. Detached `trial`
+  minimizes that window and brings the main window forward. Detached `edit`
+  restores it without opening a tab; detached callers cannot specify a width.
+
 Sidebar entries follow the built-in destinations in the host's view order;
 their tooltip names the plugin, so two plugins' same-named views stay apart,
 and a long list scrolls inside its own group. A sidebar page is a navigation
@@ -2000,7 +2209,13 @@ route:
 - opening it records a history entry with the view, so back / forward reopen
   the same plugin page; activating the open entry again goes back, like the
   marketplace entry, and returning to the conversation keeps its draft, work
-  panel, and selection (no new conversation is created).
+  panel, and selection (no new conversation is created). The host header's
+  Close button returns using the same history action (or the conversation
+  when no back history exists). With the sidebar collapsed, the page header
+  leaves the expand-sidebar and new-task controls unobstructed; on Windows
+  and Linux its drag rectangle also leaves the window controls clear. On all
+  platforms the fixed work-panel toggle and the page Close button have
+  separate hit rectangles, whether the sidebar is open or collapsed.
 - a page whose view is no longer offered (plugin disabled or uninstalled, view
   grant revoked, plugin not active in the current project) returns to the
   conversation and leaves the history, so back / forward cannot reopen it.
@@ -2073,7 +2288,11 @@ A docked view may also be given one subject to show. The `location` a work-panel
 tab already carries is delivered to any contributed view — not only
 `pi.browser`, whose address bar keeps its own navigation channel: on creation it
 travels as the view entry URL's `piViewOpen` query parameter, and once the
-document has finished loading it arrives as the `view:open` event. A location
+document has finished loading it arrives as the `view:open` event. If the page
+has not installed its first `view:open` subscription yet, preload retains the
+latest request for both ordinary and standby pages. It delivers that request
+in a microtask after subscription, allowing the plugin to consume its older
+initial URL first; unsubscribing before delivery cancels that callback. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
 is not discarded. Explicit opens carry an optional request identity: distinct
@@ -2179,6 +2398,7 @@ Any of the following calls must be logged for audit:
 - session.getActive (the selected session's presence, never its transcript)
 - ui.revealView (view id, session id, whether a location was carried)
 - agent.complete (model key, sizes, usage — never prompt or completion text)
+- agent.run (run metadata and outcome only — never prompt, completion text, tool arguments, or raw cache key)
 - provider.oauth (plugin id, declared provider id, operation, result/error code — never credential contents)
 
 Log fields:
@@ -2207,7 +2427,7 @@ The desktop plugin runtime now implements the MVP host API surface used by local
 - `fs.readText` / `fs.stat` / `fs.readRange` / `fs.readPreview` / `fs.openDefault` / `fs.openInBrowser` / `fs.reveal` /
   `fs.writeText` / `fs.glob` / `fs.list` / `fs.remove` / `fs.requestDirectory`,
   bounded by `manifest.fs` (ADR 0088)
-- `agent.registerTool` / `unregisterTool` / `agent.complete`
+- `agent.registerTool` / `unregisterTool` / `agent.complete` / `agent.run`
 - `speech.registerAdapter` / `unregisterAdapter` (`speech.adapter.register`)
 - `models.list`, `session.getLlmContext`
 - `session.getActive` and the `session:activated` event (`ui.revealView` needs `ui.view`)

@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-09-17
-- Amended: 2026-10-22, 2026-11-04, 2026-12-04, 2026-12-16
-- Issues: #510, #461, #1806, #2094, #2690, #2967
+- Amended: 2026-10-22, 2026-11-04, 2026-12-04, 2026-12-16, 2026-12-19
+- Issues: #510, #461, #1806, #2094, #2690, #2967, #2988
 - Amends: D071, [ADR 0242](0242-delta-only-streaming-updates.md)
 
 ## Context
@@ -88,8 +88,12 @@ oldest characters instead of stopping at a fixed character budget. The settled
 header keeps the newest reasoning, and each full reasoning disclosure retains its
 own folding state.
 When the preference is off, the active reasoning is a compact status with the
-excerpt. The other reasoning rows stay mounted and hidden, including when their
-whole process is hidden. Tools remain available through their usual disclosures.
+excerpt. Other reasoning rows stay mounted and hidden while their process or
+activity group is open; the 2026-12-19 amendment (#2988) mounts no child rows
+inside a folded turn process, activity group, or tool activity group, including
+when the preference hides the whole process. Rows mount again while the
+disclosure is open, the turn is live, or a search reveal opens it. Tools remain
+available through their usual disclosures.
 See [the component spec](../spec/04-ux/08-component-spec.md) for the timing and
 presentation rules.
 

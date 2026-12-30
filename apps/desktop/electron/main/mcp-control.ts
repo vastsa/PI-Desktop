@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { publicSubagentResult } from "./runtime/subagent-private-skills";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -39,6 +40,11 @@ export type McpControlInvokeInput = {
   confirm?: boolean;
   /** Internal origin used to keep plugin background work from stealing focus. */
   source?: "mcp" | "plugin";
+  /**
+   * Supplied only by PluginRuntime when the call came from a trusted user
+   * gesture in the plugin's own UI; never copied from plugin/MCP arguments.
+   */
+  userGesture?: boolean;
   /** Supplied only by PluginRuntime, never copied from plugin/MCP arguments. */
   pluginContext?: { pluginId: string; sessionId?: string; turnId?: string; invocationId?: string };
   signal?: AbortSignal;
@@ -456,6 +462,7 @@ export const MCP_CONTROL_BLOCKED_CHANNEL_KEYS = [
   "pluginInstallFromPackage",
   "pluginLauncherDismiss",
   "skillImport",
+  "subagentSkillPreview",
   "composerPickFiles",
   "composerPickPhotos",
   "composerImportFiles",
@@ -465,7 +472,7 @@ export const MCP_CONTROL_BLOCKED_CHANNEL_KEYS = [
   "menuRendererReady",
   "traySetSessionPreferences",
   "providersCreate",
-  "providersUpdate",
+  "providersUpdate", "providersSetModelContextPercent",
   "providersDelete",
   "providersTest",
   // A key check spends a credential the control surface must not hold.
@@ -769,6 +776,7 @@ export function createMcpControlController(options: {
     result: unknown,
     args: readonly unknown[],
     source?: McpControlInvocationSource,
+    userGesture?: boolean,
   ) => void | Promise<void>;
 }): McpControlController {
   const operations = [...createMcpControlOperations(options.channels),
@@ -800,10 +808,11 @@ export function createMcpControlController(options: {
       }
       const sanitized = args.map((value) => stripSecretMaterial(value)) as unknown[];
       if (operation.id === "agent/prompt") markAutomationRequest(sanitized[0]);
-      const result = operation.channel === "internal:session-collaboration"
+      const raw = operation.channel === "internal:session-collaboration"
         ? await options.invokeSessionCollaboration!({ ...input, args: sanitized })
         : await options.invoke(operation.channel, sanitized);
-      await options.onOperationComplete?.(operation, result, sanitized, input.source);
+      const result = operation.id.startsWith("subagent/") ? publicSubagentResult(raw) : raw;
+      await options.onOperationComplete?.(operation, result, sanitized, input.source, input.userGesture === true);
       return result;
     },
   };

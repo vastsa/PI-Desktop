@@ -1,4 +1,6 @@
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+import { RacpError } from "@pi-desktop/agent-host";
+import type { RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import {
   IPC,
   type LanAdminAction,
@@ -9,8 +11,10 @@ import { onLanAgentEvent } from "./agent-tap";
 import { getLanOrganization } from "./organization";
 import { LanError } from "./ports";
 import { createPublicWebUi } from "./public-service";
-import { createLanServer, type LanAsset } from "./server";
+import { createLanServer, type LanAsset, type LanServer, type RacpEdge } from "./server";
 import { createLanStateStore, type LanBinding, type LanSavedState } from "./state";
+import { lanSubject } from "./tool-approvals";
+import type { AppCredentials } from "../racp-host";
 import { createLanWorkspace, type LanWorkspaceDeps } from "./workspace";
 
 const DEFAULT_PORT = 37180;
@@ -43,36 +47,60 @@ export function listLanInterfaces(source = networkInterfaces()): LanInterface[] 
 }
 
 export function createLanWebUiService(deps: {
-  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
+  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "log">;
   dataDir: string;
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn", message: string, data?: unknown): void;
   now?: () => number;
+  /** Builds the RACP Host that serves both listeners, given their device table. */
+  createRacpHost?: (access: { devices: RacpDeviceAccess; revokeDevice(deviceId: string): Promise<boolean>; apps: AppCredentials } & Pick<RacpHostOperations, "catalog" | "admitTurn"> & { projectPath(projectId: string): Promise<string> }) => RacpEdge & { dispose(): void };
 }) {
   const organization = getLanOrganization(deps.dataDir);
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
   const workspace = createLanWorkspace({
     ...deps.workspace,
-    dataDir: deps.dataDir,
     log: deps.log,
     organization,
-    notifyDesktop: (sessionId, reason = "lan.webui") =>
-      deps.sendToRenderer(IPC.event.sessionsChanged, { reason, ...(sessionId ? { sessionId } : {}) }),
+    notifyDesktop: (sessionId) =>
+      deps.sendToRenderer(IPC.event.sessionsChanged, { reason: "lan.webui", ...(sessionId ? { sessionId } : {}) }),
   });
-  const offAgent = onLanAgentEvent((event) => {
-    if ("approvalResolved" in event) workspace.invalidateSession(event.sessionId);
-    else workspace.ingest(event);
-  });
-  const offWrites = organization.onRendererWrite(() => workspace.catalogChanged());
-  let server: ReturnType<typeof createLanServer> | null = null;
+  const offAgent = onLanAgentEvent((event) => workspace.ingest(event));
+  let server: LanServer | null = null;
   const store = createLanStateStore(deps.dataDir);
   let saved: LanSavedState = { enabled: false, binding: null, devices: [] };
   let restoreError: string | null = null;
   let disposal: Promise<void> | null = null;
   const notifyAdmin = () => deps.sendToRenderer(IPC.event.lanWebUiChanged, null);
-  const publicAccess = createPublicWebUi({
-    dataDir: deps.dataDir, handler: workspace, assets: deps.assets, onChange: notifyAdmin,
+  const listeners = () => [server, publicAccess.server()].filter((entry) => entry !== null);
+  const listenerOf = (deviceId: string) => {
+    const owner = listeners().find((entry) => entry.devices().some(({ id }) => lanSubject(id) === deviceId));
+    if (!owner) throw new RacpError("NOT_FOUND", "the device is not paired");
+    return owner;
+  };
+  const localId = (deviceId: string) => deviceId.slice(lanSubject("").length);
+  const racp = deps.createRacpHost?.({
+    catalog: workspace.catalog,
+    admitTurn: workspace.admitTurn,
+    projectPath: workspace.projectPath,
+    devices: {
+      list: async () => listeners().flatMap((entry) => entry.devices()).map(({ id, label, kind, roles, lastActiveAt }) =>
+        ({ id: lanSubject(id), label, kind, roles, lastSeenAt: new Date(lastActiveAt).toISOString() })),
+      setRoles: async (deviceId, roles) => listenerOf(deviceId).setRoles(localId(deviceId), roles),
+    },
+    revokeDevice: async (deviceId) => listeners().some((entry) => entry.revoke(localId(deviceId))),
+    // Apps pair on the LAN listener; the public one serves the same devices.
+    apps: {
+      authenticate: (token) => server?.authenticateApp(token) ?? null,
+      pair: async (tokenHash, label, roles) => {
+        if (!server) throw new RacpError("PAIRING_FAILED", "the listener is off");
+        return server.pairApp(tokenHash, label, roles);
+      },
+    },
+  });
+  const publicAccess: ReturnType<typeof createPublicWebUi> = createPublicWebUi({
+    racp,
+    dataDir: deps.dataDir, assets: deps.assets, onChange: notifyAdmin,
     disposing: () => disposal !== null,
     warn: (code) => deps.log("warn", "public webui action failed", { code }),
     now: deps.now,
@@ -94,9 +122,10 @@ export function createLanWebUiService(deps: {
       throw new LanError(400, "INVALID_ADDRESS");
     }
     const sameBinding = saved.binding?.address === binding.address && saved.binding.port === binding.port;
-    const devices = saved.enabled && sameBinding ? saved.devices : [];
+    // A cookie belongs to one address; an app knows this Host by its key.
+    const devices = saved.enabled ? saved.devices.filter(({ kind }) => sameBinding || kind === "app") : [];
     const next = createLanServer({
-      handler: workspace, assets: deps.assets(), onChange: notifyAdmin,
+      assets: deps.assets(), onChange: notifyAdmin, racp, now: deps.now,
       pairings: { devices, save: (devices) => save({ ...saved, devices }) },
     });
     try {
@@ -146,6 +175,7 @@ export function createLanWebUiService(deps: {
       address: saved.binding?.address ?? null,
       port: saved.binding?.port ?? null,
       code: server?.code() ?? null,
+      appPairing: server?.appPairing() ?? null,
       devices: server?.devices() ?? [],
       interfaces: listLanInterfaces(),
       error,
@@ -184,13 +214,20 @@ export function createLanWebUiService(deps: {
           if (!server) throw new LanError(409, "NOT_RUNNING");
           server.issueCode();
           break;
+        case "issueAppPairing":
+          if (!server) throw new LanError(409, "NOT_RUNNING");
+          server.issueAppPairing();
+          break;
+        case "resetAppKey":
+          if (!server) throw new LanError(409, "NOT_RUNNING");
+          server.resetApps();
+          break;
         case "revoke":
           server?.revoke(String(action.id));
           break;
-        case "setToolApprovals":
+        case "setRoles":
           if (!server) throw new LanError(409, "NOT_RUNNING");
-          if (typeof action.id !== "string" || typeof action.enabled !== "boolean") throw new LanError(400, "INVALID_ARGUMENT");
-          server.setToolApprovals(action.id, action.enabled);
+          server.setRoles(String(action.id), action.roles);
           break;
         case "ack":
           if (Number.isInteger(action.seq)) organization.ack(action.seq);
@@ -211,11 +248,11 @@ export function createLanWebUiService(deps: {
     dispose(): Promise<void> {
       if (disposal) return disposal;
       offAgent();
-      offWrites();
       disposal = enqueue(async () => {
         try {
           await Promise.all([close(), publicAccess.close()]);
         } finally {
+          racp?.dispose();
           workspace.dispose();
         }
       });

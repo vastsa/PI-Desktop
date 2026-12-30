@@ -70,6 +70,11 @@ suspend/lock, provider change, disable and app quit stop media and close the
 adapter. If renderer media release is not confirmed, Main quarantines the
 microphone lease instead of reusing it blindly.
 
+A call may instead belong to a page of a paired owner device, which then holds the
+microphone and speaker ([ADR](../../adr/racp-live-voice.md)). The microphone lease,
+widget and window lifecycle above do not apply to it. Locking the computer leaves it
+alone; removing the device or 20 seconds of silence from it ends it.
+
 ## Interaction states
 
 Live Voice uses four presentation states without changing the call protocol or

@@ -18,7 +18,7 @@ use std::time::Instant;
 const MAX_PATHS_PER_SESSION: usize = 64;
 const MAX_VERSIONS_PER_PATH: usize = 4;
 const MAX_RETAINED_BYTES: usize = 8 * 1024 * 1024;
-const MAX_SINGLE_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_SINGLE_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NAMED_REGISTERS: usize = 16;
 
 const PROVENANCE_DIR: &str = "hashline-provenance";
@@ -270,12 +270,30 @@ impl HashlineStore {
         tag: &str,
         seen_lines: Option<BTreeSet<u32>>,
     ) -> String {
+        self.record_snapshot(
+            session_id,
+            canonical_path,
+            (file.text.len() <= MAX_SINGLE_FILE_BYTES).then_some(file.text.as_str()),
+            tag,
+            seen_lines,
+        )
+    }
+
+    /// None means the normalized text exceeded the retention cap, not an empty file.
+    pub(super) fn record_snapshot(
+        &self,
+        session_id: &str,
+        canonical_path: &str,
+        text: Option<&str>,
+        tag: &str,
+        seen_lines: Option<BTreeSet<u32>>,
+    ) -> String {
         let Ok(mut map) = self.inner.lock() else {
             return tag.to_string();
         };
         let data_dir = self.data_dir.as_deref();
-        let retain = file.text.len() <= MAX_SINGLE_FILE_BYTES;
-        let digest = (data_dir.is_some() && retain).then(|| text_digest(&file.text));
+        let retain = text.is_some();
+        let digest = data_dir.and(text).map(text_digest);
 
         let session = session_or_load(&mut map, data_dir, session_id);
         session.touch_path(canonical_path);
@@ -284,7 +302,7 @@ impl HashlineStore {
             history
                 .versions
                 .iter_mut()
-                .find(|snap| snap.tag == tag && snap.text == file.text)
+                .find(|snap| snap.retained && snap.tag == tag && Some(snap.text.as_str()) == text)
         }) {
             existing.recorded_at = Instant::now();
             let mut to_persist: Option<BTreeSet<u32>> = None;
@@ -308,11 +326,7 @@ impl HashlineStore {
             return tag.to_string();
         }
 
-        let stored_text = if retain {
-            file.text.clone()
-        } else {
-            String::new()
-        };
+        let stored_text = text.unwrap_or_default().to_owned();
         if retain {
             session.retained_bytes = session.retained_bytes.saturating_add(stored_text.len());
         }

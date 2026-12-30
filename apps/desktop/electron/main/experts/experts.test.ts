@@ -640,7 +640,6 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
   it("marks Expert-bound sessions readOnly with readOnlyReason='expert'", async () => {
     const { createLanWorkspace } = await import("../lan-webui/workspace");
     const ws = createLanWorkspace({
-      dataDir: makePluginDir(),
       log: () => {},
       getHost: () =>
         ({
@@ -674,12 +673,9 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
       getBridge: () => null,
       invoke: async () => ({}),
       channels: {
-        sessionCreate: "c1",
-        sessionConfigure: "c2",
-        sessionRename: "c3",
-        projectGroupRename: "c4",
-        agentAbort: "c5",
-        toolResolvePermission: "c6",
+        sessionConfigure: "c1",
+        sessionRename: "c2",
+        projectGroupRename: "c3",
       },
       acquireSessionOperation: async () => () => {},
       readCachedModels: async () => [],
@@ -693,10 +689,7 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
       notifyDesktop: () => {},
     });
 
-    const page = (await ws.handle(
-      { method: "GET", path: "/v1/sessions", query: new URLSearchParams(), body: {} } as any,
-      null,
-    )) as { items: Array<{ id: string; readOnly: boolean; readOnlyReason?: string }> };
+    const page = await ws.catalog["session/catalog"]({}, { subject: "lan:phone", roles: ["owner"] });
     const expertRow = page.items.find((s) => s.id === "s-expert");
     const plainRow = page.items.find((s) => s.id === "s-plain");
     expect(expertRow?.readOnly).toBe(true);

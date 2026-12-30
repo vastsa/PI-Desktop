@@ -18,6 +18,7 @@ import {
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   keybindingDisplayParts,
   normalizeLargePasteThreshold,
   resolveKeybinding,
@@ -25,6 +26,7 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
+import { api } from "../lib/api";
 import { isActivePlanExecution, isSessionInPlanDrafting, pendingRevisionPlan } from "../lib/plan-mode-state";
 import { headAsk, queuedAskCount } from "../lib/pending-asks";
 import type { QueuedPrompt } from "../lib/queued-prompts";
@@ -137,6 +139,8 @@ export function Composer({
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
+  const liveContextWindows = useAppStore((s) => s.liveContextWindows);
+  const setLiveContextWindow = useAppStore((s) => s.setLiveContextWindow);
   const liveMessages = useAppStore((s) => s.messages);
   const sessionCompactions = useAppStore((s) =>
     s.activeSessionId ? s.sessionCompactions[s.activeSessionId] : undefined,
@@ -150,9 +154,23 @@ export function Composer({
         providers,
         sessionCompactions,
         activeSessionSummary,
+        liveContextWindows,
       ),
-    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary],
+    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary, liveContextWindows],
   );
+  const loadProviderModels = useAppStore((s) => s.loadProviderModels);
+  useEffect(() => {
+    return api.onProviderContextChanged(({ providerId, modelId, contextWindow, baseUrl, probeStartedAt }) => {
+      setLiveContextWindow(providerId, modelId, contextWindow, { baseUrl, probeStartedAt });
+    });
+  }, [setLiveContextWindow]);
+  useEffect(() => {
+    const providerId = activeSessionSummary?.providerId;
+    const provider = providers.find((candidate) => candidate.id === providerId);
+    if (!providerId || !provider) return;
+    if (!isLocalEngineBaseUrl(provider.baseUrl)) return;
+    void loadProviderModels(providerId);
+  }, [activeSessionSummary?.providerId, activeSessionSummary?.modelId, loadProviderModels, providers]);
   const configureActiveSession = useAppStore((s) => s.configureActiveSession);
   const showToast = useAppStore((s) => s.showToast);
   const composerPrefill = useAppStore((s) => s.composerPrefill);
@@ -303,6 +321,7 @@ export function Composer({
     allowIdleRotation: value.length === 0 && !composing && !revisionPlan && !suggestion,
     messages: liveMessages,
     waitingForFirstResponse,
+    currentTurnId: agentStatus?.currentTurnId,
   });
   const shortcutDefinition = KEYBOARD_SHORTCUTS.find(
     (shortcut) => shortcut.id === "openPluginLauncher",
@@ -327,23 +346,21 @@ export function Composer({
   const placeholderText = revisionPlan
     ? t("plan.revisionPrompt")
     : isRunning
-      ? runtimeMetrics?.ttftMs === undefined
-        ? t("chat.placeholderRuntimeWaiting")
-        : runtimeMetrics.tps === undefined
-          ? t("chat.placeholderRuntimeMetricsTpsWaiting", {
-              seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-            })
-          : t(
-              runtimeMetrics.estimated
-                ? "chat.placeholderRuntimeMetricsEstimated"
-                : "chat.placeholderRuntimeMetrics",
-              {
-                seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-                tps: runtimeMetrics.tps,
-              },
-            )
+      ? t(
+          runtimeMetrics?.estimated
+            ? "chat.placeholderRuntimeMetricsEstimated"
+            : "chat.placeholderRuntimeMetrics",
+          {
+            seconds: ((runtimeMetrics?.ttftMs ?? 0) / 1000).toFixed(1),
+            tps: runtimeMetrics?.tps ?? 0,
+          },
+        )
       : compactHintText;
-  const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
+  const placeholderRotationKey = revisionPlan
+    ? `${variant}-revision`
+    : isRunning
+      ? `${variant}-runtime`
+      : `${variant}-idle-${composerPlaceholder.compactIndex}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);
   const appliedHeightRef = useRef<number | null>(null);
   const appliedOverflowRef = useRef<string | null>(null);
@@ -556,8 +573,6 @@ export function Composer({
     t,
     sendPrompt: revisionPlan ? (content, draft) => sendPlanRevision(revisionPlan, content, draft) : sendPrompt,
     steerPrompt,
-    sendQueuedNow,
-    queuedPrompts,
     showToast,
     onActivateTaskChip: taskChip.activateTaskChip,
     recordHistory: inputHistory.record,
@@ -573,9 +588,10 @@ export function Composer({
 
   // Both submit entry points (the composer's Enter and the toolbar's Send)
   // leave history browsing before the draft is cleared.
-  const submitFromComposer = (steering?: boolean) => {
+  const submitFromComposer = (steering?: boolean, promoteDraft?: boolean) => {
     inputHistory.exitBrowsing();
-    return submit(revisionPlan ? false : steering);
+    const steeringTurn = revisionPlan ? false : steering;
+    return submit(steeringTurn, !steeringTurn && promoteDraft === true);
   };
 
   // Keep the legacy listener for already-started or IPC-owned Dictation, but
@@ -719,7 +735,7 @@ export function Composer({
             onCopy={copySelection}
             onPaste={pasteClipboardFiles}
             onAcceptCompletion={completions.acceptCompletion}
-            onSubmit={(steering) => void submitFromComposer(steering)}
+            onSubmit={(steering, promoteDraft) => void submitFromComposer(steering, promoteDraft)}
             onInsertNewline={insertNewlineInEditor}
             onInput={(source, caret, composing) => {
               inputHistory.exitBrowsing();

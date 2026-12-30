@@ -271,7 +271,15 @@ token rather than introducing a decorative palette:
 | Completed | success green | check mark | latest unread task turn completed |
 | Failed | error red | circled alert mark | latest unread task turn failed |
 
-Precedence is `in progress → selected → completed/failed`. Starting another
+Precedence is `permission → in progress → selected → completed/failed`. A
+session whose main turn has ended still shows the in-progress dot while it owns
+live running subagents (delegates), with the same orange fill, title, and
+accessible name; a pending permission still outranks it, background Bash
+running alone never paints the dot, and only the subagent's own session row is
+affected. Subagent state is display-only: it never changes host running state.
+When the sidecar that owns the live subagent registry is lost, the cached
+snapshots and their dots clear immediately and late replies from the dead
+sidecar cannot restore them; background Bash counts stay. Starting another
 turn clears the prior terminal outcome; abort clears the live indicator without
 creating a failure. Opening a conversation acknowledges its unread terminal
 outcome: the terminal mark clears immediately and the matching durable task

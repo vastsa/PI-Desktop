@@ -1,6 +1,6 @@
 # ADR 0224: Right Panel Tab Strip and Data-Driven Add Menu
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12-24, issue #3128)
 - Date: 2026-09-11
 - Related: Issue #229
 
@@ -17,7 +17,8 @@ fixed `+` trigger, with every open Review, file, or plugin view as one ARIA tab 
 activates on click, closes from its own button or middle-click, reorders by pointer
 drag or `Alt+ArrowLeft`/`Alt+ArrowRight`, keeps keyboard navigation and
 Delete/Backspace closing, and auto-scrolls near the edges while dragging. Closing
-the final tab keeps the panel open and shows a New launcher in the body.
+the final tab collapses that session's panel; an explicit reopen shows the New
+launcher in the body.
 
 The `+` menu has one **Tools & panels** group whose only host-owned entry is Review,
 every other entry coming from the plugin-view metadata in `contributes.views`, so the
@@ -30,7 +31,8 @@ reservation is introduced.
 
 - The active resource and its close affordance are visible without losing panel width
   or the native-surface occlusion boundary.
-- The New launcher offers an intentional next action after the last tab closes.
+- Closing the final tab returns the panel's width to the conversation area; an
+  explicit reopen offers the New launcher as the next action.
 - Plugin authors get a launcher from their view contribution, so the host list cannot
   drift from plugin metadata.
 

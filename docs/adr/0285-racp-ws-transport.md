@@ -53,6 +53,16 @@ loopback and a client Electron main runs — plus the device-token pairing of se
   `toolRelay: false`) and fail with `CAPABILITY_UNAVAILABLE` until their own change.
 - The server bind refuses a non-loopback address rather than offering a TLS path.
 
+## Amendment (D696, D697)
+
+[Unified control](racp-unified-control.md) and the [native secure channel](racp-native-secure-channel.md) extend this
+binding. Desktop also hosts `RacpServer`, now that it has consumers. The upgrade
+handler gains a cookie profile for browsers and a Noise subprotocol for native
+clients, and the bind policy becomes `loopback`, `lan` or `public`. The header
+profile stays loopback-only. The client moves to a package without Node or
+`agent-host` dependencies. Attachments travel over the same socket. Pairing may
+grant roles other than `owner`.
+
 ## Alternatives
 
 - Run RACP inside Electron main first: the only scheduled client is the desktop, so a

@@ -36,7 +36,7 @@ test("automatic disclosure does not claim a reading position", () => {
   assert.doesNotMatch(claimBody, /choices\.set/);
   assert.match(
     disclosure,
-    /if \(!choice && previousDerived\.current && !derivedOpen && ownsReading\(\)\) holdReading\(\);/,
+    /if \(!choice && previousDerived\.current && !derivedOpen && !reading && ownsReading\(\)\) \{\n\s+holdReading\(\);\n\s+\}/,
   );
   const revealEffect = disclosure.match(
     /useLayoutEffect\(\(\) => \{\s*if \(revealRequest === undefined[\s\S]*?\n  \}, \[choices, key, scope\.reveal, revealRequest\]\);/,

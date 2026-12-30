@@ -24,7 +24,7 @@ async function baselineSource() {
   const source = join(temp, "baseline");
   await mkdir(join(source, "scripts/e2e"), { recursive: true });
   const archive = execFileSync("git", [
-    "archive", base, "apps/desktop/src", "packages/plugin-sdk/src", "packages/shared/src", "packages/i18n/src",
+    "archive", base, "apps/desktop/src", "apps/desktop/shared", "packages/plugin-sdk/src", "packages/shared/src", "packages/i18n/src",
   ], { cwd: root, maxBuffer: 128 * 1024 * 1024 });
   execFileSync("tar", ["-xf", "-", "-C", source], { input: archive });
   for (const file of ["transcript-long-history.tsx", "slot-history-data.mjs", "slot-history.mjs"]) {

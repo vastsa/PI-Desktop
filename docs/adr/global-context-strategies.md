@@ -51,3 +51,33 @@ Packaging native policies as trusted extensions would tie baseline operation to
 plugin installation, trust and load order. Chaining several strategies would
 make omission, budget and failure ownership ambiguous. A model-specific raw
 payload replacement would duplicate provider adapters and lose portability.
+
+## Amendment (issue #3114): Strategy-owned automatic compaction thresholds and separated budgets
+
+The two built-in policies now define distinct automatic compaction thresholds,
+and automatic compaction timing is decoupled from `model.maxTokens`:
+
+- **PI-Desktop style (`pi-desktop`, default)**: reserves
+  `min(max(16_000, floor(W * 0.15)), floor(W * 0.25))` tokens on the effective
+  input window `W`, yielding 85% utilization on 128K–1M windows and 75% on
+  small windows (32K / 64K).
+- **Codex style (`codex`)**: triggers at `floor(W * 0.90)` of the effective
+  input window without first subtracting `model.maxTokens`.
+- **Host-owned request safety (`hardLimit`)**: reserves
+  `min(W - 1, min(max(4_096, ceil(W * 0.05)), floor(W * 0.08)))` tokens on `W`
+  (bounded by any published `catalogContextWindow` and independent
+  `limit.input`), staying strictly above both built-in triggers while
+  preventing unsafe requests.
+- **Dynamic output budget (`clampOutputToContext`)**: continues to bound
+  actual request output tokens against `model.maxTokens` and remaining window
+  space on every parent, retry, tool follow-up, and subagent request.
+- **Independent summary budget**: summary output allowance derives from 20% of
+  the full context window capped by `model.maxTokens` (not from ordinary
+  `requestHeadroom`), and summary input limits respect any independent input
+  limit alongside the #3099 convergence caps.
+- **Subagents**: inherit the session's built-in strategy rule (`codex` vs
+  `pi-desktop`; third-party plugin selections inherit `pi-desktop` for
+  delegates) evaluated independently against each delegate's own model window.
+- **Plugin SDK compatibility**: the `ContextStrategy` v1 contract is unchanged;
+  native auto-compaction never runs ahead of a plugin strategy, and plugin
+  projections remain gated by the host `hardLimit`.

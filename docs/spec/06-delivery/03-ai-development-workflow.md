@@ -185,30 +185,6 @@ an unambiguous pull request number for this repository.
 - When both an issue and a pull request are linked, R6 applies to the pull
   request and R5 still applies to the issue after the merged outcome.
 
-#### R6.1 — Temporary pull-request type restriction
-
-> **While this subsection is in force, outside contributions are limited to
-> `perf` and `fix` pull requests; maintainer-planned work keeps every type.**
-
-- Effective 2026-09-26 until a maintainer removes this subsection.
-- The restriction governs outside contributions. Maintainers — accounts with
-  write access to this repository, plus the branches and automated agent work
-  they direct — keep every change type, including `feat`.
-- An outside pull request of any other change type — `feat`, `refactor`,
-  `docs`, `test`, `chore`, `build`, or `ci` — is not a landing candidate.
-  Comment with this policy in the pull request's language, then close it
-  without merging, and do not reimplement it as a replacement while the
-  restriction is in force. The type is read from the pull request's title and
-  commits; relabelling other work as `fix` or `perf` does not qualify it.
-- Feature intent goes to a feature request issue, not to a pull request.
-- `fix` and `perf` pull requests still carry the full R6 bar: the real root
-  cause, the smallest coherent change, and no harm blockers.
-- Closing a pull request whose type is out of scope does not violate R6's "do
-  not discard contributor work" clause; that clause protects an in-scope
-  root-cause fix.
-- Removing this subsection lifts the restriction. It is not a permanent
-  narrowing of the contribution scope.
-
 ### R7 — Code-bearing changes require relevant E2E after main integration
 
 > **Every code-bearing change must pass relevant E2E on a candidate that
@@ -657,9 +633,6 @@ This workflow spec itself is accepted when:
       on in the issue language and closed when conclusive.
 - [ ] Linked GitHub pull requests land only when they fix the reported root
       cause with a minimal diff; contributor work is not discarded for nits.
-- [ ] Outside contributions are limited to `perf` and `fix` pull requests while
-      the temporary type restriction in R6.1 is in force.
-
 - [ ] All indexes updated (NAV, delivery README, spec README, docs README, BOARD).
 
 ## 9. Issue and PR automation (`@pi`)
@@ -730,8 +703,11 @@ The checkout that supplies the model configuration is always trusted.
   out default revision with the current head and identifies the latest PR
   workflow attempts for that revision. A green historical base check cannot
   override a newer base gap. The step can match up to five newly declared
-  literal Node tests per suite against the JS and Electron job logs (2 MiB
-  and 10 seconds per log). Only bounded source locations, status labels and
+  literal Node tests per suite against the JS, Desktop shard and Electron job
+  logs (2 MiB and 10 seconds per log). Each split suite requires all its
+  numbered Desktop jobs or all three Electron lanes from the same attempt
+  and revision. A title must occur in exactly one log to link that job;
+  legacy unsharded runs remain readable. Only bounded source locations, status labels and
   GitHub links reach the prompt, never raw patches, test names or log text
   from this step. Log observations are advisory, not trusted merge gates.
   Missing, conflicting or stale evidence is unknown, not a pass or failure.

@@ -7,6 +7,7 @@ import { IPC } from "../../../packages/shared/src/protocol.ts";
 const stubs = new Map([
   ["electron", "export const app = {}, dialog = {}, shell = {}"],
   ["@pi-desktop/shared", `export const IPC = ${JSON.stringify(IPC)}, ErrorCodes = {}, isAgentLikeMode = null, isModeRunOpen = null, modePermissionFor = null`],
+  ["@pi-desktop/host-runtime", "export const requireHostUpload = null"],
   ["@pi-desktop/agent-runtime", "export const loadSubagentDefinitions = null"],
   ["../runtime/legacy-ptc", "export const legacyPtcResources = null"],
   ["../runtime/mode-subagents", "export const currentModeBundle = null, sessionSubagents = null"],
@@ -68,4 +69,24 @@ test("remote settings never touch local documents, pickers, external tools or ei
     await assert.rejects(invoke("skillTransfer", { id: "same", from, to }), /read-only/);
   }
   assert.deepEqual(calls, []);
+});
+
+test("subagent writes send extension overrides unchanged through the existing Host RPC", async () => {
+  const { calls, invoke } = fixture();
+  const extensionLoading = {
+    skills: { mode: "follow", include: ["global:Review/API"] },
+    mcp: { mode: "auto", include: [] },
+    plugins: { mode: "off" },
+  };
+  const subagent = { id: "worker", description: "Review", extensionLoading };
+  await invoke("subagentCreate", subagent);
+  await invoke("subagentUpdate", { id: "worker", extensionLoading });
+  await invoke("subagentUpdate", { id: "worker", extensionLoading: {} });
+  await invoke("subagentUpdate", { id: "worker", description: "Keep the overrides" });
+  assert.deepEqual(calls, [
+    ["agents.create", { subagent }],
+    ["agents.update", { id: "worker", subagent: { extensionLoading } }],
+    ["agents.update", { id: "worker", subagent: { extensionLoading: {} } }],
+    ["agents.update", { id: "worker", subagent: { description: "Keep the overrides" } }],
+  ]);
 });

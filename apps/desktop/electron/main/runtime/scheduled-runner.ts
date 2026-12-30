@@ -52,8 +52,8 @@ export function claimLegacyScheduledRun(
 }
 
 /**
- * The one legacy claim a renderer prompt can own. An ambiguous set is left
- * for background reconciliation instead of guessing which run started.
+ * The one legacy claim a renderer prompt can own. Never guess which of
+ * several outstanding claims started from an unrelated turn or report ACK.
  */
 export function soleLegacyRunIdForSession(
   runs: ScheduledRunsBySession,
@@ -115,6 +115,11 @@ export function releaseScheduledRun(
     }
   }
   if (byTurn.size === 0) runs.delete(sessionId);
+}
+
+/** An ACK can drain an admitted run, never a prompt still awaiting admission. */
+export function boundScheduledRuns(runs: ScheduledRunsBySession, sessionId: string): [string, string][] {
+  return [...(runs.get(sessionId) ?? [])].filter(([turnId]) => !isPendingTurnKey(turnId));
 }
 
 export function scheduledRunIdsForSession(

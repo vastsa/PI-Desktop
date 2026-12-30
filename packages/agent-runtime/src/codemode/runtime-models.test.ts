@@ -46,6 +46,24 @@ describe("codemode runtime model host", () => {
     expect(usage).toEqual([expect.objectContaining({ operationId: "op-1", providerId: "account-7", modelId: "relay-model" })]);
   });
 
+  it("reads the latest retry rules on every completion", async () => {
+    let rules = [{ providerId: provider.id, statusCode: 402 }];
+    const observed: unknown[] = [];
+    const host = createRuntimeModelHost({
+      provider: () => provider, sessionId: "s", emitUsage: () => undefined,
+      providerRetryRules: () => rules,
+      complete: async (_provider, _context, _thinking, options) => {
+        observed.push(options?.providerRetryRules);
+        return { text: "done" };
+      },
+    });
+    const request = { prompt: "hi", maxOutputTokens: 1 };
+    await host.complete!(request, new AbortController().signal);
+    rules = [];
+    await host.complete!(request, new AbortController().signal);
+    expect(observed).toEqual([[{ providerId: provider.id, statusCode: 402 }], []]);
+  });
+
   it("attributes late usage to the turn that started the call", async () => {
     let turn = "turn-1";
     const recorded: Array<string | undefined> = [];

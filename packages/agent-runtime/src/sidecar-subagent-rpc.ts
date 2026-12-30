@@ -1,6 +1,20 @@
 import type { SubagentDeliveryItem } from "@pi-desktop/shared";
 import type { ScheduledDelegation, SubagentScheduler } from "./subagent-scheduler.js";
 
+function validCount(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validDeliveryError(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object") return false;
+  const error = value as Record<string, unknown>;
+  return typeof error.message === "string" && error.message.length <= 512 &&
+    (error.code === undefined || typeof error.code === "string") &&
+    (error.resumeId === undefined || typeof error.resumeId === "string") &&
+    (error.charactersProduced === undefined || validCount(error.charactersProduced));
+}
+
 function isSubagentDeliveryItem(value: unknown): value is SubagentDeliveryItem {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
@@ -8,12 +22,14 @@ function isSubagentDeliveryItem(value: unknown): value is SubagentDeliveryItem {
     typeof item.delegationId === "string" &&
     item.delegationId.length > 0 &&
     typeof item.agentName === "string" &&
-    typeof item.status === "string" &&
+    typeof item.status === "string" && ["completed", "failed", "stopped", "aborted", "timed_out"].includes(item.status) &&
     typeof item.report === "string" &&
-    typeof item.turns === "number" &&
-    typeof item.toolCalls === "number" &&
-    typeof item.durationMs === "number" &&
-    typeof item.modelId === "string"
+    (item.reportKind === undefined || item.reportKind === "final" || item.reportKind === "partial" || item.reportKind === "diagnostic") &&
+    validDeliveryError(item.error) &&
+    validCount(item.turns) && validCount(item.toolCalls) && validCount(item.durationMs) &&
+    (item.modelId === undefined || typeof item.modelId === "string") &&
+    (item.parentToolCallId === undefined || typeof item.parentToolCallId === "string") &&
+    (item.originTurnId === undefined || typeof item.originTurnId === "string")
   );
 }
 
@@ -53,12 +69,16 @@ export async function handleSubagentSchedulerRpc<T extends ScheduledDelegation>(
     }
     case "agent.listSubagents": {
       const sessionId = String(params.sessionId ?? "");
+      const sources = new Set<string>();
+      const received = Array.isArray(params.acceptedDeliveryIds)
+        ? new Set(params.acceptedDeliveryIds.filter((id): id is string => typeof id === "string")) : undefined;
       return {
         handled: true,
         result: {
           subagents: scheduler.listSummaries(sessionId),
           pendingDeliveryCount: scheduler.outstandingDeliveryCount(sessionId),
-          hasActiveOrPending: scheduler.hasActiveOrPending(sessionId),
+          hasActiveOrPending: scheduler.hasActiveOrPending(sessionId, received, sources),
+          pendingTurnIds: [...sources],
         },
       };
     }
