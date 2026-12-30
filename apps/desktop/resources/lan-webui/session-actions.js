@@ -3,8 +3,8 @@
 "use strict";
 
 (() => {
-  /** deps: { t, call, openSheet, loadAll, refresh(), fail, notify, supports(operation), online(), browse(sessionId, opener), plugins(sessionId, opener) } */
-  window.createLanSessionActions = ({ t, call, openSheet, loadAll, refresh, fail, notify, supports, online, browse, plugins }) => {
+  /** deps: { t, call, openSheet, loadAll, refresh(), fail, notify, supports(operation), online(), browse(sessionId, opener), plugins(sessionId, opener), changes(sessionId, opener), work(sessionId, opener) } */
+  window.createLanSessionActions = ({ t, call, openSheet, loadAll, refresh, fail, notify, supports, online, browse, plugins, changes, work }) => {
     /** Run one change, say what came of it, and show the conversation as it is now. */
     async function change(work, done) {
       try {
@@ -64,6 +64,9 @@
       if (!online()) return [];
       const opener = () => document.querySelector(".header [aria-haspopup='dialog']:last-child");
       return [
+        supports("workspace/reviewChanges") ? { icon: "diff", label: t("changes"), run: () => changes(session.id, opener) } : null,
+        supports("backgroundTask/list") ? { icon: "terminal", label: t("work"), run: () => work(session.id, opener) } : null,
+        session.mode === "plan" && supports("task/exitPlan") ? { icon: "logout", label: t("planExit"), run: () => void change(() => call("task/exitPlan", { sessionId: session.id }), () => t("planExited")) } : null,
         supports("browser/getFrame") ? { icon: "globe", label: t("browser"), run: () => browse(session.id, opener) } : null,
         supports("plugin/views") ? { icon: "plug", label: t("pluginPages"), run: () => void plugins(session.id, opener) } : null,
         // Browsers offer the microphone only to encrypted pages.

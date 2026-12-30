@@ -42,6 +42,9 @@ async function assets() {
     ["/browser.js", { type: "text/javascript; charset=utf-8", body: await read("browser.js") }],
     ["/page-picture.js", { type: "text/javascript; charset=utf-8", body: await read("page-picture.js") }],
     ["/plugin-page.js", { type: "text/javascript; charset=utf-8", body: await read("plugin-page.js") }],
+    ["/changes.js", { type: "text/javascript; charset=utf-8", body: await read("changes.js") }],
+    ["/work.js", { type: "text/javascript; charset=utf-8", body: await read("work.js") }],
+    ["/task-picker.js", { type: "text/javascript; charset=utf-8", body: await read("task-picker.js") }],
     ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: await read("session-actions.js") }],
     ["/decisions.js", { type: "text/javascript; charset=utf-8", body: await read("decisions.js") }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
@@ -826,6 +829,142 @@ test("a phone reads a plan and approves it with the permission it picks", { time
   assert.match(result.bar, /Plan|计划/);
   assert.deepEqual([result.layout, result.heading, result.composer], [noProblems, "Steps", true]);
   assert.deepEqual(fake.decisions.map(({ action, targetPermissionMode }) => [action, targetPermissionMode]), [["approve", "auto"]]);
+});
+
+/** Pair and open the conversation; `script` uses its menu and composer. */
+const inConversation = (script) => String.raw`(async () => {
+  const wait = async (fn, label) => {
+    for (let i = 0; i < 200; i += 1) {
+      const value = fn();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error("timed out waiting for " + label);
+  };
+  const tap = (control) => {
+    control.scrollIntoView({ block: "center" });
+    const bounds = control.getBoundingClientRect();
+    const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    if (!hit || !control.contains(hit)) throw new Error("Pointer blocked by " + (hit?.className || "nothing"));
+    control.click();
+  };
+  const pick = async (label) => tap(await wait(() => [...document.querySelectorAll("#sheet-actions button")].find((button) => label.test(button.textContent)), "menu entry " + label));
+  const menu = async (label) => { tap(document.querySelector(".header [aria-haspopup='dialog']:last-child")); await pick(label); };
+  const small = (root) => [...root.querySelectorAll("button, summary, select")].filter((node) => node.offsetParent && node.getBoundingClientRect().height < 44).length;
+  await wait(() => document.getElementById("pair-code")?.value === window.__code, "code");
+  document.querySelector('.pair button[type="submit"]').click();
+  await wait(() => document.getElementById("app").dataset.view === "compose", "paired");
+  location.hash = "#/s/s-a1";
+  await wait(() => document.getElementById("composer-input"), "conversation");
+  ${script}
+})()`;
+const TASK_SEND = (label, text) => String.raw`
+  tap(document.getElementById("task-trigger"));
+  await pick(${label});
+  const result = { chip: document.getElementById("task-trigger").textContent };
+  await wait(() => document.getElementById("task-trigger").querySelector("span"), "task chosen");
+  result.chip = document.getElementById("task-trigger").textContent;
+  result.model = document.getElementById("model-trigger").offsetWidth;
+  result.wide = document.documentElement.scrollWidth > window.innerWidth;
+  const input = document.getElementById("composer-input");
+  result.hint = input.placeholder;
+  input.value = ${JSON.stringify(text)};
+  input.dispatchEvent(new Event("input"));
+  tap(document.querySelector(".composer .send"));
+  await wait(() => document.querySelector(".composer .stop"), "running");
+  return JSON.stringify(result);`;
+
+test("a phone starts a goal with its next message", { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, inConversation(TASK_SEND("/Work on a goal|持续完成目标/", "Make every test pass")), { scan: true });
+  assert.match(result.chip, /^(Goal|目标)$/);
+  assert.ok(result.model >= 60, `the model keeps its name (${result.model}px)`);
+  assert.match(result.hint, /goal|目标/);
+  assert.equal(result.wide, false);
+  assert.deepEqual(fake.prompts.map(({ content, startGoal }) => [content, startGoal]), [["Make every test pass", true]]);
+});
+
+test("a phone enters Plan before sending what to plan", { timeout: 60_000 }, async (t) => {
+  const received = [];
+  const { fake } = await runPhone(t, inConversation(TASK_SEND("/Plan first|先做计划/", "Plan the login page")), {
+    scan: true,
+    prepare: (fixture) => fixture.handlers.set({ [IPC.invoke.taskEnterPlan]: async () => {
+      assert.equal(fixture.prompts.length, 0, "Plan comes first");
+      return { ok: true, task: { kind: "plan", phase: "writing" } };
+    } }, received),
+  });
+  assert.deepEqual(received.map(([channel, [input]]) => [channel, input]), [[IPC.invoke.taskEnterPlan, { sessionId: "s-a1" }]]);
+  assert.deepEqual(fake.prompts.map(({ content, startGoal }) => [content, startGoal === true]), [["Plan the login page", false]]);
+});
+
+test("a phone reads the changes of an exchange and takes one back", { timeout: 60_000 }, async (t) => {
+  const received = [];
+  let state = "active";
+  const change = (snapshotId, path, extra) => ({ message: { toolResult: { details: { review: {
+    version: 1, snapshotId, messageId: "m3", path, operation: "edit", status: "modified", state: "active", additions: 1, deletions: 1, reversible: true,
+    hunks: [{ header: "@@ -1,2 +1,2 @@", lines: [{ type: "context", text: "const a = 1;" }, { type: "del", text: "const b = 2;" }, { type: "add", text: "const b = 3; // <script>" }] }], ...extra,
+  } } } } });
+  const { result } = await runPhone(t, inConversation(String.raw`
+    await menu(/^(Changes|文件改动)$/);
+    const panel = document.getElementById("changes");
+    await wait(() => panel.querySelectorAll(".work-item").length === 2, "changes");
+    const result = { turns: [...document.querySelectorAll("#changes-turns option")].map((option) => option.textContent), small: small(panel) };
+    const first = panel.querySelector(".work-item");
+    tap(first.querySelector("summary"));
+    result.lines = [...first.querySelectorAll(".diff-line")].map((line) => [line.className.replace("diff-line ", ""), line.textContent]);
+    result.wide = document.documentElement.scrollWidth > window.innerWidth;
+    const revert = first.querySelector(".change-revert");
+    tap(revert);
+    result.asked = revert.textContent;
+    tap(revert);
+    await wait(() => panel.querySelector(".work-item.undone"), "undone");
+    result.again = Boolean(panel.querySelector(".work-item.undone .change-revert"));
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    result.closed = panel.hidden && !document.getElementById("app").inert;
+    return JSON.stringify(result);`), {
+    scan: true,
+    prepare: (fixture) => fixture.handlers.set({
+      [IPC.invoke.workspaceReviewTurns]: async () => ({ turns: [
+        { id: "t2", title: "Fix the login", changeCount: 2 }, { id: "t1", title: "Only a question", changeCount: 0 }, { id: "t0", title: "Set up", changeCount: 1 },
+      ] }),
+      // Two pages, to show that the page asks for the rest.
+      [IPC.invoke.workspaceReviewChanges]: async ({ offset }) => (offset ? { turnId: "t2", changes: [change("snap-2", "README.md")] }
+        : { turnId: "t2", changes: [change("snap-1", "src/login/index.ts", { state })], nextOffset: 1 }),
+      [IPC.invoke.workspaceReviewRollback]: async ({ snapshotId }) => { state = "rolledBack"; return { status: "rolledBack", snapshotId }; },
+    }, received),
+  });
+  assert.equal(result.turns.length, 2, "an exchange without changes is not offered");
+  assert.deepEqual(result.lines, [["hunk", "@@ -1,2 +1,2 @@"], ["context", "  const a = 1;"], ["del", "− const b = 2;"], ["add", "+ const b = 3; // <script>"]]);
+  assert.match(result.asked, /again|再点/, "undoing asks first");
+  assert.deepEqual([result.small, result.wide, result.again, result.closed], [0, false, false, true]);
+  assert.deepEqual(received.filter(([channel]) => channel === IPC.invoke.workspaceReviewRollback).map(([, [input]]) => input), [{ sessionId: "s-a1", snapshotId: "snap-1" }]);
+});
+
+test("a phone sees background work, reads its output and stops it", { timeout: 60_000 }, async (t) => {
+  const received = [];
+  const task = { id: "job-1", sessionId: "s-a1", command: "pnpm dev", commandShellId: "bash", state: "running", elapsedMs: 65_000 };
+  const { result } = await runPhone(t, inConversation(String.raw`
+    await menu(/^(Background work|后台工作)$/);
+    const panel = document.getElementById("work");
+    await wait(() => panel.querySelectorAll(".work-item").length === 2, "work");
+    const result = { names: [...panel.querySelectorAll(".work-name")].map((node) => node.textContent), meta: panel.querySelectorAll(".work-meta")[1].textContent, small: small(panel) };
+    tap(document.getElementById("work-job-1"));
+    await wait(() => /listening/.test(panel.textContent), "output");
+    tap(document.getElementById("work-stop-job-1"));
+    await wait(() => !document.getElementById("work-stop-job-1"), "stopped");
+    result.open = document.getElementById("work-job-1").parentElement.open;
+    return JSON.stringify(result);`), {
+    scan: true,
+    prepare: (fixture) => fixture.handlers.set({
+      [IPC.invoke.backgroundTasksList]: async () => ({ version: 1, tasks: [task, { ...task, id: "job-2", sessionId: "s-b1", command: "other conversation" }] }),
+      [IPC.invoke.backgroundTasksOutput]: async ({ id }) => ({ id, state: task.state, stdout: "listening on 3000", stderr: "", truncated: false }),
+      [IPC.invoke.backgroundTasksStop]: async () => { task.state = "stopped"; return { ok: true, found: true }; },
+      [IPC.invoke.subagentsList]: async () => ({ pendingDeliveryCount: 0, subagents: [{ delegationId: "d1", sessionId: "s-a1", agentName: "explorer", status: "completed", turns: 2, toolCalls: 5, startedAt: 1000, completedAt: 4000, report: "Found it" }] }),
+    }, received),
+  });
+  assert.deepEqual(result.names, ["explorer", "pnpm dev"], "work of other conversations stays out");
+  assert.match(result.meta, /1:05/);
+  assert.deepEqual([result.small, result.open], [0, true], "a refresh keeps the entry open");
+  assert.deepEqual(received.filter(([channel]) => channel === IPC.invoke.backgroundTasksStop).map(([, [input]]) => input), [{ id: "job-1" }]);
 });
 
 test("late history stays with its chat while the current chat can page through a refresh", { timeout: 60_000 }, async (t) => {

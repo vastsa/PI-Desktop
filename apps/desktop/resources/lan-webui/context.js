@@ -21,7 +21,7 @@
    * deps: { t, el, icon, call }
    */
   window.createLanContextCard = (deps) => {
-    const { t, el, icon, call } = deps;
+    const { t, el, icon, call, review } = deps;
 
     const title = el("h2", { id: "context-title", class: "context-title", text: t("contextTitle") });
     const branch = el("span", { id: "context-branch", class: "context-branch", hidden: true });
@@ -162,7 +162,14 @@
         : null;
       return el("section", { class: "context-group", "aria-labelledby": groupId }, [
         groupHead({ id: groupId, expanded: expanded.changes, iconName: "diff", label: t("contextChanges"), aside: more }),
-        el("div", { id: contentId, class: "context-group-body", hidden: !expanded.changes }, [list, partial]),
+        el("div", { id: contentId, class: "context-group-body", hidden: !expanded.changes }, [list, partial, review ? el("button", {
+          id: "context-review", type: "button", class: "context-more", text: t("changesOpen"),
+          onclick: () => {
+            const id = sessionId;
+            close(false);
+            review(id, () => document.getElementById("context-toggle"));
+          },
+        }) : null]),
       ]);
     }
 

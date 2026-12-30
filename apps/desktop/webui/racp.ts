@@ -74,12 +74,12 @@ export function connect({ onChange, onState }: Options) {
     /** Upload a file for the Host itself; the id goes to the operation that takes it. */
     uploadToHost: (file: File) => upload(undefined, file, crypto.randomUUID()),
     /** Repeating a send with the same key never starts a second turn. */
-    async send(sessionId: string, input: { text: string; queue: boolean; key: string; files?: readonly File[] }): Promise<{ id: string }> {
+    async send(sessionId: string, input: { text: string; queue: boolean; key: string; files?: readonly File[]; startGoal?: boolean }): Promise<{ id: string }> {
       const attachments: string[] = [];
       for (const [index, file] of (input.files ?? []).entries()) attachments.push(await upload(sessionId, file, `${input.key}:${index}`));
       const { turn } = await call("turn/start", {
         sessionId, idempotencyKey: input.key, admission: input.queue ? "queue" : "reject_if_busy",
-        input: { text: input.text, ...(attachments.length ? { attachments, messageId: input.key } : {}) },
+        input: { text: input.text, ...(attachments.length ? { attachments, messageId: input.key } : {}), ...(input.startGoal ? { startGoal: true } : {}) },
         context: { requestId: input.key },
       });
       return { id: turn.id };

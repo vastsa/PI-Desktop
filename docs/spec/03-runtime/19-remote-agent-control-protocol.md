@@ -982,6 +982,9 @@ Response:
 }
 ```
 
+`input.startGoal: true` makes the text a Goal the agent works on over many turns,
+as Desktop does; a session with another task refuses it.
+
 The response is an admission result, not the final model response. Repeating
 the same request with the same principal and idempotency key returns the same
 turn. Reusing the key with different input returns `IDEMPOTENCY_CONFLICT`.

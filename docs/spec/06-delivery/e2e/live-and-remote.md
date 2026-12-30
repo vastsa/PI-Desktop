@@ -963,6 +963,9 @@ fixtures; do not use a user's running instance.
   and approve it. Repeat the phone send under Accept Edits, Auto,
   and Inherit with Auto as the Desktop default. Check queued delivery after a
   mode change, delegated work, and a decision after its originating turn ends.
+  Send one message as **Plan first** and one as **Work on a goal**. Read an
+  exchange's changes and undo one; undo it again after editing the file. Read
+  and stop a background command.
   Answer a question with a choice and an own text while a refresh arrives, and
   race a second answer from Desktop; only the first valid answer wins.
 - **Expected:** A device with the approver role sees every pending request with

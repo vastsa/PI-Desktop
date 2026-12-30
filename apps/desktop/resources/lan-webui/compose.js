@@ -12,7 +12,7 @@
   /**
    * deps: {
    *   t, state, temp, enc, call, loadAll, show, fail, newKey, openSheet,
-   *   menuButton(), replaceRoute(hash), enter(sessionId, "send" | "model" | "thinking"),
+   *   menuButton(), replaceRoute(hash), enter(sessionId, "send" | "model" | "thinking" | "task"),
    *   attachmentDraft, limits,
    * }
    */
@@ -85,6 +85,10 @@
         id: "compose-thinking", type: "button", class: "model-trigger thinking-trigger", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("selectThinking"), onclick: () => void start("thinking"),
       }, [icon("bulb", "xs"), el("span", { text: t("selectThinking") }), icon("chevron", "xs")]);
+      const task = state.link?.supports("task/enterPlan") ? el("button", {
+        id: "compose-task", type: "button", class: "model-trigger task-trigger", "aria-haspopup": "dialog", "data-mutation": "",
+        "aria-label": t("task"), onclick: () => void start("task"),
+      }, [icon("target", "xs"), el("span", { text: t("task") }), icon("chevron", "xs")]) : null;
       const send = el("button", {
         id: "compose-send", type: "button", class: "primary send", "aria-label": t("send"), "data-mutation": "",
         onclick: () => void start("send"),
@@ -93,6 +97,7 @@
         send.disabled = busy || !ready() || !state.online;
         model.disabled = busy || !state.online;
         thinking.disabled = model.disabled;
+        if (task) task.disabled = model.disabled;
         files.sync(!state.online || busy, busy);
       };
       state.syncComposer = sync;
@@ -140,7 +145,7 @@
       setTimeout(fit, 0);
       sync();
       return deps.show("compose", head, hero, el("div", { class: "chat-dock compose-dock" }, [
-        el("div", { class: "compose-meta" }, [model, thinking]),
+        el("div", { class: "compose-meta" }, [model, thinking, task]),
         composer,
       ]));
     }
