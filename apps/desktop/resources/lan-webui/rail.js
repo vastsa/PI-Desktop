@@ -88,7 +88,10 @@
     const scroller = el("div", { class: "rail-scroll" });
     const device = el("span", { class: "rail-title" });
     // Its own page: Desktop's Settings, for a device with Full control.
-    const settings = el("a", { href: "/settings.html", class: "rail-item rail-settings", hidden: true }, [
+    const settings = el("a", {
+      href: "/settings.html#from-chat", target: "_blank", rel: "noopener", class: "rail-item rail-settings", hidden: true,
+      "aria-label": t("settingsTab"), onclick: () => close(),
+    }, [
       icon("settings", "sm"), el("span", { class: "rail-title", text: t("settings") }),
     ]);
     const scrim = el("div", { class: "rail-scrim", "aria-hidden": "true", onclick: () => close() });

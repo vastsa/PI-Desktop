@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LauncherTile } from "../../lib/launcher-search";
 import { IconPin } from "../icons";
+import { api } from "../../lib/api";
 
 /**
  * One grid cell: a rounded-square icon and the name, plus its own pin toggle.
@@ -23,6 +24,7 @@ export function LauncherTileButton({
   optionId,
   onOpen,
   onTogglePin,
+  drag,
 }: {
   tile: LauncherTile;
   pinned: boolean;
@@ -31,16 +33,40 @@ export function LauncherTileButton({
   optionId: string;
   onOpen: () => void;
   onTogglePin: () => void;
+  drag?: { dragged: React.RefObject<string | null>; onReorder: (from: string, to: string) => void };
 }) {
   const { t } = useTranslation();
   const [iconBroken, setIconBroken] = useState(false);
   const openRef = useRef<HTMLButtonElement>(null);
+  const [dropTarget, setDropTarget] = useState(false);
+  const [loaded, setLoaded] = useState<{ id: string; url: string } | null>(null);
+  const icon = tile.iconDataUrl ?? (loaded?.id === tile.id ? loaded.url : undefined);
+
+  useEffect(() => {
+    const element = openRef.current;
+    if (!element || tile.kind !== "app" || tile.iconDataUrl || window.piDesktop?.platform !== "win32") return;
+    let disposed = false;
+    const observer = new IntersectionObserver((entries) => {
+      if (disposed || !entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      void api.launcherIcon(tile.id).then((url) => {
+        if (!disposed) setLoaded(url ? { id: tile.id, url } : null);
+      }).catch(() => {
+        if (!disposed) setLoaded(null);
+      });
+    });
+    observer.observe(element);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [tile]);
 
   // A rescan can hand us a different icon for the same id; a URL that failed
   // before must get another chance instead of staying a monogram forever.
   useEffect(() => {
     setIconBroken(false);
-  }, [tile.iconDataUrl]);
+  }, [icon]);
 
   // Keyboard navigation moves the active cell through a scrolling results
   // area, so the cell that receives focus-by-proxy must be brought into view.
@@ -56,10 +82,10 @@ export function LauncherTileButton({
   const pinLabel = pinned ? t("pluginLauncher.unpin") : t("pluginLauncher.pin");
   const executable = tile.kind === "app" ? tile.executableName : undefined;
   const title = `${tile.name} · ${typeLabel}${executable ? ` · ${executable}` : ""}`;
-  const showIcon = Boolean(tile.iconDataUrl) && !iconBroken;
+  const showIcon = Boolean(icon) && !iconBroken;
 
   return (
-    <div className={`plugin-launcher-tile${active ? " active" : ""}`}>
+    <div className={`plugin-launcher-tile${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}>
       <button
         id={optionId}
         ref={openRef}
@@ -70,6 +96,30 @@ export function LauncherTileButton({
         className="plugin-launcher-tile-open"
         title={title}
         onClick={onOpen}
+        draggable={Boolean(drag) && !disabled}
+        onDragStart={(event) => {
+          if (!drag) return;
+          drag.dragged.current = tile.id;
+          event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={(event) => {
+          if (!drag?.dragged.current) return;
+          event.preventDefault();
+          setDropTarget(drag.dragged.current !== tile.id);
+        }}
+        onDragLeave={() => setDropTarget(false)}
+        onDragEnd={() => {
+          if (drag) drag.dragged.current = null;
+          setDropTarget(false);
+        }}
+        onDrop={(event) => {
+          if (!drag?.dragged.current) return;
+          event.preventDefault();
+          const from = drag.dragged.current;
+          drag.dragged.current = null;
+          setDropTarget(false);
+          drag.onReorder(from, tile.id);
+        }}
       >
         <span
           className={`plugin-launcher-icon${
@@ -79,7 +129,7 @@ export function LauncherTileButton({
         >
           {showIcon ? (
             <img
-              src={tile.iconDataUrl}
+              src={icon}
               alt=""
               draggable={false}
               onError={() => setIconBroken(true)}

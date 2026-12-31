@@ -36,6 +36,7 @@ const VoicePage = lazy(async () => ({ default: (await import("./VoicePage")).Voi
 /** Pages whose operations a paired owner can use; more follow with their operations. */
 const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "remoteHosts", "about"];
 const REFRESH_GAP_MS = 300;
+const openedFromChat = location.hash === "#from-chat";
 
 function followSystemTheme() {
   const light = window.matchMedia("(prefers-color-scheme: light)");
@@ -83,7 +84,7 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
   return (
     <div className="webui-settings">
       <header className="webui-settings-bar">
-        <a className="webui-settings-back" href="/">{t("lan:web.back")}</a>
+        <a className="webui-settings-back" href="/" onClick={() => { if (openedFromChat) window.close(); }}>{t("lan:web.back")}</a>
         {state === "denied" || page === "voice" ? null : (
           <nav className="webui-settings-pages" aria-label={t("settings.title")}>
             <a href="#settings" aria-current={page === "settings" ? "page" : undefined}>{t("settings.title")}</a>

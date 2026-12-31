@@ -20,6 +20,7 @@ const canvas = location.protocol === "pi-theme-canvas:" && query.get("themeCanva
 const preview = canvas || query.get("themePreview") === "1";
 const rendererSurface = preview ? null : query.get("surface");
 if (rendererSurface) document.documentElement.dataset.surface = rendererSurface;
+if (rendererSurface === "plugin-launcher") document.documentElement.dataset.material = query.get("material") ?? "solid";
 document.documentElement.dataset.theme = "dark";
 // Window-chrome layout differs per OS (traffic lights left on macOS,
 // controls overlay right on Windows/Linux); set before first paint.

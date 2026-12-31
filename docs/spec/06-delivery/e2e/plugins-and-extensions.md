@@ -4521,6 +4521,13 @@ registry-only installation and credential isolation.
      input.
  10. Install a plugin whose name matches an installed application (for example
      `Calculator`) and open the launcher with an empty input.
+ 11. On Chinese Windows with Remote Desktop Connection installed, type `远程`,
+     `yuancheng`, `yczm`, `Remote Desktop`, `rdc`, `mstsc` and `mstsc.exe`.
+     Each should find one instance of the same app; Enter opens the client.
+     Check a packaged app and a desktop-only shortcut as well.
+ 12. Pin nine items, expand the pins, move the ninth to first and reopen.
+     Check 40px icons at 100%, 150% and 200% scaling, native acrylic or
+     vibrancy, and the solid fallback with reduced transparency.
 - **Expected**: Step 1 shows `Recently used` with two rows of eight tiles and
   `Pinned` with one row of eight once the user has pins; the recents header
   reports the true number of remembered items and offers `Show all {count} →`
@@ -4534,23 +4541,25 @@ registry-only installation and credential isolation.
   in the header, and asks the user to keep typing. Step 7 removes the disabled
   plugin from recents, pins, and matches while every other tile still opens.
   Step 8 keeps the panel responsive (no frozen input, no unhandled error) and
-  reports no match, because input longer than 256 characters is never matched
-  row. Step 10 lists both entries with the identical 48px rounded square and the
+  reports no match for the garbage input. Step 9 keeps the app pinned after
+  restart. Step 10 lists both entries with the same 40px icon slot and the
   same name line — the source is only in the hover title — and opening the plugin
   row still lands in the plugin panel while the application row launches the
   program.
 - **Automation**: `pnpm --filter @pi-desktop/desktop test` runs the offline
   coverage for these rules: `launcher-search.test.mjs` (ranking order, section
   caps, overflow total, trigger whole-input matching, the 256-character limit
-  and the all-plugins view), `launcher-store.test.mjs` (pins and the eight-pin
+  and the all-plugins view), `launcher-store.test.mjs` (pins and the 64-pin
   cap, recents, legacy migration, retired fields read without error, and
   pruning), `plugin-launcher-height.test.mjs` (content-height arithmetic and
   clamping), `local-apps.test.mjs` (discovery, bounds, icon budget and icon
   cache, dropped targets, opaque-id launch) and `plugin-launcher-state.test.mjs`
   (clamping and re-centring). Rust `plugins` tests cover the manifest rules. The
-  rendered Electron journey above — grouped grid, content height, resize,
-  restart, and the panel payload round trip — is Draft until a launcher E2E
-  script exists.
+  built renderer runs with isolated Windows fixtures via
+  `pnpm --filter @pi-desktop/desktop exec electron ../../scripts/e2e-plugin-launcher.cjs`.
+  This covers visible icons, grouping, expansion, dragging, localized lookup
+  and launching by ID. Native launch, compositor appearance, restart, resize
+  and plugin payload integration remain manual.
 ## E2E-ISSUE-1953
 
 MCP All uses the selected project for create/import/install, falling back to Global only without a project. Explicit filters retain ownership and an opened editor pins its project. Verify create and market installation across all/project/global and missing-project cases with `mcp-market-owner-user-path.test.mjs`.

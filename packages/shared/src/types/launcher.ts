@@ -28,7 +28,7 @@ export type LauncherMatchReason =
   | "recent";
 
 /** Where a discovered application came from, shown as its source tag. */
-export type LauncherAppSource = "start-menu" | "app-bundle" | "desktop-entry";
+export type LauncherAppSource = "start-menu" | "desktop-shortcut" | "apps-folder" | "shell-executable" | "app-bundle" | "desktop-entry";
 
 /**
  * One regex a plugin declares in `contributes.launcherTriggers`.
@@ -75,6 +75,7 @@ export type LauncherAppEntry = {
   name: string;
   /** Executable file name without extension, used by the tile's tooltip. */
   executableName?: string;
+  searchNames?: string[];
   source: LauncherAppSource;
   /** PNG data URL, when the platform could produce one. */
   iconDataUrl?: string;
@@ -89,6 +90,7 @@ export type LauncherCatalog = {
    * can show "scanning" instead of an authoritative empty section.
    */
   appsScanning: boolean;
+  appsIncomplete?: boolean;
 };
 
 export type LauncherOpenAppRequest = {

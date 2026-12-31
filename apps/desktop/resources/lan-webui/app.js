@@ -61,6 +61,11 @@
     const range = keep && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
     app.replaceChildren(...nodes.flat().filter(Boolean));
     app.dataset.view = view;
+    if (!sheet.hidden && sheetReturn?.hasAttribute("aria-expanded") && !sheetReturn.isConnected) {
+      sheetReturn = same ? document.getElementById(sheetReturn.id) : null;
+      if (sheetReturn) sheetReturn.setAttribute("aria-expanded", "true");
+      else closeSheet(false);
+    }
     trackDock();
     if (!same && view !== "loading") enterPage();
     const next = keep ? document.getElementById(keep) : null;
@@ -79,7 +84,9 @@
   // Toasts rise above the composer dock, whose height changes as a prompt grows.
   const dockObserver = typeof ResizeObserver === "function"
     ? new ResizeObserver(([entry]) => {
-        if (entry?.target.isConnected) document.documentElement.style.setProperty("--dock", `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+        if (!entry?.target.isConnected) return;
+        document.documentElement.style.setProperty("--dock", `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+        syncViewportInsets();
       })
     : null;
   function trackDock() {
@@ -151,6 +158,9 @@
     const root = document.documentElement.style;
     root.setProperty("--viewport-h", `${Math.round(visible)}px`);
     root.setProperty("--keyboard-inset", `${Math.max(0, Math.round(window.innerHeight - visible))}px`);
+    const room = visible - (app.querySelector(".chat-dock")?.offsetHeight ?? 0);
+    app.classList.toggle("compact-greeting", room < 345);
+    app.classList.toggle("scope-only", room < 210);
   }
   window.addEventListener("resize", syncViewportInsets);
   window.visualViewport?.addEventListener("resize", syncViewportInsets);
@@ -312,11 +322,13 @@
   let handoff = null;
   let composerSubmit = null;
   const compose = window.createLanCompose({
-    t, state, temp: TEMP, enc, call, loadAll, newKey, fail,
+    t, state, temp: TEMP, call, loadAll, newKey, fail,
     show: (view, ...nodes) => show(view, ...nodes),
-    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    presentSheet, closeSheet, trackPicker: () => pickerBack.open(),
     menuButton: () => menuButton(),
-    replaceRoute: (hash) => {
+    openDraft: (projectId) => {
+      const hash = `#/new/${enc(projectId)}`;
+      if (state.route.view !== "compose") return go(hash);
       history.replaceState(history.state, "", hash);
       state.route = parseRoute();
       void render();
@@ -448,16 +460,19 @@
 
   // ---------- sheet ----------
   let sheetReturn = null;
+  const pickerBack = window.LanPhone.pickerHistory(() => closeSheet());
+  const gestures = window.LanPhone.gestures({ rail, sheet, openSheet, copy: copyWithFeedback, t });
   /** `menuFor` is the control a list of choices hangs from in a mouse-driven window. */
   function presentSheet(title, children, opener, menuFor = null) {
     if (opener) sheetReturn = opener;
+    if (opener?.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded", "true");
     document.getElementById("sheet-title").textContent = title;
     document.getElementById("sheet-actions").replaceChildren(...children);
     sheetPanel.style.translate = "";
     sheet.hidden = false;
     // Measured in the menu's own size, then kept only if there is a control to hang from.
     sheet.classList.add("menu");
-    sheet.classList.toggle("menu", anchor(sheetPanel, menuFor));
+    return sheet.classList.toggle("menu", anchor(sheetPanel, menuFor));
   }
   function openSheet(title, actions, opener) {
     presentSheet(title, [
@@ -471,8 +486,10 @@
     ], opener || document.activeElement, actions.length > 1 ? opener : null);
     (sheet.querySelector("#sheet-actions [aria-current]") ?? sheet.querySelector("#sheet-actions button"))?.focus();
   }
-  function closeSheet(restoreFocus = true) {
+  function closeSheet(restoreFocus = true, afterClose) {
     sheet.hidden = true;
+    if (sheetReturn?.hasAttribute("aria-expanded")) sheetReturn.setAttribute("aria-expanded", "false");
+    pickerBack.close(afterClose);
     if (!restoreFocus) return;
     if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
     sheetReturn = null;
@@ -509,7 +526,7 @@
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) closeSheet(); });
   // A menu moves with the arrow keys, and Tab stays inside the open sheet.
   sheet.addEventListener("keydown", (event) => {
-    const controls = [...sheetPanel.querySelectorAll("button, input")].filter((node) => node.offsetParent && !node.disabled);
+    const controls = [...sheetPanel.querySelectorAll("button, input")].filter((node) => node.offsetParent && !node.disabled && node.tabIndex >= 0);
     const at = controls.indexOf(document.activeElement);
     const arrow = document.activeElement?.tagName === "INPUT" ? undefined
       : { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: controls.length - 1 }[event.key];
@@ -686,14 +703,17 @@
   }
   function sessionRow(item, showScope) {
     const title = item.title || t("untitled");
-    return row({
+    const actions = organizeActions("sessions", item);
+    const entry = row({
       title,
       meta: [sessionStatus(item.status), showScope ? rowScope(item) : null, modeMeta(item), ...flags(item), item.readOnly ? { icon: "laptop", text: t("readOnly") } : null].filter(Boolean),
       time: when(item.updatedAt),
       onOpen: () => go(`#/s/${enc(item.id)}`),
-      actions: organizeActions("sessions", item),
+      actions,
       moreLabel: t("more", { name: title }),
     });
+    gestures.session(entry, () => openSheet(title, actions.slice(1), entry.querySelector(".row-more")));
+    return entry;
   }
   function projectRow(item) {
     return row({
@@ -807,7 +827,6 @@
     const classes = ["msg", role, extraClass].filter(Boolean).join(" ");
     const label = el("span", { class: "sr-only", text: `${t(roleLabel[role])}: ` });
     const files = attachmentChips(item.attachments, t);
-    if (role === "assistant") return el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files]);
     if (role === "tool") {
       return el("div", { class: item.failed ? `${classes} failed` : classes }, [
         label, icon("tool", "sm"), el("span", { class: "tool-name", text: item.text }),
@@ -815,7 +834,10 @@
         item.failed ? el("span", { class: "tool-failed", text: t("stepFailed") }) : null,
       ]);
     }
-    return el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
+    const node = role === "assistant"
+      ? el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files])
+      : el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
+    return extraClass ? node : gestures.message(node, item);
   }
   /** Count operations, not the progress notes interleaved with them. */
   function steps(run, open) {
@@ -1008,10 +1030,13 @@
       messages.append(mark(el("div", { class: "working" }, el("span", { class: "shimmer", text: t("working") })), "working"));
     }
     Object.assign(chatState, { keys, pendingTexts: new Set(pending.map((entry) => entry.text)), hadLive: Boolean(conversation.liveText) });
+    const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!items.length && !pending.length && !conversation.liveText && !running) {
       messages.append(el("div", { class: "chat-empty" }, [
         el("span", { class: "mascot", "aria-hidden": "true" }),
-        el("p", { class: "chat-empty-title" }, compose.greeting(session.projectId ? session.projectLabel || state.projects.get(session.projectId) || t("projects") : null)),
+        el("p", { class: "chat-empty-title" }, compose.greeting({
+          projectId: session.projectId ?? TEMP, label: session.projectLabel || state.projects.get(session.projectId) || t("projects"), editable: canChat,
+        })),
       ]));
     }
 
@@ -1049,7 +1074,6 @@
         ])))
       : null;
 
-    const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!conversation.canSelectModel || !canChat) modelPicker.dismiss();
     if (!canChat) {
       state.syncComposer = null;
@@ -1114,7 +1138,7 @@
     const uploadStatus = el("p", { class: "upload-status", role: "status", text: t("uploadingAttachments"), hidden: true });
     const input = el("textarea", {
       id: "composer-input", rows: "1", "aria-label": t("composer"),
-      placeholder: queues ? t("composerFollowUp") : taskPicker.placeholder(sessionId) ?? t("composer"), enterkeyhint: "send", autocapitalize: "sentences",
+      placeholder: queues ? t("composerFollowUp") : taskPicker.placeholder(sessionId) ?? t("composer"), enterkeyhint: window.LanKit.enterHint(), autocapitalize: "sentences",
     });
     input.value = state.drafts.get(sessionId) || "";
     const send = el("button", {
@@ -1323,10 +1347,11 @@
       state.composeProject = null;
       state.query = { home: "", sessions: "", project: null };
       handoff = null;
-      closeSheet(false);
-      document.getElementById("sheet-actions").replaceChildren();
-      document.getElementById("sheet-title").textContent = "";
     }
+    closeSheet(false);
+    sheetReturn = null;
+    document.getElementById("sheet-actions").replaceChildren();
+    document.getElementById("sheet-title").textContent = "";
     rail.disable();
     attachmentDraft.clear();
     modelPicker.dismiss();

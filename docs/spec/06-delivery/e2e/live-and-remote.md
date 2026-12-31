@@ -1083,12 +1083,26 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 
 ### E2E-276: Phone, keyboard and large-catalog usability
 
+- **Phone workflow:** In a short 320 px viewport enter a multiline draft,
+  check the labeled controls and open the project picker. Back dismisses it;
+  a second Back navigates normally. Delay first creation and try to type
+  more: only the submitted message arrives. Swipe from the edge and back,
+  scroll vertically, then swipe a session left to pin and archive it. Hold a
+  message, release, copy, quote and edit a prior prompt for resending. Keep
+  the previous draft; no action sends until explicit submission. Check the
+  standalone launch URL and icon dimensions; on supported phones add the
+  HTTPS site to the home screen and check normal sign-in on launch.
+
 - **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
   English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
 - **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
-  Chinese IME, keyboard-only navigation and a screen reader. Search for a late
+  Chinese IME, keyboard-only navigation and a screen reader. With a draft and
+  file ready, switch to Temporary from the underlined project in the greeting,
+  then use the underlined scope word to search and choose another project.
+  Try Escape, arrow keys and Enter. Repeat from an editable empty conversation
+  after choosing a model, then go Back. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
   a project and a conversation, organize a row with a secondary click, move
@@ -1098,7 +1112,11 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
-  restores the prior list position. Screen readers announce important states
+  restores the prior list position. The picker checks the current scope, lists
+  Temporary first and ignores IME confirmation. A new draft keeps its text and
+  files across switches and creates only one conversation in the final project.
+  An existing conversation and its draft stay in their original project.
+  Screen readers announce important states
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
@@ -1120,7 +1138,9 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Preconditions:** A paired browser can open a writable local Agent project
   conversation and a temporary conversation. Use a deterministic fixture
   provider, a text file, a supported image, and an oversized file.
-- **Steps:** Select two files and remove one, switch conversations and return,
+- **Steps:** Select a valid image and an invalid image, preview and close the
+  valid one, open Settings and return. Check the same conversation, text and
+  both attachments, one thumbnail, and no upload. Select two files and remove one, switch conversations and return,
   then send. Repeat with no text and queue an attachment during a reply.
   Cut the connection during send, reconnect and explicitly retry the same
   draft. Try a forged image MIME, oversized selection, archived or Plan

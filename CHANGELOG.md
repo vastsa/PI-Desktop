@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- On phones, WebUI keeps drafts and files open while you visit Settings,
+  locks the first message while starting a chat and closes the project picker
+  on Back. Swipe to open the drawer or organize conversations, hold a message
+  to copy, quote or edit its text for resending, and preview images before
+  sending. Supported browsers can add WebUI to the home screen.
+
+- In an empty WebUI chat, click the underlined project name or “temporarily”
+  in the greeting to search and switch projects, just like on Desktop.
+
+- Alt+Space finds Windows apps by their localized names, original shortcut
+  names, pinyin, initials and executable names. The launcher loads sharper
+  Windows icons on demand, supports 64 reorderable pins and uses a frosted
+  background on supported Windows and macOS desktops.
+
 - Opening a conversation right after launch no longer jumps back to the empty
   home page while plugins are still loading.
 - Windows portable ZIP and EXE builds are labelled as portable again, so they
