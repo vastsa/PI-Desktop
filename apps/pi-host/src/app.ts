@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 
-import { AgentHost, type ApprovalPort } from "@pi-desktop/agent-host";
+import { AgentHost, RacpError, type ApprovalPort } from "@pi-desktop/agent-host";
 import {
   AgentSidecar,
   AttachmentUploads,
@@ -14,15 +15,18 @@ import {
   listPendingToolRequests,
   readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
-import { DeviceTokenAuthenticator, RacpServer, bindRacpWebSocket, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, RACP_DEFAULT_LIMITS, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
+import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { PiHostConfig } from "./config.js";
-import { FileCredentialStore, loadOrCreateHostId } from "./credentials.js";
+import { FileCredentialStore, loadOrCreateHostId, loadOrCreateHostKey } from "./credentials.js";
 import { createHostOperations } from "./host-operations.js";
 import { createLogger, type HostLogger } from "./logger.js";
 import { TerminalService, loadPty } from "./terminal.js";
+import { createPiHostAdmin } from "./admin-operations.js";
 import { prepareAdminDirectory, startAdminSocket } from "./admin-socket.js";
+import { createPiHostCatalog } from "./catalog.js";
+import { createFileOrganization } from "./organization.js";
 
 export type PiHostApp = {
   hostId: string;
@@ -39,6 +43,13 @@ export type PiHostApp = {
 
 const APPROVAL_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
+/** Addresses another machine can try. A wildcard bind lists this machine's own. */
+function endpoints({ host, port }: { host: string; port: number }): string[] {
+  const hosts = host !== "0.0.0.0" && host !== "::" ? [host]
+    : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address);
+  return hosts.map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
+}
+
 /**
  * Compose the headless Host: host-core and the sidecar under the shared
  * supervisor, the runtime service as the module's runtime port, the Agent
@@ -53,6 +64,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   const hostId = await loadOrCreateHostId(config.dataDir);
   const store = new FileCredentialStore(config.dataDir);
   const authenticator = new DeviceTokenAuthenticator(store);
+  const direct = isLoopbackAddress(config.host) ? undefined : { hostId, key: await loadOrCreateHostKey(config.dataDir) };
 
   const state: { host: HostProcess | null; sidecar: AgentSidecar | null; stopping: boolean } = { host: null, sidecar: null, stopping: false };
   const getHost = () => state.host;
@@ -96,6 +108,12 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       runtime.hasPendingTranscriptMessage(sessionId, messageId),
     localApprovalLifetimeMs: APPROVAL_REQUEST_TIMEOUT_MS,
   });
+  const changed = (topic: string) => { agentHost.hub.publish({ scope: "host", kind: "host.changed", revision: 0, payload: { topic } }); };
+  const catalog = createPiHostCatalog({
+    getHost, agentHost, runtime, launch, organization: createFileOrganization(config.dataDir),
+    changed: (sessionId) => changed(sessionId ? "session" : "project"),
+    log: (level, message) => log(level, message),
+  });
   const plans = new PlanExecutionDispatcher({ getHost, getSidecar, launch, runtime, log });
 
   // Every runtime event feeds the module; a settled turn closes it there too.
@@ -103,6 +121,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   runtime.onEvent((envelope: AgentEventEnvelope) => {
     const interrupted = envelope.event.type === "agent_end" && abortingSessions.has(envelope.sessionId);
     if (envelope.event.type === "agent_end" || envelope.event.type === "error") abortingSessions.delete(envelope.sessionId);
+    catalog.ingest(envelope);
     try {
       agentHost.ingest(envelope, { interrupted });
     } catch (error) {
@@ -227,9 +246,14 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     dataDir: config.dataDir, getHost, log,
     async issuePairing() {
       if (!liveAddress || state.stopping || !getHost()) throw new Error("Host is unavailable");
+      const pairing = await authenticator.issuePairingToken(config.pairingLifetimeMs);
       return {
         ready: { hostId, host: liveAddress.host, port: liveAddress.port, version: APP_VERSION, pairingProtocol: 1 },
-        pairing: await authenticator.issuePairingToken(config.pairingLifetimeMs),
+        pairing,
+        ...(direct ? { uri: formatPairingUri({
+          endpoints: endpoints(liveAddress), hostId, hostPublicKey: base64urlnopad.encode(direct.key.publicKey),
+          pairingToken: pairing.token, expiresAt: pairing.expiresAt,
+        }) } : {}),
       };
     },
   });
@@ -291,12 +315,22 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
+    catalog: catalog.catalog,
+    admitTurn: catalog.admitTurn,
+    admin: createPiHostAdmin({ getHost, agentHost, changed }),
+    devices: {
+      list: async () => (await store.listDevices()).filter(({ revokedAt }) => !revokedAt).map(({ deviceId, label, roles, lastSeenAt, createdAt }) =>
+        ({ id: deviceId, label, kind: "app" as const, roles, lastSeenAt: lastSeenAt ?? createdAt })),
+      async setRoles(deviceId, roles) {
+        if (!(await store.setRoles(deviceId, roles))) throw new RacpError("NOT_FOUND", `device ${deviceId} is unknown`);
+      },
+    },
     ...(terminal ? { terminal } : {}),
   };
   const server = new RacpServer({ agentHost, operations, authenticator, hostId, kind: "pi-host", serverVersion: APP_VERSION, log });
   let binding: WsBinding;
   try {
-    binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log });
+    binding = await bindRacpWebSocket({ server: server, authenticator, host: config.host, port: config.port, log, ...(direct ? { noise: direct } : {}) });
     liveAddress = binding.address;
   } catch (error) {
     state.stopping = true;

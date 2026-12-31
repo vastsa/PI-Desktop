@@ -14,8 +14,8 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 |---|---|---|
 | `release.mjs` | `node scripts/release.mjs <version> [--tag]` | Bump every workspace version surface, commit, and optionally create the `vX.Y.Z` tag the Release workflow builds from |
 | `check-release-docs.mjs` | `pnpm check:release-docs` | Verify the models.dev catalog, changelog and test list, `APP_VERSION`, workspace versions, Cargo versions, and both README release lines agree |
-| `check-agent-policy-sync.mjs` | `pnpm check:agent-policy` | Verify `AGENTS.md` and `CLAUDE.md` share the same `Policy-Sync` token, cross-references, and non-negotiable policy anchors |
-| `check-marketplace-catalog.mjs` | `pnpm check:marketplace -- --url <url> --plugin <id>` | Marketplace catalog preflight; rejects a version record missing a checksum, package URL, size, or permissions, and a catalog `author` that is not a string |
+| `check-agent-policy-sync.mjs` | `pnpm check:agent-policy` | Verify `AGENTS.md` and `CLAUDE.md` share the same `Policy-Sync` token, cross-references, and non-negotiable policy anchors, quote only paths that exist, and fit the agent runtime's instruction budget |
+| `check-marketplace-catalog.mjs` | `pnpm check:marketplace -- --url <url> --plugin <id>` | Marketplace catalog preflight; rejects missing package metadata and reports missing, blank, or non-string `author` fields separately |
 | `check-style-tokens.mjs` | run by the desktop `lint` script | Fail renderer styles that hardcode values instead of design-system tokens |
 
 ## Packaging
@@ -30,7 +30,8 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 | `macos-signing-watchdog.mjs` | `node scripts/macos-signing-watchdog.mjs [options] -- <command>` | Run a long silent phase (`electron-builder` signing, `notarytool submit --wait`) with a heartbeat, phase tracking, stall diagnostics (last file, `ps` state, codesign log tail), per-file codesign timings, optional bounded app stapler retries, and a hard timeout that fails instead of hanging; it forwards the child output and exit code unchanged and redacts `CSC_KEY_PASSWORD`/`APPLE_APP_SPECIFIC_PASSWORD`/`CSC_LINK` values plus `--password` arguments |
 | `macos-codesign-shim.sh` | used by `macos-signing-watchdog.mjs` | PATH shim that timestamps every `codesign` invocation and then executes the real `codesign`; inert unless `PI_CODESIGN_LOG` is set |
 | `export-linux-asar.mjs` | `node scripts/export-linux-asar.mjs` | Copy the Linux `linux-unpacked/resources/app.asar` into the versioned release asset used for system-Electron repackaging |
-| `build-desktop-release.mjs` | called by the desktop `dist` / `dist:win` scripts | Build the native runner target without publishing; Windows runs separate NSIS and ZIP passes and stamps their updater distribution metadata |
+| `build-desktop-release.mjs` | called by the desktop `dist` / `dist:*` scripts | Build the native runner target without publishing; Windows runs separate NSIS, ZIP and portable EXE passes and stamps their updater distribution metadata |
+| `verify-windows-distribution.cjs` | electron-builder `afterPack` hook | Fail a Windows build whose packed `app.asar` carries another target's `piDistribution` marker |
 | `check-linux-host-glibc.mjs` | `node scripts/check-linux-host-glibc.mjs [bin]` | Fail a Linux host-core binary whose needed glibc is above 2.35 |
 | `make-icon.py` | `python3 scripts/make-icon.py` | Derive the package PNG, the macOS tray template, and the iconset/ICNS from the canonical PNG |
 | `publish-screenshots.py` | `python3 scripts/publish-screenshots.py` | Publish documentation screenshots |
@@ -40,13 +41,28 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 | Script | Alias | Purpose |
 |---|---|---|
 | `dev-electron.mjs` | `pnpm dev`, through `predev` | Launch Electron against the dev server. On macOS it builds and reuses the fingerprinted branded host bundle under `.cache/electron-dev/` |
+| `bench-desktop-motion.mjs` | `node scripts/bench-desktop-motion.mjs [new-report.json]` | Check status animation lifecycle in isolated Electron windows; supply a new output file to measure instead (Apple Silicon macOS) |
+
+For a motion comparison, run on the same display, with reduced motion off,
+the desktop otherwise quiet and the test window left in control of focus.
+The fixture renders the desktop project indicators and Thinking component
+with the actual status styles, not live tasks, model output or scrolling.
+Each surface runs idle, eight project indicators, additional tool activity,
+and visible but unfocused activity. A second blank window takes focus.
+
+After a 1.5 s warmup each row records four 1 s `IOAccelerator` samples
+(`deviceGpu` is their mean across the **whole system**). `rendererCpu` and
+`gpuProcessCpu` are cumulative process CPU time deltas as percentages of
+one core. `fps` counts `Display::DrawAndSwap` trace events per second for
+the isolated Electron instance in a separate 2 s interval. Compare those
+rates first; changes in unrelated GPU load can swamp the hardware samples.
 
 ## End-to-end
 
 Run relevant task-candidate E2E from the dedicated request worktree, reusing
-the provisioned host environment as required by `AGENTS.md`. `verify:ui:*`,
-live providers, paid APIs, and the user's running desktop require explicit
-request authorization. Use isolated profiles and deterministic local fixtures.
+the provisioned host environment as required by `AGENTS.md`. Live providers,
+paid APIs, and the user's running desktop require explicit request
+authorization. Use isolated profiles and deterministic local fixtures.
 The scenarios are specified in
 [the E2E test plan](../docs/spec/06-delivery/04-e2e-test-plan.md).
 
@@ -107,14 +123,34 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` includes these jobs on pushes to `main`, on pull requests,
-and on manual dispatch, skipping both when a change touches only `docs/**` or
-`**/*.md`:
+| Script | Alias | Purpose |
+|---|---|---|
+| `check-dependency-advisories.mjs` | `pnpm check:advisories` | Check high and critical npm advisories against reviewed development-only exceptions, and reject stale exceptions. The separate Dependency audit workflow also runs `cargo audit`. |
 
-- **JS build / typecheck / lint / test** — `pnpm install --frozen-lockfile`,
-  `pnpm build:js`, `pnpm --filter @pi-desktop/desktop typecheck`, `pnpm lint`,
-  `pnpm -r --if-present test`
-- **Rust host-core test** — `cargo test -p host-core --locked`
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests and manual
+dispatch. Pushes and PRs that change only `docs/**` or `**/*.md` are excluded.
+Independent jobs test the same revision:
+
+- **JS build / typecheck / lint / architecture / test** builds the workspace
+  (including docs), typechecks Desktop, and runs lint and architecture checks.
+  `pnpm test:repo` covers repository scripts and the release-card tests with
+  headless Chrome (`CHROME_BIN`). Desktop TypeScript tests run once via
+  `pnpm --filter @pi-desktop/desktop test:vitest`, followed by tests in the
+  remaining workspace packages.
+- **Desktop unit tests** run both Node test globs in three Linux shards. Each
+  shard uses one virtual display and runs files serially for focus and clipboard
+  isolation. After building, reproduce a shard from `apps/desktop` with
+  `LC_ALL=C PI_TEST_XVFB=1 xvfb-run -a -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh node --test --test-concurrency=1 --test-shard=1/3 test/*.test.mjs electron/test/*.test.mjs`.
+  On a workstation with a display, `pnpm --filter @pi-desktop/desktop test`
+  runs both Desktop runners without sharding.
+- **Desktop macOS native tests** cover Finder metadata, app branding, signing
+  and canonical temporary paths. The Windows job also tests storage migration.
+- **Electron E2E** runs extensions and Host workflows, desktop interactions,
+  and transcript probes on separate runners. The extensions runner alone owns
+  the conditional PR slot-history comparison and artifact. Session Experts
+  retains separate MCP, core and UX/lifecycle jobs.
+- **Rust host-core** runs formatting, Clippy, `cargo test -p host-core --locked`
+  and the separate Windows checks.
 
 After applicable checks succeed, `pi-pr-review.cjs` prepares a review plan
 (`pi-review-plan.json`), change inventory, and patch excerpts. On small and

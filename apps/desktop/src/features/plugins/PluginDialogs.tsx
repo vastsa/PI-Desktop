@@ -140,6 +140,7 @@ export function PluginDialogs({
             </div>
 
             <div className="plugins-switch-row">
+              <span className="plugins-switch-label" aria-hidden>{t("plugins.enableAutoUpdateOnInstall")}</span>
               <SettingsToggle
                 checked={autoUpdate}
                 label={t("plugins.enableAutoUpdateOnInstall")}

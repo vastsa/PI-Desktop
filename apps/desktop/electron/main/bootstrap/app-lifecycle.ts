@@ -697,9 +697,8 @@ export function createApplicationLifecycle({
 
   /**
    * Remember the surface the next main window is created with.
-   * `settings.macosWindowTranslucency` cannot take effect on a live window —
-   * Electron fixes `transparent` at creation — so a change is persisted and
-   * applied on the next launch instead of mutating the current window.
+   * Keep the material and the background paint policy in sync for this
+   * launch. Settings changes still take effect on the next launch.
    */
   function applyMacosWindowTranslucency(
     settings?: { macosWindowTranslucency?: unknown } | null,

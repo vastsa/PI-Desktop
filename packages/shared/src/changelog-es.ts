@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Abre los editores de complementos compatibles en una ventana independiente y vuelve a acoplarlos sin perder tus cambios.",
+      "Prueba el tema de un complemento durante 15 segundos. Si no confirmas que quieres conservarlo, se restaura el tema anterior.",
+      "Pega en tu mensaje el enlace de una sesión de otro proyecto local para compartir un fragmento de la conversación.",
+      "Previsualiza una habilidad antes de importarla para un solo subagente personalizado. Los demás roles no la heredan.",
+      "Gestiona modelos y cambia los ajustes de conversación y comportamiento desde un navegador vinculado con control total.",
+      "Haz más desde un navegador vinculado: revisa planes, gestiona proyectos, tareas programadas y complementos, y usa el navegador integrado del ordenador.",
+      "Las conexiones del navegador y de los hosts remotos se recuperan solas tras la suspensión o un cambio de red.",
+      "Con el cuadro de mensaje vacío, pulsa Alt+Enter (Option+Enter en Mac) para enviar el primer mensaje normal en cola.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join, sep } from "node:path";
 
 import { RacpError } from "@pi-desktop/agent-host";
 import { isSvgAttachment, probeImageDimensions, type AgentPromptAttachment, type RacpAttachment } from "@pi-desktop/shared";
 
 const SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const PASSIVE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".tsv", ".json", ".log", ".pdf"]);
+/** Files the Host itself reads, by content; the name is only a label. */
+const HOST_EXTENSIONS = new Set([".md", ".markdown", ".piplug", ".zip"]);
 const BLOB_REF = /^attachments\/[0-9a-f]{64}$/;
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf",
@@ -22,7 +24,8 @@ export type AttachmentUploadsOptions = { dataDir: string; limits?: Partial<Uploa
 
 type Upload = {
   owner: string;
-  sessionId: string;
+  /** Absent for a file the Host itself takes in, such as a plugin package. */
+  sessionId?: string;
   name: string;
   mimeType: string;
   sizeBytes: number;
@@ -37,13 +40,13 @@ type Upload = {
 };
 
 /** The client's label, safe as part of a file name. The bytes decide the extension. */
-export function storedAttachmentName(name: string, extension: string): string {
+function storedAttachmentName(name: string, extension: string): string {
   const original = basename(name, extname(name));
   return `${[...original].slice(0, 48).join("").replace(/[^\p{L}\p{N}_-]+/gu, "_") || "file"}${extension}`;
 }
 
 /** A client-supplied MIME type cannot turn arbitrary bytes into model image input. */
-export function classifyUpload(name: string, head: Uint8Array): { extension: string; kind: "image" | "file" } {
+function classifyUpload(name: string, head: Uint8Array): { extension: string; kind: "image" | "file" } {
   if (!isSvgAttachment(undefined, name) && probeImageDimensions(head)) {
     const first = head[0];
     return { extension: first === 0x89 ? ".png" : first === 0xff ? ".jpg" : first === 0x47 ? ".gif" : ".webp", kind: "image" };
@@ -63,20 +66,32 @@ async function safeDirectory(parent: string, name: string): Promise<string> {
 }
 
 /** `scratch/<sessionId>` under the data root, created without following links. */
-export async function sessionScratchDirectory(dataDir: string, sessionId: string): Promise<string> {
+async function sessionScratchDirectory(dataDir: string, sessionId: string): Promise<string> {
   if (!SAFE_SESSION_ID.test(sessionId)) throw new RacpError("INVALID_ARGUMENT", "invalid session id");
   return safeDirectory(await safeDirectory(await realpath(dataDir), "scratch"), sessionId);
+}
+
+const hostUploads = (dataDir: string) => join(dataDir, "uploads");
+
+/** The real path of a finished upload for the Host itself, or an error for any other file. */
+export async function requireHostUpload(dataDir: string, path: string): Promise<string> {
+  const [root, file] = await Promise.all([realpath(hostUploads(dataDir)), realpath(path)]).catch(() => []);
+  if (!root || !file?.startsWith(root + sep) || !(await stat(file)).isFile()) throw new RacpError("NOT_FOUND", "the upload does not exist");
+  return file;
 }
 
 /**
  * Chunked uploads for remote turns (spec §10). Bytes go to generated paths in
  * the session's private scratch directory; a client never names a path. An
- * upload that no turn used is removed when it expires.
+ * upload that no turn used is removed when it expires. Without a session the
+ * file is for the Host itself: it waits in `uploads/` and is removed once used.
  */
 export class AttachmentUploads {
   private readonly uploads = new Map<string, Upload>();
   private readonly limits: UploadLimits;
   private readonly now: () => number;
+  /** Files an earlier run left behind belong to no upload. */
+  private cleared: Promise<void> | null = null;
 
   constructor(private readonly options: AttachmentUploadsOptions) {
     this.limits = { maxBytes: 50 * 1024 * 1024, maxPending: 4, lifetimeMs: 60 * 60 * 1000, ...options.limits };
@@ -84,7 +99,7 @@ export class AttachmentUploads {
   }
 
   async create(
-    input: { sessionId: string; name: string; mimeType: string; sizeBytes: number; sha256: string }, owner: string,
+    input: { sessionId?: string; name: string; mimeType: string; sizeBytes: number; sha256: string }, owner: string,
   ): Promise<RacpAttachment> {
     await this.expire();
     if (input.sizeBytes > this.limits.maxBytes) throw new RacpError("PAYLOAD_TOO_LARGE", "the attachment exceeds maxAttachmentBytes");
@@ -98,7 +113,10 @@ export class AttachmentUploads {
     // Reserve before any await, so parallel calls cannot pass the limit.
     this.uploads.set(id, upload);
     try {
-      const directory = await safeDirectory(await sessionScratchDirectory(this.options.dataDir, input.sessionId), "uploads");
+      // A Host file gets a directory of its own, so it can keep its name.
+      const directory = input.sessionId === undefined
+        ? await safeDirectory(await this.hostDirectory(), id)
+        : await safeDirectory(await sessionScratchDirectory(this.options.dataDir, input.sessionId), "uploads");
       upload.path = join(directory, id);
       await writeFile(upload.path, "", { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -152,7 +170,10 @@ export class AttachmentUploads {
         throw new RacpError("INVALID_ARGUMENT", "the attachment does not match its SHA-256");
       }
       const { extension, kind } = classifyUpload(upload.name, Buffer.concat(head));
-      const target = `${upload.path}-${storedAttachmentName(upload.name, extension)}`;
+      const original = extname(upload.name).toLowerCase();
+      const target = upload.sessionId === undefined
+        ? join(dirname(upload.path), storedAttachmentName(upload.name, HOST_EXTENSIONS.has(original) ? original : ".bin"))
+        : `${upload.path}-${storedAttachmentName(upload.name, extension)}`;
       await rename(upload.path, target);
       Object.assign(upload, { path: target, kind, status: "ready", mimeType: MIME_BY_EXTENSION[extension] ?? "application/octet-stream" });
       return this.describe(id, upload);
@@ -168,6 +189,18 @@ export class AttachmentUploads {
       }
       return { path: upload.path, name: upload.name, kind: upload.kind, mimeType: upload.mimeType, size: upload.sizeBytes };
     });
+  }
+
+  /** Hand a finished Host file to `work`, then remove it whatever the outcome. */
+  async consume<T>(id: string, owner: string, work: (path: string) => Promise<T>): Promise<T> {
+    const upload = this.require(id, owner);
+    if (upload.sessionId !== undefined || upload.status !== "ready") throw new RacpError("NOT_FOUND", `attachment ${id} is not ready for the Host`);
+    this.uploads.delete(id);
+    try {
+      return await work(upload.path);
+    } finally {
+      await this.discard(id, upload);
+    }
   }
 
   /** A turn was admitted: its files now follow the session's scratch lifecycle. */
@@ -195,9 +228,16 @@ export class AttachmentUploads {
     return result;
   }
 
+  private async hostDirectory(): Promise<string> {
+    const dataDir = await realpath(this.options.dataDir);
+    this.cleared ??= rm(hostUploads(dataDir), { recursive: true, force: true });
+    await this.cleared;
+    return safeDirectory(dataDir, "uploads");
+  }
+
   private async discard(id: string, upload: Upload): Promise<void> {
     this.uploads.delete(id);
-    if (upload.path) await rm(upload.path, { force: true });
+    if (upload.path) await rm(upload.sessionId === undefined ? dirname(upload.path) : upload.path, { recursive: true, force: true });
   }
 
   private async expire(): Promise<void> {
@@ -208,7 +248,7 @@ export class AttachmentUploads {
 
   private describe(id: string, upload: Upload): RacpAttachment {
     return {
-      id, sessionId: upload.sessionId, name: upload.name, mimeType: upload.mimeType, sizeBytes: upload.sizeBytes,
+      id, ...(upload.sessionId === undefined ? {} : { sessionId: upload.sessionId }), name: upload.name, mimeType: upload.mimeType, sizeBytes: upload.sizeBytes,
       sha256: upload.sha256, status: upload.status,
       expiresAt: new Date(Math.min(upload.expiresAt, this.now() + this.limits.lifetimeMs)).toISOString(),
     };

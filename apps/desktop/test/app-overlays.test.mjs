@@ -105,7 +105,7 @@ test("the startup guide embeds the shared Settings destination", async () => {
     read("../src/features/settings/SettingsPage.tsx"),
   ]);
   assert.match(guide, /<SettingsDestinationContent tab="agent" \/>/);
-  assert.match(settingsPage, /<SettingsDestinationContent tab=\{tab\} tabHidden=\{tabHidden\} \/>/);
+  assert.match(settingsPage, /<SettingsDestinationContent tab=\{tab\} tabHidden=\{tabHidden\}/);
 });
 
 test("guide replay and launcher detection are wired end to end", async () => {

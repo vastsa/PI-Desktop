@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-  const { el, icon } = window.LanKit;
+  const { el, icon, anchor } = window.LanKit;
 
   window.createLanModelPicker = ({ t, errorText, load, save, refresh, onSavingChange }) => {
     let current = null;
@@ -91,23 +91,24 @@
       async function choose({ providerId, modelId }) {
         if (!isOpen() || !catalog || failure || restriction || isSaving(sessionId)) return;
         saving.add(sessionId);
-        paintStatus();
-        onSavingChange();
         let saved = false;
         try {
+          paintStatus();
+          onSavingChange();
           await save(sessionId, { providerId, modelId, revision: catalog.revision });
           saved = true;
         } catch (error) {
           if (isOpen()) failure = error.code || "FAILED";
         } finally {
-          await refresh(sessionId);
+          // The choice is settled; reading the page again must not hold it up.
           saving.delete(sessionId);
-          onSavingChange();
           if (isOpen()) {
             if (saved) dismiss(true);
             else paintStatus();
           }
+          onSavingChange();
         }
+        await refresh(sessionId);
       }
 
       current = { sessionId, dialog, sync: (code) => { restriction = code; paintStatus(); } };
@@ -116,8 +117,11 @@
       dialog.addEventListener("click", (event) => { if (event.target === dialog) dismiss(true); });
       document.body.append(dialog);
       dialog.showModal();
+      anchor(dialog, document.getElementById("model-trigger"));
       void reload();
     }
+
+    window.addEventListener("resize", () => { if (current?.dialog.classList.contains("anchored")) dismiss(true); });
 
     return {
       dismiss,
@@ -130,7 +134,7 @@
           id: "model-trigger", type: "button", class: "model-trigger", "aria-haspopup": "dialog",
           "aria-label": label ? t("selectModelCurrent", { name: label }) : t("selectModel"),
           onclick: () => open(sessionId),
-        }, [el("span", { text: label || t("selectModel") }), icon("chevron", "xs")]);
+        }, [...window.LanKit.modelLabel(t, label), icon("chevron", "xs")]);
       },
     };
   };

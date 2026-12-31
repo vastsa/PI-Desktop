@@ -369,11 +369,14 @@ the next launch rather than changing the NSIS installer or writing into
   Manual mode checks the selected channel without starting downloads or
   installing on quit, and reminds once per available version. `stable` keeps
   `allowPrerelease = false` against GitHub's latest published release; `beta`
-  allows prereleases with an explicit `beta` provider channel, which needs a
-  channel name and falls back to the release's `latest*.yml` feed. Both channels
-  set `allowDowngrade = false` after the assignment, because electron-updater's
-  channel setter enables downgrades and Host data does not migrate backwards.
-  once per available version. Switching to Manual cancels an in-flight
+  sets `allowPrerelease = true` with an explicit `beta` channel and checks
+  eligible Atom entries in feed order. A `beta*.yml` 404 falls back to the same
+  tag's `latest*.yml`. Only a second 404 advances to the next entry.
+  If none has a manifest, the check still fails. Remove the pinned
+  `electron-updater@6.8.9` patch once upstream supports this discovery behavior.
+  Both channels set `allowDowngrade = false` after assigning the channel because
+  electron-updater's setter enables downgrades and Host data does not migrate
+  backwards. Switching to Manual cancels an in-flight
   automatic download, including one whose check result arrives after the
   preference changes, without dismissing the version. Switching back to
   Automatic waits for cancellation cleanup before downloading that same

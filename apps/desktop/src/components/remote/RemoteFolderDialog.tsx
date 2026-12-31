@@ -8,6 +8,9 @@ import { useBlockingOverlay } from "../../lib/blocking-overlay";
 import { OverlayBackdrop, Button, Field, Input, TooltipButton } from "../ui";
 import { IconChevronRight, IconClose, IconFolder } from "../icons";
 
+/** POSIX, or a Windows drive or share: the folder may be on either. */
+const isAbsolute = (path: string) => /^(\/|\\\\|[a-z]:[\\/])/i.test(path);
+
 /** Directory navigation belongs to a separate modal, never the project form. */
 export function RemoteFolderDialog({ hostKey, hostLabel, initialPath, onChoose, onClose }: {
   hostKey: string; hostLabel: string; initialPath: string;
@@ -45,7 +48,7 @@ export function RemoteFolderDialog({ hostKey, hostLabel, initialPath, onChoose, 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus());
-    void browse(initialPath.startsWith("/") ? initialPath : undefined);
+    void browse(isAbsolute(initialPath) ? initialPath : undefined);
     return () => {
       generation.current++;
       cancelAnimationFrame(frame);
@@ -87,15 +90,15 @@ export function RemoteFolderDialog({ hostKey, hostLabel, initialPath, onChoose, 
         <TooltipButton type="button" className="project-create-dialog-close" tooltip={t("project.createCancel")}
           ariaLabel={t("project.createCancel")} onClick={onClose}><IconClose size={17} /></TooltipButton>
       </div>
-      <form className="remote-folder-dialog-navigation" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); if (path.startsWith("/") && !browsing) void browse(path); }}>
+      <form className="remote-folder-dialog-navigation" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); if (isAbsolute(path) && !browsing) void browse(path); }}>
         <Field label={t("remote:folderPath")}>
           <div className="remote-folder-dialog-path-entry">
             <Input ref={pathRef} value={path} aria-label={t("remote:folderPath")} placeholder={t("remote:pathPlaceholder")}
               autoComplete="off" spellCheck={false} disabled={browsing} onChange={(event) => setPath(event.target.value)} />
-            <Button type="submit" disabled={browsing || !path.startsWith("/")}>{t("remote:goToFolder")}</Button>
+            <Button type="submit" disabled={browsing || !isAbsolute(path)}>{t("remote:goToFolder")}</Button>
           </div>
         </Field>
-        {path && !path.startsWith("/") ? <p className="remote-project-error" role="alert">{t("remote:REMOTE_ABSOLUTE_PATH_REQUIRED")}</p> : null}
+        {path && !isAbsolute(path) ? <p className="remote-project-error" role="alert">{t("remote:REMOTE_ABSOLUTE_PATH_REQUIRED")}</p> : null}
         <Button type="button" variant="ghost" disabled={browsing || !directory?.parent}
           onClick={() => void browse(directory?.parent)}>{t("remote:parent")}</Button>
       </form>

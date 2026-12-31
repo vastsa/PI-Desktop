@@ -158,8 +158,10 @@ const probe = {
       .filter(el => el.getClientRects().length && (el.compareDocumentPosition(button(4)) & Node.DOCUMENT_POSITION_FOLLOWING)).at(-1);
     check(prev, "No preceding transcript control"); prev.focus({ preventScroll: true });
   },
-  focus(n: number, body = false) {
+  async focus(n: number, body = false) {
     const el = body ? panel(n) : button(n);
+    // Key events reach the page asynchronously.
+    await until(() => document.activeElement === el, `Focus did not reach checkpoint ${n}`);
     check(document.activeElement === el && el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none", `Missing keyboard focus on checkpoint ${n}`);
   },
   async detachedToggle(open: boolean, top: number) {

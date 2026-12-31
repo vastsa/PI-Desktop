@@ -29,7 +29,17 @@ cleanup and attempted restoration; if the preference cannot be reread, use the
 pre-preview snapshot. Renderer delivery is not acknowledged. The integrating
 owner must dispose the service on teardown.
 
+A panel awaiting a trial keeps its own remaining 30-second execution budget.
+Only the first nested trial may pause that budget, bounded by guard startup,
+confirmation and one settings RPC plus delivery margin. Other calls, gesture
+scope and the confirmation deadline are unchanged. The budget resumes when
+the host answers; responses and unload cancel outstanding timers.
+
 ## Verification
+
+Run `node --test test/plugin-theme-lifetime.test.mjs` in `apps/desktop`.
+With a 14-second load, Keep after another 14 seconds and a 3-second write,
+expect one confirmed write, while a concurrent stalled call expires at 30s.
 
 Run `node --test test/plugin-theme-trial.test.mjs` in `apps/desktop`.
 For integrated Electron acceptance use a disposable profile: select a baseline,

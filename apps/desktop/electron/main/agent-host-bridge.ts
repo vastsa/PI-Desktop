@@ -34,7 +34,6 @@ import type {
   RacpPermissionMode,
 } from "@pi-desktop/shared";
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
-import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest, subagentBatchKey } from "./runtime/background-continuations";
 import { modeContinuationRequest } from "./runtime/mode-runs";
 
@@ -83,7 +82,11 @@ export const DESKTOP_PRINCIPAL: Principal = {
   subject: "desktop",
   roles: ["owner"],
   pairedDevice: true,
+  local: true,
 };
+
+/** Desktop requests wait for a decision (D005), so the wire deadline is only nominal. */
+const DESKTOP_REQUEST_LIFETIME_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** In-process marker for queue delivery retries; renderer IPC cannot supply it. */
 export const TRUSTED_STEERING_DELIVERY: unique symbol = Symbol("pi-desktop.trustedSteeringDelivery");
@@ -101,6 +104,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * move handler logic into the module; the wire contract does not change.
  */
 export function createAgentHostBridge(options: AgentHostBridgeOptions) {
+  const manualCompactions = new Set<string>();
   const requests = createRequestLifecycle({
     busy: sessionId => !!options.isSessionBusy?.(sessionId),
     released(sessionId, turnId) {
@@ -255,7 +259,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       await options.invoke(options.channels.askToolResolve, [resolution]);
     },
     isBusy(sessionId: string) {
-      return !!options.isQuitting?.() || !!options.isSessionBusy?.(sessionId) || requests.settling(sessionId);
+      return !!options.isQuitting?.() || manualCompactions.has(sessionId) || !!options.isSessionBusy?.(sessionId) || requests.settling(sessionId);
     },
     isWaitingForResults: requests.waiting,
   };
@@ -310,6 +314,11 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     approvals,
     queueStore,
     hasPendingTranscriptMessage: options.hasPendingTranscriptMessage,
+    // A device acts with the Desktop user's authority: the live Desktop policy
+    // decides, while the durable `auto` ceiling keeps a remote turn's safeguards.
+    policy: { remoteMaxPermissionMode: "auto", applyCeilingToPairedDevices: true, approvalLifetimeMs: DESKTOP_REQUEST_LIFETIME_MS },
+    localApprovalLifetimeMs: DESKTOP_REQUEST_LIFETIME_MS,
+    allowRemoteSessionGrants: true,
     onQueueChange: (sessionId, entries) => {
       options.onQueueChange?.({ sessionId, entries: entries.map(toQueueSummary) });
     },
@@ -317,6 +326,13 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
   /** The desktop's queue operations, all under the owner principal. */
   const queue = {
+    holdForCompaction(sessionId: string) {
+      manualCompactions.add(sessionId);
+      return () => {
+        manualCompactions.delete(sessionId);
+        agentHost.kick(sessionId);
+      };
+    },
     async push(request: AgentQueuePushRequest, onGoalAccepted?: () => Promise<void>): Promise<QueuedTurnSummary> {
       const params = {
         sessionId: request.sessionId,
@@ -571,7 +587,6 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           ...(outcome.decision ? { decision: outcome.decision } : {}),
           ...(permissionMode ? { permissionMode } : {}),
         });
-        if (request?.kind === "tool") publishLanAgentEvent({ sessionId: request.sessionId, approvalResolved: true });
       } catch (error) {
         options.log("warn", "agent host settle failed", { approvalId, error: String(error) });
       }

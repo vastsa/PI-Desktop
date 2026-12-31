@@ -9,10 +9,10 @@
  * Ranking, best first:
  *   0 declared trigger (whole-input regex match) — a plugin asking for `1+1`
  *     outranks every name that merely contains `1`
- *   1 exact name
+ *   1 exact name     2 exact executable
  *   3 name prefix     4 pinyin prefix      5 initials prefix
  *   6 name substring  7 pinyin substring
- *   9 description
+ *   8 abbreviation   9 description
  * Ties break on recency, then plugins before applications, then name, then
  * catalog order — so the order is stable across renders.
  *
@@ -31,7 +31,8 @@ import {
 } from "@pi-desktop/shared";
 import {
   launcherMonogram,
-  launcherPinyinTokens,
+  launcherNameTokens,
+  matchesLauncherAbbreviation,
   normalizeLauncherText,
 } from "./launcher-text.ts";
 import {
@@ -72,9 +73,8 @@ type IndexedItem = {
   id: string;
   kind: LauncherItemKind;
   name: string;
-  nameText: string;
-  pinyin: string;
-  initials: string;
+  names: ReturnType<typeof launcherNameTokens>[];
+  executable: string;
   description?: string;
   descriptionText: string;
   iconDataUrl?: string;
@@ -96,7 +96,7 @@ function indexEntry(
   order: number,
   store: LauncherStoreSnapshot,
 ): IndexedItem {
-  const tokens = launcherPinyinTokens(entry.name);
+  const names = entry.kind === "app" ? [entry.name, ...(entry.searchNames ?? [])] : [entry.name];
   const triggers =
     entry.kind === "plugin"
       ? entry.triggers.filter(
@@ -110,9 +110,8 @@ function indexEntry(
     id: entry.id,
     kind: entry.kind,
     name: entry.name,
-    nameText: normalizeLauncherText(entry.name),
-    pinyin: tokens.full,
-    initials: tokens.initials,
+    names: names.map(launcherNameTokens),
+    executable: entry.kind === "app" ? normalizeLauncherText(entry.executableName ?? "") : "",
     description: entry.kind === "plugin" ? entry.description : undefined,
     descriptionText: normalizeLauncherText(
       entry.kind === "plugin" ? (entry.description ?? "") : "",
@@ -194,7 +193,7 @@ export function buildLauncherRecentSection(
   return section(resolveIds(store.recents, index), limit);
 }
 
-/** Pinned section: exactly one row, since `LAUNCHER_PIN_LIMIT` caps the pins. */
+/** Pinned section: one row until expanded. */
 export function buildLauncherPinnedSection(
   index: LauncherIndex,
   store: LauncherStoreSnapshot,
@@ -340,26 +339,32 @@ function scoreItemNormalized(
 }
 
 function scoreByName(item: IndexedItem, query: string): Scored | null {
-  if (item.nameText === query) {
+  if (item.names.some((token) => token.name === query)) {
     return { item, score: 1, reason: "name" };
   }
-  if (item.nameText.startsWith(query)) {
+  if (item.executable && (item.executable === query || `${item.executable}exe` === query)) {
+    return { item, score: 2, reason: "name" };
+  }
+  if (item.names.some((token) => token.name.startsWith(query)) || item.executable.startsWith(query)) {
     return { item, score: 3, reason: "name" };
   }
-  if (item.pinyin.startsWith(query)) {
+  if (item.names.some((token) => token.pinyin.startsWith(query))) {
     return { item, score: 4, reason: "pinyin" };
   }
-  if (item.initials.startsWith(query)) {
+  if (item.names.some((token) => token.initials.startsWith(query) || token.acronym.startsWith(query))) {
     return { item, score: 5, reason: "initials" };
   }
-  if (item.nameText.includes(query)) {
+  if (item.names.some((token) => token.name.includes(query)) || item.executable.includes(query)) {
     return { item, score: 6, reason: "name" };
   }
-  if (item.pinyin.includes(query)) {
+  if (item.names.some((token) => token.pinyin.includes(query))) {
     return { item, score: 7, reason: "pinyin" };
   }
-  if (item.initials.includes(query)) {
+  if (item.names.some((token) => token.initials.includes(query))) {
     return { item, score: 7, reason: "initials" };
+  }
+  if (item.kind === "app" && item.names.some((token) => matchesLauncherAbbreviation(token.pinyin, query))) {
+    return { item, score: 8, reason: "name" };
   }
   if (item.descriptionText.includes(query)) {
     return { item, score: 9, reason: "description" };

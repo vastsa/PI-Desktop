@@ -166,8 +166,9 @@ pairing binds each desktop device to the Host serving that account.
 - The desktop exchanges it once, over the forwarded loopback port, for a
   device token that it stores in its secure storage; the Host records the
   device as `owner` of that Host.
-- The Host binds loopback only and accepts a device token only from a
-  loopback peer; a non-loopback bind requires TLS and the same device token.
+- The Host binds loopback by default and accepts a header device token only from
+  a loopback peer. An operator may start it on another address; it then answers
+  other peers through the Noise channel only (§5.1).
 - Live pairing requires no bundle download or replacement. A Host advertising
   `pairingProtocol: 1` can serve a different Desktop release after Host identity,
   RACP compatibility and required workspace capabilities have been checked.
@@ -333,7 +334,13 @@ than raw SSH stderr, tokens, password/private-key paths or forwarded URLs.
 **1.1 roles.** A device holds a set of roles; `owner` implies the others, and
 `approver` does not imply `controller`. `session/archive` moves to `controller`.
 Configuration of providers, secrets, plugins, MCP, skills, schedules, updates
-and devices is `owner` only.
+and devices is `owner` only. So are plugin pages, which keep the sandbox, grants and
+egress policy Desktop applies and send a device only pictures. So is Live Voice: the provider credential stays on the
+Host, a call answers only the page that started it, and removing the device ends it.
+So is the embedded browser: its pages carry the user's
+sign-ins and may show a local file. A client receives pictures of the page and
+sends only taps, scrolling, text and named keys; cookies, documents, scripts and
+DevTools commands have no operation.
 
 New devices receive `owner` by default: apps, LAN browsers and public password
 sign-ins. Pairing surfaces MUST state that this allows running commands and
@@ -406,21 +413,16 @@ withhold nothing. Its turns report the session's own mode as
 (default off) re-applies the ceiling to paired devices for an operator who
 wants every remote turn to start at `ask`.
 
-For the [direct LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06),
-the authenticated Desktop edge uses the maximum `auto` ceiling for new,
-eligible local Agent turns. Host-core applies the live Desktop policy,
-including the inherited default, and records the ceiling so the turn remains
-bound by the queue, delegation, and continuation safeguards. Only Desktop can
-select the session permission mode. RACP clients stay under their Host policy.
-
-**1.1** replaces the special LAN rule with Host policy. The Desktop Host sets
+In **1.1** the Desktop Host, which serves the LAN and Public WebUI, sets
 `remoteMaxPermissionMode: "auto"` and `applyCeilingToPairedDevices: true`, so
 every remote turn, including an owner's, records an `auto` ceiling and keeps the
 queue, delegation and continuation safeguards. `session/configure` may lower
 the durable session permission mode as `controller`. Raising it, or creating a
 session with a mode above Ask, also requires `approver`; otherwise an
 operator could approve its own tools by selecting Auto. No turn parameter can
-raise the mode.
+raise the mode. A session without a mode of its own follows the user's default,
+and clients are shown that resolved mode. `extension/commandRun` starts only a
+command the user's trusted extensions registered in that session.
 
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A
@@ -436,7 +438,7 @@ session grant made remotely is the same by-tool-name grant as a local one
 - A `pi-host` bound to loopback and reached through an SSH port forward MAY
   accept plain `ws://` when both the bind address and the peer address are
   loopback and a valid device token is presented; the SSH channel provides
-  confidentiality, matching the loopback rule of ADR 0203. Any non-loopback
+  confidentiality, matching the loopback rule of ADR 0203. Any other non-loopback
   bind requires TLS.
 - **1.1 native profile.** On any non-loopback bind, a native client MUST use the
   Noise channel ([ADR](../../adr/racp-native-secure-channel.md)). It provides
@@ -515,8 +517,8 @@ below are unchanged; the proxy must also forward WebSocket upgrades.
   12 hours. Revoke streams with the session. Rotation invalidates outstanding
   logins and all public sessions without affecting LAN devices.
 - Apply the same local-project, attachment and permission boundaries as the
-  LAN WebUI. Public devices start without the ability to answer tool approvals;
-  Desktop may grant it per session. Auto remains subject to Desktop policy.
+  LAN WebUI. Public devices hold the same roles; Desktop
+  may lower one per session. Auto remains subject to Desktop policy.
 
 ## 6. Workspace, file, and attachment security
 
@@ -539,13 +541,11 @@ below are unchanged; the proxy must also forward WebSocket upgrades.
    chunks, deletes its copy when `attachment/complete` succeeds or the upload
    expires, and never inspects, persists, or serves those bytes elsewhere.
 
-The direct-to-Desktop [LAN WebUI](../01-product/03-lan-webui-mvp.md) does not
-reserve RACP upload slots or accept URLs. It accepts bounded bytes only as
-part of an authenticated turn submission to an eligible local session. Main
-uses exclusive generated files under that session's existing scratch root,
-checks raster headers before considering image inlining, and does not serve
-the stored files to the browser. The turn's existing permission ceiling and
-path checks still apply; uploads never add a workspace root.
+The direct-to-Desktop [LAN WebUI](../01-product/03-lan-webui-mvp.md) uses the
+same RACP uploads. Main writes exclusive generated files under the session's
+existing scratch root and checks raster headers before considering image
+inlining. The turn's existing permission ceiling and path checks still apply;
+uploads never add a workspace root.
 
 ## 7. Tool and approval security
 
@@ -562,7 +562,21 @@ NOT expose:
 **1.1** lets an `owner` set, replace, delete and test provider secrets. The Host
 never returns, echoes, publishes or logs a value, including in errors and in
 idempotency records. A sentinel-secret test runs every operation and fails if the
-value appears in any output.
+value appears in any output. A proxy password in app settings follows the same
+rule, and the Host never sends a saved one to a different proxy address. So do
+MCP environment and header values. A secret written into an MCP argument or URL is
+visible to an `owner`; use a header or variable instead.
+
+Plugin manifests do not mark credentials. A text or JSON plugin setting whose key
+or title names one (key, token, secret, password, cookie) follows the rule above;
+any other plugin setting is visible to an `owner`. An `owner` accepts the same
+permission review for an install as on Desktop, and the plugin sandbox is unchanged.
+Channels that only the main window may call stay closed to every other renderer.
+Main can bind one to a named `owner` operation; the local MCP control surface keeps
+its fixed list and gains none of them.
+An uploaded package grants what its manifest declares, as a package chosen on
+Desktop does. The handlers read only finished uploads inside the Host's own upload
+directory, resolved without following a link out of it.
 
 Each operation is bound to its handler explicitly. A generic operation that
 selects an IPC channel, RPC method or tool by name remains forbidden.
@@ -593,13 +607,11 @@ restarts the turn. The first valid decision wins across local and remote
 clients; later valid responses receive the stored result.
 
 The [LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06) is a
-direct-to-Desktop profile. Pairing enables `allow-once` and `deny` by default
-for `Bash`, `Write`, and `Edit` on the device's own active local Agent turns.
-Desktop can turn off this capability per device. The LAN edge rechecks the
-device preference, expiry, revocation, session scope, current turn ownership
-and the Host's originating request identity before dispatch. The browser sees
-a bounded operation label and can decide only that request. Host-core applies
-the existing local request lifetime and settles the request at most once.
+direct-to-Desktop profile. A paired device answers with `approval/respond` under
+the `approver` or `owner` role, and Desktop can lower or revoke it at any time.
+The page shows a card, with a bounded operation label and no arguments, only for
+`Bash`, `Write`, and `Edit` requests of the device's own active turn. Host-core
+applies the existing local request lifetime and settles the request at most once.
 
 A remote session's catalog contains the remote Host's tools plus the tools
 the paired desktop advertised for relay: its user-configured MCP servers and
@@ -746,7 +758,7 @@ separate, explicitly specified credential-management capability is added.
     the answer reaches only the Host that raised it. Applies when the Gateway
     milestone is scheduled.
 16. A `pi-host` bound to loopback accepts only loopback peers with a valid
-    device token; a non-loopback bind without TLS fails to start.
+    device token; a non-loopback bind serves nothing but the Noise channel.
 17. A pairing token is single-use, arrives only over the SSH channel, and
     cannot be exchanged twice or from a non-loopback peer.
 18. A remote session exposes only the remote Host's tool catalog; desktop
@@ -758,7 +770,6 @@ separate, explicitly specified credential-management capability is added.
     connection fails the tool without interrupting the turn.
 20. A session terminal opens only for the SSH-paired owner or a principal
     with the `terminal` scope, with its working directory inside the session
-    root.
     root.
 21. An SSH login password is supplied only by the user, reaches `ssh` only
     through the askpass helper, is stored only encrypted, and never appears in

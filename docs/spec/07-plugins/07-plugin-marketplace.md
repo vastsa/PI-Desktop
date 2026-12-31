@@ -409,8 +409,10 @@ pnpm check:marketplace -- \
   --plugin <plugin-id>
 ```
 
-The preflight is intentionally stricter than discovery. Every published
-version must have a valid semantic version, a unique version within its
+The preflight is intentionally stricter than discovery. Each entry needs a
+non-blank `author` string. Missing, blank and incorrectly typed authors have
+distinct diagnostics. Every published version must have a valid semantic
+version, a unique version within its
 plugin, a 64-character SHA-256 checksum, a package URL, a positive package
 size, and a permissions array. A catalog that fails this gate must be fixed in
 the marketplace publisher before client update behavior is changed.

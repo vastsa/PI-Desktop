@@ -94,7 +94,7 @@ export type WindowLifecycleState = {
   developerMode: boolean;
   /**
    * macOS surface this process launched with: `true` keeps the vibrancy
-   * material behind a transparent window, `false` paints an opaque one. It is
+   * material behind a clear backing, `false` paints an opaque one. It is
    * read once before the window is created and is not the live preference —
    * `settings.macosWindowTranslucency` is.
    */
@@ -243,11 +243,7 @@ export async function createWindow({
       ? {
           titleBarStyle: "hiddenInset" as const,
           trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION,
-          // The default opaque surface avoids continuous WindowServer
-          // recomposition while the Electron window is visible (issue #1064).
-          // `settings.macosWindowTranslucency` opts back into the vibrancy
-          // material, and it is only readable here: Electron fixes
-          // `transparent` when the window is created.
+          // The material and backing are selected together at launch.
           ...macosWindowSurfaceOptions(
             windowState.macosWindowTranslucency,
             initialWindowBackground,

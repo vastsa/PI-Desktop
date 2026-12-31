@@ -35,10 +35,8 @@ test("macOS main window takes its surface from the platform helper", () => {
   // The position itself lives in @pi-desktop/shared so the renderer's reserve
   // for it (styles/tokens.css) is derived from the same numbers.
   assert.match(macOptions, /trafficLightPosition:\s*MAC_TRAFFIC_LIGHT_POSITION/);
-  // A transparent window over the macOS vibrancy material made WindowServer
-  // recomposite the whole window every frame it stayed dirty: an idle foreground
-  // app held ~40% GPU (issue #1064). The window no longer declares a material
-  // itself; the helper paints an opaque surface unless the user opted back in.
+  // The helper owns the material. Neither choice needs a transparent native
+  // window, even when the default sidebar vibrancy is enabled (#1064).
   assert.doesNotMatch(macOptions, /vibrancy:/);
   assert.doesNotMatch(macOptions, /visualEffectState:/);
   assert.doesNotMatch(macOptions, /transparent:\s*true/);
@@ -108,9 +106,7 @@ test("native theme source follows the app preference without touching window mat
 });
 
 test("a theme change repaints the macOS native surface instead of skipping it", () => {
-  // The native background path used to return early on darwin because vibrancy
-  // owned the surface. With the default opaque window the colour has to be
-  // applied; only a translucent window keeps its transparent pixels.
+  // Only the opaque opt-out should repaint the native surface on darwin.
   assert.doesNotMatch(
     windowIpcSource,
     /if \(process\.platform === "darwin"\) return \{ applied: false, theme \};/,

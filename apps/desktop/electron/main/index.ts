@@ -1,3 +1,4 @@
+import { tapRendererEvent } from "./racp-host/tap";
 import { createAsyncContinuationServices } from "./runtime/subagent-continuations";
 import {
   app,
@@ -7,11 +8,7 @@ import {
   session,
 } from "electron";
 import { join } from "node:path";
-import {
-  createDefaultLocalAppDeps,
-  createLocalAppCatalog,
-  type LocalAppCatalog,
-} from "./local-apps";
+import { createLauncherApps } from "./launcher-apps";
 import {
   applyNetworkProxyFromAppSettings,
   currentNetworkProxy,
@@ -62,6 +59,7 @@ import { createVoiceService } from "./voice-service";
 import { MicrophoneLeaseRegistry } from "./live-voice/microphone-lease";
 import { createLiveCallService } from "./live-voice/runtime";
 import { createLiveVoiceWidget } from "./live-voice/widget-window";
+import { LiveRemoteCallers } from "./live-voice/remote-callers";
 import { getActiveRemoteHostsBoot } from "./bootstrap/remote-hosts";
 import { installLiveMicrophonePermissionHandlers } from "./live-voice/microphone-permissions";
 import { MainProcessState } from "./bootstrap/main-state";
@@ -506,6 +504,7 @@ function setCurrentWorkspacePath(path: string | null): void {
 /** Pull the user's MCP server records from host-core into the local runtime. */
 function sendToRenderer(channel: string, payload: unknown) {
   applicationLifecycle?.traySessions.observeEvent(channel, payload);
+  tapRendererEvent(channel, payload);
   if (channel === IPC.event.pluginChanged) {
     applicationLifecycle?.applyNativeThemeSource({
       theme: applicationAppearanceState.appThemePreference,
@@ -802,6 +801,7 @@ const planRuntime = createPlanRuntime({
   onTurnStarted: (sessionId, turnId) => expertServices?.instances.markTurnStarted(sessionId, turnId),
   onTurnFinalized: (sessionId, turnId) => expertServices?.instances.markTurnEnded(sessionId, turnId),
   hasPendingBackgroundWork,
+  settleTranscript: (sessionId) => persistenceOutbox.settleSession(sessionId, getHost),
 });
 const {
   finishTurn,
@@ -969,7 +969,9 @@ const liveVoiceWidget = createLiveVoiceWidget({
   log: (message, data) => logger.app("diagnostics", "warn", message, data ? { data } : undefined),
 });
 
+const liveRemoteCallers = new LiveRemoteCallers();
 const liveCallService = createLiveCallService({
+  remoteCallers: liveRemoteCallers,
   getHost,
   getMainWindow,
   getAgentHostBridge: () => mainState.agentHostBridge,
@@ -989,37 +991,18 @@ const liveCallService = createLiveCallService({
   onCallView: (view) => liveVoiceWidget.publish(view),
 });
 
-/**
- * Installed applications for the plugin launcher.
- *
- * The scanning adapter needs real filesystem and Electron access, whose wiring
- * is asynchronous, while IPC registration is synchronous. This handle awaits
- * that wiring on first use, warms the first scan in the background so the first
- * `Alt+Space` already has application tiles, and reports "still scanning" until
- * it exists (docs/spec/07-plugins/18-plugin-launcher.md §4).
- */
-let localAppsCatalog: LocalAppCatalog | null = null;
-const localAppsReady = createDefaultLocalAppDeps().then((deps) => {
-  const catalog = createLocalAppCatalog(deps);
-  localAppsCatalog = catalog;
-  void catalog.refresh().catch(() => undefined);
-  return catalog;
-});
-const localApps: LocalAppCatalog = {
-  list: async () => (await localAppsReady).list(),
-  refresh: async () => (await localAppsReady).refresh(),
-  launch: async (appId) => (await localAppsReady).launch(appId),
-  isScanning: () => localAppsCatalog?.isScanning() ?? true,
-  diagnostics: () => localAppsCatalog?.diagnostics() ?? [],
-};
+const localApps = createLauncherApps(getHost, dataDir);
 
 function registerIpc() {
   return registerIpcHandlers({
     modeServices,
     restartForStorage: () => {
-      shutdownState.quitConfirmed = true;
-      app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== "--pi-managed-storage"), "--pi-managed-storage"] });
-      app.quit();
+      // The job is saved; let the caller, which may be another device, hear so first.
+      setTimeout(() => {
+        shutdownState.quitConfirmed = true;
+        app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== "--pi-managed-storage"), "--pi-managed-storage"] });
+        app.quit();
+      }, 300);
     },
     traySessions: applicationLifecycle!.traySessions,
     ipcMain,
@@ -1142,6 +1125,7 @@ function registerIpc() {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
     expertServices,
   });
@@ -1182,7 +1166,8 @@ void app.whenReady().then(() => {
     hasReservation: (owner) => liveCallService.hasMicrophoneReservation(owner),
   });
   powerMonitor.on("suspend", () => void liveCallService.endForLifecycle("app-suspended"));
-  powerMonitor.on("lock-screen", () => void liveCallService.endForLifecycle("app-suspended"));
+  // A phone calls precisely while nobody sits at this computer.
+  powerMonitor.on("lock-screen", () => { if (!liveCallService.isRemoteCall()) void liveCallService.endForLifecycle("app-suspended"); });
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.

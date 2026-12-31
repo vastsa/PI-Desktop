@@ -1,4 +1,5 @@
 export * from "./activation.js";
+export * from "./project-path-key.js";
 export * from "./protocol.js";
 export * from "./lan-webui.js";
 export * from "./file-batches.js";
@@ -65,6 +66,7 @@ export * from "./provider-sync.js";
 export * from "./model-catalog.js";
 export * from "./github-feedback.js";
 export * from "./network-proxy.js";
+export * from "./redacted-values.js";
 export * from "./attachment-limits.js";
 export * from "./attachment-formats.js";
 export * from "./image-dimensions.js";

@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/racp-client",
-  "version": "0.25.2",
+  "version": "0.26.0-beta.2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,9 @@
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
     "@pi-desktop/shared": "workspace:*"
   },
   "devDependencies": {

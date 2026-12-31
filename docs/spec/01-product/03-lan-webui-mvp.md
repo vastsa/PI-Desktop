@@ -65,17 +65,25 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    or five failed attempts. Only Desktop can generate a code. The browser accepts
    pasted digits with spaces, dashes or full-width forms and does not consume
    attempts for malformed input or duplicate submits while pairing.
+   **Phone app** in the same dialog shows a different QR code for the installed
+   app. It carries the Host key and a single-use token that expires after five
+   minutes, and the app connects through an encrypted channel
+   ([ADR](../../adr/racp-native-secure-channel.md)). A paired app stays paired until
+   it is removed or the service is turned off, and keeps its pairing when the
+   computer's address changes. **Reset app key** removes every paired app and
+   leaves browsers alone.
 4. Devices shows the label and last activity of each paired browser. **Remove**
    and browser sign-out invalidate that device's cookie and streams. Turning
    off in Settings closes the listener and revokes every pairing. The next
    launch stays off and retains only the last binding for manual enablement.
    Closing a browser tab is not sign-out.
-   **Tool approvals** is on for new pairings and saved devices without a
-   recorded preference. Desktop Settings can turn it off for an individual
-   device. A recorded off setting is preserved on upgrade.
+   Each device has an access level: **View only**, **Operate**, **Operate and
+   approve** or **Full control**. New pairings get Full control, which the pairing
+   dialog states. Desktop can lower it at any time, and an open connection closes
+   at once. Pairings from before access levels move to the nearest one.
 5. Minimizing or hiding Desktop does not stop the service. Phone backgrounding,
    Wi-Fi loss or closing a tab does not stop it. A browser cannot generate a
-   pairing code, change its device grant or approve a Plan/Goal. Sleep makes
+   pairing code. Sleep makes
    Desktop unreachable. Quitting Desktop closes the listener. On its next launch,
    Desktop tries the last explicitly enabled address and port, and the same
    browser can reconnect without a new code while its pairing is valid.
@@ -96,7 +104,7 @@ The payload-free `lanWebUiChanged` event asks the renderer to refetch after
 listener, code or device changes. `POST /pair` returns `{ state: "paired" }`
 and sets the session cookie in the same response. `/pair/status` checks an
 already-established cookie for older browser tabs; there is no pending state.
-`/v1/me` retains the former access flags as fixed compatibility metadata.
+`GET /session` retains the former access flags as fixed compatibility metadata.
 
 ### 2.1 Public WebUI via a same-machine HTTPS proxy (W01, W06)
 
@@ -109,17 +117,17 @@ The operator supplies a dedicated HTTPS site at `/` and a trusted proxy on
 the Desktop computer. Never publish the LAN pairing port.
 
 The main-window `public` admin actions start, stop, retry, change the password,
-revoke a session or change its tool-approval preference. The optional
+revoke a session or change its access level. The optional
 `publicAccess` view has only enabled/running state, port, devices and error;
 older LAN clients can ignore it. Store the opt-in and password verifier
 separately. Restore the exact loopback binding on restart, never fall back
 to a different interface or port. A failed restore can be retried or disabled.
 Turning access off forgets the verifier and does not touch LAN state.
 
-`GET /v1/me` advertises `X-PI-WebUI-Auth: password` even on 401 for this
+`GET /session` advertises `X-PI-WebUI-Auth: password` even on 401 for this
 listener. The HTTPS browser submits `POST /login` with a password and optional
 device label instead of a code. Success returns the same paired state and
-WebUI access as LAN, except that per-device tool approvals start **off**.
+WebUI access as LAN, including Full control by default.
 This is not read-only access and does not override Desktop Auto mode. Public
 sessions last at most 12 hours, do not survive a Desktop restart, and end on
 sign-out, revocation, password change or disable. Only a password change or
@@ -146,18 +154,17 @@ attempt's result.
 | Archive | Archiving is reversible organization, not deletion, cancellation, folder movement or transcript modification. Inspect archived items via an explicit filter without restoring them. Restore an archived parent project before creating or sending; restore an archived session before sending. A conversation whose project is archived stays readable, names the project as the record to restore, and offers no Send or Queue; the parent's archive is reported separately from the session's own flag. Send and queue check the current archive state at admission, so a stale tab starts no turn. Restoring a project preserves each session's own archive/pin state. Decline a web archive if the target session, or a project descendant, is running, queued, waiting for input or still being admitted from the WebUI; whichever of archive and send is decided first wins. Never stop work to make archive succeed; cancel and stop stay available for already admitted work. |
 
 Only existing locally owned, local-workspace projects and ordinary local Agent
-sessions are writable in P0. Local-Agent projects backed by an SSH workspace,
+sessions, including PTC, Plan, Goal and Expert ones, are writable. Local-Agent projects backed by an SSH workspace,
 legacy remote-Agent sessions, and sessions outside a registered project or
-the Temporary scope are **not exposed**. In a local project, existing special
-sessions (e.g. PTC/Plan/Goal) may show safe history and “Continue on Desktop”, but
-no unsupported mutation. Never convert them to Agent or change their workspace.
-An occupied task slot also makes an Agent-base session read-only, including
-Plan writing and paused Goals. Recheck the slot for send, queue and model
-selection, including the Host's guarded model write, rather than trusting the
-mode previously displayed by the browser.
-PTC uses `readOnly: true` and the optional `readOnlyReason: "ptc"` hint. Explain
-that sending, approving tools and selecting a model require Desktop. A stale
-Agent client cannot use a saved revision or approval to bypass that boundary.
+the Temporary scope are **not exposed**. A PTC, Plan, Goal or
+Expert session names itself in lists and in the conversation bar (`mode`) and
+takes messages and decisions like any other; its model and reasoning level are
+changed on Desktop. Never convert it to Agent or change its workspace. A session
+another program writes, such as an imported one, stays `readOnly`.
+Model and reasoning writes recheck the slot, including the Host's guarded
+write, rather than trusting the mode previously displayed by the browser. A send
+is an ordinary RACP turn under the device's role: the Host admits it as it would
+one from Desktop, in the session's current mode.
 A shared folder's sessions follow its primary owner for listing, archive
 checks and turn admission regardless of catalog order. An exclusive secondary
 keeps its existing chats visible. A secondary shared by several groups with
@@ -215,18 +222,38 @@ invalidate stale rows and deep links; do not redirect to a different session.
   refreshes within the open tab, not across a full page reload or sign-out.
   Supported raster images use the existing model-aware Desktop transport;
   other uploads are ordinary file references for the existing tool path.
-- An ordinary Host-typed question with supported text/choice fields can be
-  answered from a paired chat-capable browser; the first valid answer wins.
-  Classification comes from the Host, not question text.
-- A newly paired browser shows one actionable, pending `Bash`, `Write`, or
-  `Edit` request at a time for a turn it started. The card
-  offers **Allow once** and **Deny**, never a session grant. It names the tool
-  action and directs the user to Desktop for full arguments. While a decision
-  submits, disable both actions; refetch after success or conflict without
-  changing the draft. Plan/Goal approvals, native dialogs, credential prompts,
-  other tools and requests from a device with approvals off use the Desktop
-  fallback. A reload, lost connection, or dismissed card never consents or
-  resubmits a decision.
+- A conversation that waits shows one card above the composer, for whatever turn
+  asked, including one started on Desktop. The first valid decision or answer
+  wins; a later one says the request was already handled. Only the needed role
+  receives the content; other devices see that the conversation waits.
+  - **Tool request** (`approver`): tool, risk, reason, asking subagent, how many
+    more wait, and the arguments with command and path first (each cut at
+    16 KiB). **Allow once** or **Deny**, never a session grant.
+  - **Question** (`controller`): choices with their descriptions, an own answer
+    for each question, **Answer** or **Skip**. A single question is the card's
+    title.
+  - **Plan or Goal** (`approver`): the full text, the permission mode to work
+    under (Ask is preselected), **Approve and start** or **Reject**.
+  - **Expert result** (`approver`): its summary, the actions the expert offers
+    and an optional note.
+  While the card is open the composer folds to one line without its choosers.
+  A refresh keeps the card, a half-written answer, focus and reading position.
+  Native dialogs and credential prompts stay on Desktop. A reload, lost
+  connection or dismissed page never consents or resubmits.
+- An idle conversation without a task of its own offers **Task** beside the model:
+  an ordinary reply, **Plan first** or **Work on a goal**. The choice applies to
+  the next message only: a Plan is entered before the send, a goal travels with it
+  (`turn/start` `input.startGoal`). The conversation menu can leave Plan; the
+  file is kept.
+- **Changes**, in the conversation menu and the context card, opens a full-screen
+  list of the files one exchange changed, newest exchange first, with every
+  recorded line. A `controller` can undo one change after a second tap; a file
+  that changed since is left alone and the page says so.
+- **Background work** lists this conversation's subagents and background commands
+  with state, duration and output, refreshed every two seconds while the page is
+  in front. A `controller` can stop each one.
+- A finished tool step names the tool and, on one line, its command, file or
+  search; a failed step says so.
 - Preserve in-progress drafts per session within the open tab across navigation
   and transient network loss. Do not silently send drafts on reconnect. Refresh
   restores **accepted** work from the Host, not a promise of offline draft storage.
@@ -248,37 +275,53 @@ conversation once, so the phone's prompt appears there. Turns started on Desktop
 already hold their live rows: their end re-reads nothing, whether or not the
 WebUI service is enabled.
 
-The browser API is a small WebUI-specific HTTP surface with JSON responses and same-origin SSE
-change notices (`/v1/projects`, `/v1/sessions`, `/v1/sessions/:id[/history]`,
-`/v1/sessions/:id/context`, `/v1/sessions/:id/turns`,
-`/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
-maps onto existing Desktop handlers and Agent Host turn admission rather than
-implementing the full RACP browser profile. `/v1/sessions` without a
+The page talks to Desktop over `RACP-WS` at `/v1/racp/ws`. It reads and organizes through
+`project/catalog`, `project/organize`, `session/catalog`, `session/organize`,
+`session/conversation`, `session/transcript`, `session/models`,
+`session/selectModel`, `session/selectThinking` and `session/context`, and acts
+through `session/create`, `turn/*`, `attachment/*`, `approval/respond`,
+`input/respond` and `expert/confirmResolve`. It
+refetches a view when a Host or session event arrives. HTTP serves the static
+page, `/pair`, `/login`, `GET /session` (sign-in state) and `/logout`. Any other
+`/v1/*` request is a page from before RACP and answers `410 RELOAD_REQUIRED`;
+the pairing stays valid, so reloading the page is enough.
+
+These views map onto existing Desktop handlers. `session/catalog` without a
 `projectId` lists every visible scope (running first, then most recent; sessions
-of archived projects only with `archived=1`), and each session carries its
+of archived projects only with `archived`), and each session carries its
 display `projectLabel` (`null` for Temporary) so cross-project rows say where
-they live. Catalog changes reach other clients
-even when they are not subscribed to that conversation; clients invalidate and
+they live. Catalog changes, including a pin, archive or rename made in the
+Desktop sidebar, reach other clients even when they are not subscribed to that
+conversation; clients invalidate and
 refetch a scoped view rather than streaming every transcript. A deep link
 restores only the browser's navigation, after fresh authorization.
 
-`GET /v1/sessions/:id/models` returns the configured model choices, the saved
+The listener compresses text files for browsers that accept gzip. The entry page
+names its scripts and styles by content version, so an unchanged file is not
+requested again; other files are revalidated with an ETag. Larger `RACP-WS`
+frames are compressed too. A change notice never discards a read in progress:
+the page finishes it and reads once more, and a notice that changes nothing
+shown leaves the conversation in place. Opening Settings does not read the
+conversation list.
+
+`session/models` returns the configured model choices, the saved
 selection when it is still listed, and an opaque revision. The choices carry
-only provider/model IDs and display labels. `POST /v1/sessions/:id/model`
-accepts only `{ providerId, modelId, revision }` and returns `{ ok: true }`.
+only provider/model IDs and display labels. `session/selectModel` accepts
+only `{ providerId, modelId, revision }` for that session.
 The server revalidates session eligibility, idleness, and the binding against
 the current local catalog. A stale selection returns `CONFLICT` rather than
-overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
+overwriting a newer edit. The check and the write share one hold of the session
+operation, which is not reentrant. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
 
-For the same eligible conversations, `GET /v1/sessions/:id` adds
-`thinking: { level, levels, revision }`. `POST /v1/sessions/:id/thinking`
-accepts only `{ level, revision }` and returns `{ ok: true }`; it saves the
+For the same eligible conversations, `session/conversation` adds
+`thinking: { level, levels, revision }`. `session/selectThinking`
+accepts only `{ level, revision }` for that session; it saves the
 level with the model the next turn resolves to. A level the model no longer
 offers returns `THINKING_UNAVAILABLE`, running or queued work
 `THINKING_BUSY`, and a moved model or project `CONFLICT`. See
 [LAN reasoning level](../../adr/lan-webui-session-reasoning-level.md).
 
-`GET /v1/sessions/:id/context` returns the session context card's read-only
+`session/context` returns the session context card's read-only
 projection for a visible local session: `{ branch, detached, changes: { total,
 files }, todos: { items, done, total } | null, failed? }`. Each file carries
 only its workspace-relative `path` (anything outside becomes `.../name`), a
@@ -288,25 +331,20 @@ excludes cancelled items. The three host reads (git, file review, checklist)
 fail independently, so a partial result sets `failed: true` while the rest
 stays readable. The browser fetches it only while the card is open.
 
-`GET /v1/sessions/:id` adds `toolApproval: { requestId, turnId, toolName }`
-for the first eligible live request, or `null`. `turnId` is the runtime turn,
-not a queue entry. `POST /v1/sessions/:id/tool-approvals/:requestId` accepts
-only `{ turnId, decision }` with `allow-once` or `deny`. It resolves that
-request via the existing local Host flow and returns `{ ok: true }`. The
-listener checks the still-valid device grant and the active request before
-dispatch. A resolved or mismatched target returns `TOOL_APPROVAL_STALE`;
-the same idempotent retry does not execute again.
+`session/conversation` adds what the asking device may settle now, or `null`:
+`toolApproval`, `input`, `proposal` and `confirmation`. The page answers with
+`approval/respond`, `input/respond` and `expert/confirmResolve`. A later decision
+reports `alreadyResolved` and runs nothing.
 
-`GET /v1/sessions/:id` advertises `attachmentLimits: { count, fileBytes,
+`session/conversation` advertises `attachmentLimits: { count, fileBytes,
 totalBytes }` only when uploads are supported for the session, and may include
 `attachments: [{ kind, name, size? }]` on history messages and queued entries.
-`POST /v1/sessions/:id/turns` still accepts JSON text. An attachment send uses
-`multipart/form-data`: one `text` field (possibly empty), one `queue` field
-(`0` or `1`), and repeated `files` parts. A UUID v4 `Idempotency-Key` also
-identifies the optimistic user row. While the request is remembered by the
-listener, retrying the same logical payload reuses its result across multipart
-boundaries; different input on that key conflicts. No raw path fields or
-client file IDs are accepted. See [LAN attachments](../../adr/lan-webui-attachments.md).
+On Send the page uploads each file with `attachment/create`, `append` and
+`complete`, then names the attachment ids in `turn/start`. Its UUID v4 key is
+both the idempotency key and the id of the optimistic user row: retrying the
+same payload returns the same turn, and different input on that key conflicts.
+No path is accepted. An upload belongs to its device and session, and one that
+no turn uses is removed after an hour.
 
 - Mutations carry a principal-bound idempotency key; organization edits carry
   the last observed resource revision and an **explicit desired value**, not
@@ -327,7 +365,8 @@ client file IDs are accepted. See [LAN attachments](../../adr/lan-webui-attachme
   it never reconstructs text by replay. Late results for an old route are
   discarded.
 - On loss, mark the view stale, keep the visible draft, disable mutations, and
-  reconnect with bounded backoff. Reattach on foregrounding. `UNAUTHORIZED`
+  reconnect with bounded backoff, also when the first connection fails. Reattach
+  at once on foregrounding or network return. `UNAUTHORIZED`
   requires pairing again; scope loss clears affected data; `CONFLICT` refreshes
   the record; busy/limit responses retain the draft and honor retry hints.
   Show meaningful terminal state after a desktop restart, not endless “running”.
@@ -362,9 +401,9 @@ diagnostics that the safe transcript projection does not already expose.
 | Operation | Available after pairing | Not exposed by pairing |
 |---|---|---|
 | View | Local project and temporary catalogs, safe history, activity and scoped events | Remote project metadata, paths, secrets or arbitrary file reads |
-| Chat | Create, select a configured model and its reasoning level in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer ordinary typed questions when supported | Host-file uploads by path, attachment downloads, shell endpoint, remote approvals, raising permission mode, configuring providers |
+| Chat | Create, select a configured model and its reasoning level in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer questions | Host-file uploads by path, attachment downloads, shell endpoint, raising permission mode without `approver` |
 | Organize | Rename, set pin, set archive/restore on eligible objects | Permanent delete, project registration/root editing, granting roles |
-| Tool approvals | Allow once or deny a live `Bash`, `Write`, or `Edit` request in an eligible local Agent turn from the same device | Tool arguments, Desktop-originated or other-device approvals, remembered grants, Plan/Goal decisions |
+| Decisions (`approver`, `owner`) | Allow once or deny any pending tool request, with its arguments; approve or reject a Plan or Goal; settle an expert confirmation | Remembered grants |
 
 Check the device credential, live resource scope, object state, and policy on
 every command, page, attachment placeholder, catalog notification and stream.
@@ -375,34 +414,29 @@ running work follows the Host incident policy; never silently replay or undo
 it. Clear protected views on authorization loss; already seen text cannot be
 remotely erased. For writable local Agent conversations, Host-core applies the
 same tool policy as Desktop, including the global default for sessions set to
-inherit. An Auto session allows tools according to that policy. The authenticated
-LAN edge selects the maximum `auto` ceiling for new eligible turns, which keeps
+inherit. An Auto session allows tools according to that policy. The
+Desktop Host records the maximum `auto` ceiling for every remote turn, which keeps
 the durable turn and queue safeguards active. Previously queued turns keep
 their recorded ceilings. If the Host cannot record the ceiling, it refuses
 the turn with `PERMISSION_CEILING_UNAVAILABLE` and the browser keeps the draft.
 The session permission setting can be changed only on Desktop.
 
-The [device approval preference](../../adr/lan-webui-permission-parity.md)
-is stored with the local pairing. Turning it off routes pending decisions to
-Desktop. The session permission mode governs when approvals are needed.
-Require an active, dispatchable turn owned by that device, a local writable
-session, and a pending request that the Host explicitly bound to the turn. An unbound request stays Desktop-only.
-Resolve the immutable request ID once through host-core; a competing Desktop
-decision or cancellation wins if it removed the request first. The browser
-receives no command, file path, content, or other tool arguments.
+Deciding needs the `approver` or `owner` role; other devices leave it to Desktop or
+such a device and receive no arguments, plan text or expert summary. The session
+permission mode governs when approvals are needed. Host-core resolves each
+request ID once; a competing decision or cancellation wins if it removed the
+request first. Ending the turn withdraws its card.
 
-Uploads are accepted only for a writable ordinary local Agent session and
-remain bound to that session. Main generates new paths under its private
-scratch directory. Nothing overwrites a project file or is served to browsers.
-Recheck the paired device and writable scope before turn dispatch; discard
-known unadmitted batches. An admitted turn or one whose outcome is unknown
-retains its files under the existing scratch lifecycle so transcript and queue
-references are not broken. No upload contents or filenames enter LAN logs.
+Uploads remain bound to one device and session. Main generates new paths under
+its private scratch directory. Nothing overwrites a project file. Turn admission
+rechecks the archive state. Files of an admitted turn, or one whose outcome is
+unknown, stay under the existing scratch lifecycle so transcript and queue
+references are not broken; unused uploads expire. No upload contents or
+filenames enter LAN logs.
 
-Session archive is **owner-only** in RACP. The LAN WebUI does not reuse RACP
-`session/archive` and never grants a phone the owner role. The WebUI checks
-its organize operations against the current local catalog and only writes
-the same Desktop organization record the sidebar uses (§5).
+The page archives through `session/organize`, which checks the current local
+catalog and only writes the same Desktop organization record the sidebar uses
+(§5).
 
 Use a Host-issued `HttpOnly`, host-only, `SameSite=Strict` cookie (no `Secure`
 flag because the MVP is HTTP), exact Host/Origin validation, and CSRF tokens
@@ -417,16 +451,19 @@ code in a fragment; the browser removes it before sending requests, and
 submits it only in the pairing POST body. Serve assets locally
 under a restrictive CSP; never cache authenticated data (`no-store`). Logs
 record only start/stop and failure codes, not prompts, history, codes or
-cookies. Bound JSON bodies (300 KiB), prompts (256 KiB), pages (50 items) and
-devices (16). Limit attachments to 5 files, 10 MiB per file, 20 MiB total, and
-two concurrent upload requests per listener. The multipart body cap is 20 MiB
-plus 512 KiB for text and framing. Never silently truncate incoming files.
+cookies. Bound HTTP bodies (4 KiB), prompts (256 KiB), pages (50 items) and
+devices (16). The page limits attachments to 5 files, 10 MiB per file and
+20 MiB total; the Host applies the RACP attachment limits. Never silently
+truncate incoming files.
 
 ## 7. Phone usability and service targets (W07)
 
 - Phone: a visit opens a new conversation (the Desktop mascot, a greeting and
-  one composer pill) in the most recent project. The bar's title switches where
-  it runs; the bar's menu opens recent conversations, projects, Search, the
+  the same composer card a conversation has) in the most recent project. The
+  underlined project name or “temporarily” in the greeting opens a searchable
+  picker, with Temporary first and the current scope checked. It uses the
+  active project catalog, not native paths. Switching keeps the new draft and
+  its files without creating a conversation. The bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
   with its first message, a model or a reasoning choice, takes the page's place
   in history and then sends that message or opens that chooser itself. A failed
@@ -437,9 +474,26 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   labeled menu, and the composer stays above the keyboard and safe area.
   Desktop browsers keep a persistent project/session rail. Do not hijack
   standard browser navigation, zoom or copy.
+- The first Send captures the submitted text and locks that draft and its
+  files until creation succeeds or fails. Touch keyboards offer a newline;
+  the visible Send button submits. When space runs short, collapse the mascot
+  and greeting before hiding the project switch. Model, reasoning and task
+  controls keep readable labels. Back dismisses the phone project picker
+  before navigating away. Settings opens in a separate tab so the chat tab
+  retains its route, draft and files without storing them on disk.
+- Swipe right from the left edge for the drawer, left to dismiss. A left
+  swipe on a conversation list row offers pin and archive or their inverses;
+  the swipe itself never changes a record. Holding a settled message offers
+  Copy and, in a writable chat, Quote. A user's message also offers editing
+  its text for resending. Append to the existing draft; never resend or
+  reattach history automatically. Local raster previews open full screen
+  before submission. Undecodable files retain ordinary attachment controls.
+- The same-origin web app manifest opens `/` standalone in supporting browsers,
+  without a pairing fragment, deep link or credentials. Home-screen launch
+  uses normal authentication and needs a running Host. No offline cache.
 - Support 320 CSS px width, portrait/landscape, 200% zoom, visible keyboard
-  focus, 44 × 44 CSS px action targets (the wide-window rail under a mouse
-  excepted, see below), descriptive control names and status
+  focus, 44 × 44 CSS px action targets (mouse menus and wide windows with a
+  mouse excepted, see below), descriptive control names and status
   text independent of color. Announce actionable state changes, not every
   token. Preserve Chinese IME composition; Enter for candidate selection must
   not submit. Ship localized controls/errors via Desktop's catalog conventions,
@@ -460,14 +514,26 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   be pulled down to dismiss. A live refresh keeps the focused field, caret and
   draft; Back restores the list scroll position and closes any open menu.
   Wider windows keep one readable column under a full-width bar, move New
-  conversation into the bar, and show sheets as centred dialogs. Windows at
+  conversation into the bar, and show sheets as centred dialogs. With a mouse,
+  a list of choices and the model chooser hang from the control that opened
+  them, inside the window; a confirmation stays a centred dialog. Arrow keys
+  move through a sheet, Tab stays in it, and Escape or a press outside closes
+  it. A conversation's menu groups what it shows, what changes its course and
+  how it is organized; archiving can be undone, so it is not marked as
+  dangerous. Windows at
   least 1024 CSS px wide add a persistent rail beside the page, like the
   Desktop sidebar (the same contents as the phone drawer), with the open page
-  marked and a secondary click opening the row's organize menu. The
-  new-conversation page centres its greeting as Desktop does. The page drops
+  marked and a secondary click opening the row's organize menu. The rail
+  shows loading rows until its lists arrive, which it asks for again as soon as
+  the page connects. From 768 CSS px the greeting and the composer of a new or
+  empty conversation form one centred block; the first message returns the
+  composer to the bottom. At 1024 CSS px and with a mouse, the
+  new-conversation and search pages open with their field focused; elsewhere
+  focus goes to the page title, so no keyboard opens unasked. The page drops
   its Back and menu controls, reads on Desktop's
-  760 px chat column and gives the composer more room. With a mouse, rail rows
-  and reading text use Desktop density (34 px rows, 15 px text); touch keeps
+  760 px chat column and gives the composer more room. With a mouse, the whole
+  page uses Desktop density (14 px text, 32 px controls and rail rows), and
+  menus hanging from a control use 30 px rows at any width; touch keeps
   44 × 44 px targets. Narrower windows and phones never show the rail.
 - The project and conversation list (`#/projects`, Search in the menu) leads
   with Recent conversations across projects (running work always listed), then
@@ -479,10 +545,16 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   project. The menu names the paired device beside Disconnect, and
   disconnecting asks for confirmation.
 - A conversation names its project and run state in the header and its model
-  in the composer (or the header when it is not editable). An empty one shows
-  where it will run. Answers render the safe Markdown subset
+  in the composer (or the header when it is not editable). An empty one greets
+  as the new-conversation page does. In an editable empty conversation the
+  same picker opens a new draft in another scope; it never moves the existing
+  conversation or takes its draft. Selecting the current scope only dismisses
+  the picker. Read-only greetings are plain text. Answers render the safe Markdown subset
   (no HTML, no remote images, only `http(s)` links opening in a new tab);
-  consecutive tool calls fold into one step summary; code blocks and the last
+  progress notes and tool calls before the latest reply in each exchange fold
+  into one expandable summary with tool count, names and how many failed.
+  The latest update stays visible; consecutive trailing calls still group together.
+  Code blocks and the last
   answer of each exchange offer Copy, confirmed on the control itself (with a
   non-secure-context fallback); content that arrives while the reader watches
   fades in, while refreshes and settling records stay still. A
@@ -501,6 +573,82 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   be ≤2 seconds. Initial chat fetch loads at most 100 history items, not the
   entire transcript. Do not count model latency in these targets.
 
+### 7.0 Conversation work
+
+- Search on the projects page also finds message text and quotes the match. SSH and
+  imported tool sessions are not listed.
+- A conversation's menu moves it to another project or out of one, shows its goal with
+  pause, resume and remove, and for an isolated session previews and merges its
+  checkout or syncs it from the project. A conflict is named and offers only sync.
+- **Plugins** in that menu lists the views and panels installed plugins offer for the
+  conversation's project. Each opens as a page of its own, laid out for the phone and
+  used like the browser, without touching what is open on the computer.
+- **Voice call** in that menu opens a Live Voice call that uses the phone's microphone
+  and speaker with the computer's account, for a device with Full control. It offers
+  start, mute, end, the transcript and the work the call started. Browsers allow the
+  microphone only on HTTPS pages, so a plain LAN page does not show it.
+- **Browser** in that menu shows the conversation's embedded browser tabs to a device
+  with Full control, as pictures of the page on the computer. Tapping, swiping,
+  typing, Enter and delete act on that page; the address field and the tab list open
+  and switch pages. Pictures are requested only while the panel is in front.
+
+### 7.1 Settings
+
+A device with Full control sees **Settings** in the menu and rail. It opens
+`/settings.html`, a separate page built from Desktop's own Settings components,
+with a bridge that maps each IPC channel they use to one RACP operation.
+Settings and uploads must work over LAN HTTP even when the browser lacks
+`crypto.randomUUID`; the page uses `crypto.getRandomValues` for UUID v4 instead. It
+offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
+**MCP**, **Subagents**, **Projects**, **System**, **Cloud sync**, **Remote hosts** and
+**Info**; a destination is added when its operations exist, and a
+control without one is not shown. File dialogs and the file manager stay on the
+computer. A switch at the top opens **Extensions** and **Scheduled**, Desktop's own
+pages.
+
+- A save sends only the fields that changed. The page re-reads settings and
+  services after a Host notice, so changes made on the computer appear.
+- Keys are entered, replaced and tested, never shown. MCP environment and header
+  values appear as `********`. Saving keeps them while the server's origin or
+  program is unchanged; otherwise they must be entered again.
+- Vendor account and MCP server sign-in open the sign-in page on this device. One that
+  redirects to the computer's own address cannot reach it from here, so the page
+  asks for the final address or code to be pasted. The computer opens no browser
+  and stores the credential; the page receives only progress and the account label.
+- Plugins can be installed, updated, configured and removed. The permission review
+  is accepted on this device, which then follows the download and can stop it.
+  A package file or a Markdown skill is chosen on this device and uploaded. Loading a
+  folder, creating from a template and plugin panels stay on the computer. A plugin setting whose name says it is a key, token
+  or password appears as `********`; one with an unclear name is shown.
+- Scheduled tasks can be created, edited, paused, run and deleted. Times follow the
+  computer. A run shows its text here and opens as a conversation.
+- Updates can be checked, downloaded and installed; the cache and old storage
+  backups can be removed. The computer restarts for the last three, and the page
+  reloads once it is back. Moving the storage directory, pairing devices, logs and
+  developer tools stay on the computer.
+- Computer use can be configured under **Behavior**. While the agent operates the
+  computer, the page names the window and offers **Stop**, which revokes the grant
+  and interrupts its turn. macOS permission is granted at the computer.
+- The menu lists **Notifications**: turns that failed, as in Desktop's inbox. One
+  opens its conversation; a device that can send may mark them read or clear them.
+- Cloud sync can be set up, run, paused, unlocked and restored.
+- Projects can be added from a folder, cloned, renamed, given folders, instructions and
+  memory, and deleted. Choosing a folder browses the computer's folders here, below
+  the user's home. Pins and archive are on the home page.
+- Remote hosts can be paired, installed over SSH with the computer's SSH
+  configuration or a password, reconnected and removed. Choosing a key file and
+  opening their projects stay on the computer.
+- Importing Chrome cookies needs someone at the computer when macOS asks for the
+  keychain. Only profile names and counts reach this device.
+- Below 720 px the rail becomes a row of destinations above the page, dialogs fill
+  the window and fields use 16 px text. Theme follows the browser.
+- A device without Full control gets an explanation and reads nothing. An unpaired
+  browser returns to pairing.
+- The listener serves the page and the renderer files listed in the build's asset
+  directory, nothing else. This page's CSP also allows inline styles and its own
+  fonts; scripts still come only from the serving origin. Running Desktop from the
+  development server has no build, so the page answers `404` there.
+
 ## 8. Delivery and release decision
 
 1. **Boundary (done):** a WebUI-specific edge in Electron Main calls the
@@ -518,10 +666,8 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
    LAN. Use isolated profiles, deterministic model/tool fixtures, no real
    secrets or paid providers. This document supplies no real-device evidence.
 
-**After P0, not release dependencies:** creating/importing projects or editing
-roots, moving/forking or permanently deleting sessions, downloading
-attachments or browsing project files/diffs, Plan/Goal authoring and approvals,
-terminal, plugins/settings, notifications and offline sending.
+Later slices added settings, plugins, projects, goals, the embedded browser and voice
+(§7.0, §7.1). Terminal, offline sending and Plan or Goal authoring have no page yet.
 There is no hosted relay, account service, direct public listener or
 standalone WebUI Agent. Internet access requires the separate §2.1 profile.
 
@@ -538,43 +684,46 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 | W01 | Independent opt-ins for LAN code pairing and password sign-in behind a local HTTPS proxy; explicit disable revokes that profile | Built-in TLS termination |
 | W02/W03 | Local projects and temporary conversations; search; archived filter; rename, pin, archive/restore with revision conflicts; new session in the explicit project; conversations of an archived project read-only until the project is restored | Reuse of an existing empty session |
 | W04 | Paged history; live assistant text; send/queue text and attachments; cancel queued; stop the named turn; device-scoped one-time tool approvals with Desktop fallback, “waiting on Desktop” when the grant is off or input is required | Answering ordinary questions from the browser |
-| W05 | Idempotency keys for every mutation; SSE change notices with refetch; reconnect banner | Cursor-based replay (refetch is used instead) |
-| W06 | Device revocation; Desktop permission policy for eligible LAN turns with a durable ceiling; default approvals for the initiating device; Plan/Goal and remote sessions read-only or hidden | Idle (30 min) session expiry; canceling already queued work on device revocation |
+| W05 | Idempotency keys for sends, uploads and other mutations; RACP events with cursor replay and refetch; reconnect banner | — |
+| W06 | Device revocation, which cancels its queued turns; Desktop permission policy for eligible LAN turns with a durable ceiling; default approvals for the initiating device; Plan/Goal and remote sessions read-only or hidden | Idle (30 min) session expiry |
 | W07 | Phone-first layout, 44 px targets, English and Simplified Chinese, IME-safe Enter | Screen-reader and large-catalog qualification |
 | W08 | Existing names, pins and archives keep working; browser edits survive stale sidebar writes | — |
 
 Automated coverage: `apps/desktop/test/lan-webui-organization.test.mjs`,
 `lan-webui-restart.test.mjs` (saved startup, pairing lifecycle, per-client
 password retry limits and public session expiry),
-`lan-webui-user-path.test.mjs` (real HTTP listener, fake Desktop),
+`lan-webui-user-path.test.mjs` (real listener, RACP server and Agent Host over a
+fake host-core; retired `/v1/*` routes),
 `lan-webui-archive-admission.test.mjs` (archived-parent read-only, archive/send
-ordering, refused ceiling), `lan-webui-attachments.test.mjs` (HTTP limits,
-scope, file preparation and cleanup), `lan-webui-tool-approvals.test.mjs`
-(device and turn scoping, revocation, one-time decisions), and
+ordering, refused ceiling), `lan-webui-attachments.test.mjs` (scope, limits and
+file preparation), `lan-webui-tool-approvals.test.mjs`
+(device and turn scoping, lowered roles, revocation, one-time decisions), and
 `lan-webui-settings-user-path.test.mjs`
 (isolated Desktop System settings).
 The phone-size Electron Chromium journey runs separately with
 `pnpm test:e2e:lan-webui` on the Electron-equipped CI runner.
 
-## 10. Planned migration to RACP 1.1
+## 10. Migration to RACP 1.1
 
-Sections 1–9 describe the shipped WebUI and stay normative until the migration
-ships. [Unified control](../../adr/racp-unified-control.md) then changes:
+The migration is complete. Where sections 1–9 describe a narrower scope, this table
+and §7.0 to §7.1 apply.
+[Unified control](../../adr/racp-unified-control.md) changes:
 
-| Area | Now | After migration |
+| Area | Before | Now |
 |---|---|---|
-| Transport | Private `/v1/*` JSON and SSE with refetch | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair` and `/logout` |
+| Transport | Private `/v1/*` REST and SSE | `RACP-WS` with cursor replay; HTTP keeps static assets, `/login`, `/pair`, `/session` and `/logout` |
 | Access after pairing | Same base access for every device | Device roles, **Full control** by default; lower or revoke on Desktop |
 | Tool approvals | Per-device switch, own turns, `Bash`, `Write` and `Edit` | `approver` or `owner`, any request the session shows, including Plan and Goal |
 | Scope | Local projects and ordinary Agent conversations | Everything the Desktop user can do except the Desktop shell |
-| Provider keys | Never requested | Write-only entry |
+| Provider keys | Never requested | Write-only entry in Settings |
 
 - A paired browser stays paired. It moves to the nearest role and gains full
   control only by an explicit action on Desktop.
 - The pairing dialog states that Full control can run commands and change any
   setting, and that a LAN browser connection is not encrypted.
-- An outdated page that still calls `/v1/*` receives `410` and asks for a reload.
 - Remote operations still never change the Desktop user's current project,
   session, draft or scroll position.
-- The migration must keep E2E-269 through E2E-277 passing, updated only where
-  the table above changes the expected result.
+- Both listeners serve `RACP-WS` at `/v1/racp/ws`. A Public WebUI proxy must
+  forward WebSocket upgrades.
+- E2E-269 through E2E-277 keep passing, updated only where the table above changes
+  the expected result.

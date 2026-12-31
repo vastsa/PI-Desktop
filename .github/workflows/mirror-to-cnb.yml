@@ -1,5 +1,8 @@
 # Trigger the CNB (cnb.cool) mirror pipeline after a GitHub Release
-# is published or edited. GitHub Release remains the canonical artifact
+# is published or edited. The Release workflow calls this one directly: GitHub
+# starts no `release` run for a release created with the workflow's own
+# GITHUB_TOKEN, so that event only covers releases a person publishes or edits.
+# GitHub Release remains the canonical artifact
 # source; CNB copies the same tag so Chinese users can pull from
 # https://cnb.cool/aixk/Pi-Desktop.
 #
@@ -13,6 +16,15 @@ name: Mirror to CNB
 on:
   release:
     types: [published, edited]
+  workflow_call:
+    inputs:
+      tag:
+        description: GitHub release tag to mirror (for example v0.14.6)
+        required: true
+        type: string
+    secrets:
+      CNB_MIRROR_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag:

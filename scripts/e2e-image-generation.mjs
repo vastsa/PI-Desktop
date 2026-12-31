@@ -22,10 +22,20 @@ const png = Buffer.from(
 const largePng = Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024, 0x5a)]);
 const LARGE_PROMPT = "large upscale";
 let requests = 0;
+const generationOptions = [];
 const server = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   requests++;
+  if (request.url.endsWith("/generations")) {
+    const { prompt, size = "default", quality = "default" } = JSON.parse(Buffer.concat(chunks).toString());
+    generationOptions.push(`${prompt}:${size}:${quality}`);
+  }
+  if (Buffer.concat(chunks).includes("rejected icon")) {
+    response.writeHead(400, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { code: "invalid_size", message: "Unsupported dimensions", debug: "private" } }));
+    return;
+  }
   const image = Buffer.concat(chunks).includes(LARGE_PROMPT) ? largePng : png;
   response.setHeader("Content-Type", "application/json");
   response.end(JSON.stringify({ data: [{ b64_json: image.toString("base64") }] }));
@@ -81,9 +91,22 @@ try {
         args: { items },
       },
     });
-  const generated = await execute(session.id, [{ prompt: "cover", count: 2 }, { prompt: "icon" }]);
+  const generated = await execute(session.id, [
+    { prompt: "cover", count: 2, size: "2160x3840", quality: "high" }, { prompt: "icon" },
+    { prompt: "rejected icon" },
+  ]);
+  assert.deepEqual(generationOptions.sort(), [
+    "cover:2160x3840:high", "cover:2160x3840:high", "icon:default:default", "rejected icon:default:default",
+  ]);
   assert.equal(generated.ok, true, JSON.stringify(generated));
-  assert.equal(generated.content.results.length, 3);
+  assert.equal(generated.content.results.length, 4);
+  // The fixture deliberately ignores size. Report actual pixels, not requested pixels.
+  assert.equal(generated.content.results[0].width, 1);
+  assert.equal(generated.content.results[0].height, 1);
+  assert.deepEqual(generated.content.results[3], {
+    index: 3, status: "failed", errorCode: "IMAGE_HTTP_400",
+    providerCode: "invalid_size", errorMessage: "Unsupported dimensions",
+  });
   const source = generated.content.results[0].path;
   const edited = await execute(session.id, [{ prompt: "green background", images: [source] }]);
   assert.equal(edited.ok, true, JSON.stringify(edited));
@@ -111,7 +134,7 @@ try {
   });
   const denied = await execute(plan.id, [{ prompt: "must not run" }]);
   assert.equal(denied.ok, false);
-  assert.equal(requests, 5);
+  assert.equal(requests, 6);
   await host.restart();
   const restored = await host.call("settings.get");
   assert.deepEqual(restored.imageGeneration, binding);
@@ -124,13 +147,14 @@ try {
     (await execute(session.id, [{ prompt: "unset" }])).errorCode,
     "IMAGE_NOT_CONFIGURED",
   );
-  assert.equal(requests, 5);
+  assert.equal(requests, 6);
   console.log(
     JSON.stringify({
       ok: true,
       fixtureRequests: requests,
       scenarios: [
         "batch-generation",
+        "provider-error-restart",
         "edit-result",
         "large-image-result",
         "host-plan-denial",

@@ -3,9 +3,10 @@ import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { IPC } from "@pi-desktop/shared";
-import { remoteEn, remoteZh } from "../../apps/desktop/src/locales/remote";
+import { loadRendererResources } from "../../apps/desktop/src/lib/renderer-catalogs";
+import { applyAppLanguage } from "../../apps/desktop/src/lib/renderer-language";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
-import { RemoteHostSessions } from "../../apps/desktop/src/components/settings/RemoteHostSessions";
+import { RemoteHostSessions } from "../../apps/desktop/test/fixtures/RemoteHostSessions";
 import { AgentSkillsPage } from "../../apps/desktop/src/components/settings/AgentSkillsPage";
 import { RemoteHostsPage } from "../../apps/desktop/src/components/settings/RemoteHostsPage";
 import { ChatSurface } from "../../apps/desktop/src/components/ChatSurface";
@@ -126,10 +127,7 @@ globalThis.remoteMvpProbe = async () => {
   await i18n.use(initReactI18next).init({
     lng: "en",
     fallbackLng: "en",
-    resources: {
-      en: { remote: remoteEn, translation: catalogs.en },
-      "zh-CN": { remote: remoteZh, translation: catalogs["zh-CN"] },
-    },
+    resources: await loadRendererResources("en"),
     interpolation: { escapeValue: false },
   });
   useAppStore.setState({ sessions: [], activeSessionId: undefined, selectingSessionId: undefined, messages: [], retainedSessionIds: [], retainedTranscripts: {}, sessionHistory: {}, sessionMeta: {}, runningSessions: {}, pendingPlans: {}, pendingPermissions: {}, pendingAsks: {}, planningStates: {}, providers: [provider], workspace: { path: "/local/private", name: "Local only" }, activeProjectPath: "/local/private", page: "settings", settings: { defaultMode: "agent" } });
@@ -147,7 +145,12 @@ globalThis.remoteMvpProbe = async () => {
   const root = createRoot(document.getElementById("root"));
   root.render(<Fixture />);
   await until(() => button(`${session.title} · ${session.remoteWorkspaceLabel}`) && !document.querySelector('[aria-busy="true"]'), "history never loaded");
-  assert(!button(remoteEn.sync) && !button(remoteEn.create), "legacy history exposes remote model or project creation");
+  for (const [locale, { remote }] of Object.entries(catalogs)) {
+    await applyAppLanguage(locale);
+    await until(() => button(remote.reconnect) && button(remote.refresh), `remote actions did not switch to ${locale}`);
+    assert(!button(remote.sync) && !button(remote.create), "legacy history exposes remote model or project creation");
+  }
+  await applyAppLanguage("en");
   assert(!calls.some(call => call.channel === IPC.invoke.remoteHostProjects || call.channel === IPC.invoke.remoteHostSyncProviders), "history fetched project or model state");
   button(`${session.title} · ${session.remoteWorkspaceLabel}`).click();
   await until(() => document.querySelector(".chat-surface"), "existing session did not open");
@@ -190,7 +193,7 @@ globalThis.remoteMvpProbe = async () => {
   const dialog = () => document.querySelector('.settings-remote-host-add-dialog[role="dialog"]');
   const sshPanel = () => dialog()?.querySelector("#remote-host-add-panel-ssh");
   const pairPanel = () => dialog()?.querySelector("#remote-host-add-panel-pair");
-  const settingsLabels = () => catalogs[i18n.language === "zh-CN" ? "zh-CN" : "en"].settings.remoteHosts;
+  const settingsLabels = () => catalogs[i18n.language].settings.remoteHosts;
   const inputFor = (panel, key) => [...(panel?.querySelectorAll("input") ?? [])]
     .find(field => field.getAttribute("aria-label") === settingsLabels()[key]);
   const cancelButton = panel => panel?.querySelector('.settings-remote-host-form-actions button[type="button"]');
@@ -219,7 +222,7 @@ globalThis.remoteMvpProbe = async () => {
   pairPanel().querySelector('button[type="submit"]').click();
   await until(() => !dialog() && calls.some(call => call.channel === IPC.invoke.remoteHostPair), "successful pairing did not close the dialog");
   await waitForFocus(pairAction, "Pair success did not restore trigger focus");
-  await i18n.changeLanguage("zh-CN");
+  await applyAppLanguage("zh-CN");
   const localizedPairAction = catalogs["zh-CN"].settings.remoteHosts.addPair;
   await until(
     () => pairAction.textContent.trim() === localizedPairAction,
@@ -272,7 +275,7 @@ globalThis.remoteMvpProbe = async () => {
   await waitForFocus(sshAction, "Final Escape did not restore SSH trigger focus");
   settingsRoot.unmount();
   assertUnmounted("remote hosts page");
-  await i18n.changeLanguage("en");
+  await applyAppLanguage("en");
   const skillsRoot = createRoot(document.getElementById("root"));
   useAppStore.setState({ workspace: { path: "/local", name: "Local" } });
   skillsRoot.render(<AgentSkillsPage />);
@@ -302,5 +305,5 @@ globalThis.remoteMvpProbe = async () => {
   assert(!row("SSH skill"), "late result crossed remote project boundaries");
   skillsRoot.unmount();
   assertUnmounted("skill page");
-  return { ok: true, scenarios: ["remote skills read-only and retry", "history without model transfer", "open", "send", "approve", "peer resolution", "reconnect without replay", "local isolation", "Add actions precede inventory", "SSH and Pair dialog flows", "success and cancel clear drafts", "Escape and backdrop dismissal", "focus restoration", "cleanup"] };
+  return { ok: true, scenarios: ["remote skills read-only and retry", "remote actions in every locale", "history without model transfer", "open", "send", "approve", "peer resolution", "reconnect without replay", "local isolation", "Add actions precede inventory", "SSH and Pair dialog flows", "success and cancel clear drafts", "Escape and backdrop dismissal", "focus restoration", "cleanup"] };
 };

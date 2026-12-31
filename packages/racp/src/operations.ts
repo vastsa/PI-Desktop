@@ -3,6 +3,8 @@ import { RacpError } from "@pi-desktop/agent-host";
 import {
   RACP_OPERATIONS,
   RacpRequestContextSchema,
+  adminOperations,
+  catalogOperations,
   isWorkspaceSkillList,
   isWorkspaceSkillRead,
   raisesPermissionMode,
@@ -13,6 +15,7 @@ import {
   type RacpParams,
   type RacpPermissionMode,
   type RacpResult,
+  type RacpRole,
   type RacpServerCapabilities,
 } from "@pi-desktop/shared";
 import type Type from "typebox";
@@ -28,12 +31,13 @@ export type OperationContext = {
   principal: Principal;
   agentHost: AgentHost;
   operations: RacpHostOperations;
-  authenticator: DeviceTokenAuthenticator;
+  authenticator: Pick<DeviceTokenAuthenticator, "pair">;
   limits: RacpLimits;
   capabilities: RacpServerCapabilities;
   traceId: string;
   now: () => number;
   revokeDevice: (deviceId: string) => Promise<boolean>;
+  setDeviceRoles: (deviceId: string, roles: RacpRole[]) => Promise<void>;
   ledger: IdempotencyLedger;
   /** `false` when a durable event no longer fits the connection's send queue. */
   deliverEvent: (envelope: RacpEventEnvelope) => boolean;
@@ -46,8 +50,17 @@ type UnboundOperation =
   | "connection/initialize" | "host/list" | "tools/advertise" | "session/archive";
 type BoundOperation = Exclude<RacpOperation, UnboundOperation>;
 
+type AdminOperation = keyof typeof adminOperations;
+type Handler<K extends BoundOperation> = (context: OperationContext, params: RacpParams<K>) => Promise<RacpResult<K>>;
+
+const adminNames = Object.keys(adminOperations) as AdminOperation[];
+/** Each runs the function the Host bound under the same name. */
+const adminHandlers = Object.fromEntries(adminNames.map((name) => [name, async (context: OperationContext, input: never) =>
+  offered(context.operations.admin?.[name] as ((input: never, principal: Principal) => Promise<unknown>) | undefined, name)(input, context.principal),
+])) as { [K in AdminOperation]: Handler<K> };
+
 type Handlers = {
-  [K in BoundOperation]: (context: OperationContext, params: RacpParams<K>) => Promise<RacpResult<K>>;
+  [K in BoundOperation]: Handler<K>;
 };
 
 function offered<T>(service: T | undefined, name: string): T {
@@ -60,7 +73,10 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
   const missing = new Set<string>();
   if (!host.workspaceFiles) missing.add("workspace/files");
   if (!host.workspacePluginFiles) missing.add("workspace/pluginFiles");
-  if (!host.revokeDevice) missing.add("session/revoke");
+  if (!host.revokeDevice) missing.add("session/revoke").add("device/revoke");
+  if (!host.catalog) for (const name of Object.keys(catalogOperations)) missing.add(name);
+  for (const name of adminNames) if (!host.admin?.[name]) missing.add(name);
+  if (!host.devices) missing.add("device/list").add("device/setRoles");
   if (!host.attachments) for (const name of ["attachment/create", "attachment/append", "attachment/complete", "blob/read"]) missing.add(name);
   return ["connection/initialize" as const, ...(Object.keys(handlers) as BoundOperation[])].filter((operation) =>
     !missing.has(operation) &&
@@ -118,8 +134,26 @@ const toolOwner = (context: OperationContext) => ({
   deviceId: context.principal.subject, connectionId: context.connection.id,
 });
 
+const catalog = (context: OperationContext) => offered(context.operations.catalog, "the session catalog");
+
 /** The operation catalog bound to the Agent Host module and the Host operations. */
 const handlers: Handlers = {
+  ...adminHandlers,
+  "project/catalog": (context, input) => catalog(context)["project/catalog"](input, context.principal),
+  "project/organize": (context, input) => catalog(context)["project/organize"](input, context.principal),
+  "session/catalog": (context, input) => catalog(context)["session/catalog"](input, context.principal),
+  "session/search": (context, input) => catalog(context)["session/search"](input, context.principal),
+  "session/organize": async (context, input) => {
+    const result = await catalog(context)["session/organize"](input, context.principal);
+    await publishChanged(context, input.sessionId);
+    return result;
+  },
+  "session/conversation": (context, input) => catalog(context)["session/conversation"](input, context.principal),
+  "session/transcript": (context, input) => catalog(context)["session/transcript"](input, context.principal),
+  "session/models": (context, input) => catalog(context)["session/models"](input, context.principal),
+  "session/selectModel": (context, input) => catalog(context)["session/selectModel"](input, context.principal),
+  "session/selectThinking": (context, input) => catalog(context)["session/selectThinking"](input, context.principal),
+  "session/context": (context, input) => catalog(context)["session/context"](input, context.principal),
   "connection/ping": async (context) => ({ ok: true, serverTime: new Date(context.now()).toISOString() }),
   "connection/pair": async (context, input) => {
     if (context.connection.auth.kind !== "pairing") {
@@ -140,6 +174,16 @@ const handlers: Handlers = {
     // The pairing connection stays unprivileged: the client reconnects with the device token.
     return { deviceId: paired.deviceId, deviceToken: paired.token, roles: ["owner"] };
   },
+
+  "device/list": async (context) => ({
+    devices: (await offered(context.operations.devices, "device administration").list())
+      .map((device) => ({ ...device, current: device.id === context.principal.subject })),
+  }),
+  "device/setRoles": async (context, input) => {
+    await context.setDeviceRoles(input.deviceId, input.roles);
+    return { ok: true };
+  },
+  "device/revoke": async (context, input) => ({ revoked: await context.revokeDevice(input.deviceId) }),
 
   "workspace/files": async (context, input) => {
     const result = await offered(context.operations.workspaceFiles, "workspace files").read(input);
@@ -281,6 +325,7 @@ const handlers: Handlers = {
     const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
     const attachments = uploads?.resolve(ids, input.sessionId, context.principal.subject);
     if (attachments) await requireSession(context, input.sessionId);
+    const release = await context.operations.admitTurn?.(input.sessionId);
     const started = await context.agentHost.startTurn(context.principal, {
       sessionId: input.sessionId,
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
@@ -290,11 +335,24 @@ const handlers: Handlers = {
         ...(input.input.sessionMessageId ? { sessionMessageId: input.input.sessionMessageId } : {}),
         ...(input.input.messageId ? { userMessageId: input.input.messageId } : {}),
         ...(attachments ? { attachments } : {}),
+        ...(input.input.startGoal ? { startGoal: true } : {}),
       },
       context: input.context,
-    });
+    }).finally(release);
     uploads?.retain(ids);
     return started;
+  },
+  "turn/steer": async (context, { turnId, input }) => {
+    if (Buffer.byteLength(input.text, "utf8") > context.limits.maxPromptBytes) {
+      throw new RacpError("PAYLOAD_TOO_LARGE", "prompt exceeds maxPromptBytes");
+    }
+    const ids = input.attachments ?? [];
+    if (!input.text.trim() && !ids.length) throw new RacpError("INVALID_ARGUMENT", "the message is empty");
+    const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
+    const attachments = uploads?.resolve(ids, context.agentHost.getTurn(turnId).sessionId, context.principal.subject);
+    const turn = await context.agentHost.steerTurn(context.principal, turnId, { content: input.text, ...(attachments ? { attachments } : {}) });
+    uploads?.retain(ids);
+    return { turn };
   },
   "turn/get": async (context, input) => ({ turn: context.agentHost.getTurn(input.turnId) }),
   "turn/stop": async (context, input) => ({ turn: await context.agentHost.stopTurn(context.principal, input.turnId) }),
@@ -306,7 +364,8 @@ const handlers: Handlers = {
 
   "attachment/create": async (context, input) => {
     const uploads = offered(context.operations.attachments, "attachments");
-    await requireSession(context, input.sessionId);
+    if (input.sessionId !== undefined) await requireSession(context, input.sessionId);
+    else if (!context.principal.roles.includes("owner")) throw new RacpError("FORBIDDEN", "a file for the Host itself needs the owner role");
     return { attachment: await uploads.create(input, context.principal.subject) };
   },
   "attachment/append": async (context, input) => {

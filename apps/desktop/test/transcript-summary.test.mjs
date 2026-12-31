@@ -11,7 +11,6 @@ const {
 const { getAssistantTurnSummary, getAssistantTurnContent, messageContentFacts, reuseReferences } = await import("../src/lib/transcript-summary.ts");
 const { summarizeModelCalls } = await import("@pi-desktop/shared");
 const { processContainsMessage, projectTurnProcess } = await import("../src/lib/turn-process.ts");
-const { activitySummary, visibleActivityItems } = await import("../src/lib/activity-summary.ts");
 const { cachedActivitySummary, cachedVisibleActivityItems, cachedVisibleProcessSteps, activityTimingInputs } = await import("../src/lib/transcript-activity-summary.ts");
 const { collectDelegationStatuses, collectDelegationTimings, delegationTimingBounds } = await import("../src/lib/subagent-topology.ts");
 const { reconcileRenderBlocks, TRANSCRIPT_RENDER_BLOCK_SIZE } = await import("../src/features/chat/transcript/render-blocks.ts");
@@ -599,23 +598,25 @@ test("activity summary and compact visibility preserve error, search and thinkin
     { kind: "thinking", message: message("answer", "answer", { thinking: "reason", status: "streaming" }) },
     { kind: "hostedSearch", message: message("search", ""), round: { id: "r", status: "failed" } },
   ];
-  for (const subset of [[], items, items.slice(0, 1), items.slice(2, 4), items.slice(4)]) {
+  const [command, denied, reasoning, answer, search] = items;
+  for (const [subset, tools, thinking, compactRows, activeRows = compactRows] of [
+    [[], 0, 0, []],
+    [items, 3, 2, [command, denied, search]],
+    [[command], 1, 0, [command]],
+    [[reasoning, answer], 0, 2, []],
+    [[search], 1, 0, [search]],
+    [[command, reasoning], 1, 1, [command], [command, reasoning]],
+  ]) {
     const cached = cachedActivitySummary(subset);
-    const legacy = activitySummary(subset);
-    // The cached summary is the production path; the legacy helper still owns
-    // the row counts it always reported, and nothing else is shared any more.
-    assert.equal(cached.tools, legacy.tools);
-    assert.equal(cached.thinking, legacy.thinking);
+    assert.equal(cached.tools, tools);
+    assert.equal(cached.thinking, thinking);
     for (const compact of [false, true]) for (const active of [false, true]) {
-      assert.deepEqual(cachedVisibleActivityItems(subset, compact, active),
-        visibleActivityItems(subset, compact, false).concat(
-          compact && active && visibleActivityItems(subset.slice(-1), true, true)[0]?.kind === "thinking"
-            ? subset.slice(-1) : [],
-        ));
+      const expected = !compact ? subset : active ? activeRows : compactRows;
+      assert.deepEqual(cachedVisibleActivityItems(subset, compact, active), expected);
       const parts = [{ kind: "activity", items: subset }, { kind: "message", message: message("progress", "progress") }];
       assert.equal(
         cachedVisibleProcessSteps(parts, compact, active),
-        1 + cachedVisibleActivityItems(subset, compact, false).length,
+        1 + (compact ? compactRows.length : subset.length),
       );
     }
   }

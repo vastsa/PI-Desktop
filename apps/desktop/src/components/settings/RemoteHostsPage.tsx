@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { RemoteHostSshAuth, RemoteHostSummary } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { remoteHostErrorKey } from "../../lib/remote-host-errors";
 import { useAppStore } from "../../stores/app-store";
 import { OverlayBackdrop,
@@ -34,6 +35,9 @@ type PairForm = {
   pairingToken: string;
   label: string;
 };
+
+/** A code from `pi-host pair` already holds the address, the Host key and the token. */
+const isPairingCode = (value: string) => value.trim().startsWith("aiuo://pair#");
 
 const EMPTY_FORM: PairForm = { url: "", pairingToken: "", label: "" };
 
@@ -133,7 +137,7 @@ export function RemoteHostsPage() {
       const url = form.url.trim();
       const pairingToken = form.pairingToken.trim();
       const label = form.label.trim();
-      if (!url || !pairingToken || !label) return;
+      if (!url || (!pairingToken && !isPairingCode(url)) || !label) return;
       setPairing(true);
       try {
         const result = await api.pairRemoteHost({ url, pairingToken, label });
@@ -265,7 +269,7 @@ export function RemoteHostsPage() {
     !sshForm.label.trim() ||
     (sshForm.auth === "password" && sshForm.password === "");
   const pairSubmitDisabled =
-    pairing || !form.url.trim() || !form.pairingToken.trim() || !form.label.trim();
+    pairing || !form.url.trim() || (!form.pairingToken.trim() && !isPairingCode(form.url)) || !form.label.trim();
 
   return (
     <div className="settings-stack">
@@ -345,9 +349,9 @@ export function RemoteHostsPage() {
                 <Badge tone={host.connected ? "success" : host.status === "action-required" ? "warning" : "neutral"}>
                   {t(remoteHostStatusKey(host))}
                 </Badge>
-                <Button variant="secondary" onClick={() => void openProject({ remoteHostKey: host.hostKey })}>
+                {isRemoteClient() ? null : <Button variant="secondary" onClick={() => void openProject({ remoteHostKey: host.hostKey })}>
                   {remoteT("newProject")}
-                </Button>
+                </Button>}
                 <Button variant="ghost" disabled={reconnecting !== null} onClick={() => void reconnect(host)}>
                   {reconnecting === host.hostKey ? remoteT("loading") : remoteT("reconnect")}
                 </Button>
@@ -477,7 +481,8 @@ export function RemoteHostsPage() {
                   />
                 </div>
 
-                {sshForm.auth === "key" ? (
+                {/* A key file is on the computer, whose SSH configuration then decides. */}
+                {sshForm.auth === "key" ? isRemoteClient() ? null : (
                   <Field label={t("settings.remoteHosts.sshIdentityFile")}>
                     <div className="settings-remote-host-identity-file">
                       <Input
@@ -586,7 +591,7 @@ export function RemoteHostsPage() {
                     />
                   </Field>
                 </div>
-                <Field label={t("settings.remoteHosts.fieldPairingToken")}>
+                {isPairingCode(form.url) ? null : <Field label={t("settings.remoteHosts.fieldPairingToken")}>
                   <Input
                     value={form.pairingToken}
                     onChange={(event) =>
@@ -600,7 +605,7 @@ export function RemoteHostsPage() {
                     type="password"
                     disabled={pairing}
                   />
-                </Field>
+                </Field>}
                 <div className="settings-remote-host-form-actions">
                   <Button type="button" variant="ghost" disabled={pairing} onClick={closeAddForm}>
                     {t("common.cancel")}

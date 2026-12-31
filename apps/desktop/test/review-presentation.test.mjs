@@ -3,6 +3,23 @@ import test from "node:test";
 import { createElement } from "react";
 import { slotSsr } from "./helpers/slot-ssr.mjs";
 
+test("review file tooltips use the same Windows path as the inline card", async t => {
+  const ssr = await slotSsr(t);
+  const { ReviewHistoryFile } = await ssr.load("/src/components/workpanel/ReviewHistoryFile.tsx");
+  const { ReviewChangeCard } = await ssr.load("/src/components/ReviewChangeCard.tsx");
+  const change = {
+    version: 1, snapshotId: "snap", messageId: "write", root: "C:\\repo", path: "src/app.ts",
+    operation: "write", status: "modified", state: "active", additions: 1, deletions: 0, hunks: [],
+  };
+  const message = { id: "write", role: "tool", toolName: "Write", toolStatus: "success",
+    toolResult: { details: { root: "workspace", review: change } } };
+  const file = { ...change, id: "file", entries: [{ change, message }] };
+  const history = ssr.render(createElement(ReviewHistoryFile, { file, sessionId: "session-1" }));
+  const inline = ssr.render(createElement(ReviewChangeCard, { message }));
+  assert.ok(history.includes('title="C:\\repo\\src\\app.ts"'));
+  assert.ok(inline.includes('title="C:\\repo\\src\\app.ts"'));
+});
+
 test("history option totals retain recorded values, including real zero counts", async t => {
   const ssr = await slotSsr(t);
   const { ReviewTurnOption } = await ssr.load("/src/components/workpanel/ReviewTurnOption.tsx");

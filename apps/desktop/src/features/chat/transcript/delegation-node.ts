@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useElapsedClock } from "../../../hooks/use-elapsed-clock";
 import type { UiMessage } from "@pi-desktop/shared";
 import {
   delegationIsCreating,
@@ -63,13 +63,6 @@ export function useDelegationNode(
   const creating = outcome === "running" && delegationIsCreating(message);
   const delegationId = enabled ? recordedDelegationId(message) : undefined;
   const timing = delegationId === undefined ? undefined : timings?.get(delegationId);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (outcome !== "running") return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [outcome]);
   // While a delegation is still being created it has no `startedAt` in the
   // result, so the elapsed clock ticks from the call's own timestamp instead
   // of waiting for the Task handle — the node never reads as stalled.
@@ -78,6 +71,7 @@ export function useDelegationNode(
     : creating && message.createdAt
       ? Date.parse(message.createdAt) || undefined
       : undefined;
+  const now = useElapsedClock(outcome === "running" && startedAt !== undefined && timing?.completedAt === undefined);
   const durationMs = startedAt !== undefined
     ? Math.max(0, (timing?.completedAt ?? (outcome === "running" ? now : startedAt)) - startedAt)
     : message.toolDurationMs;

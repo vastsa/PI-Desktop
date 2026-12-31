@@ -84,32 +84,7 @@
   background: var(--ds-tool-row-bg);
 }
 
-.footer-notification {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  color: var(--ds-text-muted);
-  flex: 0 0 auto;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out),
-    color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.footer-notification:hover {
-  background: var(--ds-bg-hover);
-  color: var(--ds-text-primary);
-}
-
-.footer-notification.active {
-  background: var(--ds-bg-active);
-  color: var(--ds-text-primary);
-}
-
 .sidebar-footer {
-  /* Positioning context for the notification popover. */
-  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;

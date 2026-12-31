@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SubagentDefinition, UserSubagentRecord } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { useAppStore } from "../../stores/app-store";
 import { useHostCollection } from "../../hooks/use-host-collection";
 import { useRowBusy } from "../../hooks/use-row-busy";
@@ -353,7 +354,7 @@ export function AgentSubagentsPage() {
     const busy = rowBusy.isBusy(subagent.id);
     const isArmed = armed === subagent.id;
     const items: CapabilityMenuItem[] = [
-      {
+      ...(isRemoteClient() ? [] : [{
         key: "reveal",
         label: t("extensions.subagents.reveal"),
         icon: <IconFolderOpen size={14} />,
@@ -361,7 +362,7 @@ export function AgentSubagentsPage() {
           setMenuFor(null);
           void reveal(subagent);
         },
-      },
+      }]),
       {
         key: "remove",
         label: isArmed
@@ -504,7 +505,7 @@ export function AgentSubagentsPage() {
             if (!savingRef.current) setEditor(null);
           }}
           onSave={() => void save()}
-          onReveal={editor.editing ? () => void reveal(editor.editing!) : undefined}
+          onReveal={editor.editing && !isRemoteClient() ? () => void reveal(editor.editing!) : undefined}
         />
       ) : null}
     </AgentCapabilityPage>

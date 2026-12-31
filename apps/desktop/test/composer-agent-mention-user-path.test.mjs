@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { repositoryRoot, resolveElectronBinary, showFrameFixture } from "../../../scripts/e2e/boot.mjs";
 
 const root = repositoryRoot();
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
@@ -209,6 +209,17 @@ window.agentMentionProbe = async () => {
   await until(() => catalogMode === "ptc" && options().includes("@explorer"), "PTC did not load the agent catalog");
   check(!options().includes("@fixer"), "a root file must still shadow its agent in PTC");
 
+  // Type before the first animation frame after accepting a chip. A stale
+  // deferred caret would rewind the new query and close its menu.
+  await type("/review");
+  await until(() => document.querySelector('.composer-ac-name')?.textContent === "/skill:plugin/review", "missing Skill");
+  flushSync(() => press("Enter"));
+  check(editor().querySelector('[data-skill]'), "the Skill must be committed before typing again");
+  check(document.execCommand("insertText", false, " @expl"), "could not enter adjacent mention");
+  await settle();
+  check(options().includes("@explorer") && draft.cursor === draft.value.length,
+    "accepting the preceding chip rewound the next mention");
+
   // Mid-sentence accept → one atomic chip that serializes to a resolvable token.
   await type("look @expl");
   await until(() => options()[0] === "@explorer", "the query did not rank the explorer first");
@@ -313,7 +324,7 @@ const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
   // Hidden Windows windows need offscreen painting to advance animation frames.
-  const win = new BrowserWindow({ show: false, width: 900, height: 700,
+  const win = new BrowserWindow({ show: ${showFrameFixture}, width: 900, height: 700,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
       offscreen: process.platform === "win32" } });
   win.webContents.on("console-message", (event) => console.error(event.message));

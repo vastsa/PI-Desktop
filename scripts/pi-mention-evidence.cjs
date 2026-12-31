@@ -2,6 +2,9 @@ const jobs = new Map([
   ["e2e", "Trusted extensions Electron E2E"],
   ["test", "JS build / typecheck / lint / architecture / test"],
 ]);
+const desktopPrefix = "Desktop unit tests · ";
+const maxDesktopShards = 8;
+const electronLanes = ["Desktop interactions Electron E2E", "Transcript Electron E2E"];
 const marks = new Map([["✔", "pass"], ["✖", "failed"], ["﹣", "skipped"]]);
 
 function addedTests(files) {
@@ -44,6 +47,22 @@ async function readResults({ github, context }, job) {
   return results;
 }
 
+function suiteJobs(allJobs, run, suite, name) {
+  const expected = new Set([name]);
+  if (suite === "test") {
+    const count = allJobs.filter((job) => job.name.startsWith(desktopPrefix)).length;
+    if (count > maxDesktopShards) return [];
+    for (let index = 1; index <= count; index++) expected.add(`${desktopPrefix}${index}/${count}`);
+  } else if (allJobs.some((job) => electronLanes.includes(job.name))) {
+    for (const lane of electronLanes) expected.add(lane);
+  }
+  const matches = allJobs.filter((job) => expected.has(job.name));
+  if (matches.length !== expected.size || new Set(matches.map((job) => job.name)).size !== expected.size) return [];
+  const current = matches.every((job) => job.head_sha === run.head_sha && job.run_id === run.id &&
+    job.run_attempt === run.run_attempt && job.status === "completed" && Number.isSafeInteger(job.id));
+  return current ? matches : [];
+}
+
 async function testEvidence(api, run, files, url) {
   const tests = addedTests(files);
   if (!tests.length) return [];
@@ -54,20 +73,21 @@ async function testEvidence(api, run, files, url) {
   for (const [suite, name] of jobs) {
     const cases = tests.filter((entry) => entry.suite === suite).slice(0, 5);
     if (!cases.length) continue;
-    const matches = data.jobs.filter((job) => job.name === name && job.head_sha === run.head_sha &&
-      job.run_id === run.id && job.run_attempt === run.run_attempt && job.status === "completed" && Number.isSafeInteger(job.id));
-    if (matches.length !== 1) continue;
-    const [job] = matches;
-    let results;
+    const matches = suiteJobs(data.jobs, run, suite, name);
+    if (!matches.length) continue;
+    let logs;
     try {
-      results = await readResults(api, job);
+      logs = await Promise.all(matches.map(async (job) => ({ job, results: await readResults(api, job) })));
     } catch {
       api.core.warning(`Pi could not read the ${suite} job log within budget; individual results are unknown.`);
     }
     for (const { filename, line, title } of cases) {
       const unique = tests.filter((entry) => entry.title === title).length === 1;
-      const result = unique ? results?.get(title) ?? "unknown" : "unknown";
-      lines.push(`${url}/blob/${run.head_sha}/${filename}#L${line}: ${result} ${url}/actions/runs/${run.id}/job/${job.id}`);
+      const reports = logs?.filter(({ results }) => results.has(title)) ?? [];
+      const report = unique && reports.length === 1 ? reports[0] : undefined;
+      const result = report?.results.get(title) ?? "unknown";
+      const link = `${url}/actions/runs/${run.id}` + (report ? `/job/${report.job.id}` : "");
+      lines.push(`${url}/blob/${run.head_sha}/${filename}#L${line}: ${result} ${link}`);
     }
   }
   return lines;

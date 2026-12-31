@@ -7,6 +7,7 @@ import {
   RacpPermissionModeSchema,
   RacpPlanningStateSchema,
   RacpRequestContextSchema,
+  RacpRoleSchema,
   RacpSessionModeSchema,
   RacpSessionStatusSchema,
   RacpTurnAdmissionSchema,
@@ -177,7 +178,8 @@ export type RacpInputResponse = Static<typeof RacpInputResponseSchema>;
 
 export const RacpAttachmentSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
-  sessionId: Type.String({ minLength: 1 }),
+  /** Absent for a file the Host itself takes in, such as a plugin package. */
+  sessionId: Type.Optional(Type.String({ minLength: 1 })),
   name: Type.String(),
   mimeType: Type.String(),
   sizeBytes: Type.Integer({ minimum: 0 }),
@@ -186,6 +188,18 @@ export const RacpAttachmentSchema = Type.Object({
   expiresAt: Type.String(),
 });
 export type RacpAttachment = Static<typeof RacpAttachmentSchema>;
+
+/** One device that may control this Host. */
+export const RacpDeviceSchema = Type.Object({
+  id: Type.String({ minLength: 1 }),
+  label: Type.String(),
+  kind: Type.Union([Type.Literal("browser"), Type.Literal("app"), Type.Literal("desktop")]),
+  roles: Type.Array(RacpRoleSchema),
+  lastSeenAt: Type.String(),
+  /** The device that made this request. */
+  current: Type.Boolean(),
+});
+export type RacpDevice = Static<typeof RacpDeviceSchema>;
 
 export const RacpHostSummarySchema = Type.Object({
   id: Type.String({ minLength: 1 }),

@@ -20,10 +20,10 @@ one-second opacity and scale pulse, active thinking and tool labels use one smal
 status marker with a one-second opacity pulse, and tool spinners, run-row status
 dots, and the assistant streaming rail keep their existing feedback.
 
-The Thinking indicator is the explicit exception: the collapsed live label uses
-a whole-run `TextShimmer` with a 1.2s sweep and 220ms fade, defined by
-`turn-process-and-thinking-display` (2026-10-21), never moving the highlight
-glyph by glyph. All motion is disabled under `prefers-reduced-motion: reduce`
+The collapsed live Thinking label pulses as a single text node every 1.2s.
+Animating opacity rather than a clipped moving gradient avoids repainting the
+word at every step. It stops when expanded or settled. All motion is disabled
+under `prefers-reduced-motion: reduce`
 while the text and static marker stay visible, so state is never conveyed by
 motion alone.
 
