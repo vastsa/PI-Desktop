@@ -41,9 +41,19 @@ const files = await sources(fileURLToPath(SRC));
 const used = new Map();
 for (const file of files) {
   const text = await readFile(file, "utf8");
-  // Only dotted literals can be resolved statically.
-  for (const match of text.matchAll(/\bt\(\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)"/g)) {
-    if (!used.has(match[1])) used.set(match[1], file);
+  const record = (key) => { if (!used.has(key)) used.set(key, file); };
+  // Explicit namespaces also occur in error mappers outside t() calls.
+  for (const [, ns, key] of text.matchAll(/"(lan|remote):([\w.]+)"/g)) {
+    record(`${ns}.${key}`);
+  }
+  // Components can bind a namespace to t (or an alias) and use bare keys.
+  const bindings = new Map();
+  for (const [, alias, ns] of text.matchAll(/\{\s*t(?:\s*:\s*(\w+))?[^}]*\}\s*=\s*useTranslation\("(lan|remote)"\)/g)) {
+    bindings.set(alias ?? "t", ns);
+  }
+  for (const [, fn, key] of text.matchAll(/\b(\w+)\(\s*"([\w.]+)"/g)) {
+    if (bindings.has(fn)) record(`${bindings.get(fn)}.${key}`);
+    else if (fn === "t" && key.includes(".")) record(key);
   }
 }
 
@@ -54,6 +64,9 @@ const flats = Object.fromEntries(
 test("the renderer uses a non-trivial number of catalog keys", () => {
   // Guards against the scan silently matching nothing after a refactor.
   assert.ok(used.size > 500, `only found ${used.size} keys — is the scan still correct?`);
+  for (const key of ["lan.web.back", "remote.projectFolder", "lan.statusOn", "remote.newProject"]) {
+    assert.ok(used.has(key), `missed namespaced key ${key}`);
+  }
 });
 
 for (const [id, catalog] of Object.entries(flats)) {

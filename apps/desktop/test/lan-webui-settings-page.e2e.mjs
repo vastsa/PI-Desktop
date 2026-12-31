@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { zhTW } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
 import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 import { webui } from "./helpers/lan-webui-fixture.mjs";
@@ -459,6 +460,20 @@ test("a phone sees the agent operating the computer and stops it", { timeout: 60
   assert.equal(computer.grant, null);
   assert.equal(channels(received, IPC.invoke.computerGrantRevoke).length, 1);
   assert.deepEqual(interrupted, ["turn-live"], "the turn cannot ask for another grant");
+});
+
+test("paired Settings loads Traditional Chinese WebUI and remote host actions together", { timeout: 60_000 }, async (t) => {
+  const { results, problems } = await open(t, [
+    `await wait(() => document.querySelector(".settings-nav-item"), "Settings");
+     await tab(${JSON.stringify(zhTW.settings.remoteHosts.title)});
+     await wait(() => document.querySelector(".settings-remote-host-card-actions button"), "remote host actions");
+     return { language: document.documentElement.lang, back: document.querySelector(".webui-settings-back").textContent,
+       actions: [...document.querySelectorAll(".settings-remote-host-card-actions button")].map(button => button.textContent.trim()) };`,
+  ], { prepare: ({ settings }) => { settings.language = "zh-TW"; } });
+  assert.deepEqual(problems, []);
+  assert.equal(results[0].language, "zh-TW");
+  assert.equal(results[0].back, zhTW.lan.web.back);
+  assert.ok(results[0].actions.includes(zhTW.remote.reconnect));
 });
 
 test("an owner manages sync and remote hosts from a phone", { timeout: 60_000 }, async (t) => {

@@ -4,7 +4,6 @@ import {
   type EnglishCatalog,
 } from "@pi-desktop/i18n/locale-info";
 import { en } from "@pi-desktop/i18n/locales/en";
-import { remoteEn, remoteZh } from "../locales/remote";
 
 type LocaleModule = { default: EnglishCatalog };
 type NonEnglishLocale = Exclude<AppLocale, "en">;
@@ -35,23 +34,15 @@ export function loadRendererCatalog(locale: AppLocale): Promise<EnglishCatalog> 
   return pending;
 }
 
+/** Keep named i18next namespaces separate from the flat default catalog. */
+export function rendererNamespaces({ lan, remote, ...translation }: EnglishCatalog) {
+  return { translation: flattenCatalog(translation), lan, remote };
+}
+
 export async function loadRendererResources(
   locale: AppLocale,
-): Promise<Record<string, { translation: Record<string, string> }>> {
-  const localeIds = [...new Set<AppLocale>(["en", locale])];
-  const entries = await Promise.all(
-    localeIds.map(async (id) => {
-      const catalog = await loadRendererCatalog(id);
-      return [
-        id,
-        {
-          remote: id === "zh-CN" || id === "zh-TW" ? remoteZh : remoteEn,
-          translation: flattenCatalog(
-            catalog as unknown as Record<string, unknown>,
-          ),
-        },
-      ] as const;
-    }),
-  );
-  return Object.fromEntries(entries);
+): Promise<Record<string, ReturnType<typeof rendererNamespaces>>> {
+  const fallback = { en: rendererNamespaces(en) };
+  if (locale === "en") return fallback;
+  return { ...fallback, [locale]: rendererNamespaces(await loadRendererCatalog(locale)) };
 }

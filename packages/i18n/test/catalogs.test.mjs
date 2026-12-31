@@ -52,6 +52,23 @@ test("every shipped catalog matches English keys and interpolation variables", (
   }
 });
 
+test("LAN pairing, public access and remote host guidance use each locale's own copy", () => {
+  const keys = [
+    "lan.enable", "lan.pairDescription", "lan.appDescription", "lan.publicWarning",
+    "lan.web.back", "lan.errors.INVALID_PORT", "remote.projectFolder",
+    "remote.pathForbidden", "remote.syncWarning", "remote.hostBootstrapFailed",
+  ];
+  const simplified = flattenCatalog(zhCN);
+  for (const [id, catalog] of Object.entries(catalogs)) {
+    const flat = flattenCatalog(catalog);
+    for (const key of keys) {
+      assert.ok(flat[key]?.trim(), `${id} ${key}`);
+      if (id !== "en") assert.notEqual(flat[key], english[key], `${id} ${key}`);
+      if (id === "zh-TW") assert.notEqual(flat[key], simplified[key], `${id} ${key}`);
+    }
+  }
+});
+
 test("Live Voice preparation and call recovery copy is localized in every shipped catalog", () => {
   const keys = [
     "prepareCall", "details", "workOptions", "allowWork", "noWorkSession",
