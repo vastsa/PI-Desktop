@@ -112,13 +112,20 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 dispatch. Pushes and PRs that change only `docs/**` or `**/*.md` are excluded.
 Independent jobs test the same revision:
 
-- **JS build / typecheck / lint / architecture / test** runs the full workspace
-  build (including docs), Desktop typecheck, lint, architecture and automation
-  checks, then `pnpm -r --filter '!.' --filter '!@pi-desktop/desktop' --if-present test`.
-- **Desktop unit tests** run the Desktop package's complete Node test glob in
-  three shards. After building, reproduce a shard from `apps/desktop` with
-  `LC_ALL=C node --test --test-shard=1/3 test/*.test.mjs`. The unsharded local
-  equivalent for all workspace tests remains `pnpm -r --if-present test`.
+- **JS build / typecheck / lint / architecture / test** builds the workspace
+  (including docs), typechecks Desktop, and runs lint and architecture checks.
+  `pnpm test:repo` covers repository scripts and the release-card tests with
+  headless Chrome (`CHROME_BIN`). Desktop TypeScript tests run once via
+  `pnpm --filter @pi-desktop/desktop test:vitest`, followed by tests in the
+  remaining workspace packages.
+- **Desktop unit tests** run both Node test globs in three Linux shards. Each
+  shard uses one virtual display and runs files serially for focus and clipboard
+  isolation. After building, reproduce a shard from `apps/desktop` with
+  `LC_ALL=C xvfb-run -a -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh node --test --test-concurrency=1 --test-shard=1/3 test/*.test.mjs electron/test/*.test.mjs`.
+  On a workstation with a display, `pnpm --filter @pi-desktop/desktop test`
+  runs both Desktop runners without sharding.
+- **Desktop macOS native tests** cover Finder metadata, app branding, signing
+  and canonical temporary paths. The Windows job also tests storage migration.
 - **Electron E2E** runs extensions and Host workflows, desktop interactions,
   and transcript probes on separate runners. The extensions runner alone owns
   the conditional PR slot-history comparison and artifact. Session Experts
