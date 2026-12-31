@@ -13,9 +13,11 @@ import {
   ptBR,
 } from "../src/index.ts";
 
+// Keep the braces: i18next fills only `{{name}}`, and a few native dialogs
+// replace a literal `{name}` themselves, so the two are not interchangeable.
 function placeholders(value) {
   return [...value.matchAll(/{{\s*([^},\s]+)[^}]*}}|{([A-Za-z_][A-Za-z0-9_]*)}/g)]
-    .map((match) => match[1] ?? match[2])
+    .map((match) => (match[1] ? `{{${match[1]}}}` : `{${match[2]}}`))
     .sort();
 }
 
