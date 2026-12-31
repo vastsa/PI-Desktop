@@ -110,11 +110,10 @@ impl Fixture {
             .unwrap();
         let columns: Vec<usize> = statement
             .column_names()
-            .iter()
             .enumerate()
             .filter_map(|(index, name)| {
                 (!matches!(
-                    *name,
+                    name,
                     "provider_id" | "model_id" | "thinking_level" | "updated_at"
                 ))
                 .then_some(index)
