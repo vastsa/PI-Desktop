@@ -1632,10 +1632,11 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     await wait(() => document.getElementById("sheet").hidden, "menu closed");
 
     // The conversation's own menu hangs from its button; Escape returns there.
-    const more = await wait(() => [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "conversation menu");
+    const moreButton = () => [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1);
+    const more = await wait(moreButton, "conversation menu");
     tap(more);
     await wait(() => !document.getElementById("sheet").hidden, "conversation menu open");
-    result.moreNear = await near(() => more);
+    result.moreNear = await near(moreButton);
     result.archiveQuiet = !document.querySelector("#sheet-actions .danger");
     press("Escape");
     result.moreClosed = document.getElementById("sheet").hidden && document.activeElement === more;

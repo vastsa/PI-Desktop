@@ -442,8 +442,8 @@
   `vastsa/PI-Desktop`; the CNB pipeline at `aixk/Pi-Desktop` listens for
   `api_trigger_mirror`; a GitHub Release tag such as `vX.Y.Z` exists with
   uploaded artifacts.
-- **Steps**: 1) Publish or edit that GitHub Release, or dispatch
-  `mirror-to-cnb.yml` with the same tag. 2) Inspect the Actions log for the
+- **Steps**: 1) Push a release tag and let `release.yml` finish, edit that
+  GitHub Release, or dispatch `mirror-to-cnb.yml` with the same tag. 2) Inspect the Actions log for the
   resolved tag and the POST to `api.cnb.cool`. 3) Confirm the CNB pipeline
   starts with `MIRROR_TAGS` equal to that tag.
 - **Expected**: The job runs only on `vastsa/PI-Desktop`. Manual dispatch
@@ -1224,14 +1224,19 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-211: Windows portable ZIP launches after extraction (D603)
+## E2E-211: Windows portable ZIP and standalone EXE (D603)
 
-- **Preconditions**: A Windows x64 tag or `dist:win` package has produced both
-  `PI-Desktop-Setup-<version>.exe` and `PI-Desktop-Portable-<version>.zip` from
-  the shared electron-builder config; a clean user profile is available; the
+- **Preconditions**: The Windows x64 lane produced the NSIS installer, portable
+  ZIP and standalone `PI-Desktop-Portable-<version>.exe`. Verify all three
+  uploads. Check the NSIS app's packaged `piDistribution` is `installed` and
+  the standalone EXE's unpacked `resources/app.asar/package.json` reports
+  `portable`. Repeat the update checks below with the standalone EXE launched
+  from its original location. Use a clean profile for each format; the
   account is a standard user without administrator elevation.
 - **Steps**: 1) Inspect the release directory and `latest.yml`. 2) Extract the
   portable ZIP to a user-writable directory without running the NSIS installer.
+  Before launching it, check that `package.json` inside `resources/app.asar`
+  has `piDistribution: "zip"`, not the installer default `"installed"`.
   3) Launch the extracted `PI-Desktop.exe`. 4) Confirm there is no
   administrator prompt and that the running app has the PI-Desktop icon and
   taskbar entry. 5) Open Settings → Info and confirm Manual is selected by
@@ -1239,7 +1244,7 @@
   restore Manual. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
   the releases page rather than Restart to update. 8) Quit and relaunch the
   extracted executable.
-- **Expected**: Both Windows artifacts are space-free and uploaded. `latest.yml`
+- **Expected**: All three Windows artifact names are space-free. `latest.yml`
   points at the NSIS installer only. The extracted ZIP app starts without a
   setup wizard or administrator prompt, keeps the normal PI-Desktop taskbar
   identity/icon, uses the existing application data directory, and reports

@@ -573,3 +573,15 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  mirror:
+    # A release created with GITHUB_TOKEN raises no `release` event, so the
+    # mirror must be started from here.
+    name: Mirror to CNB
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    uses: ./.github/workflows/mirror-to-cnb.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      CNB_MIRROR_TOKEN: ${{ secrets.CNB_MIRROR_TOKEN }}
