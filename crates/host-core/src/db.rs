@@ -76,21 +76,18 @@ pub(crate) use session_title_source_migration::migrate_v22_to_v23;
 pub(crate) use worktree_migration::{migrate_v23_to_v24, WORKTREE_DDL};
 
 pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    jiff::Timestamp::now().as_millisecond()
 }
 
 /// Parse an RFC3339 timestamp into epoch ms, falling back to `now`.
 pub fn ts_to_ms(value: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|_| now_ms())
+    crate::timestamps::parse_millis(value).unwrap_or_else(now_ms)
 }
 
 /// Epoch ms -> RFC3339 (UTC, `Z` suffix) for the wire format.
 pub fn ms_to_ts(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .unwrap_or_else(chrono::Utc::now)
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    crate::timestamps::wire_from_millis(ms)
+        .unwrap_or_else(|| format!("{:.3}", jiff::Timestamp::now()))
 }
 
 #[cfg(test)]

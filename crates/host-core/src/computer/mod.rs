@@ -248,16 +248,11 @@ fn expiry_iso(
     now: Instant,
 ) -> String {
     let remaining = idle_expiry.saturating_sub(now.duration_since(last_activity));
-    let base = chrono::DateTime::parse_from_rfc3339(created_at)
-        .map(|value| value.with_timezone(&chrono::Utc))
-        .unwrap_or_else(|_| chrono::Utc::now());
-    let deadline = chrono::Utc::now() + chrono::Duration::from_std(remaining).unwrap_or_default();
-    // A malformed `created_at` must not produce a deadline in the past.
-    if deadline < base {
-        base.to_rfc3339()
-    } else {
-        deadline.to_rfc3339()
-    }
+    let now = jiff::Timestamp::now();
+    let base = crate::timestamps::parse_utc(created_at).unwrap_or(now);
+    let deadline = now.checked_add(remaining).unwrap_or(now);
+    // The displayed deadline never precedes creation, even if the clock changed.
+    crate::timestamps::utc_string(deadline.max(base))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

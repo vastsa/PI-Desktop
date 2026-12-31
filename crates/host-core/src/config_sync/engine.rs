@@ -8,8 +8,9 @@ use crate::agent_capabilities::CapabilityLevel;
 use crate::mcp_servers::McpServerInput;
 use crate::providers::{self, ProviderCreateInput, ProviderUpdateInput};
 use crate::state::AppState;
+use crate::timestamps::{parse_utc, utc_now, utc_string};
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::Utc;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -526,7 +527,7 @@ fn build_pending(
             version: 1,
             revision_id: remote_revision_id.to_string(),
             parents: vec![],
-            created_at: Utc::now().to_rfc3339(),
+            created_at: utc_now(),
             entities: merged.entities.clone(),
             resource_ids: resources.keys().cloned().collect(),
         },
@@ -553,7 +554,7 @@ fn public_pending(bundle: Option<&PendingBundle>) -> Vec<PublicPendingApproval> 
                     label: item.entity.label.clone(),
                     reason: item.reason.clone(),
                     digest: item.entity.digest.clone(),
-                    created_at: Utc::now().to_rfc3339(),
+                    created_at: utc_now(),
                     mapping_key: item.entity.root_mapping_key().or_else(|| {
                         item.entity
                             .payload
@@ -803,12 +804,8 @@ fn clear_error(config: &mut StoredConfig) {
     config.next_retry_at = None;
 }
 
-fn retry_deadline(config: &StoredConfig) -> Option<chrono::DateTime<Utc>> {
-    config
-        .next_retry_at
-        .as_deref()
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc))
+fn retry_deadline(config: &StoredConfig) -> Option<Timestamp> {
+    config.next_retry_at.as_deref().and_then(parse_utc)
 }
 
 fn load_base(st: &AppState, key: &VaultKey) -> Result<Option<RevisionManifest>> {
@@ -838,7 +835,7 @@ fn create_recovery_point(
     let point = RecoveryPoint {
         format: "pi-desktop-config-recovery".into(),
         version: 1,
-        created_at: Utc::now().to_rfc3339(),
+        created_at: utc_now(),
         base,
         snapshot,
     };

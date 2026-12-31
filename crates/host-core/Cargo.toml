@@ -12,11 +12,11 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
-chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 globset = "0.4"
 hex = "0.4"
 ignore = "0.4"
+jiff = "1.1.1"
 regex = "1"
 ring = "0.17"
 rusqlite = { version = "0.41", features = ["bundled", "functions", "backup"] }
@@ -50,6 +50,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
