@@ -8,6 +8,7 @@ import {
   launcherTriggerKey,
   pruneLauncherState,
   readLauncherState,
+  reorderLauncherPin,
   rememberLauncherUse,
   setLauncherPinned,
   setLauncherPluginDisabled,
@@ -102,13 +103,23 @@ test("pinning appends once and unpinning removes the entry", () => {
   });
 });
 
-test("the pin budget is eight and a full row refuses a ninth pin", () => {
+test("pin order survives expansion, reorder and partial scans", () => {
+  const storage = fakeStorage();
+  for (const id of ["app:a", "app:b", "app:c", "plugin:removed"]) setLauncherPinned(id, true, storage);
+  reorderLauncherPin("app:c", "app:a", storage);
+  reorderLauncherPin("unknown", "app:a", storage);
+  pruneLauncherState(["app:a"], storage, true);
+  assert.deepEqual(readLauncherState(storage).pins, ["app:c", "app:a", "app:b"]);
+  assert.deepEqual(pruneLauncherState(["app:b"], storage).pins, ["app:b"]);
+});
+
+test("the pin budget allows eight rows without evicting old pins", () => {
   const storage = fakeStorage();
 
-  assert.equal(LAUNCHER_PIN_LIMIT, 8);
+  assert.equal(LAUNCHER_PIN_LIMIT, 64);
 
   withStorage(storage, () => {
-    for (let index = 0; index < 10; index += 1) {
+    for (let index = 0; index < LAUNCHER_PIN_LIMIT + 1; index += 1) {
       setLauncherPinned(`app:${index}`, true);
     }
     const state = readLauncherState();
@@ -126,13 +137,7 @@ test("the pin budget is eight and a full row refuses a ninth pin", () => {
     // Unpinning frees a slot for the next pin.
     setLauncherPinned("app:0", false);
     assert.deepEqual(setLauncherPinned("app:extra", true).pins, [
-      "app:1",
-      "app:2",
-      "app:3",
-      "app:4",
-      "app:5",
-      "app:6",
-      "app:7",
+      ...state.pins.slice(1),
       "app:extra",
     ]);
   });

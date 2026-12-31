@@ -32,9 +32,12 @@ split; the launcher never reads session or workspace data.
   a configurable app keybinding (`openPluginLauncher`), so the user can rebind
   or disable it like any other shortcut.
 - The window is created and prewarmed by the main process in
-  `apps/desktop/electron/main/bootstrap/launcher.ts`: frameless, transparent,
+  `apps/desktop/electron/main/bootstrap/launcher.ts`: frameless,
   `alwaysOnTop`, unminimizable/unmaximizable, skipped from the taskbar, and (on
   macOS) joined to every Space above this app's own fullscreen window.
+- Windows 11 build 22621 and later use native acrylic; macOS uses popover
+  vibrancy. A theme tint covers the material. Unsupported platforms, forced
+  colors and reduced-transparency mode use a solid surface.
 - It loads the ordinary renderer bundle with `?surface=plugin-launcher`; the
   renderer picks that surface in `apps/desktop/src/main.tsx` and mounts only
   `PluginLauncher` (`apps/desktop/src/components/PluginLauncher.tsx`).
@@ -56,7 +59,7 @@ Grid geometry (`apps/desktop/src/lib/launcher-search.ts`):
 | Region | Rows | Tiles | Header actions |
 |---|---|---|---|
 | `Recently used` (empty input) | 2 | 16 | `Show all {count} →` — `count` is the true number of remembered items; `All plugins →` — the full plugin list |
-| `Pinned` (empty input) | 1 | 8 | `All plugins →` when `Recently used` is empty and plugins are installed |
+| `Pinned` (empty input) | 1 collapsed | 8 collapsed | Independent expand/collapse; `All plugins →` when recents are empty and plugins are installed |
 | Matches (non-empty input) | 3 | 24 | `{count} more — keep typing to narrow it down` |
 | All plugins (view) | — | every installed plugin | none |
 
@@ -65,7 +68,7 @@ results, so the grid does not reflow as the user types or resizes.
 
 `Show all {count} →` sets an expanded view whose action becomes `Collapse`. The
 pinned section renders nothing at all — not even its header — while the user has
-no pins; it stays one row and carries `All plugins →` only when `Recently used`
+no pins; it starts at one row and carries `All plugins →` only when `Recently used`
 is empty so the full plugin grid remains reachable.
 
 `All plugins →` replaces the recent and pinned sections with one grid of every
@@ -82,10 +85,10 @@ While the input is non-empty the panel shows the hit view only: the total number
 of matches is reported in the header action so a query that had to drop tiles
 still says so, instead of silently truncating.
 
-Empty states: `Loading plugins…` while the catalog is loading, `Looking for
+Empty states: `Loading apps and plugins…` while the catalog is loading, `Looking for
 installed applications…` while the background application scan is still
-running, `No plugins with panels are ready to open.` when nothing is launchable,
-and `No matching plugins` for a query with no hit. A query with no hit — and a
+running, a search prompt when no history or panel plugins are present,
+and `No matching apps or plugins` for a query with no hit. A query with no hit — and a
 panel with neither recents nor pins — offers `Browse the plugin market`, which
 closes the panel, focuses the main window, and opens the plugin market page
 (§12).
@@ -94,7 +97,7 @@ closes the panel, focuses the main window, and opens the plugin market page
 
 Every tile shows the same two parts:
 
-- the icon — 48px, and the same rounded square for every source: an
+- the icon — a 40px slot preserving an application's native outline: an
   application's platform icon, or a monogram for a plugin and for an
   application whose icon could not be read; an `<img>` that fails to load falls
   back to the monogram instead of leaving a hole;
@@ -109,7 +112,7 @@ that share a name are therefore both listed rather than deduplicated.
 
 Each tile carries a pin toggle in its corner (§8) with `aria-pressed` and the
 `Pin to panel` / `Unpin` label. It is hidden until the tile is hovered, active,
-or focused, stays visible on an already pinned tile, and is not part of the tab
+or focused, stays visible on pinned items outside the pinned group, and is not part of the tab
 order — the panel is driven from the search field.
 
 ## 5. Matching and ranking
@@ -120,13 +123,15 @@ the host catalog plus the local store.
 Score order, best first:
 
 1. whole-input declared trigger match (§6)
-2. exact name
-3. name prefix
-4. pinyin prefix
-5. initials prefix
-6. name substring
-7. pinyin / initials substring
-8. description substring
+2. exact display or alternative name
+3. exact executable (with or without `.exe`)
+4. name or executable prefix
+5. pinyin prefix
+6. pinyin or word initials prefix
+7. name or executable substring
+8. pinyin / initials substring
+9. bounded application abbreviation, starting at the first letter
+10. description substring
 
 The rank is internal: it orders the tiles and is never rendered, because a tile
 has no detail line. A trigger match wins the whole item, so a plugin that matches
@@ -196,14 +201,15 @@ upgrade keeps the existing recency order.
 | Item | Limit |
 |---|---|
 | Recents | one entry per item, capped at 60 |
-| Pins | 8 (one row) |
+| Pins | 64 (one row of eight by default, expandable independently of recents) |
 
 Pinning is one click on the tile's pin toggle; the panel has no per-item menu.
 There is no way to rename an item either: a tile shows the name the plugin or the
 operating system declares.
 
-A full pin row refuses the next pin instead of silently evicting an older one.
-The footer reports `All 8 pin slots are taken`, and the pinned row shakes once
+Dragging a pin onto another pin moves it to that position in the saved order.
+Partial scans hide unavailable apps without deleting their pins or history.
+At capacity, the footer reports `All 64 pin slots are taken` and the row shakes once
 (suppressed under `prefers-reduced-motion: reduce`). Unpinning frees the slot.
 
 Every read is defensive: an unreadable record is dropped, stored ids are pruned
@@ -222,21 +228,27 @@ ordinary `storage` event.
 
 `apps/desktop/electron/main/local-apps.ts` discovers installed applications:
 
-- Windows: `.lnk` shortcuts under the Start Menu program directories, resolved
-  recursively (with a bounded walk).
+- Windows: bounded Start Menu `.lnk` discovery, local executable shortcuts
+  directly on the user and public desktops, and packaged applications and
+  local executable targets from AppsFolder.
+  Prefer localized Shell and `desktop.ini` labels over filenames. Preserve
+  original and duplicate names as search terms under the stable target ID.
+  Fallback to Start Menu shortcuts if native discovery is unavailable.
 - macOS: bundles under `/Applications`, `/System/Applications`, and their
   `Utilities` subdirectory.
 - Linux: freedesktop `.desktop` entries under `/usr/share/applications`,
   `/usr/local/share/applications`, and `~/.local/share/applications`.
 
-Bounds: the scan result is cached for 5 minutes, holds at most 600 entries and
-extracts icons for the first 200 of them. Each icon is the platform's `small`
-variant, capped at 32 KiB, and cached across scans keyed by item id and icon
-path; an entry that disappears prunes its cached icon, so a rescan does not pay
-for a lookup it already has. An entry whose target no longer exists is dropped.
+Scans are cached for five minutes. Windows keeps up to 4096 apps and fetches
+icons only for visible tiles, with four concurrent lookups. Request a 96px
+Shell icon, then fall back to a normal file icon or monogram. Cache at most
+200 icons in memory and periodically trim the versioned shortcut PNG cache
+to 512 files. Other platforms keep 600 entries and up to 200 icons with a
+32 KiB data URL budget; macOS prefers 96px bundle thumbnails. Missing targets
+are dropped. See [Windows Shell metadata](../../adr/windows-launcher-shell-metadata.md).
 
-The renderer receives a display name, an executable name, a source tag
-(`start-menu` / `app-bundle` / `desktop-entry`), an icon, and an opaque
+The renderer receives a display name, search names, an executable name if
+known, a source tag, an optional icon, and an opaque
 `app:<slug>` id — never a path. Opening a tile sends that id;
 `pi-desktop/pluginLauncher/openApp` resolves it against the host's own scan and
 re-checks that the target still exists before launching, so the surface cannot be
@@ -246,7 +258,7 @@ ADR [0343](../../adr/0343-plugin-launcher-local-apps.md) records this decision.
 ## 10. Window size, position, and state
 
 - The window is resizable between 800 and 1280 DIP wide and opens at 900. The
-  floor is the narrowest width at which an eight-column row still leaves a 48px
+  floor is the narrowest width at which an eight-column row still leaves a 40px
   icon and a readable name in every cell; the maximum keeps eight tiles
   scannable.
 - Height always fits the content. The renderer measures the search row, the
@@ -282,7 +294,8 @@ move a tile.
 
 | Channel | Direction | Notes |
 |---|---|---|
-| `pi-desktop/pluginLauncher/catalog` | renderer → main | plugins + applications + `appsScanning` |
+| `pi-desktop/pluginLauncher/catalog` | renderer → main | plugins + applications + `appsScanning` and optional `appsIncomplete` |
+| `pi-desktop/pluginLauncher/icon` | renderer → main | opaque app ID → PNG data URL or null |
 | `pi-desktop/pluginLauncher/openApp` | renderer → main | opaque `app:<slug>` id only |
 | `pi-desktop/pluginLauncher/contentHeight` | renderer → main | measured content height; finite positive numbers only, clamped to 120–940 DIP |
 | `pi-desktop/pluginLauncher/openMarket` | renderer → main | hide the panel, focus the main window, open the plugin market page |
@@ -363,8 +376,8 @@ the command list inside global search; this document describes the launcher.
    matches without leaving a broken tile.
 9. A 500-character pasted input neither hangs the panel nor matches a trigger.
 10. A pinned application is still pinned after a restart.
-11. Pinning eight items fills the row; a ninth pin reports that the slots are
-    taken, shakes the row, and does not evict an existing pin.
+11. Pinning nine items enables expansion. Reordering survives reopening.
+    A sixty-fifth pin reports capacity without evicting another item.
 12. `All plugins →` lists every installed plugin (no applications), keeps
     recently used plugins first, and `Esc` returns to the previous view.
 13. A query with no hit offers `Browse the plugin market`, which closes the panel

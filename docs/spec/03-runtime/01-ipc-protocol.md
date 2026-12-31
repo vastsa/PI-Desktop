@@ -1176,8 +1176,20 @@ The global plugin launcher uses Electron-only allowlisted channels:
 
 - `pi-desktop/pluginLauncher/toggle` shows or hides the centered utility window
 - `pi-desktop/pluginLauncher/dismiss` hides it only when invoked by that window
+- `pi-desktop/pluginLauncher/catalog` returns display and matching metadata,
+  never launch paths. `pi-desktop/pluginLauncher/icon` and
+  `pi-desktop/pluginLauncher/openApp` accept only a discovered `appId` from
+  the launcher window. Icons are optional PNG data URLs.
 - `pi-desktop/pluginLauncher/event/shown` resets its query, reloads installed
   plugins, and restores input focus after every invocation
+
+On Windows only, Main calls `launcher.windows` on the authenticated local host.
+`{action: "catalog"}` returns `{entries, complete}` with internal Shell keys,
+source, display name and shortcut path where applicable. `{action: "icon", key}`
+returns null or a bounded 32-bit BGRA bitmap (base64, width, height up to 96).
+`{action: "activate", key}` only activates a previously enumerated package and
+returns null. Neither key nor raw native data crosses into plugin APIs or remote
+control. If Shell discovery fails, Main can still read Start Menu filenames.
 
 The launcher reuses `plugin/list` and `plugin/openPanel`; it adds no host-core
 plugin RPC. The Electron main process also calls the additive host method

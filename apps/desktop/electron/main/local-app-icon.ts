@@ -20,12 +20,11 @@ export interface PlatformIconImage {
 export interface PlatformIconProviders {
   /** `nativeImage.createThumbnailFromPath` (macOS / Windows only). */
   thumbnail(target: string, size: number): Promise<PlatformIconImage>;
-  /** `app.getFileIcon(target, { size: "small" })`. */
   fileIcon(target: string): Promise<PlatformIconImage>;
 }
 
 /**
- * Thumbnail edge in device pixels. The tile draws the icon at 48 CSS px, so
+ * Thumbnail edge in device pixels. The tile draws the icon at 40 CSS px, so
  * 96 stays sharp on a 2x display; the encoded PNG stays well under the 32 KiB
  * per-icon budget (measured: p90 ~15 KiB across the stock /Applications set).
  */
