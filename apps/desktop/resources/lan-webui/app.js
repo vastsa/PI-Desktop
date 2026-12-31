@@ -84,7 +84,9 @@
   // Toasts rise above the composer dock, whose height changes as a prompt grows.
   const dockObserver = typeof ResizeObserver === "function"
     ? new ResizeObserver(([entry]) => {
-        if (entry?.target.isConnected) document.documentElement.style.setProperty("--dock", `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+        if (!entry?.target.isConnected) return;
+        document.documentElement.style.setProperty("--dock", `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+        syncViewportInsets();
       })
     : null;
   function trackDock() {
@@ -156,6 +158,9 @@
     const root = document.documentElement.style;
     root.setProperty("--viewport-h", `${Math.round(visible)}px`);
     root.setProperty("--keyboard-inset", `${Math.max(0, Math.round(window.innerHeight - visible))}px`);
+    const room = visible - (app.querySelector(".chat-dock")?.offsetHeight ?? 0);
+    app.classList.toggle("compact-greeting", room < 345);
+    app.classList.toggle("scope-only", room < 210);
   }
   window.addEventListener("resize", syncViewportInsets);
   window.visualViewport?.addEventListener("resize", syncViewportInsets);
@@ -319,7 +324,7 @@
   const compose = window.createLanCompose({
     t, state, temp: TEMP, call, loadAll, newKey, fail,
     show: (view, ...nodes) => show(view, ...nodes),
-    presentSheet, closeSheet,
+    presentSheet, closeSheet, trackPicker: () => pickerBack.open(),
     menuButton: () => menuButton(),
     openDraft: (projectId) => {
       const hash = `#/new/${enc(projectId)}`;
@@ -455,6 +460,8 @@
 
   // ---------- sheet ----------
   let sheetReturn = null;
+  const pickerBack = window.LanPhone.pickerHistory(() => closeSheet());
+  const gestures = window.LanPhone.gestures({ rail, sheet, openSheet, copy: copyWithFeedback, t });
   /** `menuFor` is the control a list of choices hangs from in a mouse-driven window. */
   function presentSheet(title, children, opener, menuFor = null) {
     if (opener) sheetReturn = opener;
@@ -479,9 +486,10 @@
     ], opener || document.activeElement, actions.length > 1 ? opener : null);
     (sheet.querySelector("#sheet-actions [aria-current]") ?? sheet.querySelector("#sheet-actions button"))?.focus();
   }
-  function closeSheet(restoreFocus = true) {
+  function closeSheet(restoreFocus = true, afterClose) {
     sheet.hidden = true;
     if (sheetReturn?.hasAttribute("aria-expanded")) sheetReturn.setAttribute("aria-expanded", "false");
+    pickerBack.close(afterClose);
     if (!restoreFocus) return;
     if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
     sheetReturn = null;
@@ -695,14 +703,17 @@
   }
   function sessionRow(item, showScope) {
     const title = item.title || t("untitled");
-    return row({
+    const actions = organizeActions("sessions", item);
+    const entry = row({
       title,
       meta: [sessionStatus(item.status), showScope ? rowScope(item) : null, modeMeta(item), ...flags(item), item.readOnly ? { icon: "laptop", text: t("readOnly") } : null].filter(Boolean),
       time: when(item.updatedAt),
       onOpen: () => go(`#/s/${enc(item.id)}`),
-      actions: organizeActions("sessions", item),
+      actions,
       moreLabel: t("more", { name: title }),
     });
+    gestures.session(entry, () => openSheet(title, actions.slice(1), entry.querySelector(".row-more")));
+    return entry;
   }
   function projectRow(item) {
     return row({
@@ -816,7 +827,6 @@
     const classes = ["msg", role, extraClass].filter(Boolean).join(" ");
     const label = el("span", { class: "sr-only", text: `${t(roleLabel[role])}: ` });
     const files = attachmentChips(item.attachments, t);
-    if (role === "assistant") return el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files]);
     if (role === "tool") {
       return el("div", { class: item.failed ? `${classes} failed` : classes }, [
         label, icon("tool", "sm"), el("span", { class: "tool-name", text: item.text }),
@@ -824,7 +834,10 @@
         item.failed ? el("span", { class: "tool-failed", text: t("stepFailed") }) : null,
       ]);
     }
-    return el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
+    const node = role === "assistant"
+      ? el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files])
+      : el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
+    return extraClass ? node : gestures.message(node, item);
   }
   /** Count operations, not the progress notes interleaved with them. */
   function steps(run, open) {
@@ -1125,7 +1138,7 @@
     const uploadStatus = el("p", { class: "upload-status", role: "status", text: t("uploadingAttachments"), hidden: true });
     const input = el("textarea", {
       id: "composer-input", rows: "1", "aria-label": t("composer"),
-      placeholder: queues ? t("composerFollowUp") : taskPicker.placeholder(sessionId) ?? t("composer"), enterkeyhint: "send", autocapitalize: "sentences",
+      placeholder: queues ? t("composerFollowUp") : taskPicker.placeholder(sessionId) ?? t("composer"), enterkeyhint: window.LanKit.enterHint(), autocapitalize: "sentences",
     });
     input.value = state.drafts.get(sessionId) || "";
     const send = el("button", {
@@ -1334,10 +1347,11 @@
       state.composeProject = null;
       state.query = { home: "", sessions: "", project: null };
       handoff = null;
-      closeSheet(false);
-      document.getElementById("sheet-actions").replaceChildren();
-      document.getElementById("sheet-title").textContent = "";
     }
+    closeSheet(false);
+    sheetReturn = null;
+    document.getElementById("sheet-actions").replaceChildren();
+    document.getElementById("sheet-title").textContent = "";
     rail.disable();
     attachmentDraft.clear();
     modelPicker.dismiss();

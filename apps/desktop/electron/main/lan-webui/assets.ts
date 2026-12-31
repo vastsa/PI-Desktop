@@ -1,10 +1,14 @@
 import { join } from "node:path";
 // Bundled into Main by Vite so the packaged app serves the same files.
 import indexHtml from "../../../resources/lan-webui/index.html?raw";
+import manifest from "../../../resources/lan-webui/app.webmanifest?raw";
+import iconSmall from "../../../src/assets/brand/logo-light.png?inline";
+import iconLarge from "../../../build/icon.png?inline";
 import appJs from "../../../resources/lan-webui/app.js?raw";
 import stylesCss from "../../../resources/lan-webui/styles.css?raw";
 import localeJs from "../../../resources/lan-webui/locale.js?raw";
 import kitJs from "../../../resources/lan-webui/kit.js?raw";
+import phoneJs from "../../../resources/lan-webui/phone.js?raw";
 import markdownJs from "../../../resources/lan-webui/markdown.js?raw";
 import modelPickerJs from "../../../resources/lan-webui/model-picker.js?raw";
 import thinkingPickerJs from "../../../resources/lan-webui/thinking-picker.js?raw";
@@ -38,10 +42,14 @@ export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
   return new Map<string, LanAsset>([
     ...settingsPageAssets(join(getModuleDirectory(import.meta.url), "../renderer")),
     ["/index.html", { type: "text/html; charset=utf-8", body: indexHtml }],
+    ["/app.webmanifest", { type: "application/manifest+json", body: manifest }],
+    ["/icon-192.png", { type: "image/png", body: bytes(iconSmall) }],
+    ["/icon-512.png", { type: "image/png", body: bytes(iconLarge) }],
     ["/app.js", { type: "text/javascript; charset=utf-8", body: appJs }],
     ["/racp.js", { type: "text/javascript; charset=utf-8", body: racpJs }],
     ["/locale.js", { type: "text/javascript; charset=utf-8", body: localeJs }],
     ["/kit.js", { type: "text/javascript; charset=utf-8", body: kitJs }],
+    ["/phone.js", { type: "text/javascript; charset=utf-8", body: phoneJs }],
     ["/markdown.js", { type: "text/javascript; charset=utf-8", body: markdownJs }],
     ["/model-picker.js", { type: "text/javascript; charset=utf-8", body: modelPickerJs }],
     ["/thinking-picker.js", { type: "text/javascript; charset=utf-8", body: thinkingPickerJs }],

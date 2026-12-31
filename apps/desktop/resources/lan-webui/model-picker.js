@@ -134,7 +134,7 @@
           id: "model-trigger", type: "button", class: "model-trigger", "aria-haspopup": "dialog",
           "aria-label": label ? t("selectModelCurrent", { name: label }) : t("selectModel"),
           onclick: () => open(sessionId),
-        }, [el("span", { text: label || t("selectModel") }), icon("chevron", "xs")]);
+        }, [...window.LanKit.modelLabel(t, label), icon("chevron", "xs")]);
       },
     };
   };

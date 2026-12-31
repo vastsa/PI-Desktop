@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- On phones, WebUI keeps drafts and files open while you visit Settings,
+  locks the first message while starting a chat and closes the project picker
+  on Back. Swipe to open the drawer or organize conversations, hold a message
+  to copy, quote or edit its text for resending, and preview images before
+  sending. Supported browsers can add WebUI to the home screen.
+
 - In an empty WebUI chat, click the underlined project name or “temporarily”
   in the greeting to search and switch projects, just like on Desktop.
 

@@ -474,6 +474,23 @@ truncate incoming files.
   labeled menu, and the composer stays above the keyboard and safe area.
   Desktop browsers keep a persistent project/session rail. Do not hijack
   standard browser navigation, zoom or copy.
+- The first Send captures the submitted text and locks that draft and its
+  files until creation succeeds or fails. Touch keyboards offer a newline;
+  the visible Send button submits. When space runs short, collapse the mascot
+  and greeting before hiding the project switch. Model, reasoning and task
+  controls keep readable labels. Back dismisses the phone project picker
+  before navigating away. Settings opens in a separate tab so the chat tab
+  retains its route, draft and files without storing them on disk.
+- Swipe right from the left edge for the drawer, left to dismiss. A left
+  swipe on a conversation list row offers pin and archive or their inverses;
+  the swipe itself never changes a record. Holding a settled message offers
+  Copy and, in a writable chat, Quote. A user's message also offers editing
+  its text for resending. Append to the existing draft; never resend or
+  reattach history automatically. Local raster previews open full screen
+  before submission. Undecodable files retain ordinary attachment controls.
+- The same-origin web app manifest opens `/` standalone in supporting browsers,
+  without a pairing fragment, deep link or credentials. Home-screen launch
+  uses normal authentication and needs a running Host. No offline cache.
 - Support 320 CSS px width, portrait/landscape, 200% zoom, visible keyboard
   focus, 44 × 44 CSS px action targets (the wide-window rail under a mouse
   excepted, see below), descriptive control names and status

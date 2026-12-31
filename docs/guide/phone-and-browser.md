@@ -18,6 +18,17 @@ it. Projects, conversations, keys and files stay on the computer.
 Both are off by default. The [README](https://github.com/vastsa/PI-Desktop#continue-from-your-phone)
 has a proxy example.
 
+## Phone shortcuts
+
+- Swipe right from the left edge for the menu and left to close it. Swipe a
+  conversation left in the list to pin or archive it.
+- Hold a message to copy or quote it. You can also edit your own text and
+  send it again. Tap a draft image to preview it before sending.
+- Back closes the project picker first. Settings opens in another tab; keep
+  the chat tab open to retain unsent text and files. Reloading clears them.
+- On supported browsers, open the HTTPS site and choose **Add to Home Screen**
+  from the browser menu. The computer still needs to be online.
+
 ## What you can do
 
 - **Conversations:** start, search, rename, pin, archive and move them; send text and
