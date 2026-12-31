@@ -2,6 +2,7 @@
  * How every Desktop IPC channel relates to RACP (ADR racp-unified-control).
  *
  * A new channel must be classified here: an unclassified one fails typecheck.
+ * Bind it to an operation, or decide with a reason that it has none.
  * Not re-exported from the package entry, because only Hosts and tests need it.
  */
 import type { IPC } from "../protocol.js";
@@ -177,6 +178,36 @@ export const COVERED_CHANNELS = {
   sessionImportScan: "session/importScan",
   sessionImportRun: "session/importRun",
   agentQueueReorder: "turn/reorder",
+  pluginComposerTransform: "plugin/composerTransform",
+  pluginOpenPanel: "plugin/openPanel",
+  pluginViews: "plugin/views",
+  pluginContextCardsRead: "plugin/contextCardsRead",
+  pluginContextCardAction: "plugin/contextCardsAction",
+  pluginViewOpen: "plugin/viewOpen",
+  pluginViewClose: "plugin/viewClose",
+  liveVoiceStatus: "voice/liveStatus",
+  liveVoicePrepare: "voice/livePrepare",
+  liveVoiceConnect: "voice/liveConnect",
+  liveVoiceSetMuted: "voice/liveSetMuted",
+  liveVoiceReportMedia: "voice/liveReportMedia",
+  liveVoiceReportPlayback: "voice/liveReportPlayback",
+  liveVoiceReportDelegation: "voice/liveReportDelegation",
+  liveVoiceReportControlApplied: "voice/liveReportControlApplied",
+  liveVoiceEnd: "voice/liveEnd",
+  liveVoiceHeartbeat: "voice/liveHeartbeat",
+  liveVoiceResolveWorkSelection: "voice/liveWorkResolveSelection",
+  liveVoiceStopWorkOperation: "voice/liveWorkStopOperation",
+  liveVoiceCancelQueuedOperation: "voice/liveWorkCancelQueuedOperation",
+  browserNavigate: "browser/navigate",
+  browserAction: "browser/action",
+  browserGetState: "browser/getFrame",
+  browserGetPages: "browser/getPages",
+  agentSteer: "turn/steer",
+  fsResolveRef: "workspace/resolveRef",
+  sessionReplaceMessages: "session/replaceMessages",
+  pluginThemes: "plugin/themes",
+  pluginScenicThemesDestinations: "plugin/scenicThemesDestinations",
+  pluginScenicThemesSetBlur: "plugin/scenicThemesSetBlur",
   subagentsList: "subagentRun/list",
   agentStopSubagents: "subagentRun/stop",
   backgroundTasksList: "backgroundTask/list",
@@ -278,44 +309,6 @@ export const COVERED_CHANNELS = {
   marketReviews: "market/reviews",
 } as const satisfies Partial<Record<InvokeChannel, RacpOperation>>;
 
-/**
- * Channels that still need an operation, with its planned name. This list only
- * shrinks: move a channel to `COVERED_CHANNELS` when its operation lands.
- */
-export const PENDING_CHANNELS = {
-  agentSteer: "agent/steer",
-  browserNavigate: "browser/navigate",
-  browserAction: "browser/action",
-  browserGetState: "browser/getState",
-  browserGetPages: "browser/getPages",
-  fsResolveRef: "workspace/resolveRef",
-  pluginRendererCall: "plugin/rendererCall",
-  pluginComposerTransform: "plugin/composerTransform",
-  pluginOpenPanel: "plugin/openPanel",
-  pluginThemes: "plugin/themes",
-  pluginScenicThemesDestinations: "plugin/scenicThemesDestinations",
-  pluginScenicThemesSetBlur: "plugin/scenicThemesSetBlur",
-  pluginViews: "plugin/views",
-  pluginContextCardsRead: "plugin/contextCardsRead",
-  pluginContextCardAction: "plugin/contextCardsAction",
-  pluginViewOpen: "plugin/viewOpen",
-  pluginViewClose: "plugin/viewClose",
-  sessionReplaceMessages: "session/replaceMessages",
-  liveVoiceStatus: "voice/liveStatus",
-  liveVoicePrepare: "voice/livePrepare",
-  liveVoiceConnect: "voice/liveConnect",
-  liveVoiceSetMuted: "voice/liveSetMuted",
-  liveVoiceReportMedia: "voice/liveReportMedia",
-  liveVoiceReportPlayback: "voice/liveReportPlayback",
-  liveVoiceReportDelegation: "voice/liveReportDelegation",
-  liveVoiceReportControlApplied: "voice/liveReportControlApplied",
-  liveVoiceEnd: "voice/liveEnd",
-  liveVoiceHeartbeat: "voice/liveHeartbeat",
-  liveVoiceResolveWorkSelection: "voice/liveWorkResolveSelection",
-  liveVoiceStopWorkOperation: "voice/liveWorkStopOperation",
-  liveVoiceCancelQueuedOperation: "voice/liveWorkCancelQueuedOperation",
-} as const satisfies Partial<Record<InvokeChannel, string>>;
-
 /** Each client does this on its own platform. */
 export const CLIENT_CHANNELS = [
   "appOpenFeedback", "appGetOnboarding", "appDismissOnboarding", "systemFontsList", "browserOpenExternal",
@@ -341,6 +334,8 @@ export const SHELL_CHANNELS = [
   "windowSetBackgroundColor", "windowControl", "closeBehaviorGet", "closeBehaviorSet", "lifecycleDialogReady",
   "lifecycleDialogRespond", "workPanelTabMenu",
   "mcpImport", "pluginImportExtension", "pluginLoadDev", "pluginLoadDevConfirm", "pluginCreateFromTemplate",
+  // Calls from plugin code that runs inside Desktop's own renderer.
+  "pluginRendererCall",
   "pluginInstallFromPath", "storageChoose", "storageMigrate", "subagentSkillPreview",
 ] as const satisfies readonly InvokeChannel[];
 
@@ -380,7 +375,7 @@ export const SESSION_EVENT_CHANNELS = [
   "todosChanged",
 ] as const satisfies readonly EventChannel[];
 
-/** Live streams that reopen after a disconnect. */
+/** Live streams that reopen after a disconnect. Browser state travels with each `browser/getFrame`. */
 export const LIVE_EVENT_CHANNELS = [
   "browserState", "browserPreview", "browserOpenFile", "liveVoiceChanged", "liveVoicePort", "liveVoiceControl",
   "liveVoiceTranscript", "computerCursor", "computerStep",
@@ -401,7 +396,6 @@ export const ALL_CHANNELS_CLASSIFIED: {
   invoke: Unclassified<
     InvokeChannel,
     | keyof typeof COVERED_CHANNELS
-    | keyof typeof PENDING_CHANNELS
     | (typeof CLIENT_CHANNELS)[number]
     | (typeof SHELL_CHANNELS)[number]
     | (typeof RETIRED_CHANNELS)[number]

@@ -276,6 +276,11 @@ incompatible, authentication, and wrong-password states do not spin retry
 loops. The worker is cancelled with the host; there is no extra daemon after
 the app exits.
 
+An import that waits for approval does not shorten that interval: a check that
+finds it unchanged counts as a run. The host keeps the decoded bundle in memory
+while it is staged and reads it again only when the file changes, because state
+reads and scheduler ticks need it under the application lock.
+
 ## 6. Durability and compatibility
 
 S3 configuration is stored at `configSyncS3/config` in the Host `kv` store.

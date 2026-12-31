@@ -583,6 +583,7 @@ to this same catalog.
 | `events/unsubscribe` | viewer | Remove a subscription |
 | `events/ack` | viewer | Acknowledge the highest applied durable sequence |
 | `turn/start` | controller | Admit a turn immediately or into the Host queue; return `turnId` |
+| `turn/steer` | controller | Add a message to the running turn |
 | `turn/get` | viewer | Return the current turn state |
 | `turn/stop` | controller | Finish the current assistant/tool boundary, then end the turn; idempotent |
 | `turn/interrupt` | controller | Abort the turn now; cancels a queued turn; idempotent |
@@ -779,7 +780,8 @@ derive from it.
   `backgroundTask/list`, `worktree/preview`, `workspace/review*` and similar. Changing
   it requires `controller`: `session/moveProject`, `session/deleteMessage`,
   `turn/reorder`, `goal/*`, `worktree/merge`, `worktree/sync` and the rollbacks.
-  `session/import*` and `worktree/setupCommand*` require `owner`; the latter is a
+  `session/import*`, `session/replaceMessages`, `workspace/resolveRef` (it accepts an exact
+  absolute path outside the project) and `worktree/setupCommand*` require `owner`; the last is a
   command the Host runs in every new checkout. A session of an SSH host or another
   tool answers `NOT_FOUND`. `worktree/merge` lands only what its `previewToken` showed.
 - `expert/*`, `task/*`, `mode/*`, `extension/*` and `speech/*` follow the same split:
@@ -790,6 +792,30 @@ derive from it.
 - `remoteHost/projects|browseProjects|registerProject|sessions|createSession|syncProviders`
   and `projectGroup/createRemote` act on a machine this Host controls. They require
   `owner`, because that machine sees this Host as its owner.
+- `pi-host` offers the session catalog, model services, skills, reviews, usage, queue
+  order and devices. It does not offer MCP, plugins, vendor accounts, goals, settings,
+  the embedded browser or live voice: a headless Host would store them without
+  effect. Names, pins and archives are its own, in `pi-host/organization.json`.
+- `browser/*` requires `owner` and names a session and tab
+  ([embedded browser](../../adr/racp-embedded-browser.md)). `browser/getFrame` returns
+  the page state, a `tag` and one JPEG; with `after` set to the last tag it omits an
+  unchanged picture. The client asks again when it is ready. `browser/input` takes
+  `tap`, `scroll`, `text` or a named `key`, with positions as fractions of the
+  picture. A closed tab answers `NOT_FOUND`; a disabled Browser plugin or a page
+  that is not loaded answers `CONFLICT`.
+- `plugin/views`, `plugin/viewOpen`, `plugin/openPanel`, `plugin/getFrame`,
+  `plugin/input` and `plugin/viewClose` use a plugin's own page on the Host
+  ([plugin UI](../../adr/racp-plugin-ui.md)) and require `owner`. Opening names the
+  size to lay it out for and returns a `pageId` only that device can use; a page
+  closed by the plugin, by two minutes unseen or by a fifth page answers `NOT_FOUND`.
+  `plugin/contextCardsAction` takes an action of the device's last
+  `plugin/contextCardsRead`. `plugin/composerTransform` returns the changed text.
+- `voice/live*` requires `owner` and holds a call on the client's microphone and speaker
+  ([live voice](../../adr/racp-live-voice.md)). Every operation of a call carries the
+  `clientId` that prepared it. The client keeps one `voice/liveReceive { after }` open,
+  which waits up to ten seconds, and sends audio-port messages with
+  `voice/liveSend { batch, messages }`; a batch already taken is ignored. `pcm16` is
+  base64. Another page answers `LIVE_INVALID_OWNER`, an ended call `LIVE_STALE_CALL`.
 - `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
   opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
   after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the
@@ -956,6 +982,9 @@ Response:
 }
 ```
 
+`input.startGoal: true` makes the text a Goal the agent works on over many turns,
+as Desktop does; a session with another task refuses it.
+
 The response is an admission result, not the final model response. Repeating
 the same request with the same principal and idempotency key returns the same
 turn. Reusing the key with different input returns `IDEMPOTENCY_CONFLICT`.
@@ -1011,7 +1040,14 @@ The three operations share this shape and each returns the current turn state.
   start at the next boundary also calls `turn/stop`. On a started turn it
   returns `CONFLICT`.
 
-A late call after a terminal event is a successful no-op. None of the three
+- `turn/steer { turnId, input: { text, attachments? } }` adds a message to the
+  running turn. The message runs under that turn's grants, so a caller whose own
+  turn would get another permission mode or ceiling receives `FORBIDDEN`. A turn
+  that has ended or does not take the message returns `CONFLICT`; the client then
+  offers to queue it. pi-host takes no attachments this way. The transcript event
+  carries the durable row.
+
+A late stop, interrupt or cancel after a terminal event is a successful no-op. None of the three
 rewinds a persisted transcript.
 
 ### 7.5 `approval/respond` and `input/respond`
@@ -1254,7 +1290,13 @@ further; the Host performs the hash and MIME verification.
 - Subprotocol: `pi-racp.v1.jsonrpc`
 - One UTF-8 JSON-RPC message per text frame
 - Full-duplex server requests enabled
-- Ping/pong heartbeat target: 30 seconds
+- Ping/pong heartbeat target: 30 seconds. Any inbound frame proves the client
+  alive; the Host drops it at the third interval without one
+- A client also watches the Host, because a network switch or sleep can end a
+  connection without a close event: after 10 seconds without a frame it sends
+  `connection/ping`, and without any frame in the next 20 seconds it reconnects.
+  On wake-up, foregrounding or network return it verifies a live connection
+  within 8 seconds instead of replacing it, and skips a running backoff
 
 Authentication happens on the HTTP upgrade request and never in the URL query
 string. Browsers cannot set request headers on the `WebSocket` API, so the
@@ -1414,6 +1456,7 @@ The initial target limits are:
 | Approval lifetime, local default | No automatic deadline; explicit decision or cancellation |
 | Approval lifetime, remote policy | 30 minutes by default while a remote subscriber is attached; Host-configured, bounded, advertised as `approvalLifetimeMs` |
 | Heartbeat interval | 30 seconds |
+| Client keepalive | Asks after 10 seconds of silence, gives up after 20 more; 8 on wake-up |
 | Terminal output replay ring | 128 KiB per terminal |
 | Open terminals per session | 2 |
 | Relayed tool execution deadline | The tool's own timeout |
@@ -1523,6 +1566,8 @@ Beyond the rules above it fixes these wire details:
 - Reconnect never re-sends an in-flight request: the pending calls of the
   dropped connection fail with `HOST_DISCONNECTED`, and a caller that retries
   presents the same idempotency key.
+- Reconnect delays are half random. A conversation that no longer exists fails
+  only its own stream during recovery, not the connection.
 
 ## 15. Amendment history
 

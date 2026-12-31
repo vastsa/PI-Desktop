@@ -26,8 +26,11 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
-| racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted for implementation |
-| racp-native-secure-channel | [A Noise channel for native RACP clients](racp-native-secure-channel.md) | Accepted for implementation |
+| racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted |
+| racp-embedded-browser | [Use the embedded browser from a paired device](racp-embedded-browser.md) | Accepted |
+| racp-live-voice | [Hold a Live Voice call on a paired device](racp-live-voice.md) | Accepted |
+| racp-plugin-ui | [Use plugin interfaces from a paired device](racp-plugin-ui.md) | Accepted |
+| racp-native-secure-channel | [A Noise channel for native RACP clients](racp-native-secure-channel.md) | Accepted |
 | plugin-headless-agent-run | [Host-owned headless plugin agent runs](plugin-headless-agent-run.md) | Accepted |
 | idle-quit | [Skip explicit quit confirmation when idle](idle-quit.md) | Proposed |
 | compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282 and 0302) |

@@ -6,6 +6,22 @@
   files are not reverted, describes the deleted session artifacts as the file
   copies saved for this session, and labels its confirm button Replace and
   continue (#3313).
+- WebUI and remote host connections recover by themselves: a connection that
+  died silently after sleep or a network switch is noticed and replaced, coming
+  back to the page reconnects at once, a page opened before Desktop is reachable
+  keeps trying, and slow links are no longer dropped after one late heartbeat.
+
+- WebUI folds earlier progress notes and tool calls into one expandable row
+  per exchange, keeping the latest reply visible.
+
+- WebUI layout and controls: a new conversation keeps its greeting, project
+  and composer together, menus open beside the control you clicked and are
+  grouped, questions show their choices as full rows, and the sidebar no longer
+  stays empty for a moment after the page loads.
+
+- With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
+  ordinary queued message, even right after Enter while it is still saving.
+  During context compaction, priority messages wait for the checkpoint to finish.
 - Keep sidebar plugin pages escapable when the sidebar is collapsed: leave
   the shell controls clear and provide a Close action in the page header (#3279).
 - The composer keeps the caret in view: drafts past the seven-line cap now

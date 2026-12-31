@@ -22,6 +22,8 @@ export type LiveOwner = {
   frameProcessId: number;
   frameRoutingId: number;
   url: string;
+  /** A page of a paired device instead of a frame of the main window. */
+  device?: string;
 };
 
 export type LiveCallServiceDeps = {
@@ -160,6 +162,7 @@ export function liveError(code: string): Error {
 }
 
 export function ownerKey(owner: LiveOwner): string {
+  if (owner.device !== undefined) return `device:${owner.device}`;
   return `${owner.webContentsId}:${owner.frameProcessId}:${owner.frameRoutingId}`;
 }
 

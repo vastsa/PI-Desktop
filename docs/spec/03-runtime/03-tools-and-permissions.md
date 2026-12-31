@@ -392,6 +392,8 @@ seconds (D273 / D329). In-range values, including 600 and 1800, are seconds.
   call receives explicit outside-path permission
 - `..` escapes and symlink escapes are outside-path requests, not implicit
   access
+- An absolute path that reaches the workspace through a link (macOS `/var` for
+  `/private/var`) is inside it: the real location decides, not the spelling
 - Symlinks are resolved again immediately before execution, after permission
   approval, so approval cannot skip the canonicalization step
 - Exception (D114): absolute paths inside the session scratch directory are a

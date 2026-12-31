@@ -334,7 +334,13 @@ than raw SSH stderr, tokens, password/private-key paths or forwarded URLs.
 **1.1 roles.** A device holds a set of roles; `owner` implies the others, and
 `approver` does not imply `controller`. `session/archive` moves to `controller`.
 Configuration of providers, secrets, plugins, MCP, skills, schedules, updates
-and devices is `owner` only.
+and devices is `owner` only. So are plugin pages, which keep the sandbox, grants and
+egress policy Desktop applies and send a device only pictures. So is Live Voice: the provider credential stays on the
+Host, a call answers only the page that started it, and removing the device ends it.
+So is the embedded browser: its pages carry the user's
+sign-ins and may show a local file. A client receives pictures of the page and
+sends only taps, scrolling, text and named keys; cookies, documents, scripts and
+DevTools commands have no operation.
 
 New devices receive `owner` by default: apps, LAN browsers and public password
 sign-ins. Pairing surfaces MUST state that this allows running commands and
@@ -414,7 +420,9 @@ queue, delegation and continuation safeguards. `session/configure` may lower
 the durable session permission mode as `controller`. Raising it, or creating a
 session with a mode above Ask, also requires `approver`; otherwise an
 operator could approve its own tools by selecting Auto. No turn parameter can
-raise the mode.
+raise the mode. A session without a mode of its own follows the user's default,
+and clients are shown that resolved mode. `extension/commandRun` starts only a
+command the user's trusted extensions registered in that session.
 
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A
@@ -762,7 +770,6 @@ separate, explicitly specified credential-management capability is added.
     connection fails the tool without interrupting the turn.
 20. A session terminal opens only for the SSH-paired owner or a principal
     with the `terminal` scope, with its working directory inside the session
-    root.
     root.
 21. An SSH login password is supplied only by the user, reaches `ssh` only
     through the askpass helper, is stored only encrypted, and never appears in

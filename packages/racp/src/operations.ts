@@ -335,11 +335,24 @@ const handlers: Handlers = {
         ...(input.input.sessionMessageId ? { sessionMessageId: input.input.sessionMessageId } : {}),
         ...(input.input.messageId ? { userMessageId: input.input.messageId } : {}),
         ...(attachments ? { attachments } : {}),
+        ...(input.input.startGoal ? { startGoal: true } : {}),
       },
       context: input.context,
     }).finally(release);
     uploads?.retain(ids);
     return started;
+  },
+  "turn/steer": async (context, { turnId, input }) => {
+    if (Buffer.byteLength(input.text, "utf8") > context.limits.maxPromptBytes) {
+      throw new RacpError("PAYLOAD_TOO_LARGE", "prompt exceeds maxPromptBytes");
+    }
+    const ids = input.attachments ?? [];
+    if (!input.text.trim() && !ids.length) throw new RacpError("INVALID_ARGUMENT", "the message is empty");
+    const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
+    const attachments = uploads?.resolve(ids, context.agentHost.getTurn(turnId).sessionId, context.principal.subject);
+    const turn = await context.agentHost.steerTurn(context.principal, turnId, { content: input.text, ...(attachments ? { attachments } : {}) });
+    uploads?.retain(ids);
+    return { turn };
   },
   "turn/get": async (context, input) => ({ turn: context.agentHost.getTurn(input.turnId) }),
   "turn/stop": async (context, input) => ({ turn: await context.agentHost.stopTurn(context.principal, input.turnId) }),

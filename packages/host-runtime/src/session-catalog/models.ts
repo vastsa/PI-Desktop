@@ -8,7 +8,7 @@ import {
   type ModelInfo,
   type ProviderPublic,
 } from "@pi-desktop/shared";
-import type { LanHost } from "./workspace";
+import type { LanHost } from "./workspace.js";
 
 export type ReadCachedModels = (providerId: string) => Promise<readonly ModelInfo[]>;
 type CatalogProvider = Pick<ProviderPublic, "id" | "name" | "enabled" | "hasSecret" | "authKind" | "models" | "defaultModelId">;

@@ -36,14 +36,15 @@ import {
   type QueueStore,
   type QueuedTurnRecord,
   type RuntimePort,
+  type TurnSteerRequest,
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { turnPermissionPolicy } from "./turn-permissions.js";
+import { canSteerPromotedTurn, turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
-import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, type TurnRecord } from "./turn-state.js";
+import { findActiveTurn, isActive, isTerminal, turnEventKindForStatus, updateTurnCompaction, type TurnRecord } from "./turn-state.js";
 export type AgentHostOptions = {
   runtime: RuntimePort;
   sessions: SessionPort;
@@ -262,6 +263,10 @@ export class AgentHost {
     const state = this.state(envelope.sessionId);
     const event = envelope.event;
     const turnId = envelope.turnId ? this.resolveTurnId(state, envelope.turnId) : state.activeTurnId;
+    if ((event.type === "status" || event.type === "compaction_start" || event.type === "compaction_end") &&
+        turnId === state.activeTurnId && updateTurnCompaction(findActiveTurn(state), envelope)) {
+      void this.retryPromotedDelivery(state);
+    }
     const mapping = racpKindForAgentEvent(event.type, { interrupted: meta.interrupted });
     const meta2 = {
       turnId,
@@ -398,8 +403,9 @@ export class AgentHost {
         return;
       }
       case "expert_confirmation_request": {
-        // Session Experts are local-only in v1; never leak raw Expert confirmation
-        // payloads onto RACP `input.requested` (which strictly uses `RacpInputRequestSchema`).
+        // The request itself is read with `session/conversation` or
+        // `expert/pendingConfirmations`, by role; the event only says to look.
+        this.emit(state, "session.changed", {}, meta2);
         return;
       }
       case "expert_confirmation_resolved":
@@ -980,6 +986,28 @@ export class AgentHost {
     };
   }
 
+  /**
+   * Add a message to the running turn. It runs under that turn's grants, so it
+   * joins only when the caller's own turn would be held to the same ones.
+   */
+  async steerTurn(principal: Principal, turnId: string, input: Pick<TurnSteerRequest, "content" | "attachments">): Promise<RacpTurn> {
+    this.requireRole(principal, "turn/steer");
+    if (!this.runtime.steer) throw racpError("CAPABILITY_UNAVAILABLE", "this Host cannot add to a running turn");
+    const state = this.stateForTurn(turnId);
+    const session = await this.requireSession(state.id);
+    if (this.revokedSubjects.has(principal.subject)) throw racpError("FORBIDDEN", "the principal was revoked");
+    const turn = state.turns.get(turnId)!;
+    const runtimeTurnId = turn.runtimeTurnId ?? turn.id;
+    if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) throw racpError("CONFLICT", "the turn is not running");
+    const own = turnPermissionPolicy(session.permissionMode, this.policy, principal);
+    if ((turn.effectivePermissionMode ?? session.permissionMode) !== own.effectivePermissionMode || turn.permissionCeiling !== own.permissionCeiling) {
+      throw racpError("FORBIDDEN", "the running turn has other permissions; queue the message instead");
+    }
+    const { accepted } = await this.runtime.steer({ sessionId: state.id, turnId: runtimeTurnId, ...input, principal });
+    if (!accepted) throw racpError("CONFLICT", "the turn did not take the message; queue it instead");
+    return this.toRacpTurn(state, turn);
+  }
+
   async stopTurn(principal: Principal, turnId: string): Promise<RacpTurn> {
     this.requireRole(principal, "turn/stop");
     const state = this.stateForTurn(turnId);
@@ -1556,19 +1584,8 @@ export class AgentHost {
         // pre-v41 rows restore uncertain and need explicit removal.
         if (!record.steeringMessageId) return undefined;
         if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
-        const active = state.turns.get(state.activeTurnId!);
-        const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;
-        // Immediate delivery accepts only the paired caller's own input.
-        if (!principal.pairedDevice || record.principalSubject !== principal.subject) return undefined;
-        if (!externalDesktopTurn && active?.principalSubject !== principal.subject) return undefined;
-        // Steering preserves grants: Desktop turns use the session mode;
-        // module-admitted turns use their principal-specific ceiling.
-        const activePermissionMode = externalDesktopTurn
-          ? state.permissionMode
-          : active?.effectivePermissionMode;
-        if (activePermissionMode !== record.effectivePermissionMode) return undefined;
-        // Input joins only a turn held to the same Host ceiling.
-        if (active?.permissionCeiling !== record.permissionCeiling) return undefined;
+        const active = findActiveTurn(state);
+        if (!active || active.compacting || !canSteerPromotedTurn(active, state.permissionMode, record, principal)) return undefined;
         const turn = this.ensureTurn(state, record.id);
         if (turn.deliveryPending || turn.deliveredIntoTurnId) return undefined;
         if (record.steerAttempted !== true) {
@@ -1579,6 +1596,10 @@ export class AgentHost {
             // steering delivery from a boundary row; leave it queued instead.
             return undefined;
           }
+        }
+        if (active.compacting || active !== findActiveTurn(state)) {
+          await this.clearSteeringAttempt(state, record.id);
+          return undefined;
         }
         turn.deliveryPending = true;
         turn.deliveryObserved = false;

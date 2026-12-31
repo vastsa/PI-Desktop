@@ -4,7 +4,7 @@ import type { UserSkillRecord } from "@pi-desktop/shared";
 import { useHostCollection } from "../../hooks/use-host-collection";
 import { api } from "../../lib/api";
 import { IconBookOpen, IconRefresh } from "../icons";
-import { CapabilityButton, CapabilityEmpty, CapabilityGroupHeader, CapabilityRow } from "./AgentCapabilityLayout";
+import { CapabilityButton, CapabilityEmpty, CapabilityGroupHeader, CapabilityRow, projectCapabilityPath } from "./AgentCapabilityLayout";
 
 type RemoteList = { projectPath: string; skills: UserSkillRecord[]; error?: string };
 
@@ -36,7 +36,7 @@ export function RemoteProjectSkills({ directory, visible, remote }: {
     <>
       <CapabilityGroupHeader
         label={label}
-        path={directory ? `${directory.replace(/[/\\]$/, "")}/.agents/skills` : undefined}
+        path={directory ? projectCapabilityPath(directory, "skills") : undefined}
         count={visible.length}
         action={
           <CapabilityButton busy={busy} onClick={() => void reload()}>

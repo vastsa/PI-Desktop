@@ -5,7 +5,7 @@ import type {
   MarketBrowseQuery, MarketBrowseResult, MarketPluginDetail, MarketPluginSummary, PluginInstallResult, PluginReviewPage, PluginReviewQuery, PluginReviewSummary, PluginReviewTicker,
 } from "../../types/marketplace.js";
 import type {
-  PluginInstallProgress, PluginPermissionReview, PluginServiceStatus, PluginSettingDefinition, PluginSummary,
+  PluginInstallProgress, PluginPermissionReview, PluginScenicThemesDestinationMeta, PluginServiceStatus, PluginSettingDefinition, PluginSummary, PluginTheme,
 } from "../../types/plugins.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
@@ -29,6 +29,9 @@ const create = { role: "owner", idempotency: "key" } as const;
 export const pluginOperations = {
   "plugin/list": defineOperation({ ...read, params: EmptyParams, result: typed<{ plugins: PluginSummary[] }>() }),
   "plugin/services": defineOperation({ ...read, params: EmptyParams, result: typed<{ services: PluginServiceStatus[] }>() }),
+  "plugin/themes": defineOperation({ ...read, params: EmptyParams, result: typed<{ themes: PluginTheme[] }>() }),
+  "plugin/scenicThemesDestinations": defineOperation({ ...read, params: EmptyParams, result: typed<{ destinations: PluginScenicThemesDestinationMeta[] }>() }),
+  "plugin/scenicThemesSetBlur": defineOperation({ ...write, params: Type.Object({ pluginId: Id, themeId: Id, blur: Type.Integer({ minimum: 0, maximum: 20 }) }, strict), result: OkResult }),
   "plugin/enable": defineOperation({ ...write, params: ById, result: OkResult }),
   "plugin/disable": defineOperation({ ...write, params: ById, result: OkResult }),
   "plugin/uninstall": defineOperation({ ...write, params: ById, result: OkResult }),

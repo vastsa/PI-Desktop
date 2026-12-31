@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 
-import { AgentHost, type ApprovalPort } from "@pi-desktop/agent-host";
+import { AgentHost, RacpError, type ApprovalPort } from "@pi-desktop/agent-host";
 import {
   AgentSidecar,
   AttachmentUploads,
@@ -23,7 +23,10 @@ import { FileCredentialStore, loadOrCreateHostId, loadOrCreateHostKey } from "./
 import { createHostOperations } from "./host-operations.js";
 import { createLogger, type HostLogger } from "./logger.js";
 import { TerminalService, loadPty } from "./terminal.js";
+import { createPiHostAdmin } from "./admin-operations.js";
 import { prepareAdminDirectory, startAdminSocket } from "./admin-socket.js";
+import { createPiHostCatalog } from "./catalog.js";
+import { createFileOrganization } from "./organization.js";
 
 export type PiHostApp = {
   hostId: string;
@@ -105,6 +108,12 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       runtime.hasPendingTranscriptMessage(sessionId, messageId),
     localApprovalLifetimeMs: APPROVAL_REQUEST_TIMEOUT_MS,
   });
+  const changed = (topic: string) => { agentHost.hub.publish({ scope: "host", kind: "host.changed", revision: 0, payload: { topic } }); };
+  const catalog = createPiHostCatalog({
+    getHost, agentHost, runtime, launch, organization: createFileOrganization(config.dataDir),
+    changed: (sessionId) => changed(sessionId ? "session" : "project"),
+    log: (level, message) => log(level, message),
+  });
   const plans = new PlanExecutionDispatcher({ getHost, getSidecar, launch, runtime, log });
 
   // Every runtime event feeds the module; a settled turn closes it there too.
@@ -112,6 +121,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   runtime.onEvent((envelope: AgentEventEnvelope) => {
     const interrupted = envelope.event.type === "agent_end" && abortingSessions.has(envelope.sessionId);
     if (envelope.event.type === "agent_end" || envelope.event.type === "error") abortingSessions.delete(envelope.sessionId);
+    catalog.ingest(envelope);
     try {
       agentHost.ingest(envelope, { interrupted });
     } catch (error) {
@@ -305,6 +315,16 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
+    catalog: catalog.catalog,
+    admitTurn: catalog.admitTurn,
+    admin: createPiHostAdmin({ getHost, agentHost, changed }),
+    devices: {
+      list: async () => (await store.listDevices()).filter(({ revokedAt }) => !revokedAt).map(({ deviceId, label, roles, lastSeenAt, createdAt }) =>
+        ({ id: deviceId, label, kind: "app" as const, roles, lastSeenAt: lastSeenAt ?? createdAt })),
+      async setRoles(deviceId, roles) {
+        if (!(await store.setRoles(deviceId, roles))) throw new RacpError("NOT_FOUND", `device ${deviceId} is unknown`);
+      },
+    },
     ...(terminal ? { terminal } : {}),
   };
   const server = new RacpServer({ agentHost, operations, authenticator, hostId, kind: "pi-host", serverVersion: APP_VERSION, log });

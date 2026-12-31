@@ -167,3 +167,56 @@
 .webui-project-clone .field-input {
   flex: 1 1 180px;
 }
+
+.webui-voice {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 24px 16px calc(env(safe-area-inset-bottom) + 24px);
+  overflow: auto;
+}
+
+.webui-voice-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: auto 0 0;
+  font-size: var(--text-lg);
+}
+
+.webui-voice-note {
+  max-width: 480px;
+  margin: 0;
+  color: var(--ds-text-secondary);
+  text-align: center;
+}
+
+.webui-voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.webui-voice button,
+.webui-voice-target {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+}
+
+.webui-voice-transcript {
+  width: min(100%, 640px);
+  user-select: text;
+}
+
+.webui-voice-transcript [data-role="user"] {
+  color: var(--ds-text-secondary);
+}
+
+.webui-voice > :last-child {
+  margin-bottom: auto;
+}

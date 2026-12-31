@@ -777,3 +777,110 @@ async fn legacy_project_config_and_pending_approval_do_not_block_sync() -> Resul
     assert!(device.lock().await.db.list_projects()?.is_empty());
     Ok(())
 }
+
+/// Stage an import that waits for approval while nothing changed locally.
+async fn stage_waiting_import(device: &Arc<Mutex<AppState>>) -> Result<VaultKey> {
+    let mut state = device.lock().await;
+    let mut config = load_config(&state)?.expect("configured device");
+    let key = local_vault_key(&state, &config)?.expect("unlocked device");
+    let snapshot = domains::capture(
+        &mut state,
+        &key,
+        &selection(&config),
+        config.include_secrets,
+        &config.plugin_intents,
+        &identity_overrides(&config),
+    )?;
+    config.enabled = true;
+    config.automatic_sync = true;
+    config.last_local_digest = Some(domains::snapshot_digest(&snapshot));
+    config.last_success_at = Some((Utc::now() - chrono::Duration::hours(1)).to_rfc3339());
+    save_config(&state, &config)?;
+    let entity = snapshot.manifest.entities[0].clone();
+    store_pending(
+        &state,
+        &key,
+        &PendingBundle {
+            remote_revision_id: snapshot.manifest.revision_id.clone(),
+            local_before: None,
+            manifest: snapshot.manifest,
+            resources: BTreeMap::new(),
+            approvals: vec![PendingApproval {
+                approval_id: "waiting".into(),
+                entity,
+                reason: "review".into(),
+                approved: false,
+            }],
+            conflicts: Vec::new(),
+            journal_state: "staged".into(),
+        },
+    )?;
+    Ok(key)
+}
+
+#[tokio::test]
+async fn waiting_import_is_checked_once_per_poll_and_decoded_once() -> Result<()> {
+    if run_in_isolated_process(
+        "config_sync::engine::s3_tests::waiting_import_is_checked_once_per_poll_and_decoded_once",
+    )? {
+        return Ok(());
+    }
+    let fixture = fixture(false).await;
+    let directory = tempfile::tempdir()?;
+    let device = configure_test_device(directory.path(), &fixture.endpoint).await?;
+    device
+        .lock()
+        .await
+        .db
+        .set_setting("app", &json!({"theme":"light"}))?;
+    let key = stage_waiting_import(&device).await?;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let last_run = |state: &AppState| -> Result<Option<String>> {
+        Ok(load_config(state)?.expect("configured device").last_run_at)
+    };
+
+    sync_if_enabled(device.clone(), tx.clone()).await?;
+    let first = last_run(&*device.lock().await)?;
+    assert!(first.is_some());
+    for _ in 0..3 {
+        sync_if_enabled(device.clone(), tx.clone()).await?;
+    }
+    {
+        let state = device.lock().await;
+        assert_eq!(last_run(&state)?, first, "later ticks wait for the poll");
+        assert_eq!(state.config_sync_pending.lock().unwrap().decodes, 1);
+        assert_eq!(
+            load_pending(&state, &key)?.expect("still staged").approvals[0].approval_id,
+            "waiting"
+        );
+    }
+
+    // A failed run keeps its own, shorter schedule.
+    {
+        let state = device.lock().await;
+        let mut config = load_config(&state)?.expect("configured device");
+        config.last_run_at = Some((Utc::now() - chrono::Duration::seconds(20)).to_rfc3339());
+        config.next_retry_at = Some((Utc::now() - chrono::Duration::seconds(5)).to_rfc3339());
+        config.last_error_code = Some("OFFLINE".into());
+        save_config(&state, &config)?;
+    }
+    let before = last_run(&*device.lock().await)?;
+    sync_if_enabled(device.clone(), tx.clone()).await?;
+    let retried = last_run(&*device.lock().await)?;
+    assert_ne!(retried, before);
+    sync_if_enabled(device.clone(), tx).await?;
+    assert_eq!(last_run(&*device.lock().await)?, retried);
+
+    // Replaced or removed content is never served from memory.
+    let state = device.lock().await;
+    let mut changed = load_pending(&state, &key)?.expect("still staged");
+    changed.approvals[0].approval_id = "changed".into();
+    store_pending(&state, &key, &changed)?;
+    assert_eq!(
+        load_pending(&state, &key)?.expect("replaced").approvals[0].approval_id,
+        "changed"
+    );
+    fs::remove_file(local_path(&state, "pending.bin")?)?;
+    assert!(load_pending(&state, &key)?.is_none());
+    Ok(())
+}

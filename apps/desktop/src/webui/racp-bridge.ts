@@ -5,6 +5,7 @@
  */
 import { IPC, type AppSettings, type AgentCapabilityQuery, type McpOAuthLoginEvent, type OAuthLoginEvent, type Result } from "@pi-desktop/shared";
 import type { RacpOperation, RacpParams, RacpResult } from "@pi-desktop/shared/racp";
+import { createLiveVoiceBridge } from "./live-voice-bridge";
 
 export type RacpCall = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number) => Promise<RacpResult<K>>;
 type Route = (call: RacpCall, ...args: never[]) => Promise<unknown>;
@@ -26,6 +27,7 @@ const routes: Record<string, Route> = {
   [invoke.settingsGet]: async (call) => (await call("setting/get", {})).settings,
   [invoke.networkProxyTest]: (call, settings: NonNullable<AppSettings["networkProxy"]>) => call("network/testProxy", { settings }),
   [invoke.commandShellList]: same("commandShell/list"),
+  [invoke.liveVoiceStatus]: same("voice/liveStatus"),
   [invoke.providersList]: same("provider/list"),
   [invoke.providersReorder]: same("provider/reorder"),
   [invoke.providersCreate]: (call, input: RacpParams<"provider/create">) => call("provider/create", input, crypto.randomUUID()),
@@ -211,6 +213,7 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
 
   const call: RacpCall = (operation, params, key, timeoutMs) =>
     request(operation, params, key, timeoutMs ?? (LONG.has(operation) ? INSTALL_MS : REQUEST_MS));
+  const liveVoice = createLiveVoiceBridge({ call, emit });
   /** Installs this page is waiting for. */
   const installing = new Set<string>();
   async function followInstalls(): Promise<void> {
@@ -264,6 +267,7 @@ export function createRacpBridge({ call: request, ...options }: { call: RacpCall
       const folder = await options.pickFolder();
       return { folders: folder ? [folder] : [], canceled: !folder };
     }
+    if (liveVoice.handles(channel)) return liveVoice.invoke(channel, args[0] as Record<string, unknown>);
     const restart = RESTARTS.get(channel);
     if (restart) {
       const result = await call(restart, (args[0] ?? {}) as RacpParams<typeof restart>);
