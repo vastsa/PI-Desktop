@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Ask for a specific image size, quality, background or file format when
+  generating or editing images on supported models. The agent can check the
+  actual dimensions returned by the provider.
+
 - WebUI in a desktop browser is as compact as the Desktop app: menus, the
   project and model pickers, buttons, lists, dialogs and the composer no longer
   use phone sizes under a mouse. Touch screens keep their large targets.

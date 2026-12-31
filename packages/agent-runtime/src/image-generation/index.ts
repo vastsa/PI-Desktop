@@ -1,6 +1,7 @@
+import { imageRequestOptions } from "./output-options.js";
 import { usageFromPi } from "../agent-messages.js";
 import { nativeCostStatus, requestUsageIdentity } from "../request-usage.js";
-import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, type GeneratedImageResult, type MessageUsage } from "@pi-desktop/shared";
+import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, probeImageDimensions, type GeneratedImageResult, type MessageUsage } from "@pi-desktop/shared";
 import { boundedBytes, generatedImageType, imageError, MAX_IMAGE_BYTES, type ImageDownloadOptions } from "./download.js";
 import { decodeImageBase64, safeImageError } from "./openai-images.js";
 import { createImageBinding, type ImageBinding, type ImageEndpoint } from "./binding.js";
@@ -66,6 +67,7 @@ export async function generateImageBatch(options: {
             type: "image" as const, data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
           }))],
         }, {
+          ...imageRequestOptions(binding, item),
           signal, maxRetries: 0, timeoutMs: IMAGE_GENERATION_TIMEOUT_MS,
           // Host request policy, not a competing implementation of the native wire protocol.
           fetch: async (url, init) => {
@@ -107,7 +109,7 @@ export async function generateImageBatch(options: {
             const bytes = decodeImageBase64(part.data);
             const image = { bytes, ...generatedImageType(bytes) };
             const path = await options.save(image, index);
-            output.push({ index, status: "succeeded", path, mimeType: image.mimeType });
+            output.push({ index, status: "succeeded", path, mimeType: image.mimeType, ...probeImageDimensions(bytes) });
           } catch (error) {
             output.push({ index, status: "failed", errorCode: safeImageError(error) });
           }

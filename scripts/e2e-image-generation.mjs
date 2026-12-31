@@ -22,10 +22,15 @@ const png = Buffer.from(
 const largePng = Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024, 0x5a)]);
 const LARGE_PROMPT = "large upscale";
 let requests = 0;
+const generationOptions = [];
 const server = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   requests++;
+  if (request.url.endsWith("/generations")) {
+    const { prompt, size = "default", quality = "default" } = JSON.parse(Buffer.concat(chunks).toString());
+    generationOptions.push(`${prompt}:${size}:${quality}`);
+  }
   const image = Buffer.concat(chunks).includes(LARGE_PROMPT) ? largePng : png;
   response.setHeader("Content-Type", "application/json");
   response.end(JSON.stringify({ data: [{ b64_json: image.toString("base64") }] }));
@@ -81,9 +86,15 @@ try {
         args: { items },
       },
     });
-  const generated = await execute(session.id, [{ prompt: "cover", count: 2 }, { prompt: "icon" }]);
+  const generated = await execute(session.id, [
+    { prompt: "cover", count: 2, size: "2160x3840", quality: "high" }, { prompt: "icon" },
+  ]);
+  assert.deepEqual(generationOptions.sort(), ["cover:2160x3840:high", "cover:2160x3840:high", "icon:default:default"]);
   assert.equal(generated.ok, true, JSON.stringify(generated));
   assert.equal(generated.content.results.length, 3);
+  // The fixture deliberately ignores size. Report actual pixels, not requested pixels.
+  assert.equal(generated.content.results[0].width, 1);
+  assert.equal(generated.content.results[0].height, 1);
   const source = generated.content.results[0].path;
   const edited = await execute(session.id, [{ prompt: "green background", images: [source] }]);
   assert.equal(edited.ok, true, JSON.stringify(edited));
