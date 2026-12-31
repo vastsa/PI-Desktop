@@ -1,10 +1,12 @@
+import { isWindowActive, observeWindowActivity } from "./window-activity";
+
 // Long-lived task feedback only. Don't retime finite transitions (some own
 // unmount callbacks), user content, or animation authored by plugins.
 const STATUS_LOOPS = new Set([
   "project-run-breathe", "working-indicator-dot", "activity-marker-pulse",
-  "tool-row-state-pulse", "tool-spinner-turn", "text-shimmer-sweep",
+  "tool-row-state-pulse", "tool-spinner-turn", "status-text-pulse",
   "subagent-avatar-spin", "subagent-avatar-pulse", "subagent-creating-pulse",
-  "todo-dock-shimmer-sweep", "dock-live-pulse", "background-task-pulse",
+  "dock-live-pulse", "background-task-pulse",
   "scheduled-live-pulse",
 ]);
 const STEP_MS = 100;
@@ -15,7 +17,7 @@ const STEP_MS = 100;
 export function installStatusMotion(win: Window) {
   const doc = win.document;
   const reduced = win.matchMedia("(prefers-reduced-motion: reduce)");
-  const enabled = () => !doc.hidden && doc.hasFocus() && !reduced.matches;
+  const enabled = () => isWindowActive(win) && !reduced.matches;
 
   function sync(animation: Animation, active: boolean) {
     if (!(animation instanceof CSSAnimation) || !STATUS_LOOPS.has(animation.animationName)) return;
@@ -44,16 +46,12 @@ export function installStatusMotion(win: Window) {
   }
 
   doc.addEventListener("animationstart", onStart, true);
-  doc.addEventListener("visibilitychange", syncWindow);
-  win.addEventListener("focus", syncWindow);
-  win.addEventListener("blur", syncWindow);
+  const unsubscribe = observeWindowActivity(win, syncWindow);
   reduced.addEventListener("change", syncWindow);
   syncWindow();
   return () => {
     doc.removeEventListener("animationstart", onStart, true);
-    doc.removeEventListener("visibilitychange", syncWindow);
-    win.removeEventListener("focus", syncWindow);
-    win.removeEventListener("blur", syncWindow);
+    unsubscribe();
     reduced.removeEventListener("change", syncWindow);
   };
 }

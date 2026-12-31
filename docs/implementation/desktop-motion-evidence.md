@@ -58,3 +58,36 @@ Keep the same display and leave window focus to the fixture. See the
 [measurement notes](https://github.com/vastsa/PI-Desktop/blob/ba95b48691fe8c2d90477ba6edff7313dc88cddb/scripts/README.md#development). For the historical
 base, use the same three benchmark files, omitting only the import and call
 of `installStatusMotion` in the fixture; the original app had no such module.
+
+## Follow-up: label paint and inactive work
+
+Base `93b02d86388ea5ca806233497d3b04aaaf525898`, same Mac and display,
+Electron 43.10.1. These are separate comparisons against the already stepped
+indicators, not additional percentages to add to the older measurements.
+Run the benchmark on each version using its own fixture. Run order: base,
+opacity change, final working tree, base. The motion scene includes only the
+indicator styles and components; the checks below measure the other changes.
+
+| Tools scene (17 loops) | Before runs | After runs | Mean before → after |
+| --- | --- | --- | --- |
+| Glass renderer CPU % | 8.27, 8.83 | 3.84, 5.85 | 8.55 → 4.85 |
+| Glass GPU process CPU % | 6.67, 5.36 | 4.05, 3.98 | 6.02 → 4.02 |
+| Opaque renderer CPU % | 8.71, 7.99 | 4.10, 5.42 | 8.35 → 4.76 |
+| Opaque GPU process CPU % | 6.96, 4.86 | 5.05, 3.71 | 5.91 → 4.38 |
+
+Tool draws remained at about 10/s and inactive draws at zero. Glass device GPU
+read 11.75 → 7.25% in one pair and 27.00 → 27.75% in the other. System load
+varied too much to claim a device GPU or battery saving.
+
+| Isolated regression | Before → after | Check |
+| --- | --- | --- |
+| Eight timed statuses plus an untimed steering hint | 8 → 1 intervals, 80 → 10 timer callbacks over 10 simulated seconds, 8 → 0 intervals hidden | `node scripts/e2e-transcript-render.mjs` |
+| Twenty source appends while blurred, with animation frames withheld | 20 → 0 reveal requests, 0 → 20 immediately current batches | Same transcript probe |
+| Twenty local message-count updates with unchanged work-panel launcher | 20 → 0 React Profiler commits | `node scripts/e2e-project-file-manager-tab.mjs` |
+| Last loaded Browser page closes with a released tab retained | 1 → 0 minute timers | `node --test apps/desktop/test/browser-idle-pages.test.mjs` |
+
+All eight labels display 30 s immediately after a simulated 20 s hidden gap.
+The callback count measures timer dispatch, not subscriber updates. Stream
+requests count scheduled callbacks, not frames actually presented. The Browser
+keeps its existing 30-minute retention policy and re-arms on successful restore;
+these checks do not establish an incremental RAM saving.

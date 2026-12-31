@@ -1061,6 +1061,8 @@ journeys cover successful reads, saves and directory browsing.
   visible guest and A's tab keeps its URL. The agent's snapshot reopens A
   hidden with its mute choice and returns A's page. Selecting A reopens it in
   view. The selected page is never released, and B is released once hidden.
+  When all guests have closed or been released, no periodic sweep remains.
+  Successful restoration re-arms exactly one sweep, even across sessions.
 - **Automation**: `node scripts/e2e-browser-idle-pages.mjs` and
   `browser-idle-pages.test.mjs` (agent calls in flight, loading and audible
   pages, concurrent reopen, navigation actions, the sweep timer).
@@ -1278,6 +1280,10 @@ journeys cover successful reads, saves and directory browsing.
   renders across 20 text updates with 100 completed groups, checks changed tool
   content, checks cross-part Task terminal status/timing updates, and exercises
   the production smooth-text hook against deterministic 120 Hz animation frames.
+  Blur while a reply is advancing: twenty updates must appear in full with no
+  intermediate frame requests. Refocus, append and complete without replay.
+  Eight simultaneous elapsed labels share a clock, stop while hidden, catch up
+  on reveal and release the final timer when only an untimed hint remains.
   The page links the app's built stylesheet, which the runtime-status scenario
   below measures real geometry against; full provider streaming and shell
   responsiveness remain Draft.

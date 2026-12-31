@@ -1572,42 +1572,10 @@
   white-space: nowrap;
 }
 
-/* The one moving part: a light band travelling across the text of the step
-   that is currently running. It is painted into the text itself
-   (`background-clip: text`), so nothing changes shape and no row gains a fill.
-   Geometry that makes it actually loop:
-     · `background-size: 200%` makes the image twice the text width
-     · `background-position` runs 100% → 0%, which keeps the visible window
-       inside the image at every frame (the band never leaves and stalls) and
-       slides the peak from the right edge to the left
-     · both outer stops are equal, so the restart is invisible
-   Both ink stops are `--ds-*` tokens, so light and dark each keep their own
-   contrast and a contributed theme can still move them. */
+/* The visible in-progress label shares the Thinking cue, not its cadence. */
 .todo-dock-shimmer {
-  color: transparent;
-  background-image: linear-gradient(
-    90deg,
-    var(--ds-text-secondary) 0%,
-    var(--ds-text-secondary) 38%,
-    var(--ds-text-primary) 50%,
-    var(--ds-text-secondary) 62%,
-    var(--ds-text-secondary) 100%
-  );
-  background-size: 200% 100%;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: todo-dock-shimmer-sweep 2.6s linear infinite;
-}
-
-@keyframes todo-dock-shimmer-sweep {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: 0% 0;
-  }
+  color: var(--ds-text-primary);
+  animation: status-text-pulse 2.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1622,12 +1590,8 @@
     transition: none;
   }
 
-  /* A frozen sweep would strand the text on one gradient stop, so the reduced
-     state drops the band entirely and paints flat primary ink instead. */
   .todo-dock-shimmer {
     animation: none;
-    background-image: none;
-    color: var(--ds-text-primary);
   }
 }
 

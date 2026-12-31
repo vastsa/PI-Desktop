@@ -1,4 +1,6 @@
 import { transcriptLongHistoryProbe as runLongHistoryProbe } from "./transcript-long-history";
+import { transcriptClockProbe } from "./transcript-clock";
+import { streamFocusProbe } from "./stream-focus";
 import { transcriptEditProbe } from "./transcript-edit";
 import { turnProcessProbe } from "./turn-process";
 import { transcriptAutoCollapseProbe } from "./transcript-auto-collapse";
@@ -482,6 +484,12 @@ globalThis.transcriptRenderProbe = async () => {
   };
   try {
     const matchMedia = window.matchMedia;
+    // This fixture deliberately uses an offscreen Electron window. The
+    // foreground case and the real focus transitions are exercised separately.
+    const focus = Object.getOwnPropertyDescriptor(document, "hasFocus");
+    const hidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true });
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
     let reducedMotion = false;
     window.matchMedia = (query) => {
       const media = matchMedia.call(window, query);
@@ -505,6 +513,10 @@ globalThis.transcriptRenderProbe = async () => {
         "reduced motion must reveal streaming updates immediately");
     } finally {
       window.matchMedia = matchMedia;
+      if (focus) Object.defineProperty(document, "hasFocus", focus);
+      else Reflect.deleteProperty(document, "hasFocus");
+      if (hidden) Object.defineProperty(document, "hidden", hidden);
+      else Reflect.deleteProperty(document, "hidden");
     }
     const groups = 100;
     // The render-count regression needs ordinary activity groups. A Bash row is
@@ -783,6 +795,8 @@ globalThis.transcriptRenderProbe = async () => {
 
     const bidi = await bidiDirectionProbe(i18n);
     const statusLifecycle = await transcriptStatusProbe();
+    const clock = transcriptClockProbe(i18n);
+    const streamFocus = streamFocusProbe(i18n);
     const markdownLinks = await markdownLinkInteractionProbe(i18n);
     const contextMenuSubmenu = await contextMenuSubmenuInteractionProbe();
     const turnProcess = await turnProcessProbe();
@@ -792,6 +806,8 @@ globalThis.transcriptRenderProbe = async () => {
       ok: bidi.ok && statusLifecycle.ok && markdownLinks.ok && contextMenuSubmenu.ok && turnProcess.ok,
       bidi,
       statusLifecycle,
+      clock,
+      streamFocus,
       markdownLinks,
       contextMenuSubmenu,
       groups,

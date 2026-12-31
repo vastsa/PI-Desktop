@@ -890,10 +890,9 @@ are also explicitly suppressed or collapsed to a static state.
 - No continuous background animations (particles, waves); the bounded
   foreground mascot loop is the explicit empty-home exception
 - Use a simple fade-in for loading states and limit shimmer/skeleton loops to 1s.
-  Exception: the Thinking row's whole-word `TextShimmer` sweeps the label for
-  1.2s while that reasoning is still streaming. It is not a per-glyph loop, it
-  stops when the reasoning settles or the row opens, and it stays static under
-  reduced motion.
+  The live Thinking and current todo labels use one opacity-only pulse each
+  (1.2 s and 2.6 s respectively), never a moving gradient or duplicate text.
+  Settled labels and reduced motion use static ink.
 - No bounce effects
 - No multi-second boot theatrical sequences; splash exits as soon as ready (+ min dwell)
 
@@ -907,6 +906,10 @@ High-frequency workstation feedback must remain compositor-friendly and bounded:
   New indicators obey the same policy. Resume on the shared grid, never by
   replaying missed frames. Content updates, scrolling, and finite animations
   (including exits that own cleanup) remain independent.
+- Live elapsed labels share one one-second clock per renderer. A hidden
+  document stops the clock and catches up from wall time on reveal. A visible
+  but unfocused window still shows elapsed time. Never gate actual task or
+  retry deadlines on presentation state.
 - Destination surfaces, the work panel, jump-to-latest control, and inline
   error notices enter once with `opacity` plus a maximum 8px
   `transform`/`scale` offset using `--motion-duration-normal` and

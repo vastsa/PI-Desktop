@@ -3860,74 +3860,26 @@
   visibility: hidden;
 }
 
-/* The Thinking label's live cue: one gradient sweeps across the whole word
-   instead of animating per glyph, so the row still reads as running while a
-   section of reasoning holds its text. It stops when reasoning stops or the row
-   opens, and stays static under reduced motion. */
+/* A single painted label; only its composited opacity changes. */
 .text-shimmer {
-  display: inline-grid;
+  display: inline-block;
   min-width: 0;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-
-.text-shimmer > span {
-  grid-area: 1 / 1;
   white-space: pre;
 }
 
-.text-shimmer-base {
-  color: inherit;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
+@keyframes status-text-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
 }
 
-.text-shimmer-peak {
-  color: transparent;
-  background-image:
-    linear-gradient(
-      90deg,
-      transparent calc(50% - 5.2ch),
-      var(--ds-text-primary) 50%,
-      transparent calc(50% + 5.2ch)
-    ),
-    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
-  background-size: 360% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-  will-change: background-position;
-}
-
-.text-shimmer[data-active="true"] .text-shimmer-base {
-  opacity: 0;
-}
-
-.text-shimmer[data-active="false"] .text-shimmer-peak {
-  animation: none;
-  opacity: 0;
-}
-
-@keyframes text-shimmer-sweep {
-  from { background-position: 100% 0, 0 0; }
-  to { background-position: 0 0, 0 0; }
+.text-shimmer[data-active="true"] {
+  color: var(--ds-text-primary);
+  animation: status-text-pulse 1.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .text-shimmer-peak {
-    animation: none !important;
-    opacity: 0 !important;
-    transition: none;
-  }
-
-  .text-shimmer-base {
-    opacity: 1 !important;
-    transition: none;
+  .text-shimmer[data-active="true"] {
+    animation: none;
   }
 }
 
