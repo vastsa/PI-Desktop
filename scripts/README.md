@@ -14,7 +14,7 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 |---|---|---|
 | `release.mjs` | `node scripts/release.mjs <version> [--tag]` | Bump every workspace version surface, commit, and optionally create the `vX.Y.Z` tag the Release workflow builds from |
 | `check-release-docs.mjs` | `pnpm check:release-docs` | Verify the models.dev catalog, changelog and test list, `APP_VERSION`, workspace versions, Cargo versions, and both README release lines agree |
-| `check-agent-policy-sync.mjs` | `pnpm check:agent-policy` | Verify `AGENTS.md` and `CLAUDE.md` share the same `Policy-Sync` token, cross-references, and non-negotiable policy anchors |
+| `check-agent-policy-sync.mjs` | `pnpm check:agent-policy` | Verify `AGENTS.md` and `CLAUDE.md` share the same `Policy-Sync` token, cross-references, and non-negotiable policy anchors, quote only paths that exist, and fit the agent runtime's instruction budget |
 | `check-marketplace-catalog.mjs` | `pnpm check:marketplace -- --url <url> --plugin <id>` | Marketplace catalog preflight; rejects a version record missing a checksum, package URL, size, or permissions, and a catalog `author` that is not a string |
 | `check-style-tokens.mjs` | run by the desktop `lint` script | Fail renderer styles that hardcode values instead of design-system tokens |
 
@@ -45,9 +45,9 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 ## End-to-end
 
 Run relevant task-candidate E2E from the dedicated request worktree, reusing
-the provisioned host environment as required by `AGENTS.md`. `verify:ui:*`,
-live providers, paid APIs, and the user's running desktop require explicit
-request authorization. Use isolated profiles and deterministic local fixtures.
+the provisioned host environment as required by `AGENTS.md`. Live providers,
+paid APIs, and the user's running desktop require explicit request
+authorization. Use isolated profiles and deterministic local fixtures.
 The scenarios are specified in
 [the E2E test plan](../docs/spec/06-delivery/04-e2e-test-plan.md).
 

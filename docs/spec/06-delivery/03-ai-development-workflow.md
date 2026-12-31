@@ -108,6 +108,9 @@ unambiguous issue number for this repository.
   reproduce it or cite concrete code/spec evidence. For a feature or
   improvement, confirm the requested behavior is actually missing or incomplete
   and in scope.
+- Classify a bug report as a confirmed regression, confirmed existing defect,
+  already fixed, expected behavior, environment-specific failure, or
+  insufficient evidence.
 - Do not start implementation until verification confirms the problem exists.
 - If the problem does not exist (already fixed, invalid, or a
   misunderstanding): comment with the verification evidence and close the issue
@@ -522,6 +525,22 @@ leftover changes first. Use `git branch -d` rather than `-D` so an unmerged
 branch refuses to delete. If `git worktree remove` reports the worktree as dirty
 or locked, resolve that state instead of forcing removal, and never remove
 another request's worktree.
+
+A worktree that shares the primary checkout's `node_modules` also shares its
+pnpm bin shims. Shims written from inside the worktree record absolute worktree
+paths, so removing the worktree silently breaks `tsc`, `electron`, `vitest`,
+`electron-builder`, and every other package script in the primary checkout.
+Before removing such a worktree, this must print nothing in the primary
+checkout:
+
+```bash
+grep -h "worktrees/" node_modules/.bin/* apps/*/node_modules/.bin/* \
+  packages/*/node_modules/.bin/* | grep -v "^# cmd-shim-target="
+```
+
+If it prints a shim, rewrite it back to the primary checkout path, then verify
+that `tsc --version` and `electron --version` actually run. Never remove the
+worktree first and leave the shared shims dangling.
 
 ---
 

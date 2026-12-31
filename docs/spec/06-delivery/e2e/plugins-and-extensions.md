@@ -3898,7 +3898,7 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   queues behind A and must retain its own invocation after the first finishes.
   Switch or clear the visible project, reject an A invocation targeting B,
   cancel A while B searches, and verify both original bodies and B's saved
-  revision. No live provider, installed user instance or `verify:ui:*` is used.
+  revision. No live provider or installed user instance is used.
 - The full two-live-session shell journey remains separate; the child-process
   tests establish the actual host/plugin/filesystem boundary without requiring
   a foreground Electron app or changing permission semantics.
