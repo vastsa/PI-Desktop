@@ -330,6 +330,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | Quality (project ordering) | E2E-253 |
 | Quality (work-panel tab close visibility) | E2E-WORK-PANEL-active-tab-close-visibility |
 | Quality (turn changed-files disclosure) | E2E-CHAT-turn-changed-files-summary |
+| Quality (Windows transcript scrollbar resize band) | E2E-CHAT-windows-transcript-scrollbar-resize-band |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-130-kernel-upgrade |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-140-kernel-upgrade |
 | C / E / F / H / Quality — Built-in Agent prompt override reaches the model | E2E-MODE-agent-prompt-override |
