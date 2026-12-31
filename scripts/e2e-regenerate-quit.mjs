@@ -107,7 +107,7 @@ try {
   const processExit = once(app.process(), "exit");
   await page.getByText("REGRESSION_REPLY_2", { exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: /Regenerate/i }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Remove and continue" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Replace and continue" }).click();
   await processExit; app = undefined;
   check("regenerate finishes and exits through the native quit path", requestCount === 4);
   await launch();

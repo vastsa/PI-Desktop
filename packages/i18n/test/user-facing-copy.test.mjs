@@ -248,3 +248,62 @@ test("pt-BR keeps security disclosures and action semantics intact", () => {
   assert.match(brazilian["chat.acHint"], /Enter/);
   assert.match(brazilian["chat.acHint"], /Esc/);
 });
+
+/**
+ * Regression test for issue #3313: the resend confirmation scopes the removed
+ * artifacts to the replaced reply and its following messages (only those
+ * copies are pruned, not every copy saved for the session), keeps naming the
+ * workspace-files guarantee, and keeps the confirm verb aligned with its
+ * title in every locale.
+ */
+test("resend confirmation scopes session artifacts to the removed messages", () => {
+  const body = english["chat.resendConfirmBody"];
+  assert.match(body, /their file copies \(session artifacts\)/);
+  assert.match(body, /files in your workspace are not reverted/i);
+  assert.doesNotMatch(body, /retained artifacts/i);
+  assert.doesNotMatch(body, /saved for this session/i);
+  assert.match(chinese["chat.resendConfirmBody"], /它们的文件副本（会话产物）/);
+  assert.match(chinese["chat.resendConfirmBody"], /工作区里的文件不会被还原/);
+  assert.doesNotMatch(chinese["chat.resendConfirmBody"], /保留的产物/);
+  const scoped = {
+    de: /ihre Dateikopien/,
+    es: /sus copias de archivos/,
+    fr: /leurs copies de fichiers/,
+    ko: /해당 메시지의 파일 사본/,
+    "pt-BR": /cópias de arquivo dessas mensagens/,
+    tr: /bu mesajların dosya kopyaları/,
+    "zh-TW": /它們的檔案副本/,
+  };
+  for (const [locale, pattern] of Object.entries(scoped)) {
+    assert.match(flattenCatalog(catalogs[locale])["chat.resendConfirmBody"], pattern, `${locale} scope`);
+  }
+  const verbs = {
+    en: /replace/i,
+    "zh-CN": /替换/,
+    "zh-TW": /取代/,
+    "pt-BR": /substituir/i,
+    de: /ersetzen/i,
+    ko: /교체/,
+    fr: /remplacer/i,
+    es: /reemplazar/i,
+    tr: /değiştir/i,
+  };
+  for (const [locale, catalog] of Object.entries(catalogs)) {
+    const localized = flattenCatalog(catalog);
+    const title = localized["chat.resendConfirmTitle"];
+    const action = localized["chat.resendConfirmAction"];
+    const localizedBody = localized["chat.resendConfirmBody"];
+    assert.notEqual(typeof title, "undefined", `${locale} title`);
+    assert.notEqual(typeof action, "undefined", `${locale} action`);
+    assert.notEqual(typeof localizedBody, "undefined", `${locale} body`);
+    assert.notEqual(title.trim(), "", `${locale} title must not be empty`);
+    assert.notEqual(action.trim(), "", `${locale} action must not be empty`);
+    assert.notEqual(localizedBody.trim(), "", `${locale} body must not be empty`);
+    assert.match(title, verbs[locale], `${locale} title verb`);
+    assert.match(action, verbs[locale], `${locale} action verb`);
+    if (locale !== "en") {
+      assert.notEqual(action, english["chat.resendConfirmAction"], `${locale} action must not fall back to English`);
+      assert.notEqual(localizedBody, body, `${locale} body must not fall back to English`);
+    }
+  }
+});

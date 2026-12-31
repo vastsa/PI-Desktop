@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The confirmation before regenerating or resending now says that workspace
+  files are not reverted, describes the deleted session artifacts as the file
+  copies of the replaced reply and its following messages, and labels its
+  confirm button Replace and continue (#3313).
 - WebUI and remote host connections recover by themselves: a connection that
   died silently after sleep or a network switch is noticed and replaced, coming
   back to the page reconnects at once, a page opened before Desktop is reachable
