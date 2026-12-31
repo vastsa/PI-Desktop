@@ -160,9 +160,17 @@ Additional constraints:
 | `id` | `string` | yes | — | Unique Expert id within the plugin (`EXPERT_ID_PATTERN`). |
 | `label` | `string` | yes | — | Non-empty display label shown in the `+` menu, toolbar chip, and hover card. |
 | `description` | `string` | no | — | Short explanation shown on the hover card and menu tooltip. |
+| `i18n` | `Record<string, { label?: string; description?: string }>` | no | — | Display-only translations shared across versions. |
 | `avatar` | `string` | no | monogram | Plugin-relative avatar path (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `<= 256 KiB`). |
 | `latest` | `string` | yes | — | Version offered to new sessions; must be an own key in `versions`. |
 | `versions` | `Record<string, PluginExpertVersionContrib>` | yes | — | 1..16 version definitions. |
+
+The host selects `zh-CN` for `zh`, `zh-CN`, `zh-Hans`, `zh-SG` and their
+supported variants, and `en` otherwise. Each missing or blank Expert field
+falls back to its untranslated value. The source plugin name follows the
+[manifest localization rules](02-plugin-manifest-schema.md#31-localized-labels-i18n).
+Changing language refreshes the catalog and active session without changing
+the binding, runtime label, prompts or permissions.
 
 ### 2.3 `PluginExpertVersionContrib`
 

@@ -3029,6 +3029,7 @@ fn expert_contribution_requires_agent_expert_permission_and_derives_capability()
     let experts = json!([{
         "id": "rust-reviewer",
         "label": "Rust Reviewer",
+        "i18n": {"en": {"label": "Review"}, "zh-CN": {"description": "检查代码"}},
         "latest": "1.0.0",
         "versions": {
             "1.0.0": { "prompt": "Review Rust code" }
@@ -3041,10 +3042,24 @@ fn expert_contribution_requires_agent_expert_permission_and_derives_capability()
         "expected agent.expert error, got: {err}"
     );
 
-    write_expert_plugin(&pkg, json!(["agent.expert"]), experts);
+    write_expert_plugin(&pkg, json!(["agent.expert"]), experts.clone());
     let manifest = PluginManager::read_manifest(&pkg).unwrap();
     let caps = permissions::derive_capabilities(&manifest);
     assert!(caps.iter().any(|c| c == "experts"));
+
+    for invalid in [
+        json!([]),
+        json!({"en": null}),
+        json!({"en": {"label": 42}}),
+        json!({"fr": {"description": []}}),
+        json!({"constructor": {}}),
+    ] {
+        let mut malformed = experts.clone();
+        malformed[0]["i18n"] = invalid;
+        write_expert_plugin(&pkg, json!(["agent.expert"]), malformed);
+        let err = PluginManager::read_manifest(&pkg).unwrap_err();
+        assert!(err.to_string().contains("i18n"), "{err}");
+    }
 }
 
 #[test]

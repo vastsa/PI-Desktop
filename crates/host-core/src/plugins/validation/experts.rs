@@ -745,6 +745,41 @@ fn validate_roles_and_checks(
     Ok(())
 }
 
+fn validate_expert_translation(value: &Value, path: &str) -> Result<()> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| anyhow!("PLUGIN_INVALID: {path} must be an object"))?;
+    for (key, text) in fields {
+        if !matches!(key.as_str(), "label" | "description") {
+            bail!("PLUGIN_INVALID: {path} has unknown field {key}");
+        }
+        if !text.is_string() {
+            bail!("PLUGIN_INVALID: {path}.{key} must be a string");
+        }
+    }
+    Ok(())
+}
+
+fn validate_expert_display(id: &str, obj: &Map<String, Value>) -> Result<()> {
+    let label = obj.get("label").and_then(Value::as_str).unwrap_or("");
+    if label.trim().is_empty() {
+        bail!("PLUGIN_INVALID: expert {id} requires non-empty label");
+    }
+    let Some(raw) = obj.get("i18n") else {
+        return Ok(());
+    };
+    let translations = raw
+        .as_object()
+        .ok_or_else(|| anyhow!("PLUGIN_INVALID: expert {id}.i18n must be an object"))?;
+    for (locale, entry) in translations {
+        if locale.trim().is_empty() || is_forbidden_js_key(locale) {
+            bail!("PLUGIN_INVALID: expert {id}.i18n has invalid locale {locale}");
+        }
+        validate_expert_translation(entry, &format!("expert {id}.i18n.{locale}"))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(
     root: &Path,
     manifest: &PluginManifest,
@@ -778,14 +813,7 @@ pub(crate) fn validate(
         if !seen_ids.insert(id.to_string()) {
             bail!("PLUGIN_INVALID: duplicate expert id {id}");
         }
-        let label = obj
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if label.is_empty() {
-            bail!("PLUGIN_INVALID: expert {id} requires non-empty label");
-        }
+        validate_expert_display(id, obj)?;
         if let Some(avatar_val) = obj.get("avatar").filter(|v| !v.is_null()) {
             check_avatar_asset(
                 root,

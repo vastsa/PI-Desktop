@@ -3,7 +3,17 @@
   "id": "pi.expert-cn-studio",
   "name": "中文专家套件",
   "version": "1.0.0",
-  "description": "内置中文会话专家插件：包含 6 字名称专家（安全审计专家，验证 5 字截断）与 4 字名称专家（代码助手），支持私有工具、独立状态与双模式运行。",
+  "description": "内置中文会话专家插件，提供安全审计与代码协助。",
+  "i18n": {
+    "en": {
+      "name": "Chinese Expert Studio",
+      "description": "Bundled Chinese Session Expert plugin with security auditing and code assistance."
+    },
+    "zh-CN": {
+      "name": "中文专家套件",
+      "description": "内置中文会话专家插件，提供安全审计与代码协助。"
+    }
+  },
   "author": "PI-Desktop",
   "main": "main.js",
   "permissions": ["agent.expert"],
@@ -14,7 +24,17 @@
       {
         "id": "cn-sec-auditor",
         "label": "安全审计专家",
-        "description": "专注鉴权、依赖漏洞与安全合规审计（6 字名称，用于体验头像+5 字截断与小窗口模式）。",
+        "description": "专注于鉴权、依赖漏洞与安全合规审计。",
+        "i18n": {
+          "en": {
+            "label": "Security Auditor",
+            "description": "Reviews authentication, dependency vulnerabilities, and security compliance."
+          },
+          "zh-CN": {
+            "label": "安全审计专家",
+            "description": "专注于鉴权、依赖漏洞与安全合规审计。"
+          }
+        },
         "avatar": "assets/cn-sec-auditor.svg",
         "latest": "1.0.0",
         "versions": {
@@ -49,7 +69,17 @@
       {
         "id": "cn-code-helper",
         "label": "代码助手",
-        "description": "日常重构与代码评审专家（4 字名称，在工具栏完整显示不截断）。",
+        "description": "协助日常重构与代码评审。",
+        "i18n": {
+          "en": {
+            "label": "Code Assistant",
+            "description": "Helps with everyday refactoring and code reviews."
+          },
+          "zh-CN": {
+            "label": "代码助手",
+            "description": "协助日常重构与代码评审。"
+          }
+        },
         "latest": "1.0.0",
         "versions": {
           "1.0.0": {

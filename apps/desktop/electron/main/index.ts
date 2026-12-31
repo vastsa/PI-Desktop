@@ -891,7 +891,7 @@ const sidecarRuntime = createSidecarRuntime({
 });
 emitAgentEvent = sidecarRuntime.emitAgentEvent;
 expertServices = createExpertServices({
-  plugins, getHost, pluginActiveInProject, emitAgentEvent, logger, dataDir,
+  plugins, getHost, pluginActiveInProject, emitAgentEvent, logger, dataDir, getLocale: () => mainState.updaterLocale,
   onExpertsChanged: (payload) => sendToRenderer(IPC.event.expertsChanged, payload),
 });
 pluginServices.setExpertHooks({ handleStateCall: expertServices.handleStateBrokerCall, onPluginUnload: (pluginId) => { void expertServices?.instances.evictPlugin(pluginId); } });

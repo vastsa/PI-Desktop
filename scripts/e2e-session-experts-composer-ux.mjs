@@ -1274,7 +1274,7 @@ async function main() {
     await moveMouseTo(renderer, 15, 15);
     await sleep(240);
 
-    // 6b: Open fresh Draft and inspect built-in image avatar (`pi.expert-cn-studio:cn-sec-auditor` has SVG `<img>`, `cn-code-helper` uses monogram fallback `代`)!
+    // 6b: The fallback monogram uses the localized name, not the plugin's original label.
     await clickTopNewTask(renderer);
     await clearComposerInput(renderer);
     await openPlusMenu(renderer);
@@ -1317,22 +1317,26 @@ async function main() {
         cardOpen: Boolean(card && card.classList.contains("is-open")),
         hasCardImg: Boolean(img && img.getAttribute("src")?.startsWith("data:image/svg+xml;base64,")),
         cardName: card?.querySelector('[data-testid="composer-expert-card-name"]')?.textContent?.trim() || "",
+        plugin: card?.querySelector(".composer-expert-card-plugin")?.textContent,
+        description: card?.querySelector('[data-testid="composer-expert-card-desc"]')?.textContent,
         cardModes: [...(card?.querySelectorAll(".composer-expert-card-mode-pill") ?? [])].map((e) => e.textContent.trim()),
       };
     });
     check(
-      "6b. Built-in Expert image avatar renders `<img>` in `+` submenu, toolbar chip, and Hover Card while avatar-less Expert falls back to monogram",
+      "6b. The English Expert picker and card use localized text and monograms alongside image avatars",
       Boolean(
         avatarSubmenuAudit.hasImageInMenu &&
           avatarSubmenuAudit.imgKind === "image" &&
           avatarSubmenuAudit.fallbackKind === "fallback" &&
-          avatarSubmenuAudit.fallbackText === "代" &&
+          avatarSubmenuAudit.fallbackText === "C" &&
           chipImage &&
           chipImage.src.startsWith("data:image/svg+xml;base64,") &&
           chipImage.complete &&
           cardImgAudit.cardOpen &&
           cardImgAudit.hasCardImg &&
-          cardImgAudit.cardName === "安全审计专家" &&
+          cardImgAudit.cardName === "Security Auditor" &&
+          cardImgAudit.plugin?.includes("Chinese Expert Studio") &&
+          cardImgAudit.description?.includes("authentication") &&
           cardImgAudit.cardModes.length === 2,
       ),
       JSON.stringify({ avatarSubmenuAudit, chipImgOk: Boolean(chipImage?.complete), cardImgAudit }),
