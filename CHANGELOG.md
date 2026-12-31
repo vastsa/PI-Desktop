@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Dragging the sidebar edge is smoother with many sessions. Pressing Escape
+  also restores both columns when the work panel lent space to the sidebar.
+
 - WebUI and remote host connections recover by themselves: a connection that
   died silently after sleep or a network switch is noticed and replaced, coming
   back to the page reconnects at once, a page opened before Desktop is reachable

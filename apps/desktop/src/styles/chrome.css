@@ -508,6 +508,10 @@
   min-width: var(--ds-sidebar-width);
 }
 
+.sidebar[data-resizing] > :is(.sidebar-header, .sidebar-body) {
+  min-width: 100%;
+}
+
 .sidebar-rail {
   width: 56px;
   flex: 0 0 56px;
