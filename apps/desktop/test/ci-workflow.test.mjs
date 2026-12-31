@@ -520,3 +520,16 @@ test("GitHub releases trigger the CNB mirror pipeline with a JSON payload", () =
     "JSON payload must not interpolate the release tag through YAML string escaping",
   );
 });
+
+test("publishing a release starts the CNB mirror without relying on the release event", () => {
+  const { mirror } = parse(releaseWorkflowSource).jobs;
+  assert.equal(mirror.needs, "publish");
+  assert.equal(mirror.if, "startsWith(github.ref, 'refs/tags/v')");
+  assert.equal(mirror.uses, "./.github/workflows/mirror-to-cnb.yml");
+  assert.deepEqual(mirror.with, { tag: "${{ github.ref_name }}" });
+  assert.deepEqual(mirror.secrets, { CNB_MIRROR_TOKEN: "${{ secrets.CNB_MIRROR_TOKEN }}" });
+
+  const { on } = parse(mirrorToCnbWorkflowSource);
+  assert.equal(on.workflow_call.inputs.tag.required, true);
+  assert.equal(on.workflow_call.secrets.CNB_MIRROR_TOKEN.required, true);
+});

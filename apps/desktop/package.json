@@ -96,6 +96,7 @@
         "repo": "PI-Desktop"
       }
     ],
+    "afterPack": "../../scripts/verify-windows-distribution.cjs",
     "extraMetadata": {
       "piDistribution": "installed"
     },

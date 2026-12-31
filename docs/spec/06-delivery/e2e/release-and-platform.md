@@ -442,8 +442,8 @@
   `vastsa/PI-Desktop`; the CNB pipeline at `aixk/Pi-Desktop` listens for
   `api_trigger_mirror`; a GitHub Release tag such as `vX.Y.Z` exists with
   uploaded artifacts.
-- **Steps**: 1) Publish or edit that GitHub Release, or dispatch
-  `mirror-to-cnb.yml` with the same tag. 2) Inspect the Actions log for the
+- **Steps**: 1) Push a release tag and let `release.yml` finish, edit that
+  GitHub Release, or dispatch `mirror-to-cnb.yml` with the same tag. 2) Inspect the Actions log for the
   resolved tag and the POST to `api.cnb.cool`. 3) Confirm the CNB pipeline
   starts with `MIRROR_TAGS` equal to that tag.
 - **Expected**: The job runs only on `vastsa/PI-Desktop`. Manual dispatch

@@ -289,8 +289,8 @@ lane fails before upload if its own feed is missing.
 
 ### 4.4 CNB mirror trigger
 
-After `softprops/action-gh-release` publishes or updates a GitHub Release,
-`.github/workflows/mirror-to-cnb.yml` starts the CNB pipeline at
+After the `publish` job creates or updates a GitHub Release, `release.yml`
+calls `.github/workflows/mirror-to-cnb.yml`, which starts the CNB pipeline at
 `aixk/Pi-Desktop`. GitHub Release remains the canonical artifact source; CNB
 is a copy of the same tag for users who pull from
 https://cnb.cool/aixk/Pi-Desktop.
@@ -298,8 +298,10 @@ https://cnb.cool/aixk/Pi-Desktop.
 The job:
 
 - runs only on `vastsa/PI-Desktop`
-- fires on `release` `published` / `edited`, and on `workflow_dispatch` with
-  an explicit tag such as `v0.14.6`
+- is called by the tag workflow, because GitHub raises no `release` event for a
+  release created with that workflow's own `GITHUB_TOKEN`
+- also fires on `release` `published` / `edited` by a person, and on
+  `workflow_dispatch` with an explicit tag such as `v0.14.6`
 - sends event `api_trigger_mirror` and `MIRROR_TAGS` set to that tag
 - uses repository secret `CNB_MIRROR_TOKEN` (already configured) and fails
   closed if the secret is empty
@@ -588,9 +590,11 @@ Linux:   pnpm --filter @pi-desktop/desktop dist:linux -- --x64|--arm64
 
 All three platforms use `scripts/build-desktop-release.mjs`. It consumes
 pnpm's leading `--` so electron-builder sees the architecture, macOS signing
-and notarization options, and Windows distribution flags. On Windows, check the
-`package.json` inside each `resources/app.asar`: NSIS must report `installed`,
-the portable ZIP `zip`, and the standalone portable EXE `portable`.
+and notarization options, and Windows distribution flags. On Windows, the
+`package.json` inside each `resources/app.asar` must report `installed` for
+NSIS, `zip` for the portable ZIP, and `portable` for the standalone portable
+EXE. The `afterPack` hook `scripts/verify-windows-distribution.cjs` reads that
+value from every packed archive and fails the build on a mismatch.
 
 The macOS packages include `bin/pi-desktop-host-core` built for their runner
 architecture; the Linux packages do the same on their native x64 and arm64
