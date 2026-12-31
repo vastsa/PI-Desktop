@@ -112,5 +112,33 @@
     return copied;
   }
 
-  window.LanKit = { el, icon, copyText };
+  const MENU_GAP = 6;
+  const MENU_EDGE = 8;
+  /** Below this height a menu opens on whichever side of its control has more room. */
+  const MENU_ROOM = 320;
+  const pointed = window.matchMedia("(min-width: 768px) and (hover: hover) and (pointer: fine)");
+
+  /**
+   * With a mouse in a roomy window, hang a visible panel from the control that
+   * opened it. Everywhere else the stylesheet places it. Returns whether it hangs.
+   */
+  function anchor(panel, opener) {
+    const rect = pointed.matches && opener?.isConnected ? opener.getBoundingClientRect() : null;
+    const hangs = Boolean(rect?.width);
+    panel.classList.toggle("anchored", hangs);
+    for (const side of ["top", "right", "bottom", "left", "maxHeight"]) panel.style[side] = "";
+    if (!hangs) return false;
+    const below = window.innerHeight - rect.bottom - MENU_GAP - MENU_EDGE;
+    const above = rect.top - MENU_GAP - MENU_EDGE;
+    const up = below < MENU_ROOM && above > below;
+    if (up) panel.style.bottom = `${window.innerHeight - rect.top + MENU_GAP}px`;
+    else panel.style.top = `${rect.bottom + MENU_GAP}px`;
+    panel.style.maxHeight = `${Math.min(560, up ? above : below)}px`;
+    const width = panel.offsetWidth;
+    const fits = rect.left + width + MENU_EDGE <= window.innerWidth;
+    panel.style.left = `${Math.max(MENU_EDGE, fits ? rect.left : rect.right - width)}px`;
+    return true;
+  }
+
+  window.LanKit = { el, icon, copyText, anchor };
 })();

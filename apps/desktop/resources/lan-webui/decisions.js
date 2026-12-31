@@ -93,8 +93,10 @@
         return values.length ? values : null;
       });
       const answer = (values) => call("input/respond", { inputId: request.inputId, answers: values, context: { requestId: newKey() } });
+      // One question is the card's own title; several share a general one.
+      const single = request.questions.length === 1;
       return card("input", request, {
-        title: t("questionTitle"),
+        title: single ? request.questions[0].question : t("questionTitle"),
         body: (sync) => request.questions.map(({ question, options, multiSelect }, index) => {
           const draft = drafts[index];
           const inputs = [];
@@ -108,8 +110,8 @@
             }
             sync();
           });
-          return el("fieldset", { class: "decision-question" }, [
-            el("legend", { text: question }),
+          return el("fieldset", { class: "decision-question", "aria-labelledby": single ? "decision-input-title" : null }, [
+            single ? null : el("legend", { text: question }),
             ...options.map(({ label, description }, position) => {
               const input = el("input", { id: `answer-${index}-${position}`, type: multiSelect ? "checkbox" : "radio", name: `answer-${index}` });
               inputs.push(input);

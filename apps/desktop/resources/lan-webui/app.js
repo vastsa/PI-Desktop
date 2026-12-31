@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-  const { el, icon, copyText } = window.LanKit;
+  const { el, icon, copyText, anchor } = window.LanKit;
   const TEMP = "__temporary__";
   const RECENT_LIMIT = 5;
   const PENDING_TTL = 30_000;
@@ -448,24 +448,28 @@
 
   // ---------- sheet ----------
   let sheetReturn = null;
-  function presentSheet(title, children, opener) {
+  /** `menuFor` is the control a list of choices hangs from in a mouse-driven window. */
+  function presentSheet(title, children, opener, menuFor = null) {
     if (opener) sheetReturn = opener;
     document.getElementById("sheet-title").textContent = title;
     document.getElementById("sheet-actions").replaceChildren(...children);
     sheetPanel.style.translate = "";
     sheet.hidden = false;
+    // Measured in the menu's own size, then kept only if there is a control to hang from.
+    sheet.classList.add("menu");
+    sheet.classList.toggle("menu", anchor(sheetPanel, menuFor));
   }
   function openSheet(title, actions, opener) {
     presentSheet(title, [
       ...actions.map((action) => el("button", {
         type: "button",
-        class: action.danger ? "danger" : "",
+        class: [action.danger ? "danger" : "", action.divided ? "divided" : ""].filter(Boolean).join(" "),
         "aria-current": action.current ? "true" : null,
         onclick: () => { closeSheet(false); action.run(); },
-      }, [icon(action.icon), el("span", { class: "sheet-label", text: action.label })])),
+      }, [icon(action.icon), el("span", { class: "sheet-label", text: action.label }), action.current && action.icon !== "check" ? icon("check", "sm") : null])),
       el("button", { type: "button", class: "cancel", text: t("cancel"), onclick: () => closeSheet() }),
-    ], opener || document.activeElement);
-    document.querySelector("#sheet-actions button")?.focus();
+    ], opener || document.activeElement, actions.length > 1 ? opener : null);
+    (sheet.querySelector("#sheet-actions [aria-current]") ?? sheet.querySelector("#sheet-actions button"))?.focus();
   }
   function closeSheet(restoreFocus = true) {
     sheet.hidden = true;
@@ -503,6 +507,22 @@
   sheetPanel.addEventListener("touchend", endDrag);
   sheetPanel.addEventListener("touchcancel", endDrag);
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) closeSheet(); });
+  // A menu moves with the arrow keys, and Tab stays inside the open sheet.
+  sheet.addEventListener("keydown", (event) => {
+    const controls = [...sheetPanel.querySelectorAll("button, input")].filter((node) => node.offsetParent && !node.disabled);
+    const at = controls.indexOf(document.activeElement);
+    const arrow = document.activeElement?.tagName === "INPUT" ? undefined
+      : { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: controls.length - 1 }[event.key];
+    const next = event.key === "Tab" ? at + (event.shiftKey ? -1 : 1) : arrow;
+    if (next === undefined || !controls.length) return;
+    event.preventDefault();
+    controls[(next + controls.length) % controls.length].focus();
+  });
+  // A menu belongs beside its control; a new window size moves that control.
+  window.addEventListener("resize", () => { if (sheet.classList.contains("menu") && !sheet.hidden) closeSheet(); });
+  /** Join groups of actions; each group after the first starts with a divider. */
+  const grouped = (...groups) => groups.filter((group) => group.length)
+    .flatMap((group, index) => group.map((action, place) => ({ ...action, divided: index > 0 && place === 0 })));
 
   function organize(kind, item, patch) {
     if (!state.online) return notify(errorText("NETWORK"));
@@ -548,7 +568,7 @@
     return [
       { icon: "pencil", label: t("rename"), run: () => openRename(kind, item, label) },
       { icon: item.pinned ? "unpin" : "pin", label: item.pinned ? t("unpin") : t("pin"), run: () => void organize(kind, item, { pinned: !item.pinned }) },
-      { icon: item.archived ? "restore" : "archive", label: item.archived ? t("restore") : t("archive"), danger: !item.archived, run: () => void organize(kind, item, { archived: !item.archived }) },
+      { icon: item.archived ? "restore" : "archive", label: item.archived ? t("restore") : t("archive"), run: () => void organize(kind, item, { archived: !item.archived }) },
     ];
   }
 
@@ -560,6 +580,11 @@
       el("span", { class: "meta-text", text: entry.text }),
     ]);
   }
+  /** A list repeats the scope on every row, so only its name is shown there. */
+  const rowScope = (session) => {
+    const scope = scopeMeta(session);
+    return scope && { text: scope.text, class: scope.class };
+  };
   function flags(item) {
     return [
       item.pinned ? { icon: "pin", text: t("pinned") } : null,
@@ -614,8 +639,9 @@
   }, icon("more"));
 
   function searchField(key) {
+    const hint = t(key === "home" ? "searchHome" : "searchSessions");
     const search = el("input", {
-      id: "list-search", type: "search", placeholder: t("search"), "aria-label": t("search"),
+      id: "list-search", type: "search", placeholder: hint, "aria-label": hint,
       value: state.query[key], enterkeyhint: "search", autocomplete: "off",
     });
     const clear = el("button", {
@@ -662,7 +688,7 @@
     const title = item.title || t("untitled");
     return row({
       title,
-      meta: [sessionStatus(item.status), showScope ? scopeMeta(item) : null, modeMeta(item), ...flags(item), item.readOnly ? { icon: "laptop", text: t("readOnly") } : null].filter(Boolean),
+      meta: [sessionStatus(item.status), showScope ? rowScope(item) : null, modeMeta(item), ...flags(item), item.readOnly ? { icon: "laptop", text: t("readOnly") } : null].filter(Boolean),
       time: when(item.updatedAt),
       onOpen: () => go(`#/s/${enc(item.id)}`),
       actions: organizeActions("sessions", item),
@@ -795,13 +821,14 @@
   function steps(run, open) {
     if (run.length === 1) return message(run[0]);
     const tools = run.filter((item) => item.role === "tool");
+    const failed = tools.filter((item) => item.failed).length;
     const names = [...new Set(tools.map((item) => item.text).filter(Boolean))];
     const details = el("details", { class: "steps", open: open.has(run[0].id) }, [
       el("summary", {}, [
         icon("tool", "sm"),
         el("span", { class: "steps-count", text: tools.length === 1 ? t("oneStep") : t("steps", { count: tools.length }) }),
         el("span", { class: "steps-names", text: names.join(", ") }),
-        tools.some((item) => item.failed) ? el("span", { class: "tool-failed", text: t("stepFailed") }) : null,
+        failed ? el("span", { class: "tool-failed", text: t("stepsFailed", { count: failed }) }) : null,
         icon("chevron", "sm"),
       ]),
       el("div", { class: "steps-list" }, run.map((item) => message(item))),
@@ -983,9 +1010,8 @@
     Object.assign(chatState, { keys, pendingTexts: new Set(pending.map((entry) => entry.text)), hadLive: Boolean(conversation.liveText) });
     if (!items.length && !pending.length && !conversation.liveText && !running) {
       messages.append(el("div", { class: "chat-empty" }, [
-        icon(session.projectId ? "folder" : "temporary", "lg"),
-        el("p", { class: "chat-empty-title", text: session.projectId ? session.projectLabel || state.projects.get(session.projectId) || "" : t("temporary") }),
-        conversation.modelLabel ? el("p", { class: "chat-empty-sub", text: conversation.modelLabel }) : null,
+        el("span", { class: "mascot", "aria-hidden": "true" }),
+        el("p", { class: "chat-empty-title" }, compose.greeting(session.projectId ? session.projectLabel || state.projects.get(session.projectId) || t("projects") : null)),
       ]));
     }
 
@@ -1040,7 +1066,7 @@
         !conversation.canSelectModel && conversation.modelLabel ? { text: conversation.modelLabel, class: "model" } : null,
         sessionStatus(conversation.waiting ? "waiting" : running ? "running" : session.status),
       ].filter(Boolean),
-      actions: [contextCard.button(sessionId), moreButton(title, [...organizeActions("sessions", session), ...sessionActions(session)])],
+      actions: [contextCard.button(sessionId), moreButton(title, grouped(...sessionActions(session), organizeActions("sessions", session)))],
     });
     const jump = el("button", {
       id: "jump-latest",
@@ -1196,6 +1222,7 @@
     ]);
   }
 
+  const desk = window.matchMedia("(min-width: 1024px) and (hover: hover) and (pointer: fine)");
   async function render(options = {}) {
     if (!state.me) return;
     const token = ++state.renderToken;
@@ -1220,8 +1247,12 @@
         const saved = options.restoreScroll ? state.scroll.get(routeKey(location.hash)) : undefined;
         window.scrollTo(0, saved ?? 0);
       }
-      // Move screen-reader focus to the new page title, never into a field.
+      // Move screen-reader focus to the new page title; a field would open a phone's keyboard.
       if (changed) document.getElementById("view-title")?.focus({ preventScroll: true });
+      // Beside a keyboard the page's one field is ready to type in. A live refresh
+      // may be what first shows a page, but never takes focus on one already shown.
+      const field = sheet.hidden && desk.matches && (route.view === "compose" ? "compose-input" : route.view === "home" && !route.archived ? "list-search" : "");
+      if (field && (changed || (!options.refresh && document.activeElement === document.body))) document.getElementById(field)?.focus({ preventScroll: true });
       syncScrolled();
     } catch (error) {
       if (token !== state.renderToken) return;
@@ -1248,8 +1279,9 @@
       : el("button", { type: "button", class: "icon-btn back", "aria-label": t("back"), onclick: () => back("#/") }, icon("back"));
     const parts = route.view === "compose"
       ? [
-          el("div", { class: "header" }, [backButton, el("div", { class: "header-title center" }, [block("heading"), block("sub")])]),
+          el("div", { class: "header compose-bar" }, backButton),
           el("div", { class: "compose-hero" }, [block("avatar"), block("title-lg")]),
+          el("div", { class: "chat-dock compose-dock" }, block("composer-shape")),
         ]
       : route.view === "chat"
       ? [
@@ -1271,6 +1303,13 @@
     const value = /^#pair=([0-9]{6})$/.exec(location.hash)?.[1] ?? "";
     history.replaceState(history.state, "", location.pathname + location.search);
     return value;
+  }
+
+  /** A name Desktop's device list can tell apart; iPadOS calls itself a Mac. */
+  function deviceName() {
+    const found = /iPhone|iPad|Android|Macintosh|Windows|Linux/.exec(navigator.userAgent)?.[0];
+    if (found !== "Macintosh") return found ?? "Browser";
+    return navigator.maxTouchPoints > 1 ? "iPad" : "Mac";
   }
 
   function showPair(message, prefill = "") {
@@ -1306,7 +1345,7 @@
       id: "pair-code", class: "code", inputmode: "numeric", autocomplete: "one-time-code",
       maxlength: "32", required: true, value: prefill, placeholder: "000000", "aria-describedby": "pair-status",
     });
-    const label = el("input", { id: "pair-label", maxlength: "60", autocomplete: "off", value: /iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] || "Browser" });
+    const label = el("input", { id: "pair-label", maxlength: "60", autocomplete: "off", value: deviceName() });
     const status = el("p", { id: "pair-status", class: "pair-status", role: "status", text: message || "" });
     const submit = el("button", { type: "submit", class: "primary", text: t(password ? "signIn" : "pairSubmit") });
     const form = el("form", { class: "pair" }, [

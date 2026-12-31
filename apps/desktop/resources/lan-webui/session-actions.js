@@ -60,21 +60,23 @@
       ], opener());
     });
 
+    /** Groups for the menu: what the conversation shows, then what changes its course. */
     return (session) => {
       if (!online()) return [];
       const opener = () => document.querySelector(".header [aria-haspopup='dialog']:last-child");
-      return [
+      return [[
         supports("workspace/reviewChanges") ? { icon: "diff", label: t("changes"), run: () => changes(session.id, opener) } : null,
         supports("backgroundTask/list") ? { icon: "terminal", label: t("work"), run: () => work(session.id, opener) } : null,
-        session.mode === "plan" && supports("task/exitPlan") ? { icon: "logout", label: t("planExit"), run: () => void change(() => call("task/exitPlan", { sessionId: session.id }), () => t("planExited")) } : null,
         supports("browser/getFrame") ? { icon: "globe", label: t("browser"), run: () => browse(session.id, opener) } : null,
         supports("plugin/views") ? { icon: "plug", label: t("pluginPages"), run: () => void plugins(session.id, opener) } : null,
         // Browsers offer the microphone only to encrypted pages.
         window.isSecureContext && supports("voice/livePrepare") ? { icon: "mic", label: t("voiceCall"), run: () => location.assign(`/settings.html#voice=${encodeURIComponent(session.id)}`) } : null,
+      ], [
+        session.mode === "plan" && supports("task/exitPlan") ? { icon: "logout", label: t("planExit"), run: () => void change(() => call("task/exitPlan", { sessionId: session.id }), () => t("planExited")) } : null,
+        supports("goal/setStatus") ? { icon: "target", label: t("goal"), run: () => void goal(session, opener)() } : null,
         supports("session/moveProject") ? { icon: "folder", label: t("moveTo"), run: () => void move(session, opener)() } : null,
-        supports("goal/setStatus") ? { icon: "check", label: t("goal"), run: () => void goal(session, opener)() } : null,
         session.isolated && supports("worktree/merge") ? { icon: "branch", label: t("mergeAction"), run: () => void merge(session, opener)() } : null,
-      ].filter(Boolean);
+      ]].map((group) => group.filter(Boolean));
     };
   };
 })();

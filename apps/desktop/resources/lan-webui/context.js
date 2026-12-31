@@ -134,17 +134,19 @@
           render();
         },
       }) : null;
+      // The root tells files apart only when the conversation touched several.
+      const manyRoots = new Set(changes.files.map((file) => file.root)).size > 1;
       const list = el("ul", { id: "context-changes", class: "context-changes-list" }, rows.map((file) => {
         const segments = file.path.split("/");
         const name = segments.pop() || file.path;
         const dir = segments.join("/");
-        const root = file.root;
+        const root = manyRoots ? file.root : null;
         const meta = [
           dir ? el("span", { class: "context-change-dir", dir: "auto", text: dir }) : null,
           dir && root ? el("span", { class: "context-change-sep", text: "·" }) : null,
           root ? el("span", { class: "context-change-root", dir: "auto", text: root }) : null,
         ].filter(Boolean);
-        return el("li", { class: "context-change", title: [root, file.path].filter(Boolean).join(" · ") }, [
+        return el("li", { class: "context-change", title: [file.root, file.path].filter(Boolean).join(" · ") }, [
           el("span", { class: "context-change-text" }, [
             el("span", { class: "context-change-name", dir: "auto", text: name }),
             meta.length ? el("span", { class: "context-change-meta" }, meta) : null,
@@ -152,8 +154,8 @@
           el("span", {
             class: "context-change-counts", "aria-label": t("contextChangeCounts", { additions: file.additions, deletions: file.deletions }),
           }, [
-            el("span", { class: "diff-add", text: `+${file.additions}` }),
-            el("span", { class: "diff-del", text: `−${file.deletions}` }),
+            file.additions ? el("span", { class: "diff-add", text: `+${file.additions}` }) : null,
+            file.deletions ? el("span", { class: "diff-del", text: `−${file.deletions}` }) : null,
           ]),
         ]);
       }));

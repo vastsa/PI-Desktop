@@ -28,6 +28,13 @@
       for (const id of [routeProject, state.composeProject]) if (id && usable(projects, id)) return id;
       return projects[0]?.id ?? temp;
     }
+    /** `project` is null for a temporary conversation. */
+    function greeting(project) {
+      if (project === null) return [t("composeGreetingTemporary")];
+      const [before, after] = t("composeGreetingProject", { project: "\n" }).split("\n");
+      // A name moves to the next line whole instead of breaking at its hyphens.
+      return [before, el("span", { class: "greeting-name", text: project }), after];
+    }
     const draftText = () => state.drafts.get(DRAFT) ?? "";
     const ready = () => Boolean(draftText().trim()) || deps.attachmentDraft.list(DRAFT).length > 0;
 
@@ -46,47 +53,43 @@
       const label = projectId === temp ? t("temporary") : projects.find((project) => project.id === projectId).label;
       const route = state.route;
 
-      // The bar names the app and where the conversation will run; one tap switches it.
+      // Where the conversation will run sits on the prompt it applies to; one tap switches it.
       const choose = (opener) => deps.openSheet(t("newIn"), [
-        { icon: "temporary", label: t("temporary"), run: () => deps.replaceRoute(`#/new/${enc(temp)}`) },
-        ...projects.map((project) => ({ icon: "folder", label: project.label, run: () => deps.replaceRoute(`#/new/${enc(project.id)}`) })),
+        { icon: "temporary", label: t("temporary"), current: projectId === temp, run: () => deps.replaceRoute(`#/new/${enc(temp)}`) },
+        ...projects.map((project) => ({ icon: "folder", label: project.label, current: projectId === project.id, run: () => deps.replaceRoute(`#/new/${enc(project.id)}`) })),
       ], opener);
       const head = el("header", { class: "header compose-bar" }, [
         deps.menuButton(),
-        el("div", { class: "header-title center" }, el("button", {
-          id: "compose-project", type: "button", class: "compose-switch", "aria-haspopup": "dialog",
-          "aria-label": t("chooseProject", { name: label }),
-          onclick: (event) => choose(event.currentTarget),
-        }, [
-          el("span", { class: "compose-brand", text: t("appTitle") }),
-          el("span", { class: "compose-scope" }, [icon(projectId === temp ? "temporary" : "folder", "xs"), el("span", { text: label }), icon("chevron", "xs")]),
-        ])),
+        el("span", { class: "compose-brand", text: t("appTitle") }),
         el("span", { class: "header-spacer" }),
       ]);
-      const greeting = projectId === temp ? t("composeGreetingTemporary") : t("composeGreetingProject", { project: label });
+      const where = el("button", {
+        id: "compose-project", type: "button", class: "model-trigger compose-switch", "aria-haspopup": "dialog",
+        "aria-label": t("chooseProject", { name: label }),
+        onclick: (event) => choose(event.currentTarget),
+      }, [icon(projectId === temp ? "temporary" : "folder", "sm"), el("span", { class: "compose-scope", text: label }), icon("chevron", "xs")]);
       const hero = el("section", { class: "compose-hero" }, [
         el("span", { class: "mascot", "aria-hidden": "true" }),
-        el("h1", { id: "view-title", tabindex: "-1", class: "compose-greeting", text: greeting }),
+        el("h1", { id: "view-title", tabindex: "-1", class: "compose-greeting" }, greeting(projectId === temp ? null : label)),
       ]);
 
       const input = el("textarea", {
-        id: "compose-input", rows: "1", "aria-label": t("composer"), placeholder: t("composer"),
+        id: "compose-input", rows: "1", "aria-label": t("composer"), placeholder: t("composePlaceholder"),
         enterkeyhint: "send", autocapitalize: "sentences",
       });
       input.value = draftText();
       const files = deps.attachmentDraft.controls(DRAFT, deps.limits, () => state.route === route && state.online && !busy);
-      files.add?.replaceChildren(icon("plus"));
       const model = el("button", {
         id: "compose-model", type: "button", class: "model-trigger", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("selectModel"), onclick: () => void start("model"),
       }, [el("span", { text: t("selectModel") }), icon("chevron", "xs")]);
       // Levels depend on the model the conversation will run, so choose them there.
       const thinking = el("button", {
-        id: "compose-thinking", type: "button", class: "model-trigger thinking-trigger", "aria-haspopup": "dialog", "data-mutation": "",
+        id: "compose-thinking", type: "button", class: "model-trigger thinking-trigger unset", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("selectThinking"), onclick: () => void start("thinking"),
       }, [icon("bulb", "xs"), el("span", { text: t("selectThinking") }), icon("chevron", "xs")]);
       const task = state.link?.supports("task/enterPlan") ? el("button", {
-        id: "compose-task", type: "button", class: "model-trigger task-trigger", "aria-haspopup": "dialog", "data-mutation": "",
+        id: "compose-task", type: "button", class: "model-trigger task-trigger unset", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("task"), onclick: () => void start("task"),
       }, [icon("target", "xs"), el("span", { text: t("task") }), icon("chevron", "xs")]) : null;
       const send = el("button", {
@@ -141,15 +144,17 @@
         }
       }
 
-      const composer = el("div", { class: "composer compose-pill" }, [files.tray, files.add, input, send]);
+      // The same card a conversation has, so nothing moves when this one becomes one.
+      const composer = el("div", { class: "composer has-model-picker" }, [
+        files.tray, input,
+        el("div", { class: "composer-pickers" }, [model, thinking, task]),
+        el("div", { class: "actions" }, [files.add, send]),
+      ]);
       setTimeout(fit, 0);
       sync();
-      return deps.show("compose", head, hero, el("div", { class: "chat-dock compose-dock" }, [
-        el("div", { class: "compose-meta" }, [model, thinking, task]),
-        composer,
-      ]));
+      return deps.show("compose", head, hero, el("div", { class: "chat-dock compose-dock" }, [where, composer]));
     }
 
-    return { render };
+    return { render, greeting };
   };
 })();

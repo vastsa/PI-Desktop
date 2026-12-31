@@ -516,7 +516,7 @@ test("a phone pairs with a formatted paste, uses projects and conversations, and
   assert.equal(fake.sessions.find((session) => session.id === "s-a1").title, "Fix login flow");
   assert.equal(result.composeHash, "#/new/g-a");
   assert.match(result.chatHash, /^#\/s\/s-new-1$/);
-  assert.equal(result.emptyChat, "Alpha", "a new conversation shows where it will run");
+  assert.match(result.emptyChat, /Alpha/, "a new conversation shows where it will run");
   assert.equal(result.draftCarried, "hello from phone", "choosing a model carries the unsent draft into the conversation");
   assert.deepEqual(result.modelMatches, ["Steady"]);
   assert.equal(result.draftAfterModelChange, "hello from phone");
@@ -874,7 +874,7 @@ const TASK_SEND = (label, text) => String.raw`
   tap(document.getElementById("task-trigger"));
   await pick(${label});
   const result = { chip: document.getElementById("task-trigger").textContent };
-  await wait(() => document.getElementById("task-trigger").querySelector("span"), "task chosen");
+  await wait(() => document.getElementById("task-trigger").textContent !== result.chip, "task chosen");
   result.chip = document.getElementById("task-trigger").textContent;
   result.model = document.getElementById("model-trigger").offsetWidth;
   const pickers = document.querySelector(".composer-pickers");
@@ -1555,19 +1555,51 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     result.backHidden = !document.querySelector(".header :is(.back, .menu)")?.offsetParent;
     result.horizontalScroll = document.documentElement.scrollWidth > innerWidth;
 
-    // A secondary click on a rail row opens the same organize menu.
+    // A secondary click on a rail row opens the same organize menu beside that row.
+    const panel = document.querySelector(".sheet-panel");
+    const near = async (control) => {
+      await Promise.all(panel.getAnimations().map((animation) => animation.finished));
+      const [box, from] = [panel.getBoundingClientRect(), control.getBoundingClientRect()];
+      const gap = Math.max(box.top - from.bottom, from.top - box.bottom);
+      return gap >= 0 && gap < 16 && box.left < from.right && box.right > from.left
+        && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    };
+    const press = (key, extra) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra }));
     railItem("Fix login").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     await wait(() => !document.getElementById("sheet").hidden, "rail menu");
     result.menu = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].length;
+    result.menuNear = await near(railItem("Fix login"));
+    // The arrow keys and Tab stay among the menu's own choices.
+    const choices = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")];
+    const at = () => choices.indexOf(document.activeElement);
+    result.keys = [at()];
+    press("ArrowDown"); result.keys.push(at());
+    press("End"); result.keys.push(at());
+    press("Tab"); result.keys.push(at());
+    press("Tab", { shiftKey: true }); result.keys.push(at());
     tap(document.querySelectorAll("#sheet-actions button")[1]);
     await wait(() => document.getElementById("sheet").hidden, "menu closed");
+
+    // The conversation's own menu hangs from its button; Escape returns there.
+    const more = await wait(() => [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "conversation menu");
+    tap(more);
+    await wait(() => !document.getElementById("sheet").hidden, "conversation menu open");
+    result.moreNear = await near(more);
+    result.archiveQuiet = !document.querySelector("#sheet-actions .danger");
+    press("Escape");
+    result.moreClosed = document.getElementById("sheet").hidden && document.activeElement === more;
 
     // New conversation from the rail opens the page; the first message creates,
     // sends, lists and marks the conversation.
     tap(rail.querySelector(".rail-new"));
     await wait(() => view() === "compose" && document.getElementById("compose-project"), "new conversation page");
+    await wait(() => document.activeElement?.id === "compose-input", "a prompt ready to type in");
+    const greeted = document.querySelector(".compose-hero").getBoundingClientRect();
+    const prompt = document.querySelector(".compose-dock .composer").getBoundingClientRect();
+    result.together = prompt.top - greeted.bottom < 80 && prompt.bottom < innerHeight * 0.8;
     tap(document.getElementById("compose-project"));
     await wait(() => !document.getElementById("sheet").hidden, "project picker");
+    result.pickerNear = await near(document.getElementById("compose-project"));
     tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
     await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
     const draft = document.getElementById("compose-input");
@@ -1576,6 +1608,11 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     draft.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await wait(() => view() === "chat:s-new-1", "new conversation");
     await wait(() => rail.querySelector('a[aria-current="page"]')?.getAttribute("href") === "#/s/s-new-1", "new conversation in the rail");
+
+    // Search opens with its field ready, and says what it covers.
+    tap([...rail.querySelectorAll(".rail-tools a")][0]);
+    await wait(() => view() === "home" && document.activeElement?.id === "list-search", "a search ready to type in");
+    result.searchHint = document.activeElement.placeholder;
 
     // Disconnecting from the rail returns to pairing without the rail.
     tap(rail.querySelector(".rail-signout"));
@@ -1598,6 +1635,12 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
   assert.equal(result.backHidden, true);
   assert.equal(result.horizontalScroll, false);
   assert.equal(result.menu, 3);
+  assert.deepEqual([result.menuNear, result.moreNear, result.pickerNear], [true, true, true], "each menu opens beside its control, inside the window");
+  assert.deepEqual(result.keys, [0, 1, 2, 0, 2], "arrow keys and Tab stay inside the menu");
+  assert.equal(result.archiveQuiet, true, "archiving can be undone, so it is not marked as dangerous");
+  assert.equal(result.moreClosed, true);
+  assert.match(result.searchHint, /projects and conversations|项目和会话/);
+  assert.equal(result.together, true, "the greeting and the prompt are one block");
   assert.equal(fake.meta.sessionMeta["s-a1"].pinned, true);
   assert.deepEqual(fake.calls.filter(([channel]) => channel === "create").map(([, args]) => args[0]), [{ projectPath: "/work/b" }]);
   assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text]), [["s-new-1", "from the desktop browser"]], "Enter sends with a mouse and keyboard");
@@ -1931,6 +1974,35 @@ test("a first message with a file survives a failed start and makes one conversa
   assert.deepEqual(result.leftover, []);
   assert.equal(fake.calls.filter(([channel]) => channel === "create").length, 1);
   assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text, params.input.attachments.map(({ name }) => name)]), [["s-new-1", "Read this", ["notes.txt"]]]);
+});
+
+test("the rail fills as soon as the page connects", { timeout: 60_000 }, async (t) => {
+  const { result } = await runPhone(t, String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const connected = {};
+    const connect = LanRacp.connect;
+    // The rail asks for its lists before the connection exists; note when that ends.
+    LanRacp.connect = (options) => connect({ ...options, onState(state) { if (state === "connected") connected.at ??= performance.now(); options.onState(state); } });
+    await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
+    // A local connection can be up within a frame, so record the loading rows as they appear.
+    let announced = false;
+    new MutationObserver(() => { announced ||= Boolean(document.querySelector(".rail-loading")?.getAttribute("aria-label")); })
+      .observe(document.getElementById("rail"), { childList: true, subtree: true });
+    document.querySelector('.pair button[type="submit"]').click();
+    await wait(() => document.querySelectorAll("#rail .rail-list a").length > 3, "rail rows");
+    return JSON.stringify({ announced, delay: performance.now() - connected.at, loading: Boolean(document.querySelector(".rail-loading")) });
+  })()`, { scan: true, width: 1280, height: 800 });
+  assert.equal(result.announced, true);
+  assert.equal(result.loading, false);
+  assert.ok(result.delay < 1200, `rows follow the connection, not the reload gap (${Math.round(result.delay)}ms)`);
 });
 
 /** As `inConversation`, with the page's connection in `links`. */

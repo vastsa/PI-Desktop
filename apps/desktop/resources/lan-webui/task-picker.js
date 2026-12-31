@@ -21,7 +21,7 @@
         }
         const task = current(sessionId);
         return el("button", {
-          id: "task-trigger", type: "button", class: "model-trigger task-trigger", "aria-haspopup": "dialog",
+          id: "task-trigger", type: "button", class: `model-trigger task-trigger${task === "none" ? " unset" : ""}`, "aria-haspopup": "dialog",
           "aria-label": t("selectTask", { name: t(`task_${task}`) }),
           onclick: (event) => openSheet(t("task"), TASKS.map((value) => ({
             icon: value === task ? "check" : "blank", label: t(`task_${value}`), current: value === task,
@@ -31,7 +31,7 @@
               changed();
             },
           })), event.currentTarget),
-        }, [icon("target", "xs"), task === "none" ? null : el("span", { text: t(`mode_${task}`) }), icon("chevron", "xs")]);
+        }, [icon("target", "xs"), el("span", { text: task === "none" ? t("task") : t(`mode_${task}`) }), icon("chevron", "xs")]);
       },
       /** Before the send: what goes along with it. A Plan is entered first, as on Desktop. */
       async begin(sessionId) {
