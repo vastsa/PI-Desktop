@@ -1248,8 +1248,9 @@ main:has(> .fab)::after {
   padding: 24px 4px;
   text-align: center;
 }
-.chat-empty-title {
-  max-width: 14em;
+.chat-empty-title,
+.compose-greeting {
+  max-width: min(100%, 14em);
   font-size: var(--text-2xl);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-heading);
@@ -2257,17 +2258,6 @@ label.decision-option:has(input:focus-visible) {
   letter-spacing: var(--tracking-snug);
   text-align: center;
 }
-/* The project the prompt applies to, on the edge of its card. */
-.chat-dock > .compose-switch {
-  align-self: flex-start;
-  gap: 6px;
-  margin: 0 0 -4px;
-  color: var(--ds-text-primary);
-  font-size: var(--text-base);
-}
-.compose-switch .icon:first-child {
-  rotate: none;
-}
 .compose-hero {
   display: flex;
   flex: 1;
@@ -2278,18 +2268,58 @@ label.decision-option:has(input:focus-visible) {
   padding: 24px 4px 48px;
   text-align: center;
 }
-.compose-greeting {
-  max-width: 14em;
-  font-size: var(--text-2xl);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--leading-heading);
-  letter-spacing: var(--tracking-tight);
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+.compose-scope {
+  max-width: calc(100% - 1em);
+  padding: 0;
+  vertical-align: baseline;
+  font: inherit;
+  letter-spacing: inherit;
 }
-.greeting-name {
-  display: inline-block;
-  max-width: 100%;
+.compose-scope span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline dotted var(--ds-text-faint) 1px;
+  text-underline-offset: 4px;
+}
+button.compose-scope:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  color: var(--ds-text-secondary);
+  background: transparent;
+}
+.compose-scope:is(:hover, [aria-expanded="true"]) span {
+  text-decoration-style: solid;
+  text-decoration-color: currentColor;
+}
+.sheet.menu .sheet-panel:has(.project-options) {
+  width: 300px;
+}
+.sheet.menu .sheet-panel:has(.project-options) .sheet-title {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.project-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px;
+  background: var(--ds-bg-elevated-opaque);
+}
+.project-search input {
+  padding-right: 12px;
+}
+.project-options > button {
+  scroll-margin-top: calc(var(--tap) + 10px);
+}
+.project-options > button.highlight {
+  background: var(--ds-bg-hover);
+}
+.project-options > button[aria-selected="true"] {
+  font-weight: var(--font-weight-medium);
+}
+.project-status {
+  padding: 16px;
+  color: var(--ds-text-muted);
+  text-align: center;
 }
 /* The Desktop home mascot: animated, still when motion is reduced. */
 .mascot {
@@ -2919,7 +2949,7 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     gap: 22px;
   }
   :is(.compose-greeting, .chat-empty-title) {
-    max-width: none;
+    max-width: 100%;
     font-weight: var(--font-weight-normal);
   }
 }
