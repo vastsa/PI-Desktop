@@ -87,7 +87,7 @@ pub(super) async fn sync_once(
                 // edit changes this digest and is still allowed to reconcile
                 // with unrelated remote edits. The check still counts as a
                 // run, or the scheduler would repeat it on every tick.
-                config.last_run_at = Some(Utc::now().to_rfc3339());
+                config.last_run_at = Some(utc_now());
                 save_config(&st, &config)?;
                 return Ok(());
             }
@@ -98,7 +98,7 @@ pub(super) async fn sync_once(
                     .entities
                     .retain(|entity| !entity.retired_root_key());
             }
-            config.last_run_at = Some(Utc::now().to_rfc3339());
+            config.last_run_at = Some(utc_now());
             save_config(&st, &config)?;
             (config, key, base, local, local_before, local_digest)
         };
@@ -136,7 +136,7 @@ pub(super) async fn sync_once(
             if config.last_local_digest.as_deref() == Some(&local_digest) && remote_head.is_some() {
                 let mut st = state.lock().await;
                 let mut next_config = config.clone();
-                next_config.last_success_at = Some(Utc::now().to_rfc3339());
+                next_config.last_success_at = Some(utc_now());
                 clear_error(&mut next_config);
                 save_config(&st, &next_config)?;
                 send_state_notification(tx, &mut st);
@@ -177,7 +177,7 @@ pub(super) async fn sync_once(
                 if no_selected_change {
                     let mut st = state.lock().await;
                     let mut next_config = config.clone();
-                    next_config.last_success_at = Some(Utc::now().to_rfc3339());
+                    next_config.last_success_at = Some(utc_now());
                     next_config.last_revision_id = remote_parent_ids.first().cloned();
                     next_config.last_local_digest = Some(local_digest);
                     next_config.local_change_seen_at = None;
@@ -203,7 +203,7 @@ pub(super) async fn sync_once(
                 version: 1,
                 revision_id: revision_id.clone(),
                 parents: remote_parent_ids.clone(),
-                created_at: Utc::now().to_rfc3339(),
+                created_at: utc_now(),
                 entities: merged.entities.clone(),
                 resource_ids: resources.keys().cloned().collect(),
             },
@@ -234,7 +234,7 @@ pub(super) async fn sync_once(
             let mut st = state.lock().await;
             let mut next_config = config.clone();
             baseline::store(&st, &key, &candidate.manifest, &local_before)?;
-            next_config.last_success_at = Some(Utc::now().to_rfc3339());
+            next_config.last_success_at = Some(utc_now());
             next_config.last_revision_id = Some(candidate.manifest.revision_id.clone());
             next_config.last_local_digest = Some(local_digest);
             next_config.local_change_seen_at = None;
@@ -319,8 +319,9 @@ pub(crate) async fn sync_now_with(
             config.retry_count = config.retry_count.saturating_add(1).min(8);
             let backoff = 2_i64.saturating_pow(config.retry_count.min(8)).min(300);
             let jitter = i64::from(Uuid::new_v4().as_bytes()[0] % 7);
-            config.next_retry_at =
-                Some((Utc::now() + chrono::Duration::seconds(backoff + jitter)).to_rfc3339());
+            let deadline =
+                Timestamp::now().checked_add(SignedDuration::from_secs(backoff + jitter))?;
+            config.next_retry_at = Some(utc_string(deadline));
             save_config(&st, &config)?;
         }
         send_state_notification(&tx, &mut st);
@@ -351,7 +352,7 @@ pub(crate) async fn sync_if_enabled(
         {
             return Ok(());
         }
-        if retry_deadline(&config).is_some_and(|deadline| deadline > Utc::now()) {
+        if retry_deadline(&config).is_some_and(|deadline| deadline > Timestamp::now()) {
             return Ok(());
         }
         let key = local_vault_key(&st, &config)?;
@@ -367,22 +368,18 @@ pub(crate) async fn sync_if_enabled(
             &identity_overrides(&config),
         )?;
         let digest = domains::snapshot_digest(&snapshot);
-        let now = Utc::now();
+        let now = Timestamp::now();
         let local_changed = config
             .last_local_digest
             .as_deref()
             .is_some_and(|expected| expected != digest);
         if local_changed {
-            let seen_at = config
-                .local_change_seen_at
-                .as_deref()
-                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                .map(|value| value.with_timezone(&Utc));
-            if seen_at.is_none_or(|seen| {
-                now.signed_duration_since(seen).num_seconds() < LOCAL_DEBOUNCE_SECONDS
-            }) {
+            let seen_at = config.local_change_seen_at.as_deref().and_then(parse_utc);
+            if seen_at
+                .is_none_or(|seen| now.duration_since(seen).as_secs() < LOCAL_DEBOUNCE_SECONDS)
+            {
                 if config.local_change_seen_at.is_none() {
-                    config.local_change_seen_at = Some(now.to_rfc3339());
+                    config.local_change_seen_at = Some(utc_string(now));
                     save_config(&st, &config)?;
                 }
                 return Ok(());
@@ -392,22 +389,16 @@ pub(crate) async fn sync_if_enabled(
             if config.local_change_seen_at.take().is_some() {
                 save_config(&st, &config)?;
             }
-            let time = |value: Option<&str>| {
-                value
-                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                    .map(|value| value.with_timezone(&Utc))
+            let is_old = |last: Option<Timestamp>| {
+                last.is_none_or(|last| now.duration_since(last).as_secs() >= REMOTE_POLL_SECONDS)
             };
-            let is_old = |last: Option<chrono::DateTime<Utc>>| {
-                last.is_none_or(|last| {
-                    now.signed_duration_since(last).num_seconds() >= REMOTE_POLL_SECONDS
-                })
-            };
-            let last_run = time(config.last_run_at.as_deref());
+            let last_run = config.last_run_at.as_deref().and_then(parse_utc);
             // A failed run is retried once its backoff has passed, not after a
             // full poll interval.
             let retry_due = retry_deadline(&config)
                 .is_some_and(|deadline| last_run.is_none_or(|last| last < deadline));
-            is_old(time(config.last_success_at.as_deref())) && (retry_due || is_old(last_run))
+            is_old(config.last_success_at.as_deref().and_then(parse_utc))
+                && (retry_due || is_old(last_run))
         }
     };
     if should_sync {

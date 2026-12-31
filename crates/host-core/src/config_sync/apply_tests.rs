@@ -104,7 +104,7 @@ fn apply_bundle_captures_once_per_batch_and_preserves_conflict_safety() -> Resul
         version: 1,
         revision_id: "rev-1".into(),
         parents: Vec::new(),
-        created_at: Utc::now().to_rfc3339(),
+        created_at: utc_now(),
         entities,
         resource_ids: Vec::new(),
     };
@@ -170,7 +170,7 @@ fn apply_bundle_captures_once_per_batch_and_preserves_conflict_safety() -> Resul
             version: 1,
             revision_id: "rev-3".into(),
             parents: Vec::new(),
-            created_at: Utc::now().to_rfc3339(),
+            created_at: utc_now(),
             entities: vec![
                 plugin_entity("plugin:dup.plugin:local", "dup.plugin", "v-local"),
                 plugin_entity("plugin:dup.plugin:remote", "dup.plugin", "v-remote"),
@@ -219,7 +219,7 @@ fn single_entity_bundle(
             version: 1,
             revision_id: revision_id.into(),
             parents: Vec::new(),
-            created_at: Utc::now().to_rfc3339(),
+            created_at: utc_now(),
             entities: vec![entity],
             resource_ids: Vec::new(),
         },

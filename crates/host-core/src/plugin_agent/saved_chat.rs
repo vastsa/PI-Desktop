@@ -96,7 +96,7 @@ pub(super) fn turn(input: Input) -> Result<(Credentials, Vec<Message>, Value)> {
 }
 
 pub(super) fn import_item(title: &str, messages: Vec<Message>) -> Value {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::utc_now();
     let messages: Vec<_> = messages
         .into_iter()
         .map(|message| json!({"role": message.role, "content": message.content, "createdAt": now}))

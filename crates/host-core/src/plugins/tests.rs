@@ -149,7 +149,7 @@ fn marketplace_install_refreshes_catalog_before_checksum_verification() {
         fs::write(
             mgr.market_cache_meta_path(),
             serde_json::to_string(&json!({
-                "fetchedAt": Utc::now().to_rfc3339()
+                "fetchedAt": utc_now()
             }))
             .unwrap(),
         )

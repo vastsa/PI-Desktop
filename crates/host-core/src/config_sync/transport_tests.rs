@@ -240,6 +240,12 @@ fn config(endpoint: &str) -> S3Config {
 }
 
 #[test]
+fn s3_date_is_compact_utc_to_the_second() {
+    let instant = "2026-01-01T00:30:59.999+05:30".parse().unwrap();
+    assert_eq!(signing_timestamp(instant), "20251231T190059Z");
+}
+
+#[test]
 fn aws_official_get_object_signature_vector() -> Result<()> {
     // https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html
     let credentials = signing::Credentials {

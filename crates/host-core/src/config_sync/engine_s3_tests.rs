@@ -794,7 +794,7 @@ async fn stage_waiting_import(device: &Arc<Mutex<AppState>>) -> Result<VaultKey>
     config.enabled = true;
     config.automatic_sync = true;
     config.last_local_digest = Some(domains::snapshot_digest(&snapshot));
-    config.last_success_at = Some((Utc::now() - chrono::Duration::hours(1)).to_rfc3339());
+    config.last_success_at = Some(utc_string(Timestamp::now() - SignedDuration::from_hours(1)));
     save_config(&state, &config)?;
     let entity = snapshot.manifest.entities[0].clone();
     store_pending(
@@ -859,8 +859,8 @@ async fn waiting_import_is_checked_once_per_poll_and_decoded_once() -> Result<()
     {
         let state = device.lock().await;
         let mut config = load_config(&state)?.expect("configured device");
-        config.last_run_at = Some((Utc::now() - chrono::Duration::seconds(20)).to_rfc3339());
-        config.next_retry_at = Some((Utc::now() - chrono::Duration::seconds(5)).to_rfc3339());
+        config.last_run_at = Some(utc_string(Timestamp::now() - SignedDuration::from_secs(20)));
+        config.next_retry_at = Some(utc_string(Timestamp::now() - SignedDuration::from_secs(5)));
         config.last_error_code = Some("OFFLINE".into());
         save_config(&state, &config)?;
     }

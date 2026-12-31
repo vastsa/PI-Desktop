@@ -80,7 +80,7 @@ impl PluginManager {
             copy_dir_filtered(&extracted_root, &target)?;
             fs::create_dir_all(self.data_dir_for(&manifest.id))?;
 
-            let now = Utc::now().to_rfc3339();
+            let now = utc_now();
             let granted = opts
                 .granted_permissions
                 .clone()
