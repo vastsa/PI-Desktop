@@ -1,7 +1,7 @@
 # 19. Session Experts (Plugin Development Contract)
 
 > Directory: `docs/spec/07-plugins`
-> Related ADR: [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](../../adr/session-experts-and-task-slots.md)
+> Related ADRs: [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](../../adr/session-experts-and-task-slots.md) · [Expert display localization](../../adr/0354-session-expert-display-localization.md)
 > Related specs: [Manifest Schema](02-plugin-manifest-schema.md) · [Permissions Matrix](13-plugin-permissions-matrix.md) · [Data Storage](../03-runtime/04-data-storage.md) · [Host RPC](../03-runtime/06-host-rpc-protocol.md) · [IPC Protocol](../03-runtime/01-ipc-protocol.md) · [Error Codes](../03-runtime/08-error-codes.md) · [Builtin Commands](../04-ux/04-builtin-commands.md)
 
 A **Session Expert** is a session-scoped professional runtime environment contributed by a plugin under `contributes.experts[]` in `manifest.json`. Unlike the retired `~/.pi/modes/` files, Session Experts are orthogonal to Base Mode (`agent` | `ptc`) and the exclusive Host Task Slot (`none` | `plan` | `goal`), support multi-version coexistence inside a single plugin package, and execute inside the isolated plugin host worker process with controlled per-session durable state.
