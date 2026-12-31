@@ -7,6 +7,8 @@ import {
   type McpServerStatus,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
+import { useRemoteMcpLogin } from "./useRemoteMcpLogin";
 import {
   capabilityQuery,
   deriveProjectOverrides,
@@ -28,6 +30,7 @@ import {
   CapabilityToggle,
   CapabilityToolbar,
   matchesCapabilitySearch,
+  projectCapabilityPath,
   projectDisplayName,
   useAgentProjects,
   useArmedDelete,
@@ -58,10 +61,6 @@ import {
 import { TooltipButton, cx } from "../ui";
 
 const GLOBAL_MCP_PATH = "~/.agents/servers";
-
-function projectMcpPath(projectPath: string | null): string {
-  return projectPath ? `${projectPath}/.agents/servers` : "<project-root>/.agents/servers";
-}
 
 /**
  * Runtime status comes from the effective session list: when the viewed
@@ -345,8 +344,13 @@ export function AgentMcpPage() {
     }
   };
 
+  const remoteLogin = useRemoteMcpLogin(() => {
+    showToast(t("extensions.mcp.oauthBadge"), { variant: "success" });
+    void load();
+  });
   const authorizeServer = async (server: McpServerRecord, level: AgentCapabilityLevel) => {
     if (authorizingId || pendingOAuthRef.current) return;
+    if (isRemoteClient()) return remoteLogin.start(server, levelQuery(level));
     setAuthorizingId(server.id);
     let activeLoginId: string | null = null;
     let unsubscribed = false;
@@ -852,7 +856,7 @@ export function AgentMcpPage() {
               <>
                 <CapabilityGroupHeader
                   label={t("settings.projectLevel")}
-                  path={projectMcpPath(selectedProjectPath)}
+                  path={projectCapabilityPath(selectedProjectPath, "servers")}
                   count={visible.project.length}
                 />
                 {!selectedProjectPath ? (
@@ -892,6 +896,7 @@ export function AgentMcpPage() {
           }}
         />
       ) : null}
+      {remoteLogin.dialog}
     </AgentCapabilityPage>
   );
 }

@@ -1,6 +1,7 @@
+import { registerSessionConfigureIpc } from "./session-configure-ipc";
 import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
-import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
+import { dialog, safeStorage, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
 import type { AgentHostBridge } from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
@@ -21,6 +22,7 @@ import { searchMcpMarket } from "../mcp-registry-catalog";
 import { registerNotificationIpc } from "./notification-ipc";
 import { registerPluginIpc } from "./plugin-ipc";
 import { registerPluginUiIpc } from "./plugin-ui-ipc";
+import { createRemotePluginUi } from "../plugin-remote-ui";
 import { registerPluginLauncherIpc } from "./plugin-launcher-ipc";
 import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
@@ -59,6 +61,7 @@ import type { IpcRegistrar } from "./types";
 import type { createTraySessions } from "../tray-sessions";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
+import { tapInvoke } from "../racp-host/tap";
 
 export type RegisterIpcDependencies = {
   subagentContinuations?: import("../runtime/subagent-handoff").DeliveryView;
@@ -101,6 +104,7 @@ export type RegisterIpcDependencies = {
   modeServices: ModeServices;
   expertServices?: ExpertServices;
   liveCallService?: LiveCallService;
+  liveRemoteCallers?: import("../live-voice/remote-callers").LiveRemoteCallers;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
   mcpOAuth?: McpOAuthManager;
@@ -227,6 +231,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
   } = dependencies;
 
@@ -236,6 +241,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     const handler = async (...args: any[]) => {
       const result = await fn(...args);
       traySessions.observeInvoke(channel);
+      tapInvoke(channel);
       return result;
     };
     ipcHandlers.set(channel, handler);
@@ -274,6 +280,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     }
   };
 
+  const handleMainWindow = (channel: string, fn: (...args: any[]) => Promise<any>) => {
+    ipcHandlers.set(channel, fn);
+    handleWithEvent(channel, async (event, ...args) => {
+      assertMainWindowSender(event);
+      return fn(...args);
+    });
+  };
+
   const optionalWorkspaceRoot = async (): Promise<string | null> => {
     const currentHost = getHost();
     if (!currentHost) return null;
@@ -291,6 +305,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     ipcMain,
     handle,
     handleWithEvent,
+    handleMainWindow,
     assertMainWindowSender,
   };
 
@@ -319,6 +334,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
     enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
     getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
+  const { configureHeldSession } = registerSessionConfigureIpc({
+    registrar, getHost, getSidecar, activeTurns, plugins, sessionCapabilityContext, enrichSession, acquireSessionOperation,
+    modeCatalog: dependencies.modeServices.catalog, getExpertServices: () => dependencies.expertServices ?? null,
+  });
   registerSessionIpc({
     requestActivity: () => getAgentHostBridge()?.requests?.activity() ?? {},
     registrar,
@@ -681,6 +700,21 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerLanWebUiIpc({
     registrar,
     dataDir,
+    browser: browserHost,
+    pluginUi: createRemotePluginUi({
+      plugins, pluginViews, pluginActiveInProject, currentWorkspacePath, locale: getUpdaterLocale, theme: getPluginPanelTheme,
+      readSession: async (id) => {
+        const { session } = await getHost()!.call<{ session?: { projectPath?: string | null; worktree?: unknown } | null }>("session.get", { id, messageLimit: 1, contentLimit: 1 });
+        return { id, projectPath: session?.projectPath ?? null, isolatedWorktree: Boolean(session?.worktree) };
+      },
+    }),
+    ...(liveCallService && liveRemoteCallers ? { liveVoice: { callers: liveRemoteCallers, service: liveCallService } } : {}),
+    getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
+    encryption: {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encryptString: (plain) => safeStorage.encryptString(plain),
+      decryptString: (buffer) => safeStorage.decryptString(buffer),
+    },
     sendToRenderer,
     log: (level, message, data) => logger.app("runtime", level, message, data === undefined ? undefined : { data }),
     workspace: {
@@ -688,6 +722,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
       getBridge: () => getAgentHostBridge(),
       invoke: (channel, args) => invokeInternal(channel, args),
       acquireSessionOperation,
+      configureHeldSession: async (sessionId, config) => {
+        await configureHeldSession(sessionId, config);
+        traySessions.observeInvoke(IPC.invoke.sessionConfigure);
+        tapInvoke(IPC.invoke.sessionConfigure);
+      },
       readCachedModels: async (providerId) => {
         const result: { models: ModelInfo[] } = await invokeInternal(IPC.invoke.providersListModels, [{ providerId, source: "cache" }]);
         return result.models;
@@ -703,15 +742,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
           defaultThinkingLevel: bindingForModel(target.provider, target.modelId)?.defaultThinkingLevel };
       },
       channels: {
-        sessionCreate: IPC.invoke.sessionCreate,
-        sessionConfigure: IPC.invoke.sessionConfigure,
         sessionRename: IPC.invoke.sessionRename,
         projectGroupRename: IPC.invoke.projectGroupRename,
-        agentAbort: IPC.invoke.agentAbort,
-        toolResolvePermission: IPC.invoke.toolResolvePermission,
       },
       activeTurns,
-      isTurnDispatchable,
     },
   });
 

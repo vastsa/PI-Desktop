@@ -3651,6 +3651,11 @@ reasoning-level control.
   #728, D624).
 - Empty draft height: `.composer-input` uses `min-height: 3lh`, so an idle
   composer shows three lines of input before it grows with the draft.
+- Draft cap scrolling: `.composer-input` caps at `max-height: 7lh` and scrolls
+  (`overflow-y: auto`) once the draft passes the cap; the input scrolls the
+  caret into view for typing, draft restore, history recall, prefill and
+  multiline paste alike, including a caret on an empty last line, so the caret
+  never rests outside the visible draft area (issue #3231).
 - Scroll stability: The thread scrollport reserves one stable trailing gutter,
   so the transcript does not shift when overflow appears while the minimap
   does not create a matching blank strip on the left.
@@ -3797,12 +3802,14 @@ reasoning-level control.
   its durable queue entry until the next turn. With no active turn, a promoted
   prompt starts its turn immediately. In both paths the model request waits
   until two seconds after the last immediate input and safe tool settlement.
-  An empty composer never promotes a row. Only the selected row's Send now
-  action can promote it. During a burst, anchor one waiting hint to the latest
+  Empty Alt+Enter promotes the first ordinary row, skipping promoted or
+  uncertain rows; empty Enter does nothing. A draft always takes precedence.
+  During a burst, anchor one waiting hint to the latest
   accepted message, not one per message or per transcript display group. If
   that message is not mounted yet, keep one unanchored waiting hint at the
   transcript tail instead of duplicating it, then move it to the row when present.
-- A pending queue row is locked until Host admission returns its durable id: move
+- The empty-composer shortcut can remember a promotion during admission and
+  apply it once to that row's durable id. A pending row's controls stay locked: move
   up/down, Send now, edit, and remove are disabled. All five tooltips explain
   that it is saving; Send now also displays the localized Saving label. Direct edit/remove actions leave the pending row and draft
   unchanged; after admission, ordinary waiting-row actions become available.
@@ -3833,9 +3840,9 @@ reasoning-level control.
 - Stop never clears queued prompts. Removing a row is explicit; the queue itself
   is Host-owned and durable (D386 / ADR 0213, ADR 0265), so a restart restores it
   in delivery order, held until the desktop attaches as the owner.
-- `turn_end` is not an idle signal. Send and host persistence remain blocked
-  through subsequent tool turns and blocking automatic checkpoint generation
-  until `agent_end` or `error`; the draft and runtime selectors stay editable
+- `turn_end` is not an idle signal. Enter queues follow-ups through subsequent
+  tool turns and checkpoint generation. During compaction, Alt+Enter queues
+  priority input rather than steering until the checkpoint settles. The draft and runtime selectors stay editable
   and hold the latest next-turn choice. A manual-only checkpoint becomes idle
   on its matching `compaction_end`.
 - Auto-grow: textarea measures wrapped visual lines, starts at one visible
@@ -5324,7 +5331,9 @@ carry their originating session; switching back to another conversation cannot
 replay that request there or empty its file list beneath a populated history option.
 Rounds without changes do not
 replace Latest. Main and delegated Write/Edit evidence share a file list; actual
-execution roots distinguish identically named files. The file header opens all
+execution roots distinguish identically named files. Inline absolute labels and
+Review file tooltips join relative paths using the recorded root's separator,
+without rewriting snapshot paths or file-open requests. The file header opens all
 of that file's recorded operations in order, without claiming a net diff.
 The toolbar counts visible distinct root/path file groups, not operation records.
 A file group appears only when its recorded additions or deletions are greater

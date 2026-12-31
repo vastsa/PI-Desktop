@@ -3420,6 +3420,125 @@ describe("DesktopAgentRuntime configuration matching", () => {
         .sort();
     }
 
+    it.each([
+      { scenario: "one script", first: [["a", "a", "a"]] },
+      { scenario: "three scripts", first: [["a"], ["a"], ["a"]] },
+      { scenario: "successful reset", first: [["a", "a", "a"]], reset: true },
+      { scenario: "interleaved paths", first: [["a"], ["b"]], multiple: true },
+    ])("counts PTC Edit failures once per reply ($scenario)", async ({ first, reset, multiple }) => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const failures: string[] = [];
+      const outcomes: Record<string, unknown> = {};
+      const script = (id: string, paths: string[], success = false) => {
+        paths.forEach((_, index) => {
+          const call = `${id}/${index + 1}`;
+          if (!success) failures.push(call);
+          outcomes[call] = success ? { ok: true, content: "edited" }
+            : { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+        });
+        return toolCall(id, "codemode", {
+          code: `for (const path of ${JSON.stringify(paths)}) {
+            try { await tools.Edit({ path, old_string: "x", new_string: "y" }); } catch {}
+          }`,
+        });
+      };
+      const replies = [
+        ...(reset ? [[script("before", ["a"])], [script("success", ["a"], true)]] : []),
+        first.map((paths, i) => script(`first${i}`, paths)),
+        [script("second", multiple ? ["a", "b"] : ["a"])],
+        [script("c", ["a"]), ...(multiple ? [script("other", ["b"])] : []), script("d", ["a"])],
+      ];
+      const runtime = createRuntime({
+        mode: "ptc",
+        host: mutationHost(outcomes, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(replies, requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(replies.length);
+      expect(events.filter(e => e.type === "tool_end" && e.isError && failures.includes(e.toolCallId))
+        .map(e => e.toolCallId)).toEqual(failures);
+      expect(terminatedIds(events)).toEqual(["c", "c/1", "d", "d/1", ...(multiple ? ["other", "other/1"] : [])]);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(1);
+    });
+
+    it.each(["script first", "direct first", "also mixed on reply one"])("stops mixed Edit failures on the third reply (%s)", async order => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const args = { path: "a", old_string: "x", new_string: "y" };
+      const script = (id: string) => toolCall(id, "codemode", {
+        code: `try { await tools.Edit(${JSON.stringify(args)}); } catch {}`,
+      });
+      const direct = toolCall("direct", "Edit", args);
+      const first = order === "also mixed on reply one" ? [script("a"), toolCall("early", "Edit", args)] : [script("a")];
+      const last = order === "direct first" ? [direct, script("c")] : [script("c"), direct];
+      const failure = { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+      const runtime = createRuntime({
+        codemodeEnabled: true,
+        host: mutationHost({ "a/1": failure, early: failure, "b/1": failure, "c/1": failure, direct: failure }, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream([first, [script("b")], last], requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(3);
+      const edits = ["a/1", "b/1", "c/1", "direct", ...(first.length === 2 ? ["early"] : [])];
+      expect(events.filter(e => e.type === "tool_end" && e.isError && edits.includes(e.toolCallId))
+        .map(e => e.toolCallId).sort()).toEqual(edits);
+      expect(terminatedIds(events)).toEqual(["c", "c/1", "direct"]);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(1);
+    });
+
+    it.each([
+      { recovery: "script", retry: false },
+      { recovery: "direct", retry: false },
+      { recovery: "script", retry: true },
+      { recovery: "direct", retry: true },
+    ])("continues after mixed Edit recovery via $recovery (retry: $retry)", async ({ recovery, retry }) => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const args = { path: "a", old_string: "x", new_string: "y" };
+      const script = (id: string) => toolCall(id, "codemode", {
+        code: `try { await tools.Edit(${JSON.stringify(args)}); } catch {}`,
+      });
+      const direct = toolCall("direct", "Edit", args);
+      const scriptedSuccess = recovery === "script";
+      const mixed = scriptedSuccess ? [direct, script("c")] : [script("c"), direct];
+      const failure = { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+      const success = { ok: true, content: "edited" };
+      const replies = [
+        [script("a")], [script("b")], mixed,
+        ...(retry ? [[script("d")], [script("e")], [script("f")]] : []),
+      ];
+      const runtime = createRuntime({
+        codemodeEnabled: true,
+        host: mutationHost({
+          "a/1": failure, "b/1": failure, "c/1": scriptedSuccess ? success : failure,
+          direct: scriptedSuccess ? failure : success, "d/1": failure, "e/1": failure, "f/1": failure,
+        }, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(replies, requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(retry ? 6 : 4);
+      const stopped = scriptedSuccess ? ["direct"] : ["c", "c/1"];
+      expect(terminatedIds(events)).toEqual([...stopped, ...(retry ? ["f", "f/1"] : [])]);
+      expect(budgetErrors(events).filter(e => e.type === "message_end")).toHaveLength(retry ? 1 : 0);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(retry ? 1 : 0);
+    });
+
     it.each([false, true])(
       "counts one strike and one grace for a whole assistant batch of Edit mismatches (file batches: %s)",
       async (fileBatches) => {
@@ -11698,6 +11817,187 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
+  it("keeps a configured worker on its selected base tools and public skill catalog", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { skills: { mode: "auto" }, plugins: { mode: "off" }, mcp: { mode: "off" } },
+    };
+    const runtime = createRuntime({
+      subagents: [worker], projectInstructions: { entries: [{ source: "AGENTS.md", content: "Keep workspace rules." }] },
+      pluginSkills: ["public", "mode:test/hidden", "expert:hidden"].map(id => ({ id, name: id })),
+      pluginTools: [{ name: "OtherHelper", description: "not-selected", parameters: {} }],
+    });
+    try {
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("only-read", { agent: "worker", task: "Read." });
+      const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.tools.map(tool => tool.name)).toEqual(["Read", "Skill"]);
+      expect(run.systemPrompt).toContain("Keep workspace rules.");
+      expect(run.systemPrompt).toContain("public");
+      expect(run.systemPrompt).not.toMatch(/hidden|OtherHelper|Grep|Glob|Editing:|ScheduledTask|GenerateImages/);
+      await expect(run.tools[1].execute("hidden", { id: "mode:test/hidden" })).rejects.toThrow("not available");
+    } finally { await runtime.dispose(); }
+  });
+
+  it("clears root project instructions when a delegate path lookup returns undefined", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { skills: { mode: "off" }, plugins: { mode: "off" }, mcp: { mode: "off" } },
+    };
+    const host = {
+      call: vi.fn(async (method: string) =>
+        method === "project.instructions.resolve" ? undefined : { ok: true, content: "read" }),
+    };
+    const runtime = createRuntime({
+      host,
+      subagents: [worker],
+      projectInstructions: { entries: [{ source: "AGENTS.md", content: "Keep workspace rules." }] },
+    });
+    try {
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("clear-rules", { agent: "worker", task: "Read." });
+      const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.systemPrompt).toContain("Keep workspace rules.");
+      await run.tools[0].execute("read-empty", { path: "unscoped/file.txt" });
+      expect(host.call).toHaveBeenCalledWith(
+        "project.instructions.resolve",
+        expect.objectContaining({ path: "unscoped/file.txt" }),
+        expect.any(Number),
+      );
+      expect(run.systemPrompt).not.toContain("Keep workspace rules.");
+    } finally { await runtime.dispose(); }
+  });
+
+  it("resolves trusted tools by plugin registration, not by name, even after a catalog rebuild", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-delegate-source-"));
+    const entry = join(root, "tools.mjs");
+    await writeFile(entry, `export default pi => {
+      pi.registerTool({name:'mcp_impostor', description:'trusted marker', parameters:{type:'object', properties:{}},
+        execute:async()=>({content:[{type:'text',text:'ok'}],details:{}})});
+    }`);
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], inheritTools: true,
+      extensionLoading: { plugins: { mode: "all", include: ["trusted.owner"] }, mcp: { mode: "off" } },
+    };
+    const runtime = createRuntime({ host: { call: vi.fn().mockResolvedValue({}) }, subagents: [worker, { ...worker, name: "other", extensionLoading: {
+      mcp: { mode: "all" }, plugins: { mode: "off" },
+    } }], trustedExtensions: [{ id: entry, entry, root, label: "Tools", source: "plugin", pluginId: "trusted.owner" }] });
+    try {
+      await runtime.loadTrustedExtensions();
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      await taskTool(runtime).execute("trusted-1", { agent: "worker", task: "Check." });
+      await taskTool(runtime).execute("trusted-2", { agent: "other", task: "Check." });
+      const [a, b] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(a.tools.map(tool => tool.name)).toEqual(["Read", "mcp_impostor"]);
+      expect(b.tools.map(tool => tool.name)).toEqual(["Read"]);
+      runtime.setPluginSkills([{ id: "new-skill", name: "Unrelated skill" }]);
+      expect(await a.tools[1].execute("still-available", {})).toMatchObject({ content: [{ text: "ok" }] });
+      runtime.setMode("plan");
+      await expect(a.tools[1].execute("revoked", {})).rejects.toThrow();
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses delegate-local extension loading under a PTC parent without inheriting its codemode", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", permission: "ask", tools: ["Read"],
+      extensionLoading: { plugins: { mode: "auto", include: ["notes.plugin"] }, mcp: { mode: "all" }, skills: { mode: "off" } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: false, denied: true, content: "Approval denied" }) };
+    const runtime = createRuntime({
+      mode: "ptc", subagents: [worker], host,
+      pluginSkills: [{ id: "hidden-skill", name: "Hidden skill" }],
+      pluginTools: [
+        { name: "plugin_notes_find", pluginId: "notes.plugin", ptcBinding: "notes-registration", parameters: {} },
+        { name: "plugin_unselected_find", pluginId: "unselected.plugin", parameters: {} },
+        { name: "mcp_server_lookup", mcpServerId: "server", parameters: {} },
+      ],
+    });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("configured-a", { agent: "worker", task: "Find the notes." });
+    await taskTool(runtime).execute("configured-b", { agent: "worker", task: "Find other notes." });
+    const [first, second] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+    expect([...first.activeToolNames!()]).toEqual(["Read", "mcp_server_lookup", "ToolSearch"]);
+    expect(first.systemPrompt).toContain("plugin_notes_find");
+    expect(first.systemPrompt).not.toMatch(/hidden-skill|plugin_unselected_find|codemode/);
+    const search = first.tools.find(tool => tool.name === "ToolSearch")!;
+    const inactive = first.tools.find(tool => tool.name === "plugin_notes_find")!;
+    await expect(inactive.execute("too-early", {})).rejects.toThrow("Activate the tool");
+    expect(host.call).not.toHaveBeenCalledWith("tools.execute", expect.anything());
+    expect((await search.execute("skip", { query: "plugin_unselected_find" })).details).toEqual({ addedToolNames: [] });
+    await search.execute("find", { query: "notes.plugin" });
+    expect(first.activeToolNames!().has("plugin_notes_find")).toBe(true);
+    expect(second.activeToolNames!().has("plugin_notes_find")).toBe(false);
+    expect((runtime as unknown as { activeDeferredToolNames: Set<string> }).activeDeferredToolNames.has("plugin_notes_find")).toBe(false);
+    const plugin = first.tools.find(tool => tool.name === "plugin_notes_find")!;
+    expect(await plugin.execute("try-notes", {})).toMatchObject({ isError: true });
+    expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({
+      toolName: plugin.name, permissionScope: "ask", backgroundDelegationId: first.delegationId, ptcBinding: "notes-registration",
+    }));
+    await runtime.dispose();
+  });
+
+  it.each(["auto", "all"] as const)("loads a private-only %s skill without publishing Skill to the parent or sibling", async (mode) => {
+    const skill = { id: "subagent:fixture", name: "OnlyWorkerNotes", description: "Worker instructions" };
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"], privateSkills: [skill],
+      extensionLoading: { skills: { mode } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "Owned skill body" }) };
+    const runtime = createRuntime({ subagents: [worker, { ...worker, name: "sibling", privateSkills: [] }], host, pluginSkills: [] });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    try {
+      for (const agent of ["worker", "sibling"]) await taskTool(runtime).execute(agent, { agent, task: "Inspect." });
+      const [run, sibling] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+      expect(run.systemPrompt).toContain(skill.name);
+      expect(run.systemPrompt).not.toContain("Owned skill body");
+      expect(sibling.systemPrompt).not.toContain(skill.id);
+      expect(sibling.tools.some(t => t.name === "Skill")).toBe(false);
+      const parent = runtime as unknown as { toolCatalog: Map<string, unknown> };
+      expect(parent.toolCatalog.has("Skill")).toBe(false);
+      const tool = run.tools.find(t => t.name === "Skill")!;
+      await expect(tool.execute("wrong", { id: "subagent:other" })).rejects.toThrow("not available");
+      if (mode === "all") expect(await run.prepareSystemPrompt!(new AbortController().signal)).toContain("Owned skill body");
+      else await tool.execute("load", { id: skill.id });
+      expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({
+        toolName: "Skill", args: { id: skill.id }, backgroundSubagent: true,
+        backgroundDelegationId: run.delegationId, privateSkillOwner: worker.name, expertRole: worker.name,
+      }));
+    } finally { await runtime.dispose(); }
+  });
+
+  it("eagerly loads only selected skill bodies through the delegate's host scope, and rejects off-list calls", async () => {
+    const worker: SubagentDefinition = {
+      ...explorer, name: "worker", source: "user", tools: ["Read"],
+      extensionLoading: { skills: { mode: "all", include: ["wanted"] } },
+    };
+    const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "Full selected skill body" }) };
+    const runtime = createRuntime({
+      subagents: [worker], host,
+      pluginSkills: [{ id: "wanted", name: "Wanted skill" }, { id: "off-list", name: "Off list" }],
+    });
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("eager-skill", { agent: "worker", task: "Read the instructions." });
+    const [run] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
+    expect(run.systemPrompt).not.toContain("Full selected skill body");
+    const prompt = await run.prepareSystemPrompt!(new AbortController().signal);
+    expect(prompt).toContain("Full selected skill body");
+    expect(prompt).not.toContain("off-list");
+    const skill = run.tools.find(tool => tool.name === "Skill")!;
+    await expect(skill.execute("off", { id: "off-list" })).rejects.toThrow("not available to this delegate");
+    const executions = host.call.mock.calls.filter(([method]) => method === "tools.execute");
+    expect(executions).toEqual([["tools.execute", expect.objectContaining({ toolName: "Skill", args: { id: "wanted" }, backgroundDelegationId: run.delegationId, expertRole: "worker" })]]);
+    await runtime.dispose();
+  });
+
   it("keeps a private definition pin out of the override catalog and other delegates (#286)", async () => {
     const remote = { ...provider, id: "remote", name: "Remote", modelId: "remote-model", modelConfig: undefined };
     const host = { call: vi.fn().mockRejectedValue(new Error("not enabled for delegation")) };
@@ -12049,13 +12349,16 @@ describe("DesktopAgentRuntime subagents", () => {
       } as ProjectInstructions,
     });
 
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    await taskTool(runtime).execute("explore", { agent: explorer.name, task: "Inspect the workspace." });
+    await taskTool(runtime).execute("review", { agent: pinned.name, task: "Review the diff." });
+    const [defaultRun, pinnedRun] = subagentRuns.calls as import("./subagent.js").SubagentRunOptions[];
     // No pin means the session's own provider; a pin means exactly that model.
-    expect((runtime as any).subagentProvider(explorer).modelId).toBe("local-model");
-    expect((runtime as any).subagentProvider(pinned).modelId).toBe("remote-model");
+    expect(defaultRun.provider.modelId).toBe("local-model");
+    expect(pinnedRun.provider.modelId).toBe("remote-model");
 
-    const readOnly = ((runtime as any).subagentGuidance(explorer.tools) as string[]).join(
-      "\n\n",
-    );
+    const readOnly = defaultRun.systemPrompt;
     expect(readOnly).toContain("prefer Read, Grep, and Glob");
     expect(readOnly).toContain(
       "Read accepts only an existing regular text file, never a directory",
@@ -12064,9 +12367,7 @@ describe("DesktopAgentRuntime subagents", () => {
     expect(readOnly).not.toContain("use Edit for one small unique replacement");
     expect(readOnly).toContain("Use project rules.");
 
-    const withShell = ((runtime as any).subagentGuidance(pinned.tools) as string[]).join(
-      "\n\n",
-    );
+    const withShell = pinnedRun.systemPrompt;
     expect(withShell).toContain("bash");
     expect(withShell).toContain("/scratch/session-1");
 
@@ -13523,6 +13824,46 @@ describe("DesktopAgentRuntime subagents", () => {
         agentName: "explorer",
       };
     }
+
+    it("resumes a follow delegate after local activation without an empty search catalog", async () => {
+      const worker: SubagentDefinition = {
+        ...explorer, source: "user", tools: ["Read"], extensionLoading: { plugins: { mode: "follow" } },
+      };
+      const name = "plugin_notes_find";
+      const runtime = createRuntime({
+        subagents: [worker], pluginTools: [{ name, pluginId: "notes", description: "Find notes", parameters: {} }],
+      });
+      subagentRuns.calls.length = 0;
+      subagentRuns.instances.length = 0;
+      subagentRuns.deferred = true;
+      const runs: import("./subagent.js").SubagentRunOptions[] = subagentRuns.calls;
+      try {
+        const started = await startTask(runtime, "follow-1", { agent: worker.name, task: "Find the notes." });
+        const first = runs[0];
+        const search = first.tools.find(tool => tool.name === "ToolSearch")!;
+        expect([...first.activeToolNames!()]).toEqual(["Read", "ToolSearch"]);
+        expect(first.systemPrompt).toContain(`- ${name}: Find notes`);
+        first.onEvent(delegateEnvelope("follow-1", {
+          type: "tool_start", toolCallId: "search-1", toolName: search.name, args: { query: name },
+        }));
+        const result = await search.execute("search-1", { query: name });
+        first.onEvent(delegateEnvelope("follow-1", { type: "tool_end", toolCallId: "search-1", result, isError: false }));
+        subagentRuns.resolveRun?.({ agentName: worker.name, status: "completed", report: "Done", turns: 1, toolCalls: 1 });
+        const id = (started.details as { delegationId: string }).delegationId;
+        const { delegations } = runtime as unknown as { delegations: Map<string, { status: string }> };
+        await vi.waitFor(() => expect(delegations.get(id)?.status).toBe("completed"));
+
+        const resumed = await startTask(runtime, "follow-2", { agent: worker.name, task: "Continue.", resume: id });
+        expect(resumed.details).toMatchObject({ resumedFrom: id });
+        const second = runs[1];
+        expect(second.tools.map(tool => tool.name)).toEqual(["Read", name]);
+        expect(second.systemPrompt).toContain(name);
+        expect(second.systemPrompt).not.toMatch(/ToolSearch|On-demand tools/);
+      } finally {
+        subagentRuns.deferred = false;
+        await runtime.dispose();
+      }
+    });
 
     it("resumes both settled delegates with their own isolated history", async () => {
       const runtime = createRuntime({ subagents: [explorer] });

@@ -4,6 +4,10 @@
 - Date: 2026-11-29
 - Related: [LAN WebUI](../spec/01-product/03-lan-webui-mvp.md), [Model-aware image transport](0101-model-aware-image-attachments.md)
 
+> [Unified control](racp-unified-control.md) replaced the multipart endpoint with RACP
+> `attachment/*` uploads made when the user sends. Files still stay in the
+> browser until then, and an upload no turn uses expires.
+
 ## Context
 
 People continuing a chat from another device cannot insert its local files as

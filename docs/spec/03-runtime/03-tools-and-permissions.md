@@ -229,7 +229,12 @@ filesystem, network, timer, or module access.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are
-  unchanged. Read, Glob and Grep may overlap; other tools, including Write and
+  unchanged. For mutation recovery (ADR 0207), direct and scripted calls in
+  one assistant message share one attempt per owner and target (an edit path
+  or the shell patch bucket). A successful write resets that key and cancels
+  its pending stop on the issuing reply, even across direct and scripted calls.
+  Each nested call keeps its own result and execution batch.
+  Read, Glob and Grep may overlap; other tools, including Write and
   Edit, run one at a time. A script that follows a writable `Task` in the same
   assistant message waits for that delegate before any nested call, as a direct
   read does. A failed nested call always rejects inside the script.
@@ -387,6 +392,8 @@ seconds (D273 / D329). In-range values, including 600 and 1800, are seconds.
   call receives explicit outside-path permission
 - `..` escapes and symlink escapes are outside-path requests, not implicit
   access
+- An absolute path that reaches the workspace through a link (macOS `/var` for
+  `/private/var`) is inside it: the real location decides, not the spelling
 - Symlinks are resolved again immediately before execution, after permission
   approval, so approval cannot skip the canonicalization step
 - Exception (D114): absolute paths inside the session scratch directory are a

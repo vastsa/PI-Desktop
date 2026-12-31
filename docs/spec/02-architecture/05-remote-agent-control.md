@@ -1,7 +1,7 @@
 # Remote Agent Control Target Architecture
 
 - Status: Target specification; post-MVP
-- Decision: D373 / ADR 0205, amended by D374 and D375
+- Decision: D373 / ADR 0205, amended by D374, D375, D696 and D697
 - Scope: Remote observation and control of a PI-Desktop Agent Host
 - Source of truth: `03-runtime/19-remote-agent-control-protocol.md`
 
@@ -34,6 +34,12 @@ issues #176 and #140. The second is an outbound messaging integration that
 runs beside the Host (issue #100). Gateway routing and browser access remain
 fully specified here and in the protocol, but they are unscheduled until a
 demand signal or product decision schedules them.
+
+D696 schedules a third topology: the user's own browser or app connects directly
+to Desktop, which becomes a Host over the same `AgentHost` module
+([unified control](../../adr/racp-unified-control.md)). The listener is opt-in,
+and it supersedes the statements below that leave browser access unscheduled or
+assign it to `RACP-HTTP`. The Gateway stays unscheduled.
 
 ## 2. Design principles
 
@@ -276,7 +282,14 @@ every listed session. The additive Desktop-only `remoteInteractions` IPC event
 reconciles pending cards from accepted snapshots and peer resolutions; it does not
 add a network operation or change the local AgentEvent contract.
 
-The Host binds loopback only. Plain `ws://` is accepted on that port only
+Without SSH, the operator starts `pi-host --host <address>` and runs `pi-host pair`
+on the same machine. The printed code holds the address, the Host key and a
+single-use token; pasted into **Settings > Remote hosts > Pair**, it pairs over the
+Noise channel. Desktop pins the Host key, so a changed key stops the connection
+until the Host is paired again. This path does not install, upgrade or restart
+the Host, and offers no version realignment.
+
+The Host binds loopback unless told otherwise. Plain `ws://` is accepted on that port only
 when both the bind address and the peer address are loopback and a valid
 device token is presented, because the SSH channel provides confidentiality
 and the SSH login already proves shell access to the machine. A non-loopback
@@ -611,6 +624,9 @@ fix the Gateway identity source to the PI account service.
 D385 (2026-09-10) made remote control user-local by construction: no
 project-operated identity or account service, Host-issued device credentials
 everywhere, and a Gateway only as a self-hosted relay.
+
+D696 and D697 (2026-12-29) added the direct Desktop Host topology, one `RACP-WS`
+contract for every client, and the Noise channel for native clients.
 
 ### Unpublished SSH target feedback (#1707)
 

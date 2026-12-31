@@ -62,7 +62,7 @@ import type { DelegationRetryGate } from "./delegation-retry.js";
 import { composeDelegateBrief, delegationUserPrompt, literalDelegationUserPrompt, readDelegationUserPrompt, validateUserRequest, type DelegationUserPrompt } from "./delegation-brief.js";
 import { DelegationInbox, MAX_DELEGATE_INSTRUCTION_CHARS, type QueuedInstruction } from "./delegation-instructions.js";
 import { approveRoleModelChange } from "./delegation-model-approval.js";
-import { canResumeDelegation, delegationModelSelection, delegationPolicyHash, matchesDelegationModel, scopedWriteMetadata, selectDelegationTools, thinkingForDelegationModel, type DelegationModelSelection, type DelegationPolicy } from "./delegation-policy.js";
+import { canResumeDelegation, delegationModelSelection, delegationPolicyHash, matchesDelegationModel, scopedWriteMetadata, thinkingForDelegationModel, type DelegationModelSelection, type DelegationPolicy } from "./delegation-policy.js";
 import { parseWriteScope, sameWriteScope } from "./delegation-scope.js";
 import {
   Agent,
@@ -168,7 +168,6 @@ import {
   normalizeSubagentName,
   proposalKindForMode,
   SUBAGENT_THINKING_LEVELS,
-  resolveSubagentToolNames,
   splitInlineContent,
   subagentModelKey,
   subagentToolsLabel,
@@ -278,7 +277,6 @@ import {
   supportsMidConversationSystemMessages,
 } from "./output-cap.js";
 import {
-  composeSubagentSystemPrompt,
   SubagentRun,
   SUBAGENT_LIST_TOOL_NAME,
   SUBAGENT_SEND_TOOL_NAME,
@@ -316,16 +314,18 @@ import { matchesCacheWarmingInstructions } from "./cache-warming-instructions.js
 import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
 import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
 import { ExpertFinishGate, type RuntimeExpertConfig } from "./expert-finish-gate.js";
-import { appendExpertCompactionReminder, assembleExpertSubagentTools, createRuntimeExpertFinishGate, evaluateExpertToolCommitGate, expertRoleSkillGuidance, extractLatestAssistantText, filterNonExpertToolNames, isPlanSafeToolDef, mergeMainExpertPluginTools, runExpertDeliveryLoop } from "./expert-runtime-bridge.js";
+import { appendExpertCompactionReminder, assembleExpertSubagentTools, createRuntimeExpertFinishGate, evaluateExpertToolCommitGate, extractLatestAssistantText, isPlanSafeToolDef, mergeMainExpertPluginTools, runExpertDeliveryLoop } from "./expert-runtime-bridge.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
 import { projectMemoryPrompt } from "./project-memory-prompt.js";
 import {
-  pluginSkillsPrompt,
   pluginSkillsPromptSections,
   SKILL_TOOL_NAME,
   type PluginSkillDef,
 } from "./plugin-skills-prompt.js";
 import { pluginSkillsDigest } from "./plugin-skills.js";
+import {
+  delegateToolPolicy, ownedSubagentSkills, prepareDelegateRun, selectDelegateTools, trustedToolOrigins, withDelegateSkillExecutor, type ExtensionToolOrigin,
+} from "./subagent-extensions.js";
 import {
   openCodeEndpointFromProvider,
   withOpenCodeSessionHeaders,
@@ -967,6 +967,7 @@ function contextFallbackReminder(): string {
 
 export type PluginToolDef = {
   ptcBinding?: string;
+  pluginId?: string;
   mcpServerId?: string;
   expertPrivate?: true;
   expertPrivateMcp?: true;
@@ -1853,6 +1854,7 @@ export class DesktopAgentRuntime {
    * authorization metadata local to the executor, never keyed by such ids. */
   private readonly delegateExecution = new AsyncLocalStorage<{
     owner: string; agentName: string; permission: SubagentPermission; worktreeKey?: string; writeScope?: readonly string[];
+    privateSkillIds?: ReadonlySet<string>;
     /** The turn that started the delegate; its Host permission ceiling governs the delegate's calls. */
     turnId?: string;
   }>();
@@ -1883,6 +1885,8 @@ export class DesktopAgentRuntime {
   /** Weak argument identity binds preparation to the exact validated call, without retained IDs. */
   private preparedPathToolArgs = new WeakMap<object, unknown>();
   private builtinTools = new WeakSet<AgentTool>();
+  private readonly delegateOrigins = new WeakMap<AgentTool, ExtensionToolOrigin>();
+  private catalogSkill?: AgentTool;
   private instructionExecution = new AsyncLocalStorage<(instructions: ProjectInstructions | undefined) => void>();
   private projectMemory?: string;
   /** Per-prompt claims prevent repeated path-resolution RPCs for one directory. */
@@ -3896,7 +3900,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         signal,
         onUpdate,
       ) => {
-        const scripted = this.activeToolCalls.get(toolCallId)?.scripted;
+        const callerId = this.activeToolCalls.get(toolCallId)?.callerId;
+        const scripted = callerId !== undefined;
         if (scripted && plugin && !plugin.ptcBinding) {
           throw new Error(`Tool ${toolName} is missing its script binding. Refresh the tool catalog.`);
         }
@@ -4095,6 +4100,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   ? { planSafeActions: [...plugin.planSafeActions] } : {}),
               } : {}),
               ...(delegate ? { backgroundSubagent: true, backgroundDelegationId: delegate.owner } : {}),
+              ...(toolName === SKILL_TOOL_NAME && delegate?.privateSkillIds && isRecord(params) &&
+                typeof params.id === "string" && delegate.privateSkillIds.has(params.id)
+                ? { privateSkillOwner: delegate.agentName } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
               ...(toolName === SKILL_TOOL_NAME || toolName.startsWith("expert_") ? { expertRole: delegate?.agentName ?? "main" } : {}),
@@ -4184,7 +4192,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           this.mutationRecovery.countFailure(
             failureKey,
             typeof result.errorCode === "string" ? result.errorCode : undefined,
-            mutationBatch,
+            this.mutationReply(callerId, mutationBatch),
           );
         // The guard counts consecutive failures. A write that landed is
         // progress, so it clears that path's history instead of leaving one
@@ -4202,7 +4210,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? `${mutationOwner ?? "parent"}\0${succeededTarget}`
             : undefined;
           if (succeededKey !== undefined) {
-            this.mutationRecovery.recordSuccess(succeededKey, mutationBatch);
+            // A direct sibling may have armed a stop on the issuing reply.
+            this.mutationRecovery.recordSuccess(succeededKey, this.mutationReply(callerId, mutationBatch));
             if (this.pendingMutationTermination?.key === succeededKey) {
               this.pendingMutationTermination = undefined;
             }
@@ -4479,7 +4488,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const allPluginTools = mergeMainExpertPluginTools(this.pluginTools, this.expert);
     const visiblePluginTools = effectiveAgentLevel ? allPluginTools : allPluginTools.filter(tool =>
       isPlanSafeToolDef(tool) && !(this.modeState.usesPtc() && tool.name.startsWith("expert_")));
-    const pluginTools: AgentTool[] = visiblePluginTools.map(this.execPluginToolDef);
+    const buildPluginTool = this.execPluginToolDef;
+    const pluginTools = visiblePluginTools.map(def => {
+      const tool = buildPluginTool(def);
+      if (!def.expertPrivate && !def.expertPrivateMcp) {
+        this.delegateOrigins.set(tool, { name: def.name, pluginId: def.pluginId, mcpServerId: def.mcpServerId, registration: def });
+      }
+      return tool;
+    });
     this.skillTool = {
       name: SKILL_TOOL_NAME, label: "Skill",
       description: "Load the full instructions of one skill listed in the Skills section of your system prompt. Pass its exact id (for example \"demo.hello/release-notes\"). Returns the skill document; follow it for the current task.",
@@ -4517,6 +4533,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Trusted extension tools are non-core: the per-mode allowlist and
     // ToolSearch deferral treat them like plugin tools (spec 16 §7).
     const extensionTools = this.extensionRunner?.getAgentTools() ?? [];
+    if (extensionTools.length) {
+      const origins = trustedToolOrigins(this.trustedExtensionSpecs, this.extensionRunner?.getLoadReports?.() ?? []);
+      for (const tool of extensionTools) {
+        const source = origins.get(tool.name);
+        if (source) this.delegateOrigins.set(tool, source);
+      }
+    }
     this.directTools = effectiveAgentLevel && this.modeState.usesPtc()
       ? ptcControls(builtins, [...codemodeTools, askTool, ...skillTools, ...modeTools, ...subagentTools, ...contextTools], TOOL_SEARCH_NAME)
       : undefined;
@@ -4581,7 +4604,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private rebuildToolCatalog(): void {
     const catalog = new Map<string, AgentTool>();
     const ptc = this.isEffectiveAgentLevel() && this.modeState.usesPtc();
-    for (const tool of this.buildToolDefinitions()) {
+    const definitions = this.buildToolDefinitions();
+    this.catalogSkill = undefined;
+    for (const tool of withDelegateSkillExecutor(definitions, this.skillTool, this.subagents)) {
       if (!this.isToolAllowedInMode(tool.name) && !retainModeToolDeclaration(tool.name)) continue;
       // The execution mode is decided here, in one place, so no tool can grow
       // an accidental parallel batch: unknown tools remain sequential.
@@ -4608,6 +4633,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         () => this.agent?.state.messages.at(-1),
       );
       if (builtin) this.builtinTools.add(catalogTool);
+      if (tool === this.skillTool) {
+        this.catalogSkill = catalogTool;
+        if (!this.pluginSkills.length) continue;
+      }
+      const source = this.delegateOrigins.get(tool);
+      if (source) this.delegateOrigins.set(catalogTool, source);
       catalog.set(tool.name, catalogTool);
     }
     this.toolCatalog = catalog;
@@ -5036,42 +5067,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   /**
-   * Session facts a delegate needs and cannot discover: the shell dialect, the
-   * scratch directory, and the project's own instruction chain. The parent's
-   * collaboration rules are deliberately left out — a delegate has no user to
-   * talk to, and its report format is set by `composeSubagentSystemPrompt`.
-   */
-  private subagentGuidance(toolNames: readonly string[], instructions = this.projectInstructions ?? null, scoped = false): string[] {
-    const tools = new Set(toolNames);
-    const blocks: string[] = [];
-    if (tools.has("Read") || tools.has("Grep") || tools.has("Glob")) {
-      blocks.push(
-        "Searching and reading: prefer Read, Grep, and Glob over shell text utilities. Read accepts only an existing regular text file, never a directory. If a file name is uncertain or a directory must be listed, use Glob when it is available; otherwise use a bounded available search or listing tool instead of guessing a file name or reading the directory. Scope every call — Grep takes a file-or-directory `path` plus `include`, `outputMode`, and `headLimit`; Glob takes a directory `path` and `limit`; Read takes `offset` and `limit` and always reports `totalLines`; use Grep to locate content in large files before reading a targeted range. Use `outputMode: \"filesWithMatches\"` or `\"count\"` when contents are not needed. Grep uses the system's `rg` when installed and an in-process searcher otherwise — call Grep rather than shelling out to `rg`. Your context is finite too: an unscoped search over the whole workspace costs the tokens you need to finish.",
-      );
-    }
-    if (tools.has("Edit") || tools.has("Write")) {
-      blocks.push(
-        "Editing: use Edit for one small unique replacement and Write for a coherent whole-file rewrite. Treat a failed edit as stale content — Read the file once, regenerate the change, and if it fails again report the exact mismatch instead of looping. Never write a file the task did not ask you to change; another agent may be working in the same tree.",
-      );
-    }
-    if (tools.has("Bash")) {
-      blocks.push(commandShellGuidance(this.commandShell, this.scratchDir));
-    }
-    if (!scoped && this.scratchDir && (tools.has("Bash") || tools.has("Write"))) {
-      blocks.push(
-        `Write temporary and intermediate files into the session scratch directory \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}) using absolute paths, never into the workspace.`,
-      );
-    }
-    if (tools.has(SKILL_TOOL_NAME)) {
-      const skillsPrompt = pluginSkillsPrompt(this.pluginSkills.filter((skill) => !skill.id.startsWith("expert:")));
-      if (skillsPrompt) blocks.push(skillsPrompt);
-    }
-    const projectPrompt = projectInstructionsPrompt(instructions ?? undefined);
-    if (projectPrompt) blocks.push(projectPrompt);
-    return blocks;
-  }
-
-  /**
    * A `Task` call that never reached a delegate. pi ignores an `isError` field
    * on a tool result — only a thrown error or `afterToolCall` marks one — so
    * the failure is registered the same way host tool failures are, and throwing
@@ -5421,24 +5416,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }
         const writeScope = resume ? prior?.writeScope : parsedScope.kind === "scoped" ? parsedScope.entries : undefined;
         const roleHash = delegationPolicyHash(definition);
-        const selectTools = () => selectDelegationTools({
-          names: resolveSubagentToolNames(definition, filterNonExpertToolNames([...this.toolCatalog.keys()], this.expert)).filter(
-            (name) => this.isToolAllowedInMode(name),
-          ), catalog: this.toolCatalog, builtins: this.builtinTools, writeScope,
-          scopedWritesSupported: !this.remoteWorkspace,
+        const selectTools = () => selectDelegateTools({
+          definition, catalog: this.toolCatalog, builtins: this.builtinTools, catalogSkill: this.catalogSkill,
+          origins: this.delegateOrigins, expert: this.expert, allowed: name => this.isToolAllowedInMode(name),
+          skills: this.pluginSkills, parentDeferred: this.deferredToolNames, parentActive: this.activeDeferredToolNames,
+          writeScope, scopedWritesSupported: !this.remoteWorkspace,
         });
-        const { tools, withheld } = selectTools();
-        const baseToolNames = tools.map((tool) => tool.name);
-        const expertOverlay = assembleExpertSubagentTools({
+        const selection = selectTools();
+        const { tools, withheld, extensions, extensionPolicy } = selection;
+        const { delegateTools, toolHash, toolNames: declaredToolNames } = delegateToolPolicy(selection, this.builtinTools, () => assembleExpertSubagentTools({
           expert: this.expert, roleName: definition.name, sessionId: this.sessionId,
           host: this.host, baseTools: tools, skillTool: this.skillTool,
           turnId: this.turnId, mode: this.mode, contractMode: !this.isEffectiveAgentLevel(), execTool: this.execPluginToolDef,
-        });
-        const declaredToolNames = expertOverlay.declaredToolNames;
+        }).delegateTools);
         const policy: DelegationPolicy = {
           mode: launchMode, roleHash,
           workspaceHash: delegationPolicyHash([this.projectPath, this.workspaceRoot, this.remoteWorkspace]),
-          toolHash: delegationPolicyHash(expertOverlay.delegateTools.map((tool) => [tool.name, this.builtinTools.has(tool), tool.parameters])),
+          toolHash,
           toolNames: declaredToolNames,
           ...(writeScope ? { writeScope } : {}),
         };
@@ -5549,11 +5543,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const launchError = () => {
           if (cancelled()) return parentEnded;
           const current = this.subagents.find((role) => role.name === definition.name);
-          const currentTools = selectTools().tools;
+          const { tools: currentTools, extensionPolicy: currentExtensionPolicy } = selectTools();
           if (this.mode !== launchMode || this.modeState.closingOut || !this.isToolAllowedInMode(SUBAGENT_TOOL_NAME) || !current ||
               delegationPolicyHash([this.projectPath, this.workspaceRoot, this.remoteWorkspace]) !== policy.workspaceHash ||
               delegationPolicyHash(current) !== roleHash || currentTools.length !== tools.length ||
-              currentTools.some((tool, index) => tool !== tools[index])) {
+              currentExtensionPolicy !== extensionPolicy || currentTools.some((tool, index) => tool !== tools[index])) {
             return `The ${definition.name} role or its tool policy changed. No work was started.`;
           }
           if (resume) {
@@ -5660,18 +5654,22 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         };
         let subagentRun: SubagentRun;
         try {
-          const roleSkillNote = expertRoleSkillGuidance(this.expert, definition.name);
-          const delegatePrompt = (instructions: ProjectInstructions | null | undefined) => composeSubagentSystemPrompt({
-            definition,
-            guidance: [...this.subagentGuidance(baseToolNames, instructions, writeScope !== undefined), ...(roleSkillNote ? [roleSkillNote] : [])],
-            toolNames: declaredToolNames,
-            writeScope,
+          const applyInstructions = (instructions: ProjectInstructions | undefined) => subagentRun.setSystemPrompt(delegatePrompt(instructions ?? null));
+          const canUseTool = (name: string) => !this.disposed && this.mode === launchMode && this.isToolAllowedInMode(name);
+          const { prompt: delegatePrompt, ...runTools } = prepareDelegateRun({
+            definition, baseTools: tools, delegateTools, extensions, expert: this.expert, initialMessages, writeScope,
+            origins: this.delegateOrigins, getCatalogTool: name => this.toolCatalog.get(name), canUseTool,
+            isSkillAvailable: id => canUseTool(SKILL_TOOL_NAME) && this.catalogSkill !== undefined &&
+              (ownedSubagentSkills(definition).some(skill => skill.id === id) ||
+                (this.toolCatalog.get(SKILL_TOOL_NAME) === this.catalogSkill && this.pluginSkills.some(skill => skill.id === id))),
+            currentInstructions: () => this.projectInstructions, legacySkills: () => this.pluginSkills,
+            shellGuidance: () => commandShellGuidance(this.commandShell, this.scratchDir),
+            scratchGuidance: !writeScope && this.scratchDir
+              ? `Write temporary and intermediate files into the session scratch directory \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}) using absolute paths, never into the workspace.` : undefined,
+            scopeTools: tools => this.scopeDelegateTools(tools, definition, delegationId, worktreeKey, applyInstructions, writeScope),
+            releaseToolCall: id => { this.failedHostToolCalls.delete(id); },
           });
-          const applyInstructions = (instructions: ProjectInstructions | undefined) => {
-            subagentRun.setSystemPrompt(delegatePrompt(instructions));
-          };
           const builtinToolNames = new Set(tools.filter((tool) => this.builtinTools.has(tool)).map((tool) => tool.name));
-          const scopedTools = this.scopeDelegateTools(expertOverlay.delegateTools, definition, delegationId, worktreeKey, applyInstructions, writeScope);
           subagentRun = new SubagentRun({
             definition,
             sessionId: this.sessionId, contextStrategy: this.coordinator.id,
@@ -5709,8 +5707,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 parentToolCallId: toolCallId, agentName: definition.name,
               });
             },
-            systemPrompt: delegatePrompt(this.projectInstructions),
-            tools: scopedTools,
+            systemPrompt: delegatePrompt(),
+            ...runTools,
             beforeToolCall: async (context) => {
               await this.preparePathToolCall(context, applyInstructions, builtinToolNames);
               await this.registerBatchCall(context, builtinToolNames, worktreeKey);
@@ -5798,10 +5796,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const scope = definition.permission ?? DEFAULT_SUBAGENT_PERMISSION;
     // A delegate outlives the turn that started it; keep that turn's identity.
     const turnId = this.delegateExecution.getStore()?.turnId ?? this.turnId;
+    const privateSkillIds = new Set(ownedSubagentSkills(definition).map(skill => skill.id));
     return tools.map((tool) => ({
       ...tool,
       execute: (toolCallId, args, signal, onUpdate) => this.delegateExecution.run(
-        { owner: mutationOwner, agentName: definition.name, permission: scope, worktreeKey, writeScope, turnId },
+        { owner: mutationOwner, agentName: definition.name, privateSkillIds, permission: scope, worktreeKey, writeScope, turnId },
         () => this.instructionExecution.run(apply ?? (() => undefined), () => tool.execute(toolCallId, args, signal, onUpdate)),
       ),
     }));
@@ -6618,6 +6617,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     for (const entry of pending) {
       entry.resolve(entry.request.questions.map(() => null));
     }
+  }
+
+  private mutationReply(callerId: string | undefined, batch: object | undefined): object | undefined {
+    if (callerId === undefined) return batch;
+    const messages = this.agent?.state.messages ?? [];
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.role === "assistant" && Array.isArray(message.content) &&
+          message.content.some(block => block.type === "toolCall" && block.name === CODEMODE_TOOL_NAME && block.id === callerId)) {
+        return message;
+      }
+    }
+    return batch;
   }
 
   private pathLockKey(params: unknown): string {

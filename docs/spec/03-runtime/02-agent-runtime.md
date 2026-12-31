@@ -1211,6 +1211,69 @@ on the next prompt. The catalog is capped at `MAX_SUBAGENT_DEFINITIONS` (16);
 a malformed or unreadable document becomes a launch diagnostic and never fails
 the launch.
 
+Custom subagents can override extension loading independently of the built-in
+file and shell tool selection (ADR 0353). The optional `extensionLoading` map
+has keys `skills`, `mcp` and `plugins`. Each entry specifies a `mode` and at most
+one list of stable skill, server or plugin IDs. A fixed `include` list selects
+only those IDs (`[]` selects none). An `exclude` list selects all eligible
+sources except those IDs, including future additions. Neither list means
+dynamic selection of all eligible sources, the initial editor selection.
+Turning automatic inclusion on records the unchecked IDs across the whole
+catalog; turning it off freezes the current selection. Neither action changes
+existing checkboxes. Search, pagination and bulk selection do not change the switch.
+
+The editor saves new categories as `follow` when inheriting, otherwise `off`.
+For existing definitions, omitted categories retain legacy inheritance:
+selected public skills load on demand and public MCP and plugin tools are
+declared up front when inheriting; otherwise the category is off.
+Selection never grants access to unavailable sources. On update, omitting
+`extensionLoading` preserves it; `{}` clears it. Empty maps are absent from
+saved documents and returned records. Built-ins and definitions without
+overrides keep their original behavior.
+
+In the custom role's Skill tab, **Import** previews one Markdown file or a
+folder with `SKILL.md` and its resources. Saving the role stores a local copy;
+canceling either draft does not install the package. The new ID is selected
+without changing other choices, automatic inclusion or the loading mode.
+Discarding a pending preview removes its ID and lets the user import the same
+name again after expiry without losing the editor draft. Deselecting a saved
+item disables access without deleting the copy. Private imports
+are not published to global/project skills or copied with a Markdown role.
+
+A private role rename records both document fingerprints. After interruption,
+the owner marker selects the committed side; the registry preserves any
+externally edited document and moves an unchanged duplicate out of discovery.
+An unreadable ownership marker blocks destructive changes, not other roles.
+Deletion stages the private directory before removing the definition. A later
+scan restores an uncommitted deletion or retries cleanup after commit.
+
+Only the owning registry definition contributes `subagent:` skills. An
+explicit, active Skill rule and the existing mode and scope gates are required.
+The parent, other delegates, built-ins and mode-owned namesakes receive no
+private catalog. The guarded delegate can load its package even when the
+parent has no Skill tool. The runtime supplies the owner outside model
+arguments. Main checks the running session, turn, delegation and role before
+and after the Host read. A rejected ID never falls through to public lookup.
+
+For a configured user definition, native tools are limited to its explicit
+assignable names, or the seven editor tools for bare `inherit`. Neither
+unrelated host helpers nor mode/expert private catalogs enter that set.
+Normal plugin registrations and trusted plugin tools require a known owner;
+MCP servers use their registered IDs. Tool names do not establish ownership.
+The three categories are independent: selecting a plugin does not also select
+its skills. A write scope can further reduce the grant.
+
+- `off` excludes the category without discarding its selection.
+- For `skills`, `follow` is equivalent to `auto`: list selected descriptions and
+  load the body only on request.
+- For `mcp` servers and `plugins`, `follow` snapshots the parent's deferred and
+  active tools at launch. Selected non-deferred and already active tools are
+  declared immediately. Only remaining deferred tools need discovery; omit
+  the directory and `ToolSearch` if none remain at launch or resume.
+- `auto` advertises skill descriptions or tool summaries and loads the selected
+  instructions or tool schemas on demand. Tool activation is local to the delegate.
+- `all` loads selected skill instructions or tool definitions up front.
+
 Frontmatter adds `permission: inherit | ask | accept-edits | auto` (default
 `inherit`), which controls the scope the delegate's tool calls resolve under
 instead of the session mode (§5f.1). `tools: inherit` (alone or with assignable
@@ -2092,7 +2155,13 @@ definition is additionally told never to report an edit it could not have made;
 a write-capable one is told to touch only the files the task is about.
 Mutation framing uses the resolved set, not the raw frontmatter extras.
 
-Guidance blocks are the same text the session prompt uses, included only when
+Configured custom workers receive guidance only for their admitted tools.
+The first request contains one current baseline, not the parent's system
+messages, project memory, or any archived system declarations. After compaction
+the current prompt and active tool set replace the previous baseline. On resume
+only successful, still-eligible ToolSearch records can restore local activation.
+
+For legacy workers, guidance blocks follow the session prompt, included only when
 the resolved tools include the matching name: search/read scoping for
 Read/Grep/Glob, edit discipline for Edit/Write, the command shell contract for
 Bash, the `# Skills` catalog when `Skill` is present, and the scratch-directory

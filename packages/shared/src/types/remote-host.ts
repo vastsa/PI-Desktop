@@ -83,7 +83,7 @@ export type RemoteHostSummary = {
  * token encrypted with the OS keychain via `safeStorage`.
  */
 export type RemoteHostPairRequest = {
-  /** `ws://` or `wss://` URL of the paired host's RACP endpoint. */
+  /** RACP endpoint URL, or the whole code `pi-host pair` prints; that code carries its own token. */
   url: string;
   /** `ppt1.` pairing token the host issued in its bootstrap output. */
   pairingToken: string;

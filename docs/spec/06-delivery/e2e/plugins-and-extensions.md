@@ -833,6 +833,56 @@ window; opening a normal panel afterward must still work.
 - **Status**: Renderer user path automated in `apps/desktop/test/subagent-conversation-user-path.test.mjs`;
   full work-panel tab lifecycle remains a manual scenario.
 
+## E2E-SUBAGENT-custom-extension-selection
+
+- **Preconditions**: A user subagent, an unchanged legacy definition, more than
+  100 skills and multiple MCP servers and plugins with unique test markers.
+- **Steps**:
+  1. Create a worker. Check the summary and initial selection, then search
+     across pages, select matches and filter to selected items. Switch tabs
+     with arrow keys. Retry one failed catalog. Cancel and reopen the picker.
+  2. Deselect two existing entries per category, toggle automatic inclusion,
+     change loading modes, save and restart. Add a source with the switch on,
+     then freeze the selection and add another. Clear overrides via RPC.
+  3. In Agent and PTC, compare messages and tool schemas before and after
+     discovery for inherited and explicit native tools, with eager, deferred
+     and disabled sources. Compare the parent, a sibling and shipped workers.
+- **Expected**: Initially all entries are selected. Cancel leaves the outer draft
+  unchanged. Only new sources follow the switch; exclusions survive restart.
+  Clearing removes the field. No unselected markers or unrelated helpers enter
+  the delegate request; activation stays local. Legacy and built-in behavior is unchanged.
+  Eight 48 px rows, native checkboxes, single-line descriptions with hover text
+  and a stable footer fit normal screens; short screens scroll the results.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, `docs/adr/0353-custom-subagent-extension-loading.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Selection, registry and model requests automated in
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs`, `scripts/e2e-subagents.mjs`
+  and `scripts/e2e-subagent-models.mjs`; layout and restart remain manual.
+
+## E2E-SUBAGENT-private-skill-import
+
+- **Preconditions**: Two custom roles, a local Markdown file and a folder
+  containing `SKILL.md` and a reference file. Use distinct body markers.
+- **Steps**:
+  1. Under Extensions → Skill, import a file. Cancel, reopen and verify no change.
+     After a failed save, discard one preview, import it again and verify that
+     only the replacement is submitted. Discarding the last preview on a
+     legacy role must not create an extension override.
+  2. Import the folder with automatic inclusion off. Save the owner and reopen.
+     Remove the source folder. Run the owner and the other role in Agent and PTC.
+  3. Compare the parent and delegate requests before and after a Skill call.
+     Deselect the import, save and verify a subsequent lookup is denied.
+- **Expected**: Only the owner can select and load the copied guide. References
+  resolve against its local copy. No new public listing or parent declaration
+  appears. Disabled, stale and mismatched delegations cannot read the body.
+- **Specs linked**: `03-runtime/01-ipc-protocol.md`, `03-runtime/02-agent-runtime.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Automated in `scripts/e2e-subagents.mjs`, `scripts/e2e-subagent-models.mjs`,
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs` and
+  `apps/desktop/test/subagent-private-skill.test.mjs`; native picker selection is manual.
+
 ## E2E-119: Parallel subagents report back without entering the parent's context
 
 - **Preconditions**: A project-bound Agent session with the user home containing
@@ -2471,6 +2521,15 @@ window; opening a normal panel afterward must still work.
      Continue a persistent session with its original plugin and `agentId`;
      reject other ownership. Verify `Delegate` emits an event only for an
      allowed target and does not launch another agent.
+  8. Read a missing file, write once, attempt an unmatched edit and an invalid
+     search, then read the original content. Check sanitized tool results,
+     recovery count and a single 429 retry after the write without replaying it.
+  9. Unit coverage only (not part of the loopback fixture): mix valid and invalid arguments, repeat
+     identical failures three times and try a denied batch. Check bounded
+     retries on 429, no replay after streaming, and no retry after cancellation.
+     Exhaust the budget before dispatching a queued send and compare its ID
+     with the undelivered list. Stop during save and cleanup; a settled answer
+     must survive both, with save uncertainty reported separately.
 - **Specs linked**: `07-plugins/03-plugin-api.md`,
   `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
 - **Acceptance**: G (plugin agent tools), F (persistence), Security
@@ -2479,7 +2538,9 @@ window; opening a normal panel afterward must still work.
   ([loopback fixture](../../../../scripts/e2e-plugin-agent-run.mjs)): process
   bridge, cache grouping across restart, isolation, the legacy save path,
   streamed output, event-based delegation, project documents and memory,
-  private continuation after restart, cross-agent denial, and visible project chats.
+  private continuation after restart, cross-agent denial, visible project chats,
+  file error recovery and a 429 retry after a successful write. Step 9 is covered
+  separately by the plugin agent runtime, retry and Desktop queue tests.
   Remaining review/interaction steps are not implied by the fixture.
 
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable
@@ -4571,7 +4632,10 @@ Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
 `plugin-page-routing.test.mjs` for the entry click, history restore and
 pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
 for the production page in isolated Electron (load failure and retry,
-overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
+overlay detach / reattach, vanished view, collapsed header geometry under
+all platform CSS selectors, distinct Close and viewport work-panel-toggle hit
+rectangles with expanded and collapsed sidebars, and Close with and without
+navigation history); `plugin-session-follow.test.mjs`
 for `revealView` ignoring sidebar pages; SDK and host-core validation tests
 for placement, scope and the sidebar transcript-selection rule.
 

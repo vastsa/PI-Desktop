@@ -16,7 +16,8 @@ type Dependencies = {
 
 /** Owns feedback scheduling and delivery independently of Live task execution. */
 export class LiveWorkFeedbackManager {
-  constructor(private readonly deps: Dependencies) {}
+  private readonly deps: Dependencies;
+  constructor(deps: Dependencies) { this.deps = deps; }
 
   notifyOperation(
     slot: Slot,

@@ -1199,6 +1199,11 @@ Status: Automated (unit / component / Electron E2E):
      the Skills toolbar has the same single primary action shape as MCP, with
      the concise New label; the level-specific Import action is available in
      each Skills group header.
+     With `F:\Python\sample_server\` selected, check that the project labels
+     and tooltips read `F:\Python\sample_server\.agents\skills` in Skills and
+     `F:\Python\sample_server\.agents\servers` in MCP. Import into the selected
+     project and verify the original project path reaches the host unchanged.
+     A read-only remote Skills header follows the remote directory's separators.
      On first paint confirm skeleton rows appear; on a later refresh confirm
      the rows already on screen stay and the list dims instead.
   3. Exercise the level filter and the search field. Confirm All / Global /

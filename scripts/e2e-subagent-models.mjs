@@ -33,13 +33,19 @@ const server = createServer(async (req, res) => {
     }
     const first = scenario && isParent && !scenario.called;
     if (first) scenario.called = true;
-    const delta = first
-      ? { role: "assistant", tool_calls: [{ index: 0, id: `call_${++sequence}`, type: "function", function: { name: "Task", arguments: JSON.stringify(scenario.args) } }] }
-      : { role: "assistant", content: "Fixture finished." };
+    const extension = !isParent && [...scenarios.values()].find((s) => s.extensionLoading && userText.includes(s.args.task));
+    const discover = extension && !payload.messages.some((message) => message.role === "tool");
+    const calls = first ? [["Task", scenario.args]] : discover ? [
+      ["ToolSearch", { query: EXTENSION_SEARCH_QUERY }],
+      ...(extension.extensionLoading.skills.mode === "auto" ? [["Skill", { id: extension.skillId }]] : []),
+    ] : [];
+    const delta = calls.length ? { role: "assistant", tool_calls: calls.map(([name, args], index) => ({
+      index, id: `call_${++sequence}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+    })) } : { role: "assistant", content: "Fixture finished." };
     const base = { id: `chatcmpl-${++sequence}`, object: "chat.completion.chunk", created: 1, model: payload.model };
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: first ? "tool_calls" : "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: calls.length ? "tool_calls" : "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`);
     res.end("data: [DONE]\n\n");
   } catch (error) {
     res.writeHead(500);
@@ -76,14 +82,36 @@ const fixtureSkills = [
     description: "Use the fixture release-note workflow.",
   },
 ];
+const BASE_TOOLS = ["Read", "Bash", "Edit", "Write", "Glob", "Grep", "BrowserPreview"];
+const NON_DELEGATE_TOOL_MARKERS = ["ScheduledTask", "GenerateImages", "PluginCheck", "PluginPack", "PluginScaffold"];
+// Every tool fixture matches this query, without echoing a denied name in the next request.
+const EXTENSION_SEARCH_QUERY = "fixture-capability-probe";
+const unselectedSkill = {
+  id: "fixture.skills/obscura-manual", name: "Obscura fixture manual", description: "skill_obscura_summary",
+};
+const privateSkill = { id: "subagent:owner-only", name: "Owner-only reference", description: "private_summary_marker" };
+const skillBodies = new Map([
+  [privateSkill.id, "private_body_marker"],
+  [fixtureSkills[0].id, "selected_release_body"],
+  [unselectedSkill.id, "skill_obscura_body"],
+]);
+const skillLoads = [];
+function extensionTool(name, origin, marker) {
+  return {
+    name, ...origin, description: `${marker}_summary ${EXTENSION_SEARCH_QUERY}`,
+    parameters: { type: "object", properties: { [`${marker}_input`]: { type: "string", description: `${marker}_parameter` } } },
+  };
+}
+const selectedExtensions = {
+  mcp: extensionTool("mcp_notes_read", { mcpServerId: "fixture-mcp-notes" }, "notes_fixture"),
+  plugins: extensionTool(fixturePluginTools[0].name, { pluginId: "fixture-plugin-echo" }, "echo_fixture"),
+};
+const unselectedExtensions = [
+  extensionTool("mcp_attic_fetch", { mcpServerId: "fixture-mcp-attic" }, "attic_fixture"),
+  extensionTool("plugin_quartz_query", { pluginId: "fixture-plugin-quartz" }, "quartz_fixture"),
+];
 const EXPECTED_INHERITED_PARENT_TOOLS = [
-  "Read",
-  "Bash",
-  "Edit",
-  "Write",
-  "Glob",
-  "Grep",
-  "BrowserPreview",
+  ...BASE_TOOLS,
   "PluginCheck",
   "PluginScaffold",
   "PluginPack",
@@ -132,6 +160,14 @@ const lines = readNdjsonLines(child.stdout, (line) => {
       send({ id: message.id, result: { session: {
         messages: [], compaction: null, nextCursor: null, readBytes: 0,
       } } });
+    } else if (method === "tools.execute" && params.toolName === "Skill" && skillBodies.has(params.args?.id)) {
+      const { id } = params.args;
+      if (id === privateSkill.id) {
+        assert.equal(params.privateSkillOwner, "worker");
+        assert.ok(params.backgroundSubagent && params.backgroundDelegationId && params.turnId);
+      }
+      skillLoads.push(id);
+      send({ id: message.id, result: { ok: true, content: skillBodies.get(id) } });
     } else {
       send({ id: message.id, result: {} });
     }
@@ -159,6 +195,72 @@ async function until(predicate) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+function extensionParameterMarkers(tool) {
+  return Object.entries(tool.parameters.properties).flatMap(([name, property]) => [name, property.description]);
+}
+function extensionMarkers(tool) {
+  return [tool.name, tool.mcpServerId ?? tool.pluginId, tool.description.split(" ")[0], ...extensionParameterMarkers(tool)];
+}
+function assertExtensionRequests(id, delegates, { extensionLoading, workerTools, privateOnly }, loadedSkillIds) {
+  const toolModes = Object.entries(selectedExtensions).map(([category, tool]) => [tool, extensionLoading[category].mode]);
+  const skill = privateOnly ? privateSkill : fixtureSkills[0];
+  const skillMode = extensionLoading.skills.mode;
+  const skillBody = skillBodies.get(skill.id);
+  const forbidden = [
+    ...NON_DELEGATE_TOOL_MARKERS,
+    ...(privateOnly ? [...Object.values(fixtureSkills[0]), skillBodies.get(fixtureSkills[0].id)] : []),
+    ...Object.values(unselectedSkill), skillBodies.get(unselectedSkill.id),
+    ...unselectedExtensions.flatMap(extensionMarkers),
+    ...toolModes.filter(([, mode]) => mode === "off").flatMap(([tool]) => extensionMarkers(tool)),
+    ...(skillMode === "off" ? [...Object.values(skill), skillBody] : []),
+  ];
+  assert.equal(delegates.length, 2, `${id}: expected the initial request and the request after ToolSearch`);
+  for (const [index, request] of delegates.entries()) {
+    const stage = `${id} ${index === 0 ? "initial" : "after ToolSearch"}`;
+    const messages = JSON.stringify(request.messages);
+    const declarations = JSON.stringify(request.tools);
+    for (const [surface, serialized] of [["tools", declarations], ["messages", messages]]) {
+      const leaked = forbidden.filter((marker) => serialized.includes(marker));
+      assert.deepEqual(leaked, [], `${stage}: forbidden markers leaked in ${surface}`);
+    }
+    const activeTools = toolModes.filter(([, mode]) => mode === "all" || (mode === "auto" && index > 0)).map(([tool]) => tool);
+    const expectedNames = [...(workerTools ?? BASE_TOOLS), "ToolSearch", ...activeTools.map((tool) => tool.name)];
+    if (skillMode !== "off") expectedNames.push("Skill");
+    assert.deepEqual(request.tools.map((tool) => tool.function.name).sort(), expectedNames.sort(), `${stage}: exact tool declarations`);
+    for (const tool of activeTools) {
+      const declared = request.tools.find((candidate) => candidate.function.name === tool.name).function;
+      assert.equal(declared.description, tool.description, `${stage}: ${tool.name} description`);
+      assert.deepEqual(declared.parameters.properties, tool.parameters.properties, `${stage}: ${tool.name} full parameter schema`);
+    }
+    if (skillMode !== "off") {
+      for (const marker of Object.values(skill)) assert.ok(messages.includes(marker), `${stage}: selected skill metadata (${marker})`);
+      assert.equal(messages.includes(skillBody), skillMode === "all" || index > 0, `${stage}: selected skill body timing`);
+    }
+    for (const [tool, mode] of toolModes) {
+      if (mode !== "auto" || index !== 0) continue;
+      assert.ok(messages.includes(tool.name) && messages.includes(tool.description), `${stage}: selected ${tool.name} has discovery metadata`);
+      for (const marker of extensionParameterMarkers(tool)) {
+        assert.ok(!messages.includes(marker) && !declarations.includes(marker), `${stage}: ${tool.name} has no deferred schema before search`);
+      }
+    }
+  }
+  const followUp = delegates[1].messages;
+  const resultFor = (name) => {
+    const call = followUp.flatMap((message) => message.tool_calls ?? []).find((call) => call.function.name === name);
+    assert.ok(call, `${id}: ${name} call is present in the follow-up`);
+    const result = followUp.find((message) => message.role === "tool" && message.tool_call_id === call.id);
+    assert.ok(result, `${id}: ${name} result is present in the follow-up`);
+    return JSON.stringify(result.content);
+  };
+  const searchResult = resultFor("ToolSearch");
+  for (const [tool, mode] of toolModes) {
+    if (mode === "auto") assert.ok(searchResult.includes(tool.name), `${id}: shared query activates selected ${tool.name}`);
+  }
+  if (skillMode === "auto") assert.ok(resultFor("Skill").includes(skillBody), `${id}: on-demand body came from Skill`);
+  assert.deepEqual(loadedSkillIds, skillMode === "off" ? [] : [skill.id], `${id}: only the selected skill was fetched`);
+}
+
 async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionId = id, options = {}) {
   const inheritCatalog = options.inheritCatalog === true;
   const fallbackModels = options.fallbackModels;
@@ -168,7 +270,11 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
       ...(fallbackModels ? { fallbackModels: fallbackModels.map((modelId) => ({ providerId: "fixture", modelId })) } : {}),
     },
     inheritCatalog ? builtinExplorerDefinition : definition("explorer"),
-    ...(inheritCatalog ? [definition("worker", undefined, { inheritTools: true, tools: [] })] : []),
+    ...(inheritCatalog ? [{
+      ...definition("worker", undefined, { inheritTools: !options.workerTools, tools: options.workerTools ?? [] }),
+      ...(options.extensionLoading ? { extensionLoading: options.extensionLoading } : {}),
+      ...(options.privateOnly ? { privateSkills: [privateSkill] } : {}),
+    }] : []),
   ];
   const marker = `scenario-${id}`;
   const mode = options.mode ?? "agent";
@@ -176,19 +282,39 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
   const mentions = findAgentMentions(prompt, new Set(subagents.map((agent) => agent.name)));
   if (options.archivedHistory) archivedHistories.set(sessionId, options.archivedHistory);
   const before = requests.length;
-  scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` } });
+  const skillLoadsBefore = skillLoads.length;
+  scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` },
+    extensionLoading: options.extensionLoading, skillId: options.privateOnly ? privateSkill.id : fixtureSkills[0].id });
   await rpc("agent.prompt", {
     sessionId, turnId: id, content: composeMentionPrompt(prompt, [], mentions), mode, provider: model("parent"), thinkingLevel: "off",
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     subagents,
-    pluginTools: inheritCatalog ? fixturePluginTools : undefined,
-    pluginSkills: inheritCatalog ? fixtureSkills : undefined,
+    pluginTools: options.extensionLoading ? [
+      ...Object.values(selectedExtensions), ...unselectedExtensions,
+    ] : inheritCatalog ? fixturePluginTools : undefined,
+    pluginSkills: options.privateOnly ? [] : options.extensionLoading ? [...fixtureSkills, unselectedSkill] : inheritCatalog ? fixtureSkills : undefined,
     subagentProviders: { ...bindings, ...options.bindings }, subagentModelKeys: keys,
   });
   await until(() => events.some((e) => e.sessionId === sessionId && e.turnId === id && e.event.type === "agent_end" && !e.parentToolCallId));
+  // Background delegates can finish after the parent. Snapshot provider
+  // requests only after this task has published its terminal result.
+  if (fallbackModels || options.extensionLoading) {
+    await until(() => events.some(({ sessionId: owner, turnId, event }) =>
+      owner === sessionId && turnId === id && event.type === "message_end" &&
+      event.message.role === "tool" && event.message.toolName === "Task" &&
+      ["completed", "failed", "aborted", "stopped", "timed_out"].includes(event.message.toolResult?.details?.status)));
+  }
   const captured = requests.slice(before);
   const parent = captured.find((p) => p.tools?.some((t) => t.function?.name === "Task"));
   assert.ok(parent, "parent provider request reached local transport");
+  if (options.privateOnly) {
+    for (const request of captured.filter(p => p.tools?.some(t => t.function.name === "Task"))) {
+      assert.ok(!request.tools.some(t => t.function.name === "Skill"), "private imports do not publish a parent Skill tool");
+      for (const value of [...Object.values(privateSkill), skillBodies.get(privateSkill.id)]) {
+        assert.ok(!JSON.stringify(request).includes(value), "private metadata or body entered the parent request");
+      }
+    }
+  }
   if (mode === "ptc") {
     const names = parent.tools.map((tool) => tool.function.name);
     assert.ok(names.includes("codemode") && !names.includes("Read"));
@@ -258,7 +384,9 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
       .filter((message) => message.role === "system")
       .map((message) => String(message.content))
       .join("\n");
-    if (args.agent === "worker") {
+    if (options.extensionLoading) {
+      assertExtensionRequests(id, delegates, options, skillLoads.slice(skillLoadsBefore));
+    } else if (args.agent === "worker") {
       assert.match(
         parent.tools.find((tool) => tool.function?.name === "Task").function.description,
         /worker \(tools: inherit\)/,
@@ -340,6 +468,45 @@ try {
   for (const agent of ["explorer", "worker"]) {
     const id = `ptc-mention-${agent}`;
     await run(id, { agent }, "parent", ["fixture/allowed"], id, { inheritCatalog: true, mode: "ptc" });
+  }
+  for (const mode of ["agent", "ptc"]) {
+    for (const workerTools of [undefined, ["Read"]]) {
+      for (const [skills, mcp, plugins] of [["all", "all", "auto"], ["auto", "auto", "all"]]) {
+        const id = `extension-loading-${mode}-${workerTools ? "explicit" : "inherit"}-skills-${skills}`;
+        await run(id, { agent: "worker" }, "parent", [], id, {
+          inheritCatalog: true, mode, workerTools, expectedAttempts: ["parent", "parent"],
+          extensionLoading: {
+            skills: { mode: skills, include: [fixtureSkills[0].id] },
+            mcp: { mode: mcp, include: [selectedExtensions.mcp.mcpServerId] },
+            plugins: { mode: plugins, include: [selectedExtensions.plugins.pluginId] },
+          },
+        });
+      }
+    }
+    for (const loading of ["auto", "all"]) {
+      const owner = `extension-loading-${mode}-private-${loading}`;
+      await run(owner, { agent: "worker" }, "parent", [], owner, {
+        inheritCatalog: true, mode, privateOnly: true, expectedAttempts: ["parent", "parent"],
+        extensionLoading: {
+          skills: { mode: loading, include: [privateSkill.id] },
+          plugins: { mode: "off" }, mcp: { mode: "auto", include: [selectedExtensions.mcp.mcpServerId] },
+        },
+      });
+    }
+    const dynamic = `extension-loading-${mode}-auto-include`;
+    await run(dynamic, { agent: "worker" }, "parent", [], dynamic, {
+      inheritCatalog: true, mode, expectedAttempts: ["parent", "parent"],
+      extensionLoading: {
+        skills: { mode: "auto", exclude: [unselectedSkill.id] },
+        mcp: { mode: "auto", exclude: [unselectedExtensions[0].mcpServerId] },
+        plugins: { mode: "all", exclude: [unselectedExtensions[1].pluginId] },
+      },
+    });
+    const id = `extension-loading-${mode}-mcp-only`;
+    await run(id, { agent: "worker" }, "parent", [], id, {
+      inheritCatalog: true, mode, expectedAttempts: ["parent", "parent"],
+      extensionLoading: { skills: { mode: "off" }, plugins: { mode: "off" }, mcp: { mode: "auto", include: [selectedExtensions.mcp.mcpServerId] } },
+    });
   }
   for (const failedCount of [0, 1, 2, 3]) {
     const unavailable = ["unavailable-primary", "unavailable-secondary", "unavailable-third"].slice(0, failedCount);

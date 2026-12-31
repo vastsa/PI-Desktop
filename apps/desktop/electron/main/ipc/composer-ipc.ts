@@ -45,6 +45,8 @@ export type ComposerIpcDependencies = {
 };
 
 export type ComposerCommandOptions = {
+  /** Read skill metadata without assembling unrelated tools or connecting MCP. */
+  skillsOnly?: boolean;
   /** The session runs on a remote host, so local-only builtin skills are left out. */
   remote?: boolean;
   /** From session.get, never from the renderer. */
@@ -154,6 +156,7 @@ export function createComposerCommandService({
     const remoteProjectPath = project?.startsWith("remote-project:") ? project : undefined;
     const remote = Boolean(remoteProjectPath || options.remoteWorkspace || options.remote);
     const root = remote ? null : project;
+    if (options.skillsOnly) return loadComposerSkillCommands(root, remoteProjectPath, { ...options, remote });
     await refreshUserMcp?.(root);
     await userMcp?.toolsForProject(root);
     const templates = await loadComposerTemplatesCached(root).catch(() => []);
@@ -302,7 +305,7 @@ export function registerComposerIpc({
   ...serviceDependencies
 }: ComposerIpcDependencies): ComposerCommandService {
   const service = createComposerCommandService(serviceDependencies);
-  registrar.handle(IPC.invoke.composerCommands, async (query?: { mode?: string; sessionId?: string }) => {
+  registrar.handle(IPC.invoke.composerCommands, async (query?: { mode?: string; sessionId?: string; skillsOnly?: boolean }) => {
     const id = query?.sessionId;
     if (id !== undefined && (typeof id !== "string" || !id.trim())) throw new Error("Invalid session id");
     const session = id ? await getComposerSession(id) : undefined;
@@ -313,7 +316,7 @@ export function registerComposerIpc({
     const mode = typeof query?.mode === "string" && query.mode ? query.mode : undefined;
     const sessionId = mode === "ptc" && typeof query?.sessionId === "string" ? query.sessionId : undefined;
     return {
-      commands: await service.buildComposerCommands(root, { mode, sessionId, remoteWorkspace: session?.remoteWorkspace }),
+      commands: await service.buildComposerCommands(root, { mode, sessionId, remoteWorkspace: session?.remoteWorkspace, skillsOnly: query?.skillsOnly === true }),
     };
   });
   return service;

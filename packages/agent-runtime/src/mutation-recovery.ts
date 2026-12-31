@@ -440,14 +440,17 @@ export class MutationRecoveryGuard {
 
   /**
    * Counts one failed mutation attempt. A direct call without a prepared batch
-   * keeps its own identity and counts alone. True when this attempt exhausts
-   * the budget.
+   * keeps its own identity and counts alone. Returns whether the call must stop.
    */
   countFailure(
     failureKey: string,
     errorCode: string | undefined,
     batch: object | undefined,
   ): boolean {
+    // Scripted and direct siblings can share a counting token but have
+    // separate execution batches. Each must stop once the key is exhausted.
+    const count = this.counts.get(failureKey) ?? 0;
+    if (count >= MAX_MUTATION_RECOVERY_FAILURES) return true;
     const token: object | symbol = batch ?? Symbol(failureKey);
     if (this.countedBatches.get(failureKey) === token) return false;
     this.countedBatches.set(failureKey, token);
@@ -458,7 +461,7 @@ export class MutationRecoveryGuard {
         return false;
       }
     }
-    const attempt = (this.counts.get(failureKey) ?? 0) + 1;
+    const attempt = count + 1;
     this.counts.set(failureKey, attempt);
     return attempt >= MAX_MUTATION_RECOVERY_FAILURES;
   }

@@ -66,7 +66,7 @@ export function registerMcpIpc({
       searchMcpMarket(query ?? "", Array.isArray(sources) ? sources : [], { more: more === true }),
   );
 
-handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => {
+  handle(IPC.invoke.mcpList, async ({ catalogOnly, ...query }: Partial<AgentCapabilityQuery> & { catalogOnly?: boolean } = {}) => {
     if (!host) throw new Error("host unavailable");
     const result = await host.call<{ servers: McpServerRecord[]; statuses?: McpServerStatus[] }>(
       "mcp.list",
@@ -76,6 +76,9 @@ handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => 
     // can view a project other than the one open in the window; the list
     // itself must include disabled records for the settings page.
     const projectPath = query.projectPath ?? currentWorkspacePath();
+    if (catalogOnly === true) {
+      return { servers: result.servers ?? [], statuses: userMcp.listStatuses(projectPath) };
+    }
     await refreshUserMcp(projectPath);
     const statuses = await Promise.all(
       (await userMcp.refreshStatuses(projectPath)).map(async (status) => ({
@@ -181,7 +184,7 @@ handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => 
 
   handle(
     IPC.invoke.mcpOauthStart,
-    async (payload: { id: string } & Partial<AgentCapabilityQuery>) => {
+    async (payload: { id: string; openBrowser?: boolean } & Partial<AgentCapabilityQuery>) => {
       if (!host) throw new Error("host unavailable");
       if (!oauth) throw new Error("OAuth manager unavailable");
       const query = {
@@ -195,7 +198,7 @@ handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => 
         throw new Error(`MCP server ${payload.id} is not an HTTP transport server`);
       }
 
-      return oauth.start(server.id, server.url, server);
+      return oauth.start(server.id, server.url, server, { openBrowser: payload.openBrowser !== false });
     },
   );
 
@@ -207,6 +210,10 @@ handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => 
       return { ok: typeof target === "string" && oauth.cancel(target) };
     },
   );
+
+  // A device that cannot reach this computer's callback address pastes it.
+  handle(IPC.invoke.mcpOauthRespond, async (payload: { loginId: string; url: string }) =>
+    ({ ok: await oauth?.submitCallback(payload.loginId, payload.url) ?? false }));
 
   /**
    * Import a pasted MCP configuration. Servers are saved one at a time so a

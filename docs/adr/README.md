@@ -26,6 +26,11 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted |
+| racp-embedded-browser | [Use the embedded browser from a paired device](racp-embedded-browser.md) | Accepted |
+| racp-live-voice | [Hold a Live Voice call on a paired device](racp-live-voice.md) | Accepted |
+| racp-plugin-ui | [Use plugin interfaces from a paired device](racp-plugin-ui.md) | Accepted |
+| racp-native-secure-channel | [A Noise channel for native RACP clients](racp-native-secure-channel.md) | Accepted |
 | plugin-headless-agent-run | [Host-owned headless plugin agent runs](plugin-headless-agent-run.md) | Accepted |
 | idle-quit | [Skip explicit quit confirmation when idle](idle-quit.md) | Proposed |
 | compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282 and 0302) |
@@ -458,6 +463,7 @@ git history.
 | 0350 | [Pay for plugin UI at the point of demand](0350-demand-driven-plugin-slots.md) | Proposed |
 | 0351 | [An unsent New Task follows a project switch](0351-unsent-new-task-follows-project-switch.md) | Accepted (amends ADR 0113) |
 | 0352 | [Active session directory discovery for plugins](0352-active-session-directory-for-plugins.md) | Accepted |
+| 0353 | [Independent extension loading for custom subagents](0353-custom-subagent-extension-loading.md) | Proposed |
 | config-sync-root-identity | [Bind portable root content to the registered project](config-sync-root-identity.md) | Proposed (amends ADR 0300; issue #2932) |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |

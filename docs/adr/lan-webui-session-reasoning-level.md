@@ -4,6 +4,9 @@
 - Date: 2026-12-21
 - Related: [LAN model selection](lan-webui-session-model-selection.md), [LAN WebUI MVP](../spec/01-product/03-lan-webui-mvp.md)
 
+> [Unified control](racp-unified-control.md) replaced these routes with
+> `session/conversation` and `session/selectThinking`; the rules are unchanged.
+
 ## Context
 
 The phone can pick a session's model but not how hard it reasons, so a

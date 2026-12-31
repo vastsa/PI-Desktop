@@ -1,11 +1,10 @@
 import type { AgentEventEnvelope } from "@pi-desktop/shared";
 
-type Observation = AgentEventEnvelope | { sessionId: string; approvalResolved: true };
-type Listener = (event: Observation) => void;
+type Listener = (event: AgentEventEnvelope) => void;
 const listeners = new Set<Listener>();
 
 /** Fan out agent activity to the LAN WebUI, never throwing. */
-export function publishLanAgentEvent(envelope: Observation): void {
+export function publishLanAgentEvent(envelope: AgentEventEnvelope): void {
   for (const listener of listeners) {
     try {
       listener(envelope);

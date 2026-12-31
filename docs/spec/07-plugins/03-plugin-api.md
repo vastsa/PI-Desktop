@@ -1390,6 +1390,13 @@ A foreground start (omitted or `false` `background`) resolves to
 **Controls.** Pass `{ action: "stop" | "pause" | "resume" | "status", runId }`
 or `{ action: "send", runId, messages }` for a run owned by the caller.
 `send` queues user text only and does not mutate an active model request.
+Its `acceptedMessageIds` correspond to the submitted messages in order. Acceptance
+is not dispatch: if a run ends before the next model dispatch, the result
+reports `pendingMessageCount` and `undeliveredMessageIds`. Undispatched follow-ups
+are not saved. Sends after the last available dispatch and sends or pauses
+during finalization are rejected. Stopping during save may interrupt confirmation
+(`SAVE_UNKNOWN`), but cannot overwrite a settled execution outcome. Cleanup
+cannot change it either.
 Pause is cooperative at the next model/tool boundary. Status includes `runId`,
 optional `agentId` and `sessionId`, `state` (`queued`, `running`, `paused`,
 `stopping`, `finished`), and optional final `result`. The last 32 finished
@@ -1427,6 +1434,22 @@ provider conversation state. Opt-outs are honored and hits are not guaranteed.
 model `turns`, `toolCalls`, and aggregate provider `usage`. Optional cache
 counters include explicit zero; `usage.incomplete` flags missing reports.
 A saved run can also report `sessionId` and `saveError`.
+
+Failures may include `error` with a sanitized `code`, `stage`, `retryable` and
+optional `toolName` and `turn`. This is diagnostic information, not permission
+to replay an entire run. Optional `recoveredToolErrors` and `retryCount` count
+recoverable tool errors and model request retries. Invalid arguments and
+known local file errors (missing input, invalid pattern, oversized read or
+non-unique edit match) can be returned to the model as tool errors. Authorized
+siblings still execute in order. Three consecutive identical failures stop
+the run. Undeclared tools, repeated call IDs, revocation and ambiguous writes
+are terminal. The host may retry a replayable model request at most twice on
+transient rate limiting or confirmed connection failures before delivery.
+Known billing or quota exhaustion is not retryable. A Retry-After delay over
+30 seconds returns the original response instead of waiting or retrying early.
+A failed host authorization check blocks dispatch; only explicit denial is
+reported as a permission error.
+It never retries a partially consumed response or replays tools.
 
 See [E2E coverage](../06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-agent-run-isolated-background-runs-provider-cache-grouping-and-optional-chat).
 
@@ -2186,7 +2209,13 @@ route:
 - opening it records a history entry with the view, so back / forward reopen
   the same plugin page; activating the open entry again goes back, like the
   marketplace entry, and returning to the conversation keeps its draft, work
-  panel, and selection (no new conversation is created).
+  panel, and selection (no new conversation is created). The host header's
+  Close button returns using the same history action (or the conversation
+  when no back history exists). With the sidebar collapsed, the page header
+  leaves the expand-sidebar and new-task controls unobstructed; on Windows
+  and Linux its drag rectangle also leaves the window controls clear. On all
+  platforms the fixed work-panel toggle and the page Close button have
+  separate hit rectangles, whether the sidebar is open or collapsed.
 - a page whose view is no longer offered (plugin disabled or uninstalled, view
   grant revoked, plugin not active in the current project) returns to the
   conversation and leaves the history, so back / forward cannot reopen it.

@@ -183,7 +183,7 @@ test("panel windows and docked views bind bridge identity to the page", () => {
 
   assert.match(
     viewHostSource,
-    /import \{ PanelSenders, pageGoneWithin \} from "\.\/plugin-panel-senders"/,
+    /import \{ PanelSenders, pageGoneWithin, panelReadyWithin \} from "\.\/plugin-panel-senders"/,
   );
   assert.match(viewHostSource, /this\.senders\.register\(senderId, request\.pluginId\)/);
   assert.match(viewHostSource, /this\.senders\.release\(senderId\)/);

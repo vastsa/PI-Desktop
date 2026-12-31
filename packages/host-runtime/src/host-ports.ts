@@ -64,6 +64,8 @@ export function requireHostRpc(getHost: () => HostRpc | null): HostRpc {
   return host;
 }
 
+const followsDefault = ({ permissionMode }: HostSessionRecord) => permissionMode === "inherit";
+
 export function toSessionSummary(record: HostSessionRecord): SessionSummary {
   const mode = normalizeBuiltinMode(record.mode);
   const permissionMode: RacpPermissionMode =
@@ -138,8 +140,15 @@ export async function withSessionProjectIds(
         byPath.set(project.path, String(project.id));
     } catch {}
   }
+  // `inherit` follows the global default, as host-core does for every tool call.
+  let inherited: string | undefined;
+  if (records.some(followsDefault)) {
+    try {
+      inherited = (await host.call<{ defaultPermissionMode?: string }>("settings.get", {})).defaultPermissionMode;
+    } catch {}
+  }
   return records.map((record) => {
-    const summary = toSessionSummary(record);
+    const summary = toSessionSummary(followsDefault(record) ? { ...record, permissionMode: inherited } : record);
     // An authoritative projectId on the record itself wins; the byPath
     // fallback only fills in records whose id is missing (otherwise a
     // mixed batch would overwrite explicit ids that happen to share a
