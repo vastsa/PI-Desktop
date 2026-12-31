@@ -10,49 +10,14 @@ import {
   firstSecret,
   firstString,
   positiveInt,
-  resolveApiStyle,
   resolveSecret,
   secretFromAuthHeader,
+  validateAndNormalizeEndpoint,
   type ModelConfigImportDraft,
   type ModelConfigImportEnv,
 } from "./model-config-import-common.js";
-import { inferEndpointProfile } from "./provider-endpoint.js";
 import { matchNamedPreset, normalizeEndpointUrl } from "./provider-presets.js";
 import type { ModelBinding, ThinkingLevel } from "./types.js";
-
-function resolveWorkBuddyEndpoint(
-  rawUrl?: string,
-  explicitStyle?: string,
-): { baseUrl: string | null; apiStyle: CatalogApiStyle; rejected: boolean } {
-  const resolvedExplicit = resolveApiStyle(explicitStyle);
-  const trimmed = rawUrl?.trim() ?? "";
-  if (!trimmed) {
-    return {
-      baseUrl: null,
-      apiStyle: resolvedExplicit ?? "chat_completions",
-      rejected: false,
-    };
-  }
-  const profile = inferEndpointProfile({
-    baseUrl: trimmed,
-    apiStyle: resolvedExplicit,
-    explicitApiStyle: Boolean(resolvedExplicit),
-  });
-  if (!profile) {
-    // Reject invalid URLs and URLs carrying inline credentials/query/fragments
-    // so secrets embedded in `url` never leak onto `baseUrl` or public candidates.
-    return {
-      baseUrl: null,
-      apiStyle: resolvedExplicit ?? "chat_completions",
-      rejected: true,
-    };
-  }
-  return {
-    baseUrl: profile.effectiveBaseUrl,
-    apiStyle: profile.apiStyle,
-    rejected: false,
-  };
-}
 
 function bindingFromWorkBuddyModel(record: Record<string, unknown>, id: string): ModelBinding {
   const base = bindingForCustomModel(id);
@@ -152,7 +117,7 @@ export function parseWorkBuddyModelConfig(
       record.endpoint,
       record.apiBase,
     );
-    const { baseUrl, apiStyle, rejected } = resolveWorkBuddyEndpoint(
+    const { baseUrl, apiStyle, rejected } = validateAndNormalizeEndpoint(
       rawUrl,
       firstString(record.apiStyle, record.api, record.protocol),
     );

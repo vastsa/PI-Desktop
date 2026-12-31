@@ -1343,14 +1343,25 @@ source file's mtime, never to the import moment. A successful import
 refreshes both sessions and the durable Projects index.
 
 
-`modelConfig/importScan` reads Claude Code, Codex, OpenCode, Pi, and CC
-Switch config files from the user home directory and returns public provider drafts
-(`source`, `externalId`, `name`, `baseUrl`, `apiStyle`, `modelIds`,
-`hasSecret`). Secrets stay in the main-process scan cache and are written
-through `providers.create` on `modelConfig/importRun`. Re-importing a
-matching endpoint, API style, and credential is skipped; a different
-credential at the same endpoint remains independent. OAuth tokens from those
-tools are never copied. No host protocol or storage schema version bump.
+`modelConfig/importScan` reads Claude Code, Codex, OpenCode, Pi, CC
+Switch, WorkBuddy (`~/.workbuddy/models.json`, `~/.workbuddy-ai/models.json`),
+and DeepSeek Harness (`$DSH_HOME` root `settings.yaml`, `.credentials.yaml`,
+and `cordis.patch.yml`, defaulting `$DSH_HOME` to `~/.dsh`) config files from
+the user home directory and returns public provider drafts (`source`,
+`externalId`, `name`, `baseUrl`, `apiStyle`, `modelIds`, `hasSecret`). Cordis
+`!!js` tags are never executed — only static `process.env.*` references and
+template literals over `process.env.*` are resolved; unresolved explicit custom
+endpoints are skipped instead of falling back to defaults, and endpoints with
+missing schemes, inline credentials, query strings, or fragments are rejected.
+Secrets stay in the main-process scan cache and are written through
+`providers.create` on `modelConfig/importRun`. Re-importing a matching endpoint,
+API style, and credential is skipped; a different credential at the same
+endpoint remains independent. OAuth tokens from those tools are never copied.
+Similarly, `mcp/importScan` strips secret-bearing fields (`env`, `headers`,
+`args`, and URL credentials/paths/queries) from the renderer payload and keeps
+the full scanned MCP candidates in Electron main until `mcp/importRun` writes
+selected servers via `mcp.upsert`. No host protocol or storage schema version
+bump.
 
 A regenerate or edit-resend truncates the durable transcript before appending
 its new user turn. `agent/prompt` accepts `truncateFromMessageId` — the identity

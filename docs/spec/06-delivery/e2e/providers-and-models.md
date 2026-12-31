@@ -2310,20 +2310,22 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Preconditions**: At least one supported local config exists among
   `~/.claude/settings.json`, `~/.codex/config.toml` `[model_providers.*]`,
   `~/.config/opencode/opencode.json`, `~/.pi/agent/models.json`,
-  `~/.pi/agent/auth.json` plus `~/.pi/agent/models-store.json`, or
-  `~/.cc-switch/cc-switch.db`, including two API-key profiles with the same
-  endpoint and different keys, one auth-only Pi API-key provider, and
+  `~/.pi/agent/auth.json` plus `~/.pi/agent/models-store.json`,
+  `~/.cc-switch/cc-switch.db`, `~/.workbuddy/models.json` /
+  `~/.workbuddy-ai/models.json`, or `$DSH_HOME` root `settings.yaml` /
+  `.credentials.yaml` / `cordis.patch.yml`, including two API-key profiles with
+  the same endpoint and different keys, one auth-only Pi API-key provider, and
   optionally one OAuth-only vendor. PI-Desktop may already have an equivalent
   provider.
 - **Steps**:
   1. Open Settings → Models and expand **Import from other tools**. Confirm
      its scan explanation appears as inline text without a help icon, and the
      workbench remains idle until Scan is activated.
-  2. Scan model configuration. Confirm source groups start expanded, rows
-     show name, model count, host, and an API key / No API key badge, and no
-     secret value appears in the UI or scan IPC payload. Confirm the
-     auth-only Pi provider appears in the Pi group with its cached model
-     count and an API key badge.
+  2. Scan model configuration. Confirm source groups (including **WorkBuddy**
+     and **DeepSeek Harness** when present) start expanded, rows show name,
+     model count, host, and an API key / No API key badge, and no secret value
+     appears in the UI or scan IPC payload. Confirm the auth-only Pi provider
+     appears in the Pi group with its cached model count and an API key badge.
   3. Import the selected providers. Confirm both same-endpoint profiles appear
      as separate rows under Settings → Models and remain selectable in the
      Composer model menu. Re-import the same selection and confirm those
@@ -2336,18 +2338,21 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Expected**: Explicit scan only (D007). Stored API keys land in the host
   secret store. Pi providers connected through `auth.json` are paired with
   the cached `models-store.json` catalog; OAuth grants and `!command` keys
-  are not imported. Only equivalent providers (normalized URL + API style +
-  same credential) skip; different credentials at one endpoint remain
-  separate. The expanded importer shows its scan explanation directly
-  without a question-mark control. No protocol or schema version bump.
+  are not imported. WorkBuddy endpoints are normalized via
+  `inferEndpointProfile`; DeepSeek Harness resolves static `process.env.*`
+  expressions without executing JS and skips unresolved or unsafe endpoints
+  rather than falling back to defaults. Only equivalent providers (normalized
+  URL + API style + same credential) skip; different credentials at one
+  endpoint remain separate. The expanded importer shows its scan explanation
+  directly without a question-mark control. No protocol or schema version bump.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
   `04-ux/08-component-spec.md` §18.5, `03-runtime/01-ipc-protocol.md`,
   `03-runtime/11-provider-model-system.md`, ADR 0179, D342
 - **Acceptance**: B (model configuration)
 - **Milestone**: M4
 - **Status**: Unit-covered (`packages/shared/src/model-config-import.test.ts`,
-  `apps/desktop/test/model-config-import.test.mjs`); full UI journey Draft
-  (run only in a capable environment when this surface changes)
+  `apps/desktop/test/model-config-import.test.mjs`) and Settings inline UI
+  covered (`apps/desktop/test/settings-inline-import-user-path.test.mjs`)
 
 ## E2E-201: Alias a configured model and copy a model id
 

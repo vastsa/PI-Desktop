@@ -3,6 +3,7 @@
  * `.credentials.yaml`, `cordis.patch.yml`).
  */
 
+import type { CatalogApiStyle } from "./model-catalog.js";
 import {
   asRecord,
   bindingFromPiModel,
@@ -15,6 +16,7 @@ import {
   resolveSecret,
   sanitizeSecret,
   uniqueModelIds,
+  validateAndNormalizeEndpoint,
   type ModelConfigImportDraft,
   type ModelConfigImportEnv,
 } from "./model-config-import-common.js";
@@ -89,13 +91,13 @@ function parseDshCredentials(doc: unknown): DshCredentialsLookup {
   return { byKey, byProvider };
 }
 
-function resolveDshValue(
+function resolveDshTextValue(
   raw: unknown,
   env: ModelConfigImportEnv,
   credEnv: Record<string, string>,
 ): string | undefined {
+  const mergedEnv: Record<string, string | undefined> = { ...credEnv, ...env };
   if (isYamlJsExpression(raw)) {
-    const mergedEnv: Record<string, string | undefined> = { ...credEnv, ...env };
     const resolved = resolveYamlJsExpression(raw.expression, mergedEnv);
     if (!resolved.ok || resolved.missingVars.length > 0) return undefined;
     return resolved.value.trim() || undefined;
@@ -103,12 +105,97 @@ function resolveDshValue(
   if (typeof raw === "string") {
     const trimmed = raw.trim();
     if (!trimmed) return undefined;
-    const mergedEnv: Record<string, string | undefined> = { ...credEnv, ...env };
+    if (trimmed.startsWith("env:")) {
+      const name = trimmed.slice(4).trim();
+      return name ? mergedEnv[name]?.trim() || undefined : undefined;
+    }
+    const bracedEnv = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(trimmed);
+    if (bracedEnv) return mergedEnv[bracedEnv[1]]?.trim() || undefined;
     const dollarMatch = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(trimmed);
     if (dollarMatch) return mergedEnv[dollarMatch[1]]?.trim() || undefined;
+    return trimmed;
+  }
+  return undefined;
+}
+
+function resolveDshValue(
+  raw: unknown,
+  env: ModelConfigImportEnv,
+  credEnv: Record<string, string>,
+): string | undefined {
+  if (isYamlJsExpression(raw)) {
+    return sanitizeSecret(resolveDshTextValue(raw, env, credEnv));
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const mergedEnv: Record<string, string | undefined> = { ...credEnv, ...env };
+    const dollarMatch = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(trimmed);
+    if (dollarMatch) return sanitizeSecret(mergedEnv[dollarMatch[1]]);
     return resolveSecret(trimmed, mergedEnv);
   }
   return undefined;
+}
+
+function resolveDshEndpointField(
+  record: Record<string, unknown>,
+  explicitStyle: string | undefined,
+  env: ModelConfigImportEnv,
+  credEnv: Record<string, string>,
+): {
+  specified: boolean;
+  baseUrl: string | null;
+  apiStyle: CatalogApiStyle;
+  rejected: boolean;
+} {
+  const rawField = record.baseURL ?? record.baseUrl ?? record.url;
+  const hasField =
+    rawField !== undefined &&
+    rawField !== null &&
+    !(typeof rawField === "string" && rawField.trim() === "");
+  if (!hasField) {
+    return {
+      specified: false,
+      baseUrl: null,
+      apiStyle: resolveApiStyle(explicitStyle) ?? "chat_completions",
+      rejected: false,
+    };
+  }
+  const resolved = resolveDshTextValue(rawField, env, credEnv);
+  if (!resolved) {
+    // An explicit URL (e.g. `!!js process.env.PROXY_URL` or `${PROXY_URL}`)
+    // failed to resolve. Never drop it or fall back to an official default
+    // endpoint, which could route a custom API key to the wrong host.
+    return {
+      specified: true,
+      baseUrl: null,
+      apiStyle: resolveApiStyle(explicitStyle) ?? "chat_completions",
+      rejected: true,
+    };
+  }
+  const validated = validateAndNormalizeEndpoint(resolved, explicitStyle);
+  return {
+    specified: true,
+    baseUrl: validated.baseUrl,
+    apiStyle: validated.apiStyle,
+    rejected: validated.rejected,
+  };
+}
+
+function uniqueExternalId(preferred: string, fallbacks: string[], used: Set<string>): string {
+  for (const candidate of [preferred, ...fallbacks]) {
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+  let suffix = 2;
+  while (used.has(`${preferred}-${suffix}`)) {
+    suffix += 1;
+  }
+  const chosen = `${preferred}-${suffix}`;
+  used.add(chosen);
+  return chosen;
 }
 
 function resolveDshHeadersSecret(
@@ -227,12 +314,17 @@ export function parseDeepSeekHarnessModelConfig(
   }
 
   const drafts: ModelConfigImportDraft[] = [];
+  const usedExternalIds = new Set<string>();
 
   for (const [providerId, record] of Object.entries(piAiProviders)) {
-    const baseUrl = firstString(record.baseURL, record.baseUrl, record.url);
-    const apiStyle =
-      resolveApiStyle(firstString(record.api, record.apiStyle, record.protocol)) ??
-      "chat_completions";
+    const endpoint = resolveDshEndpointField(
+      record,
+      firstString(record.api, record.apiStyle, record.protocol),
+      env,
+      credentials.byKey,
+    );
+    if (endpoint.rejected) continue;
+    const { baseUrl, apiStyle } = endpoint;
     const apiKeyEnv = firstString(record.apiKeyEnv, record.api_key_env);
     const secret = firstSecret(
       resolveDshValue(record.apiKey ?? record.api_key, env, credentials.byKey),
@@ -254,9 +346,10 @@ export function parseDeepSeekHarnessModelConfig(
     const reasoning =
       Array.isArray(rawModels) &&
       rawModels.some((entry) => asRecord(entry)?.reasoning === true);
+    const externalId = uniqueExternalId(providerId, [], usedExternalIds);
     const draft = finishDraft({
       source: "deepseek-harness",
-      externalId: providerId,
+      externalId,
       name: firstString(record.name, record.label) || providerId,
       baseUrl,
       apiStyle,
@@ -287,48 +380,62 @@ export function parseDeepSeekHarnessModelConfig(
   );
   if (deepseekConfig || deepseekCredSecret || defaultTargetsDeepseek) {
     const cfg = deepseekConfig ?? {};
-    const apiKeyEnv = firstString(cfg.apiKeyEnv, cfg.api_key_env);
-    const secret = firstSecret(
-      resolveDshValue(cfg.apiKey ?? cfg.api_key, env, credentials.byKey),
-      apiKeyEnv ? sanitizeSecret(env[apiKeyEnv] ?? credentials.byKey[apiKeyEnv]) : undefined,
-      deepseekCredSecret,
-      deepseekConfig || defaultTargetsDeepseek ? sanitizeSecret(env.DEEPSEEK_API_KEY) : undefined,
+    const endpoint = resolveDshEndpointField(
+      cfg,
+      firstString(cfg.api, cfg.apiStyle),
+      env,
+      credentials.byKey,
     );
-    const baseUrl =
-      firstString(cfg.baseURL, cfg.baseUrl, cfg.url) ??
-      (secret || deepseekConfig || defaultTargetsDeepseek
-        ? "https://api.deepseek.com"
-        : undefined);
-    const rawModels = cfg.models;
-    const modelIds = uniqueModelIds([
-      ...modelIdsFromUnknown(rawModels),
-      firstString(cfg.model, cfg.defaultModel),
-      defaultTargetsDeepseek ? defaultModelId : undefined,
-    ]);
-    const effectiveModelIds =
-      modelIds.length > 0
-        ? modelIds
-        : secret || deepseekConfig
-          ? ["deepseek-chat", "deepseek-reasoner"]
-          : [];
-    if (effectiveModelIds.length > 0 && (baseUrl || secret)) {
-      const draft = finishDraft({
-        source: "deepseek-harness",
-        externalId: "deepseek-official",
-        name: firstString(cfg.name, cfg.label) || "DeepSeek",
-        baseUrl,
-        apiStyle:
-          resolveApiStyle(firstString(cfg.api, cfg.apiStyle)) ?? "chat_completions",
-        vendorHint: "deepseek",
-        modelIds: effectiveModelIds,
-        secretValue: secret,
-        models: Array.isArray(rawModels)
-          ? rawModels
-              .map((entry) => bindingFromPiModel(entry))
-              .filter((binding): binding is ModelBinding => binding !== null)
-          : modelBindingsFromUnknown(rawModels, effectiveModelIds),
-      });
-      if (draft) drafts.push(draft);
+    if (!endpoint.rejected) {
+      const apiKeyEnv = firstString(cfg.apiKeyEnv, cfg.api_key_env);
+      const secret = firstSecret(
+        resolveDshValue(cfg.apiKey ?? cfg.api_key, env, credentials.byKey),
+        apiKeyEnv ? sanitizeSecret(env[apiKeyEnv] ?? credentials.byKey[apiKeyEnv]) : undefined,
+        deepseekCredSecret,
+        deepseekConfig || defaultTargetsDeepseek
+          ? sanitizeSecret(env.DEEPSEEK_API_KEY)
+          : undefined,
+      );
+      const baseUrl = endpoint.specified
+        ? endpoint.baseUrl
+        : secret || deepseekConfig || defaultTargetsDeepseek
+          ? "https://api.deepseek.com"
+          : null;
+      const rawModels = cfg.models;
+      const modelIds = uniqueModelIds([
+        ...modelIdsFromUnknown(rawModels),
+        firstString(cfg.model, cfg.defaultModel),
+        defaultTargetsDeepseek ? defaultModelId : undefined,
+      ]);
+      const effectiveModelIds =
+        modelIds.length > 0
+          ? modelIds
+          : secret || deepseekConfig
+            ? ["deepseek-chat", "deepseek-reasoner"]
+            : [];
+      if (effectiveModelIds.length > 0 && (baseUrl || secret)) {
+        const externalId = uniqueExternalId(
+          "deepseek-official",
+          ["llm-deepseek"],
+          usedExternalIds,
+        );
+        const draft = finishDraft({
+          source: "deepseek-harness",
+          externalId,
+          name: firstString(cfg.name, cfg.label) || "DeepSeek",
+          baseUrl,
+          apiStyle: endpoint.apiStyle,
+          vendorHint: "deepseek",
+          modelIds: effectiveModelIds,
+          secretValue: secret,
+          models: Array.isArray(rawModels)
+            ? rawModels
+                .map((entry) => bindingFromPiModel(entry))
+                .filter((binding): binding is ModelBinding => binding !== null)
+            : modelBindingsFromUnknown(rawModels, effectiveModelIds),
+        });
+        if (draft) drafts.push(draft);
+      }
     }
   }
 

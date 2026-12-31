@@ -893,4 +893,134 @@ agent-default-model:
       modelIds: ["deepseek-v4-flash"],
     });
   });
+
+  it("resolves !!js and ${VAR} baseURLs and never falls back to api.deepseek.com when an explicit custom baseURL is unresolved", () => {
+    const resolved = parseDeepSeekHarnessModelConfig(
+      {
+        settingsYaml: `
+llm-pi-ai:
+  providers:
+    env-gw:
+      baseURL: !!js process.env.GW_URL
+      apiKey: sk-gw-1
+      models:
+        - id: m1
+llm-deepseek:
+  baseURL: \${CUSTOM_DS_URL}
+  apiKey: sk-custom-ds
+  model: deepseek-v4-pro
+`,
+      },
+      {
+        GW_URL: "https://gw.example.com/v1/chat/completions",
+        CUSTOM_DS_URL: "https://proxy.internal.example/v1",
+      },
+    );
+    expect(resolved.map((d) => d.externalId).sort()).toEqual([
+      "deepseek-official",
+      "env-gw",
+    ]);
+    expect(resolved.find((d) => d.externalId === "env-gw")?.baseUrl).toBe(
+      "https://gw.example.com/v1",
+    );
+    expect(resolved.find((d) => d.externalId === "deepseek-official")).toMatchObject({
+      baseUrl: "https://proxy.internal.example/v1",
+      secretValue: "sk-custom-ds",
+    });
+
+    // When custom baseURL env vars are unset, skip both drafts — never route a
+    // custom API key to https://api.deepseek.com or drop the endpoint while
+    // keeping the key.
+    const unresolved = parseDeepSeekHarnessModelConfig(
+      {
+        settingsYaml: `
+llm-pi-ai:
+  providers:
+    env-gw:
+      baseURL: !!js process.env.MISSING_GW_URL
+      apiKey: sk-gw-secret
+      models:
+        - id: m1
+llm-deepseek:
+  baseURL: \${MISSING_DS_URL}
+  apiKey: sk-private-proxy-secret
+  model: deepseek-v4-pro
+`,
+      },
+      {},
+    );
+    expect(unresolved).toEqual([]);
+  });
+
+  it("rejects DSH model URLs missing scheme or containing inline credentials, query strings, or fragments", () => {
+    const drafts = parseDeepSeekHarnessModelConfig({
+      settingsYaml: `
+llm-pi-ai:
+  providers:
+    with-creds:
+      baseURL: https://user:topsecret@relay.example.com/v1
+      apiKey: sk-1
+      models:
+        - id: m1
+    with-query:
+      baseURL: https://relay.example.com/v1?token=leak
+      apiKey: sk-2
+      models:
+        - id: m2
+    with-frag:
+      baseURL: https://relay.example.com/v1#section
+      apiKey: sk-3
+      models:
+        - id: m3
+    no-scheme:
+      baseURL: relay.example.com/v1
+      apiKey: sk-4
+      models:
+        - id: m4
+    valid-anth:
+      baseURL: https://api.anthropic.com
+      apiKey: sk-valid
+      models:
+        - id: claude-sonnet-4-5
+llm-deepseek:
+  baseURL: https://user:secret@ds.example.com/v1
+  apiKey: sk-ds-bad
+  model: deepseek-chat
+`,
+    });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({
+      externalId: "valid-anth",
+      baseUrl: "https://api.anthropic.com",
+      apiStyle: "anthropic_messages",
+    });
+    expect(JSON.stringify(drafts)).not.toContain("topsecret");
+    expect(JSON.stringify(drafts)).not.toContain("leak");
+  });
+
+  it("avoids externalId collisions when llm-pi-ai defines a provider named deepseek-official", () => {
+    const drafts = parseDeepSeekHarnessModelConfig({
+      settingsYaml: `
+llm-pi-ai:
+  providers:
+    deepseek-official:
+      baseURL: https://custom-ds.example.com/v1
+      apiKey: sk-custom
+      models:
+        - id: custom-ds-model
+llm-deepseek:
+  apiKey: sk-official
+  model: deepseek-chat
+`,
+    });
+    expect(drafts).toHaveLength(2);
+    const ids = drafts.map((d) => d.externalId);
+    expect(new Set(ids).size).toBe(2);
+    expect(drafts.find((d) => d.baseUrl === "https://custom-ds.example.com/v1")?.externalId).toBe(
+      "deepseek-official",
+    );
+    expect(drafts.find((d) => d.baseUrl === "https://api.deepseek.com")?.externalId).toBe(
+      "llm-deepseek",
+    );
+  });
 });

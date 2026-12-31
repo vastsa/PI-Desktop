@@ -167,19 +167,38 @@ export function AgentMcpImportPanel({
                 >
                   {group.items.map((candidate) => {
                     const key = keyOf(candidate);
+                    const warningText = candidate.warnings.join("; ");
+                    const baseMeta = externalMcpDisplayMeta(candidate);
                     return (
                       <ImportRow
                         key={key}
                         title={candidate.label || candidate.id}
-                        meta={externalMcpDisplayMeta(candidate)}
+                        meta={
+                          warningText ? (
+                            <span title={warningText}>
+                              {baseMeta ? `${baseMeta} · ${warningText}` : warningText}
+                            </span>
+                          ) : (
+                            baseMeta
+                          )
+                        }
                         checked={selected.has(key)}
                         onChange={(on) => setSelected((previous) => toggleKey(previous, key, on))}
                         badge={
-                          <Badge tone="neutral">
-                            {candidate.transport === "http"
-                              ? t("settings.importAgentScanTransportHttp")
-                              : t("settings.importAgentScanTransportStdio")}
-                          </Badge>
+                          <>
+                            {candidate.warnings.length > 0 ? (
+                              <Badge tone="warning">
+                                {t("settings.importAgentScanWarningCount", {
+                                  count: candidate.warnings.length,
+                                })}
+                              </Badge>
+                            ) : null}
+                            <Badge tone="neutral">
+                              {candidate.transport === "http"
+                                ? t("settings.importAgentScanTransportHttp")
+                                : t("settings.importAgentScanTransportStdio")}
+                            </Badge>
+                          </>
                         }
                       />
                     );

@@ -6,6 +6,7 @@ import {
   bindingForCustomModel,
   type CatalogApiStyle,
 } from "./model-catalog.js";
+import { inferEndpointProfile } from "./provider-endpoint.js";
 import { matchNamedPreset } from "./provider-presets.js";
 import type {
   ModelBinding,
@@ -147,6 +148,51 @@ export function resolveApiStyle(raw?: string | null): CatalogApiStyle | undefine
   if (!raw) return undefined;
   const key = raw.trim().toLowerCase().replace(/\s+/g, "-");
   return API_STYLE_ALIASES[key] ?? API_STYLE_ALIASES[key.replace(/_/g, "-")];
+}
+
+/**
+ * Validate and normalize an imported provider endpoint URL using the shared
+ * `inferEndpointProfile` pipeline. Rejects scheme-less strings, non-HTTP(S)
+ * URLs, and URLs containing inline credentials (`user:pass@`), query strings,
+ * or fragments so secrets embedded in URLs never cross IPC or reach logs.
+ */
+export function validateAndNormalizeEndpoint(
+  rawUrl?: string,
+  explicitStyle?: string,
+): { baseUrl: string | null; apiStyle: CatalogApiStyle; rejected: boolean } {
+  const resolvedExplicit = resolveApiStyle(explicitStyle);
+  const trimmed = rawUrl?.trim() ?? "";
+  if (!trimmed) {
+    return {
+      baseUrl: null,
+      apiStyle: resolvedExplicit ?? "chat_completions",
+      rejected: false,
+    };
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return {
+      baseUrl: null,
+      apiStyle: resolvedExplicit ?? "chat_completions",
+      rejected: true,
+    };
+  }
+  const profile = inferEndpointProfile({
+    baseUrl: trimmed,
+    apiStyle: resolvedExplicit,
+    explicitApiStyle: Boolean(resolvedExplicit),
+  });
+  if (!profile) {
+    return {
+      baseUrl: null,
+      apiStyle: resolvedExplicit ?? "chat_completions",
+      rejected: true,
+    };
+  }
+  return {
+    baseUrl: profile.effectiveBaseUrl,
+    apiStyle: profile.apiStyle,
+    rejected: false,
+  };
 }
 
 export function resolveSecret(raw: unknown, env: ModelConfigImportEnv): string | undefined {
