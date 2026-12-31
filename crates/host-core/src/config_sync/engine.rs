@@ -41,6 +41,8 @@ mod coordinator;
 mod handlers;
 #[path = "engine_history.rs"]
 mod history;
+#[path = "pending.rs"]
+mod pending;
 #[path = "progress.rs"]
 mod progress;
 #[path = "engine_remote.rs"]
@@ -56,6 +58,8 @@ pub(crate) use handlers::{
     approve, change_password, configure, disconnect, get_state, list_history, map_project, pause,
     reject, restore, test, unlock,
 };
+pub(crate) use pending::PendingCache;
+use pending::{clear_pending, load_pending, store_pending};
 use progress::{NoSyncProgress, ProgressNotifier, SyncPhase, SyncProgress, SyncProgressObserver};
 use remote::next_head;
 use remote::{
@@ -809,42 +813,6 @@ fn retry_deadline(config: &StoredConfig) -> Option<chrono::DateTime<Utc>> {
 
 fn load_base(st: &AppState, key: &VaultKey) -> Result<Option<RevisionManifest>> {
     Ok(baseline::load(st, key)?.map(|baseline| baseline.shared))
-}
-
-fn load_pending(st: &AppState, key: &VaultKey) -> Result<Option<PendingBundle>> {
-    let pending: Option<PendingBundle> =
-        load_encrypted(st, key, "local-pending", &local_path(st, "pending.bin")?)?;
-    Ok(pending.map(|mut bundle| {
-        domains::retain_supported_entities(&mut bundle.manifest);
-        if let Some(local) = &mut bundle.local_before {
-            domains::retain_supported_entities(local);
-        }
-        bundle
-            .approvals
-            .retain(|item| domains::adapter_for(&item.entity.domain).is_some());
-        bundle
-            .conflicts
-            .retain(|item| domains::adapter_for(&item.domain).is_some());
-        bundle
-    }))
-}
-
-fn store_pending(st: &AppState, key: &VaultKey, pending: &PendingBundle) -> Result<()> {
-    persist_encrypted(
-        st,
-        key,
-        "local-pending",
-        &local_path(st, "pending.bin")?,
-        pending,
-    )
-}
-
-fn clear_pending(st: &AppState) -> Result<()> {
-    let path = local_path(st, "pending.bin")?;
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    Ok(())
 }
 
 fn recovery_path(st: &AppState, filename: &str) -> Result<PathBuf> {

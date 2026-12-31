@@ -2,6 +2,7 @@ import { IPC } from "@pi-desktop/shared";
 import type { IpcMainInvokeEvent } from "electron";
 import { readSidebarBackup, writeSidebarBackup } from "../sidebar-preferences";
 import { getLanOrganization } from "../lan-webui/organization";
+import { tapInvoke } from "../racp-host/tap";
 import type { IpcRegistrar } from "./types";
 
 export function registerSidebarPreferencesIpc({ registrar, dataDir }: {
@@ -25,6 +26,6 @@ export function registerSidebarPreferencesIpc({ registrar, dataDir }: {
   registrar.handleWithEvent(IPC.invoke.sidebarPreferencesSet, async (event, value: unknown) => {
     assertSender(event);
     writeSidebarBackup(dataDir, organization.overlay(value));
-    organization.rendererWrote();
+    tapInvoke(IPC.invoke.sidebarPreferencesSet);
   });
 }

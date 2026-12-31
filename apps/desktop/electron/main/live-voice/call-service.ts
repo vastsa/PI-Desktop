@@ -127,6 +127,11 @@ export class LiveCallService {
     return this.current !== null;
   }
 
+  /** The call's microphone and speaker are a paired device's. */
+  isRemoteCall(): boolean {
+    return this.current?.owner.device !== undefined;
+  }
+
   hasMicrophoneReservation(owner: LiveOwner): boolean {
     const slot = this.current;
     return Boolean(
@@ -155,7 +160,8 @@ export class LiveCallService {
     try {
       // Reserve the process-wide capture lease synchronously with prepare so
       // Dictation cannot begin while the renderer is opening its permission UI.
-      slot.releaseMicrophone = this.deps.acquireMicrophone(slot.callId);
+      // A paired device records with its own microphone.
+      if (owner.device === undefined) slot.releaseMicrophone = this.deps.acquireMicrophone(slot.callId);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -467,7 +473,7 @@ export class LiveCallService {
         onFailure: (code) => { void this.failAndCleanup(slot, liveError(code), "media"); },
       });
     }
-    slot.releaseBackgroundLease = this.deps.acquireBackgroundThrottlingLease?.(slot.callId) ?? null;
+    if (slot.owner.device === undefined) slot.releaseBackgroundLease = this.deps.acquireBackgroundThrottlingLease?.(slot.callId) ?? null;
     slot.reservationTimer = setTimeout(() => {
       if (this.current === slot && slot.phase !== "connected") void this.failAndCleanup(slot, liveError("LIVE_TIMEOUT"), "permission");
     }, RESERVATION_TIMEOUT_MS);
@@ -669,7 +675,10 @@ export class LiveCallService {
       slot.mediaRelease = "pending";
       this.publish(slot);
       this.deps.sendControl(slot.owner, { callId: slot.callId, kind: "release-media" });
-      await this.withDeadline(slot.mediaReleased, 1_000, "cleanup").catch(() => undefined);
+      const remote = slot.owner.device !== undefined;
+      await this.withDeadline(slot.mediaReleased, remote ? 3_000 : 1_000, "cleanup").catch(() => undefined);
+      // The quarantine protects this computer's microphone, which a device never held.
+      if (remote) this.confirmMediaReleased(slot);
     } else {
       this.confirmMediaReleased(slot);
     }

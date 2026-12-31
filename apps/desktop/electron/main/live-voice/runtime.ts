@@ -16,6 +16,8 @@ import { liveOwnerFrame } from "./owner";
 import { assertLiveHttpsEndpoint } from "./websocket-transport";
 import type { MicrophoneLeaseRegistry } from "./microphone-lease";
 import type { LiveOwner } from "./call-service";
+import type { LiveRemoteCallers } from "./remote-callers";
+import { openWindowPort } from "./window-port";
 import { createLiveWorkBridge } from "./work-bridge";
 import { listLiveWorkSessions, requireLiveWorkSession, type LiveWorkSessionRecord } from "./live-work-backend-port";
 import type { ThinkingLevel } from "@pi-desktop/shared";
@@ -38,6 +40,8 @@ export function createLiveCallService(input: {
    */
   onCallView?: (view: LiveCallView | null) => void;
   microphoneLeases: MicrophoneLeaseRegistry;
+  /** Calls of paired devices, which hold their own microphone and speaker. */
+  remoteCallers?: LiveRemoteCallers;
   resolveAgentRuntimeLaunch: (
     sessionId: string,
     session: Record<string, unknown>,
@@ -62,6 +66,9 @@ export function createLiveCallService(input: {
   });
 
   let liveCallService: LiveCallService | null = null;
+  const { remoteCallers } = input;
+  /** The device's side of a call, or `null` for the main window's. */
+  const remote = (owner: LiveOwner) => (owner.device !== undefined && remoteCallers ? remoteCallers : null);
   const workBridge = createLiveWorkBridge({
     getHost: input.getHost,
     getAgentHostBridge: input.getAgentHostBridge,
@@ -154,23 +161,37 @@ export function createLiveCallService(input: {
       }
     },
     createPcmBridge: (bridgeInput) => {
-      const frame = liveOwnerFrame(input.getMainWindow(), bridgeInput.owner);
+      const { owner, callId } = bridgeInput;
+      const callers = remote(owner);
+      if (callers) return createLivePcmBridge({ ...bridgeInput, remote: true, openPort: (nonce, receive) => callers.openPort(owner, callId, nonce, receive) });
+      const frame = liveOwnerFrame(input.getMainWindow(), owner);
       if (!frame) throw Object.assign(new Error("Live Voice owner frame is unavailable"), { errorCode: "LIVE_INVALID_OWNER" });
       return createLivePcmBridge({
         ...bridgeInput,
-        ownerFrame: frame,
+        openPort: (nonce, receive) => openWindowPort(frame, callId, nonce, receive),
       });
     },
     sendView: (owner, view) => {
+      const callers = remote(owner);
+      if (callers) return callers.view(owner, view);
       sendToOwner(input.getMainWindow(), owner, IPC.event.liveVoiceChanged, view);
       input.onCallView?.(view);
     },
-    sendControl: (owner, event) => sendToOwner(input.getMainWindow(), owner, IPC.event.liveVoiceControl, event),
-    sendTranscript: (owner, event) => sendToOwner(input.getMainWindow(), owner, IPC.event.liveVoiceTranscript, event),
-    ownerAlive: (owner) => liveOwnerFrame(input.getMainWindow(), owner) !== null,
+    sendControl: (owner, event) => {
+      const callers = remote(owner);
+      if (callers) callers.control(owner, event);
+      else sendToOwner(input.getMainWindow(), owner, IPC.event.liveVoiceControl, event);
+    },
+    sendTranscript: (owner, event) => {
+      const callers = remote(owner);
+      if (callers) callers.transcript(owner, event);
+      else sendToOwner(input.getMainWindow(), owner, IPC.event.liveVoiceTranscript, event);
+    },
+    ownerAlive: (owner) => remote(owner)?.alive(owner) ?? liveOwnerFrame(input.getMainWindow(), owner) !== null,
     acquireMicrophone: (callId) => input.microphoneLeases.acquire("live", callId),
     acquireBackgroundThrottlingLease: (callId) => acquireBackgroundLease(input.getMainWindow(), callId, backgroundLeases),
   });
+  if (remoteCallers) remoteCallers.onGone = (owner) => void liveCallService?.endForLifecycle("renderer-gone", owner, true);
   return liveCallService;
 }
 

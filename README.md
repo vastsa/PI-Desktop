@@ -37,7 +37,7 @@ Local-first · Model-agnostic · Plugin-powered · macOS / Windows / Linux
 
 </div>
 
-> **Current release line: 0.25.x.**
+> **Stable release line: 0.25.x. Preview: 0.26.x.**
 
 ---
 
@@ -401,11 +401,15 @@ Leave PI-Desktop running and pick up the same work from a phone, tablet, or anot
 * Start a new session, send messages with files or images, queue prompts, or stop generation
 * Use **Attach files** in the composer; up to 5 files, 10 MiB each and 20 MiB per message
 * Switch the model for the next turn and answer the agent's ordinary questions
+* Manage models, plugins, MCP servers, skills, projects and scheduled tasks
+* Use the conversation's embedded browser and your plugins' pages; talk to Live Voice over HTTPS
 * Remove a paired device or turn the service off at any time
 
-[PTC sessions](docs/guide/ptc.md) are **read-only on the LAN WebUI**. Use Desktop to send messages, approve tools or switch models.
+The [phone and browser guide](docs/guide/phone-and-browser.md) lists what each access level allows.
 
-For interactive Agent sessions, paired browsers follow the Desktop session's permission mode. Auto runs tools under the same policy as Desktop. When approval is required, a paired browser can choose **Allow once** or **Deny** for Bash, Write, and Edit in work it started. Turn this off per device under **Settings → System → LAN WebUI → Devices**. Plan / Goal approvals stay on Desktop. Using the WebUI keeps the current Desktop project and session open.
+[PTC](docs/guide/ptc.md), Plan, Goal and Expert conversations work from the phone too; change their model on Desktop.
+
+Newly paired browsers get **Full control** by default. They can run commands, manage models and change settings on this computer. Pair only trusted devices. Under **Settings → System → LAN WebUI → Devices**, you can lower each device's access to **Operate and approve**, **Operate** or **View only**. Using the WebUI keeps the current Desktop project and session open.
 
 > **Trusted networks only.** LAN WebUI uses plain HTTP. Do not expose it to the internet through a reverse proxy or port forwarding. PI-Desktop never opens router ports or sets up a tunnel.
 
@@ -419,12 +423,14 @@ For interactive Agent sessions, paired browsers follow the Desktop session's per
 2. On the **same computer**, point a dedicated HTTPS site at the displayed loopback upstream, not the LAN port. Use a trusted certificate for your domain or IP. No address registration is needed, including when the address changes.
 3. Open your own HTTPS URL and sign in with the password, not a pairing code. Changing the address requires a fresh sign-in. PI-Desktop does not provide a domain, certificate or tunnel.
 
-Example Nginx `location` inside an **HTTPS-only** server, using the default upstream. Preserve the original `Origin` and `Host` (including any port), overwrite the forwarded scheme at the TLS proxy, and append the real client address to `X-Forwarded-For`:
+Example Nginx `location` inside an **HTTPS-only** server, using the default upstream. Forward WebSocket upgrades so the WebUI can connect. Preserve the original `Origin` and `Host` (including any port), overwrite the forwarded scheme at the TLS proxy, and append the real client address to `X-Forwarded-For`:
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:37181;
     proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -437,7 +443,7 @@ location / {
 
 The listener allows five wrong passwords per client address in a rolling minute and answers `LOGIN_LIMIT` (429) for that address only; a correct login clears it. It reads only the rightmost valid `X-Forwarded-For` entry, which the proxy appends. If the header is missing or unusable, every request falls back to the loopback address and shares one bucket, so a blocked client would delay the others. The count lives in memory, is bounded, and is cleared by a restart or password change.
 
-**Treat the password as access to your computer.** It grants access to local projects and chats, including temporary chats, and tasks run under Desktop permissions. Browser tool approvals start off; this does not disable Auto. Limit sign-in attempts at your proxy too and never log credentials. Public sessions expire after 12 hours or on Desktop restart. Rotate the password to sign everyone out and prevent reuse; removing a device alone does not change the password. Turning public access off removes the password. Also remove the proxy route when no longer needed.
+**Treat the password as access to your computer.** Anyone who signs in gets **Full control** by default, including access to local projects and chats, command execution and settings. Limit sign-in attempts at your proxy too and never log credentials. Public sessions expire after 12 hours or on Desktop restart. Rotate the password to sign everyone out and prevent reuse; removing a device alone does not change the password. Turning public access off removes the password. Also remove the proxy route when no longer needed.
 
 ---
 

@@ -98,6 +98,8 @@ async function claim(dataDir: string): Promise<() => Promise<void>> {
 export type LivePairing = {
   ready: { hostId: string; host: string; port: number; version: string; pairingProtocol: 1 };
   pairing: { token: string; expiresAt: string };
+  /** The code Desktop accepts; present while this Host listens beyond loopback. */
+  uri?: string;
 };
 type SocketReply = AdminResponse | { ok: true; live: LivePairing };
 
@@ -206,9 +208,26 @@ export async function startAdminSocket(options: {
   };
 }
 
-/** CLI client: reject unsafe paths before writing even one secret-bearing byte. */
+/** Ask the running Host for a single-use pairing code. */
+export async function requestPairing(dataDir: string): Promise<LivePairing> {
+  const reply = await exchange(dataDir, { op: "pairing.issue" }) as { ok?: unknown; live?: LivePairing } | null;
+  if (reply?.ok !== true || !reply.live?.pairing?.token) throw new ImportFailure("ADMIN_UNAVAILABLE");
+  return reply.live;
+}
+
 export async function sendAdminRequest(dataDir: string, input: ProviderImportPayload): Promise<AdminResponse> {
-  const payload = parseProviderImportPayload(input);
+  const raw = await exchange(dataDir, { op: "providers.import", payload: parseProviderImportPayload(input) });
+  if (!raw || typeof raw !== "object" || !("ok" in raw)) throw new ImportFailure("ADMIN_UNAVAILABLE");
+  if (raw.ok === true && "summary" in raw && Object.keys(raw).length === 2) {
+    // A malformed reply is reported without its content.
+    try { return { ok: true, summary: parseProviderImportSummary(raw.summary) }; } catch { throw new ImportFailure("ADMIN_UNAVAILABLE"); }
+  }
+  if (raw.ok === false && "code" in raw && Object.keys(raw).length === 2 && FAILURE_CODES.some((code) => code === raw.code)) return { ok: false, code: raw.code as ImportFailureCode };
+  throw new ImportFailure("ADMIN_UNAVAILABLE");
+}
+
+/** CLI client: reject unsafe paths before writing even one secret-bearing byte. */
+async function exchange(dataDir: string, request: unknown): Promise<unknown> {
   try {
     // Client checks only; it never creates a directory or starts a host.
     for (const dir of [dataDir, join(dataDir, "pi-host")]) {
@@ -220,13 +239,9 @@ export async function sendAdminRequest(dataDir: string, input: ProviderImportPay
     const socket = createConnection(path);
     socket.on("error", () => undefined); // the reader returns a sanitized failure
     const response = readCapped(socket, RESPONSE_MAX_BYTES, IMPORT_DEADLINE_MS + 5000);
-    socket.once("connect", () => socket.end(JSON.stringify({ op: "providers.import", payload })));
+    socket.once("connect", () => socket.end(JSON.stringify(request)));
     try {
-      const raw: unknown = JSON.parse(await response);
-      if (!raw || typeof raw !== "object" || !("ok" in raw)) throw new ImportFailure("ADMIN_UNAVAILABLE");
-      if (raw.ok === true && "summary" in raw && Object.keys(raw).length === 2) return { ok: true, summary: parseProviderImportSummary(raw.summary) };
-      if (raw.ok === false && "code" in raw && Object.keys(raw).length === 2 && FAILURE_CODES.some((code) => code === raw.code)) return { ok: false, code: raw.code as ImportFailureCode };
-      throw new ImportFailure("ADMIN_UNAVAILABLE");
+      return JSON.parse(await response) as unknown;
     } finally { socket.destroy(); }
   } catch (error) {
     throw new ImportFailure(error instanceof ImportFailure ? error.code : "ADMIN_UNAVAILABLE");

@@ -173,7 +173,10 @@ export function createSessionLaunchRuntime({
     const { readFile } = await import("node:fs/promises");
     for (const record of records) {
       try {
-        documents.push({ id: record.id, document: await readFile(record.path, "utf8"), filePath: record.path });
+        documents.push({
+          id: record.id, document: await readFile(record.path, "utf8"), filePath: record.path,
+          ...(record.privateSkills?.length ? { privateSkills: record.privateSkills } : {}),
+        });
       } catch (error) {
         logger.app("plugin", "warn", "subagent document unreadable", { data: { id: record.id, error: String(error) } });
       }

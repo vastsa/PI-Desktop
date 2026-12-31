@@ -51,6 +51,22 @@ automatic delivery, Stop, late reports and interrupted request ordering.
   and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
   `apps/desktop/test/markdown-void-elements.test.mjs`.
 
+## E2E-SUBAGENT-delegation-preferences
+
+- **Specs linked**: [Agent runtime §5f](../../03-runtime/02-agent-runtime.md).
+- **Acceptance criterion**: The parent prompt and complete built-in Task catalog
+  leave delegation choices to the user without a task-size threshold.
+- **Milestone**: M6+.
+- **Status/Coverage**: Manual request inspection pending. Runtime unit tests in
+  `runtime.test.ts` cover prompt composition and the built-in catalog only,
+  not provider transport or model behavior.
+
+With a subagent enabled, inspect the first Agent request with project
+instructions requesting delegation for single-file lookups, then repeat
+with delegation prohibited. Confirm each instruction reaches the model
+and neither the parent prompt nor the Task description imposes a competing
+default or minimum task size. Check the request, not a model's choice.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -632,7 +648,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   and an open autocomplete menu still take precedence over send. The composer
   grows by exactly one line per newline, the caret stays on the new empty line
   instead of resolving to a neighbouring one, ArrowDown cannot move it below
-  that line, and the character typed there stays on it.
+  that line, and the character typed there stays on it. Past the seven-line
+  height cap the input scrolls internally instead of clipping, and the caret
+  stays inside the visible input area; that holds for typing and for carets
+  placed programmatically (draft restore, history recall, prefill, multiline
+  paste), including a caret on an empty last line below the fold.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md` §11.5,
   `04-ux/09-interaction-patterns.md` §1.2
 - **Acceptance**: C (composer send)
@@ -641,8 +661,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Electron. Type three lines, click the end of line one, insert one break, click
   each painted line, then type and backspace at the end. Check the exact draft,
   line geometry, selection and caret, including an empty last line, consecutive
-  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit. On a disposable desktop with
-  its own empty clipboard, add `--isolated-clipboard` to check native copy as well.
+  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit.
+  A later section types ten lines past the seven-line cap and asserts the input
+  scrolls and the caret stays inside its box; it then checks programmatic
+  placement at the draft tail and head, a caret on an empty last line below the
+  fold, and a multiline paste through `insertClipboardText`. Set
+  `PI_COMPOSER_CARET_SHOTS_DIR` to write before/after screenshots of the cap
+  clipping. On a disposable desktop with its own empty clipboard, add
+  `--isolated-clipboard` to check native copy as well.
   The full Settings-to-send journey remains Draft; this lane needs no provider.
 
 ## E2E-008e: Host speech transcribe and speak
@@ -1229,24 +1255,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   message keeps the link text visible and shows a chat-icon chip labelled with
   the catalog's reference label and A's title; activating the chip opens A. The
   answer uses A's content, and the follow-up still reads the same reference
-  without the link being written again. C's link and A's own link attach
-  nothing: the message keeps its plaintext and the model receives no excerpt
-  from them, because the resolver drops a self-reference before any read and
-  discards an excerpt whose conversation belongs to another project.
+  without the link being written again. C's explicitly pasted link attaches a
+  bounded excerpt without a second prompt. Repeat with C's standalone UUID,
+  including uppercase, a queued draft and Send now. Put four example links
+  in a fenced block before C's link: the prose reference must still resolve
+  within the four-target limit. A's own link attaches nothing and produces
+  no missing-excerpt warning. Replaying the
+  same cross-project content from a tool, automation or restored queue row
+  must not attach C. A restored row reports a missing excerpt to the model.
+  Reject a submission, then submit its restored draft again: C should attach
+  without retyping. A link in C's text must not fetch a third conversation.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
 - **Multi-root regression**: Create A before promoting another member folder
   to primary, then create B under the new primary. Sending A’s link in B still
   includes the excerpt. Detach A’s folder and send the link in a fresh chat
-  under B’s folder; the new request must contain no excerpt from A.
+  under B’s folder; only an explicit user target may now cross groups, and
+  only if A still belongs to a registered local project.
   Repeat with mixed Windows separators in the Host root records before
   detachment. Two chats without a project must never exchange excerpts.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream
 - **Milestone**: M2
-- **Status**: Draft — the resolver and the chip are covered at source level by
+- **Status**: Offline Host coverage: `node scripts/e2e-session-references.mjs`.
+  This exercises resolution and quotation, not a full desktop restart.
+  The isolated Electron input test is `apps/desktop/test/composer-alt-enter-queue.test.mjs`;
+  queue dispatch and recovery use `apps/desktop/test/agent-host-bridge-per-turn-ceiling.test.mjs`.
+  The resolver and the chip are also covered at source level by
   `apps/desktop/test/session-references.test.mjs` and
   `apps/desktop/test/session-reference-ui.test.mjs`
 
@@ -1424,9 +1461,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   edit/remove the pending row, release admission, then edit/remove the durable
   row. Repeat with a captured file-reference draft. 12) Withhold a local Host
   queue-save request until its existing RPC deadline expires, then retry.
-  13) With an empty composer and two waiting rows, press the steering shortcut
-  (`⌥/Alt+Enter`) twice: verify neither row moves. Repeat with only a saving
-  row present. 14) Repeat with a
+  13) With an empty composer, a promoted row and two ordinary rows, press Enter,
+  then `⌥/Alt+Enter` twice. Repeat with no rows. Delay queue admission and press
+  Enter on a draft followed immediately by empty Alt+Enter. Exercise both
+  successful and rejected admission and a session change before acknowledgement.
+  14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
   both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
   transcript append confirmation, and restart the Host. Reopen A and verify the
@@ -1462,8 +1501,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   on Send now, and remain visible without restoring a second draft. Once acknowledged, remove deletes the durable row and edit restores
   exactly its captured draft; neither row reappears after refresh. A local Host
   admission timeout clears the pending row, reports the error, and restores
-  the rejected composer draft; retry can queue normally. With an empty composer
-  the steering shortcut never promotes anything. With a draft present it
+  the rejected composer draft; retry can queue normally. Empty Enter does nothing.
+  Empty Alt+Enter promotes one ordinary row per press in order, skipping promoted
+  and uncertain rows, and does nothing without an ordinary row. A shortcut during
+  save promotes the same input once, never a placeholder id or a replacement row
+  after failure, session change or a new permission restriction. With a draft present it
   prioritizes only that draft and leaves existing rows in order. A Send now row
   stays visible in both queues until its transcript append is confirmed. After
   a restart with an unconfirmed append, the row restores as "Check before
@@ -2363,7 +2405,9 @@ this does not claim an installed full-app settings journey.
   bottom/global entry. The completion opens nothing: the panel keeps whatever
   the user left it showing, and Review appears only after the user opens it.
   Every review card, inline and in the Review tab, is
-  collapsed by default and expands on demand. The Review tab lists A's
+  collapsed by default and expands on demand. With recorded root `C:\repo`
+  and relative path `src/app.ts`, the inline card and the Review file tooltip
+  both show `C:\repo\src\app.ts`. The Review tab lists A's
   chronological recorded changes, independent of Git status, repository
   presence, commit state, focus refresh,
   or workspace switching. Added, modified, and deleted statuses plus line
@@ -3817,15 +3861,33 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-141: An exhausted retry budget ends the turn with a visible, retriable row
 
-- **Preconditions**: A session where `Edit` on one path fails with a
-  non-recoverable code every time.
+- **Preconditions**: Use a file containing both repeated and unique text.
+  For failures, match the repeated text to trigger `EDIT_LEGACY_MATCH_FAILED`.
+  For successful edits, replace the unique text. Run each variant in a fresh prompt.
 - **Steps**:
-  1. Emit three failing `Edit` calls on the same path within one prompt.
+  1. Emit one failing `Edit` on the same path in each of three assistant
+     messages within one prompt.
   2. Observe the transcript after the agent loop stops.
   3. Send a follow-up prompt in the same session.
   4. Repeat with three failing `apply_patch` shell commands instead of `Edit`.
-- **Expected**: The third call carries the termination hint and the loop stops,
-  but the turn does not merely complete: the transcript ends on an assistant
+  5. In PTC, fail one edit, then succeed on the same path in the next reply.
+     In the next reply, fail three edits in one script or one edit in each
+     of three scripts. Catch each error and verify all three are recorded.
+     Send one failing scripted edit in each of two more replies. Only the
+     third reply after the success should exhaust the budget.
+  6. In Agent with scripts enabled, fail one scripted edit in each of the
+     first two replies. In the third, fail a scripted and a direct edit on
+     the same path in both orders. Both results must terminate without a
+     fourth model request.
+  7. Repeat step 6 with the second edit in the third reply succeeding.
+     Test both orders. Verify the file changed, the failure stays visible,
+     and the successful tool result does not terminate the turn. The model
+     must receive a fourth request without a budget error. In a second run,
+     fail one scripted edit in each of replies four through six and verify
+     that only reply six exhausts the new budget.
+- **Expected**: The third counted failure carries the termination hint. If a
+  later write in that reply recovers the same key, the loop continues as in
+  step 7. Otherwise the loop stops and the transcript ends on an assistant
   error row with `MUTATION_RETRY_BUDGET_EXHAUSTED`, marked retriable, naming the
   path and the next action, and the same code arrives as an error event. When the
   last error is `EDIT_PARSE_FAILED`, the row's recovery hint explains the syntax
@@ -4675,6 +4737,9 @@ and promoted input, the durable echo and the next outbound request separately.
      reserved by steering. Inspect row order, recovered text and owning turn.
   9. Reload the renderer after steering is accepted but before its reply starts,
      then press Stop and inspect the persisted transcript.
+  10. Hold a manual `/compact` checkpoint, then repeat with automatic compaction
+      in a live turn. Send one draft with Enter and a second with Alt+Enter.
+      Repeat with Enter immediately followed by empty Alt+Enter during save.
 - **Expected**: Enter queues an ordinary follow-up. Alt+Enter creates a user
   row in the current turn with no queue row or new public `agent_start`.
   Started tools finish, then the next request contains the corrections/images.
@@ -4684,7 +4749,10 @@ and promoted input, the durable echo and the next outbound request separately.
   the next request includes all three distinct inputs in order. An intervening
   ordinary send stays queued through automatic report delivery and does not
   extend the window. Repeat during background-only waiting: a priority draft
-  opens a foreground turn while the ordinary row waits. From idle, send an
+  opens a foreground turn while the ordinary row waits. During compaction both
+  drafts queue, with priority only for Alt+Enter. No steering, new prompt, Stop
+  or abort interrupts compaction. On release deliver priority first, preserving
+  the permission ceiling and quiet window. From idle with waiting rows, send an
   immediate draft or press Alt+Enter: the row echoes and the turn starts
   immediately, the controlled clock shows no model request before 2,000 ms,
   and Stop before dispatch cancels that request in both paths. Fail a queued

@@ -73,6 +73,9 @@ export function ComputerUseSettings({
   const patch = (next: Partial<ComputerUseSettingsValue>) =>
     void saveSettings({ computerUse: { ...value, ...next } });
 
+  // A paired browser has no such operation; the card stays on the computer.
+  if (errorCode === "CAPABILITY_UNAVAILABLE") return null;
+
   return (
     <SettingsCard title={t("computerUse.title")}>
       <SettingsRow title={t("computerUse.enable")}>
