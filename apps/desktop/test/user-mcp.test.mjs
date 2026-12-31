@@ -203,6 +203,28 @@ test("a stdio server runs from and is reused only within its session workspace",
   );
 });
 
+test("a remote project identity runs user stdio servers from home (#3351)", async (t) => {
+  const serverDir = stubDir();
+  const rt = runtime(t);
+  rt.setRecords([stubRecord(serverDir, { env: { STUB_REPORT_CWD: "1" } })]);
+  const remoteProject = "remote-project:0d6a3c4e-6f0e-4a4e-9c6d-2f1b8a2d9e11";
+
+  const tools = await rt.toolsForProject(remoteProject);
+  assert.ok(tools.some((tool) => tool.fullName === "mcp_stub_cwd"));
+  const remoteResult = await rt.callTool("mcp_stub_cwd", {}, remoteProject);
+  const projectlessResult = await rt.callTool("mcp_stub_cwd", {}, null);
+  assert.equal(remoteResult.content[0].text.split("|")[0], realpathSync(homedir()));
+  assert.equal(
+    remoteResult.content[0].text,
+    projectlessResult.content[0].text,
+    "a remote session reuses the projectless home connection",
+  );
+  // A launch registers the home workspace while a PTC dispatch still carries
+  // the opaque remote identity; both resolve to the same tool binding.
+  const [bound] = await rt.toolsForProject(null);
+  await rt.callTool(bound.fullName, {}, remoteProject, "session-remote", bound.binding);
+});
+
 test("the stdio connection cache stays bounded and evicted workspaces reconnect", async (t) => {
   let active = 0;
   let peakActive = 0;

@@ -452,8 +452,12 @@ export function createSessionLaunchRuntime({
     // other one — not merely refused when called, since a tool the model can see
     // is a tool it will try.
     const userSkills = await activeUserSkills(projectPath, remoteWorkspace);
-    await refreshUserMcp(projectPath);
-    const userMcpTools = await userMcp.toolsForProject(projectPath ?? null);
+    // #3351: a remote project (`remote-project:<uuid>`, or the remote folder of
+    // a legacy session) is not a local directory. User-level stdio MCP servers
+    // run on this machine from home, exactly as the composer resolves them.
+    const userMcpRoot = remoteWorkspace || projectPath?.startsWith("remote-project:") ? null : projectPath;
+    await refreshUserMcp(userMcpRoot);
+    const userMcpTools = await userMcp.toolsForProject(userMcpRoot);
     // Skill catalog (D174): only id/name/description cross to the sidecar; the
     // document body is fetched on demand through the local `Skill` tool. Host
     // skills come first so a plugin's entry reads as a refinement of them, and

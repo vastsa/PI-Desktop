@@ -244,6 +244,28 @@ test("a stdio server that cannot start fails the handshake, not the process", as
   assert.match(String(failure.message), /exited with code/);
 });
 
+test("a missing spawn working directory is reported as such, not as a missing command (#3351)", async () => {
+  const missingRoot = join(tmpdir(), "pi-mcp-missing-cwd-" + process.pid + "-" + Date.now());
+  const audits = [];
+  const client = new McpServerClient({
+    pluginId: "com.example.mcp",
+    rootPath: missingRoot,
+    server: { id: "stub", transport: "stdio", command: "node", args: ["--version"] },
+    values: {},
+    audit: (entry) => audits.push(entry),
+    connectTimeoutMs: 5_000,
+  });
+  await assert.rejects(client.connect(), (error) => {
+    assert.match(error.message, /working directory not found/);
+    assert.ok(error.message.includes(missingRoot));
+    assert.doesNotMatch(error.message, /command not found/);
+    return true;
+  });
+  assert.equal(client.isConnected(), false);
+  const failure = audits.find((entry) => entry.api === "plugin.mcp.connect" && entry.ok === false);
+  assert.match(String(failure.message), /working directory not found/);
+});
+
 test("a slow server times out instead of hanging the load", async () => {
   const dir = stdioPlugin();
   const pidFile = join(dir, "pid");

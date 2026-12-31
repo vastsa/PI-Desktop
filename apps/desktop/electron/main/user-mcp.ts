@@ -288,7 +288,10 @@ export class UserMcpRuntime {
     admitted.forEach((record, index) => {
       for (const tool of lists[index]) {
         out.push({
-          binding: toolBinding(record, projectPath, tool.name),
+          // #3351: bindings follow the canonical workspace, so a launch that
+          // registers the home workspace and a dispatch that still carries an
+          // opaque `remote-project:` identity agree on the same tool.
+          binding: toolBinding(record, workspacePath(projectPath), tool.name),
           fullName: userMcpToolName(record.id, tool.name),
           serverId: record.id,
           toolName: tool.name,
@@ -336,7 +339,7 @@ export class UserMcpRuntime {
     beforeDispatch?: () => void,
   ): Promise<unknown> {
     const found = this.findTool(fullName, projectPath);
-    if (!found || (binding !== undefined && binding !== toolBinding(found.record, projectPath, found.toolName))) {
+    if (!found || (binding !== undefined && binding !== toolBinding(found.record, workspacePath(projectPath), found.toolName))) {
       throw Object.assign(new Error(`unknown mcp tool: ${fullName}`), {
         errorCode: "TOOL_NOT_FOUND",
       });
@@ -701,7 +704,10 @@ export class UserMcpRuntime {
 }
 
 function workspacePath(projectPath: string | null | undefined): string {
-  return projectPath ? resolve(projectPath) : homedir();
+  // #3351: a remote project is an opaque `remote-project:` identity, never a
+  // local directory to spawn in; its user-level stdio servers run from home.
+  if (!projectPath || projectPath.startsWith("remote-project:")) return homedir();
+  return resolve(projectPath);
 }
 
 function workspaceIdentity(projectPath: string | null | undefined): string {

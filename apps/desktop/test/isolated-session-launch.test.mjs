@@ -100,10 +100,17 @@ test("an isolated session launches in its worktree with its project's configurat
       },
     };
     const sessionProjects = new Map();
+    const mcpRoots = [];
     const launchRuntime = createSessionLaunchRuntime({
       runtimeState: { host, sidecar: { setVendorAuthBindings() {} }, agentHostBridge: null },
       logger: { app() {} },
-      userMcp: { setRecords() {}, async toolsForProject() { return []; } },
+      userMcp: {
+        setRecords(_records, projectPath) { mcpRoots.push({ setRecords: projectPath ?? null }); },
+        async toolsForProject(projectPath) {
+          mcpRoots.push({ toolsForProject: projectPath ?? null });
+          return [];
+        },
+      },
       plugins: { getTools: () => [], getSkills: () => [], listLoaded: () => [], getAgentExtensions: () => [] },
       sessionProjects,
       dataDir: temp,
@@ -163,7 +170,13 @@ test("an isolated session launches in its worktree with its project's configurat
       });
       const load = () => launchRuntime.loadUserSkillBody("review", remoteProject, "session-fixture");
       try {
+        const rootsBefore = mcpRoots.length;
         const result = await launch({ projectPath: remoteProject, remoteWorkspace: remote });
+        // #3351: an opaque remote project must never reach user MCP as a local root.
+        assert.deepEqual(mcpRoots.slice(rootsBefore), [
+          { setRecords: null },
+          { toolsForProject: null },
+        ]);
         assert.ok(requests.includes("skills.list"));
         assert.ok(!requests.includes("skills.read"));
         const published = result.sidecarParams.pluginSkills.filter((item) => item.id === "review");
