@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, the chat scrollbar no longer sits under the window's edge
+  resize band, so dragging its thumb scrolls the conversation again (#3255).
 - WebUI and remote host connections recover by themselves: a connection that
   died silently after sleep or a network switch is noticed and replaced, coming
   back to the page reconnects at once, a page opened before Desktop is reachable
