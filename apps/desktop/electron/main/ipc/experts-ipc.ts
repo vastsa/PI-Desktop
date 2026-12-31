@@ -82,8 +82,7 @@ export function registerExpertsIpc({
     },
   );
 
-  registrar.handleWithEvent(IPC.invoke.expertsConfirmResolve, async (event, req: ExpertConfirmationResolution) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.expertsConfirmResolve, async (req: ExpertConfirmationResolution) => {
     const confirmationId = requireNonEmptyString(req?.confirmationId, "confirmationId");
     const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");
     const actionId = requireNonEmptyString(req?.actionId, "actionId");
@@ -103,8 +102,7 @@ export function registerExpertsIpc({
     return { confirmations: list };
   });
 
-  registrar.handleWithEvent(IPC.invoke.taskEnterPlan, async (event, req: { sessionId: string; filePath?: string }) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.taskEnterPlan, async (req: { sessionId: string; filePath?: string }) => {
     const host = getHost();
     if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
     const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");
@@ -114,18 +112,16 @@ export function registerExpertsIpc({
     });
   });
 
-  registrar.handleWithEvent(IPC.invoke.taskExitPlan, async (event, req: { sessionId: string }) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.taskExitPlan, async (req: { sessionId: string }) => {
     const host = getHost();
     if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
     const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");
     return host.call<{ ok: true; task: SessionTaskSlot }>("task.exitPlan", { sessionId });
   });
 
-  registrar.handleWithEvent(
+  registrar.handleMainWindow(
     IPC.invoke.taskStartGoal,
-    async (event, req: { sessionId: string; objective: string; acceptance?: string; maxTurns?: number }) => {
-      registrar.assertMainWindowSender(event);
+    async (req: { sessionId: string; objective: string; acceptance?: string; maxTurns?: number }) => {
       const host = getHost();
       if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
       const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");

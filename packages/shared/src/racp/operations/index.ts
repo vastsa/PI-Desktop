@@ -8,6 +8,8 @@ import type { RacpOperationDefinition } from "./define.js";
 import { sessionOperations, turnOperations } from "./session.js";
 import { terminalOperations, workspaceOperations } from "./workspace.js";
 
+export type { RacpLiveAudioMessage, RacpLiveEvent } from "./live-voice.js";
+export { RACP_BROWSER_KEYS, type RacpBrowserFrame, type RacpBrowserInput, type RacpBrowserKey } from "./browser.js";
 export { adminOperations } from "./admin.js";
 export type { RacpModelCatalogStatus, RacpModelList } from "./admin.js";
 export type { RacpImportCandidate, RacpImportResult, RacpImportScan } from "./capabilities.js";

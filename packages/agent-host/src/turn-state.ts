@@ -1,8 +1,9 @@
-import { RACP_ACTIVE_TURN_STATUSES, type RacpPermissionMode, type RacpTurn } from "@pi-desktop/shared";
+import { RACP_ACTIVE_TURN_STATUSES, type AgentEventEnvelope, type RacpPermissionMode, type RacpTurn } from "@pi-desktop/shared";
 import type { EventHub } from "./event-log.js";
 import type { ComposerReferences, Principal } from "./ports.js";
 
 export type TurnRecord = RacpTurn & ComposerReferences & {
+  compacting?: boolean;
   /** A queued input consumed by another turn cannot be canceled retroactively. */
   deliveredIntoTurnId?: string;
   /** This input is being delivered or awaits its durable transcript acknowledgement. */
@@ -20,6 +21,16 @@ export type TurnRecord = RacpTurn & ComposerReferences & {
   /** Caller allowed to deliver this promoted input into the active turn. */
   priorityPrincipal?: Pick<Principal, "subject" | "pairedDevice">;
 };
+
+export function updateTurnCompaction(turn: TurnRecord | undefined, envelope: AgentEventEnvelope): boolean {
+  if (!turn || envelope.parentToolCallId || envelope.nestedParentToolCallId) return false;
+  const { event } = envelope;
+  const wasCompacting = turn.compacting;
+  if (event.type === "status") turn.compacting = event.status.activity?.phase === "compacting";
+  else if (event.type === "compaction_start") turn.compacting = true;
+  else if (event.type === "compaction_end") turn.compacting = false;
+  return wasCompacting === true && !turn.compacting;
+}
 
 export function isActive(status: RacpTurn["status"]): boolean {
   return RACP_ACTIVE_TURN_STATUSES.includes(status);

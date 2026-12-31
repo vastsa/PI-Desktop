@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { generateNoiseKeyPair, noisePublicKey, type DeviceCredentialStore, type DeviceRecord, type NoiseKeyPair, type PairingRecord } from "@pi-desktop/racp";
+import type { RacpRole } from "@pi-desktop/shared";
 
 type IdentityFile = { hostId: string; createdAt: string };
 type CredentialFile = { devices: DeviceRecord[]; pairings: PairingRecord[] };
@@ -107,6 +108,14 @@ export class FileCredentialStore implements DeviceCredentialStore {
       const device = state.devices.find((candidate) => candidate.deviceId === deviceId);
       if (!device || device.revokedAt) return false;
       device.revokedAt = revokedAt;
+      return true;
+    });
+  }
+  async setRoles(deviceId: string, roles: RacpRole[]): Promise<boolean> {
+    return this.mutate((state) => {
+      const device = state.devices.find((candidate) => candidate.deviceId === deviceId && !candidate.revokedAt);
+      if (!device) return false;
+      device.roles = [...roles];
       return true;
     });
   }

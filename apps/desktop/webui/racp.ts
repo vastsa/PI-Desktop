@@ -19,6 +19,19 @@ function base64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
+/** Calls back when the page may have lost its connection unnoticed. Returns the cleanup. */
+function onReturn(wake: () => void): () => void {
+  const visible = () => { if (document.visibilityState === "visible") wake(); };
+  document.addEventListener("visibilitychange", visible);
+  window.addEventListener("pageshow", visible);
+  window.addEventListener("online", wake);
+  return () => {
+    document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("pageshow", visible);
+    window.removeEventListener("online", wake);
+  };
+}
+
 export function connect({ onChange, onState }: Options) {
   let watched: string | null = null;
   const changed = ({ scope, sessionId, kind, payload }: RacpEventEnvelope) => {
@@ -40,13 +53,15 @@ export function connect({ onChange, onState }: Options) {
     onHostResync: () => onChange({}),
   });
 
-  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string): Promise<RacpResult<K>> =>
-    client.call(operation, params, idempotencyKey ? { idempotencyKey } : {});
+  const stopWaking = onReturn(() => client.wake());
 
-  async function upload(sessionId: string, file: File, key: string): Promise<string> {
+  const call = <K extends RacpOperation>(operation: K, params: RacpParams<K>, idempotencyKey?: string, timeoutMs?: number): Promise<RacpResult<K>> =>
+    client.call(operation, params, { ...(idempotencyKey ? { idempotencyKey } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+
+  async function upload(sessionId: string | undefined, file: File, key: string): Promise<string> {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const { attachment } = await call("attachment/create", {
-      sessionId, name: file.name, mimeType: file.type || "application/octet-stream", sizeBytes: bytes.length, sha256: sha256Hex(bytes),
+      ...(sessionId === undefined ? {} : { sessionId }), name: file.name, mimeType: file.type || "application/octet-stream", sizeBytes: bytes.length, sha256: sha256Hex(bytes),
     }, key);
     for (let offset = 0; offset < bytes.length; offset += RACP_CHUNK_BYTES) {
       await call("attachment/append", { attachmentId: attachment.id, offset, data: base64(bytes.subarray(offset, offset + RACP_CHUNK_BYTES)) });
@@ -61,7 +76,14 @@ export function connect({ onChange, onState }: Options) {
     supports: (operation: RacpOperation): boolean =>
       client.supports(operation) && rolesAllowOperation(client.initialized?.principal.roles ?? [], operation),
     async open(): Promise<void> {
-      await client.connect();
+      try {
+        await client.connect();
+      } catch (error) {
+        // Keep trying behind the caller's notice; the Host stream opens with the connection.
+        void feed.watchHost().catch(() => undefined);
+        client.wake();
+        throw error;
+      }
       await feed.watchHost();
     },
     /** Follow one conversation; `null` follows none. */
@@ -71,18 +93,21 @@ export function connect({ onChange, onState }: Options) {
       watched = sessionId;
       if (sessionId) void feed.watch(sessionId).catch(() => undefined);
     },
+    /** Upload a file for the Host itself; the id goes to the operation that takes it. */
+    uploadToHost: (file: File) => upload(undefined, file, crypto.randomUUID()),
     /** Repeating a send with the same key never starts a second turn. */
-    async send(sessionId: string, input: { text: string; queue: boolean; key: string; files?: readonly File[] }): Promise<{ id: string }> {
+    async send(sessionId: string, input: { text: string; queue: boolean; key: string; files?: readonly File[]; startGoal?: boolean }): Promise<{ id: string }> {
       const attachments: string[] = [];
       for (const [index, file] of (input.files ?? []).entries()) attachments.push(await upload(sessionId, file, `${input.key}:${index}`));
       const { turn } = await call("turn/start", {
         sessionId, idempotencyKey: input.key, admission: input.queue ? "queue" : "reject_if_busy",
-        input: { text: input.text, ...(attachments.length ? { attachments, messageId: input.key } : {}) },
+        input: { text: input.text, ...(attachments.length ? { attachments, messageId: input.key } : {}), ...(input.startGoal ? { startGoal: true } : {}) },
         context: { requestId: input.key },
       });
       return { id: turn.id };
     },
     async close(): Promise<void> {
+      stopWaking();
       await feed.dispose();
       await client.close();
     },

@@ -52,6 +52,8 @@ export async function requestSegmentsProbe(language: i18n) {
         const paint = (running: boolean, replay = false) => {
           flushSync(() => {
             useAppStore.setState({ activeSessionId: sessionId, messages: messages.slice(),
+              sessions: [{ id: sessionId, title: scenario, source: "desktop", mode: "agent", permissionMode: "ask",
+                thinkingLevel: "medium", messageCount: messages.length, createdAt, updatedAt: createdAt }],
               settings: { ...initial.settings, transcriptDisplayMode: mode },
               runningSessions: { [sessionId]: running }, sessionCompactions: { [sessionId]: structuredClone(marks) },
               agentStatuses: { [sessionId]: { sessionId, currentTurnId: "root", isRunning: running, pendingToolConfirmations: 0 } } });

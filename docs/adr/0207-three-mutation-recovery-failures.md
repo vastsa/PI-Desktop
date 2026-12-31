@@ -43,6 +43,16 @@ stops the loop only when the whole batch terminates, and a landed write on the
 exhausted key clears the pending termination so a turn that already recovered
 never reports the guard stop. The delegate and prompt scopes are unchanged.
 
+### Scripted mutations
+
+Each nested tool call uses a temporary assistant message for execution and
+cleanup. Counting by that message would charge each script step separately.
+Use the parent script call ID to find the issuing assistant message for both
+failure counting and successful recovery. This lets a scripted write cancel
+a direct sibling's pending stop on the same key. If the issuing message is
+unavailable, fall back to the execution batch. A completed failure keeps its
+own result; a later successful call must not inherit its stop.
+
 ## Consequences
 
 - The model gets one more bounded correction attempt per path.

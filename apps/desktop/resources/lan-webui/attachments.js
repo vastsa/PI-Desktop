@@ -34,6 +34,54 @@
   function createDrafts({ t, announce, changed, fail }) {
     const drafts = new Map();
     const attempts = new Map();
+    const previews = new WeakMap();
+    let preview = null;
+    const dismiss = () => preview?.close();
+    window.addEventListener("hashchange", dismiss);
+
+    function showImage(file, source) {
+      const close = el("button", {
+        class: "icon-btn", type: "button", "aria-label": t("closePreview"), onclick: dismiss,
+      }, icon("close"));
+      const dialog = el("dialog", { class: "image-preview", "aria-label": file.name }, [
+        el("div", { class: "preview-bar" }, [el("span", { class: "attachment-name", text: file.name }), close]),
+        el("img", { src: source, alt: file.name }),
+      ]);
+      dialog.addEventListener("click", (event) => { if (event.target === dialog) dismiss(); });
+      dialog.addEventListener("close", () => {
+        if (preview === dialog) preview = null;
+        dialog.remove();
+      }, { once: true });
+      preview = dialog;
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+
+    function draftLabel(file) {
+      const parts = label(summary(file));
+      if (!/^image\/(png|jpeg|webp|gif|avif)$/i.test(file.type)) return parts;
+      let source = previews.get(file);
+      if (!source) {
+        source = new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result);
+          reader.readAsDataURL(file);
+        });
+        previews.set(file, source);
+      }
+      const placeholder = parts[0];
+      void source.then((url) => {
+        if (!url || !placeholder.isConnected) return;
+        const image = el("img", { alt: "", onload: () => {
+          if (placeholder.isConnected) placeholder.replaceWith(el("button", {
+            class: "icon-btn attachment-preview", type: "button", "aria-label": t("previewImage", { name: file.name }),
+            onclick: () => showImage(file, url),
+          }, image));
+        } });
+        image.src = url;
+      });
+      return parts;
+    }
     let selection = null;
     const list = (sessionId) => drafts.get(sessionId) ?? noFiles;
     const set = (sessionId, files) => {
@@ -85,7 +133,7 @@
           locked = sending;
           tray.hidden = entries.length === 0;
           tray.replaceChildren(...entries.map((file, index) => el("li", { class: "attachment-chip" }, [
-            ...label(summary(file)), el("button", {
+            ...draftLabel(file), el("button", {
               id: `remove-attachment-${index}`, type: "button", class: "icon-btn attachment-remove", disabled: sending,
               "aria-label": t("removeAttachment", { name: file.name }),
               onclick: (event) => {
@@ -103,7 +151,7 @@
 
     return {
       list, set, controls,
-      clear() { drafts.clear(); attempts.clear(); selection = null; picker.value = ""; },
+      clear() { dismiss(); drafts.clear(); attempts.clear(); selection = null; picker.value = ""; },
       forget(sessionId) { attempts.delete(sessionId); },
       attempt(sessionId, text, files, queue) {
         const previous = attempts.get(sessionId);

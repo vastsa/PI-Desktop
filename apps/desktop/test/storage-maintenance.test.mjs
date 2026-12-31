@@ -97,7 +97,7 @@ function resetHarness(anchor) {
 }
 function registerHandlers() {
   const handlers = new Map();
-  storage.registerStorageIpc({ registrar: { handleWithEvent: (channel, handler) => handlers.set(channel, handler), assertMainWindowSender: (event) => { if (event !== "main") throw new Error("untrusted sender"); } }, getMainWindow: () => ({}), restart: () => { harness.restarts++; } });
+  storage.registerStorageIpc({ registrar: { handleWithEvent: (channel, handler) => handlers.set(channel, handler), handleMainWindow: (channel, handler) => handlers.set(channel, async (event, ...args) => { if (event !== "main") throw new Error("untrusted sender"); return handler(...args); }), assertMainWindowSender: (event) => { if (event !== "main") throw new Error("untrusted sender"); } }, getMainWindow: () => ({}), restart: () => { harness.restarts++; } });
   return (channel, input, event = "main") => handlers.get(storage.IPC.invoke[channel])(event, input);
 }
 

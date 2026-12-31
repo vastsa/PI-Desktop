@@ -5,6 +5,10 @@ import {
   readSharedTypesSource,
 } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { configureBuildCommand, createYargs } from "electron-builder/out/builder.js";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
@@ -262,7 +266,42 @@ test("check-for-updates is reachable from the application menu", () => {
   }
 });
 
-test("packaging publishes an electron-updater feed for GitHub Releases", async () => {
+async function releaseOptions(t, target, ...flags) {
+  const parser = configureBuildCommand(createYargs()).exitProcess(false);
+  const builds = [];
+  const argv = process.argv;
+  const spawn = t.mock.method(childProcess, "spawn", (_, args) => {
+    builds.push(parser.parseSync(args.slice(2)));
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit("exit", 0));
+    return child;
+  });
+  try {
+    syncBuiltinESMExports();
+    // pnpm run dist:<target> -- <flags> keeps the separator in the script's argv.
+    process.argv = [argv[0], "build-desktop-release.mjs", target, "--", ...flags];
+    await import(`../../../scripts/build-desktop-release.mjs?target=${target}`);
+    return builds;
+  } finally {
+    process.argv = argv;
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+test("release scripts pass architecture, signing and notarization options to electron-builder", async (t) => {
+  const [mac] = await releaseOptions(t, "mac", "--arm64",
+    "-c.mac.forceCodeSigning=true", "-c.mac.notarize=true");
+  assert.equal(mac.arm64, true);
+  assert.equal(mac.config.mac.forceCodeSigning, "true");
+  assert.equal(mac.config.mac.notarize, "true");
+  assert.equal(mac.publish, "never");
+  const [linux] = await releaseOptions(t, "linux", "--arm64");
+  assert.equal(linux.arm64, true);
+  assert.equal(linux.publish, "never");
+});
+
+test("packaging publishes an electron-updater feed for GitHub Releases", async (t) => {
   const pkg = JSON.parse(pkgSource);
   assert.ok(pkg.dependencies["electron-updater"], "electron-updater dependency");
   assert.equal(pkg.build.publish[0].provider, "github");
@@ -297,12 +336,8 @@ test("packaging publishes an electron-updater feed for GitHub Releases", async (
   assert.ok(macTargets.includes("zip"), "mac zip target (Squirrel.Mac feed)");
   // electron-builder must never self-publish (implicit tag publishing would
   // fail on the missing token and race the softprops release step).
-  for (const script of ["dist:mac", "dist:win", "dist:linux"]) {
-    assert.match(
-      pkg.scripts[script],
-      /--publish never|build-desktop-release\.mjs/,
-      script,
-    );
+  for (const target of ["mac", "win", "linux"]) {
+    assert.ok(pkg.scripts[`dist:${target}`].endsWith(`build-desktop-release.mjs ${target}`));
   }
   assert.match(pkg.scripts.dist, /build-desktop-release\.mjs/);
   assert.equal(pkg.build.linux.executableName, "pi-desktop");
@@ -336,14 +371,13 @@ test("packaging publishes an electron-updater feed for GitHub Releases", async (
     "PI-Desktop-Portable-${version}.${ext}",
   );
   assert.equal(pkg.build.extraMetadata.piDistribution, "installed");
-  assert.match(pkg.scripts["dist:win"], /build-desktop-release\.mjs win/);
-  assert.match(buildReleaseSource, /"--win",\s*"nsis"/);
-  assert.match(buildReleaseSource, /"--win",\s*"zip"/);
-  assert.match(buildReleaseSource, /"--win",\s*"portable"/);
-  assert.match(buildReleaseSource, /piDistribution=portable/);
-  assert.match(buildReleaseSource, /"--publish",\s*"never"/);
-  assert.match(buildReleaseSource, /piDistribution=installed/);
-  assert.match(buildReleaseSource, /piDistribution=zip/);
+  const builds = await releaseOptions(t, "win", "--x64");
+  assert.deepEqual(builds.map(({ win, config, x64, publish }) =>
+    [win[0], config?.extraMetadata?.piDistribution, x64, publish]), [
+    ["nsis", "installed", true, "never"],
+    ["zip", "zip", true, "never"],
+    ["portable", "portable", true, "never"],
+  ]);
   assert.match(
     buildReleaseSource,
     /shell:\s*process\.platform === "win32"/,

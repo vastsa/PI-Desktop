@@ -18,6 +18,39 @@ const response = () => Response.json({ data: [{ b64_json: png }] });
 const save = async (_image: unknown, index: number) => `/scratch/image-${index}.png`;
 
 describe("image generation", () => {
+  it("redacts credentials and links before bounding a provider message", async () => {
+    const message = "Denied custom-secret https://example.com/?sig=private sk-hidden " + "more details ".repeat(120);
+    const [result] = await generateImageBatch({
+      endpoint: { ...endpoint, headers: { "x-api-key": "custom-secret" } },
+      input: { items: [{ prompt: "cover" }] }, save, signal: new AbortController().signal,
+      fetchImpl: async () => Response.json({ error: { message, code: "custom-secret" } }, { status: 403 }),
+    });
+    expect(result.errorCode).toBe("IMAGE_AUTH_FAILED");
+    expect(result.errorMessage).toHaveLength(1024);
+    expect(result.errorMessage).toMatch(/^Denied .*…$/);
+    expect(JSON.stringify(result)).not.toMatch(/custom-secret|private|sk-hidden/);
+  });
+
+  it("keeps per-image provider diagnostics without copying raw bodies or request credentials", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { message: "Unsupported size: 2160x3840", code: "invalid_size", debug: "private" } }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ detail: "Rejected test-only; Bearer other-secret" }, { status: 400 }))
+      .mockResolvedValueOnce(response());
+    const results = await generateImageBatch({ endpoint, input: { items: [{ prompt: "cover", count: 3 }] },
+      fetchImpl, save, signal: new AbortController().signal });
+    expect(results[0]).toMatchObject({ errorCode: "IMAGE_HTTP_400", providerCode: "invalid_size", errorMessage: "Unsupported size: 2160x3840" });
+    expect(results[1].errorMessage).toContain("Rejected");
+    expect(results[2]).not.toHaveProperty("errorMessage");
+    expect(JSON.stringify(results)).not.toMatch(/test-only|other-secret|private/);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["private text", "<html>private</html>", "{bad json", JSON.stringify({ message: "private".repeat(10000) })])(
+    "falls back to the HTTP code for non-diagnostic or oversized bodies", async body => {
+      const results = await generateImageBatch({ endpoint, input: { items: [{ prompt: "cover" }] },
+        fetchImpl: async () => new Response(body, { status: 400 }), save, signal: new AbortController().signal });
+      expect(results).toEqual([{ index: 0, status: "failed", errorCode: "IMAGE_HTTP_400" }]);
+    });
   it("tells the model that generated images already display, so it does not embed them again", () => {
     // The renderer previews successful results; a Markdown copy shows each image twice.
     expect(imageGenerationDescription).toContain(

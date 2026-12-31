@@ -1,0 +1,80 @@
+diff --git a/out/providers/GitHubProvider.js b/out/providers/GitHubProvider.js
+index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..3e9ee53e5da3c0d98a88115661ced1adffd02d03 100644
+--- a/out/providers/GitHubProvider.js
++++ b/out/providers/GitHubProvider.js
+@@ -38,12 +38,28 @@ class GitHubProvider extends BaseGitHubProvider {
+         return result == null ? this.getDefaultChannelName() : this.getCustomChannelName(result);
+     }
+     async getLatestVersion() {
+-        var _a, _b, _c, _d, _e;
+         const cancellationToken = new builder_util_runtime_1.CancellationToken();
+         const feedXml = (await this.httpRequest((0, util_1.newUrlFromBase)(`${this.basePath}.atom`, this.baseUrl), {
+             accept: "application/xml, application/atom+xml, text/xml, */*",
+         }, cancellationToken));
+         const feed = (0, builder_util_runtime_1.parseXml)(feedXml);
++        // GitHub can list a tag in Atom before its release assets are published.
++        let firstMissing;
++        for await (const candidate of this.getReleaseCandidates(feed, feedXml, cancellationToken)) {
++            try {
++                return await this.getReleaseInfo(candidate, feed, cancellationToken);
++            }
++            catch (e) {
++                if (e.code !== "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") {
++                    throw e;
++                }
++                firstMissing ??= e;
++            }
++        }
++        throw firstMissing ?? (0, builder_util_runtime_1.newError)(`No published versions on GitHub`, "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
++    }
++    async *getReleaseCandidates(feed, feedXml, cancellationToken) {
++        var _a, _b, _c;
+         // noinspection TypeScriptValidateJSTypes
+         let latestRelease = feed.element("entry", false, `No published versions on GitHub`);
+         let tag = null;
+@@ -75,16 +91,12 @@ class GitHubProvider extends BaseGitHubProvider {
+                         const isCustomChannel = hrefChannel !== null && !["alpha", "beta"].includes(String(hrefChannel));
+                         // Allow moving from alpha to beta but not down
+                         const channelMismatch = currentChannel === "beta" && hrefChannel === "alpha";
+-                        if (shouldFetchVersion && !isCustomChannel && !channelMismatch) {
+-                            tag = hrefTag;
+-                            latestRelease = element;
+-                            break;
+-                        }
+                         const isNextPreRelease = hrefChannel && hrefChannel === currentChannel;
+-                        if (isNextPreRelease) {
+-                            tag = hrefTag;
+-                            latestRelease = element;
+-                            break;
++                        if ((shouldFetchVersion && !isCustomChannel && !channelMismatch) || isNextPreRelease) {
++                            yield { tag: hrefTag, latestRelease: element };
++                            if (currentChannel !== "beta") {
++                                return;
++                            }
+                         }
+                     }
+                 }
+@@ -107,9 +119,12 @@ class GitHubProvider extends BaseGitHubProvider {
+         catch (e) {
+             throw (0, builder_util_runtime_1.newError)(`Cannot parse releases feed: ${e.stack || e.message},\nXML:\n${feedXml}`, "ERR_UPDATER_INVALID_RELEASE_FEED");
+         }
+-        if (tag == null) {
+-            throw (0, builder_util_runtime_1.newError)(`No published versions on GitHub`, "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
++        if (tag != null) {
++            yield { tag, latestRelease };
+         }
++    }
++    async getReleaseInfo({ tag, latestRelease }, feed, cancellationToken) {
++        var _d, _e;
+         let rawData;
+         let channelFile = "";
+         let channelFileUrl = "";
+@@ -135,7 +150,7 @@ class GitHubProvider extends BaseGitHubProvider {
+             rawData = await fetchData(channel);
+         }
+         catch (e) {
+-            if (this.updater.allowPrerelease) {
++            if (this.updater.allowPrerelease && e.code === "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") {
+                 // Allow fallback to `latest.yml`
+                 rawData = await fetchData(this.getDefaultChannelName());
+             }

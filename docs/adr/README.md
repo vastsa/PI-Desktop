@@ -26,8 +26,11 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
-| racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted for implementation |
-| racp-native-secure-channel | [A Noise channel for native RACP clients](racp-native-secure-channel.md) | Accepted for implementation |
+| racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted |
+| racp-embedded-browser | [Use the embedded browser from a paired device](racp-embedded-browser.md) | Accepted |
+| racp-live-voice | [Hold a Live Voice call on a paired device](racp-live-voice.md) | Accepted |
+| racp-plugin-ui | [Use plugin interfaces from a paired device](racp-plugin-ui.md) | Accepted |
+| racp-native-secure-channel | [A Noise channel for native RACP clients](racp-native-secure-channel.md) | Accepted |
 | plugin-headless-agent-run | [Host-owned headless plugin agent runs](plugin-headless-agent-run.md) | Accepted |
 | idle-quit | [Skip explicit quit confirmation when idle](idle-quit.md) | Proposed |
 | compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282 and 0302) |
@@ -451,6 +454,7 @@ git history.
 | 0342 | [Built-in computer use is a host-owned capability behind a user-picked scope grant](0342-os-computer-use-capability.md) | Proposed (D681; amends non-goal 9) |
 | 0340 | [Let a granted plugin reach every session, not only its imports](0340-plugin-session-all-scope.md) | Accepted (D680; amends ADR 0200 and ADR 0323) |
 | 0343 | [The plugin launcher enumerates and opens local applications](0343-plugin-launcher-local-apps.md) | Accepted (issue #2085) |
+| windows-launcher-shell-metadata | [Windows launcher Shell metadata and icons](windows-launcher-shell-metadata.md) | Accepted (extends ADR 0343) |
 | 0344 | [Computer use grants the whole desktop automatically, and Stop is the boundary](0344-computer-use-whole-desktop-grant.md) | Accepted (D682; amends ADR 0342 §4 and §6) |
 | 0345 | [One settings destination owns one subject](0345-one-settings-destination-one-subject.md) | Accepted (D684; amends D143, D166, D678) |
 | 0346 | [`@agent` mentions route a turn to a named subagent](0346-composer-agent-mentions.md) | Accepted (issue #986; extends 0024 / 0062) |

@@ -12,10 +12,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+export function launcherMaterial(platform: string, version: string) {
+  if (platform === "darwin") return "vibrancy";
+  const [major, , build] = version.split(".").map(Number);
+  return platform === "win32" && (major > 10 || (major === 10 && build >= 22621))
+    ? "acrylic" : "solid";
+}
+
 export const PLUGIN_LAUNCHER_STATE_FILE = "plugin-launcher-state.json";
 
 /**
- * The launcher opens wide enough for a 48px icon and a readable name in every
+ * The launcher opens wide enough for a 40px icon and a readable name in every
  * one of its eight columns. Below this floor a tile is about 90px wide and the
  * longest names start losing characters, so the window refuses to go narrower
  * rather than let the grid squeeze.

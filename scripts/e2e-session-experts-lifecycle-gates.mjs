@@ -22,7 +22,7 @@
  * 4. Idle `Agent <-> PTC` switching + tool surface rebuild + running-turn `AGENT_BUSY` + Expert `baseModes` rejection
  * 5. Scheduled `reusable_session` skips Expert sessions (and reuses non-Expert sessions)
  * 6. Remote workspace `EXPERT_UNSUPPORTED_SURFACE` on both `session/create` and `session/moveProject`
- * 7. LAN WebUI real listener over RACP: `readOnly: true, readOnlyReason: "expert"`, model choice `READ_ONLY`, retired REST `410`
+ * 7. LAN WebUI real listener over RACP: `mode: "expert"` and writable, model choice `READ_ONLY`, retired REST `410`
  * 8. Migration idempotency across real Electron restart (Epoch 2 Goal on `legacy-ptc-pure-1` retained as `paused`)
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -1005,7 +1005,7 @@ async function main() {
     );
 
     // =========================================================================
-    // Scenario 7 — LAN WebUI over RACP: `readOnly: true, readOnlyReason: "expert"`,
+    // Scenario 7 — LAN WebUI over RACP: `mode: "expert"` and writable,
     //              model choice `READ_ONLY`, retired REST `410`
     // =========================================================================
     const lanPort = await freePort();
@@ -1062,12 +1062,13 @@ async function main() {
     const detail = await page.call("session/conversation", { sessionId: sExpert });
 
     check(
-      '7b. LAN WebUI catalog and conversation mark Expert readOnly=true (readOnlyReason="expert") and plain session readOnly=false',
-      lanExpertEntry?.readOnly === true &&
-        lanExpertEntry?.readOnlyReason === "expert" &&
+      '7b. LAN WebUI catalog and conversation name the Expert session (mode="expert"), keep it writable and leave its model to Desktop',
+      lanExpertEntry?.readOnly === false &&
+        lanExpertEntry?.mode === "expert" &&
         lanPlainEntry?.readOnly === false &&
-        detail.session.readOnly === true &&
-        detail.session.readOnlyReason === "expert" &&
+        lanPlainEntry?.mode === undefined &&
+        detail.session.readOnly === false &&
+        detail.session.mode === "expert" &&
         detail.canSelectModel === false,
       JSON.stringify({ expert: lanExpertEntry, plain: lanPlainEntry, detail: detail.session, canSelectModel: detail.canSelectModel }),
     );

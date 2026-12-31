@@ -552,6 +552,24 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   default silently. Persisted bindings retain their existing behavior.
 - **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
 - **Milestone:** Maintenance. **Status:** Automated by
+
+## E2E-IMAGES-output-controls
+
+- **Steps:** Run `scripts/e2e-image-generation.mjs` against its isolated host.
+  Request two high-quality 2160x3840 covers, a default icon and a rejected icon.
+- **Expected:** The HTTP fixture receives size and quality only for the covers.
+  Its 1x1 result reports 1x1, with no resize or retry. The saved original can
+  be used for a subsequent edit.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
+## E2E-IMAGES-provider-error
+
+- **Steps:** Render a mixed batch with a preview, a timeout and a provider
+  rejection in `scripts/e2e-image-generation-ui.mjs`.
+- **Expected:** The rejection shows the stable code, provider code and message
+  as plain text. The timeout remains code-only and the preview stays usable.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
 ## E2E-IMAGES-remove-configured-model
 
 - **Preconditions:** API-boundary fixture with an image-marked model and another
@@ -1461,9 +1479,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   edit/remove the pending row, release admission, then edit/remove the durable
   row. Repeat with a captured file-reference draft. 12) Withhold a local Host
   queue-save request until its existing RPC deadline expires, then retry.
-  13) With an empty composer and two waiting rows, press the steering shortcut
-  (`⌥/Alt+Enter`) twice: verify neither row moves. Repeat with only a saving
-  row present. 14) Repeat with a
+  13) With an empty composer, a promoted row and two ordinary rows, press Enter,
+  then `⌥/Alt+Enter` twice. Repeat with no rows. Delay queue admission and press
+  Enter on a draft followed immediately by empty Alt+Enter. Exercise both
+  successful and rejected admission and a session change before acknowledgement.
+  14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
   both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
   transcript append confirmation, and restart the Host. Reopen A and verify the
@@ -1499,8 +1519,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   on Send now, and remain visible without restoring a second draft. Once acknowledged, remove deletes the durable row and edit restores
   exactly its captured draft; neither row reappears after refresh. A local Host
   admission timeout clears the pending row, reports the error, and restores
-  the rejected composer draft; retry can queue normally. With an empty composer
-  the steering shortcut never promotes anything. With a draft present it
+  the rejected composer draft; retry can queue normally. Empty Enter does nothing.
+  Empty Alt+Enter promotes one ordinary row per press in order, skipping promoted
+  and uncertain rows, and does nothing without an ordinary row. A shortcut during
+  save promotes the same input once, never a placeholder id or a replacement row
+  after failure, session change or a new permission restriction. With a draft present it
   prioritizes only that draft and leaves existing rows in order. A Send now row
   stays visible in both queues until its transcript append is confirmed. After
   a restart with an unconfirmed append, the row restores as "Check before
@@ -2400,7 +2423,9 @@ this does not claim an installed full-app settings journey.
   bottom/global entry. The completion opens nothing: the panel keeps whatever
   the user left it showing, and Review appears only after the user opens it.
   Every review card, inline and in the Review tab, is
-  collapsed by default and expands on demand. The Review tab lists A's
+  collapsed by default and expands on demand. With recorded root `C:\repo`
+  and relative path `src/app.ts`, the inline card and the Review file tooltip
+  both show `C:\repo\src\app.ts`. The Review tab lists A's
   chronological recorded changes, independent of Git status, repository
   presence, commit state, focus refresh,
   or workspace switching. Added, modified, and deleted statuses plus line
@@ -3854,15 +3879,33 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-141: An exhausted retry budget ends the turn with a visible, retriable row
 
-- **Preconditions**: A session where `Edit` on one path fails with a
-  non-recoverable code every time.
+- **Preconditions**: Use a file containing both repeated and unique text.
+  For failures, match the repeated text to trigger `EDIT_LEGACY_MATCH_FAILED`.
+  For successful edits, replace the unique text. Run each variant in a fresh prompt.
 - **Steps**:
-  1. Emit three failing `Edit` calls on the same path within one prompt.
+  1. Emit one failing `Edit` on the same path in each of three assistant
+     messages within one prompt.
   2. Observe the transcript after the agent loop stops.
   3. Send a follow-up prompt in the same session.
   4. Repeat with three failing `apply_patch` shell commands instead of `Edit`.
-- **Expected**: The third call carries the termination hint and the loop stops,
-  but the turn does not merely complete: the transcript ends on an assistant
+  5. In PTC, fail one edit, then succeed on the same path in the next reply.
+     In the next reply, fail three edits in one script or one edit in each
+     of three scripts. Catch each error and verify all three are recorded.
+     Send one failing scripted edit in each of two more replies. Only the
+     third reply after the success should exhaust the budget.
+  6. In Agent with scripts enabled, fail one scripted edit in each of the
+     first two replies. In the third, fail a scripted and a direct edit on
+     the same path in both orders. Both results must terminate without a
+     fourth model request.
+  7. Repeat step 6 with the second edit in the third reply succeeding.
+     Test both orders. Verify the file changed, the failure stays visible,
+     and the successful tool result does not terminate the turn. The model
+     must receive a fourth request without a budget error. In a second run,
+     fail one scripted edit in each of replies four through six and verify
+     that only reply six exhausts the new budget.
+- **Expected**: The third counted failure carries the termination hint. If a
+  later write in that reply recovers the same key, the loop continues as in
+  step 7. Otherwise the loop stops and the transcript ends on an assistant
   error row with `MUTATION_RETRY_BUDGET_EXHAUSTED`, marked retriable, naming the
   path and the next action, and the same code arrives as an error event. When the
   last error is `EDIT_PARSE_FAILED`, the row's recovery hint explains the syntax
@@ -4712,6 +4755,9 @@ and promoted input, the durable echo and the next outbound request separately.
      reserved by steering. Inspect row order, recovered text and owning turn.
   9. Reload the renderer after steering is accepted but before its reply starts,
      then press Stop and inspect the persisted transcript.
+  10. Hold a manual `/compact` checkpoint, then repeat with automatic compaction
+      in a live turn. Send one draft with Enter and a second with Alt+Enter.
+      Repeat with Enter immediately followed by empty Alt+Enter during save.
 - **Expected**: Enter queues an ordinary follow-up. Alt+Enter creates a user
   row in the current turn with no queue row or new public `agent_start`.
   Started tools finish, then the next request contains the corrections/images.
@@ -4721,7 +4767,10 @@ and promoted input, the durable echo and the next outbound request separately.
   the next request includes all three distinct inputs in order. An intervening
   ordinary send stays queued through automatic report delivery and does not
   extend the window. Repeat during background-only waiting: a priority draft
-  opens a foreground turn while the ordinary row waits. From idle, send an
+  opens a foreground turn while the ordinary row waits. During compaction both
+  drafts queue, with priority only for Alt+Enter. No steering, new prompt, Stop
+  or abort interrupts compaction. On release deliver priority first, preserving
+  the permission ceiling and quiet window. From idle with waiting rows, send an
   immediate draft or press Alt+Enter: the row echoes and the turn starts
   immediately, the controlled clock shows no model request before 2,000 ms,
   and Stop before dispatch cancels that request in both paths. Fail a queued

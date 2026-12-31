@@ -680,6 +680,10 @@ the input being delivered, and never requests stop or abort. A queued input
 with a different effective permission mode stays queued so its own grants are
 preserved. Immediate promotion delivers only the paired caller's own input;
 other principals retain the existing turn-boundary delivery and queue policy.
+During foreground compaction, persist priority without steering; retry delivery
+when that turn finishes compacting. Manual compaction holds queue dispatch from
+admission through release of the Main prompt guard, including setup and failure.
+Neither case stops the checkpoint or changes the priority block's permission checks.
 `reorder` swaps one non-promoted entry with its adjacent
 non-promoted neighbour and reports `moved: false` for a promoted entry, a
 missing entry, or a block/queue edge; a promoted entry is never a neighbour.
@@ -1172,8 +1176,20 @@ The global plugin launcher uses Electron-only allowlisted channels:
 
 - `pi-desktop/pluginLauncher/toggle` shows or hides the centered utility window
 - `pi-desktop/pluginLauncher/dismiss` hides it only when invoked by that window
+- `pi-desktop/pluginLauncher/catalog` returns display and matching metadata,
+  never launch paths. `pi-desktop/pluginLauncher/icon` and
+  `pi-desktop/pluginLauncher/openApp` accept only a discovered `appId` from
+  the launcher window. Icons are optional PNG data URLs.
 - `pi-desktop/pluginLauncher/event/shown` resets its query, reloads installed
   plugins, and restores input focus after every invocation
+
+On Windows only, Main calls `launcher.windows` on the authenticated local host.
+`{action: "catalog"}` returns `{entries, complete}` with internal Shell keys,
+source, display name and shortcut path where applicable. `{action: "icon", key}`
+returns null or a bounded 32-bit BGRA bitmap (base64, width, height up to 96).
+`{action: "activate", key}` only activates a previously enumerated package and
+returns null. Neither key nor raw native data crosses into plugin APIs or remote
+control. If Shell discovery fails, Main can still read Start Menu filenames.
 
 The launcher reuses `plugin/list` and `plugin/openPanel`; it adds no host-core
 plugin RPC. The Electron main process also calls the additive host method

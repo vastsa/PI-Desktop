@@ -55,7 +55,7 @@ export type ComposerSubmitController = {
   submit: (steering?: boolean, promoteDraft?: boolean) => Promise<void>;
 };
 
-const inFlightSubmitKeys = new Set<string>();
+const inFlightSubmitKeys = new Map<string, symbol>();
 
 /**
  * Own send orchestration. It receives the draft controller as a narrow
@@ -85,17 +85,31 @@ export function useComposerSubmit({
 }: UseComposerSubmitOptions): ComposerSubmitController {
   const submit = async (steering = false, promoteDraft = false) => {
     const rawText = draft.ref.current ? readEditorValue(draft.ref.current) : value;
+    const serializedContent = serializeComposerFileReferences(rawText, activeFileReferences);
+    if (!serializedContent) {
+      if (!steering && !promoteDraft) return;
+      if (expertConfirmationPending) {
+        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+      } else if (activeSessionId && !sendBlocked && !pasting && steeringAllowed) {
+        await useAppStore.getState().sendFirstQueuedNow(activeSessionId);
+      }
+      return;
+    }
+    if (inFlightSubmitKeys.has(draftKey)) return;
+    const token = Symbol();
+    inFlightSubmitKeys.set(draftKey, token);
+    try {
+      await submitDraft(rawText, serializedContent, steering, promoteDraft);
+    } finally {
+      if (inFlightSubmitKeys.get(draftKey) === token) inFlightSubmitKeys.delete(draftKey);
+    }
+  };
+
+  const submitDraft = async (rawText: string, serializedContent: string, steering: boolean, promoteDraft: boolean) => {
     // An image chip keeps its place in the prompt: main resolves the `@path` it
     // serializes to against the attachment it prepared, so the image block
     // arrives where the user put it instead of trailing the text.
     const inlineContent = serializeInlineComposerFileReferences(rawText, activeFileReferences);
-    const serializedContent = serializeComposerFileReferences(rawText, activeFileReferences);
-    if (!serializedContent) {
-      if (steering && expertConfirmationPending) {
-        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
-      }
-      return;
-    }
     if (sendBlocked || (steering && !steeringAllowed)) {
       if (pasting) showToast(t("chat.pasteInProgress"), { variant: "info" });
       else if (steering && expertConfirmationPending) {
@@ -227,6 +241,7 @@ export function useComposerSubmit({
               if (!activeSessionId || active.activeSessionId !== activeSessionId || active.isRunning) return;
               // The compaction RPC settles after the checkpoint has finished.
               draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+              inFlightSubmitKeys.delete(submittedDraftKey);
             }
             if (command.kind === "builtin") await runPaletteCommand(command.id);
             else await api.executeCommand(command.id);
@@ -262,15 +277,5 @@ export function useComposerSubmit({
     if (accepted) remember();
   };
 
-  const guardedSubmit = async (steering = false, promoteDraft = false) => {
-    if (inFlightSubmitKeys.has(draftKey)) return;
-    inFlightSubmitKeys.add(draftKey);
-    try {
-      await submit(steering, promoteDraft);
-    } finally {
-      inFlightSubmitKeys.delete(draftKey);
-    }
-  };
-
-  return { submit: guardedSubmit };
+  return { submit };
 }

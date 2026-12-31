@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import test from "node:test";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+const { parse } = createRequire(new URL("../../../packages/agent-runtime/package.json", import.meta.url))("yaml");
 
 const [
   ciWorkflowSource,
@@ -59,6 +61,37 @@ test("CI does not typecheck workspace dependencies twice", () => {
     /run: pnpm --filter @pi-desktop\/desktop typecheck/,
   );
   assert.doesNotMatch(ciWorkflowSource, /run: pnpm typecheck/);
+});
+
+test("CI runs the full Desktop test glob exactly once across independent Node shards", () => {
+  const { js, desktop } = parse(ciWorkflowSource).jobs;
+  assert.ok(js.steps.some(({ run }) => run === "pnpm -r --filter '!.' --filter '!@pi-desktop/desktop' --if-present test"));
+  assert.equal(desktop.strategy["fail-fast"], false);
+  const { shard } = desktop.strategy.matrix;
+  assert.ok(shard.length > 1);
+  assert.deepEqual(shard, shard.map((_, index) => `${index + 1}/${shard.length}`));
+  assert.equal(desktop.name, "Desktop unit tests · ${{ matrix.shard }}");
+  const tests = desktop.steps.filter(({ run }) => run?.includes("node --test"));
+  assert.equal(tests.length, 1);
+  assert.equal(tests[0]["working-directory"], "apps/desktop");
+  const command = JSON.parse(desktopPackageSource).scripts.test;
+  assert.equal(tests[0].run.replace(" --test-shard=${{ matrix.shard }}", ""), command);
+  assert.match(tests[0].run, / --test-shard=\$\{\{ matrix.shard \}\}/);
+});
+
+test("Electron lanes run independently with a single owner for each probe and the PR comparison", () => {
+  const job = parse(ciWorkflowSource).jobs["trusted-extensions-e2e"];
+  assert.equal(job.strategy["fail-fast"], false);
+  const lanes = job.strategy.matrix.include;
+  const owner = (step) => lanes.filter(({ shard }) => step.if?.includes(`matrix.shard == '${shard}'`));
+  for (const step of job.steps.filter(({ run }) => run?.includes("e2e") || run?.includes("xvfb-run"))) {
+    assert.equal(owner(step).length, 1, step.name);
+  }
+  const laneFor = (probe) => owner(job.steps.find(({ run }) => run?.includes(probe)))[0].name;
+  assert.equal(laneFor("remote-host-direct.e2e.mjs"), "Trusted extensions Electron E2E");
+  assert.equal(new Set(["test:e2e:trusted-extensions", "test:e2e:async-scheduling", "e2e-transcript-render.mjs"].map(laneFor)).size, 3);
+  assert.match(job.steps.find(({ id }) => id === "slot-history").if, /github.event_name == 'pull_request'/);
+  assert.ok(!job.steps.some(({ run }) => run?.includes("@pi-desktop/desktop build")));
 });
 
 test("release runners validate tags without a separate job barrier", () => {
@@ -486,4 +519,17 @@ test("GitHub releases trigger the CNB mirror pipeline with a JSON payload", () =
     /-d ".*github\.event\.release\.tag_name/,
     "JSON payload must not interpolate the release tag through YAML string escaping",
   );
+});
+
+test("publishing a release starts the CNB mirror without relying on the release event", () => {
+  const { mirror } = parse(releaseWorkflowSource).jobs;
+  assert.equal(mirror.needs, "publish");
+  assert.equal(mirror.if, "startsWith(github.ref, 'refs/tags/v')");
+  assert.equal(mirror.uses, "./.github/workflows/mirror-to-cnb.yml");
+  assert.deepEqual(mirror.with, { tag: "${{ github.ref_name }}" });
+  assert.deepEqual(mirror.secrets, { CNB_MIRROR_TOKEN: "${{ secrets.CNB_MIRROR_TOKEN }}" });
+
+  const { on } = parse(mirrorToCnbWorkflowSource);
+  assert.equal(on.workflow_call.inputs.tag.required, true);
+  assert.equal(on.workflow_call.secrets.CNB_MIRROR_TOKEN.required, true);
 });

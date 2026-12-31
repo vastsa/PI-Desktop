@@ -1,6 +1,6 @@
 # ADR: One RACP contract for browser, app and Desktop clients
 
-- Status: Accepted for implementation
+- Status: Accepted
 - Date: 2026-12-29
 - Decision: D696
 - Related: [ADR 0205](0205-remote-agent-control-boundary.md), [ADR 0285](0285-racp-ws-transport.md), [ADR 0327](0327-remote-host-version-realignment.md), [native secure channel](racp-native-secure-channel.md), [LAN permission parity](lan-webui-permission-parity.md), [Public WebUI](public-webui-reverse-proxy.md)
@@ -51,14 +51,14 @@ Desktop listener, and an authorization model for full control.
    key). `session/archive` becomes a `controller` operation, because archiving
    is reversible organization.
 9. **Every IPC channel is classified.** `packages/shared` registers each channel
-   as bound, client-local, desktop-shell only, retired or pending. A new
-   unclassified channel fails CI, and the pending list may only shrink.
+   as bound, client-local, desktop-shell only or retired. A new unclassified
+   channel fails CI, so it is decided when it is added.
 
 ### Channels outside the protocol
 
 At `f6a86bb71` there are 374 invoke channels. Two groups never get an operation.
 
-**Desktop shell only (28).** They act on this machine's windows, menus or native
+**Desktop shell only (38).** They act on this machine's windows, menus or native
 views and have no meaning for another client:
 
 - application and window: `appQuit`, `devtoolsToggle`, `windowControl`,
@@ -73,13 +73,19 @@ views and have no meaning for another client:
   `pluginLauncherCatalog`, `pluginLauncherOpenApp`,
   `pluginLauncherContentHeight`, `pluginLauncherOpenMarket`;
 - floating voice widget: `liveVoiceWidgetAction`, `liveVoiceWidgetOwnerState`,
-  `liveVoiceWidgetVisibility`.
+  `liveVoiceWidgetVisibility`;
+- file choices made in a dialog here, whose operation takes an upload or a Host
+  path instead: `mcpImport`, `pluginImportExtension`, `pluginInstallFromPath`,
+  `pluginLoadDev`, `pluginLoadDevConfirm`, `pluginCreateFromTemplate`,
+  `storageChoose`, `storageMigrate`, `subagentSkillPreview`;
+- plugin code inside Desktop's own renderer: `pluginRendererCall`
+  ([plugin UI](racp-plugin-ui.md)).
 
 **Retired (6).** `modesWrite`, `modesDelete`, `modesCopy`, `modesBundleRead`,
 `modesBundleWrite` and `modesBundleSettings` always fail with `MODES_RETIRED`
 ([session experts](session-experts-and-task-slots.md)).
 
-A further 35 channels are client-local, such as opening a file manager or
+A further 37 channels are client-local, such as opening a file manager or
 recording from the microphone: each client uses its own platform.
 
 ## Consequences
@@ -95,7 +101,8 @@ recording from the microphone: each client uses its own platform.
   retry limits and session lifetime are now the only barrier for that profile.
 - A stolen unlocked phone has full control until it is revoked, so revocation
   must close live connections and cancel queued turns at once.
-- Browser live voice, the embedded browser and plugin UI need their own ADRs.
+- The [embedded browser](racp-embedded-browser.md), [live voice](racp-live-voice.md) and
+  [plugin UI](racp-plugin-ui.md) have ADRs of their own. With them no channel is pending.
 - `RACP-HTTP` has no planned client. Its mapping stays reserved.
 
 ## Alternatives

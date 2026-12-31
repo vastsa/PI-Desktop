@@ -6,7 +6,7 @@
  * filesystem access goes through `LocalAppDeps`, so these readers are
  * unit-testable for every platform from a single host.
  */
-import type { DiscoveredApp, LocalAppDeps, ShortcutInfo } from "./local-apps.ts";
+import type { DiscoveredApp, LocalAppDeps, ShortcutInfo, WindowsEntry } from "./local-apps.ts";
 import {
   basename,
   desktopExecutable,
@@ -28,50 +28,93 @@ function errorMessage(error: unknown): string {
  * shortcut reader. Shortcuts pointing at missing files, uninstallers, help
  * files or readme files are skipped.
  */
+async function windowsEntries(
+  deps: LocalAppDeps,
+  diagnostics: string[],
+): Promise<WindowsEntry[]> {
+  if (deps.windowsEntries) {
+    try {
+      const result = await deps.windowsEntries();
+      if (!result.complete) diagnostics.push("partial Windows application catalog");
+      if (result.entries.length || result.complete) return result.entries;
+    } catch {
+      diagnostics.push("Windows Shell unavailable; using Start Menu filenames");
+    }
+  }
+  const entries: WindowsEntry[] = [];
+  for (const directory of deps.startMenuDirs) {
+    try {
+      for (const path of await deps.listShortcutTargets(directory)) {
+        entries.push({ path, source: "start-menu" });
+      }
+    } catch (error) {
+      diagnostics.push(`start menu scan failed for ${directory}: ${errorMessage(error)}`);
+    }
+  }
+  return entries;
+}
+
 export async function discoverWindowsApps(
   deps: LocalAppDeps,
   diagnostics: string[],
 ): Promise<DiscoveredApp[]> {
   const apps: DiscoveredApp[] = [];
-  for (const directory of deps.startMenuDirs) {
-    let shortcuts: string[];
-    try {
-      shortcuts = await deps.listShortcutTargets(directory);
-    } catch (error) {
-      diagnostics.push(`start menu scan failed for ${directory}: ${errorMessage(error)}`);
+  const shortcuts = new Map<string, DiscoveredApp>();
+  for (const entry of await windowsEntries(deps, diagnostics)) {
+    if (entry.source === "apps-folder") {
+      if (!entry.name || !entry.key || !deps.activatePackage) continue;
+      apps.push({
+        id: localAppId("package", entry.key), name: entry.name, source: entry.source,
+        shellKey: entry.key, launchTarget: "",
+      });
       continue;
     }
-    for (const shortcutPath of shortcuts) {
-      if (!shortcutPath.toLowerCase().endsWith(".lnk")) continue;
-      const name = stripExtension(basename(shortcutPath), ".lnk");
-      let shortcut: ShortcutInfo | null;
-      try {
-        shortcut = deps.readShortcutLink(shortcutPath);
-      } catch (error) {
-        diagnostics.push(`shortcut read failed for ${shortcutPath}: ${errorMessage(error)}`);
+    if (entry.source === "shell-executable") {
+      if (!/^[a-z]:[\\/].+\.exe$/i.test(entry.path) || isNoiseShortcut(entry.name, entry.path)) continue;
+      const duplicate = shortcuts.get(entry.path.toLowerCase());
+      if (duplicate) {
+        if (duplicate.name !== entry.name) {
+          duplicate.searchNames = [...new Set([...(duplicate.searchNames ?? []), entry.name])].slice(0, 16);
+        }
         continue;
       }
-      const target = shortcut?.target?.trim() ?? "";
-      if (target.length === 0) continue;
-      if (isNoiseShortcut(name, target)) continue;
-      let present: boolean;
-      try {
-        present = await deps.pathExists(target);
-      } catch (error) {
-        diagnostics.push(`shortcut target check failed for ${target}: ${errorMessage(error)}`);
-        continue;
-      }
-      if (!present) continue;
-      const executableName = stripFileExtension(basename(target));
+      if (!(await deps.pathExists(entry.path))) continue;
+      const executableName = stripFileExtension(basename(entry.path));
       apps.push({
-        id: localAppId(executableName, target),
-        name,
-        executableName,
-        source: "start-menu",
-        launchTarget: target,
-        iconPath: shortcut?.icon || undefined,
+        id: localAppId(executableName, entry.path), name: entry.name, executableName,
+        source: entry.source, launchTarget: entry.path, shellKey: entry.key,
       });
+      continue;
     }
+    const shortcutPath = entry.path;
+    if (!shortcutPath.toLowerCase().endsWith(".lnk")) continue;
+    const rawName = stripExtension(basename(shortcutPath), ".lnk");
+    const name = stripExtension(entry.name?.trim() || rawName, ".lnk");
+    let shortcut: ShortcutInfo | null;
+    try {
+      shortcut = deps.readShortcutLink(shortcutPath);
+    } catch (error) {
+      diagnostics.push(`shortcut read failed for ${shortcutPath}: ${errorMessage(error)}`);
+      continue;
+    }
+    const target = shortcut?.target?.trim() ?? "";
+    if (!target || isNoiseShortcut(rawName, name, target)) continue;
+    if (entry.source === "desktop-shortcut" && !/^[a-z]:[\\/].+\.exe$/i.test(target)) continue;
+    try {
+      if (!(await deps.pathExists(target))) continue;
+    } catch (error) {
+      diagnostics.push(`shortcut target check failed for ${target}: ${errorMessage(error)}`);
+      continue;
+    }
+    const executableName = stripFileExtension(basename(target));
+    const app: DiscoveredApp = {
+      id: localAppId(executableName, target), name, executableName,
+      source: entry.source, launchTarget: target, shortcutPath, shellKey: entry.key,
+      localized: name !== rawName, searchNames: name === rawName ? [] : [rawName],
+      iconPath: shortcut?.icon || undefined, iconIndex: shortcut?.iconIndex,
+    };
+    shortcuts.set(target.toLowerCase(), app);
+    apps.push(app);
   }
   return apps;
 }

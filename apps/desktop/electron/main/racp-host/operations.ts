@@ -6,7 +6,7 @@
  */
 import { RacpError, type SessionSummary } from "@pi-desktop/agent-host";
 import {
-  AttachmentUploads,
+  type AttachmentUploads,
   browseDirectories,
   canonicalDirectory,
   readAttachmentBlob,
@@ -14,13 +14,14 @@ import {
   withSessionProjectIds,
   type HostSessionRecord,
 } from "@pi-desktop/host-runtime";
-import { LanError } from "../lan-webui/ports";
+import { LanError } from "@pi-desktop/host-runtime";
 import type { RacpAdminAccess, RacpCatalogAccess, RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
-import { IPC, RACP_DEFAULT_LIMITS, type RacpProjectSummary } from "@pi-desktop/shared";
+import { IPC, type RacpProjectSummary } from "@pi-desktop/shared";
 
 export type RacpHostLink = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
 
 export type DesktopOperationsDeps = {
+  uploads: AttachmentUploads;
   dataDir: string;
   getHost(): RacpHostLink | null;
   /** In-process IPC dispatch; callers here pass fixed channels only. */
@@ -79,7 +80,7 @@ export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOp
     if (!result?.session?.id) throw new RacpError("INTERNAL", "the session was not created");
     return result.session.id;
   };
-  const uploads = new AttachmentUploads({ dataDir: deps.dataDir, limits: { maxBytes: RACP_DEFAULT_LIMITS.maxAttachmentBytes } });
+  const { uploads } = deps;
 
   const configure: RacpHostOperations["sessions"]["configure"] = async (sessionId, input) => {
     // host-core requires a mode; the stored one is written back unchanged.

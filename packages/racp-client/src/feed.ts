@@ -1,4 +1,4 @@
-import type { RacpCursor, RacpEventEnvelope, RacpSessionSnapshot } from "@pi-desktop/shared/racp";
+import { isRacpError, type RacpCursor, type RacpEventEnvelope, type RacpSessionSnapshot } from "@pi-desktop/shared/racp";
 
 import type { RacpClient } from "./client.js";
 import { createRacpSubscriptions } from "./subscriptions.js";
@@ -89,7 +89,15 @@ export function createRacpFeed(options: RacpFeedOptions) {
       return enqueue(async () => {
         const saved = new Map([...watched].map((id) => [id, subscriptions.get(id)?.cursor]));
         await subscriptions.clear(true);
-        for (const [id, cursor] of saved) await open(id, cursor);
+        for (const [id, cursor] of saved) {
+          try {
+            await open(id, cursor);
+          } catch (error) {
+            // A conversation deleted meanwhile is its own problem, not the connection's.
+            if (id === undefined || !isRacpError(error) || error.retriable) throw error;
+            report(error, id);
+          }
+        }
       });
     },
     async dispose(): Promise<void> {

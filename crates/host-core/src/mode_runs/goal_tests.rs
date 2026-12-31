@@ -259,18 +259,20 @@ fn usage_below_the_run_baseline_never_rewinds_the_goal() {
         first.goal.elapsed_ms,
     );
 
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Resume).unwrap();
     // Simulate counters that fell below the baseline recorded for this run.
+    // The clock starts in the future so a slow machine cannot charge real
+    // time between the resume and the next checkpoint.
     fx.db
         .conn()
         .execute(
-            "UPDATE mode_runs SET rounds_completed = 0, tokens_used = 0, elapsed_ms = 0
+            "UPDATE mode_runs SET rounds_completed = 0, tokens_used = 0, elapsed_ms = 0,
+                 active_since_ms = ?2
              WHERE id = ?1",
-            [&run.id],
+            rusqlite::params![run.id, now_ms() + 3_600_000],
         )
         .unwrap();
-
-    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
-    control_run(&fx, &paused, ControlAction::Resume).unwrap();
     let again = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!(
         (

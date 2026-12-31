@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScheduledTask } from "@pi-desktop/shared";
+import { isRemoteClient, openRemoteConversation } from "../lib/client-surface";
 import { useAppStore } from "../stores/app-store";
 import { Button, Panel } from "../components/ui";
 import { IconClock } from "../components/icons";
@@ -57,6 +58,7 @@ export function ScheduledPage() {
   // Remember where the reader came from: the conversation offers the way back,
   // and this page restores the same task and the same run.
   const openSession = async (sessionId: string, runId: string) => {
+    if (isRemoteClient()) return openRemoteConversation(sessionId);
     if (selectedTask) {
       rememberScheduledReturn({
         taskId: selectedTask.id,

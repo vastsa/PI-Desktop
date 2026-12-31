@@ -2,8 +2,9 @@
  * The direct-to-Desktop LAN browser profile (proposed WebUI MVP).
  * No native paths, host RPC or provider secrets cross this boundary.
  */
-import type { RacpDevice, RacpRole } from "./racp.js";
-import type { SessionThinkingLevel } from "./types.js";
+import type { RacpDevice, RacpPermissionMode, RacpRole } from "./racp.js";
+import type { ExpertConfirmationRequest } from "./session-experts.js";
+import type { ProposalKind, SessionThinkingLevel } from "./types.js";
 
 export const LAN_TEMPORARY_PROJECT = "__temporary__";
 export const LAN_ATTACHMENT_LIMITS = { count: 5, fileBytes: 10 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 } as const;
@@ -22,9 +23,10 @@ export interface LanSession {
   pinned: boolean;
   archived: boolean;
   revision: string;
-  /** Visible, but not writable from the browser (e.g. Plan/Goal/PTC/Expert sessions). */
+  /** Visible, but written by something else than a person, so nothing can be sent. */
   readOnly: boolean;
-  readOnlyReason?: "ptc" | "expert";
+  /** How the session works when it is not an ordinary Agent conversation. */
+  mode?: "ptc" | "plan" | "goal" | "expert";
   status: LanSessionStatus;
   updatedAt: string;
   /**
@@ -39,6 +41,8 @@ export interface LanSession {
    * session's own `archived` flag. Optional: absent from older builds.
    */
   projectArchived?: boolean;
+  /** Works in its own Git checkout, which can be merged into the project. */
+  isolated?: boolean;
 }
 export interface LanPage<T> {
   items: T[];
@@ -55,12 +59,39 @@ export interface LanMessage {
   role: "user" | "assistant" | "tool";
   text: string;
   attachments?: LanAttachmentSummary[];
+  /** What a tool worked on: its command, file or search, on one line. */
+  summary?: string;
+  failed?: boolean;
 }
-/** A minimal projection: no tool arguments or native paths are sent to the browser. */
+/** A pending tool request, with what the tool would do. Sent only to a device that may decide it. */
 export interface LanToolApproval {
   requestId: string;
   turnId: string;
-  toolName: "Bash" | "Write" | "Edit";
+  toolName: string;
+  reason: string;
+  risk: "low" | "medium" | "high";
+  /** The subagent that asked. */
+  agentName?: string;
+  /** The tool's arguments in reading order; long values are cut. */
+  details: Array<{ name: string; text: string }>;
+  /** Requests waiting behind this one. */
+  more: number;
+}
+/** Questions the agent waits on. Sent only to a device that may answer. */
+export interface LanInputRequest {
+  inputId: string;
+  questions: Array<{ question: string; options: Array<{ label: string; description?: string }>; multiSelect: boolean }>;
+}
+/** An expert's result to confirm. Sent only to a device that may decide it. */
+export type LanExpertConfirmation = Pick<ExpertConfirmationRequest, "confirmationId" | "sessionId" | "title" | "summary" | "expertLabel" | "actions">;
+/** A Plan or Goal waiting for approval. Sent only to a device that may decide it. */
+export interface LanProposal {
+  approvalId: string;
+  kind: ProposalKind;
+  title: string;
+  question: string;
+  markdown: string;
+  permissionModes: RacpPermissionMode[];
 }
 export interface LanConversation {
   session: LanSession;
@@ -69,8 +100,11 @@ export interface LanConversation {
   liveText: string | null;
   activeTurnId: string | null;
   waiting: "approval" | "input" | null;
-  /** A live tool request this device may decide. Older Desktop builds omit it. */
+  /** What this device may decide or answer now. Older Desktop builds omit these. */
   toolApproval?: LanToolApproval | null;
+  input?: LanInputRequest | null;
+  proposal?: LanProposal | null;
+  confirmation?: LanExpertConfirmation | null;
   queue: Array<{ id: string; text: string; attachments?: LanAttachmentSummary[] }>;
   modelLabel: string | null;
   /** Whether the session is eligible for model changes when idle. */

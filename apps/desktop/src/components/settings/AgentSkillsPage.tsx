@@ -24,6 +24,7 @@ import {
   CapabilityToggle,
   CapabilityToolbar,
   matchesCapabilitySearch,
+  projectCapabilityPath,
   projectDisplayName,
   useAgentProjects,
   useArmedDelete,
@@ -54,10 +55,6 @@ import { ImportToggleButton } from "../../features/settings/import-workbench";
 
 import { TooltipButton } from "../ui";
 const GLOBAL_SKILLS_PATH = "~/.agents/skills";
-
-function projectSkillsPath(projectPath: string | null): string {
-  return projectPath ? `${projectPath}/.agents/skills` : "<project-root>/.agents/skills";
-}
 
 type SkillEditorState = {
   draft: SkillDraft;
@@ -610,9 +607,9 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
     targetLevel === "project"
       ? t("settings.capabilityCreateInProject")
       : t("settings.capabilityCreateInGlobal");
-  // These open a file dialog on the computer.
-  const importButton = (level: AgentCapabilityLevel) => isRemoteClient() ? null : (
-    (["file", "dir"] as const).map((kind) => (
+  // A browser uploads one file; a folder is chosen on the computer.
+  const importButton = (level: AgentCapabilityLevel) => (
+    (isRemoteClient() ? ["file"] as const : ["file", "dir"] as const).map((kind) => (
       <CapabilityButton
         key={kind}
         busy={rowBusy.isBusy(kind === "dir" ? "import-dir" : "import")}
@@ -756,7 +753,7 @@ function SkillWorkbench({ projects, filter, setFilter, search, setSearch }: {
               <>
                 <CapabilityGroupHeader
                   label={t("settings.projectLevel")}
-                  path={projectSkillsPath(selectedProjectPath)}
+                  path={projectCapabilityPath(selectedProjectPath, "skills")}
                   count={visible.project.length}
                   action={selectedProjectPath ? importButton("project") : undefined}
                 />

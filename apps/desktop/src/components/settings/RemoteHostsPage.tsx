@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { RemoteHostSshAuth, RemoteHostSummary } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { remoteHostErrorKey } from "../../lib/remote-host-errors";
 import { useAppStore } from "../../stores/app-store";
 import { OverlayBackdrop,
@@ -348,9 +349,9 @@ export function RemoteHostsPage() {
                 <Badge tone={host.connected ? "success" : host.status === "action-required" ? "warning" : "neutral"}>
                   {t(remoteHostStatusKey(host))}
                 </Badge>
-                <Button variant="secondary" onClick={() => void openProject({ remoteHostKey: host.hostKey })}>
+                {isRemoteClient() ? null : <Button variant="secondary" onClick={() => void openProject({ remoteHostKey: host.hostKey })}>
                   {remoteT("newProject")}
-                </Button>
+                </Button>}
                 <Button variant="ghost" disabled={reconnecting !== null} onClick={() => void reconnect(host)}>
                   {reconnecting === host.hostKey ? remoteT("loading") : remoteT("reconnect")}
                 </Button>
@@ -480,7 +481,8 @@ export function RemoteHostsPage() {
                   />
                 </div>
 
-                {sshForm.auth === "key" ? (
+                {/* A key file is on the computer, whose SSH configuration then decides. */}
+                {sshForm.auth === "key" ? isRemoteClient() ? null : (
                   <Field label={t("settings.remoteHosts.sshIdentityFile")}>
                     <div className="settings-remote-host-identity-file">
                       <Input

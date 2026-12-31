@@ -2,6 +2,7 @@ import { readMainModuleSync } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { launcherMaterial } from "../electron/main/plugin-launcher-state.ts";
 
 const [main, renderer, launcher, styles] = await Promise.all([
   Promise.resolve(
@@ -81,13 +82,21 @@ test("launcher renderer supports keyboard selection and has no window controls",
   assert.match(styles, /html\[data-surface="plugin-launcher"\][\s\S]*background: transparent/);
 });
 
+test("the launcher uses native materials only on supported desktops", () => {
+  assert.equal(launcherMaterial("win32", "10.0.22621"), "acrylic");
+  assert.equal(launcherMaterial("win32", "10.0.19045"), "solid");
+  assert.equal(launcherMaterial("win32", "unknown"), "solid");
+  assert.equal(launcherMaterial("linux", "6.0.0"), "solid");
+  assert.equal(launcherMaterial("darwin", "15.0"), "vibrancy");
+});
+
 test("the launcher grid is eight fixed columns with one tile shape", () => {
   assert.match(
     styles,
     /\.plugin-launcher-grid \{[\s\S]*grid-template-columns: repeat\(8, minmax\(0, 1fr\)\)/,
   );
   // One shape for every source: no per-kind icon rule and no type badge.
-  assert.match(styles, /\.plugin-launcher-icon \{[\s\S]*width: 48px/);
+  assert.match(styles, /\.plugin-launcher-icon \{[\s\S]*width: 40px/);
   assert.match(styles, /\.plugin-launcher-icon \{[\s\S]*border-radius: var\(--radius-lg\)/);
   assert.doesNotMatch(styles, /plugin-launcher-icon-(plugin|app)/);
   assert.doesNotMatch(styles, /plugin-launcher-tile-type/);

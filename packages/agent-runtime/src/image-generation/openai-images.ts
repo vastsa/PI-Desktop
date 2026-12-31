@@ -63,26 +63,17 @@ export function openAIImagesAdapter(
         const prompt = context.input.filter(item => item.type === "text").map(item => item.text).join("\n");
         const images = context.input.filter(item => item.type === "image");
         const responseFormat = /^dall-e-[23]$/i.test(model.id) ? "b64_json" : undefined;
+        const base = transport === "codex-json"
+          ? { model: model.id, prompt, size: "auto", ...(images.length ? {
+              images: images.map(image => ({ image_url: inputImageDataUrl(image.data) })),
+            } : {}) }
+          : { model: model.id, prompt, n: 1, ...(responseFormat ? { response_format: responseFormat } : {}) };
+        const request = (await options?.onPayload?.(base, model)) ?? base;
+        if (typeof request !== "object" || Array.isArray(request)) throw imageError("IMAGE_INVALID_REQUEST");
         let body: BodyInit;
-        if (transport === "codex-json") {
-          // The shape the Codex client sends: one JSON body for generation and
-          // editing alike, input images inline as data URLs, size at the
-          // backend's own auto default.
-          headers.set("Content-Type", "application/json");
-          body = JSON.stringify({
-            model: model.id,
-            prompt,
-            size: "auto",
-            ...(images.length
-              ? { images: images.map((image) => ({ image_url: inputImageDataUrl(image.data) })) }
-              : {}),
-          });
-        } else if (images.length) {
+        if (transport === "multipart" && images.length) {
           const form = new FormData();
-          form.set("model", model.id);
-          form.set("prompt", prompt);
-          form.set("n", "1");
-          if (responseFormat) form.set("response_format", responseFormat);
+          for (const [key, value] of Object.entries(request)) form.set(key, String(value));
           images.forEach((image, index) => {
             const bytes = decodeImageBase64(image.data);
             const type = generatedImageType(bytes);
@@ -93,8 +84,7 @@ export function openAIImagesAdapter(
           body = form;
         } else {
           headers.set("Content-Type", "application/json");
-          body = JSON.stringify({ model: model.id, prompt, n: 1,
-            ...(responseFormat ? { response_format: responseFormat } : {}) });
+          body = JSON.stringify(request);
         }
         const response = await (options?.fetch ?? fetch)(imageGenerationUrl(model.baseUrl, images.length > 0), {
           method: "POST", headers, redirect: "error", signal, body,

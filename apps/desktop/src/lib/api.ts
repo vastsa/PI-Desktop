@@ -3,6 +3,8 @@ type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
 };
+import type { BackgroundTaskOutput, BackgroundTaskSummary, BackgroundTasksListResult, ImportCandidate, ImportRunResult, ImportSource } from "@pi-desktop/shared";
+export type { BackgroundTaskOutput, BackgroundTaskSummary, BackgroundTasksListResult, ImportCandidate, ImportRunResult, ImportSource };
 import { parseSuggestionMessage } from "./composer-suggestion-message";
 import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
@@ -201,7 +203,6 @@ import {
   JEV_API_KEY_SECRET_REF,
 } from "@pi-desktop/shared";
 
-export type ImportSource = "claude-code" | "opencode" | "codex" | "pi";
 // One definition, owned by the shared package (the host and sidecar use the
 // same shape); re-exported so existing renderer imports keep working.
 import type {
@@ -209,24 +210,6 @@ import type {
   ModelConfigImportSource,
 } from "@pi-desktop/shared";
 export type { ModelConfigImportCandidate, ModelConfigImportSource };
-
-export interface ImportCandidate {
-  source: ImportSource;
-  externalId: string;
-  title: string;
-  projectPath: string | null;
-  model: string | null;
-  createdAt: string;
-  updatedAt: string;
-  /** null when the source file was too large to scan without sampling. */
-  messageCount: number | null;
-}
-
-export interface ImportRunResult {
-  imported: number;
-  skipped: number;
-  failed: number;
-}
 
 // --- External skill / MCP scan-and-import ---------------------------------
 // Renderer-side mirrors of the electron-main scanner output so the panel does
@@ -395,39 +378,6 @@ export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T>
   }
   return result.data;
 }
-
-/** One chat-started background command reported by host-core. */
-export type BackgroundTaskSummary = {
-  id: string;
-  sessionId: string;
-  command: string;
-  commandShellId: string;
-  kind?: "yielded" | "daemon";
-  state: "running" | "exited" | "failed" | "stopped";
-  elapsedMs: number;
-  exitCode?: number;
-  continuation?: "pending" | "started" | "consumed" | "cancelled" | "failed";
-};
-
-export type BackgroundTasksListResult = {
-  tasks: BackgroundTaskSummary[];
-  version: number;
-};
-
-export type BackgroundTaskOutput = {
-  id: string;
-  kind?: "yielded" | "daemon";
-  state: "running" | "exited" | "failed" | "stopped";
-  exitCode?: number;
-  stdout: string;
-  stderr: string;
-  stdoutOffset?: number;
-  stderrOffset?: number;
-  stdoutReset?: boolean;
-  stderrReset?: boolean;
-  reset?: boolean;
-  truncated: boolean;
-};
 
 /** `session.create` input: summary fields plus the isolation switch. */
 export type CreateSessionInput = Partial<SessionSummary> & {
@@ -1466,7 +1416,7 @@ export const api = {
       review?: PluginPermissionReview;
     }>(IPC.invoke.pluginCreateFromTemplate, { template }),
   installPluginFromPath: () => invoke(IPC.invoke.pluginInstallFromPath),
-  installPluginFromPackage: () => invoke(IPC.invoke.pluginInstallFromPackage),
+  installPluginFromPackage: () => invoke<{ canceled?: boolean }>(IPC.invoke.pluginInstallFromPackage),
   enablePlugin: (id: string) => invoke(IPC.invoke.pluginEnable, id),
   disablePlugin: (id: string) => invoke(IPC.invoke.pluginDisable, id),
   uninstallPlugin: (id: string) => invoke(IPC.invoke.pluginUninstall, id),
@@ -1705,8 +1655,8 @@ export const api = {
   openPluginPanel: (id: string) => invoke(IPC.invoke.pluginOpenPanel, id),
   togglePluginLauncher: () => invoke(IPC.invoke.pluginLauncherToggle),
   dismissPluginLauncher: () => invoke(IPC.invoke.pluginLauncherDismiss),
-  /** Everything the launcher can show: launchable plugins plus installed apps. */
   launcherCatalog: () => invoke<LauncherCatalog>(IPC.invoke.pluginLauncherCatalog),
+  launcherIcon: (appId: string) => invoke<string | null>(IPC.invoke.pluginLauncherIcon, { appId }),
   launcherOpenApp: (appId: string) =>
     invoke(IPC.invoke.pluginLauncherOpenApp, { appId }),
   launcherOpenPlugin: (request: LauncherOpenPluginRequest) =>

@@ -46,6 +46,10 @@ function runBuilder(args) {
   });
 }
 
+// pnpm forwards the separator. Only consume that leading token: subsequent
+// architecture, signing and metadata options must reach electron-builder.
+if (forwardedArgs[0] === "--") forwardedArgs.shift();
+
 if (target === "win") {
   await runBuilder([
     "--win",

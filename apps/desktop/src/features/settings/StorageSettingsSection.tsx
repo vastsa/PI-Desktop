@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StorageInfo } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { Button } from "../../components/ui";
 import { SettingsCard, SettingsRow } from "./primitives";
 
@@ -111,9 +112,9 @@ export function StorageSettingsSection() {
             description={t("settings.storage.scope")}
             detail={<span className="settings-storage-path">{info.dataPath}</span>}
           >
-            <Button variant="secondary" disabled={disabled} onClick={() => void choose()}>
+            {isRemoteClient() ? null : <Button variant="secondary" disabled={disabled} onClick={() => void choose()}>
               {t("settings.storage.choose")}
-            </Button>
+            </Button>}
           </SettingsRow>
           <SettingsRow
             title={t("settings.storage.cache")}

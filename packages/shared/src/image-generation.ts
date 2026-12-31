@@ -90,14 +90,51 @@ export function isImageOnlyChatModel(
 export const MAX_GENERATED_IMAGES = 10;
 export const IMAGE_GENERATION_TIMEOUT_MS = 180_000;
 export const IMAGE_BATCH_TIMEOUT_MS = 950_000;
-export type ImageGenerationItem = { prompt: string; count?: number; images?: string[] };
+export const IMAGE_OUTPUT_CHOICES = {
+  quality: ["auto", "low", "medium", "high", "xhigh", "max"],
+  background: ["auto", "transparent", "opaque"],
+  output_format: ["png", "jpeg", "webp"],
+  resolution: ["1K", "2K", "4K"],
+} as const;
+export const IMAGE_SIZE_PATTERN = /^(?:auto|[1-9]\d{0,4}x[1-9]\d{0,4})$/;
+export const IMAGE_RATIO_PATTERN = /^[1-9]\d{0,2}:[1-9]\d{0,2}$/;
+export type ImageOutputOptions = {
+  [K in keyof typeof IMAGE_OUTPUT_CHOICES]?: (typeof IMAGE_OUTPUT_CHOICES)[K][number];
+} & { size?: string; aspect_ratio?: string };
+export type ImageGenerationItem = ImageOutputOptions & { prompt: string; count?: number; images?: string[] };
+
+function imageOutputOptions(item: Record<string, unknown>): ImageOutputOptions {
+  const fields: ImageOutputOptions = {};
+  for (const [key, values] of Object.entries(IMAGE_OUTPUT_CHOICES)) {
+    const value = item[key];
+    if (value == null) continue;
+    if (!values.some(choice => choice === value)) invalid(`${key} must be one of ${values.join(", ")}`);
+    Object.assign(fields, { [key]: value });
+  }
+  for (const [key, pattern] of [["size", IMAGE_SIZE_PATTERN], ["aspect_ratio", IMAGE_RATIO_PATTERN]] as const) {
+    const value = item[key];
+    if (value == null) continue;
+    if (typeof value !== "string" || !pattern.test(value)) invalid(`invalid image ${key}`);
+    fields[key] = value;
+  }
+  if (fields.size && (fields.resolution || fields.aspect_ratio))
+    invalid("use size or resolution/aspect_ratio, not both");
+  if (fields.background === "transparent" && fields.output_format === "jpeg")
+    invalid("transparent background requires PNG or WebP");
+  return fields;
+}
 export type ImageGenerationInput = { items: ImageGenerationItem[] };
 export type GeneratedImageResult = {
   index: number;
   status: "succeeded" | "failed" | "cancelled";
   path?: string;
   mimeType?: string;
+  width?: number;
+  height?: number;
   errorCode?: string;
+  /** Bounded, redacted provider diagnostics; untrusted plain text. */
+  providerCode?: string;
+  errorMessage?: string;
 };
 
 function invalid(message: string): never {
@@ -161,8 +198,10 @@ export function imageGenerationItems(value: unknown): ImageGenerationItem[] {
         images.some((path) => typeof path !== "string" || !path.trim() || path.length > 4096))
     )
       invalid("images must contain at most 4 local image paths");
+    const output = imageOutputOptions(item);
     for (let i = 0; i < count; i++)
       prompts.push({
+        ...output,
         prompt: prompt.trim(),
         ...(Array.isArray(images) && images.length
           ? { images: (images as string[]).map((path) => path.trim()) }
