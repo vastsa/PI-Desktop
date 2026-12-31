@@ -1575,7 +1575,7 @@ label.decision-option:has(input:focus-visible) {
   flex: 1;
   min-height: var(--tap);
   /* The transcript stays visible above the keyboard while a long prompt grows. */
-  max-height: min(40dvh, 240px);
+  max-height: min(calc(var(--viewport-h) * .4), 240px);
   padding: 11px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1697,6 +1697,43 @@ label.decision-option:has(input:focus-visible) {
 .draft-attachments .attachment-chip {
   padding: 0 0 0 8px;
 }
+.attachment-preview {
+  flex: none;
+  margin-left: -6px;
+}
+.attachment-preview img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+.image-preview[open] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) var(--pad-right) env(safe-area-inset-bottom) var(--pad-left);
+  border: 0;
+  color: var(--ds-text-primary);
+  background: var(--ds-bg-primary);
+}
+.preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.image-preview > img {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
 
 .model-trigger {
   justify-self: start;
@@ -1745,21 +1782,31 @@ label.decision-option:has(input:focus-visible) {
     display: none;
   }
 }
-/* Before a conversation has a level to name, a phone shows the glyph alone. */
+.model-trigger .compact-label {
+  display: none;
+}
 @media (max-width: 480px) {
-  .compose-dock .thinking-trigger.unset {
-    padding: 0;
-  }
-  .compose-dock .thinking-trigger.unset > span {
+  .compose-dock .thinking-trigger .full-label {
     display: none;
   }
-}
-/* On the narrowest phones a chooser nothing was chosen in keeps only its glyph. */
-@media (max-width: 360px) {
-  .composer-pickers .unset {
-    padding: 0;
+  .compose-dock .thinking-trigger .compact-label {
+    display: inline;
   }
-  .composer-pickers .unset > span {
+  .composer-pickers .model-trigger {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 380px) {
+  .composer-pickers .model-trigger {
+    padding-inline: 2px;
+  }
+  .composer-pickers .model-trigger .full-label {
+    display: none;
+  }
+  .composer-pickers .model-trigger .compact-label {
+    display: inline;
+  }
+  .composer-pickers :is(.thinking-trigger, .task-trigger) .icon {
     display: none;
   }
 }
@@ -2282,6 +2329,20 @@ label.decision-option:has(input:focus-visible) {
   text-decoration: underline dotted var(--ds-text-faint) 1px;
   text-underline-offset: 4px;
 }
+@media (max-width: 1023px) {
+  .compact-greeting :is(.compose-hero, .chat-empty) {
+    padding-block: 0;
+    gap: 0;
+  }
+  .compact-greeting :is(.compose-hero, .chat-empty) .mascot,
+  .scope-only :is(.compose-greeting, .chat-empty-title):has(.compose-scope) > span {
+    display: none;
+  }
+  .compact-greeting :is(.compose-greeting, .chat-empty-title) {
+    max-width: 100%;
+    font-size: var(--text-lg);
+  }
+}
 button.compose-scope:is(:hover, [aria-expanded="true"]):not(:disabled) {
   color: var(--ds-text-secondary);
   background: transparent;
@@ -2292,6 +2353,9 @@ button.compose-scope:is(:hover, [aria-expanded="true"]):not(:disabled) {
 }
 .sheet.menu .sheet-panel:has(.project-options) {
   width: 300px;
+}
+.sheet:not(.menu) .sheet-panel:has(.project-options) {
+  max-height: calc(var(--viewport-h, 100dvh) - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
 .sheet.menu .sheet-panel:has(.project-options) .sheet-title {
   position: absolute;

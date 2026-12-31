@@ -18,7 +18,7 @@
    */
   window.createLanCompose = (deps) => {
     const { t, state, temp } = deps;
-    let busy = false;
+    let busy = null;
     /** A retried create reuses its key, so one draft never makes two conversations. */
     let pendingCreate = null;
 
@@ -39,7 +39,7 @@
         "aria-label": t("chooseProject", { name: temporary ? t("temporary") : label }),
         onclick: () => void chooseProject(trigger, projectId, projects),
       }, el("span", { text: name }));
-      return [before, trigger, after];
+      return [el("span", { text: before }), trigger, el("span", { text: after })];
     }
 
     async function chooseProject(opener, projectId, projects) {
@@ -54,13 +54,15 @@
       const cancel = el("button", { type: "button", class: "cancel", text: t("cancel"), onclick: () => deps.closeSheet() });
       const field = el("div", { class: "search project-search" }, [icon("search", "sm"), search]);
       const anchored = deps.presentSheet(t("switchProject"), [field, list, status, cancel], opener, opener);
+      if (!anchored) deps.trackPicker();
       (anchored ? search : cancel).focus({ preventScroll: true });
 
       const current = () => state.route === route && list.isConnected && !list.closest("[hidden]");
       const select = (id) => {
         if (!current()) return;
-        deps.closeSheet(id === projectId);
-        if (id !== projectId) deps.openDraft(id);
+        deps.closeSheet(id === projectId, () => {
+          if (id !== projectId && state.me && state.route === route) deps.openDraft(id);
+        });
       };
       let active;
       function highlight(option, scroll = true) {
@@ -141,19 +143,20 @@
 
       const input = el("textarea", {
         id: "compose-input", rows: "1", "aria-label": t("composer"), placeholder: t("composePlaceholder"),
-        enterkeyhint: "send", autocapitalize: "sentences",
+        enterkeyhint: window.LanKit.enterHint(), autocapitalize: "sentences",
       });
       input.value = draftText();
       const files = deps.attachmentDraft.controls(DRAFT, deps.limits, () => state.route === route && state.online && !busy);
       const model = el("button", {
         id: "compose-model", type: "button", class: "model-trigger", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("selectModel"), onclick: () => void start("model"),
-      }, [el("span", { text: t("selectModel") }), icon("chevron", "xs")]);
+      }, [...window.LanKit.modelLabel(t), icon("chevron", "xs")]);
       // Levels depend on the model the conversation will run, so choose them there.
       const thinking = el("button", {
         id: "compose-thinking", type: "button", class: "model-trigger thinking-trigger unset", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("selectThinking"), onclick: () => void start("thinking"),
-      }, [icon("bulb", "xs"), el("span", { text: t("selectThinking") }), icon("chevron", "xs")]);
+      }, [icon("bulb", "xs"), el("span", { class: "full-label", text: t("selectThinking") }),
+        el("span", { class: "compact-label", text: t("thinkingShort") }), icon("chevron", "xs")]);
       const task = state.link?.supports("task/enterPlan") ? el("button", {
         id: "compose-task", type: "button", class: "model-trigger task-trigger unset", "aria-haspopup": "dialog", "data-mutation": "",
         "aria-label": t("task"), onclick: () => void start("task"),
@@ -163,11 +166,12 @@
         onclick: () => void start("send"),
       }, icon("send"));
       const sync = () => {
-        send.disabled = busy || !ready() || !state.online;
-        model.disabled = busy || !state.online;
+        input.readOnly = busy === "send";
+        send.disabled = Boolean(busy) || !ready() || !state.online;
+        model.disabled = Boolean(busy) || !state.online;
         thinking.disabled = model.disabled;
         if (task) task.disabled = model.disabled;
-        files.sync(!state.online || busy, busy);
+        files.sync(!state.online || Boolean(busy), Boolean(busy));
       };
       state.syncComposer = sync;
       const fit = () => { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; };
@@ -187,15 +191,16 @@
       /** Create the conversation, move the draft into it and let it send or choose a model or reasoning level. */
       async function start(action) {
         if (busy || !state.online || state.route !== route || (action === "send" && !ready())) return;
-        busy = true;
+        const submitted = action === "send" ? draftText() : null;
+        busy = action;
         state.syncComposer?.();
         try {
           const sessionId = await create(projectId);
           // Leaving the page keeps the draft here; the next attempt reuses the
           // same empty conversation through the same create key.
-          if (state.route !== route) return;
+          if (!state.me || state.route !== route) return;
           pendingCreate = null;
-          const text = draftText();
+          const text = submitted ?? draftText();
           if (text) state.drafts.set(sessionId, text);
           state.drafts.delete(DRAFT);
           deps.attachmentDraft.set(sessionId, deps.attachmentDraft.list(DRAFT));
@@ -205,7 +210,7 @@
           if (state.route === route) deps.fail(error);
         } finally {
           // A live refresh may have rebuilt the page meanwhile; sync whatever is shown.
-          busy = false;
+          busy = null;
           state.syncComposer?.();
         }
       }

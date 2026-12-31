@@ -21,6 +21,7 @@ test("page files are compressed, and unchanged ones are not downloaded again", a
   const gzip = { "Accept-Encoding": "gzip, deflate" };
 
   const index = await read(`${origin}/`, gzip);
+  assert.match(index.headers["content-security-policy"], /(?:^|; )manifest-src 'self';/);
   assert.equal(index.headers["cache-control"], "no-cache", "a new version is noticed on the next visit");
   const page = index.body.toString();
   const [, versioned] = /src="(\/app\.js\?v=[^"]+)"/.exec(page);
