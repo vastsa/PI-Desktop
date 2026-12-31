@@ -5541,9 +5541,10 @@ See ADR 0344.
   is already running or already staged keeps its state (#2725). A check that was
   in flight during the switch settles first, and the download it started is
   cancelled before the new check runs.
-- The discovery cost of *Beta* is one 404 per check: the release ships
-  `latest*.yml` for stable and prerelease tags alike, so the `beta` channel file
-  is absent and the GitHub provider falls back to the platform's `latest*.yml`.
+- *Beta* checks eligible stable and beta tags in Atom feed order. A 404 for
+  `beta*.yml` falls back to the same tag's `latest*.yml`, which both kinds of
+  release ship. Each unfinished tag can add two 404s to a single check before
+  the provider moves on to the next candidate (#3339).
 - See `docs/spec/04-ux/09-interaction-patterns.md` §1.9, ADR 0022, and
   E2E-067D.
 
