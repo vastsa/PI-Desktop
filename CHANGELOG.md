@@ -12,6 +12,9 @@
   to copy, quote or edit its text for resending, and preview images before
   sending. Supported browsers can add WebUI to the home screen.
 
+- Choose 日本語 in Settings → Appearance → Language for a Japanese interface
+  and release notes. Auto also picks Japanese on Japanese systems (#3344).
+
 - In an empty WebUI chat, click the underlined project name or “temporarily”
   in the greeting to search and switch projects, just like on Desktop.
 

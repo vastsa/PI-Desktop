@@ -26,6 +26,11 @@ that owns its domain; keep its ID unique across all files.
 | UI Shell | [`e2e/ui-shell.md`](e2e/ui-shell.md) |
 | Live Sessions and Remote Control | [`e2e/live-and-remote.md`](e2e/live-and-remote.md) |
 
+For a new UI language, verify live selection and Auto detection in
+[E2E-091](e2e/conversation.md#e2e-091-appearance-card-selects-searchable-theme-and-language-pickers)
+and localized release notes in
+[E2E-067B](e2e/release-and-platform.md#e2e-067b-shipped-locale-update-notes-and-full-changelog-dialog-d164-d345-d349).
+
 Desktop model hot switching uses [E2E-MODEL-active-request-switch](e2e/providers-and-models.md#e2e-model-active-request-switch)
 and `node scripts/e2e-model-hot-switch.mjs`: a real Composer selection while an
 actual Bash tool waits at a loopback barrier, through Main, Rust and sidecar.
