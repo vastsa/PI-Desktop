@@ -2863,7 +2863,9 @@ independent
   once with the work panel closed and once open.
 - **Steps**: 1) Move the pointer over the transcript and drag the scrollbar
   thumb by its visible pixels. 2) Repeat with the pointer starting over the
-  inset strip between the thumb and the window edge. 3) Measure the content
+  inset strip between the thumb and the window edge, inboard of the native
+  resize band — pick a coordinate roughly 4 to 8 DIP from the window edge, since
+  the outermost pixels belong to `HTRIGHT`. 3) Measure the content
   column and text width against the same window size on macOS or Linux, then
   drag the composer width handle. 4) Switch the window between the built-in
   themes and open the work panel; confirm the scrollbar stays clear of both the
@@ -2872,7 +2874,9 @@ independent
   thumb.
 - **Expected**: Dragging the visible thumb scrolls the transcript instead of
   resizing the window; the outer edge pixels still return `HTRIGHT`. Hover
-  reveal and wheel input over the inset strip reach the scroller. The content
+  reveal and wheel input over the part of the inset strip inboard of the native
+  resize band reach the scroller, and a drag started there scrolls rather than
+  resizing the window. The content
   column width, wrapping, and width-handle behavior match the other platforms,
   and the scrollbar stays visible beside the open work panel. macOS and Linux
   keep the scrollbar on the pane edge.

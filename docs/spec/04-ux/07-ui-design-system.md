@@ -568,10 +568,11 @@ On Windows the frameless window keeps a native resize band over the outer
 client pixels, so the transcript scroller (`.thread-scroll`) moves its
 scrollbar clear of that band with a transparent `border-right: 8px` and a
 matching `padding-left`. The element box still spans the pane, so hover reveal
-and wheel input over the inset keep reaching the scroller, and the
-`+ 2 * var(--thread-edge-resize-inset)` term in `.thread-content` width restores
-the cross-platform content column. The inset also clears the work-panel seam
-handle, which reaches 5px into the chat pane.
+and wheel input over the inner part of the inset, clear of the native resize
+band, keep reaching the scroller; the outermost edge pixels stay with the
+window. The `+ 2 * var(--thread-edge-resize-inset)` term in `.thread-content`
+width restores the cross-platform content column. The inset also clears the
+work-panel seam handle, which reaches 5px into the chat pane.
 
 The preload-owned document for a docked or detached plugin panel applies the
 same 6px contract and scroll-reveal mark. This keeps first-party surfaces such

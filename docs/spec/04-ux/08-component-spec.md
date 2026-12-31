@@ -1005,7 +1005,10 @@ failed source does not remove its peers.
   path, command, and answer text.
 - The transcript keeps one stable scrollbar gutter on the trailing edge. It
   never reserves a matching left gutter, so the minimap and first message do
-  not leave a decorative blank strip beside the session.
+  not leave a decorative blank strip beside the session. On Windows the
+  transcript pane's symmetric `padding-left` that offsets the right native
+  resize band is a geometry compensation, not a second gutter, and the content
+  column keeps its cross-platform width.
 - A failed TurnOutcomeCard without a structured assistant error exposes one
   primary **Continue** action and no regenerate action. It appends the current
   locale's continuation prompt to the same session and starts a new turn,
