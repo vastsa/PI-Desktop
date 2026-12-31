@@ -3852,11 +3852,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
 
 ## E2E-Recent-sessions-fold
 
-- **Steps:** Start with project and temporary sessions and a legacy setting
-  that disallowed folding. Collapse Recent, reopen it, then reload.
+- **Steps:** Start with project and temporary sessions, no saved sidebar layout,
+  and a legacy setting that disallowed folding. Collapse Recent, reload, then
+  reopen it and reload again.
 - **Expected:** Recent starts expanded with a disclosure. Collapsing removes
-  only its body. Reopening restores its page and rows, the projects below are
-  unaffected, and the fold state is not saved.
+  only its body. Each reload preserves the last fold state on this device,
+  without changing host settings. Reopening restores the rows and leaves the
+  project groups below unaffected.
 
 ## E2E-LAYOUT-sidebar-height
 

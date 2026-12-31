@@ -7461,7 +7461,7 @@ mod tests {
         // usage_json token kinds, t1 carries none (zeros), and t4 belongs to a
         // soft-deleted session so it must never appear. Different ended_at
         // values make the ASC ordering and the cursor page observable.
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = crate::db::now_ms();
         {
             let st = state.lock().await;
             let conn = st.db.conn();
