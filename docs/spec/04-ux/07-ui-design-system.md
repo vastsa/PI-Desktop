@@ -901,6 +901,12 @@ are also explicitly suppressed or collapsed to a static state.
 
 High-frequency workstation feedback must remain compositor-friendly and bounded:
 
+- In the main window, long-lived project, tool, delegate, thinking, and task
+  indicators share a 100 ms step grid on the document timeline. Freeze those
+  loops while the window is unfocused, hidden, or reduced motion is enabled.
+  New indicators obey the same policy. Resume on the shared grid, never by
+  replaying missed frames. Content updates, scrolling, and finite animations
+  (including exits that own cleanup) remain independent.
 - Destination surfaces, the work panel, jump-to-latest control, and inline
   error notices enter once with `opacity` plus a maximum 8px
   `transform`/`scale` offset using `--motion-duration-normal` and

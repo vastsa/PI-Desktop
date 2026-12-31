@@ -6,6 +6,7 @@ import { MAC_TRAFFIC_LIGHT_EDGE_DIP } from "@pi-desktop/shared";
 import { installDevReactMeasureGuard } from "./lib/dev-react-measure-guard";
 import { loadRendererResources } from "./lib/renderer-catalogs";
 import { installScrollbarReveal } from "./lib/scrollbar-reveal";
+import { installStatusMotion } from "./lib/status-motion";
 import "./styles/globals.css";
 
 if (import.meta.env.DEV) {
@@ -36,6 +37,10 @@ if (document.documentElement.dataset.platform === "darwin") {
 // Scrollbars are transparent at rest (base.css); this marks the scrolling
 // element so the thumb shows while it moves, not only under the pointer.
 if (!preview) installScrollbarReveal(document);
+if (!preview && !rendererSurface) {
+  const dispose = installStatusMotion(window);
+  import.meta.hot?.dispose(dispose);
+}
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
