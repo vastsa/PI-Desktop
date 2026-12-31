@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- WebUI in a desktop browser is as compact as the Desktop app: menus, the
+  project and model pickers, buttons, lists, dialogs and the composer no longer
+  use phone sizes under a mouse. Touch screens keep their large targets.
+
 - On phones, WebUI keeps drafts and files open while you visit Settings,
   locks the first message while starting a chat and closes the project picker
   on Back. Swipe to open the drawer or organize conversations, hold a message

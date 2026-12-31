@@ -1124,7 +1124,8 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   lists appear with the connection. Menus open beside their control and inside
   the window, keep keyboard focus and return it on Escape. The new-conversation
   and search pages are ready to type in there, never on a phone.
-  The session context card stays inside the viewport with ≥44 CSS px controls
+  With a mouse at ≥1024 CSS px, controls are 32 CSS px and menu rows 30.
+  The session context card stays inside the viewport with ≥44 CSS px touch controls
   and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the phone journey at 390 CSS px (drawer, Search, lists, new
