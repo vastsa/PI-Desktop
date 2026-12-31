@@ -626,6 +626,10 @@ visually distinct from list content.
   reflows continuously, the press position remains anchored, and the final
   width is saved on release. Focus the edge handle and use ArrowLeft/Right,
   Home, or End for keyboard resizing; Escape cancels an active pointer resize.
+  During a drag, the frame and separator preview the width without updating
+  the entire shell on every move. Only a maximized panel or one lending space
+  to the sidebar needs live shared geometry. Cancelling restores both columns
+  to their press-time widths, including borrowed space.
   Double-click the handle to restore the default 275px width, clamped by the
   live three-column budget so the reset never breaches the MainChat floor.
 - Click the viewport-fixed work-panel toggle to reveal or hide the panel

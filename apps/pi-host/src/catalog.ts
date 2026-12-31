@@ -37,12 +37,12 @@ export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organ
   return createLanWorkspace({
     log, organization,
     getHost, getBridge: () => bridge,
-    channels: { sessionConfigure: "session.configure", sessionRename: "session.rename", projectGroupRename: "project.group.rename" },
+    channels: { sessionRename: "session.rename", projectGroupRename: "project.group.rename" },
     invoke(method, args) {
-      if (method === "session.configure") return call(method, { id: args[0], ...(args[1] as object) });
       if (method === "session.rename") return call(method, { id: args[0], title: args[1] });
       return call(method, args[0] as Record<string, unknown>);
     },
+    configureHeldSession: (id, config) => call("session.configure", { id, ...config }),
     async acquireSessionOperation(sessionId) {
       const before = tails.get(sessionId) ?? Promise.resolve();
       let release!: () => void;

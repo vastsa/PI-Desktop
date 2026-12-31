@@ -24,6 +24,10 @@ has a proxy example.
   files, queue messages and stop a reply.
 - **Decisions:** see what a tool would do before allowing it, answer the agent's
   questions, and read, approve or reject a plan or goal, whichever device started it.
+- **Plans and goals:** choose **Task** under the message to have the agent plan first or
+  keep working on a goal.
+- **Changes and background work:** read what each exchange changed and undo a change; see
+  the output of background commands and subagents, and stop them.
 - **Goals and isolated sessions:** pause or resume a goal; preview and merge a checkout.
 - **Settings:** models and keys, MCP servers, skills, subagents, instructions, plugins,
   the marketplace, projects, scheduled tasks, sync, remote hosts and updates.

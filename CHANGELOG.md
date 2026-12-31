@@ -2,11 +2,21 @@
 
 ## Unreleased
 
-- `/ultrafast` asks for OpenAI's Ultrafast service tier in the current
-  session; `/fast` switches back. It uses each model's Fast mode setting, and
-  cost estimates follow the tier's price (#2507).
-- Typing a command's name in the `/` menu now selects that command first, so
-  `/fast` followed by Enter no longer opens Plan.
+- Dragging the sidebar edge is smoother with many sessions. Pressing Escape
+  also restores both columns when the work panel lent space to the sidebar.
+
+- WebUI and remote host connections recover by themselves: a connection that
+  died silently after sleep or a network switch is noticed and replaced, coming
+  back to the page reconnects at once, a page opened before Desktop is reachable
+  keeps trying, and slow links are no longer dropped after one late heartbeat.
+
+- WebUI folds earlier progress notes and tool calls into one expandable row
+  per exchange, keeping the latest reply visible.
+
+- WebUI layout and controls: a new conversation keeps its greeting, project
+  and composer together, menus open beside the control you clicked and are
+  grouped, questions show their choices as full rows, and the sidebar no longer
+  stays empty for a moment after the page loads.
 
 - With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
   ordinary queued message, even right after Enter while it is still saving.
@@ -50,6 +60,12 @@
   changing its configured maximum. New sessions remember the limit, and
   running turns pick it up at the next model request. Double-click to reset
   (#3124).
+
+- `/ultrafast` asks for OpenAI's Ultrafast service tier in the current
+  session; `/fast` switches back. It uses each model's Fast mode setting, and
+  cost estimates follow the tier's price (#2507).
+- Typing a command's name in the `/` menu now selects that command first, so
+  `/fast` followed by Enter no longer opens Plan.
 
 - Reading busy background logs no longer holds up session operations. Output
   updates reuse existing conversation history and keep the final task result

@@ -6500,6 +6500,9 @@
               },
               "messageId": {
                 "type": "string"
+              },
+              "startGoal": {
+                "type": "boolean"
               }
             }
           },

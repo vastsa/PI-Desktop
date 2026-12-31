@@ -230,14 +230,28 @@ invalidate stale rows and deep links; do not redirect to a different session.
     more wait, and the arguments with command and path first (each cut at
     16 KiB). **Allow once** or **Deny**, never a session grant.
   - **Question** (`controller`): choices with their descriptions, an own answer
-    for each question, **Answer** or **Skip**.
+    for each question, **Answer** or **Skip**. A single question is the card's
+    title.
   - **Plan or Goal** (`approver`): the full text, the permission mode to work
     under (Ask is preselected), **Approve and start** or **Reject**.
   - **Expert result** (`approver`): its summary, the actions the expert offers
     and an optional note.
+  While the card is open the composer folds to one line without its choosers.
   A refresh keeps the card, a half-written answer, focus and reading position.
   Native dialogs and credential prompts stay on Desktop. A reload, lost
   connection or dismissed page never consents or resubmits.
+- An idle conversation without a task of its own offers **Task** beside the model:
+  an ordinary reply, **Plan first** or **Work on a goal**. The choice applies to
+  the next message only: a Plan is entered before the send, a goal travels with it
+  (`turn/start` `input.startGoal`). The conversation menu can leave Plan; the
+  file is kept.
+- **Changes**, in the conversation menu and the context card, opens a full-screen
+  list of the files one exchange changed, newest exchange first, with every
+  recorded line. A `controller` can undo one change after a second tap; a file
+  that changed since is left alone and the page says so.
+- **Background work** lists this conversation's subagents and background commands
+  with state, duration and output, refreshed every two seconds while the page is
+  in front. A `controller` can stop each one.
 - A finished tool step names the tool and, on one line, its command, file or
   search; a failed step says so.
 - Preserve in-progress drafts per session within the open tab across navigation
@@ -282,13 +296,22 @@ conversation; clients invalidate and
 refetch a scoped view rather than streaming every transcript. A deep link
 restores only the browser's navigation, after fresh authorization.
 
+The listener compresses text files for browsers that accept gzip. The entry page
+names its scripts and styles by content version, so an unchanged file is not
+requested again; other files are revalidated with an ETag. Larger `RACP-WS`
+frames are compressed too. A change notice never discards a read in progress:
+the page finishes it and reads once more, and a notice that changes nothing
+shown leaves the conversation in place. Opening Settings does not read the
+conversation list.
+
 `session/models` returns the configured model choices, the saved
 selection when it is still listed, and an opaque revision. The choices carry
 only provider/model IDs and display labels. `session/selectModel` accepts
 only `{ providerId, modelId, revision }` for that session.
 The server revalidates session eligibility, idleness, and the binding against
 the current local catalog. A stale selection returns `CONFLICT` rather than
-overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
+overwriting a newer edit. The check and the write share one hold of the session
+operation, which is not reentrant. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
 
 For the same eligible conversations, `session/conversation` adds
 `thinking: { level, levels, revision }`. `session/selectThinking`
@@ -342,7 +365,8 @@ no turn uses is removed after an hour.
   it never reconstructs text by replay. Late results for an old route are
   discarded.
 - On loss, mark the view stale, keep the visible draft, disable mutations, and
-  reconnect with bounded backoff. Reattach on foregrounding. `UNAUTHORIZED`
+  reconnect with bounded backoff, also when the first connection fails. Reattach
+  at once on foregrounding or network return. `UNAUTHORIZED`
   requires pairing again; scope loss clears affected data; `CONFLICT` refreshes
   the record; busy/limit responses retain the draft and honor retry hints.
   Show meaningful terminal state after a desktop restart, not endless “running”.
@@ -435,8 +459,8 @@ truncate incoming files.
 ## 7. Phone usability and service targets (W07)
 
 - Phone: a visit opens a new conversation (the Desktop mascot, a greeting and
-  one composer pill) in the most recent project. The bar's title switches where
-  it runs; the bar's menu opens recent conversations, projects, Search, the
+  the same composer card a conversation has) in the most recent project. The
+  project name above the composer switches where it runs; the bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
   with its first message, a model or a reasoning choice, takes the page's place
   in history and then sends that message or opens that chooser itself. A failed
@@ -470,11 +494,22 @@ truncate incoming files.
   be pulled down to dismiss. A live refresh keeps the focused field, caret and
   draft; Back restores the list scroll position and closes any open menu.
   Wider windows keep one readable column under a full-width bar, move New
-  conversation into the bar, and show sheets as centred dialogs. Windows at
+  conversation into the bar, and show sheets as centred dialogs. With a mouse,
+  a list of choices and the model chooser hang from the control that opened
+  them, inside the window; a confirmation stays a centred dialog. Arrow keys
+  move through a sheet, Tab stays in it, and Escape or a press outside closes
+  it. A conversation's menu groups what it shows, what changes its course and
+  how it is organized; archiving can be undone, so it is not marked as
+  dangerous. Windows at
   least 1024 CSS px wide add a persistent rail beside the page, like the
   Desktop sidebar (the same contents as the phone drawer), with the open page
-  marked and a secondary click opening the row's organize menu. The
-  new-conversation page centres its greeting as Desktop does. The page drops
+  marked and a secondary click opening the row's organize menu. The rail
+  shows loading rows until its lists arrive, which it asks for again as soon as
+  the page connects. From 768 CSS px the greeting and the composer of a new or
+  empty conversation form one centred block; the first message returns the
+  composer to the bottom. At 1024 CSS px and with a mouse, the
+  new-conversation and search pages open with their field focused; elsewhere
+  focus goes to the page title, so no keyboard opens unasked. The page drops
   its Back and menu controls, reads on Desktop's
   760 px chat column and gives the composer more room. With a mouse, rail rows
   and reading text use Desktop density (34 px rows, 15 px text); touch keeps
@@ -489,10 +524,13 @@ truncate incoming files.
   project. The menu names the paired device beside Disconnect, and
   disconnecting asks for confirmation.
 - A conversation names its project and run state in the header and its model
-  in the composer (or the header when it is not editable). An empty one shows
-  where it will run. Answers render the safe Markdown subset
+  in the composer (or the header when it is not editable). An empty one greets
+  as the new-conversation page does, naming where it will run. Answers render the safe Markdown subset
   (no HTML, no remote images, only `http(s)` links opening in a new tab);
-  consecutive tool calls fold into one step summary; code blocks and the last
+  progress notes and tool calls before the latest reply in each exchange fold
+  into one expandable summary with tool count, names and how many failed.
+  The latest update stays visible; consecutive trailing calls still group together.
+  Code blocks and the last
   answer of each exchange offer Copy, confirmed on the control itself (with a
   non-secure-context fallback); content that arrives while the reader watches
   fades in, while refreshes and settling records stay still. A
@@ -534,7 +572,9 @@ truncate incoming files.
 
 A device with Full control sees **Settings** in the menu and rail. It opens
 `/settings.html`, a separate page built from Desktop's own Settings components,
-with a bridge that maps each IPC channel they use to one RACP operation. It
+with a bridge that maps each IPC channel they use to one RACP operation.
+Settings and uploads must work over LAN HTTP even when the browser lacks
+`crypto.randomUUID`; the page uses `crypto.getRandomValues` for UUID v4 instead. It
 offers **Conversation**, **Behavior**, **Models**, **Instructions**, **Skills**,
 **MCP**, **Subagents**, **Projects**, **System**, **Cloud sync**, **Remote hosts** and
 **Info**; a destination is added when its operations exist, and a

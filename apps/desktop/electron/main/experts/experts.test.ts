@@ -673,11 +673,11 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
       getBridge: () => null,
       invoke: async () => ({}),
       channels: {
-        sessionConfigure: "c1",
         sessionRename: "c2",
         projectGroupRename: "c3",
       },
       acquireSessionOperation: async () => () => {},
+      configureHeldSession: async () => ({}),
       readCachedModels: async () => [],
       readThinkingTarget: async () => null,
       activeTurns: new Map(),

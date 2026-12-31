@@ -46,7 +46,7 @@ const helpers = String.raw`
 `;
 
 /** Pair in the page, open Settings and run `script` there; `shots` saves pictures for review. */
-async function open(t, script, { roles, prepare, liveVoice, width = 390, height = 844 } = {}) {
+async function open(t, script, { roles, prepare, liveVoice, lanHttp = false, width = 390, height = 844 } = {}) {
   assert.ok(assets.has("/settings.html"), "run electron-vite build first");
   const settings = { theme: "dark", enterToSend: true, defaultMode: "agent", defaultPermissionMode: "ask", defaultProviderId: "local-ai", defaultModelId: "steady-chat" };
   const provider = {
@@ -80,7 +80,14 @@ async function open(t, script, { roles, prepare, liveVoice, width = 390, height 
   const tasks = [{ id: "task-1", title: "Nightly check", prompt: "Look for regressions", cadence: "daily", schedule: { hour: 9, minute: 0, weekday: 0 }, mode: "agent", enabled: true, createdAt: "2026-01-01", updatedAt: "2026-01-01", nextRunAt: "2030-01-01T09:00:00Z", workspacePath: "/work/a", permissionMode: "ask" }];
   const runs = [{ id: "run-1", taskId: "task-1", sessionId: "s-a1", status: "completed", errorCode: null, startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:01:00Z" }];
   const uploaded = [];
-  const fixture = await webui(t, { assets, liveVoice });
+  const pageAssets = new Map(assets);
+  if (lanHttp) {
+    // Loopback is secure; simulate the missing API before the Settings module runs.
+    const html = assets.get("/settings.html");
+    pageAssets.set("/lan-http.js", { type: "text/javascript", body: "delete Crypto.prototype.randomUUID; window.lanHttp = !crypto.randomUUID;" });
+    pageAssets.set("/settings.html", { ...html, body: html.body.toString().replace("<head>", '<head><script src="/lan-http.js"></script>') });
+  }
+  const fixture = await webui(t, { assets: pageAssets, liveVoice });
   fixture.handlers.set({
     [IPC.invoke.settingsGet]: () => ({ ...settings }),
     [IPC.invoke.settingsSet]: (patch) => { Object.assign(settings, patch); return { ok: true }; },
@@ -261,6 +268,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
     assert.equal(results[0].tabs, 12);
+    assert.equal(channels(received, IPC.invoke.sessionList).length, 0, "opening Settings does not read every conversation");
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
     assert.ok(results[1].fits, "the service dialog opens inside the window");
@@ -513,9 +521,10 @@ test("an owner adds, clones, instructs and deletes projects from a phone", { tim
   assert.deepEqual(channels(received, IPC.invoke.projectGroupInstructionsSave), [{ groupId: "g", content: "Use spaces." }]);
 });
 
-test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, async (t) => {
+test("a phone uploads a skill file and a plugin package over LAN HTTP without randomUUID", { timeout: 60_000 }, async (t) => {
   const { results, problems, uploaded } = await open(t, [
     `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("Skills");
+     if (!window.lanHttp) throw new Error("Expected a browser without native randomUUID");
      const button = await wait(() => [...document.querySelectorAll(".settings-content button")].find((item) => /file/i.test(item.innerText)), "the import button");
      choose("review.md", "# Review"); button.click(); await toast("Uploaded");
      return { overflow: overflow(), text: document.documentElement.innerText };`,
@@ -525,7 +534,7 @@ test("a phone uploads a skill file and a plugin package", { timeout: 60_000 }, a
      const quiet = !/acme\.piplug|installed from/i.test(document.documentElement.innerText);
      choose("acme.piplug", "package"); await install(); await toast("acme.piplug");
      await new Promise((resolve) => setTimeout(resolve, 600)); return { quiet, overflow: overflow() };`,
-  ]);
+  ], { lanHttp: true });
   assert.deepEqual(problems, []);
   assert.deepEqual(uploaded, ["# Review", "package"]);
   assert.ok(results[1].quiet, "choosing nothing installs nothing");

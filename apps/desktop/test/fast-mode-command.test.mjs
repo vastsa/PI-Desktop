@@ -236,3 +236,21 @@ test("the Composer shows the tier only while the switch is active", () => {
   assert.equal(sessionFastModeTier(codex, "gpt-codex", { fastMode: false, fastModeTier: "ultrafast" }), undefined);
   assert.equal(sessionFastModeTier(codex, "gpt-mini", { fastMode: true, fastModeTier: "ultrafast" }), undefined);
 });
+
+test("session configure rejects an unknown speed tier before it reaches the Host (#2507)", async () => {
+  const { registerSessionConfigureIpc } = await import("../electron/main/ipc/session-configure-ipc.ts");
+  const calls = [];
+  let configure;
+  registerSessionConfigureIpc({
+    registrar: { handle: (_channel, handler) => { configure = handler; } },
+    getHost: () => ({ call: async (method, params) => { calls.push([method, params]); return { session: null }; } }),
+    getSidecar: () => null,
+    activeTurns: new Map(),
+    acquireSessionOperation: async () => () => {},
+    modeCatalog: { snapshotFor: async () => undefined },
+  });
+  await assert.rejects(configure("s1", { mode: "agent", fastModeTier: "turbo" }), { errorCode: "INVALID_ARGUMENT" });
+  assert.deepEqual(calls.filter(([method]) => method === "session.configure"), []);
+  await configure("s1", { mode: "agent", fastMode: true, fastModeTier: "ultrafast" });
+  assert.equal(calls.find(([method]) => method === "session.configure")[1].fastModeTier, "ultrafast");
+});
