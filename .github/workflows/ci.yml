@@ -154,6 +154,12 @@ jobs:
       - name: Test background task detach behavior on Windows
         run: cargo test -p host-core --locked background_tasks::windows_tests
 
+      - name: Test launcher Shell metadata and icons on Windows
+        run: cargo test -p host-core --locked launcher_windows::tests
+
+      - name: Test launcher icon cache on Windows
+        run: node --test apps/desktop/test/windows-launcher-icons.test.mjs
+
       - name: Build host-core
         run: cargo build -p host-core --locked
 

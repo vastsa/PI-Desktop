@@ -405,6 +405,7 @@ export const IPC = {
     pluginLauncherToggle: "pi-desktop/pluginLauncher/toggle",
     pluginLauncherDismiss: "pi-desktop/pluginLauncher/dismiss",
     pluginLauncherCatalog: "pi-desktop/pluginLauncher/catalog",
+    pluginLauncherIcon: "pi-desktop/pluginLauncher/icon",
     pluginLauncherOpenApp: "pi-desktop/pluginLauncher/openApp",
     /** Content-driven window height, measured by the panel itself. */
     pluginLauncherContentHeight: "pi-desktop/pluginLauncher/contentHeight",

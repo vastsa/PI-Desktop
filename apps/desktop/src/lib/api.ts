@@ -1655,8 +1655,8 @@ export const api = {
   openPluginPanel: (id: string) => invoke(IPC.invoke.pluginOpenPanel, id),
   togglePluginLauncher: () => invoke(IPC.invoke.pluginLauncherToggle),
   dismissPluginLauncher: () => invoke(IPC.invoke.pluginLauncherDismiss),
-  /** Everything the launcher can show: launchable plugins plus installed apps. */
   launcherCatalog: () => invoke<LauncherCatalog>(IPC.invoke.pluginLauncherCatalog),
+  launcherIcon: (appId: string) => invoke<string | null>(IPC.invoke.pluginLauncherIcon, { appId }),
   launcherOpenApp: (appId: string) =>
     invoke(IPC.invoke.pluginLauncherOpenApp, { appId }),
   launcherOpenPlugin: (request: LauncherOpenPluginRequest) =>

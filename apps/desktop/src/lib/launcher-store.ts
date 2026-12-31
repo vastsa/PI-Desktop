@@ -20,12 +20,7 @@ const LEGACY_HISTORY_KEY = "pi.desktop.pluginLaunchHistory";
 
 /** Recency list cap. The panel shows 16 at a time but reports the total. */
 export const LAUNCHER_RECENT_LIMIT = 60;
-/**
- * Pin cap, so a runaway script cannot grow the state file without bound. The
- * panel shows the pins as one row of eight tiles, so pinning past this is
- * refused instead of quietly pushing an older pin out of sight.
- */
-export const LAUNCHER_PIN_LIMIT = 8;
+export const LAUNCHER_PIN_LIMIT = 64;
 /** Items that may carry a launcher-only preference (hidden plugins). */
 const LAUNCHER_ENTRY_LIMIT = 200;
 
@@ -168,14 +163,18 @@ export function rememberLauncherUse(
   );
 }
 
-/**
- * Pin or unpin one item.
- *
- * Pinning is refused once `LAUNCHER_PIN_LIMIT` items are pinned: the panel
- * shows the pins as a single row, so an extra pin would either reflow the grid
- * or silently evict a pin the user made earlier. Unpinning always works, and
- * re-pinning an item that is already pinned keeps its position.
- */
+export function reorderLauncherPin(from: string, to: string, storage = defaultStorage()): LauncherStoreSnapshot {
+  return updateLauncherState((current) => {
+    const pins = [...current.pins];
+    const start = pins.indexOf(from);
+    const end = pins.indexOf(to);
+    if (start < 0 || end < 0 || start === end) return current;
+    pins.splice(start, 1);
+    pins.splice(end, 0, from);
+    return { ...current, pins };
+  }, storage);
+}
+
 export function setLauncherPinned(
   itemId: string,
   pinned: boolean,
@@ -233,12 +232,14 @@ export function setLauncherTriggerDisabled(
 export function pruneLauncherState(
   knownItemIds: Iterable<string>,
   storage: LauncherStorage | null = defaultStorage(),
+  preserveApps = false,
 ): LauncherStoreSnapshot {
   const known = new Set(knownItemIds);
+  const keep = (id: string) => known.has(id) || (preserveApps && id.startsWith("app:"));
   const current = readLauncherState(storage);
   const next: LauncherStoreSnapshot = {
-    recents: current.recents.filter((id) => known.has(id)),
-    pins: current.pins.filter((id) => known.has(id)),
+    recents: current.recents.filter(keep),
+    pins: current.pins.filter(keep),
     // Plugin ids stay: a disabled plugin keeps its preference across a reload
     // that momentarily reports it as not-ready.
     disabledPlugins: current.disabledPlugins,

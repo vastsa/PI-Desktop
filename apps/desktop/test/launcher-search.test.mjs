@@ -143,6 +143,20 @@ test("Chinese names match by full pinyin and by initials", () => {
   assert.equal(search(items, "微信").tiles[0].id, "app:wechat");
 });
 
+test("application names outrank executable matches, prefixes, initials and abbreviations", () => {
+  const items = catalog([], [
+    app("prefix", "MSTSC Tool"),
+    app("exact", "MSTSC"),
+    app("rdp", "远程桌面连接", { executableName: "mstsc", searchNames: ["Remote Desktop Connection"] }),
+    app("mixed", "VS Code 编辑器"),
+  ]);
+  assert.deepEqual(search(items, "mstsc").tiles.map(tile => tile.id), ["app:exact", "app:rdp", "app:prefix"]);
+  for (const query of ["MSTSC.EXE", "rdc", "yucheng", "远程", "ycheng"]) {
+    assert.equal(search(items, query).tiles[0].id, "app:rdp", query);
+  }
+  assert.equal(search(items, "vscodebjq").tiles[0].id, "app:mixed");
+});
+
 test("an application's icon data URL reaches the tile", () => {
   const items = catalog([], [
     app("chrome", "Chrome", { iconDataUrl: "data:image/png;base64,AAAA" }),
