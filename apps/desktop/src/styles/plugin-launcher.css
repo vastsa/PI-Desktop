@@ -34,8 +34,8 @@ html:is([data-material="acrylic"], [data-material="vibrancy"]) .plugin-launcher 
 
 html:is([data-material="acrylic"], [data-material="vibrancy"]) .plugin-launcher-surface {
   border-radius: 0;
-  background: color-mix(in srgb, var(--ds-bg-elevated-opaque) 72%, transparent);
-  border-color: color-mix(in srgb, var(--ds-border-strong) 65%, transparent);
+  background: color-mix(in oklab, var(--ds-bg-elevated-opaque) 72%, transparent);
+  border-color: color-mix(in oklab, var(--ds-border-strong) 65%, transparent);
 }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
