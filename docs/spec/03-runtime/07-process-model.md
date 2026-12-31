@@ -37,6 +37,16 @@ run pointed at its own `PI_DESKTOP_DATA_DIR` (E2E harnesses, the capture rig, a
 side-by-side profile) shares no database, outbox, or logs with the default
 installation and stays launchable while one is running (D236, ADR 0094).
 
+After taking the lock, packaged Windows ZIP and standalone EXE builds check
+for opt-in storage beside the launcher (ADR 0354, D698). The ZIP uses the
+executable directory. The standalone build uses the absolute wrapper path
+from `PORTABLE_EXECUTABLE_FILE` or `PORTABLE_EXECUTABLE_DIR`, never the
+temporary extraction directory. An explicit `PI_DESKTOP_DATA_DIR` bypasses
+this selection. The lock stays in `userData`; Chromium `sessionData` is set
+before any asynchronous portable relocation. Main publishes the selected
+agent directories before importing application services, without replacing
+explicit overrides or changing the user's home directory.
+
 A development build is its own installation rather than a second process of
 the same one: it runs under `PI-Desktop Dev` in the OS application-data root
 and reads `~/.pi-desktop-dev`. `pnpm dev` therefore starts while a packaged app
@@ -382,10 +392,10 @@ the next launch rather than changing the NSIS installer or writing into
   its existing cancellation callback to the request's abort operation; remove
   it once an upstream dependency version provides that behavior.
   Defaults are Automatic for Windows NSIS, packaged macOS,
-  and Linux AppImage; Windows ZIP/portable and packages without
-  automatic-install support default to Manual. Windows ZIP/portable users can
-  explicitly opt into Automatic after a warning that the NSIS installer may
-  replace the extracted copy. Preference and last-reminded version use the
+  and Linux AppImage. Windows ZIP and portable EXE builds report no automatic
+  install support, even with a stored Automatic preference. They can check for
+  updates and open Releases but cannot download or install NSIS. The saved
+  preference remains intact for installed copies. Preference and last-reminded version use the
   existing host-owned app settings JSON; neither is included in portable
   configuration sync.
 

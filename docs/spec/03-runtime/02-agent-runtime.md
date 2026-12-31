@@ -1201,7 +1201,8 @@ delegate, then compatible project instructions. Neither the prompt nor the
 **Catalog.** Definitions are Markdown documents from two sources: the five
 builtins shipped inline in `agent-runtime` (`explorer`, `code-reviewer`,
 `test-runner`, `fixer`, `ui-designer`) and the global user documents under
-`~/.agents/subagents/*.md`. There is no project-level subagent directory and
+`~/.agents/subagents/*.md`, or `PI_DESKTOP_AGENTS_DIR/subagents/*.md` when
+that explicit global root is configured. There is no project-level subagent directory and
 `.pi/agents` is not scanned for capabilities. User documents are filtered by
 the app-local enabled state before they reach the loader, and the shipped
 builtins are filtered by that same app-local state inside it (ADR 0270).
@@ -2172,9 +2173,11 @@ same project rules as its session.
 
 ### 7.3 Project instruction chain
 
-The Electron main process first resolves the global
-`~/.pi/agent/AGENTS.md`, then project instruction files inside the
-session-bound project root when a runtime starts. For each project directory it
+When a runtime starts, Electron main resolves the global `AGENTS.md` in the
+active Pi agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent/`),
+then project instructions inside the session-bound project root. The same
+agent directory supplies global system prompts and prompt templates.
+For each project directory it
 uses at most one non-empty file in this order: `AGENTS.override.md`, `AGENTS.md`,
 `CLAUDE.md`, then `.claude/CLAUDE.md`. Entries are concatenated from project
 root to the target directory, so the closest file appears last and takes

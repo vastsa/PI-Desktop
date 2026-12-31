@@ -782,12 +782,11 @@
   Settings → Info.
 - **Expected**: Update state reports `available` (manual platforms) or
   advances through in-app download for packaged macOS, Windows NSIS, and
-  Linux AppImage with `availableVersion` equal to the newer stable tag. A
-  Windows portable ZIP run stays on the manual notify-and-link path and must
-  not download or run the NSIS installer; a legacy portable executable is
-  likewise manual when `PORTABLE_EXECUTABLE_FILE` is present. The
-  client must not report up-to-date merely because no newer release shares the
-  same `rc` prerelease channel.
+  Linux AppImage with `availableVersion` equal to the newer stable tag.
+  The Windows portable ZIP, standalone portable EXE, and legacy wrappers
+  with `PORTABLE_EXECUTABLE_FILE` stay on the manual notify-and-link path.
+  None may download or run the NSIS installer. The client must not report
+  up-to-date merely because no newer release shares the `rc` channel.
 - **Specs linked**: `04-ux/09-interaction-patterns.md`,
   `05-security/01-security.md`, `08-meta/decisions-log.md` (D120),
   ADR 0022
@@ -1215,45 +1214,71 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-211: Windows portable ZIP launches after extraction (D603)
+## E2E-211: Windows portable ZIP, standalone EXE and opt-in storage (D603, D698)
 
-- **Preconditions**: A Windows x64 tag or `dist:win` package has produced both
-  `PI-Desktop-Setup-<version>.exe` and `PI-Desktop-Portable-<version>.zip` from
-  the shared electron-builder config; a clean user profile is available; the
+- **Preconditions**: The Windows x64 lane produced the NSIS installer, portable
+  ZIP and standalone `PI-Desktop-Portable-<version>.exe`. Verify all three
+  uploads. Check the NSIS app's packaged `piDistribution` is `installed` and
+  the standalone EXE's unpacked `resources/app.asar/package.json` reports
+  `portable`. Repeat the update checks below with the standalone EXE launched
+  from its original location. Use a clean profile for each format; the
   account is a standard user without administrator elevation.
 - **Steps**: 1) Inspect the release directory and `latest.yml`. 2) Extract the
   portable ZIP to a user-writable directory without running the NSIS installer.
+  Before launching it, check that `package.json` inside `resources/app.asar`
+  has `piDistribution: "zip"`, not the installer default `"installed"`.
   3) Launch the extracted `PI-Desktop.exe`. 4) Confirm there is no
   administrator prompt and that the running app has the PI-Desktop icon and
-  taskbar entry. 5) Open Settings → Info and confirm Manual is selected by
-  default; briefly select Automatic to inspect its replacement warning, then
-  restore Manual. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
+  taskbar entry. 5) Open Settings → Info and confirm Manual is selected and
+  Automatic is disabled. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
   the releases page rather than Restart to update. 8) Quit and relaunch the
-  extracted executable.
-- **Expected**: Both Windows artifacts are space-free and uploaded. `latest.yml`
+  extracted executable. 9) On a separate profile with existing data, confirm
+  adding `portable-data/` alone does not change the active roots. In Settings →
+  System → Storage, migrate to `portable-data/`; confirm migration finishes and
+  the next start uses `data/` and `browser/` there. 10) Confirm `agent/` and
+  `agents/` are created beside them. Move the complete folder after exit and
+  relaunch from its new path; sessions and recognized in-profile paths remain
+  available. 11) Remove or corrupt a copied profile in a disposable fixture;
+  confirm startup reports the problem rather than opening a blank profile.
+  12) Interrupt first launch and v1 adoption after directory creation and
+  again after writing the origin. Relaunch each fixture. 13) Fail a portable
+  migration just before replacing the launcher pointer, then select the same
+  destination in Settings. Repeat with a failure retiring the old journal.
+- **Expected**: Enrollment resumes without replacing existing sessions or
+  accepting unrelated files in a new profile. A pre-publication failure keeps
+  the original profile active and allows retry without emptying the target by
+  hand. A post-publication cleanup failure leaves the new profile active.
+  All three Windows artifact names are space-free. `latest.yml`
   points at the NSIS installer only. The extracted ZIP app starts without a
   setup wizard or administrator prompt, keeps the normal PI-Desktop taskbar
-  identity/icon, uses the existing application data directory, and reports
-  update preference `manual` by default and effective update mode `manual`.
-  Its `resources/app-update.yml` points to the same GitHub feed, so the manual
+  identity/icon, and uses the existing application data directory unless the
+  user explicitly enables portable storage. Its
+  `resources/app-update.yml` points to the same GitHub feed, so the manual
   check settles as up-to-date or available instead of failing with `ENOENT`.
-  When an update is available, Settings offers the Releases page; it does not
-  download or run `PI-Desktop-Setup-<version>.exe`. Relaunch restores sessions
-  from that same profile.
+  On opt-in, the portable pointer is relative for on-media roots; moving the
+  folder rewrites recognized profile paths without touching the missing old
+  location. External project and plugin-private paths are not promised to move.
+  Both portable formats default to `manual` and report effective mode `manual`
+  even with a shared Automatic preference. An available update opens the
+  Releases page, never downloads or runs `PI-Desktop-Setup-<version>.exe`, and
+  leaves the installed preference unchanged. After a manual app replacement
+  that keeps `portable-data/` and `storage-location.json`, relaunch restores
+  sessions from the same profile.
 - **Specs linked**: `01-product/01-product-scope.md`,
   `06-delivery/06-release-runbook.md`, `03-runtime/07-process-model.md`,
-  ADR 0197 / D603
+  `03-runtime/04-data-storage.md`, `05-security/01-security.md`,
+  ADR 0197 / ADR 0354 / D603 / D698
 - **Acceptance**: Quality (release packaging)
 - **Milestone**: M6+
-- **Status**: Unit/source-contract covered (`auto-update.test.mjs`); native
-  Windows launch remains runner validation (run only in a capable environment when this surface changes)
+- **Status**: Update policy and storage recovery covered by `auto-update.test.mjs`
+  and `storage-maintenance.test.mjs`. Native Windows launch remains runner validation.
 
 ## E2E-UPDATE-preference-and-once-only-reminder
 
-- **Preconditions**: A disposable packaged profile on a supported automatic
-  installer lane and a Windows portable ZIP profile. The update discovery path
-  can provide the same stable available version across repeated checks without
-  running a production installer.
+- **Preconditions**: Use disposable profiles for an automatic installer lane,
+  the Windows portable ZIP, and the standalone portable EXE. The update
+  discovery path can provide the same stable available version across repeated
+  checks without running a production installer.
 - **Steps**: 1) Open Settings → Info on the installed package and confirm
   Automatic is selected by default. 2) Choose Manual, close/reopen Settings,
   then restart the app and confirm Manual persists. 3) Surface one available
@@ -1272,8 +1297,9 @@
   version (persisted dismissal): check the same version and verify it remains
   dismissed, does not download, and will not install on quit. Then surface a
   newer version and verify automatic downloading resumes. 6) Launch the
-  portable ZIP profile and confirm Manual
-  is the default; inspect the warning before explicitly selecting Automatic.
+  ZIP and standalone EXE with a saved Automatic preference. Confirm Manual
+  remains selected, Automatic is disabled, and Check for Updates offers
+  Releases without starting a download. Quit and verify no setup process runs.
   7) On the installed package, verify the preference selector remains enabled
   during a download, then switch from Automatic to Manual. Verify the HTTP
   connection closes (also after a redirect), progress clears, and quitting
@@ -1294,12 +1320,11 @@
   the transfer continues, install-on-quit stays enabled, and the dismissal
   does not survive a restart; restoring the legacy persisted opt-out for a
   version still cancels an active transfer for it, blocks install-on-quit, and
-  survives restarts; a newer release clears the legacy dismissal and resumes
+  survives restarts; a newer release resumes automatic delivery.
   Selecting Manual cancels active automatic downloads, including late check
   results, without recording a dismissal or preventing a later Automatic retry.
-  automatic delivery. ZIP and legacy portable builds default to Manual, and
-  Automatic is an explicit, warned opt-in that can replace the extracted copy
-  with NSIS.
+  ZIP and portable EXE runs never download or launch NSIS. Reopening the
+  installed build still honors its saved Automatic preference.
 - **Specs linked**: `03-runtime/07-process-model.md`,
   `04-ux/09-interaction-patterns.md`, ADR 0022 / D628
 - **Acceptance**: Quality (settings interaction and release safety)

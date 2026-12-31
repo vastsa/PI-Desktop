@@ -17,7 +17,7 @@ const activationSource = await readFile(
 const require = createRequire(import.meta.url);
 const { build } = createRequire(new URL("../../../packages/agent-runtime/package.json", import.meta.url))("esbuild");
 const bundledEntry = await build({
-  stdin: { contents: 'export * from "./installation"; import "./entry";', resolveDir: fileURLToPath(new URL("../electron/main/", import.meta.url)), loader: "ts" },
+  stdin: { contents: 'export * from "./installation"; export * from "./windows-distribution"; import "./entry";', resolveDir: fileURLToPath(new URL("../electron/main/", import.meta.url)), loader: "ts" },
   // A CJS build also rejects an accidentally reintroduced top-level await.
   bundle: true, platform: "node", format: "cjs", write: false,
   plugins: [{ name: "installation-external-boundaries", setup(builder) {
@@ -27,8 +27,8 @@ const bundledEntry = await build({
       if (args.path === "electron") return { contents: "export const app = globalThis.__installationHarness.app; export class BrowserWindow { static getAllWindows() { return []; } }" };
       if (args.path === "./logger") return { contents: "export function ignoreBrokenStdio() {}" };
       if (args.path === "./main-process-errors") return { contents: "export function installMainProcessErrorHandlers() {}" };
-      if (args.path === "./storage/bootstrap") return { contents: "export function prepareStorage(root, override) { return globalThis.__installationHarness.prepareStorage(root, override); }" };
-      return { contents: "globalThis.__installationHarness.bootCount++;" };
+      if (args.path === "./storage/bootstrap") return { contents: "export function prepareStorage(...args) { return globalThis.__installationHarness.prepareStorage(...args); }" };
+      return { contents: "globalThis.__installationHarness.agentAtBoot = process.env.PI_CODING_AGENT_DIR; globalThis.__installationHarness.agentsAtBoot = process.env.PI_DESKTOP_AGENTS_DIR; globalThis.__installationHarness.bootCount++;" };
     });
   } }],
 });
@@ -36,10 +36,10 @@ const bundledEntry = await build({
 async function launchInstallation(t, { override, development = false, managed = false, ownsLock = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-installation-test-"));
   const originalArgv = process.argv;
-  const originalEnvironment = { data: process.env.PI_DESKTOP_DATA_DIR, development: process.env.PI_DESKTOP_DEV };
+  const originalEnvironment = { data: process.env.PI_DESKTOP_DATA_DIR, development: process.env.PI_DESKTOP_DEV, agent: process.env.PI_CODING_AGENT_DIR, agents: process.env.PI_DESKTOP_AGENTS_DIR };
   t.after(async () => {
     process.argv = originalArgv;
-    for (const [key, value] of [["PI_DESKTOP_DATA_DIR", originalEnvironment.data], ["PI_DESKTOP_DEV", originalEnvironment.development]]) {
+    for (const [key, value] of [["PI_DESKTOP_DATA_DIR", originalEnvironment.data], ["PI_DESKTOP_DEV", originalEnvironment.development], ["PI_CODING_AGENT_DIR", originalEnvironment.agent], ["PI_DESKTOP_AGENTS_DIR", originalEnvironment.agents]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     delete globalThis.__installationHarness;
@@ -48,6 +48,8 @@ async function launchInstallation(t, { override, development = false, managed = 
   if (override === undefined) delete process.env.PI_DESKTOP_DATA_DIR;
   else process.env.PI_DESKTOP_DATA_DIR = override;
   delete process.env.PI_DESKTOP_DEV;
+  delete process.env.PI_CODING_AGENT_DIR;
+  delete process.env.PI_DESKTOP_AGENTS_DIR;
   process.argv = [originalArgv[0], "installation-test", ...(managed ? ["--pi-managed-storage"] : [])];
   const calls = []; const storageCalls = [];
   let finishStorage;
@@ -57,6 +59,7 @@ async function launchInstallation(t, { override, development = false, managed = 
     app: {
       isPackaged: !development,
       setName: (name) => calls.push(["name", name]),
+      getAppPath: () => root,
       getPath: () => join(root, "appData"),
       setPath: (...args) => calls.push(["path", ...args]),
       setAppUserModelId: () => {},
@@ -70,6 +73,7 @@ async function launchInstallation(t, { override, development = false, managed = 
   };
   globalThis.__installationHarness = harness;
   const entry = join(root, "entry.cjs");
+  await writeFile(join(root, "package.json"), JSON.stringify({ piDistribution: "installed" }));
   await writeFile(entry, bundledEntry.outputFiles[0].text);
   const installation = require(entry);
   return { installation, calls, storageCalls, harness, finishStorage };
@@ -137,13 +141,53 @@ test("a run with its own data directory keeps the current start behavior", () =>
   );
 });
 
+test("only portable packages select a launcher, never the wrapper's temporary copy", async (t) => {
+  const { installation, harness } = await launchInstallation(t);
+  const root = harness.app.getAppPath();
+  const exe = join(root, "temp", "PI-Desktop.exe");
+  const launcher = join(root, "media");
+  const env = { PORTABLE_EXECUTABLE_FILE: join(launcher, "portable.exe"), PORTABLE_EXECUTABLE_DIR: root };
+  const locate = async (piDistribution, variables = env) => {
+    await writeFile(join(root, "package.json"), JSON.stringify({ piDistribution }));
+    return installation.portableLauncherDirectory(root, exe, variables);
+  };
+  assert.equal(await locate("installed"), undefined);
+  assert.equal(await locate("unknown"), undefined);
+  assert.equal(await locate("zip"), join(root, "temp"));
+  assert.equal(await locate("portable"), launcher);
+  assert.equal(await locate("portable", { PORTABLE_EXECUTABLE_DIR: launcher }), launcher);
+  assert.equal(await locate("portable", { PORTABLE_EXECUTABLE_FILE: "relative.exe" }), undefined);
+});
+
+test("portable agent and capability directories reach runtime imports", async (t) => {
+  const value = await launchInstallation(t);
+  const agentDir = join(tmpdir(), "portable-data/agent");
+  const agentsDir = join(tmpdir(), "portable-data/agents");
+  value.finishStorage({ agentDir, agentsDir });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(value.harness.agentAtBoot, agentDir);
+  assert.equal(value.harness.agentsAtBoot, agentsDir);
+});
+
+test("explicit agent directories remain untouched", async (t) => {
+  const value = await launchInstallation(t);
+  const agentDir = join(tmpdir(), "custom-agent");
+  const agentsDir = join(tmpdir(), "custom-agents");
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PI_DESKTOP_AGENTS_DIR = agentsDir;
+  value.finishStorage({ agentDir: join(tmpdir(), "portable-data/agent"), agentsDir: join(tmpdir(), "portable-data/agents") });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(value.harness.agentAtBoot, agentDir);
+  assert.equal(value.harness.agentsAtBoot, agentsDir);
+});
+
 test("managed relaunch clears the published root before locking and scheduling storage", { timeout: 60_000 }, async (t) => {
   const value = await launchInstallation(t, { override: join(tmpdir(), "previous-published-root"), managed: true });
   assert.equal(process.env.PI_DESKTOP_DATA_DIR, undefined);
   assert.equal(value.installation.singleInstanceRequired, true);
   assert.equal(value.installation.hasSingleInstanceLock, true);
   assert.equal(value.calls.filter(([kind]) => kind === "lock").length, 1);
-  assert.deepEqual(value.storageCalls, [[value.installation.defaultDataDir, false]]);
+  assert.deepEqual(value.storageCalls, [[value.installation.defaultDataDir, false, undefined]]);
   assert.equal(value.harness.bootCount, 0, "runtime must wait for storage preparation");
   value.finishStorage();
   await new Promise((resolve) => setImmediate(resolve));
@@ -158,7 +202,7 @@ test("explicit profile overrides still skip installation locking", { timeout: 60
   assert.equal(value.installation.hasSingleInstanceLock, true);
   assert.equal(value.installation.defaultDataDir, override);
   assert.equal(value.calls.some(([kind]) => kind === "lock" || kind === "quit"), false);
-  assert.deepEqual(value.storageCalls, [[override, true]]);
+  assert.deepEqual(value.storageCalls, [[override, true, undefined]]);
 });
 
 test("a duplicate launch never initializes storage or imports the full runtime", { timeout: 60_000 }, async (t) => {

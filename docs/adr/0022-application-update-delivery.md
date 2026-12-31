@@ -17,10 +17,10 @@ Electron Main exclusively owns `electron-updater`, the fixed GitHub Releases
 feed, polling, and the install lifecycle; renderer IPC exposes only allowlisted
 check, state, release-link, and install operations, and no caller can supply a
 feed URL. Development builds keep updates disabled. Packaged macOS, Windows NSIS,
-and Linux AppImage download and install in-app, while deb/rpm Linux and Windows
-ZIP builds (`piDistribution = "zip"`) use notify-and-link so an NSIS installer
-cannot replace a no-install run; legacy portable executables stay manual when
-`PORTABLE_EXECUTABLE_FILE` is present. Discovery follows a persisted release
+and Linux AppImage support in-app installation. Linux deb/rpm and Windows
+ZIP and portable EXE builds support notify-and-link only, including legacy
+wrappers identified by `PORTABLE_EXECUTABLE_FILE`. A stored Automatic choice
+cannot authorize an NSIS install on a portable run. Discovery follows a persisted release
 channel instead of one hard-coded prerelease rule: `stable` keeps
 `allowPrerelease = false` and GitHub's latest published release, because
 electron-updater would otherwise pin a prerelease install to its custom channel
@@ -46,9 +46,10 @@ qualifies the signed macOS in-app channel on that same feed.
 
 D450 / ADR 0289 makes official GitHub tag macOS artifacts Developer ID-signed,
 notarized, and stapled, so packaged macOS joins the in-app lane; unsigned local
-packaging without a certificate stays available (D078). D603 replaces the
-Windows self-extracting portable executable with a normal ZIP stamped
-`piDistribution = "zip"`. Issue #1098 lets `PI_DESKTOP_UPDATE_CACHE_DIR` relocate
+packaging without a certificate stays available (D078). D603 introduced a
+Windows ZIP stamped `piDistribution = "zip"`. The standalone EXE returned
+alongside it with `piDistribution = "portable"` (ADR 0197).
+Issue #1098 lets `PI_DESKTOP_UPDATE_CACHE_DIR` relocate
 electron-updater's Windows download cache: Main reads the cache subdirectory from
 the packaged `app-update.yml`, adopts existing baselines and staged updates from
 `%LOCALAPPDATA%`, preserves unknown or already-populated destinations, and

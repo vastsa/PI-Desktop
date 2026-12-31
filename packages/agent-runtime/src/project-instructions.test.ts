@@ -1,7 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { customSystemPromptDirs } from "./custom-system-prompt.js";
+import { composerTemplateDirs } from "./prompt-templates.js";
 import {
   loadInstructionChain,
   loadProjectInstructions,
@@ -12,8 +14,20 @@ import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
 let root: string | undefined;
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   if (root) await rm(root, { recursive: true, force: true });
   root = undefined;
+});
+
+it("uses the selected agent profile for global instructions, prompts and templates", async () => {
+  root = await mkdtemp(join(tmpdir(), "pi-desktop-agent-"));
+  vi.stubEnv("PI_CODING_AGENT_DIR", root);
+  await writeFile(join(root, "AGENTS.md"), "Portable instructions.");
+  await expect(loadInstructionChain(null)).resolves.toEqual({
+    entries: [{ source: "<agentDir>/AGENTS.md", content: "Portable instructions." }],
+  });
+  expect(customSystemPromptDirs(null).global).toBe(root);
+  expect(composerTemplateDirs(null).user).toBe(join(root, "prompts"));
 });
 
 describe("loadProjectInstructions", () => {

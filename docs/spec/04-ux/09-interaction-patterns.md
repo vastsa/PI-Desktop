@@ -743,9 +743,9 @@ no eligible rows the sidebar does not request the collaboration list.
   The preference selector stays usable during downloads; it is busy only
   while saving a preference, so the user can actually select Manual to cancel.
   Installed Windows NSIS, packaged macOS, and Linux AppImage default to
-  Automatic. Windows ZIP/portable defaults to Manual, with a warning before an
-  explicit Automatic opt-in; packages without an automatic installer remain
-  Manual.
+  Automatic. Windows ZIP, portable EXE and packages without an automatic
+  installer show Manual with Automatic disabled, even if the profile was
+  last used with Automatic on an installed copy.
 - Manual mode raises one ambient reminder for each newly available version.
   The last reminded version is Host-persisted, so repeated checks, dismissal,
   route remounts, and app restarts do not re-announce that version. Settings →
@@ -775,8 +775,9 @@ no eligible rows the sidebar does not request the collaboration list.
   compact badges. The list scrolls independently, closes by its close control,
   Escape, or the backdrop, and restores focus to the invoking control.
 - D126 tag releases publish all platform manifests and installers. Packaged
-  macOS, Windows NSIS, and Linux AppImage use the in-app lane; Linux deb/rpm
-  and Windows ZIP remain notify-and-link delivery modes.
+  macOS, Windows NSIS, and Linux AppImage use the in-app lane. Linux deb/rpm,
+  the Windows portable ZIP, and the standalone portable EXE use notify-and-link
+  delivery.
 
 ### 1.10 Modal backdrop and native text selection
 

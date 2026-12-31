@@ -8,10 +8,14 @@ import { catalogs, resolveLocale } from "@pi-desktop/i18n";
 import type { StorageProgress } from "@pi-desktop/shared";
 import { resolveHostBinary } from "../host-process";
 import { clearCaches, migrateFiles, removeBackups } from "./files";
-import { readStoragePreferences, STORAGE_PREFERENCE_FILE, writeStoragePreferences, type StoragePreferences } from "./preferences";
-import { recoverMissingDefaultStorage, sameStorageRoots } from "./startup-recovery";
+import { readStoragePreferences, STORAGE_PREFERENCE_FILE, writeStoragePreferences, type StoragePreferences, type StorageRoots } from "./preferences";
+import { recoverMissingDefaultStorage, sameStoragePath, sameStorageRoots } from "./startup-recovery";
+import { commitPortableMigration, loadPortableStorage, otherProfileRoots, rebasePortableStorage, type PortableStorage } from "./portable";
 
-export type StorageBootstrap = { file: string; anchor: string; managed: boolean; preferences: StoragePreferences };
+export type StorageBootstrap = {
+  file: string; anchor: string; managed: boolean; preferences: StoragePreferences;
+  agentDir?: string; agentsDir?: string; reserved: string[];
+};
 class StorageRecoveryCancelled extends Error {}
 let current: StorageBootstrap | null = null;
 export function getStorageBootstrap(): StorageBootstrap {
@@ -20,17 +24,24 @@ export function getStorageBootstrap(): StorageBootstrap {
 }
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
 
+async function relocate(flag: "--relocate-data" | "--rebase-portable-data", from: string, to: string) {
+  await promisify(execFile)(resolveHostBinary(), [flag, from, to], { timeout: 30 * 60_000, maxBuffer: 1024 * 1024 });
+}
+
 /** Runs before creating any application service or writer. userData remains the stable lock anchor. */
-export async function prepareStorage(defaultData: string, overridden: boolean): Promise<StorageBootstrap> {
+export async function prepareStorage(defaultData: string, overridden: boolean, launcherDir?: string): Promise<StorageBootstrap> {
   const anchor = app.getPath("userData");
   mkdirSync(anchor, { recursive: true });
-  const file = join(anchor, STORAGE_PREFERENCE_FILE);
+  let file = join(anchor, STORAGE_PREFERENCE_FILE);
+  let portable: PortableStorage | undefined;
   const defaults = { data: defaultData, browser: anchor };
   let preferences: StoragePreferences;
   try {
+    if (!overridden && launcherDir) portable = loadPortableStorage(launcherDir, defaults);
+    if (portable) file = portable.file;
     const hasPersistedPreferences = existsSync(file);
-    preferences = overridden ? { version: 1, roots: defaults, backups: [] }
-      : readStoragePreferences(file, defaults);
+    preferences = portable?.preferences ?? (overridden ? { version: 1, roots: defaults, backups: [] }
+      : readStoragePreferences(file, defaults));
     const missingData = !overridden && !existsSync(preferences.roots.data);
     const missingBrowser = !overridden && !existsSync(preferences.roots.browser);
     if (missingData || missingBrowser) {
@@ -47,6 +58,15 @@ export async function prepareStorage(defaultData: string, overridden: boolean): 
         preferences = recovered;
       }
     }
+    if (portable && !sameStoragePath(portable.origin.data, preferences.roots.data)) {
+      // sessionData must be selected synchronously, before the first await.
+      app.setPath("sessionData", preferences.roots.browser);
+      await rebasePortableStorage(portable, (from, to) => relocate("--rebase-portable-data", from, to));
+      preferences = portable.preferences;
+    } else if (!preferences.pending) {
+      if (!portable) mkdirSync(preferences.roots.browser, { recursive: true });
+      app.setPath("sessionData", preferences.roots.browser);
+    }
   } catch (error) {
     if (error instanceof StorageRecoveryCancelled) {
       app.exit(0);
@@ -59,14 +79,19 @@ export async function prepareStorage(defaultData: string, overridden: boolean): 
     app.exit(1);
     return new Promise<StorageBootstrap>(() => {});
   }
-  current = { file, anchor, managed: !overridden, preferences };
-  // Chromium data follows the selected location while installation identity and its lock stay stable.
-  if (!preferences.pending) {
-    mkdirSync(preferences.roots.browser, { recursive: true });
-    app.setPath("sessionData", preferences.roots.browser);
-    return current;
-  }
-  const job = preferences.pending;
+  current = {
+    file, anchor, managed: !overridden, preferences,
+    agentDir: portable?.agentDir, agentsDir: portable?.agentsDir,
+    reserved: portable ? [portable.agentDir, portable.agentsDir] : [],
+  };
+  if (!preferences.pending) return current;
+  return runMaintenance(current, preferences.pending, defaults, portable);
+}
+
+async function runMaintenance(
+  state: StorageBootstrap, job: NonNullable<StoragePreferences["pending"]>, defaults: StorageRoots, portable?: PortableStorage,
+): Promise<never> {
+  const { file, anchor, preferences } = state;
   // Chromium initializes the default session when the first window is created.
   // That must not land in the profile this job is about to copy or clean.
   const maintenanceSession = join(app.getPath("temp"), `pi-desktop-storage-${job.id}`);
@@ -98,18 +123,22 @@ export async function prepareStorage(defaultData: string, overridden: boolean): 
     if (job.kind === "migrate") {
       if (!job.target) throw new Error("Missing migration destination.");
       const next = await migrateFiles({ source: preferences.roots, target: job.target, anchor, id: job.id, progress: report,
-        relocate: async (oldRoot, newRoot) => {
-          await promisify(execFile)(resolveHostBinary(), ["--relocate-data", oldRoot, newRoot], { timeout: 30 * 60_000, maxBuffer: 1024 * 1024 });
-        } });
-      writeStoragePreferences(file, { version: 1, roots: next,
+        reserved: state.reserved,
+        relocate: (from, to) => relocate("--relocate-data", from, to) });
+      const migrated: StoragePreferences = { version: 1, roots: next,
         backups: [...preferences.backups, {
           data: existsSync(preferences.roots.data) ? await realpath(preferences.roots.data) : preferences.roots.data,
           browser: await realpath(preferences.roots.browser),
-        }] });
+        }] };
+      if (portable) commitPortableMigration(portable, migrated);
+      else writeStoragePreferences(file, migrated);
     } else {
       report({ stage: "cleaning", completedBytes: 0, totalBytes: 0, completedFiles: 0, totalFiles: 0 });
       if (job.kind === "cache") await clearCaches(preferences.roots);
-      else await removeBackups(preferences.backups, preferences.roots, anchor);
+      else {
+        const reserved = [...state.reserved, ...otherProfileRoots(defaults, preferences, portable)];
+        await removeBackups(preferences.backups, preferences.roots, anchor, reserved);
+      }
       writeStoragePreferences(file, { ...preferences, pending: undefined, lastError: undefined,
         backups: job.kind === "backup" ? [] : preferences.backups });
     }
@@ -124,5 +153,5 @@ export async function prepareStorage(defaultData: string, overridden: boolean): 
   app.relaunch();
   app.exit(0);
   // app.exit terminates the process; do not initialize writers even if a test double returns.
-  return new Promise<StorageBootstrap>(() => {});
+  return new Promise<never>(() => {});
 }

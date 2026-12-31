@@ -52,7 +52,7 @@ export function registerStorageIpc({ registrar, getMainWindow, restart }: Depend
     try {
       const failed = state.preferences.failedMigration;
       const retryId = failed?.target === input.path ? failed.id : undefined;
-      const target = await validateTarget(input.path, state.preferences.roots, state.anchor, retryId);
+      const target = await validateTarget(input.path, state.preferences.roots, state.anchor, retryId, state.reserved);
       schedule({ id: retryId ?? randomUUID(), kind: "migrate", target, language: language(input) });
     } finally { busy = false; }
   });

@@ -582,13 +582,15 @@ their electron-updater manifests. Run a target command on that target OS:
 ```text
 macOS Apple Silicon: pnpm --filter @pi-desktop/desktop run dist:mac -- --arm64
 macOS Intel:         pnpm --filter @pi-desktop/desktop run dist:mac -- --x64
-Windows: pnpm --filter @pi-desktop/desktop dist:win
+Windows: pnpm --filter @pi-desktop/desktop run dist:win -- --x64
 Linux:   pnpm --filter @pi-desktop/desktop dist:linux -- --x64|--arm64
 ```
 
-The Windows `dist:win` command runs `scripts/build-desktop-release.mjs`,
-which invokes electron-builder once for NSIS and once for ZIP so each package
-gets the correct updater distribution marker.
+All three platforms use `scripts/build-desktop-release.mjs`. It consumes
+pnpm's leading `--` so electron-builder sees the architecture, macOS signing
+and notarization options, and Windows distribution flags. On Windows, check the
+`package.json` inside each `resources/app.asar`: NSIS must report `installed`,
+the portable ZIP `zip`, and the standalone portable EXE `portable`.
 
 The macOS packages include `bin/pi-desktop-host-core` built for their runner
 architecture; the Linux packages do the same on their native x64 and arm64
@@ -603,20 +605,16 @@ Native-runner output matrix:
   `PI-Desktop-<version>-arm64-mac.zip`
 - macOS Intel x64: `PI-Desktop-<version>-x64.dmg` and
   `PI-Desktop-<version>-x64-mac.zip`
-- Windows x64: NSIS installer `PI-Desktop-Setup-<version>.exe` and portable
-  ZIP `PI-Desktop-Portable-<version>.zip`
+- Windows x64: NSIS installer `PI-Desktop-Setup-<version>.exe`, portable ZIP
+  `PI-Desktop-Portable-<version>.zip`, and `PI-Desktop-Portable-<version>.exe`
 - Linux x64 and arm64: AppImage, deb, and rpm
 - Linux system Electron assets: `PI-Desktop-<version>-linux-x64.asar` and
   `PI-Desktop-<version>-linux-arm64.asar`
 
-The portable Windows ZIP target does not write `latest.yml`. The Windows
-release helper builds NSIS and ZIP separately and stamps the ZIP app metadata
-with `piDistribution = "zip"`; packaged ZIP runs use notify-and-link delivery.
-Legacy portable executables remain manual when `PORTABLE_EXECUTABLE_FILE` is
-present. NSIS keeps the in-app download and quit-and-install lane. Data stays
-in the existing application data directory. Users extract the ZIP and launch
-`PI-Desktop.exe` directly, so the package does not run a self-extracting
-wrapper or request administrator execution.
+Only the NSIS installer belongs in `latest.yml`. It defaults to in-app
+updates. Both portable formats only offer manual updates, even if the saved
+preference is Automatic. Users can extract the ZIP and launch `PI-Desktop.exe`
+directly without running a self-extracting wrapper.
 
 RPM targets pass `_build_id_links none` to FPM. Bundled Electron binaries live
 under `/opt/PI-Desktop`; omitting global `/usr/lib/.build-id` links prevents
@@ -643,9 +641,9 @@ Shell smoke on each native runner:
 
 ## 7. Known limitations
 
-- Linux deb/rpm and the Windows portable ZIP remain notify-and-link update
-  modes. Packaged macOS, Windows NSIS, and Linux AppImage use in-app
-  `electron-updater`.
+- Linux deb/rpm, the Windows portable ZIP, and the standalone portable EXE
+  use notify-and-link updates. Packaged macOS, Windows NSIS, and Linux
+  AppImage use `electron-updater` in-app.
 - Linux x64 and arm64 packages are built on Ubuntu 22.04 (native `ubuntu-22.04`
   and `ubuntu-22.04-arm` runners), so host-core needs glibc 2.35 or newer
   (Ubuntu 22.04, Debian 12, Fedora 36+). Each tag job runs

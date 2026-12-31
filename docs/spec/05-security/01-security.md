@@ -116,6 +116,16 @@ storage, Target and network-interception methods remain denied.
   audit writes; verified by the no-secret-leak smoke check
 - Error messages must not echo full keys
 
+- A confirmed Windows portable profile is ordinary private user data, not a
+  secure-storage boundary. Its explicit full-profile migration carries the
+  encrypted secret blobs and colocated key; creating the folder alone copies
+  nothing. Users must protect the whole portable directory and media, and
+  should expect OS-protected credentials or browser sessions to require
+  authentication again on another Windows account or device.
+- The movable v2 pointer selects storage roots only. It never carries pending
+  maintenance or backup-cleanup authority; the lock and maintenance journal
+  remain in the installation-local `userData` directory.
+
 ## 4. Workspace sandbox
 
 - File tools are restricted to the project root by default; an explicit path
@@ -285,14 +295,15 @@ whole-filesystem transaction.
 - Feed manifests bind artifacts with electron-builder hashes. An error,
   unavailable feed, hash mismatch, or invalid updater state must not install.
 - Packaged macOS, Windows NSIS, and Linux AppImage download and install in-app
-  from the GitHub Releases feed. Linux deb/rpm and Windows ZIP detect a
-  release and open the fixed releases page. Legacy Windows portable
-  executables remain manual when `PORTABLE_EXECUTABLE_FILE` is present.
+  from the GitHub Releases feed. Linux deb/rpm and Windows portable ZIP and
+  EXE builds only detect a release and open the fixed releases page. Neither a
+  saved preference nor a manual check may start an NSIS download or install
+  from a portable run, including wrappers with `PORTABLE_EXECUTABLE_FILE`.
 - D126 tag releases publish Windows NSIS and Linux AppImage installers with
-  their update manifests, plus Linux deb/rpm packages and a Windows portable
-  ZIP. The NSIS and AppImage artifacts activate the existing in-app lanes.
-  The portable ZIP uses notify-and-link delivery and does not write
-  `latest.yml`. macOS tag artifacts are Developer ID-signed, notarized, and
+  their update manifests, plus Linux deb/rpm packages, the Windows portable
+  ZIP, and the standalone portable EXE. Only NSIS publishes `latest.yml`;
+  neither portable artifact may appear in it.
+  macOS tag artifacts are Developer ID-signed, notarized, and
   stapled before upload; rollback and staged-rollout qualification remain
   release follow-ups.
 - The client carries no GitHub token. A private or otherwise unreachable feed

@@ -20,6 +20,29 @@ fn read_json(path: &Path) -> Value {
 }
 
 #[test]
+fn moved_portable_profile_rebases_once_without_access_to_the_old_drive() {
+    let dir = tempfile::tempdir().unwrap();
+    let previous = dir.path().join("gone/data");
+    let current = dir.path().join("new/data");
+    fs::create_dir_all(&current).unwrap();
+    let sidebar = current.join("sidebar-preferences.json");
+    let old = previous.join("projects/default");
+    let external = dir.path().join("external");
+    let before = json!({"openProjectPaths": [old, external], "text": old});
+    fs::write(&sidebar, before.to_string()).unwrap();
+    assert!(rebase_portable(&previous, &current).is_err());
+    assert_eq!(read_json(&sidebar), before);
+    fs::write(current.join(".pi-portable-origin.json"), "{}").unwrap();
+    for _ in 0..2 {
+        rebase_portable(&previous, &current).unwrap();
+        let expected =
+            json!({"openProjectPaths": [current.join("projects/default"), external], "text": old});
+        assert_eq!(read_json(&sidebar), expected);
+        assert!(!previous.exists());
+    }
+}
+
+#[test]
 fn sidebar_backup_relocates_internal_project_paths_without_rewriting_labels_or_external_projects() {
     let temporary = tempfile::tempdir().unwrap();
     let source = temporary.path().join("old");

@@ -23,6 +23,18 @@ import {
   genericModelConfig,
 } from "./model-capabilities.js";
 
+describe("portable capability directory", () => {
+  it("honors the desktop capability directory override", () => {
+    const previous = process.env.PI_DESKTOP_AGENTS_DIR;
+    process.env.PI_DESKTOP_AGENTS_DIR = join(tmpdir(), "portable-agents");
+    try {
+      expect(subagentDefinitionDir("")).toBe(join(process.env.PI_DESKTOP_AGENTS_DIR, "subagents"));
+    } finally {
+      if (previous === undefined) delete process.env.PI_DESKTOP_AGENTS_DIR;
+      else process.env.PI_DESKTOP_AGENTS_DIR = previous;
+    }
+  });
+});
 describe("builtin subagent documents", () => {
   it("parse into read-only delegates plus a write-capable fixer", async () => {
     const { definitions, diagnostics } = await loadSubagentDefinitions(null);

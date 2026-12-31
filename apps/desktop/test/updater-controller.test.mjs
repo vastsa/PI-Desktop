@@ -69,6 +69,32 @@ function createController({ updater, settings = {}, persist = async () => {} }) 
   return { controller, sent };
 }
 
+test("portable Windows checks still offer Releases but never hand off to NSIS", async (t) => {
+  for (const distribution of ["zip", "portable"]) {
+    const updater = new FakeUpdater();
+    const controller = new AppUpdaterController({
+      logger: { app() {} }, send() {}, currentVersion: "0.16.0",
+      platform: "win32", isPackaged: true, distribution, autoUpdater: updater,
+      readUpdateSettings: async () => ({ updatePreference: "automatic" }),
+    });
+    t.after(() => controller.dispose());
+    await controller.check({ manual: true });
+    controller.setPreference("automatic");
+    const state = controller.getState();
+    assert.equal(state.automaticSupported, false);
+    assert.equal(state.preference, "manual");
+    assert.equal(state.mode, "manual");
+    assert.equal(state.status, "available");
+    assert.deepEqual(updater.downloadStarts, []);
+    assert.equal(updater.autoDownload, false);
+    await controller.openReleases();
+    await assert.rejects(controller.download(), /not supported/);
+    updater.emit("update-downloaded", { version: updater.nextVersion });
+    assert.equal(updater.autoInstallOnAppQuit, false);
+    assert.throws(() => controller.install(), /no downloaded update/);
+  }
+});
+
 test("dismissing a downloading update only hides the banner and keeps the download", async () => {
   const updater = new FakeUpdater();
   const persisted = [];

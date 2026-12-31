@@ -6,10 +6,15 @@ export function supportsAutomaticUpdates(
   platform: NodeJS.Platform,
   isPackaged: boolean,
   env: NodeJS.ProcessEnv = process.env,
+  distribution?: WindowsDistribution,
 ): boolean {
   if (!isPackaged) return false;
-  if (platform === "win32" || platform === "darwin") return true;
-  return platform === "linux" && Boolean(env.APPIMAGE);
+  if (platform === "win32") return !isPortableWindows(distribution, env);
+  return platform === "darwin" || (platform === "linux" && Boolean(env.APPIMAGE));
+}
+
+function isPortableWindows(distribution: WindowsDistribution | undefined, env: NodeJS.ProcessEnv): boolean {
+  return distribution === "zip" || distribution === "portable" || Boolean(env.PORTABLE_EXECUTABLE_FILE);
 }
 
 export function resolveDefaultUpdatePreference(
@@ -18,14 +23,7 @@ export function resolveDefaultUpdatePreference(
   env: NodeJS.ProcessEnv = process.env,
   distribution?: WindowsDistribution,
 ): UpdatePreference {
-  if (!supportsAutomaticUpdates(platform, isPackaged, env)) return "manual";
-  if (
-    platform === "win32" &&
-    (Boolean(env.PORTABLE_EXECUTABLE_FILE) || distribution === "zip" || distribution === "portable")
-  ) {
-    return "manual";
-  }
-  return "automatic";
+  return supportsAutomaticUpdates(platform, isPackaged, env, distribution) ? "automatic" : "manual";
 }
 
 export function resolveStoredUpdatePreference(
@@ -50,11 +48,8 @@ export function resolveUpdateMode(
   preference?: UpdatePreference,
 ): UpdateMode {
   if (!isPackaged) return "disabled";
-  if (!supportsAutomaticUpdates(platform, isPackaged, env)) return "manual";
-  const selected =
-    preference ??
-    resolveDefaultUpdatePreference(platform, isPackaged, env, distribution);
-  return selected === "automatic" ? "in-app" : "manual";
+  if (!supportsAutomaticUpdates(platform, isPackaged, env, distribution)) return "manual";
+  return preference === "manual" ? "manual" : "in-app";
 }
 
 /**

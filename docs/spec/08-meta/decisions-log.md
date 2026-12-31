@@ -516,7 +516,7 @@ section mirrors only marketplace/catalog items still blocking nothing.
 |---|---|---|---|
 | D126 | Three-platform release delivery (lifts D010) | *(amended by D364 / D603)* **Tag builds publish every artifact the matrix produces to the GitHub Release: macOS dmg/zip (arm64), Windows NSIS x64, Linux AppImage + deb (x64), each with blockmaps and the platform's `latest*.yml` electron-updater feed. Publishing the feeds activates D120's in-app update lanes for Windows NSIS and Linux AppImage; macOS stays in notify-and-link mode until a signed channel is qualified. The NSIS artifact name is pinned space-free (`PI-Desktop-Setup-${version}.${ext}`) because GitHub asset URLs mangle spaces. D010's macOS-only scope is lifted per the baseline-bump rule (baseline `0.4.7`); the release pipeline itself was qualified end-to-end on v0.1.1-rc.1/v0.1.1.** | The pipeline builds and validates all three platforms on every tag anyway; keeping installers as expiring Actions artifacts (90-day retention) withheld them from users without adding safety. Publishing the update feeds is the point of shipping: platforms with in-app lanes update silently, and future platform regressions surface through real installs instead of unused artifacts. |
 | D364 | Windows portable exe without installer | *(superseded by D603)* **Amend D120 / D126 / ADR 0022: tag builds also publish a Windows portable executable that keeps notify-and-link updates and the existing data directory.** | Some environments whitelist only a single executable. See ADR 0197. |
-| D603 | Windows portable delivery uses a normal ZIP | *(amended by D628)* **Amend D364 / ADR 0197: the portable target becomes a user-extracted ZIP kept out of `latest.yml`, launched directly as `PI-Desktop.exe` with notify-and-link updates.** | The self-extracting wrapper triggered administrator prompts. See ADR 0197. |
+| D603 | Windows portable delivery | **Keep the extracted ZIP and the standalone EXE restored in `63d518dbb`. Both use notify-and-link updates only and stay out of `latest.yml`.** | The ZIP avoids wrapper prompts; the EXE supports single-file distribution. See ADR 0197 and E2E-211. |
 | D260 | Release documentation is a version surface | **A stable version bump must update every version-bearing surface before the tag: the shipped-locale in-app changelog and its test list, every workspace `package.json` including `docs/package.json` (a third workspace root `scripts/release.mjs` previously skipped), the Cargo workspace version and `host-core` lockfile entry, `APP_VERSION`, and the `<major>.<minor>.x` release line stated in `README.md` and `README.zh-CN.md`. `scripts/check-release-docs.mjs` verifies all of them; `scripts/release.mjs` runs it after bumping and refuses to commit or tag while any surface disagrees, with `--skip-docs-check` reserved for deliberate non-release bumps. Extends D164.** | The in-app changelog gate alone left published documentation behind: the READMEs still advertised the `0.5.x` line at `0.10.8`, and `docs/package.json` sat at `0.5.8`. A tag is irreversible, so the check runs before the tag exists rather than as review etiquette. |
 | D371 | Explicit unsigned macOS first-launch helper | *(amended by D406, D443, and D634)* **Every macOS distribution no longer ships the executable `PI-Desktop-macOS-open.command` helper, so quarantine guidance lives only in the documentation.** | Quarantine blocked unsigned builds with misleading errors. See ADR 0204, ADR 0309. |
 | D443 | Canonical application ID and macOS codesign identifier | **Amend D141 / D371 / ADR 0204: the application ID is `net.aiuo.pi-desktop`, with a `.dev` variant for development, and no adhoc signing of the unsigned pack.** | The owner domain binds the application identity. See ADR 0278, ADR 0204. |
@@ -4526,9 +4526,10 @@ See ADR 0098.
   last reminded version across restarts; the renderer also suppresses a second
   banner after route remount. The Settings row remains available for checking
   status and opening the fixed Releases page.
-- Windows ZIP/portable users may explicitly opt into Automatic only after a
-  warning that the NSIS installer can replace the extracted copy. No database
-  migration or host protocol version change is required.
+- Amendment (#3243): Windows ZIP and portable EXE builds cannot opt into
+  Automatic. The only Windows feed downloads NSIS, which cannot replace a
+  portable copy in place. Ignore saved Automatic preferences on these builds
+  without overwriting the choice for an installed copy.
 - Covered by `apps/desktop/test/update-preference.test.mjs`, the updated
   `apps/desktop/test/auto-update.test.mjs`, and E2E-UPDATE-preference-and-once-only-reminder.
 
@@ -5650,3 +5651,21 @@ See ADR 0344.
   their token only inside `Noise_NK`. There is no plaintext fallback. Rotating
   the Host key revokes the devices paired through it.
 - See [ADR: Native secure channel](../../adr/racp-native-secure-channel.md).
+
+## 2026-12-26 — Opt-in movable Windows portable profile (D698)
+
+- Only Windows portable ZIP and standalone EXE builds opt in, using a
+  `portable-data/` directory next to the real launcher. Without the marker, or
+  while an existing profile has unfinished maintenance, the installed profile
+  remains active.
+- A new profile gets paired data/browser roots plus separate Pi agent and
+  desktop capability roots. Existing data moves only through confirmed cold
+  Settings migration. A v2 launcher-adjacent pointer uses relative paths for
+  on-media roots; a whole-folder move rebases recognized in-profile references
+  without accessing the previous location.
+- The single-instance lock and local maintenance journal remain in Electron
+  `userData`; the portable pointer cannot carry pending work or cleanup rights.
+  Removable media holds private user data, and some OS-backed sessions may need
+  sign-in again after a device or account change.
+- See [ADR 0354](../../adr/0354-opt-in-windows-portable-profile.md),
+  [storage](../03-runtime/04-data-storage.md) and E2E-211.

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -50,7 +51,10 @@ const harness = {
     async loadURL(url) { this.url = url; }
     isDestroyed() { return false; }
   },
-  execFile: (_command, _args, _options, callback) => callback(harness.hostError, "", ""),
+  execFile: (_command, args, _options, callback) => {
+    harness.hostCalls.push(args);
+    callback(harness.hostError, "", "");
+  },
 };
 globalThis.__storageHarness = harness;
 const bundleDirectory = await mkdtemp(join(tmpdir(), "pi-storage-bundle-"));
@@ -94,12 +98,366 @@ function resetHarness(anchor) {
   harness.anchor = anchor; harness.paths = []; harness.windows = []; harness.errors = [];
   harness.selections = []; harness.messageBoxes = []; harness.messageResponses = [];
   harness.restarts = 0; harness.hostError = null; harness.selection = null;
+  harness.hostCalls = [];
 }
 function registerHandlers() {
   const handlers = new Map();
   storage.registerStorageIpc({ registrar: { handleWithEvent: (channel, handler) => handlers.set(channel, handler), handleMainWindow: (channel, handler) => handlers.set(channel, async (event, ...args) => { if (event !== "main") throw new Error("untrusted sender"); return handler(...args); }), assertMainWindowSender: (event) => { if (event !== "main") throw new Error("untrusted sender"); } }, getMainWindow: () => ({}), restart: () => { harness.restarts++; } });
   return (channel, input, event = "main") => handlers.get(storage.IPC.invoke[channel])(event, input);
 }
+
+// Fail one real filesystem operation. Built-in ESM bindings must see the
+// replacement only while this isolated bootstrap is running.
+async function interruptBootstrap(t, start, method, matches) {
+  const original = fs[method];
+  let interrupted = false;
+  const hook = t.mock.method(fs, method, (...args) => {
+    if (!interrupted && matches(method === "renameSync" ? args[1] : args[0])) {
+      interrupted = true;
+      throw new Error("interrupted bootstrap write");
+    }
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(start(), (error) => error === exitSignal);
+    assert.equal(interrupted, true);
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+for (const source of ["fresh", "v1", "settings"]) {
+  const steps = source === "fresh" ? ["data", "browser", "agent", "agents"] : ["agents"];
+  for (const step of [...steps, "origin", "pointer"]) {
+    test(`portable ${source} enrollment resumes after a failed ${step} write`, async (t) => {
+      const { target, anchor, roots } = await fixture(t);
+      resetHarness(anchor);
+      const marker = join(target, "portable-data");
+      await mkdir(marker);
+      const pointer = join(target, storage.STORAGE_PREFERENCE_FILE);
+      const base = source === "v1" ? join(target, "existing") : marker;
+      const pair = { data: join(base, "data"), browser: join(base, "browser") };
+      if (source !== "fresh") {
+        await put(join(pair.data, "sessions/current"), "original");
+        await mkdir(pair.browser);
+        const file = source === "v1" ? pointer : join(anchor, storage.STORAGE_PREFERENCE_FILE);
+        storage.writeStoragePreferences(file, { version: 1, roots: pair, backups: [roots] });
+      }
+      const start = () => storage.prepareStorage(roots.data, false, target);
+      const files = { origin: join(pair.data, storage.PORTABLE_ORIGIN), pointer };
+      const path = files[step] ?? join(marker, step);
+      await interruptBootstrap(t, start, files[step] ? "renameSync" : "mkdirSync", (dest) => dest === path);
+      if (source === "v1") assert.equal(JSON.parse(await readFile(pointer, "utf8")).version, 1);
+      else assert.equal(await exists(pointer), false);
+      const resumed = await start();
+      assert.deepEqual(resumed.preferences.roots, pair);
+      assert.deepEqual((await start()).preferences.backups, source === "settings" ? [roots] : []);
+      if (source !== "fresh") assert.equal(await readFile(join(pair.data, "sessions/current"), "utf8"), "original");
+      assert.equal(JSON.parse(await readFile(pointer, "utf8")).version, 2);
+    });
+  }
+}
+
+test("partial portable enrollment never adopts unrelated data or an unclaimed origin", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const marker = join(target, "portable-data");
+  await mkdir(marker);
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  const pointer = join(target, storage.STORAGE_PREFERENCE_FILE);
+  await interruptBootstrap(t, start, "renameSync", (path) => path === pointer);
+  const foreign = await put(join(marker, "data/sessions/current"), "foreign");
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await readFile(foreign, "utf8"), "foreign");
+  await rm(dirname(foreign), { recursive: true });
+  const origin = join(marker, "data", storage.PORTABLE_ORIGIN);
+  const unrelated = JSON.stringify({ version: 1, id: randomUUID(), data: dirname(origin) });
+  await writeFile(origin, unrelated);
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await readFile(origin, "utf8"), unrelated);
+  assert.equal(await exists(pointer), false);
+});
+
+for (const step of ["journal", "origin", "pointer", "retirement"]) {
+  test(`portable migration keeps its commit boundary on ${step} failure`, async (t) => {
+    const { root, target, anchor, roots } = await fixture(t);
+    resetHarness(anchor);
+    const launcher = join(root, "app");
+    await mkdir(join(launcher, "portable-data"), { recursive: true });
+    const start = () => storage.prepareStorage(roots.data, false, launcher);
+    const first = await start();
+    await put(join(first.preferences.roots.data, "sessions/current"), "original");
+    const pointer = join(launcher, storage.STORAGE_PREFERENCE_FILE);
+    const original = await readFile(pointer, "utf8");
+    const schedule = async () => {
+      harness.selection = target;
+      const invoke = registerHandlers();
+      await invoke("storageChoose");
+      await invoke("storageMigrate", { path: target, language: "en" });
+    };
+    await schedule();
+    const job = storage.readStoragePreferences(first.file, roots).pending;
+    const files = { origin: join(target, "data", storage.PORTABLE_ORIGIN), pointer, retirement: first.file };
+    let pending;
+    await interruptBootstrap(t, start, "renameSync", (path) => {
+      const match = step === "journal" ? dirname(path) === dirname(first.file) && path !== first.file : path === files[step];
+      if (match) pending = storage.readStoragePreferences(first.file, roots).pending;
+      return match;
+    });
+    assert.deepEqual(pending, job, "a crash before publication must leave the job resumable");
+    if (step !== "retirement") {
+      assert.equal(await readFile(pointer, "utf8"), original);
+      assert.deepEqual((await start()).preferences.failedMigration, job);
+      await schedule();
+      assert.equal(storage.readStoragePreferences(first.file, roots).pending.id, job.id);
+      await assert.rejects(start(), (error) => error === exitSignal);
+      assert.equal(storage.readStoragePreferences(first.file, roots).pending, undefined);
+    } else assert.equal(harness.errors.length, 0, "a published migration must not be reported as failed");
+    const next = await start();
+    assert.equal(next.preferences.roots.data, join(target, "data"));
+    assert.equal(await readFile(join(next.preferences.roots.data, "sessions/current"), "utf8"), "original");
+    assert.deepEqual(next.preferences.backups, [first.preferences.roots]);
+  });
+}
+
+test("an ordinary Settings migration into portable-data finishes before portable enrollment", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  const initial = await start();
+  assert.deepEqual(initial.preferences.roots, roots);
+  assert.equal(initial.agentDir, undefined);
+  await put(join(roots.data, "sessions/example"), "previous profile");
+  const invoke = registerHandlers();
+  harness.selection = join(target, "portable-data");
+  await invoke("storageChoose");
+  await invoke("storageMigrate", { path: harness.selection, language: "en" });
+  await assert.rejects(start(), (error) => error === exitSignal);
+  const next = await start();
+  assert.equal(await readFile(join(next.preferences.roots.data, "sessions/example"), "utf8"), "previous profile");
+  assert.equal(next.agentDir, join(target, "portable-data/agent"));
+  assert.deepEqual(next.preferences.backups, [roots]);
+  assert.deepEqual(JSON.parse(await readFile(join(target, storage.STORAGE_PREFERENCE_FILE), "utf8")).roots,
+    { data: "portable-data/data", browser: "portable-data/browser" });
+  assert.deepEqual((await start()).preferences.backups, [roots], "local backup history survives another launch");
+  resetHarness(join(dirname(anchor), "another machine"));
+  assert.deepEqual((await start()).preferences.backups, [], "cleanup authority does not travel");
+  await assert.rejects(registerHandlers()("storageRemoveBackup", { language: "en" }), /No old storage backup/);
+});
+
+test("installed backup cleanup cannot delete a profile adopted by the portable launcher", async (t) => {
+  const { root, target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const marker = join(target, "portable-data");
+  await mkdir(marker);
+  const portable = await storage.prepareStorage(roots.data, false, target);
+  const session = await put(join(portable.preferences.roots.data, "sessions/a"), "portable");
+  const installed = { data: join(root, "installed/data"), browser: join(root, "installed/browser") };
+  await mkdir(installed.data, { recursive: true });
+  await mkdir(installed.browser);
+  storage.writeStoragePreferences(join(anchor, storage.STORAGE_PREFERENCE_FILE), {
+    version: 1, roots: installed, backups: [portable.preferences.roots],
+  });
+  const start = () => storage.prepareStorage(roots.data, false);
+  await start();
+  await registerHandlers()("storageRemoveBackup", { language: "en" });
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await readFile(session, "utf8"), "portable");
+  assert.match((await start()).preferences.lastError, /active storage/);
+});
+
+test("a marker alone never replaces an existing profile or bypasses recovery", async (t) => {
+  const { root, target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const marker = join(target, "portable-data");
+  await mkdir(marker);
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  const session = await put(join(roots.data, "pi.sqlite"), "original");
+  assert.deepEqual((await start()).preferences.roots, roots);
+  assert.equal(await readFile(session, "utf8"), "original");
+  await rm(session);
+  const file = join(anchor, storage.STORAGE_PREFERENCE_FILE);
+  const custom = { data: join(root, "custom/data"), browser: join(root, "custom/browser") };
+  await mkdir(custom.data, { recursive: true });
+  await mkdir(custom.browser);
+  storage.writeStoragePreferences(file, { version: 1, roots: custom, backups: [] });
+  assert.deepEqual((await start()).preferences.roots, custom);
+  const failedMigration = { id: randomUUID(), kind: "migrate", target: marker, language: "en" };
+  storage.writeStoragePreferences(file, { version: 1, roots, backups: [], failedMigration });
+  assert.deepEqual((await start()).preferences.failedMigration, failedMigration);
+  storage.writeStoragePreferences(file, { version: 1, roots, backups: [] });
+  await rm(roots.data, { recursive: true });
+  harness.messageResponses.push(2);
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(harness.messageBoxes.at(-1).type, "warning");
+  assert.equal(await exists(join(target, storage.STORAGE_PREFERENCE_FILE)), false);
+  assert.equal(await exists(join(marker, "data")), false);
+});
+
+test("portable activation waits for existing installation maintenance", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const preferencesFile = join(anchor, storage.STORAGE_PREFERENCE_FILE);
+  storage.writeStoragePreferences(preferencesFile, {
+    version: 1, roots, backups: [], pending: { id: randomUUID(), kind: "cache", language: "en" },
+  });
+  await mkdir(join(target, "portable-data"));
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await exists(join(target, storage.STORAGE_PREFERENCE_FILE)), false);
+  assert.equal(JSON.parse(await readFile(preferencesFile, "utf8")).pending, undefined);
+  const next = await start();
+  assert.equal(next.preferences.roots.data, join(target, "portable-data/data"));
+  assert.equal(next.preferences.pending, undefined);
+});
+
+test("portable storage moves with the launcher, without the installation pointer or its jobs", async (t) => {
+  const { root, target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const installed = await put(join(anchor, storage.STORAGE_PREFERENCE_FILE), JSON.stringify({ version: 1, roots, backups: [] }));
+  await mkdir(join(target, "portable-data"));
+  const first = await storage.prepareStorage(roots.data, false, target);
+  assert.ok((await lstat(first.agentDir)).isDirectory());
+  assert.ok((await lstat(first.agentsDir)).isDirectory());
+  const data = join(target, "portable-data/data");
+  assert.equal(first.preferences.roots.data, data);
+  assert.equal(first.agentDir, join(target, "portable-data/agent"));
+  assert.deepEqual(harness.paths, [["sessionData", join(target, "portable-data/browser")]]);
+  const pointer = join(target, storage.STORAGE_PREFERENCE_FILE);
+  const saved = JSON.parse(await readFile(pointer, "utf8"));
+  assert.deepEqual(saved.roots, { data: "portable-data/data", browser: "portable-data/browser" });
+  assert.deepEqual(await readFile(installed, "utf8"), JSON.stringify({ version: 1, roots, backups: [] }));
+  await put(join(data, "sessions/example"), "chat");
+  await put(join(first.agentsDir, "skills/example/SKILL.md"), "skill");
+  storage.writeStoragePreferences(first.file, { ...first.preferences, pending: { id: randomUUID(), kind: "cache", language: "en" } });
+  const moved = join(root, "different path");
+  await rename(target, moved);
+  resetHarness(join(root, "new installation"));
+  harness.hostError = new Error("unable to rebase");
+  await assert.rejects(storage.prepareStorage(roots.data, false, moved), (error) => error === exitSignal);
+  const movedData = join(moved, "portable-data/data");
+  assert.deepEqual(harness.hostCalls, [["--rebase-portable-data", data, movedData]]);
+  assert.equal(JSON.parse(await readFile(join(movedData, ".pi-portable-origin.json"), "utf8")).data, data);
+  harness.hostError = null;
+  const next = await storage.prepareStorage(roots.data, false, moved);
+  await storage.prepareStorage(roots.data, false, moved);
+  assert.equal(harness.hostCalls.length, 2, "retry once and persist the new prefix");
+  assert.equal(next.preferences.pending, undefined);
+  assert.equal(await readFile(join(next.agentsDir, "skills/example/SKILL.md"), "utf8"), "skill");
+  assert.equal(await readFile(join(next.preferences.roots.data, "sessions/example"), "utf8"), "chat");
+  assert.equal(next.preferences.roots.browser, join(moved, "portable-data/browser"));
+  assert.equal(next.agentDir, join(moved, "portable-data/agent"));
+  const explicit = await storage.prepareStorage(roots.data, true, moved);
+  assert.equal(explicit.preferences.roots.data, roots.data);
+  assert.equal(explicit.agentDir, undefined);
+});
+
+test("portable startup adopts a local v1 pair but never imports backup removal authority", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const existing = { data: join(target, ".pi-desktop/data"), browser: join(target, ".pi-desktop/browser") };
+  await mkdir(join(target, "portable-data"));
+  await mkdir(existing.data, { recursive: true });
+  await mkdir(existing.browser);
+  const file = join(target, storage.STORAGE_PREFERENCE_FILE);
+  storage.writeStoragePreferences(file, { version: 1, roots: existing, backups: [roots] });
+  const next = await storage.prepareStorage(roots.data, false, target);
+  assert.deepEqual(next.preferences.roots, existing);
+  assert.deepEqual(next.preferences.backups, []);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).roots.data, ".pi-desktop/data");
+});
+
+test("portable storage rejects a linked marker and a missing marker for an existing profile", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  const marker = join(target, "portable-data");
+  await symlink(roots.data, marker, process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await exists(join(roots.data, "data")), false);
+  await rm(marker);
+  await mkdir(marker);
+  await start();
+  await rename(marker, join(target, "disconnected"));
+  await assert.rejects(start(), (error) => error === exitSignal);
+});
+
+test("portable pointers cannot request cleanup, escape the launcher or recreate missing data", async (t) => {
+  const { target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  await mkdir(join(target, "portable-data"));
+  const first = await storage.prepareStorage(roots.data, false, target);
+  const file = join(target, storage.STORAGE_PREFERENCE_FILE);
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const start = () => storage.prepareStorage(roots.data, false, target);
+  for (const invalid of [
+    { ...saved, pending: { kind: "backup", id: randomUUID(), language: "en" } },
+    { ...saved, roots },
+    { ...saved, roots: { data: "../data", browser: "../browser" } },
+    { ...saved, roots: { data: "C:data", browser: "C:browser" } },
+  ]) {
+    await writeFile(file, JSON.stringify(invalid));
+    await assert.rejects(start(), (error) => error === exitSignal);
+  }
+  await writeFile(file, JSON.stringify(saved));
+  await rm(first.preferences.roots.data, { recursive: true });
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await exists(first.preferences.roots.data), false);
+  assert.equal(harness.windows.length, 0);
+});
+
+test("portable Settings migration publishes the new location only after a verified copy", async (t) => {
+  const { root, target, anchor, roots } = await fixture(t);
+  resetHarness(anchor);
+  const launcher = join(root, "app");
+  await mkdir(join(launcher, "portable-data"), { recursive: true });
+  const start = () => storage.prepareStorage(roots.data, false, launcher);
+  const first = await start();
+  await put(join(first.preferences.roots.data, "sessions/a"), "portable");
+  const file = join(launcher, storage.STORAGE_PREFERENCE_FILE);
+  const original = await readFile(file, "utf8");
+  const invoke = registerHandlers();
+  for (const path of [first.agentDir, join(first.agentsDir, "nested")]) {
+    harness.selection = path;
+    await invoke("storageChoose");
+    await assert.rejects(invoke("storageMigrate", { path, language: "en" }), /separate/);
+  }
+  assert.equal(await exists(join(first.agentsDir, "nested")), false);
+  harness.selection = target;
+  await invoke("storageChoose");
+  await invoke("storageMigrate", { path: target, language: "en" });
+  assert.equal(await readFile(file, "utf8"), original);
+  harness.hostError = new Error("relocation failed");
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(await readFile(file, "utf8"), original);
+  const failed = await start();
+  assert.deepEqual(failed.preferences.roots, first.preferences.roots);
+  assert.equal(failed.preferences.failedMigration.target, target);
+  harness.hostError = null;
+  await invoke("storageChoose");
+  await invoke("storageMigrate", { path: target, language: "en" });
+  await assert.rejects(start(), (error) => error === exitSignal);
+  const next = await start();
+  assert.equal(next.agentDir, first.agentDir);
+  assert.equal(next.agentsDir, first.agentsDir);
+  assert.deepEqual(next.preferences.backups, [first.preferences.roots]);
+  storage.writeStoragePreferences(join(anchor, storage.STORAGE_PREFERENCE_FILE), {
+    version: 1, roots: first.preferences.roots, backups: [],
+  });
+  await invoke("storageRemoveBackup", { language: "en" });
+  await assert.rejects(start(), (error) => error === exitSignal);
+  const protectedProfile = await start();
+  assert.match(protectedProfile.preferences.lastError, /overlaps active storage/);
+  assert.deepEqual(protectedProfile.preferences.backups, [first.preferences.roots]);
+  assert.equal(await readFile(join(first.preferences.roots.data, "sessions/a"), "utf8"), "portable");
+  resetHarness(join(root, "another machine"));
+  await assert.rejects(start(), (error) => error === exitSignal);
+  assert.equal(next.preferences.roots.data, join(target, "data"));
+  assert.equal(await readFile(join(target, "data/sessions/a"), "utf8"), "portable");
+  assert.equal(JSON.parse(await readFile(file, "utf8")).roots.browser, join(target, "browser"));
+});
 
 test("missing default data prompts before creating a fresh profile and normalizes its pointer", { timeout: 60_000 }, async (t) => {
   const value = await fixture(t, { dataMissing: true }); resetHarness(value.anchor);
@@ -243,14 +601,23 @@ test("cold migration copies real data, verifies hashes, preserves secret permiss
   await put(join(value.roots.browser, "Local Storage/leveldb/test.ldb"), "browser state");
   await put(join(value.roots.browser, storage.STORAGE_PREFERENCE_FILE), "bootstrap pointer");
   for (const name of installLockNames) await put(join(value.roots.browser, name), "installation lock");
+  await put(join(value.anchor, storage.PORTABLE_JOURNALS, "local.json"));
+  await put(join(value.roots.data, storage.PORTABLE_ORIGIN), "local identity");
+  await put(join(value.roots.data, "nested", storage.PORTABLE_ORIGIN), "user file");
   const events = []; const relocations = [];
   const next = await migrate(value, { progress: (event) => events.push(event), relocate: async (...roots) => relocations.push(roots) });
+  assert.equal(await exists(join(next.data, storage.PORTABLE_ORIGIN)), false);
+  assert.equal(await readFile(join(next.data, "nested", storage.PORTABLE_ORIGIN), "utf8"), "user file");
   assert.equal(hash(await readFile(join(next.data, "sessions/chat.jsonl"))), hash(payload));
-  assert.equal((await lstat(join(next.data, "secrets.json"))).mode & 0o777, 0o600);
-  assert.equal((await lstat(next.data)).mode & 0o777, 0o700);
+  // Node's Windows stat mode describes the read-only attribute, not the file ACL.
+  if (process.platform !== "win32") {
+    assert.equal((await lstat(join(next.data, "secrets.json"))).mode & 0o777, 0o600);
+    assert.equal((await lstat(next.data)).mode & 0o777, 0o700);
+  }
   assert.equal(await readFile(join(next.browser, "Local Storage/leveldb/test.ldb"), "utf8"), "browser state");
   assert.equal(await exists(join(next.browser, storage.STORAGE_PREFERENCE_FILE)), false);
   for (const name of installLockNames) assert.equal(await exists(join(next.browser, name)), false);
+  assert.equal(await exists(join(next.browser, storage.PORTABLE_JOURNALS)), false);
   assert.equal(await readFile(join(value.roots.data, "sessions/chat.jsonl")).then(hash), hash(payload));
   assert.deepEqual(relocations, [[value.roots.data, next.data]]);
   assert.deepEqual([...new Set(events.map((event) => event.stage))], ["scanning", "copying", "verifying", "relocating", "complete"]);
@@ -434,12 +801,14 @@ test("backup removal protects active storage and the installation bootstrap anch
   await put(join(value.roots.data, "old-session"), "old");
   await put(join(value.anchor, storage.STORAGE_PREFERENCE_FILE), "pointer");
   for (const name of installLockNames) await put(join(value.anchor, name), "lock");
+  const journal = await put(join(value.anchor, storage.PORTABLE_JOURNALS, "local.json"));
   await put(join(value.anchor, "Local Storage/old"), "old browser");
   await assert.rejects(storage.removeBackups([active], active, value.anchor), /active storage/);
   await storage.removeBackups([value.roots], active, value.anchor);
   assert.equal(await exists(value.roots.data), false);
   assert.equal(await readFile(join(value.anchor, storage.STORAGE_PREFERENCE_FILE), "utf8"), "pointer");
   for (const name of installLockNames) assert.equal(await readFile(join(value.anchor, name), "utf8"), "lock");
+  assert.equal(await exists(journal), true);
   assert.equal(await exists(join(value.anchor, "Local Storage/old")), false);
   assert.equal(await readFile(join(active.data, "session"), "utf8"), "active");
 });
@@ -469,7 +838,7 @@ test("storage preferences round-trip pending work atomically and reject malforme
   const preferences = { version: 1, roots: value.roots, backups: [], pending: { id: randomUUID(), kind: "migrate", target: value.target, language: "en" } };
   storage.writeStoragePreferences(file, preferences);
   assert.deepEqual(storage.readStoragePreferences(file, value.roots), preferences);
-  assert.equal((await lstat(file)).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await lstat(file)).mode & 0o777, 0o600);
   await writeFile(file, JSON.stringify({ ...preferences, roots: { data: "relative", browser: value.anchor } }));
   assert.throws(() => storage.readStoragePreferences(file, value.roots), /Invalid storage preferences/);
 });

@@ -13,13 +13,22 @@ mod tests;
 
 pub fn run_cli() -> Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.first().is_none_or(|arg| arg != "--relocate-data") {
+    let Some(command) = args.first() else {
+        return Ok(false);
+    };
+    if command != "--relocate-data" && command != "--rebase-portable-data" {
         return Ok(false);
     }
     if args.len() != 3 {
-        bail!("usage: pi-desktop-host-core --relocate-data <old-root> <copied-root>");
+        bail!("expected a previous data root and a destination root");
     }
-    relocate(Path::new(&args[1]), Path::new(&args[2]))?;
+    let source = Path::new(&args[1]);
+    let destination = Path::new(&args[2]);
+    if command == "--rebase-portable-data" {
+        rebase_portable(source, destination)?;
+    } else {
+        relocate(source, destination)?;
+    }
     Ok(true)
 }
 
@@ -292,6 +301,32 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
     {
         bail!("relocation roots must be disjoint");
     }
+    rewrite_profile(source, canonical_source, destination)
+}
+
+/// The previous drive may be gone or reassigned. Never open or canonicalize it.
+/// Only rewrite structured fields in this profile, before starting any writer.
+fn rebase_portable(source: &Path, destination: &Path) -> Result<()> {
+    for path in [source, destination] {
+        if !path.is_absolute()
+            || path.file_name() != Some(std::ffi::OsStr::new("data"))
+            || path.components().any(|part| part == Component::ParentDir)
+        {
+            bail!("invalid portable data root");
+        }
+    }
+    if source.starts_with(destination) || destination.starts_with(source) {
+        bail!("portable data roots must be disjoint");
+    }
+    if !regular_directory(destination)?
+        || !regular_file(&destination.join(".pi-portable-origin.json"))?
+    {
+        bail!("missing portable data root");
+    }
+    rewrite_profile(source, source.to_path_buf(), destination)
+}
+
+fn rewrite_profile(source: &Path, canonical_source: PathBuf, destination: &Path) -> Result<()> {
     let roots = Roots {
         source: source.to_path_buf(),
         // Project repositories strip Windows verbatim prefixes and normalize
