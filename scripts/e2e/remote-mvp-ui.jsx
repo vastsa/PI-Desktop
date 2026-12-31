@@ -6,7 +6,7 @@ import { IPC } from "@pi-desktop/shared";
 import { loadRendererResources } from "../../apps/desktop/src/lib/renderer-catalogs";
 import { applyAppLanguage } from "../../apps/desktop/src/lib/renderer-language";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
-import { RemoteHostSessions } from "../../apps/desktop/src/components/settings/RemoteHostSessions";
+import { RemoteHostSessions } from "../../apps/desktop/test/fixtures/RemoteHostSessions";
 import { AgentSkillsPage } from "../../apps/desktop/src/components/settings/AgentSkillsPage";
 import { RemoteHostsPage } from "../../apps/desktop/src/components/settings/RemoteHostsPage";
 import { ChatSurface } from "../../apps/desktop/src/components/ChatSurface";

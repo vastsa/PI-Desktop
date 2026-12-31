@@ -1,6 +1,6 @@
 import type { RemoteHostSummary, SessionSummary } from "@pi-desktop/shared";
-import { api } from "./api";
-import { safeSessionSummary } from "./remote-session-safety";
+import { api } from "../../src/lib/api";
+import { safeSessionSummary } from "../../src/lib/remote-session-safety";
 
 export type RemoteHostView = {
   busy: boolean;
