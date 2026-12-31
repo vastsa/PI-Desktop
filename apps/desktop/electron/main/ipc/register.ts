@@ -1,15 +1,11 @@
 import { registerSessionConfigureIpc } from "./session-configure-ipc";
 import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
-import { dialog, safeStorage, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
-import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
-import type { AgentHostBridge } from "../agent-host-bridge";
-import type { AgentSidecar } from "../agent-sidecar";
-import type { HostProcess } from "../host-process";
-import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
+import { dialog, safeStorage, shell, type IpcMainInvokeEvent } from "electron";
+import { err, ErrorCodes, IPC, ok, type ModelInfo, type Result } from "@pi-desktop/shared";
+import { ROUTE_LOCAL } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
-import type { SessionSkillScopes } from "../runtime/session-skill-scopes";
 import { markComposerReferences } from "../session-references";
 import { registerAgentIpc } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
@@ -17,7 +13,6 @@ import { registerDiagnosticsIpc } from "./diagnostics-ipc";
 import { registerStartupAnimationIpc } from "./startup-animation-ipc";
 import { registerMarketIpc } from "./market-ipc";
 import { registerMcpIpc } from "./mcp-ipc";
-import type { McpOAuthManager } from "../mcp-oauth";
 import { searchMcpMarket } from "../mcp-registry-catalog";
 import { registerNotificationIpc } from "./notification-ipc";
 import { registerPluginIpc } from "./plugin-ipc";
@@ -28,8 +23,6 @@ import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
 import { registerExpertsIpc } from "./experts-ipc";
-import type { ExpertServices } from "../experts";
-import type { ModeServices } from "../runtime/mode-services";
 import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { resolveSessionCapabilityTarget } from "../runtime/provider-catalog";
 import { registerProviderIpc } from "./provider-ipc";
@@ -54,64 +47,13 @@ import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
 import { registerVoiceIpc } from "./voice-ipc";
 import { registerLiveVoiceIpc } from "./live-voice-ipc";
-import type { LiveCallService } from "../live-voice/call-service";
-import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
-import type { LiveVoiceWidget } from "../live-voice/widget-window";
+import type { RegisterIpcDependencies } from "./register-dependencies";
 import type { IpcRegistrar } from "./types";
-import type { createTraySessions } from "../tray-sessions";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
 import { tapInvoke } from "../racp-host/tap";
 
-export type RegisterIpcDependencies = {
-  subagentContinuations?: import("../runtime/subagent-handoff").DeliveryView;
-  isQuitting: () => boolean;
-  ipcMain: IpcMain;
-  getMainWindow: () => BrowserWindow | null;
-  getHost: () => HostProcess | null;
-  /** Push the live computer-use grant to the renderer's indicator. */
-  publishComputerGrant: (grant: import("@pi-desktop/shared").ComputerGrantView | null) => void;
-  traySessions: ReturnType<typeof createTraySessions>;
-  getSidecar: () => AgentSidecar | null;
-  getAgentHostBridge: () => AgentHostBridge | null;
-  /**
-   * Resolves the remote backend router once it exists. Renderer IPC calls whose
-   * session is owned by a paired remote host are forwarded through it; every
-   * other call — including all internal invokes — runs the local handler
-   * unchanged. Null until the router is wired (and in tests).
-   */
-  getBackendRouter?: () => BackendRouter | null;
-  getNotificationViewingSessionId: () => string | null;
-  setNotificationViewingSessionId: (sessionId: string | null) => void;
-  setCacheWarmingViewingSession: (sessionId: string | null) => void;
-  applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
-  /** The session on screen, as the shell reported it (plugin `session:activated`). */
-  setActivePluginSession: (
-    next: { sessionId: string; projectPath: string | null } | null,
-  ) => void;
-  /** The shell's answer to a composer suggestion it was offered (ADR 0333). */
-  settleComposerSuggestion: (answer: ComposerSuggestionAnswer) => boolean;
-  dropPluginFile: (payload: unknown) => Promise<import("@pi-desktop/shared").ComposerPastedFile | null>;
-  activeUserSubagentDocuments: (...args: any[]) => Promise<any>;
-  disabledBuiltinSubagents: () => Promise<string[]>;
-  disabledBuiltinSkills: () => Promise<string[]>;
-  /** Host activation plus the inline-visualization switch, for runtime consumers. */
-  runtimeDisabledBuiltinSkills: () => Promise<string[]>;
-  completionNoticeTurns: Set<string>;
-  /** The Skill sources each admitted turn published (ADR remote-project-skills). */
-  skillScopes: SessionSkillScopes;
-  /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
-  modeServices: ModeServices;
-  expertServices?: ExpertServices;
-  liveCallService?: LiveCallService;
-  liveRemoteCallers?: import("../live-voice/remote-callers").LiveRemoteCallers;
-  liveVoiceWidget?: LiveVoiceWidget;
-  restartForStorage: () => void;
-  mcpOAuth?: McpOAuthManager;
-  markLifecycleDialogRendererReady: (window: BrowserWindow) => boolean;
-  respondLifecycleDialog: (senderWindowId: number, requestId: unknown, choice: LifecycleDialogChoice) => boolean;
-  [name: string]: any;
-};
+export type { RegisterIpcDependencies } from "./register-dependencies";
 
 function wrap<T>(fn: () => Promise<T>): Promise<Result<T>> {
   return fn()
