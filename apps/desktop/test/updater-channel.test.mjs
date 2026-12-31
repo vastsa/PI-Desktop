@@ -204,11 +204,25 @@ test("preview skips unfinished tags and picks up the newest one once published",
   assert.equal((await controller.check({ manual: true })).availableVersion, "0.16.1-beta.3");
 });
 
+for (const version of ["0.16.1", "0.16.2-beta.1"]) {
+  test(`preview skips an unfinished stable tag and offers ${version}`, async (context) => {
+    const tags = ["v0.16.2", `v${version}`];
+    const { controller } = githubPreview(context, tags, {
+      [`v${version}/latest-mac.yml`]: manifest(version),
+    });
+
+    const state = await controller.check({ manual: true });
+    assert.equal(state.status, "available");
+    assert.equal(state.availableVersion, version);
+  });
+}
+
 test("preview keeps the missing manifest error if no release is ready", async (context) => {
-  const { controller } = githubPreview(context, ["v0.16.1-beta.1"], {});
+  const { controller } = githubPreview(context, ["v0.16.2", "v0.16.2-beta.1"], {});
   await assert.rejects(controller.check({ manual: true }), {
     code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",
   });
+  assert.equal(controller.getState().status, "error");
 });
 
 test("preview does not skip failed requests or invalid manifests", async (context) => {

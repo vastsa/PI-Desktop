@@ -878,7 +878,8 @@
   `allowPrerelease = false`, so only the latest published release is offered.
   The preview channel sets `allowPrerelease = true` with the `beta` provider
   channel. When `beta*.yml` returns 404, it tries the same tag's `latest*.yml`.
-  If both return 404, it offers the previous ready release without an error.
+  If both return 404, it continues to the first ready stable or beta release,
+  even when the unfinished tag is a stable release.
   The next check offers the new beta once its manifest is published. Other
   request failures and invalid manifests still surface as errors. The choice
   survives the restart. Neither program offers a downgrade:
@@ -887,6 +888,10 @@
   a check that was in flight is superseded, its download cancelled, and the
   channel's discovery replaces the old notice. No IPC channel is added and the
   renderer still cannot supply a feed URL.
+- **No ready candidates**: With preview enabled, limit the Atom feed to one
+  stable tag and one beta tag. Return 404 for `beta*.yml` and `latest*.yml` on
+  each tag. A manual check fails with `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`;
+  Settings shows an error rather than reporting that the app is up to date.
 - **Specs linked**: `04-ux/09-interaction-patterns.md` §1.9,
   `03-runtime/07-process-model.md`, `05-security/01-security.md`,
   `08-meta/decisions-log.md` (D692), ADR 0022
