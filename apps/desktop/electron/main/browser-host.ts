@@ -417,6 +417,7 @@ export class BrowserHost {
       if (!current()) return null;
       page.navigating = false;
       page.started = false;
+      this.stopIdleSweepIfUnused();
       page.state = { url: target, title: "", isLoading: false, canGoBack: false,
         canGoForward: false, loadError: error instanceof Error ? error.message : String(error) };
       this.publishPage(page);
@@ -431,6 +432,7 @@ export class BrowserHost {
       if (!current()) return null;
       page.navigating = false;
       page.started = false;
+      this.stopIdleSweepIfUnused();
       page.state = { url: target, title: "", isLoading: false, canGoBack: false,
         canGoForward: false, loadError: error instanceof Error ? error.message : String(error) };
       this.publishPage(page);
@@ -442,6 +444,7 @@ export class BrowserHost {
     page.started = state !== null;
     page.usedAt = this.now();
     if (state) this.scheduleIdleSweep();
+    else this.stopIdleSweepIfUnused();
     page.state = state ?? page.pane.getState();
     this.locations.set(page.key, state?.url || target);
     if (!state && !page.state?.loadError) {
@@ -540,7 +543,10 @@ export class BrowserHost {
       page.released = true;
       released += 1;
     }
-    if (released) console.info(`Browser released ${released} idle hidden page(s)`);
+    if (released) {
+      this.stopIdleSweepIfUnused();
+      console.info(`Browser released ${released} idle hidden page(s)`);
+    }
     return released;
   }
 
@@ -548,6 +554,15 @@ export class BrowserHost {
     if (this.idleSweep) return;
     this.idleSweep = setInterval(() => this.releaseIdlePages(), IDLE_BROWSER_SWEEP_MS);
     this.idleSweep.unref?.();
+  }
+
+  // Retained URLs have no guest to release. The next successful navigation
+  // (including a restore in another session) will arm a new sweep.
+  private stopIdleSweepIfUnused(): void {
+    if (!this.idleSweep) return;
+    for (const page of this.pages.values()) if (page.started) return;
+    clearInterval(this.idleSweep);
+    this.idleSweep = null;
   }
 
   private stateFor(page: BrowserPage): BrowserState | null {
@@ -702,6 +717,7 @@ export class BrowserHost {
     if (page) {
       this.elementPick.cancel(page);
       this.pages.delete(key);
+      if (page.started) this.stopIdleSweepIfUnused();
       page.navigationVersion += 1;
       page.cdp.detach(page.pane.getWebContents() ?? undefined);
       page.pane.dispose();
@@ -743,14 +759,13 @@ export class BrowserHost {
         this.unavailableError("Browser view was closed before it became visible."),
       );
     }
-    if (this.idleSweep) clearInterval(this.idleSweep);
-    this.idleSweep = null;
     for (const page of this.pages.values()) {
       page.navigationVersion += 1;
       page.cdp.detach(page.pane.getWebContents() ?? undefined);
       page.pane.dispose();
     }
     this.pages.clear();
+    this.stopIdleSweepIfUnused();
     this.locations.clear();
     this.selectedTabs.clear();
     this.connectedTabs.clear();

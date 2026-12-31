@@ -625,12 +625,10 @@ export async function turnProcessProbe() {
       const rise = committedExcerpt?.getAnimations()[0];
       check(rise?.effect?.getComputedTiming().activeDuration === 300,
         "the excerpt rises once when it appears");
-      // The label carries the live cue too: the whole-word sweep runs while this
-      // row is the reasoning the turn is producing.
       check(shimmer()?.getAttribute("data-active") === "true" &&
-        getComputedStyle(shimmer()?.querySelector<HTMLElement>(".text-shimmer-peak") ?? liveRow()!).animationName ===
-          "text-shimmer-sweep",
-        "the live label sweeps while the reasoning streams");
+        getComputedStyle(shimmer()!).animationName === "status-text-pulse" &&
+        shimmer()?.textContent === i18n.t("chat.thinking"),
+        "a single readable label pulses while reasoning streams");
       thinking(text + "尾部内容");
       check(excerptTimers.size === 1 && excerpt() === committedExcerpt,
         "the next delta waits for its own window instead of repainting");
@@ -695,7 +693,7 @@ export async function turnProcessProbe() {
         Array.from(painted()).length <= replacement.length + 5 &&
         excerpt()?.getAnimations().length === 0 &&
         shimmer()?.getAttribute("data-active") === "false",
-        "the restored settled excerpt keeps the newest reasoning and the label stops sweeping");
+        "the restored settled excerpt keeps the newest reasoning and the label stops pulsing");
       assert(settledHeader, "missing restored disclosure");
       container.style.width = "244px";
       await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));

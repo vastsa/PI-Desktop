@@ -57,6 +57,8 @@ try {
       "@pi-desktop/shared": join(root, "packages/shared/src/index.ts"),
       "@pi-desktop/i18n": join(root, "packages/i18n/src/index.ts"),
       react: join(root, "apps/desktop/node_modules/react"),
+      // Keep production behavior but enable Profiler commit counts in this fixture.
+      "react-dom/client": join(root, "apps/desktop/node_modules/react-dom/profiling.js"),
       "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
       i18next: join(root, "apps/desktop/node_modules/i18next"),
       "react-i18next": join(root, "apps/desktop/node_modules/react-i18next"),

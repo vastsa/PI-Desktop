@@ -89,6 +89,9 @@ Status: Automated (unit / component / Electron E2E):
 - Close the entry locally and switch twice: it stays closed there, not elsewhere.
   Close the final entry in A. A fresh same-project C still gets the tab with a
   collapsed dock; a session in another project does not.
+- Updating the local session message count twenty times does not commit the
+  unchanged launcher. Switching the same session to a remote source replaces
+  the local view; an unresolved remote id never displays local tools.
 - Automated path: `node scripts/e2e-project-file-manager-tab.mjs`.
 
 ## E2E-SIDEBAR-upgrade-layout-recovery

@@ -1168,7 +1168,7 @@
   snapshot. Invalid or unauthorized writes do not mutate or emit. TodoDock
   renders plain text, separates collapsed progress from the current item,
   uses glyph status marks in a flat expanded list, does not take focus,
-  strikes through completed task text, sweeps a light band across the working
+  strikes through completed task text, pulses the opacity of the working
   step's text only (the header line while collapsed, its row while expanded),
   resets expansion on session changes,
   lists every ordered row with the dock's

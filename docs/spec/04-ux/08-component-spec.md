@@ -1158,7 +1158,7 @@ the width the row actually has, and a dropped start is marked with an ellipsis, 
 resizing the column refits it. The excerpt rises once when it appears and stays
 still between commits. When reasoning settles the header keeps the newest
 reasoning without motion. While the reasoning streams, the `Thinking` label
-carries a whole-word shimmer: it is the live cue that does not depend on the
+carries a whole-word opacity pulse: the live cue does not depend on the
 excerpt changing, and it stops when the reasoning settles or the row opens.
 Opening the row hands the text to the body: the excerpt keeps its slot but is not
 painted, so nothing repeats and the caret does not move.
@@ -2652,7 +2652,10 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   remains formatted; a message above the full-source bound stays verbatim after
   streaming ends. The visible localized notice explains the display downgrade.
   Searchable/copyable source and source offsets continue to use the complete
-  message. Smooth text release stops above 32 Ki code units. Shiki returns to
+  message. Smooth text release stops above 32 Ki code units. An unfocused or
+  hidden window displays received text immediately, without the blinking
+  cursor or intermediate reveal frames. Refocusing resumes smoothing only for
+  new text; completion, errors and cancellation still flush immediately. Shiki returns to
   plain text before splitting when code exceeds 100,000 code units, 800 lines,
   or a 2,000-code-unit line; tool output uses the same guard. Tool text blocks
   longer than 32 Ki code units show one UTF-16-safe page at a time, with a
@@ -3709,14 +3712,10 @@ reasoning-level control.
   chrome. Completed task text is struck through and muted; cancelled rows are
   muted; the in-progress row remains primary and medium-weight. Each status
   symbol has a localized accessible name, and each row renders plain text.
-- The only motion is a light band sweeping across the text of the step that is
-  currently working. It is painted into the text itself
-  (`-webkit-background-clip: text`), so no row changes shape, gains a fill, or
-  reserves space for it. Exactly one string carries it at a time: the collapsed
-  header's current-item line while collapsed, and the in-progress row while
-  expanded. The list stays mounted behind the disclosure, so the collapsed
-  state must not sweep the same text twice. A `prefers-reduced-motion` user
-  gets flat primary ink instead of a frozen band.
+- Only the visible in-progress string pulses, using opacity alone: the
+  header's current item when collapsed, the in-progress row when expanded.
+  The mounted but hidden list must not animate the same text twice. Reduced
+  motion leaves the primary text at full opacity.
 - Renderer snapshots are keyed by session id. A `todos.changed` event with an
   older or equal revision is ignored. Session activation and host recovery
   re-read the authoritative snapshot, including already cached checklists; a

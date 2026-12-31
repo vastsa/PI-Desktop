@@ -7,6 +7,7 @@ import {
   type UiMessage,
 } from "@pi-desktop/shared";
 import { api } from "../../../lib/api";
+import { useElapsedClock } from "../../../hooks/use-elapsed-clock";
 import {
   calculateSessionTimingBreakdown,
   calculateSessionTiming,
@@ -59,14 +60,7 @@ export function useSessionTiming({
   const historyKey = `${sessionId ?? ""}:${messageStart}:${session?.updatedAt ?? ""}`;
   const historyCache = useRef(new Map<string, CachedSessionTiming>());
   const [historyLoad, setHistoryLoad] = useState<HistoryLoadState>();
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!enabled) return;
-    setNow(Date.now());
-    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(interval);
-  }, [enabled]);
+  const now = useElapsedClock(enabled);
 
   useEffect(() => {
     if (!enabled || !sessionId || !hasMoreBefore || messageStart <= 0) return;

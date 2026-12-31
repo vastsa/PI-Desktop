@@ -95,6 +95,11 @@ async function checkMotion(win, sink) {
   const resumed = await loops();
   assert.equal(resumed.length, inactive.length);
   assert.ok(resumed.every(a => a.rate === 1 && a.start === 0 && a.delay % 100 === 0), "refocus realigns all loops");
+  const labels = await evaluate(`document.getAnimations().filter(a => a.animationName === 'status-text-pulse')
+    .map(a => a.effect.getKeyframes().map(frame => ({ opacity: Number(frame.opacity),
+      paintsBackground: Object.keys(frame).some(key => key.startsWith('background')) })))`);
+  assert.equal(labels.length, 2);
+  assert.ok(labels.every(frames => frames.every(frame => frame.opacity >= 0.7 && !frame.paintsBackground)));
   const debuggerApi = win.webContents.debugger;
   debuggerApi.attach();
   try {
@@ -103,7 +108,8 @@ async function checkMotion(win, sink) {
     });
     await paint();
     assert.ok((await loops()).every(a => a.rate === 0), "reduced motion stops remaining status loops");
-    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.text-shimmer-base')).opacity`), "1");
+    assert.equal(await evaluate(`['.text-shimmer','.todo-dock-shimmer'].every(selector =>
+      getComputedStyle(document.querySelector(selector)).opacity === '1')`), true);
   } finally {
     debuggerApi.detach();
   }
