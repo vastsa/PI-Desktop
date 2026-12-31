@@ -374,6 +374,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C — Conversation & stream (disclosure reading position) | E2E-CHAT-disclosure-toggle-keeps-reading-position |
 | E — Tools & permissions (disclosure reading position) | E2E-CHAT-disclosure-toggle-keeps-reading-position |
 | D (surfaces) / Quality — Remote-host Add and Pair form disclosure | E2E-REMOTE-HOST-settings-compact-inventory |
+| A / E — WebUI and remote host localization (M6+) | [E2E-RACP-renderer-locales](e2e/live-and-remote.md#e2e-racp-renderer-locales-webui-and-remote-controls-follow-the-app-language) |
 | E — Tools & permissions (capability level move) | E2E-CAPABILITY-move-across-levels |
 | F — Persistence (capability level move) | E2E-CAPABILITY-move-across-levels |
 | Quality (capability level move) | E2E-CAPABILITY-move-across-levels |

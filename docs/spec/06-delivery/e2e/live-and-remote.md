@@ -1247,6 +1247,25 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   roles. Operating a real window stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-renderer-locales: WebUI and remote controls follow the app language
+
+- **Preconditions:** Isolated Desktop settings and remote host fixtures, plus a
+  paired browser with Full control. No external SSH connection is required.
+- **Steps:** Switch through all shipped languages with LAN and Public WebUI
+  settings and remote host history open. In German, browse a remote folder
+  outside the allowed root. With Traditional Chinese selected, open Settings
+  in the paired browser and navigate to Remote hosts.
+- **Expected:** Both access switches and the reconnect and refresh actions use
+  the selected language without a reload. The folder field and access denial
+  use German. Both the browser’s back link and the host’s reconnect action use
+  Traditional Chinese, not Simplified Chinese or English.
+- **Specs linked:** `04-ux/02-i18n-english-first.md` §6.11.
+- **Acceptance:** A (core shell), E (permissions).
+- **Milestone:** M6+.
+- **Status:** Automated by `lan-webui-settings-user-path.test.mjs`,
+  `remote-project-dialog-user-path.test.mjs`, `pnpm test:e2e:remote-mvp-ui`
+  and `pnpm test:e2e:lan-webui`.
+
 ### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
 
 - **Preconditions:** A paired phone with Full control, a storage bucket and a machine

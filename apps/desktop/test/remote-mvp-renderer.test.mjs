@@ -27,18 +27,17 @@ await build({
     import { renderToStaticMarkup } from 'react-dom/server';
     import i18n from 'i18next';
     import { initReactI18next } from 'react-i18next';
-    import { remoteEn } from './apps/desktop/src/locales/remote';
+    import { loadRendererResources } from './apps/desktop/src/lib/renderer-catalogs';
     import { RemoteHostSessions } from './apps/desktop/src/components/settings/RemoteHostSessions';
     import { ChatSurface } from './apps/desktop/src/components/ChatSurface';
-    import { catalogs } from '@pi-desktop/i18n';
     export async function render(kind, props) {
-      await i18n.use(initReactI18next).init({lng:'en', fallbackLng:'en', resources:{en:{remote:remoteEn, translation:catalogs.en}}, interpolation:{escapeValue:false}});
+      await i18n.use(initReactI18next).init({lng:'en', fallbackLng:'en', resources:await loadRendererResources('en'), interpolation:{escapeValue:false}});
       Object.assign(useAppStore.getInitialState(), useAppStore.getState(), kind === 'host' ? {} : {sessions:[props.session], activeSessionId:props.session.id, retainedSessionIds:[props.session.id], messages:[]});
       return renderToStaticMarkup(React.createElement(kind === 'host' ? RemoteHostSessions : ChatSurface, kind === 'host' ? props : {}));
     }
   `, resolveDir: root, loader: "tsx" },
   outfile: output, bundle: true, platform: "node", format: "esm", jsx: "automatic",
-  alias: { "@pi-desktop/shared": join(root, "packages/shared/src/index.ts"), "@pi-desktop/i18n": join(root, "packages/i18n/src/index.ts"), react: join(root, "apps/desktop/node_modules/react"), "react-dom": join(root, "apps/desktop/node_modules/react-dom"), "react-i18next": join(root, "apps/desktop/node_modules/react-i18next"), i18next: join(root, "apps/desktop/node_modules/i18next") },
+  alias: { "@pi-desktop/shared": join(root, "packages/shared/src/index.ts"), "@pi-desktop/i18n": join(root, "packages/i18n/src"), react: join(root, "apps/desktop/node_modules/react"), "react-dom": join(root, "apps/desktop/node_modules/react-dom"), "react-i18next": join(root, "apps/desktop/node_modules/react-i18next"), i18next: join(root, "apps/desktop/node_modules/i18next") },
   loader: { ".css": "empty", ".gif": "dataurl", ".png": "dataurl" },
     plugins: [{ name: "fixture-vite-url", setup(builder) {
       builder.onResolve({ filter: /\?url$/ }, ({ path }) => ({ path, namespace: "fixture-url" }));

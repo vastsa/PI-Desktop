@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
@@ -15,18 +16,20 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
+import { catalogs } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
 import { ProjectCreateDialog } from "../../apps/desktop/src/components/ProjectCreateDialog";
 import { RemoteHostsPage } from "../../apps/desktop/src/components/settings/RemoteHostsPage";
 import { FilesTab } from "../../apps/desktop/src/components/workpanel/FilesTab";
 import { ProjectEditDialog } from "../../apps/desktop/src/components/ProjectEditDialog";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
-import { remoteEn } from "../../apps/desktop/src/locales/remote";
+import { loadRendererResources } from "../../apps/desktop/src/lib/renderer-catalogs";
+import { applyAppLanguage } from "../../apps/desktop/src/lib/renderer-language";
 import "../../apps/desktop/src/styles/project-create-dialog.css";
 
-await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
-  resources: { en: { translation: flattenCatalog(catalogs.en), remote: remoteEn } },
+const remoteEn = catalogs.en.remote;
+await i18n.use(initReactI18next).init({ lng: "en", fallbackLng: "en",
+  resources: await loadRendererResources("en"),
   interpolation: { escapeValue: false } });
 const calls = [];
 const unexpectedCalls = [];
@@ -118,9 +121,13 @@ window.remoteProjectProbe = async () => {
  button("Parent directory", picker()).click();
  await until(() => picker()?.querySelector(".remote-project-browser-path")?.textContent === "/home/user", "parent navigation failed");
  check(button("Parent directory", picker()).disabled, "navigation above the Host browse root was offered");
+ await applyAppLanguage("de");
+ await until(() => picker()?.querySelector("input")?.getAttribute("aria-label") === catalogs.de.remote.folderPath, "folder label did not switch to German");
  input(picker().querySelector("input"), "/home");
  picker().querySelector('form').dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
- await until(() => picker()?.querySelector('[role="alert"]')?.textContent === remoteEn.pathForbidden, "browse boundary misreported as connection failure");
+ await until(() => picker()?.querySelector('[role="alert"]')?.textContent === catalogs.de.remote.pathForbidden, "browse denial not localized in German");
+ await applyAppLanguage("en");
+ await until(() => button("Use this folder", picker()), "folder dialog did not switch back to English");
  check(button("Use this folder", picker()).disabled, "forbidden path still selectable");
  input(picker().querySelector("input"), "/missing");
  picker().querySelector('form').dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -192,7 +199,7 @@ window.remoteProjectProbe = async () => {
 test("remote host page opens a preselected remote project and creates a local project", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
-  const temp = await mkdtemp(join(root, "apps/desktop/.remote-project-ui-"));
+  const temp = await mkdtemp(join(tmpdir(), "remote-project-ui-"));
   try {
     await build({
       stdin: { contents: fixture, resolveDir: join(root, "scripts/e2e"), loader: "tsx" },

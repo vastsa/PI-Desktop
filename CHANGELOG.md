@@ -12,6 +12,10 @@
   to copy, quote or edit its text for resending, and preview images before
   sending. Supported browsers can add WebUI to the home screen.
 
+- LAN and Public WebUI settings, device pairing warnings and remote host
+  controls now follow your chosen language in all nine supported languages.
+  Traditional Chinese no longer shows Simplified Chinese on these screens.
+
 - In an empty WebUI chat, click the underlined project name or “temporarily”
   in the greeting to search and switch projects, just like on Desktop.
 

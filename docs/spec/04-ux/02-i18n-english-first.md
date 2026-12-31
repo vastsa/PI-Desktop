@@ -51,6 +51,12 @@ Catalog parity and interpolation parity are enforced across every shipped
 locale by automated tests. Adding a locale is a catalog file plus a registry
 row; the language picker reads that registry.
 
+Desktop and paired WebUI Settings expose the `lan` and `remote` catalog
+sections as named i18next namespaces (for example, `lan:web.back` and
+`remote:projectFolder`). Only the remaining sections are flattened into
+`translation`. English provides the initial fallback. All three namespaces
+must be available in the selected locale before the language switches.
+
 ## 4. Key conventions
 
 ```text
@@ -120,3 +126,7 @@ required for flat identity fields.
     Plan/Goal error codes
     have matching keys in every shipped locale; no Chat operating-mode key or
     command is shipped
+11. LAN and Public WebUI controls, pairing warnings, paired Settings navigation,
+    remote host actions, folder labels and errors follow the selected language
+    without a reload. Traditional Chinese uses its own translations rather
+    than Simplified Chinese.
