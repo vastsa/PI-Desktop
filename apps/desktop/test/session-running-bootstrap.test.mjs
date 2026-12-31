@@ -182,6 +182,30 @@ test("a new live run is retained when the bootstrap snapshot did not contain it"
   assert.equal(h.useAppStore.getState().runningSessions.running, true);
 });
 
+test("a conversation opened while startup is finishing stays open", async () => {
+  const { useAppStore } = harness();
+  let finishViews;
+  const viewsRequested = new Promise((resolve) => {
+    useAppStore.setState({
+      refreshPluginViews: () => new Promise((done) => { finishViews = done; resolve(); }),
+    });
+  });
+  const pending = useAppStore.getState().bootstrap();
+  await viewsRequested;
+  assert.equal(useAppStore.getState().ready, true, "the sidebar is already usable");
+  await useAppStore.getState().selectSession("idle");
+  finishViews();
+  await pending;
+  assert.equal(useAppStore.getState().activeSessionId, "idle");
+});
+
+test("startup without a user choice opens the empty home", async () => {
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  assert.equal(useAppStore.getState().activeSessionId, undefined);
+  assert.equal(useAppStore.getState().page, "chat");
+});
+
 test("a session list without a running snapshot remains compatible", async () => {
   const h = harness(null);
   h.useAppStore.setState({ runningSessions: {} });

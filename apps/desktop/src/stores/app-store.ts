@@ -239,6 +239,7 @@ export const useAppStore = create<AppState>((set, get) => {
     // Only the newest attempt may publish; an older in-flight one returns
     // without touching the store.
     const generation = ++bootstrapGeneration;
+    const launchIntent = sessionRuntime.beginNavigationIntent();
     let recoveredSettings: AppSettings | undefined;
     try {
       const sidebar = await restoreSidebarPreferences({
@@ -417,6 +418,9 @@ export const useAppStore = create<AppState>((set, get) => {
           branch: currentWorkspace.branch,
         });
       }
+      // The sidebar accepts clicks from `ready` on, while plugin views still load.
+      // Whatever the user opened meanwhile outranks the launch destination.
+      if (!sessionRuntime.navigationIntentIsCurrent(launchIntent)) return;
       // Codex opens an empty draft home ("What can I help you build?") rather than
       // restoring a prior transcript as the first paint. A live host plan is
       // the exception: its owning session must be visible so approval can be

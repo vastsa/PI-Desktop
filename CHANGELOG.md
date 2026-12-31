@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Opening a conversation right after launch no longer jumps back to the empty
+  home page while plugins are still loading.
+- Windows portable ZIP and EXE builds are labelled as portable again, so they
+  link to the download page instead of offering the installer's in-app update.
+
 - Dragging the sidebar edge is smoother with many sessions. Pressing Escape
   also restores both columns when the work panel lent space to the sidebar.
 
