@@ -2228,9 +2228,13 @@ About. Repeat in English and Simplified Chinese with reduced motion.
   solid theme surfaces without whole-window transparency or a strong artificial
   blur/card treatment. Sidebar collapse/expand, resize, traffic-light placement,
   and drag/no-drag hit regions remain unchanged.
-- **Specs linked**: `04-ux/08-component-spec.md` §1.7, §3.4; decisions-log D304 / D348
+- Keep a project running, add more projects and start a tool while the window
+  is unfocused. Status marks remain visible but still. Refocus to resume on a
+  shared 100 ms grid; reduced motion and settling the tasks stop the loops.
+  Run with both window surfaces. Finite transitions must still finish.
+- **Specs linked**: `04-ux/08-component-spec.md` §1.7, §3.4; `04-ux/07-ui-design-system.md` §8.7; ADR 0332
 - **Milestone**: M6
-- **Status**: Partially automated (`macos-sidebar-vibrancy.test.mjs` source contract); native visual verification Draft
+- **Status**: Partially automated (`window-background.test.mjs`, `macos-opaque-window-surface.test.mjs`, `node scripts/bench-desktop-motion.mjs`); native visual verification Draft
 
 ## US-UI-75 Light message-edit plate
 - Open a populated transcript in light and dark themes and choose Edit on a

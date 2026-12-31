@@ -41,6 +41,21 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 | Script | Alias | Purpose |
 |---|---|---|
 | `dev-electron.mjs` | `pnpm dev`, through `predev` | Launch Electron against the dev server. On macOS it builds and reuses the fingerprinted branded host bundle under `.cache/electron-dev/` |
+| `bench-desktop-motion.mjs` | `node scripts/bench-desktop-motion.mjs [new-report.json]` | Check status animation lifecycle in isolated Electron windows; supply a new output file to measure instead (Apple Silicon macOS) |
+
+For a motion comparison, run on the same display, with reduced motion off,
+the desktop otherwise quiet and the test window left in control of focus.
+The fixture renders the desktop project indicators and Thinking component
+with the actual status styles, not live tasks, model output or scrolling.
+Each surface runs idle, eight project indicators, additional tool activity,
+and visible but unfocused activity. A second blank window takes focus.
+
+After a 1.5 s warmup each row records four 1 s `IOAccelerator` samples
+(`deviceGpu` is their mean across the **whole system**). `rendererCpu` and
+`gpuProcessCpu` are cumulative process CPU time deltas as percentages of
+one core. `fps` counts `Display::DrawAndSwap` trace events per second for
+the isolated Electron instance in a separate 2 s interval. Compare those
+rates first; changes in unrelated GPU load can swamp the hardware samples.
 
 ## End-to-end
 

@@ -681,12 +681,13 @@
   animation: working-indicator-dot 1s var(--motion-ease-standard) infinite;
 }
 
+/* Offset within the 1s cycle so all dots start together, even on blur. */
 .working-indicator-mark > span:nth-child(2) {
-  animation-delay: 120ms;
+  animation-delay: -900ms;
 }
 
 .working-indicator-mark > span:nth-child(3) {
-  animation-delay: 240ms;
+  animation-delay: -800ms;
 }
 
 .working-indicator-label {
@@ -774,6 +775,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .working-indicator-mark > span,
+  .activity-marker,
   .planning-state-indicator {
     animation: none;
   }
@@ -3128,7 +3130,13 @@
   border-radius: var(--radius-round);
   border: 1.5px solid var(--ds-border-default);
   border-top-color: var(--ds-text-secondary);
-  animation: spin 0.8s linear infinite;
+  animation: tool-spinner-turn 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-spinner {
+    animation: none;
+  }
 }
 
 /* Transcript rows rely on the auto margin to right-align the spinner; circular
@@ -3672,7 +3680,7 @@
   font-size: var(--text-xs);
 }
 
-@keyframes spin {
+@keyframes tool-spinner-turn {
   to {
     transform: rotate(360deg);
   }
@@ -3914,10 +3922,12 @@
   .text-shimmer-peak {
     animation: none !important;
     opacity: 0 !important;
+    transition: none;
   }
 
   .text-shimmer-base {
     opacity: 1 !important;
+    transition: none;
   }
 }
 

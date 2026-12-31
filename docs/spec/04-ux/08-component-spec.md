@@ -231,11 +231,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 
 - macOS paints a **translucent** native window surface (ADR 0332): the native
   `vibrancy: "sidebar"` material with `visualEffectState: "followWindow"` behind
-  a transparent Electron backing. A material behind a transparent surface is
-  recomposited by WindowServer on every frame the window stays dirty, which held
-  an idle focused window near 40% GPU on Apple Silicon (issue #1064); the
-  `Translucent window` switch is the opt-out for that cost, not the way back to
-  the shipped look. `nativeTheme.themeSource` still follows the app theme
+  a clear `#00000000` backing, without requesting a transparent native window
+  (`transparent: false`). This preserves the default material while allowing
+  normal window occlusion. `nativeTheme.themeSource` still follows the app theme
   preference (`system` / `light` / `dark` / plugin base), and a missing plugin
   theme falls back to `system`. Main and settings navigation share the
   `.sidebar-surface` material, alongside any rendered `.sidebar-rail`; the

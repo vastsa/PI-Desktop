@@ -40,17 +40,9 @@ export function mainWindowBackgroundOptions(
 }
 
 /**
- * macOS paints one of two surfaces:
- *
- * - `translucent` keeps the native `sidebar` vibrancy material behind a
- *   transparent Electron surface. That is the original Liquid Glass look, and
- *   it is also why WindowServer recomposited the whole window every frame the
- *   material stayed visible (issue #1064).
- * - `opaque` (the default) paints the host palette on an opaque surface, so
- *   the window leaves the compositor's per-frame path.
- *
- * Electron fixes `transparent` when the window is created, so the preference
- * is read before `new BrowserWindow` rather than applied to a live window.
+ * The default macOS sidebar material needs a clear backing, not a transparent
+ * native window. Keep normal window occlusion available even with vibrancy
+ * (#1064). Opting out paints the host or plugin palette instead.
  */
 export function macosWindowSurfaceOptions(
   translucent: boolean,
@@ -63,7 +55,7 @@ export function macosWindowSurfaceOptions(
     return {
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
-      transparent: true,
+      transparent: false,
       backgroundColor: "#00000000",
     };
   }
