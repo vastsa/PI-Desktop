@@ -296,7 +296,8 @@ destination, chat as the home surface, tools and permissions inline.
 - **Conversation list**: each project group shows the ten most-recent sessions
   in the active sort order by default; the remainder folds behind a **Load N
   more…** row. The list has no time-group headings. Rows show the title and a
-  localized last-reply age through seven calendar days, then a concrete date;
+  localized last-reply age — "just now", minutes, or hours within a day, then
+  calendar days through seven, then a month/day date;
   hovering or focusing a row replaces the date with its session actions. Pinned
   rows precede unpinned rows and are never pushed behind the fold; expansion is
   not persisted.

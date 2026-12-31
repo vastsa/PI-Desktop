@@ -2006,8 +2006,9 @@ Project drag/drop follows these patterns:
   row or header underneath it as well.
 - When Session time is enabled, project session dates and the overflow action
   share one trailing slot: the date is visible at rest, then yields that slot
-  to the action on hover or keyboard focus. Dates through seven calendar days
-  use a relative day label; older dates use the localized month and day without
+  to the action on hover or keyboard focus. Ages within a day use "just now",
+  minutes, or hours; through seven calendar days they use a calendar-day label
+  ("yesterday"); older dates use the localized month and day without
   a year. On devices without hover, the action stays available in that slot.
 - The hover card's own navigation controls are the only interactive surfaces
   inside the card; the row keeps receiving pointer events everywhere else on

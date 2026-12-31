@@ -775,8 +775,9 @@ journeys cover successful reads, saves and directory browsing.
 - **Expected**: The group shows exactly ten session rows by default plus a
   **Load N more…** control (N = remaining session count); there are no time-group
   headers. Every row places the title before a divider and the localized last
-  reply date. Replies within seven calendar days show an exact relative day
-  (including 0–7 days); older replies show a concrete localized date. Hovering
+  reply date. Replies within a day show "just now", minutes, or hours; replies
+  through seven calendar days show a calendar-day label such as "yesterday"
+  (never "0 days ago"); older replies show a concrete localized date. Hovering
   or focusing a row hides its date and reveals the session action. The ten rows
   are the first rows in the active sort order, so pinned rows are never pushed
   behind unpinned rows and a Name sort folds everything after the first ten
