@@ -227,8 +227,7 @@ async function exerciseUpdatePreference() {
   return { updatePreference: settings.updatePreference, updateMode: updateState.mode };
 }
 
-async function exerciseBrazilianPortuguese() {
-  await select("Appearance");
+async function exerciseLanguage(locale, nativeName, appearance, languageLabel) {
   const trigger = document.querySelector(".settings-language-trigger");
   assert(trigger instanceof HTMLButtonElement, "Language picker trigger must render");
   flushSync(() => trigger.click());
@@ -238,28 +237,28 @@ async function exerciseBrazilianPortuguese() {
   assert(search instanceof HTMLInputElement, "Language picker search must render");
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   assert(setter, "Language search input must expose its value setter");
-  setter.call(search, "Português (Brasil)");
+  setter.call(search, nativeName);
   search.dispatchEvent(new Event("input", { bubbles: true }));
   await settle();
 
   const option = [...document.querySelectorAll(".settings-language-option")]
-    .find((candidate) => candidate.textContent?.includes("Português (Brasil)"));
-  assert(option instanceof HTMLButtonElement, "Brazilian Portuguese must be searchable");
+    .find((candidate) => candidate.querySelector(".settings-language-option-native")?.textContent === nativeName);
+  assert(option instanceof HTMLButtonElement, `${nativeName} must be searchable`);
   const languageChanged = new Promise((resolve) => i18n.once("languageChanged", resolve));
   flushSync(() => option.click());
   await languageChanged;
   await settle();
 
-  assert(settings.language === "pt-BR", "Choosing Portuguese must persist pt-BR");
-  assert(useAppStore.getState().settings?.language === "pt-BR", "App settings must retain pt-BR");
-  assert(document.documentElement.lang === "pt-BR", "Document language must update to pt-BR");
-  assert(navButton("Aparência"), "Settings navigation must switch to Brazilian Portuguese");
+  assert(settings.language === locale, `Choosing ${nativeName} must persist ${locale}`);
+  assert(useAppStore.getState().settings?.language === locale, `App settings must retain ${locale}`);
+  assert(document.documentElement.lang === locale, `Document language must update to ${locale}`);
+  assert(navButton(appearance), `Settings navigation must switch to ${nativeName}`);
   assert(!navButton("Appearance"), "English navigation must be replaced after switching locales");
   const languageTitle = [...document.querySelectorAll(".settings-row-title")]
-    .find((node) => node.textContent?.trim() === "Idioma");
+    .find((node) => node.textContent?.trim() === languageLabel);
   assert(languageTitle, "The language setting label must be translated");
   const selectedLabel = document.querySelector(".settings-language-trigger-label");
-  assert(selectedLabel?.textContent?.trim() === "Português (Brasil)", "Picker must show the selected native name");
+  assert(selectedLabel?.textContent?.trim() === nativeName, "Picker must show the selected native name");
   return { locale: i18n.language, language: settings.language, label: selectedLabel.textContent.trim() };
 }
 async function exerciseProxyDraftRestoration() {
@@ -375,7 +374,9 @@ window.settingsScrollProbe = async () => {
     checks.push({ theme, ok: true });
   }
   checks.push(await exerciseUpdatePreference());
-  checks.push(await exerciseBrazilianPortuguese());
+  await select("Appearance");
+  checks.push(await exerciseLanguage("pt-BR", "Português (Brasil)", "Aparência", "Idioma"));
+  checks.push(await exerciseLanguage("ja", "日本語", "外観", "言語"));
   return { ok: true, checks };
 };
 
