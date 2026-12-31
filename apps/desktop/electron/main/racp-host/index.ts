@@ -17,6 +17,7 @@ import { AttachmentUploads } from "@pi-desktop/host-runtime";
 import { IPC, RACP_DEFAULT_LIMITS, type McpOAuthLoginEvent, type OAuthLoginEvent, type PluginInstallProgress, type RacpRole } from "@pi-desktop/shared";
 import type { EncryptionPort } from "../remote/remote-host-registry";
 import { createAdminOperations } from "./admin";
+import type { RemotePluginUi } from "../plugin-remote-ui";
 import type { RemoteBrowser } from "./browser";
 import type { RemoteLiveVoice } from "./live-voice";
 import { createChangeFeed } from "./change-feed";
@@ -45,7 +46,9 @@ export type DesktopRacpHostDeps = {
   /** Protects the app key; without it only file permissions do. */
   encryption?: EncryptionPort;
   liveVoice?: RemoteLiveVoice;
-  browser?: { pages: RemoteBrowser; shrink(jpeg: Buffer): Buffer };
+  browser?: RemoteBrowser;
+  pluginUi?: RemotePluginUi;
+  shrink?(jpeg: Buffer): Buffer;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>): void;
   browseRoot?: string;
@@ -62,6 +65,8 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
   const uploads = new AttachmentUploads({ dataDir: deps.dataDir, limits: { maxBytes: RACP_DEFAULT_LIMITS.maxAttachmentBytes } });
   const admin = createAdminOperations({
     browser: deps.browser,
+    pluginUi: deps.pluginUi,
+    shrink: deps.shrink,
     liveVoice: deps.liveVoice,
     uploads,
     invoke: <T>(channel: string, ...args: unknown[]) => (deps.invoke(channel, args) as Promise<T>).catch(wireError),
@@ -132,7 +137,7 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
         });
       },
     });
-    current = { agentHost, server, acceptor: createRacpSocketAcceptor({ server, log: deps.log }) };
+    current = { agentHost, server, acceptor: createRacpSocketAcceptor({ server, log: deps.log, compress: true }) };
     void feed.start();
     return current;
   }
@@ -169,6 +174,7 @@ export function createDesktopRacpHost(deps: DesktopRacpHostDeps) {
     /** Close a device's connections. Revoking also cancels its queued turns and bars it for good. */
     async closeDevice(deviceId: string, options: { revoked: boolean }): Promise<void> {
       deps.liveVoice?.callers.drop(deviceId);
+      deps.pluginUi?.drop(deviceId);
       await current?.server.closeDevice(deviceId, options);
     },
     observeEvent(channel: string, payload: unknown): void {

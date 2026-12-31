@@ -377,6 +377,7 @@ globalThis.imageGenerationProbe = async () => {
           results: [
             { index: 0, status: "succeeded", path: "/scratch/result.png", mimeType: "image/png" },
             { index: 1, status: "failed", errorCode: "IMAGE_TIMEOUT" },
+            { index: 2, status: "failed", errorCode: "IMAGE_HTTP_400", providerCode: "invalid_size", errorMessage: "Unsupported <size>" },
           ],
         },
       },
@@ -384,6 +385,7 @@ globalThis.imageGenerationProbe = async () => {
     render(message);
     await until(() => (container.querySelector("img")?.naturalWidth ?? 0) > 0, "generated preview did not decode");
     assert(container.textContent?.includes("IMAGE_TIMEOUT"), "partial failure missing");
+    assert(container.textContent?.includes("IMAGE_HTTP_400 · invalid_size — Unsupported <size>"), "provider details missing or parsed as markup");
     render({
       ...message,
       toolResult: {

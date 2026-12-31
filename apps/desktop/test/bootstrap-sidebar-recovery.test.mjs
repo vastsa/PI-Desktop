@@ -43,6 +43,7 @@ test("bootstrap recovers registered project tabs when Chromium state is missing"
     normalizeMode: mode => mode, migrateKeybindingOverrides: value => value,
     restoreSidebarPreferences: sidebar.restoreSidebarPreferences, sidebarPreferencesState: sidebar.sidebarPreferencesState,
     settleBootstrapRequests, PROTOCOL_VERSION: 11,
+    sessionRuntime: { beginNavigationIntent: () => 1, navigationIntentIsCurrent: () => true },
     withProjectDisplayName: value => value, projectWorkspaceFromPath: path => ({ path }),
     promoteProjectPath: (paths, path) => [...new Set([...paths, path])],
     upsertWorkspace: (projects, workspace) => [...projects.filter(p => p.path !== workspace.path), workspace],

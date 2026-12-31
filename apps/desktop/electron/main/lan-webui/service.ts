@@ -9,13 +9,11 @@ import {
 } from "@pi-desktop/shared";
 import { onLanAgentEvent } from "./agent-tap";
 import { getLanOrganization } from "./organization";
-import { LanError } from "./ports";
+import { LanError, createLanWorkspace, lanSubject, type LanWorkspaceDeps } from "@pi-desktop/host-runtime";
 import { createPublicWebUi } from "./public-service";
 import { createLanServer, type LanAsset, type LanServer, type RacpEdge } from "./server";
 import { createLanStateStore, type LanBinding, type LanSavedState } from "./state";
-import { lanSubject } from "./tool-approvals";
 import type { AppCredentials } from "../racp-host";
-import { createLanWorkspace, type LanWorkspaceDeps } from "./workspace";
 
 const DEFAULT_PORT = 37180;
 

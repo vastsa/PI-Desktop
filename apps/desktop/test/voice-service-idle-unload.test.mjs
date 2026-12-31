@@ -14,6 +14,38 @@ const { VoiceService } = await import("../electron/main/voice-service.ts");
 
 const MODEL_IDLE_UNLOAD_MS = 10 * 60 * 1000;
 
+test("the renderer receives dictation state and model progress on the declared channels", async (t) => {
+  const { voiceIpc } = await import("../src/features/voice/voice-ipc.ts");
+  const listeners = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { piDesktop: { on(channel, listener) {
+      listeners.set(channel, listener);
+      return () => listeners.delete(channel);
+    } } },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else delete globalThis.window;
+  });
+  const phases = [];
+  const progress = [];
+  const offState = voiceIpc.onStateChanged((state) => phases.push(state.phase));
+  const offProgress = voiceIpc.onModelProgress((data) => progress.push(data));
+  const service = new VoiceService("unused-model-cache-dir", () => ({
+    isDestroyed: () => false,
+    webContents: { send: (channel, data) => listeners.get(channel)?.(data) },
+  }));
+  t.after(() => { offState(); offProgress(); service.dispose(); });
+  await service.downloadModel("test-model");
+  await service.start();
+  await service.stop();
+  assert.deepEqual({ phases, progress }, {
+    phases: ["listening", "done"], progress: [{ modelId: "test-model", progress: 1 }],
+  });
+});
+
 // Manual fake clock for the idle-unload timer.
 function fakeClock(t) {
   const pending = new Map();

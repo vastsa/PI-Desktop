@@ -403,8 +403,9 @@ export class AgentHost {
         return;
       }
       case "expert_confirmation_request": {
-        // Session Experts are local-only in v1; never leak raw Expert confirmation
-        // payloads onto RACP `input.requested` (which strictly uses `RacpInputRequestSchema`).
+        // The request itself is read with `session/conversation` or
+        // `expert/pendingConfirmations`, by role; the event only says to look.
+        this.emit(state, "session.changed", {}, meta2);
         return;
       }
       case "expert_confirmation_resolved":

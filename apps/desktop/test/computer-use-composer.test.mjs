@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import tailwind from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
-import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { resolveElectronBinary, showFrameFixture } from "../../../scripts/e2e/boot.mjs";
 
 test("an active computer-use grant keeps Stop separate from the composer controls", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
@@ -34,7 +34,7 @@ test("an active computer-use grant keeps Stop separate from the composer control
     const path = require("node:path");
     app.setPath("userData", path.join(__dirname, "profile"));
     app.whenReady().then(async () => {
-      const win = new BrowserWindow({ show: false, width: 960, height: 540,
+      const win = new BrowserWindow({ show: ${showFrameFixture}, width: 960, height: 540,
         webPreferences: { sandbox: true, backgroundThrottling: false } });
       await win.loadFile(path.join(__dirname, "index.html"));
       await win.webContents.executeJavaScript("window.checkComposerGrant()");

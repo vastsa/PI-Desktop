@@ -1,4 +1,5 @@
-import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useContext, useId, useMemo, type ReactNode } from "react";
+import { useElapsedClock } from "../../../hooks/use-elapsed-clock";
 import { useTranslation } from "react-i18next";
 import type { AgentActivity, UiMessage } from "@pi-desktop/shared";
 import type { AssistantTurnPart } from "../../../lib/assistant-turns";
@@ -100,14 +101,8 @@ export function TurnProcess({
     disclosureKey("turn", turnId),
   );
   const detailsId = useId();
-  const [now, setNow] = useState(Date.now);
   const { startedAt, endedAt } = useMemo(() => turnProcessTiming(turnParts, modelMessages), [turnParts, modelMessages]);
-  useEffect(() => {
-    if (!isActive) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isActive]);
+  const now = useElapsedClock(isActive && visibleSteps > 0 && startedAt !== undefined);
   // Keep the existing row nodes when the preference hides the entire process.
   const hidden = visibleSteps === 0;
   const open = disclosure.open && !hidden;

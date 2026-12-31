@@ -1,3 +1,4 @@
+import { useElapsedClock } from "../../../hooks/use-elapsed-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { FoldedScriptEffects } from "./ScriptActivityRow";
 import { sameScriptCalls } from "../../../lib/script-activity";
@@ -282,7 +283,7 @@ export const ActivityGroup = memo(function ActivityGroup({
   // group does: below a collapsed whole-turn process it stays shut, and
   // reopening the process restores the card's own choice.
   const cardShut = hasSubagentTopology && !open;
-  const [now, setNow] = useState(Date.now);
+  const now = useElapsedClock(live);
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
   const wasActiveRef = useRef(live);
   const timingInputs = useMemo(() => activityTimingInputs(items), [items]);
@@ -340,10 +341,6 @@ export const ActivityGroup = memo(function ActivityGroup({
   useEffect(() => {
     if (wasActiveRef.current && !live) setFinishedAt(Date.now());
     wasActiveRef.current = live;
-    if (!live) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
   }, [live]);
 
   const renderedItems = <ActivityItems
@@ -444,18 +441,8 @@ export const ActivityGroup = memo(function ActivityGroup({
 /** Keep the running turn visible when no more specific runtime phase is known. */
 export function WorkingIndicator({ startedAt }: { startedAt?: number } = {}) {
   const { t } = useTranslation();
-  const [elapsed, setElapsed] = useState(0);
-  const startedAtRef = useRef(startedAt ?? Date.now());
-
-  useEffect(() => {
-    startedAtRef.current = startedAt ?? Date.now();
-    const updateElapsed = () => {
-      setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
-    };
-    updateElapsed();
-    const timer = window.setInterval(updateElapsed, 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
+  const since = useMemo(() => startedAt ?? Date.now(), [startedAt]);
+  const elapsed = Math.floor((useElapsedClock(true) - since) / 1000);
 
   return (
     <div
@@ -481,17 +468,10 @@ export function WorkingIndicator({ startedAt }: { startedAt?: number } = {}) {
 
 export function RunActivityIndicator({ activity }: { activity: AgentActivity }) {
   const { t } = useTranslation();
-  const [now, setNow] = useState(Date.now);
+  const now = useElapsedClock(activity.phase !== "steering-pending");
   const retryErrorDetailsId = useId();
   const retryReasonRef = useRef<HTMLSpanElement | null>(null);
   const retryPlateRef = useRef<HTMLSpanElement | null>(null);
-
-  useEffect(() => {
-    if (activity.phase === "steering-pending") return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [activity.phase, activity.since]);
 
   const elapsed = formatToolDuration(
     Math.max(0, Math.floor((now - activity.since) / 1000)),

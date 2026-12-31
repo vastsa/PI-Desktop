@@ -120,7 +120,9 @@
 - **Preconditions:** Isolated Electron profile with Live Voice initially
   disabled, deterministic local provider/media fixtures, and local work-session
   fixtures. No real account, microphone, speaker, paid endpoint, or user's
-  running Desktop instance is used.
+  running Desktop instance is used. Bring the isolated owner window to the
+  foreground before starting each call: hiding the window releases its
+  microphone and ends the call, even during startup.
 - **Steps:**
   1. Confirm neither Live nor Work Composer icon exists while disabled. Every
      account card shows only its provider picker until that account is bound.
@@ -218,7 +220,9 @@
   are reported honestly. Duplicate provider IDs do not dispatch twice,
   terminal state comes from authoritative backend events, result queries project
   only the exact operation summary, and ending Live does not cancel accepted
-  work. Selection references expose no raw paths or IDs and remain call-scoped.
+  work. Closing or replacing a call while its session lookup is pending must
+  reject the late result, even with identical call and session IDs. Selection
+  references expose no raw paths or IDs and remain call-scoped.
   Automatic feedback and task execution remain separate; a renderer signal is
   not evidence that a person heard the result.
 - **Coverage:** `apps/desktop/test/live-work-scope.test.mjs` covers the fresh
@@ -848,7 +852,9 @@ fixtures; do not use a user's running instance.
 - **Steps:** Start on a private interface. Open **Add device**, copy the address
   and code, then try pasting six digits with spaces or full-width digits. Scan
   a fresh QR with the phone camera and submit the prefilled code. Open a project
-  and a temporary conversation; add project C on Desktop. Repeat with cookies
+  and a temporary conversation; add project C on Desktop. With Full control,
+  open Settings over LAN HTTP without native `crypto.randomUUID` and verify
+  that the service list loads and a skill file uploads. Repeat with cookies
   blocked, wrong and expired codes, and rapid duplicate submit. Quit Desktop
   and launch it again; reopen the same address in the paired browser. Repeat
   with the saved port in use. Turn off the service in Settings and relaunch.
@@ -898,6 +904,8 @@ fixtures; do not use a user's running instance.
   interrupt the named active turn. Reopen the older B chat and load older pages.
   Delay a history response, switch chats, then release it. Load an older page
   in the current chat while a live update refreshes it.
+  Check that alternating notes and tools fold by exchange, the latest reply
+  stays visible, and expanding the summary preserves order across refreshes.
   Create a temporary conversation from its own entry, and one in B by switching
   the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
   no configured model and with a pre-existing eligible empty conversation in B.
@@ -953,24 +961,28 @@ fixtures; do not use a user's running instance.
 
 - **Preconditions:** Desktop and two paired browsers can view an ordinary local
   Agent session. Use a deterministic fixture that prompts for Bash or Write;
-  keep a Plan/Goal session for the Desktop-only case.
+  prepare a Plan waiting for approval, a question and an Expert confirmation.
 - **Steps:** Pair the first browser, send a prompt under Ask, allow one request
   and deny the next with a follow-up draft present. Race a Desktop answer,
   retry the same request, open the session on a
   second browser, and lower the device below **Operate and approve**. Check
-  the saved preference with a Desktop restart. Start a Desktop turn and view a
-  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  the saved preference with a Desktop restart. Start a Desktop turn and
+  decide its request from the browser. Read a long Plan, pick a permission mode
+  and approve it. Repeat the phone send under Accept Edits, Auto,
   and Inherit with Auto as the Desktop default. Check queued delivery after a
   mode change, delegated work, and a decision after its originating turn ends.
-  Where ordinary browser input is supported, answer a typed choice question
-  and race a second answer from Desktop; only the first valid answer wins.
-- **Expected:** Pairing enables one-time decisions for supported requests in
-  the device's own live turns. The card shows the operation label. Allow runs
+  Send one message as **Plan first** and one as **Work on a goal**. Read an
+  exchange's changes and undo one; undo it again after editing the file. Read
+  and stop a background command.
+  Answer a question with a choice and an own text while a refresh arrives, and
+  race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** A device with the approver role sees every pending request with
+  its tool, risk, reason and arguments, whoever started the turn. Allow runs
   the fixture once, and Deny prevents it from running. The first valid
   decision wins. Drafts and Desktop navigation stay intact. A revoked or
-  lowered device and a settled request cannot run anything. Plan/Goal,
-  Desktop-originated requests, and requests from a device without the approver
-  role show no card in the browser. The page has no control for remembered grants or
+  lowered device and a settled request cannot run anything. A
+  device without the role sees that the conversation waits, and no content. A
+  refresh keeps the half-written answer, focus and reading position. The page has no control for remembered grants or
   changing the permission mode. Accept Edits allows in-workspace writes and
   prompts for Bash. Explicit or inherited Auto lets both run. Queued work
   follows the live Desktop policy within its recorded ceiling. A Host that
@@ -991,7 +1003,9 @@ fixtures; do not use a user's running instance.
   a stale cursor/new epoch and slow-client overflow. Switch sessions while an
   old history page is outstanding. Separately restart Desktop and reconnect
   the same paired browser without re-enabling or submitting another code.
-- **Expected:** One original admission per intent, no automatic draft or tool
+  Drop packets without closing the socket; open the page while Desktop is down.
+- **Expected:** A silent connection is replaced within 30 seconds, or 8 after
+  foregrounding, and a page opened too early recovers by itself. One original admission per intent, no automatic draft or tool
   replay. A transient disconnect does not stop the turn. Cursor replay or a
   replacement snapshot restores committed and partial content, queue and
   pending input without gaps or duplicates. Late results do not repaint another
@@ -1073,26 +1087,49 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 
 ### E2E-276: Phone, keyboard and large-catalog usability
 
+- **Phone workflow:** In a short 320 px viewport enter a multiline draft,
+  check the labeled controls and open the project picker. Back dismisses it;
+  a second Back navigates normally. Delay first creation and try to type
+  more: only the submitted message arrives. Swipe from the edge and back,
+  scroll vertically, then swipe a session left to pin and archive it. Hold a
+  message, release, copy, quote and edit a prior prompt for resending. Keep
+  the previous draft; no action sends until explicit submission. Check the
+  standalone launch URL and icon dimensions; on supported phones add the
+  HTTPS site to the home screen and check normal sign-in on launch.
+
 - **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
   English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
 - **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
-  Chinese IME, keyboard-only navigation and a screen reader. Search for a late
+  Chinese IME, keyboard-only navigation and a screen reader. With a draft and
+  file ready, switch to Temporary from the underlined project in the greeting,
+  then use the underlined scope word to search and choose another project.
+  Try Escape, arrow keys and Enter. Repeat from an editable empty conversation
+  after choosing a model, then go Back. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
-  a project and a conversation, organize a row with a secondary click, start a
-  new conversation, open the session context card, fold and expand its groups,
+  a project and a conversation, organize a row with a secondary click, move
+  through its menu with the arrow keys and Tab, open the conversation's menu,
+  search, start a new conversation, open the session context card, fold and expand its groups,
   dismiss it and disconnect. Record device/browser/OS and Desktop
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
-  restores the prior list position. Screen readers announce important states
+  restores the prior list position. The picker checks the current scope, lists
+  Temporary first and ignores IME confirmation. A new draft keeps its text and
+  files across switches and creates only one conversation in the final project.
+  An existing conversation and its draft stay in their original project.
+  Screen readers announce important states
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
-  covers the page, and is absent on phones, narrower windows and pairing.
-  The session context card stays inside the viewport with ≥44 CSS px controls
+  covers the page, and is absent on phones, narrower windows and pairing. Its
+  lists appear with the connection. Menus open beside their control and inside
+  the window, keep keyboard focus and return it on Escape. The new-conversation
+  and search pages are ready to type in there, never on a phone.
+  With a mouse at ≥1024 CSS px, controls are 32 CSS px and menu rows 30.
+  The session context card stays inside the viewport with ≥44 CSS px touch controls
   and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the phone journey at 390 CSS px (drawer, Search, lists, new
@@ -1106,7 +1143,9 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Preconditions:** A paired browser can open a writable local Agent project
   conversation and a temporary conversation. Use a deterministic fixture
   provider, a text file, a supported image, and an oversized file.
-- **Steps:** Select two files and remove one, switch conversations and return,
+- **Steps:** Select a valid image and an invalid image, preview and close the
+  valid one, open Settings and return. Check the same conversation, text and
+  both attachments, one thumbnail, and no upload. Select two files and remove one, switch conversations and return,
   then send. Repeat with no text and queue an attachment during a reply.
   Cut the connection during send, reconnect and explicitly retry the same
   draft. Try a forged image MIME, oversized selection, archived or Plan
@@ -1212,6 +1251,25 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   roles. Operating a real window stays manual.
 - **Acceptance:** C, E.
 
+### E2E-RACP-renderer-locales: WebUI and remote controls follow the app language
+
+- **Preconditions:** Isolated Desktop settings and remote host fixtures, plus a
+  paired browser with Full control. No external SSH connection is required.
+- **Steps:** Switch through all shipped languages with LAN and Public WebUI
+  settings and remote host history open. In German, browse a remote folder
+  outside the allowed root. With Traditional Chinese selected, open Settings
+  in the paired browser and navigate to Remote hosts.
+- **Expected:** Both access switches and the reconnect and refresh actions use
+  the selected language without a reload. The folder field and access denial
+  use German. Both the browser’s back link and the host’s reconnect action use
+  Traditional Chinese, not Simplified Chinese or English.
+- **Specs linked:** `04-ux/02-i18n-english-first.md` §6.11.
+- **Acceptance:** A (core shell), E (permissions).
+- **Milestone:** M6+.
+- **Status:** Automated by `lan-webui-settings-user-path.test.mjs`,
+  `remote-project-dialog-user-path.test.mjs`, `pnpm test:e2e:remote-mvp-ui`
+  and `pnpm test:e2e:lan-webui`.
+
 ### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
 
 - **Preconditions:** A paired phone with Full control, a storage bucket and a machine
@@ -1265,6 +1323,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Automation:** `racp-admin-operations.test.mjs` for operations,
   `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
   `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
+- **Acceptance:** C, E.
+
+### E2E-RACP-plugin-ui: Use a plugin from a phone
+
+- **Preconditions:** A paired phone with Full control; one plugin with a view and one
+  with a panel, one of them limited to another project.
+- **Steps:** Open **Plugins** from a conversation and each entry. Tap, type and scroll.
+  Open the same view on the computer. Disable the plugin while its page is open. Leave
+  the phone unattended for three minutes. Remove the phone with a page open.
+- **Expected:** Only plugins of this project are offered. The page fits the phone, and
+  the computer's own page and selection do not change. A disabled plugin or an
+  unattended page says it was closed and can be opened again. Removal closes it.
+- **Automation:** `racp-plugin-ui.test.mjs` for the rules,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:plugin-remote` for a sandboxed page in real Electron.
 - **Acceptance:** C, E.
 
 ### E2E-RACP-live-voice: Call from a phone

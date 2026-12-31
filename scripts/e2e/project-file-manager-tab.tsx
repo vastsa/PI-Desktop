@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { createInstance } from "i18next";
@@ -66,6 +67,7 @@ function openPanel(): void {
 export async function runFileManagerProjectTabProbe() {
   await ready;
   const checks: string[] = [];
+  let commits = 0;
   flushSync(() => {
     useAppStore.setState({
       activeSessionId: "session-a",
@@ -85,7 +87,9 @@ export async function runFileManagerProjectTabProbe() {
     });
     root.render(
       <I18nextProvider i18n={i18n}>
-        <WorkPanel containerWidth={1400} sidebarCollapsed />
+        <Profiler id="panel" onRender={() => { commits++; }}>
+          <WorkPanel containerWidth={1400} sidebarCollapsed />
+        </Profiler>
       </I18nextProvider>,
     );
   });
@@ -96,6 +100,16 @@ export async function runFileManagerProjectTabProbe() {
   await rendered();
   const launcherRow = host.querySelector<HTMLElement>(`[data-work-panel-launcher-item="${VIEW_REF}"]`);
   check(launcherRow, "the launcher row for the bundled file manager is missing");
+  check(commits > 0, "the profiling renderer must record the launcher mount");
+  const before = commits;
+  for (let i = 0; i < 20; i++) {
+    flushSync(() => useAppStore.setState(state => ({
+      sessions: state.sessions.map(session => session.id === state.activeSessionId
+        ? { ...session, messageCount: i + 1 } : session),
+    })));
+  }
+  check(commits === before, `local message counts triggered ${commits - before} unrelated panel commits`);
+  checks.push("20 local message-count updates cause no commits in the unchanged launcher");
   flushSync(() => launcherRow.click());
   await rendered();
   check(strip().includes(FM.id), "session A did not open the file manager");
@@ -147,6 +161,17 @@ export async function runFileManagerProjectTabProbe() {
   check(!hasFileManagerTab("session-d") && store().workPanelTabs.length === 0,
     "another project's session inherited the file-manager tab");
   checks.push("a session from another project has no file-manager tab");
+
+  // A source change on the same id must still switch the workspace. Never
+  // reveal local tools while a remote-prefixed summary is missing.
+  flushSync(() => useAppStore.setState(state => ({
+    sessions: state.sessions.map(session => session.id === "session-d"
+      ? { ...session, source: "remote" as const } : session),
+  })));
+  check(host.querySelector(".remote-workspace"), "remote source change did not switch the panel");
+  switchTo("remote:missing");
+  check(!host.querySelector(".work-panel"), "missing remote summary exposed local panel");
+  checks.push("remote routing follows session source and fails closed while missing");
 
   return { ok: true as const, checks };
 }

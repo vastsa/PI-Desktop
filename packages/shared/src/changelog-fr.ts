@@ -9,6 +9,9 @@ export const frEntries: ChangelogEntry[] = [
       "Collez dans votre message le lien d’une session d’un autre projet local pour partager un extrait de la conversation.",
       "Prévisualisez une compétence avant de l’importer pour un seul sous-agent personnalisé. Les autres rôles n’en héritent pas.",
       "Gérez les modèles et modifiez les réglages de conversation et de comportement depuis un navigateur associé disposant du contrôle total.",
+      "Faites-en plus depuis un navigateur associé : consultez les plans, gérez les projets, les tâches planifiées et les extensions, et utilisez le navigateur intégré de l’ordinateur.",
+      "Les connexions du navigateur et des hôtes distants se rétablissent d’elles-mêmes après une mise en veille ou un changement de réseau.",
+      "Lorsque la zone de saisie est vide, appuyez sur Alt+Enter (Option+Enter sur Mac) pour envoyer le premier message ordinaire en attente.",
     ],
   },
   {

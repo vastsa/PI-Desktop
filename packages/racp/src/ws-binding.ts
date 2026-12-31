@@ -50,14 +50,19 @@ function wsTransport(socket: WebSocket): ServerConnectionTransport {
   };
 }
 
-/** Drop a peer that stops answering pings (spec §11.1). */
+/** Silent intervals before a peer is dropped; on a slow link a pong queues behind data. */
+const MISSED_HEARTBEATS = 2;
+
+/** Drop a peer that stops answering pings (spec §11.1). Any frame proves it alive. */
 export function watchHeartbeat(ws: WebSocket, intervalMs = 30_000): void {
-  let alive = true;
-  ws.on("pong", () => { alive = true; });
+  let missed = 0;
+  const alive = () => { missed = 0; };
+  ws.on("pong", alive);
+  ws.on("message", alive);
   const heartbeat = setInterval(() => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (!alive) return ws.terminate();
-    alive = false;
+    if (missed >= MISSED_HEARTBEATS) return ws.terminate();
+    missed += 1;
     ws.ping();
   }, intervalMs);
   heartbeat.unref?.();
@@ -68,9 +73,14 @@ export function watchHeartbeat(ws: WebSocket, intervalMs = 30_000): void {
  * Completes authenticated upgrades and serves them. Listeners decide who may
  * connect; this owns the subprotocol, the heartbeat and socket teardown.
  */
-export function createRacpSocketAcceptor(options: { server: RacpServer; log: WsBindingOptions["log"]; heartbeatMs?: number }) {
+export function createRacpSocketAcceptor(options: {
+  server: RacpServer; log: WsBindingOptions["log"]; heartbeatMs?: number;
+  /** Compress larger frames for clients on a wireless or public link. */
+  compress?: boolean;
+}) {
   const wss = new WebSocketServer({
     noServer: true,
+    perMessageDeflate: options.compress ? { threshold: 1024 } : false,
     // Bounds what is buffered before the server can answer `PAYLOAD_TOO_LARGE`.
     maxPayload: options.server.limits.maxFrameBytes * 2,
     handleProtocols: (protocols) => (protocols.has(RACP_WS_SUBPROTOCOL) ? RACP_WS_SUBPROTOCOL : false),

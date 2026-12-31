@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
 
@@ -63,9 +63,12 @@ test("CI does not typecheck workspace dependencies twice", () => {
   assert.doesNotMatch(ciWorkflowSource, /run: pnpm typecheck/);
 });
 
-test("CI runs the full Desktop test glob exactly once across independent Node shards", () => {
+test("CI runs Desktop Vitest once and both Node globs on independent display-backed shards", () => {
   const { js, desktop } = parse(ciWorkflowSource).jobs;
   assert.ok(js.steps.some(({ run }) => run === "pnpm -r --filter '!.' --filter '!@pi-desktop/desktop' --if-present test"));
+  const scripts = JSON.parse(desktopPackageSource).scripts;
+  assert.match(scripts["test:vitest"], /^vitest run\b/);
+  assert.equal(js.steps.filter(({ run }) => run === "pnpm --filter @pi-desktop/desktop test:vitest").length, 1);
   assert.equal(desktop.strategy["fail-fast"], false);
   const { shard } = desktop.strategy.matrix;
   assert.ok(shard.length > 1);
@@ -74,9 +77,30 @@ test("CI runs the full Desktop test glob exactly once across independent Node sh
   const tests = desktop.steps.filter(({ run }) => run?.includes("node --test"));
   assert.equal(tests.length, 1);
   assert.equal(tests[0]["working-directory"], "apps/desktop");
-  const command = JSON.parse(desktopPackageSource).scripts.test;
-  assert.equal(tests[0].run.replace(" --test-shard=${{ matrix.shard }}", ""), command);
-  assert.match(tests[0].run, / --test-shard=\$\{\{ matrix.shard \}\}/);
+  assert.equal(tests[0].env.PI_TEST_XVFB, "1", "frame-driven fixtures need a mapped X11 window");
+  assert.ok(desktop.steps.some(({ run }) => run?.includes("exec install-electron")));
+  const command = tests[0].run.trim();
+  assert.match(command, /^xvfb-run .*with-openbox\.sh node --test /);
+  assert.match(command, / --test-shard=\$\{\{ matrix.shard \}\}/);
+  const local = command.slice(command.indexOf("node --test"))
+    .replace(" --test-concurrency=1", "").replace(" --test-shard=${{ matrix.shard }}", "");
+  assert.equal(local, "node --test test/*.test.mjs electron/test/*.test.mjs");
+  assert.equal(scripts.test, `pnpm test:vitest && ${local}`);
+});
+
+test("CI covers repository helpers, release cards with real Chrome and native macOS cases", async () => {
+  const { js, macos } = parse(ciWorkflowSource).jobs;
+  const scripts = JSON.parse(await read("../../../package.json")).scripts;
+  assert.match(scripts.test, /pnpm test:repo\b/);
+  assert.equal(scripts["test:repo"], "node --test scripts/*.test.mjs .agents/skills/release-update-cards/tests/*.test.mjs");
+  const helpers = js.steps.find(({ run }) => run?.includes("pnpm test:repo"));
+  assert.match(helpers.run, /CHROME_BIN=.*google-chrome/);
+  assert.match(helpers.run, /test -x "\$CHROME_BIN"/);
+  assert.match(macos["runs-on"], /^macos-/);
+  const native = macos.steps.find(({ run }) => run?.includes("node --test"));
+  for (const name of ["composer-clipboard-directories", "development-branding", "macos-release-lane", "macos-signing-watchdog", "reviewed-file-open"]) {
+    assert.ok(native.run.includes(`${name}.test.mjs`), `missing macOS coverage for ${name}`);
+  }
 });
 
 test("Electron lanes run independently with a single owner for each probe and the PR comparison", () => {
@@ -89,6 +113,7 @@ test("Electron lanes run independently with a single owner for each probe and th
   }
   const laneFor = (probe) => owner(job.steps.find(({ run }) => run?.includes(probe)))[0].name;
   assert.equal(laneFor("remote-host-direct.e2e.mjs"), "Trusted extensions Electron E2E");
+  assert.equal(laneFor("test:e2e:file-manager-position"), "Trusted extensions Electron E2E");
   assert.equal(new Set(["test:e2e:trusted-extensions", "test:e2e:async-scheduling", "e2e-transcript-render.mjs"].map(laneFor)).size, 3);
   assert.match(job.steps.find(({ id }) => id === "slot-history").if, /github.event_name == 'pull_request'/);
   assert.ok(!job.steps.some(({ run }) => run?.includes("@pi-desktop/desktop build")));
@@ -142,6 +167,23 @@ test("release builds are gated on the CI checks and least-privilege permissions"
   const publishJob = releaseWorkflowSource.match(/^  publish:\n[\s\S]*$/m)?.[0];
   assert.ok(publishJob, "release publish job is missing");
   assert.match(publishJob, /^    permissions:\n      contents: write$/m);
+});
+
+test("workflows with secrets or write access pin each third-party action to one commit", async () => {
+  const directory = new URL("../../../.github/workflows/", import.meta.url);
+  const revisions = new Map();
+  for (const name of await readdir(directory)) {
+    const source = await readFile(new URL(name, directory), "utf8");
+    if (!/\$\{\{ *secrets\.|^ +[a-z-]+: write$/m.test(source)) continue;
+    for (const [, action] of source.matchAll(/^ +(?:- )?uses: (\S+)/gm)) {
+      if (/^(?:actions\/|\.\/)/.test(action)) continue;
+      const [, repository, revision] = action.match(/^([^/]+\/[^/@]+)[^@]*@(.+)$/);
+      assert.match(revision, /^[0-9a-f]{40}$/, `${name}: ${action}`);
+      revisions.set(repository, (revisions.get(repository) ?? new Set()).add(revision));
+    }
+  }
+  assert.ok(revisions.size > 0, "no privileged workflow uses a third-party action");
+  for (const [repository, pinned] of revisions) assert.equal(pinned.size, 1, `${repository} has one revision`);
 });
 
 test("release artifacts bypass redundant Actions compression", () => {
@@ -519,4 +561,17 @@ test("GitHub releases trigger the CNB mirror pipeline with a JSON payload", () =
     /-d ".*github\.event\.release\.tag_name/,
     "JSON payload must not interpolate the release tag through YAML string escaping",
   );
+});
+
+test("publishing a release starts the CNB mirror without relying on the release event", () => {
+  const { mirror } = parse(releaseWorkflowSource).jobs;
+  assert.equal(mirror.needs, "publish");
+  assert.equal(mirror.if, "startsWith(github.ref, 'refs/tags/v')");
+  assert.equal(mirror.uses, "./.github/workflows/mirror-to-cnb.yml");
+  assert.deepEqual(mirror.with, { tag: "${{ github.ref_name }}" });
+  assert.deepEqual(mirror.secrets, { CNB_MIRROR_TOKEN: "${{ secrets.CNB_MIRROR_TOKEN }}" });
+
+  const { on } = parse(mirrorToCnbWorkflowSource);
+  assert.equal(on.workflow_call.inputs.tag.required, true);
+  assert.equal(on.workflow_call.secrets.CNB_MIRROR_TOKEN.required, true);
 });

@@ -10,10 +10,8 @@ import { loadStylesSync } from "./helpers/styles.mjs";
  * 7px dot was enough to drive GPU to ~70% on an otherwise idle desktop. See
  * issue #1064 and `04-ux/07-ui-design-system.md` (sidebar status marks).
  *
- * The macOS window is opaque (ADR 0332): it no longer stacks a vibrancy
- * material behind a transparent surface, which removes the extra composition
- * cost claimed here historically. The rule still holds — unbounded idle
- * animations are a GPU regression on every platform.
+ * Both macOS surfaces use a normal native window. The default retains
+ * sidebar vibrancy (ADR 0332). Idle loops waste frames on either surface.
  */
 
 const styles = loadStylesSync();

@@ -5,7 +5,8 @@
 
 (() => {
   const { el, icon } = window.LanKit;
-  const RECENT_LIMIT = 10;
+  /** A drawer is shorter than a docked rail, and its projects should stay in sight. */
+  const RECENT_LIMIT = { docked: 10, drawer: 6 };
   /** Live updates arrive in bursts while a reply streams; reload at most this often. */
   const RELOAD_GAP = 1500;
 
@@ -66,8 +67,9 @@
       const node = link(deps.sessionHash(session.id), `s:${session.id}`, [
         lead(session.status),
         el("span", { class: "rail-title", text: title }),
-        scope ? el("span", { class: "rail-aside", text: scope }) : null,
+        scope ? el("span", { class: "rail-aside rail-scope", text: scope }) : null,
       ]);
+      node.title = scope ? `${title} · ${scope}` : title;
       return el("li", {}, withMenu(node, "sessions", session, title));
     }
     function projectItem(project) {
@@ -86,7 +88,10 @@
     const scroller = el("div", { class: "rail-scroll" });
     const device = el("span", { class: "rail-title" });
     // Its own page: Desktop's Settings, for a device with Full control.
-    const settings = el("a", { href: "/settings.html", class: "rail-item rail-settings", hidden: true }, [
+    const settings = el("a", {
+      href: "/settings.html#from-chat", target: "_blank", rel: "noopener", class: "rail-item rail-settings", hidden: true,
+      "aria-label": t("settingsTab"), onclick: () => close(),
+    }, [
       icon("settings", "sm"), el("span", { class: "rail-title", text: t("settings") }),
     ]);
     const scrim = el("div", { class: "rail-scrim", "aria-hidden": "true", onclick: () => close() });
@@ -128,7 +133,7 @@
       if (data) {
         // Running work always stays listed; otherwise a short recent list.
         const running = data.sessions.filter((item) => item.status === "running").length;
-        const recent = data.sessions.slice(0, Math.max(RECENT_LIMIT, running));
+        const recent = data.sessions.slice(0, Math.max(wide.matches ? RECENT_LIMIT.docked : RECENT_LIMIT.drawer, running));
         const top = scroller.scrollTop;
         const focused = scroller.contains(document.activeElement) ? document.activeElement.dataset.key : "";
         scroller.replaceChildren(...[
@@ -140,6 +145,9 @@
         ].filter(Boolean));
         scroller.scrollTop = top;
         if (focused) scroller.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      } else if (!scroller.children.length) {
+        scroller.replaceChildren(el("div", { class: "rail-loading", role: "status", "aria-label": t("loading") },
+          Array.from({ length: 6 }, () => el("span", { class: "skeleton" }))));
       }
       for (const node of root.querySelectorAll("a.rail-item")) {
         if (node.getAttribute("href") === current) node.setAttribute("aria-current", "page");
@@ -158,8 +166,10 @@
         data = next;
         if (visible()) paint();
       } catch {
-        // The page reports the same failure (or returns to pairing on 401);
-        // the rail keeps its last list until the next change.
+        // The page reports the same failure (or returns to pairing on 401); the
+        // rail keeps its last list. The first load runs before the connection is
+        // up, so the change that follows must not wait out the gap.
+        if (mine === token) lastLoad = 0;
       }
     }
 

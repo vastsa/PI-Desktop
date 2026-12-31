@@ -401,9 +401,13 @@ Leave PI-Desktop running and pick up the same work from a phone, tablet, or anot
 * Start a new session, send messages with files or images, queue prompts, or stop generation
 * Use **Attach files** in the composer; up to 5 files, 10 MiB each and 20 MiB per message
 * Switch the model for the next turn and answer the agent's ordinary questions
+* Manage models, plugins, MCP servers, skills, projects and scheduled tasks
+* Use the conversation's embedded browser and your plugins' pages; talk to Live Voice over HTTPS
 * Remove a paired device or turn the service off at any time
 
-[PTC sessions](docs/guide/ptc.md) are **read-only on the LAN WebUI**. Use Desktop to send messages, approve tools or switch models.
+The [phone and browser guide](docs/guide/phone-and-browser.md) lists what each access level allows.
+
+[PTC](docs/guide/ptc.md), Plan, Goal and Expert conversations work from the phone too; change their model on Desktop.
 
 Newly paired browsers get **Full control** by default. They can run commands, manage models and change settings on this computer. Pair only trusted devices. Under **Settings → System → LAN WebUI → Devices**, you can lower each device's access to **Operate and approve**, **Operate** or **View only**. Using the WebUI keeps the current Desktop project and session open.
 

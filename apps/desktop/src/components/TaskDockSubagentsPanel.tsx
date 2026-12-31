@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useElapsedClock } from "../hooks/use-elapsed-clock";
 import { useTranslation } from "react-i18next";
 import type { SubagentLiveSummary } from "@pi-desktop/shared";
 import { isSubagentRunning, liveSubagentOutcome } from "../lib/subagent-live";
@@ -30,15 +30,7 @@ export function SubagentsPanel({
   label?: string;
 }) {
   const { t } = useTranslation();
-  const [now, setNow] = useState(Date.now);
-  const hasRunning = subagents.some(isSubagentRunning);
-
-  useEffect(() => {
-    if (!hasRunning) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(id);
-  }, [hasRunning]);
+  const now = useElapsedClock(!hidden && subagents.some(isSubagentRunning));
 
   return (
     <div

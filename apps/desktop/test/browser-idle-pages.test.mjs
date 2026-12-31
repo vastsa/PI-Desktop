@@ -225,7 +225,7 @@ test("a reopen that fails leaves the page released so the next agent call tries 
   assert.deepEqual(await second, { expression: "document.title" });
 });
 
-test("pages are swept on a timer that dispose clears", async (t) => {
+test("the sweep runs only while a loaded page exists, including after restore", async (t) => {
   const intervals = [];
   t.mock.method(globalThis, "setInterval", (callback, delay) => {
     const handle = { callback, delay, cleared: false, unref() { this.unref = true; } };
@@ -240,6 +240,29 @@ test("pages are swept on a timer that dispose clears", async (t) => {
   h.clock.advance(IDLE_BROWSER_PAGE_MS);
   intervals[0].callback();
   assert.equal(a.disposed, 1);
+  assert.equal(intervals[0].cleared, false, "B is still loaded");
+  h.host.closeTab("B", "two");
+  assert.equal(intervals[0].cleared, true, "a retained placeholder needs no polling");
+
+  h.host.setChromeSession("A", "one");
+  await finishLoad(h);
+  assert.equal(intervals.length, 2, "restoring restarts the sweep");
+  h.host.detachPresentation();
+  h.clock.advance(IDLE_BROWSER_PAGE_MS);
+  intervals[1].callback();
+  assert.equal(intervals[1].cleared, true, "the last idle page stops the sweep");
+  assert.equal(h.host.getPages("A")[0].url, "https://a.test/");
+
+  h.host.setChromeSession("A", "one");
+  await finishLoad(h);
+  assert.equal(intervals.length, 3);
+  const failed = h.host.navigate({ url: "https://invalid.test/" }, "A", "one");
+  await settled();
+  h.loads.at(-1).fail();
+  await failed;
+  assert.equal(intervals[2].cleared, true, "failed last navigation leaves no loaded guest");
+  h.host.setChromeSession("C", "three", "https://c.test/");
+  await finishLoad(h);
   h.host.dispose();
-  assert.equal(intervals[0].cleared, true);
+  assert.equal(intervals[3].cleared, true);
 });

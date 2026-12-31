@@ -55,14 +55,15 @@ jobs:
           ARCHITECTURE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before || 'HEAD^' }}
         run: node scripts/check-architecture.mjs
 
-      - name: Unit-test the architecture checks
-        run: node --test scripts/architecture-growth.test.mjs
+      - name: Test repository scripts and release cards
+        run: |
+          CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          export CHROME_BIN
+          pnpm test:repo
 
-      - name: Unit-test the Pi patch checks
-        run: node --test scripts/pi-patch-hash.test.mjs
-
-      - name: Test Pi PR automation
-        run: node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs
+      - name: Desktop TypeScript tests
+        run: pnpm --filter @pi-desktop/desktop test:vitest
 
       - name: Workspace unit tests except Desktop
         run: pnpm -r --filter '!.' --filter '!@pi-desktop/desktop' --if-present test
@@ -70,7 +71,7 @@ jobs:
   desktop:
     name: Desktop unit tests · ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -85,18 +86,52 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Install virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes openbox xauth x11-utils xvfb
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Install Electron and configure the Chromium SUID sandbox
+        run: |
+          pnpm --filter @pi-desktop/desktop exec install-electron
+          sandbox=apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
 
       - name: Build Desktop and workspace dependencies
         run: pnpm --filter '@pi-desktop/desktop...' --fail-if-no-match build
 
       - name: Desktop unit tests
         working-directory: apps/desktop
-        timeout-minutes: 10
+        timeout-minutes: 20
         env:
           LC_ALL: C
-        run: node --test --test-shard=${{ matrix.shard }} test/*.test.mjs
+          PI_TEST_XVFB: '1'
+        # One file at a time per display: focus and clipboard belong to the X server.
+        run: >-
+          xvfb-run --auto-servernum -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh
+          node --test --test-concurrency=1 --test-shard=${{ matrix.shard }} test/*.test.mjs electron/test/*.test.mjs
+
+  macos:
+    name: Desktop macOS native tests
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test Finder metadata, app bundles, signing fixtures and canonical temporary paths
+        working-directory: apps/desktop
+        run: >-
+          node --test test/composer-clipboard-directories.test.mjs test/development-branding.test.mjs
+          test/macos-release-lane.test.mjs test/macos-signing-watchdog.test.mjs test/reviewed-file-open.test.mjs
 
   rust:
     name: Rust host-core format / lint / test
@@ -154,6 +189,12 @@ jobs:
       - name: Test background task detach behavior on Windows
         run: cargo test -p host-core --locked background_tasks::windows_tests
 
+      - name: Test launcher Shell metadata and icons on Windows
+        run: cargo test -p host-core --locked launcher_windows::tests
+
+      - name: Test launcher icon cache on Windows
+        run: node --test apps/desktop/test/windows-launcher-icons.test.mjs
+
       - name: Build host-core
         run: cargo build -p host-core --locked
 
@@ -165,6 +206,9 @@ jobs:
 
       - name: Test GenUI document file boundaries on Windows
         run: node --test apps/desktop/test/gen-ui-file-safety.test.mjs
+
+      - name: Test storage directory migration and Windows link types
+        run: node --test apps/desktop/test/storage-directory-migration.test.mjs
 
       - name: Run transcript cache Host RPC E2E
         run: node scripts/e2e-transcript-cache.mjs
@@ -289,12 +333,9 @@ jobs:
           PI_SCRATCH_DIR: ${{ runner.temp }}
         run: xvfb-run --auto-servernum pnpm test:e2e:lan-webui
 
-      - name: Run image model settings Electron tests
+      - name: Run image generation UI E2E
         if: matrix.shard == 'interactions'
-        run: |
-          xvfb-run --auto-servernum node --test apps/desktop/test/image-generation-row-empty-state.test.mjs
-          xvfb-run --auto-servernum node --test apps/desktop/test/{image-model-disclosure,mermaid-export}-user-path.test.mjs
-          xvfb-run --auto-servernum node scripts/e2e-image-generation-ui.mjs
+        run: xvfb-run --auto-servernum node scripts/e2e-image-generation-ui.mjs
 
       - name: Run browser capture/resize E2E
         if: matrix.shard == 'interactions'
@@ -345,18 +386,15 @@ jobs:
         env:
           DEBUG_E2E: "1"
         run: xvfb-run --auto-servernum pnpm test:e2e:trusted-extensions
-      - name: Run editable context menu interaction test
-        if: matrix.shard == 'interactions'
-        run: xvfb-run --auto-servernum sh -c 'openbox >/dev/null 2>&1 & exec node --test apps/desktop/test/editable-context-menu-user-path.test.mjs'
-      - name: Run MCP market owner E2E
-        if: matrix.shard == 'extensions'
-        run: xvfb-run --auto-servernum node --test apps/desktop/test/mcp-market-owner-user-path.test.mjs
       - name: Run File Manager theme E2E
         if: matrix.shard == 'extensions'
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-theme
       - name: Run File Manager directory location E2E
         if: matrix.shard == 'extensions'
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-directory
+      - name: Run File Manager positioned location E2E
+        if: matrix.shard == 'extensions'
+        run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-position
 
   session-experts-mcp-e2e:
     name: Session Experts MCP Host/Sidecar E2E

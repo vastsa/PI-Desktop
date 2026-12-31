@@ -7,6 +7,12 @@ export function repositoryRoot() {
   return join(dirname(fileURLToPath(import.meta.url)), "../..");
 }
 
+// Hidden X11 windows can receive only one compositor frame per second,
+// even with backgroundThrottling disabled. Map frame-driven fixtures only
+// on the dedicated virtual display, never on a developer's normal desktop.
+export const showFrameFixture = process.platform === "linux" &&
+  process.env.PI_TEST_XVFB === "1" && Boolean(process.env.DISPLAY);
+
 export function isolatedWindowArgs(profile) {
   const frameFlags = process.platform === "darwin"
     ? ["--disable-features=CADisplayLinkInBrowser,CADisplayLinkInGpu"]

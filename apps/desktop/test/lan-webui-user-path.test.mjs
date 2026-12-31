@@ -28,7 +28,7 @@ test("pair, browse all local projects, create, chat and organize from a phone", 
   // A session on a secondary root belongs to its logical group.
   assert.deepEqual(await ids("session/catalog", { projectId: "g-b" }), ["s-b1"]);
   const alpha = await phone.call("session/catalog", { projectId: "g-a" });
-  assert.deepEqual(alpha.items.map((s) => [s.id, s.readOnly]), [["s-a1", false], ["s-plan", true]]);
+  assert.deepEqual(alpha.items.map((s) => [s.id, s.readOnly, s.mode]), [["s-a1", false, undefined], ["s-plan", false, "plan"]]);
 
   // Conversation projection: no tool output, no nested subagent rows.
   const chat = await conversation("s-a1");
@@ -106,14 +106,15 @@ test("a page from before RACP is told to reload, whatever it asks for", { timeou
   assert.deepEqual([calls, turns], [[], []]);
 });
 
-test("a task started on Desktop makes the conversation read-only on an open phone", async (t) => {
+test("a task started on Desktop names itself and keeps its model on an open phone", async (t) => {
   const { phone, sessions, calls } = await setup(t);
   const session = sessions.find((item) => item.id === "s-a1");
   const { revision } = await phone.call("session/models", { sessionId: "s-a1" });
   for (const task of [{ kind: "plan", phase: "writing" }, { kind: "goal", phase: "paused" }]) {
     session.task = task;
     const { items } = await phone.call("session/catalog", { projectId: "g-a" });
-    assert.equal(items.find((item) => item.id === session.id).readOnly, true);
+    const row = items.find((item) => item.id === session.id);
+    assert.deepEqual([row.readOnly, row.mode], [false, task.kind]);
     await assert.rejects(phone.call("session/selectModel", { sessionId: "s-a1", providerId: "local-ai", modelId: "steady-chat", revision }), { code: "READ_ONLY" });
   }
   assert.equal(calls.some(([channel]) => channel === "configure"), false);
@@ -360,6 +361,35 @@ test("a paired browser can switch only to configured chat models in an idle loca
   assert.equal(calls.filter(([channel]) => channel === "configure").length, 1);
   assert.equal(sessions.find(({ id }) => id === "s-a1").mode, "agent");
   assert.equal(sessions.find(({ id }) => id === "s-tmp").modelId, undefined);
+});
+
+test("choosing a model or reasoning level waits for the session lock and leaves it free", { timeout: 10_000 }, async (t) => {
+  const { phone, conversation, workspaceDeps, calls } = await setup(t);
+  const configured = () => calls.filter(([channel]) => channel === "configure").length;
+  const lockIsFree = async () => (await workspaceDeps.acquireSessionOperation("s-a1"))();
+
+  const { revision } = await phone.call("session/models", { sessionId: "s-a1" });
+  const release = await workspaceDeps.acquireSessionOperation("s-a1");
+  const selecting = phone.call("session/selectModel", { sessionId: "s-a1", providerId: "local-ai", modelId: "steady-chat", revision });
+  await conversation("s-a1");
+  assert.equal(configured(), 0, "another operation on the session goes first");
+  release();
+  await selecting;
+  await lockIsFree();
+
+  const { thinking } = await conversation("s-a1");
+  await phone.call("session/selectThinking", { sessionId: "s-a1", level: "high", revision: thinking.revision });
+  await lockIsFree();
+  assert.equal(configured(), 2);
+
+  // Desktop's own channel still takes the lock itself.
+  const held = await workspaceDeps.acquireSessionOperation("s-a1");
+  const configuring = workspaceDeps.invoke("configure", ["s-a1", { mode: "agent", providerId: "local-ai", modelId: "swift-chat" }]);
+  await conversation("s-a1");
+  assert.equal(configured(), 2);
+  held();
+  await configuring;
+  assert.equal((await conversation("s-a1")).modelLabel, "swift-chat");
 });
 
 test("a paired browser can choose the reasoning level the current model accepts", async (t) => {

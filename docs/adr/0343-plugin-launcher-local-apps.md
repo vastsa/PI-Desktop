@@ -1,6 +1,7 @@
 # ADR 0343: The plugin launcher enumerates and opens local applications
 
-- Status: Accepted
+- Status: Accepted; Windows discovery and icon loading extended by
+  [Windows launcher Shell metadata](windows-launcher-shell-metadata.md)
 - Date: 2026-11-05
 - Related: ADR 0072 (global plugin launcher), ADR 0080 (prewarm), ADR 0090
   (main-process shell state), ADR 0092 (plugin-owned panel surface),

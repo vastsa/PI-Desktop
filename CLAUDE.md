@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Policy-Sync: 2026-12-26.1
+Policy-Sync: 2026-12-31.1
 
 Instructions for Claude Code CLI and Claude Cowork on PI-Desktop.
 
@@ -214,7 +214,7 @@ Before coding, decide "direct change" vs "refactor first". Refactor (or make it 
 | New feature | Implementation + user-path & key-behavior tests + i18n/docs + changelog on released surfaces |
 | Internal refactor | State preserved invariants; prove via existing/contract/differential tests |
 | Public contract | Cover producers and consumers; compat/migration; protocol/schema tests |
-| UI interaction | Component/interaction tests; targeted Electron E2E only for real cross-process risk; do not run `verify:ui:*` unless the user asks |
+| UI interaction | Component/interaction tests; targeted Electron E2E only for real cross-process risk |
 | Docs / no-logic config | Verify links, paths, commands, facts; no unit tests required |
 
 "Diff is small", "no time", "typecheck passed", "manually clicked through" are not reasons to skip tests. When you skip, state the basis, alternative verification you ran, and residual risk.
@@ -255,8 +255,9 @@ Observable behavior changes must update the relevant spec. User-visible or proto
 ```text
 apps/desktop/          Electron app
   electron/main|preload|shared/
-  src/                 React renderer (components, stores, lib, pages, hooks)
+  src/                 React renderer (features, components, stores, lib, pages, hooks)
   test/                node --test suites
+apps/pi-host/          headless Agent Host CLI (RACP server)
 crates/host-core/      Rust privileged host (binary pi-desktop-host-core)
 packages/
   shared/              IPC/protocol contracts, error codes
@@ -268,12 +269,14 @@ packages/
   racp-client/         portable RACP client (browser, React Native, Node)
   plugin-sdk/          plugin author types/validators
   plugin-devkit/       pi-plugin CLI
+  voice-runtime/       local transcription, capture, and live-call protocol
+  computer-use/        computer-use loop, prompts, and answers
 examples/plugins/      sample plugins
 docs/spec|adr|guide/   specs, ADRs, user guide
 scripts/               repo automation and E2E scripts
 ```
 
-pnpm owns JS packages; Cargo owns Rust. Root scripts fan out to both. Toolchain: Node ≥ 22.19, pnpm ≥ 10 (repo pins `pnpm@11.18.0`).
+pnpm owns JS packages; Cargo owns Rust. Root scripts fan out to both. Toolchain: Node ≥ 22.19, pnpm ≥ 10 (the root `packageManager` field pins the exact version).
 
 ---
 

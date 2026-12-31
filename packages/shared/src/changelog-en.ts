@@ -9,6 +9,9 @@ export const enEntries: ChangelogEntry[] = [
       "Share an excerpt from a conversation in another local project by pasting its session link into your message.",
       "Preview a skill before importing it for a single custom subagent. Other roles do not inherit it.",
       "Manage models and change conversation and behavior settings from a paired browser with Full control.",
+      "Do more from a paired browser: review plans, manage projects, scheduled tasks and plugins, and use the computer's built-in Browser.",
+      "Browser and remote host connections recover by themselves after sleep or a network switch.",
+      "With an empty composer, press Alt+Enter (Option+Enter on Mac) to send the first ordinary queued message.",
     ],
   },
   {

@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { dirname, join } from "node:path";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -133,6 +133,115 @@ test("the stored beta channel allows prereleases without allowing downgrades", a
   assert.equal(updater.channel, "beta");
   // The setter above is what electron-updater does; the controller must undo it.
   assert.equal(updater.allowDowngrade, false);
+});
+
+// Exercise the installed provider, including its platform filenames and HTTP
+// error classification. Only the GitHub responses are simulated.
+const requireUpdater = createRequire(import.meta.resolve("electron-updater/package.json"));
+const { AppUpdater } = requireUpdater("./out/AppUpdater.js");
+const { GitHubProvider } = requireUpdater("./out/providers/GitHubProvider.js");
+const { HttpError } = requireUpdater("builder-util-runtime");
+
+function githubPreview(context, tags, assets) {
+  const updater = new AppUpdater(null, {
+    isPackaged: true,
+    version: "0.16.0",
+    whenReady: async () => {},
+  });
+  updater.stagingUserIdPromise = { value: Promise.resolve("test") };
+  const root = "/test/app/releases";
+  const entries = tags.map((tag) =>
+    `<entry><link href="https://github.com${root}/tag/${tag}"/>` +
+    `<title>${tag}</title><content>Notes for ${tag}</content></entry>`,
+  );
+  const executor = {
+    async request({ path }) {
+      if (path === `${root}.atom`) return `<feed>${entries.join("")}</feed>`;
+      const asset = assets[path.slice(`${root}/download/`.length)];
+      if (asset instanceof Error) throw asset;
+      if (asset == null) throw new HttpError(404, "Not Found");
+      return asset;
+    },
+  };
+  const provider = new GitHubProvider(
+    { owner: "test", repo: "app" },
+    updater,
+    { platform: "darwin", executor },
+  );
+  updater.clientPromise = Promise.resolve(provider);
+  const { controller } = createController({
+    updater,
+    settings: { updatePreference: "manual", updateChannel: "beta" },
+  });
+  context.after(() => controller.dispose());
+  return { controller, provider, updater };
+}
+
+function manifest(version) {
+  return `version: ${version}\nfiles: [{url: app.zip, sha512: test}]\n`;
+}
+
+test("preview skips unfinished tags and picks up the newest one once published", async (context) => {
+  const tags = ["v0.16.1-beta.3", "v0.16.1-beta.2", "v0.16.1-beta.1"];
+  const assets = { "v0.16.1-beta.1/latest-mac.yml": manifest("0.16.1-beta.1") };
+  const { controller, provider, updater } = githubPreview(context, tags, assets);
+  let info;
+  updater.once("update-available", (value) => {
+    info = value;
+  });
+
+  const state = await controller.check({ manual: true });
+  assert.equal(state.status, "available");
+  assert.equal(state.availableVersion, "0.16.1-beta.1");
+  assert.equal(info.releaseName, "v0.16.1-beta.1");
+  assert.equal(info.releaseNotes, "Notes for v0.16.1-beta.1");
+  assert.equal(
+    provider.resolveFiles(info)[0].url.pathname,
+    "/test/app/releases/download/v0.16.1-beta.1/app.zip",
+  );
+
+  assets["v0.16.1-beta.3/latest-mac.yml"] = manifest("0.16.1-beta.3");
+  assert.equal((await controller.check({ manual: true })).availableVersion, "0.16.1-beta.3");
+});
+
+for (const version of ["0.16.1", "0.16.2-beta.1"]) {
+  test(`preview skips an unfinished stable tag and offers ${version}`, async (context) => {
+    const tags = ["v0.16.2", `v${version}`];
+    const { controller } = githubPreview(context, tags, {
+      [`v${version}/latest-mac.yml`]: manifest(version),
+    });
+
+    const state = await controller.check({ manual: true });
+    assert.equal(state.status, "available");
+    assert.equal(state.availableVersion, version);
+  });
+}
+
+test("preview keeps the missing manifest error if no release is ready", async (context) => {
+  const { controller } = githubPreview(context, ["v0.16.2", "v0.16.2-beta.1"], {});
+  await assert.rejects(controller.check({ manual: true }), {
+    code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",
+  });
+  assert.equal(controller.getState().status, "error");
+});
+
+test("preview does not skip failed requests or invalid manifests", async (context) => {
+  const tags = ["v0.16.2-beta.1", "v0.16.1"];
+  const assets = {
+    "v0.16.2-beta.1/beta-mac.yml": new HttpError(403, "Forbidden"),
+    "v0.16.1/latest-mac.yml": manifest("0.16.1"),
+  };
+  const { controller } = githubPreview(context, tags, assets);
+  await assert.rejects(controller.check({ manual: true }), { statusCode: 403 });
+
+  delete assets["v0.16.2-beta.1/beta-mac.yml"];
+  assets["v0.16.2-beta.1/latest-mac.yml"] = "version: [";
+  await assert.rejects(controller.check({ manual: true }), {
+    code: "ERR_UPDATER_INVALID_UPDATE_INFO",
+  });
+
+  delete assets["v0.16.2-beta.1/latest-mac.yml"];
+  assert.equal((await controller.check({ manual: true })).availableVersion, "0.16.1");
 });
 
 test("switching to beta drops the stable notice and discovers again", async (context) => {

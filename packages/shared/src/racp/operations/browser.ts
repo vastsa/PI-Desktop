@@ -23,6 +23,14 @@ const by = Type.Number({ minimum: -10, maximum: 10 });
 const page = { sessionId: Id, tabId: Id };
 const owner = { role: "owner", idempotency: "natural" } as const;
 
+/** What a user may do to a page of the Host. */
+export const PageInput = Type.Union([
+  Type.Object({ type: Type.Literal("tap"), x: at, y: at }, strict),
+  Type.Object({ type: Type.Literal("scroll"), x: at, y: at, dx: by, dy: by }, strict),
+  Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 10_000 }) }, strict),
+  Type.Object({ type: Type.Literal("key"), key: Type.Unsafe<RacpBrowserKey>({ type: "string", enum: [...RACP_BROWSER_KEYS] }) }, strict),
+]);
+
 /** The Host's embedded browser as pictures and input (ADR racp-embedded-browser). */
 export const browserOperations = {
   "browser/getPages": defineOperation({ role: "owner", idempotency: "none", params: Type.Object({ sessionId: Id }, strict), result: typed<{ pages: BrowserState[] }>() }),
@@ -36,12 +44,7 @@ export const browserOperations = {
     role: "owner", idempotency: "key",
     params: Type.Object({
       ...page,
-      input: Type.Union([
-        Type.Object({ type: Type.Literal("tap"), x: at, y: at }, strict),
-        Type.Object({ type: Type.Literal("scroll"), x: at, y: at, dx: by, dy: by }, strict),
-        Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 10_000 }) }, strict),
-        Type.Object({ type: Type.Literal("key"), key: Type.Unsafe<RacpBrowserKey>({ type: "string", enum: [...RACP_BROWSER_KEYS] }) }, strict),
-      ]),
+      input: PageInput,
     }, strict),
     result: OkResult,
   }),

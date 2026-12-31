@@ -9,6 +9,7 @@ Two workspaces share one repository: pnpm owns every JavaScript package
 ```text
 PI-Desktop/
 ├── apps/
+│ ├── pi-host/                # headless host CLI and remote control server
 │ └── desktop/                # Electron product shell
 │   ├── electron/
 │   │ ├── main/               # main process, one module per concern
@@ -16,12 +17,15 @@ PI-Desktop/
 │   │ └── shared/             # code both main and preload import
 │   ├── src/                  # React renderer
 │   │ ├── components/         # UI; settings/, workpanel/, plugins/, extensions/
+│   │ ├── features/           # domain UI and workflows: chat/, sessions/, settings/, …
 │   │ ├── hooks/              # React hooks
 │   │ ├── lib/                # framework-free renderer logic and the IPC client
 │   │ ├── pages/              # routed destinations
 │   │ ├── stores/             # zustand app store
 │   │ ├── styles/             # CSS split by surface; tokens.css is the design system
+│   │ ├── webui/              # paired browser entry points and bridge
 │   │ └── assets/             # fonts and brand art
+│   ├── webui/                # WebUI bundling and RACP entry point
 │   ├── test/                 # node --test suites (*.test.mjs) and helpers/
 │   ├── resources/            # packaged extraResources: skills/, plugins/, models.dev/
 │   ├── build/                # icons and macOS entitlements for electron-builder
@@ -38,11 +42,14 @@ PI-Desktop/
 │ ├── agent-runtime/          # pi sidecar and runtime wrapper (bundled into the app)
 │ ├── agent-host/             # headless Agent Host module: admission, queue, approvals, event log
 │ ├── host-runtime/           # Electron-independent runtime: stdio transports, supervisor, turn lifecycle
-│ ├── racp/                   # RACP-WS server and client, device-token pairing
+│ ├── racp/                   # RACP server, device pairing and transport bindings
+│ ├── racp-client/            # browser-compatible RACP client and subscriptions
+│ ├── voice-runtime/          # local transcription and live voice utilities
+│ ├── computer-use/           # bounded decision loop; no native authority
 │ ├── plugin-sdk/             # plugin author types and validators
 │ └── plugin-devkit/          # pi-plugin CLI: scaffold, check, pack, publish
 ├── examples/
-│ ├── plugins/                # hello and roundtable sample plugins
+│ ├── plugins/                # sample plugins, including hello and roundtable
 │ └── fixtures/sample-project # workspace fixture for E2E scenarios
 ├── docs/                     # VitePress site and the English source of truth
 │ ├── spec/                   # numbered specification domains (see spec/README.md)
@@ -91,6 +98,11 @@ Product entry:
 - plugin runtime, panels, and views
 - packaging configuration
 
+### `apps/pi-host`
+Headless product entry:
+- runs the RACP server, Agent Host, sidecar and Rust host without Electron
+- keeps persistence and provider credentials in host-core
+
 ### `crates/host-core`
 Rust host services:
 - tools execution
@@ -105,6 +117,25 @@ Node wrapper over pi:
 - agent turn control
 - event normalization
 - host tool bridge client
+
+### `packages/agent-host`
+- turn admission, queues, approvals and event log behind host ports
+
+### `packages/host-runtime`
+- Electron-independent process supervision, stdio bridges and turn lifecycle
+- session launch, attachments and persistence orchestration through host ports
+
+### `packages/racp` and `packages/racp-client`
+- `racp` serves host operations, authenticates devices and binds transports
+- `racp-client` connects native and browser clients and manages subscriptions
+
+### `packages/voice-runtime`
+- transcription controller, model management and audio processing
+- the separate `./live` entry provides PCM, playback and response tracking
+
+### `packages/computer-use`
+- validates model answers and runs the bounded observe/decide/act loop
+- uses injected operations; host-core enforces grants and performs native actions
 
 ### `packages/shared`
 Cross-boundary contracts:
@@ -168,4 +199,4 @@ how `pnpm dev` runs beside the packaged app (D599).
 | i18n keys | `domain.section.key` |
 | Plugin IDs | reverse-domain style |
 | Main-process modules | one file per concern under `electron/main/`; `index.ts` wires them |
-| Renderer tests | `apps/desktop/test/<subject>.test.mjs`, never beside the source |
+| Renderer tests | Node suites in `apps/desktop/test/<subject>.test.mjs`; colocated Vitest suites use `*.test.ts` |

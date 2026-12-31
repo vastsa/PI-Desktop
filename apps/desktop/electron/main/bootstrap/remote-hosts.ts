@@ -56,6 +56,8 @@ export interface RemoteHostsBoot {
   readHistory(sessionId: string, limit: number): Promise<RacpItemSummary[]>;
   subscribeSession(sessionId: string, listener: (envelope: RacpEventEnvelope) => void): (() => void) | null;
   closeAll(): Promise<void>;
+  /** The computer woke up: check every open Host now. */
+  wake(): void;
   list(): Promise<RemoteHostSummary[]>;
   addHost(record: RemoteHostRecord): Promise<RemoteHostSummary>;
   bootstrapHost(request: RemoteHostBootstrapRequest): Promise<RemoteHostBootstrapResult>;
@@ -186,7 +188,8 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
       expectedHostId: ssh?.hostId ?? noiseMetadataOf(record)?.hostId,
       onStateChange: () => { if (!closed) changed(); },
       clientInfo: options.clientInfo,
-      reconnect: { enabled: true, baseDelayMs: 500, maxDelayMs: 15_000, maxAttempts: 10 },
+      // Every SSH retry signs in again, so those stay bounded; a direct Host may be away for hours.
+      reconnect: { enabled: true, baseDelayMs: 500, ...(ssh ? { maxDelayMs: 15_000, maxAttempts: 10 } : { maxDelayMs: 60_000 }) },
       log,
     });
   });
@@ -415,6 +418,7 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
       return closing;
     },
     async list() { return (await registry.list()).map(summaryOf); },
+    wake() { for (const host of opened.values()) host.adapter.wake?.(); },
     sessionSummaries: () => catalog.summaries(),
     sessions: catalog.sessions,
     projects: catalog.projects,

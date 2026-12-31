@@ -335,6 +335,7 @@ const handlers: Handlers = {
         ...(input.input.sessionMessageId ? { sessionMessageId: input.input.sessionMessageId } : {}),
         ...(input.input.messageId ? { userMessageId: input.input.messageId } : {}),
         ...(attachments ? { attachments } : {}),
+        ...(input.input.startGoal ? { startGoal: true } : {}),
       },
       context: input.context,
     }).finally(release);

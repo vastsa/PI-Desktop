@@ -1,6 +1,6 @@
 # ADR: A Noise channel for native RACP clients
 
-- Status: Accepted for implementation
+- Status: Accepted
 - Date: 2026-12-29
 - Decision: D697
 - Related: [Unified control](racp-unified-control.md), [ADR 0285](0285-racp-ws-transport.md), [Remote control security](../spec/05-security/02-remote-control-security.md)

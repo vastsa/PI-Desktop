@@ -25,6 +25,10 @@ export function launcherPinyinTokens(value: string): {
   full: string;
   initials: string;
 } {
+  if (!/\p{Script=Han}/u.test(value)) {
+    const full = normalizeLauncherText(value);
+    return { full, initials: full };
+  }
   return {
     full: normalizeLauncherText(
       pinyin(value, { toneType: "none", type: "array" }).join(""),
@@ -37,6 +41,28 @@ export function launcherPinyinTokens(value: string): {
       }).join(""),
     ),
   };
+}
+
+export function launcherNameTokens(value: string) {
+  const words = value.replace(/([a-z])([A-Z])/g, "$1 $2").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const tokens = launcherPinyinTokens(value);
+  return {
+    name: normalizeLauncherText(value),
+    pinyin: tokens.full,
+    initials: tokens.initials,
+    acronym: words.length > 1 ? normalizeLauncherText(words.map((word) => word[0]).join("")) : "",
+  };
+}
+
+export function matchesLauncherAbbreviation(text: string, query: string): boolean {
+  if (!/^[a-z0-9]{3,32}$/.test(query) || text[0] !== query[0]) return false;
+  let offset = 1;
+  for (const letter of query.slice(1)) {
+    const next = text.indexOf(letter, offset);
+    if (next < 0 || next - offset > 4) return false;
+    offset = next + 1;
+  }
+  return true;
 }
 
 /**
